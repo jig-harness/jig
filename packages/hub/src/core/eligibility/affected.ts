@@ -4,13 +4,14 @@
 import {
   createOverlapModel,
   evaluateFootprint,
+  isOpenEndedFootprint,
   type OverlapModel,
+  patienceKeyOf,
   reachesArea,
-  resolveOverlapSettings,
 } from "./overlap.ts";
+import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import {
   type EligibilityInput,
-  type ExclusiveTargetSpec,
   type Footprint,
   type InFlightWork,
   type OverlapWait,
@@ -87,12 +88,6 @@ function repoWorkIds(items: readonly WorkItemState[], repo: string): string[] {
   return items.filter((item) => item.repo === repo).map((item) => item.workId);
 }
 
-function targetIdOf(t: ExclusiveTargetSpec): string {
-  return t.kind === "branch"
-    ? `branch:${t.sourceInstanceId}:${t.repositoryId}:${t.ref}`
-    : `tracker:${t.workspaceId}:${t.itemId}`;
-}
-
 function footprintImpactsItem(
   item: WorkItemState,
   changedFp: Footprint,
@@ -102,13 +97,23 @@ function footprintImpactsItem(
 ): boolean {
   if (item.actionKind !== "pickup" || item.state === "done") return false;
   const fp = item.footprint ?? UNKNOWN_FOOTPRINT;
-  if (!fp.known || !changedFp.known) return serializedAreas.length > 0;
+  if (isOpenEndedFootprint(fp) || isOpenEndedFootprint(changedFp)) {
+    return serializedAreas.length > 0;
+  }
   const ev = evaluateFootprint(fp, probe, model);
   if (ev.cost > 0 || ev.bound !== null) return true;
   return serializedAreas.some(
     (area) =>
       reachesArea(fp, area, model) && reachesArea(changedFp, area, model),
   );
+}
+
+function modelForRepo(repoState: RepoState | undefined): OverlapModel {
+  return createOverlapModel({
+    settings: repoState?.overlap,
+    fileRates: repoState?.fileRates,
+    areaGlobs: repoState?.areaGlobs,
+  });
 }
 
 function sameRepoAffectedByFootprint(
@@ -119,51 +124,92 @@ function sameRepoAffectedByFootprint(
   seedWorkId: string,
 ): string[] {
   const affected = new Set<string>([seedWorkId]);
-  if (changedFp === undefined) return [...affected];
-  const model = createOverlapModel({
-    settings: repoState?.overlap,
-    fileRates: repoState?.fileRates,
-    areaGlobs: repoState?.areaGlobs,
-  });
   const serializedAreas = repoState?.serializedAreas ?? [];
+  if (changedFp === undefined && serializedAreas.length === 0) {
+    return [...affected];
+  }
+  const effectiveFp = changedFp ?? UNKNOWN_FOOTPRINT;
+  const model = modelForRepo(repoState);
   const probe: InFlightWork[] = [
     {
       kind: "pull-request",
       ref: seedWorkId,
       workId: seedWorkId,
-      footprint: changedFp,
+      footprint: effectiveFp,
       quiet: false,
     },
   ];
   for (const item of items) {
-    if (
-      item.repo === repo &&
-      footprintImpactsItem(item, changedFp, probe, serializedAreas, model)
-    ) {
+    if (item.repo !== repo) continue;
+    if (footprintImpactsItem(item, effectiveFp, probe, serializedAreas, model))
       affected.add(item.workId);
-    }
   }
   return [...affected];
 }
 
-function isWaitDue(
+function isEvaluatedOverlapDue(
+  wait: OverlapWait,
+  item: WorkItemState,
+  repoState: RepoState | undefined,
+  nowMs: number,
+): boolean {
+  const model = modelForRepo(repoState);
+  const key = patienceKeyOf(item.priority);
+  if (model.settings.expedite.includes(key)) return false;
+  const ev = evaluateFootprint(
+    item.footprint ?? UNKNOWN_FOOTPRINT,
+    repoState?.inFlight ?? [],
+    model,
+  );
+  if (ev.bound !== null) {
+    return (
+      wait.tier3SinceMs !== null &&
+      nowMs - wait.tier3SinceMs > model.settings.boundPatienceMs
+    );
+  }
+  if (ev.cost <= 0) return false;
+  const patienceEnd = Math.ceil(
+    wait.sinceMs + model.settings.patienceMs[key] * ev.cost,
+  );
+  return nowMs >= patienceEnd;
+}
+
+function isOverlapWaitDue(
   wait: OverlapWait | undefined,
   item: WorkItemState,
   repoState: RepoState | undefined,
   nowMs: number,
 ): boolean {
-  if (wait === undefined) return false;
-  const boundPatience = resolveOverlapSettings(
-    repoState?.overlap,
-  ).boundPatienceMs;
-  if (
-    wait.tier3SinceMs !== null &&
-    wait.promotedMs === null &&
-    nowMs - wait.tier3SinceMs > boundPatience
-  ) {
-    return true;
+  if (wait === undefined || item.state !== "ready" || wait.promotedMs !== null)
+    return false;
+  return isEvaluatedOverlapDue(wait, item, repoState, nowMs);
+}
+
+function isStallDue(item: WorkItemState, nowMs: number): boolean {
+  if (item.actionKind !== "pickup" || item.stall === undefined) return false;
+  if (!item.stall.retryAllowed && item.stall.noticeAlreadySent === true) {
+    return false;
   }
-  return wait.sinceMs <= nowMs && item.state === "ready";
+  return item.stall.idleSinceMs + item.stall.stalledAfterMs <= nowMs;
+}
+
+function isHoldOfferOrLeaseDue(
+  item: WorkItemState,
+  defaultDrain: number,
+  nowMs: number,
+): boolean {
+  const holdDue =
+    item.hold === true &&
+    item.holdUntilMs !== undefined &&
+    item.holdUntilMs <= nowMs;
+  const offerDue =
+    item.pendingOffer !== undefined && item.pendingOffer.expiresAtMs <= nowMs;
+  const leaseDue =
+    item.activeLease !== undefined &&
+    item.activeLease.expiresAtMs +
+      (item.activeLease.drainMarginMs ?? defaultDrain) <=
+      nowMs;
+  return holdDue || offerDue || leaseDue;
 }
 
 function isItemDeadlineDue(
@@ -173,24 +219,28 @@ function isItemDeadlineDue(
   defaultDrain: number,
   nowMs: number,
 ): boolean {
-  if (item.holdUntilMs !== undefined && item.holdUntilMs <= nowMs) return true;
-  if (
-    item.pendingOffer !== undefined &&
-    item.pendingOffer.expiresAtMs <= nowMs
-  ) {
-    return true;
+  return (
+    isHoldOfferOrLeaseDue(item, defaultDrain, nowMs) ||
+    isStallDue(item, nowMs) ||
+    isOverlapWaitDue(wait, item, repoState, nowMs)
+  );
+}
+
+function expiredRepoHoldRepos(
+  repos: readonly RepoState[],
+  nowMs: number,
+): Set<string> {
+  const expired = new Set<string>();
+  for (const repo of repos) {
+    if (
+      repo.hold === true &&
+      repo.holdUntilMs !== undefined &&
+      repo.holdUntilMs <= nowMs
+    ) {
+      expired.add(repo.repo);
+    }
   }
-  if (item.activeLease !== undefined) {
-    const drain = item.activeLease.drainMarginMs ?? defaultDrain;
-    if (item.activeLease.expiresAtMs + drain <= nowMs) return true;
-  }
-  if (
-    item.stall !== undefined &&
-    item.stall.idleSinceMs + item.stall.stalledAfterMs <= nowMs
-  ) {
-    return true;
-  }
-  return isWaitDue(wait, item, repoState, nowMs);
+  return expired;
 }
 
 function deadlineDueWorkIds(
@@ -200,14 +250,11 @@ function deadlineDueWorkIds(
   const affected = new Set<string>();
   const defaultDrain = state.limits?.defaultDrainMarginMs ?? 60_000;
   const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
+  const expiredRepos = expiredRepoHoldRepos(state.repos, nowMs);
 
-  for (const repo of state.repos) {
-    if (repo.holdUntilMs !== undefined && repo.holdUntilMs <= nowMs) {
-      for (const id of repoWorkIds(state.items, repo.repo)) affected.add(id);
-    }
-  }
   for (const item of state.items) {
     if (
+      expiredRepos.has(item.repo) ||
       isItemDeadlineDue(
         item,
         repoByName.get(item.repo),
@@ -222,6 +269,23 @@ function deadlineDueWorkIds(
   return [...affected];
 }
 
+function itemMatchesTrackerChange(
+  item: WorkItemState,
+  event: Extract<SourceChangeEvent, { kind: "tracker-changed" }>,
+  changedAreas: ReadonlySet<string>,
+): boolean {
+  if (item.repo !== event.repo) return false;
+  const isDependent = (item.blockedBy ?? []).some(
+    (dep) => dep === event.itemId || dep === event.workId,
+  );
+  if (isDependent) return true;
+  return (
+    changedAreas.size > 0 &&
+    item.actionKind === "pickup" &&
+    (item.areas ?? []).some((area) => changedAreas.has(area))
+  );
+}
+
 function trackerChangedWorkIds(
   items: readonly WorkItemState[],
   event: Extract<SourceChangeEvent, { kind: "tracker-changed" }>,
@@ -230,15 +294,9 @@ function trackerChangedWorkIds(
   const changedItem = items.find((i) => i.workId === event.workId);
   const changedAreas = new Set(changedItem?.areas ?? []);
   for (const item of items) {
-    if (item.repo !== event.repo) continue;
-    const isDependent = (item.blockedBy ?? []).some(
-      (dep) => dep === event.itemId || dep === event.workId,
-    );
-    const sharesArea =
-      changedAreas.size > 0 &&
-      item.actionKind === "pickup" &&
-      (item.areas ?? []).some((area) => changedAreas.has(area));
-    if (isDependent || sharesArea) affected.add(item.workId);
+    if (itemMatchesTrackerChange(item, event, changedAreas)) {
+      affected.add(item.workId);
+    }
   }
   return [...affected];
 }
@@ -258,15 +316,16 @@ function leaseChangedWorkIds(
       event.workId,
     ),
   );
+  if (released === undefined) return [...affected];
   const releasedTargets = new Set(
-    (released?.exclusiveTargets ?? []).map(targetIdOf),
+    defaultExclusiveTargets(released).map(exclusiveTargetKey),
   );
   if (releasedTargets.size === 0) return [...affected];
+  // Check across all repos because tracker-assignment exclusivity can span repositories.
   for (const item of items) {
     if (
-      item.repo === event.repo &&
-      (item.exclusiveTargets ?? []).some((t) =>
-        releasedTargets.has(targetIdOf(t)),
+      defaultExclusiveTargets(item).some((t) =>
+        releasedTargets.has(exclusiveTargetKey(t)),
       )
     ) {
       affected.add(item.workId);

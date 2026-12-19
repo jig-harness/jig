@@ -7,6 +7,7 @@ import {
   collectRedBaseDuties,
   dedupeExclusiveTargets,
   defaultExclusiveTargets,
+  effectiveEvidenceRevisionOf,
   evaluateBaseGates,
   exclusiveTargetKey,
   type GateContext,
@@ -20,7 +21,11 @@ import {
   evaluateRepoPickups,
 } from "./pickup-pipeline.ts";
 import { compareIds, inferLane } from "./ranking.ts";
-import { orderAcrossRepositories } from "./turns.ts";
+import {
+  type HostTurnWithheld,
+  orderAcrossRepositories,
+  type TurnOffer,
+} from "./turns.ts";
 import type {
   EligibilityInput,
   EligibilityResult,
@@ -34,23 +39,32 @@ import type {
   WorkItemState,
 } from "./types.ts";
 
-export { exclusiveTargetKey } from "./gates.ts";
+export { exclusiveTargetKey } from "./targets.ts";
 
 const DEFAULT_OFFER_TTL_MS = 60_000;
 const DEFAULT_DRAIN_MARGIN_MS = 60_000;
 
 function indexItemsByRepo(
   sortedItems: readonly WorkItemState[],
-): Map<string, Map<string, WorkItemState>> {
-  const byRepo = new Map<string, Map<string, WorkItemState>>();
+): Map<string, Map<string, WorkItemState[]>> {
+  const byRepo = new Map<string, Map<string, WorkItemState[]>>();
+  const pushKey = (
+    map: Map<string, WorkItemState[]>,
+    key: string,
+    item: WorkItemState,
+  ) => {
+    const list = map.get(key) ?? [];
+    list.push(item);
+    map.set(key, list);
+  };
   for (const item of sortedItems) {
     let map = byRepo.get(item.repo);
     if (map === undefined) {
       map = new Map();
       byRepo.set(item.repo, map);
     }
-    map.set(item.itemId, item);
-    map.set(item.workId, item);
+    pushKey(map, item.itemId, item);
+    if (item.workId !== item.itemId) pushKey(map, item.workId, item);
   }
   return byRepo;
 }
@@ -77,6 +91,9 @@ function buildNonPickupDraft(
     overlapTier: 1,
     overlapCost: 0,
     patienceEndsMs: null,
+    promotesAtMs: null,
+    boundPath: null,
+    boundPaths: [],
     expedited: item.priority === 1,
     target: item.target,
     memberWorkIds: [item.workId],
@@ -85,38 +102,139 @@ function buildNonPickupDraft(
   };
 }
 
-function capacityWaitItem(
+function capacityWaitReasons(
   draft: CandidateDraft,
   scope: "repo" | "global",
   nowMs: number,
-): WaitingItem {
+): { readonly reasons: WaitReason[]; readonly nextDeadlineMs: number | null } {
   const reasons: WaitReason[] = [];
+  let deadline: number | null = null;
   if (draft.overlapTier === 2) {
     reasons.push({
       code: "overlap-wait",
       cost: draft.overlapCost,
       patienceEndsAtMs: draft.patienceEndsMs,
     });
+    deadline = minDeadline(deadline, draft.patienceEndsMs, nowMs);
+  } else if (draft.overlapTier === 3 && draft.promotesAtMs !== null) {
+    reasons.push({
+      code: "overlap-bound",
+      boundPath: draft.boundPath ?? "",
+      boundPaths: draft.boundPaths,
+      cost: draft.overlapCost,
+      promotesAtMs: draft.promotesAtMs,
+    });
+    deadline = minDeadline(deadline, draft.promotesAtMs, nowMs);
   }
   reasons.push({ code: "capacity-limit", scope });
-  return {
-    workId: draft.item.workId,
-    repo: draft.repo.repo,
-    status: "waiting",
-    reasons,
-    nextDeadlineMs: minDeadline(null, draft.patienceEndsMs, nowMs),
-  };
+  return { reasons, nextDeadlineMs: deadline };
+}
+
+function pushDraftWait(
+  waiting: WaitingItem[],
+  draft: CandidateDraft,
+  status: WaitingItem["status"],
+  reasons: readonly WaitReason[],
+  nextDeadlineMs: number | null,
+): void {
+  for (const workId of draft.memberWorkIds) {
+    waiting.push({
+      workId,
+      repo: draft.repo.repo,
+      status,
+      reasons,
+      nextDeadlineMs,
+    });
+  }
 }
 
 function findConflictHolder(
   draft: CandidateDraft,
   claimedKeys: ReadonlyMap<string, string>,
 ): string | undefined {
+  const ownIds = new Set(draft.memberWorkIds);
   for (const target of draft.exclusiveTargets) {
     const holder = claimedKeys.get(exclusiveTargetKey(target));
-    if (holder !== undefined) return holder;
+    if (holder !== undefined && !ownIds.has(holder)) return holder;
   }
   return undefined;
+}
+
+function recordHostWithheld(
+  withheld: readonly HostTurnWithheld<
+    TurnOffer & { readonly draft: CandidateDraft }
+  >[],
+  waiting: WaitingItem[],
+): void {
+  for (const entry of withheld) {
+    const reason: WaitReason =
+      entry.code === "lane-paused"
+        ? {
+            code: "lane-paused",
+            lane: entry.lane as Exclude<typeof entry.lane, "unallocated">,
+          }
+        : { code: "unallocated-held", detail: entry.detail };
+    pushDraftWait(waiting, entry.offer.draft, "blocked", [reason], null);
+  }
+}
+
+function tryBlockDraftAdmission(
+  draft: CandidateDraft,
+  repoUsed: number,
+  admittedTotal: number,
+  globalLimit: number | undefined,
+  claimedKeys: ReadonlyMap<string, string>,
+  nowMs: number,
+  waiting: WaitingItem[],
+): boolean {
+  const repoLimit = draft.repo.maxOffers;
+  if (repoLimit !== undefined && repoUsed >= repoLimit) {
+    const cap = capacityWaitReasons(draft, "repo", nowMs);
+    pushDraftWait(waiting, draft, "waiting", cap.reasons, cap.nextDeadlineMs);
+    return true;
+  }
+  if (globalLimit !== undefined && admittedTotal >= globalLimit) {
+    const cap = capacityWaitReasons(draft, "global", nowMs);
+    pushDraftWait(waiting, draft, "waiting", cap.reasons, cap.nextDeadlineMs);
+    return true;
+  }
+  const holder = findConflictHolder(draft, claimedKeys);
+  if (holder !== undefined) {
+    pushDraftWait(
+      waiting,
+      draft,
+      "blocked",
+      [{ code: "exclusivity-held", holderWorkId: holder }],
+      null,
+    );
+    return true;
+  }
+  return false;
+}
+
+function buildOfferFromDraft(
+  draft: CandidateDraft,
+  nowMs: number,
+  offerTtlMs: number,
+): EligibleOffer {
+  return {
+    workId: draft.item.workId,
+    repo: draft.repo.repo,
+    actionKind: draft.item.actionKind,
+    target: draft.target,
+    evidenceRevision: effectiveEvidenceRevisionOf(draft.item),
+    evaluationGeneration: nextGenerationOf(draft.item),
+    expiresAtMs: nowMs + offerTtlMs,
+    attempt: draft.attempt,
+    memberWorkIds: draft.memberWorkIds,
+    exclusiveTargets: draft.exclusiveTargets,
+    lane: draft.lane,
+    objective: draft.objective,
+    overlapTier: draft.overlapTier,
+    overlapCost: draft.overlapCost,
+    expedited: draft.expedited,
+    reason: draft.reason,
+  };
 }
 
 function admitDrafts(
@@ -133,51 +251,35 @@ function admitDrafts(
 
   for (const draft of orderedDrafts) {
     const repoName = draft.repo.repo;
-    const repoLimit = draft.repo.maxOffers;
     const repoUsed = perRepoCount.get(repoName) ?? 0;
-
-    if (repoLimit !== undefined && repoUsed >= repoLimit) {
-      waiting.push(capacityWaitItem(draft, "repo", nowMs));
+    if (
+      tryBlockDraftAdmission(
+        draft,
+        repoUsed,
+        offers.length,
+        globalLimit,
+        claimedKeys,
+        nowMs,
+        waiting,
+      )
+    ) {
       continue;
     }
-    if (globalLimit !== undefined && offers.length >= globalLimit) {
-      waiting.push(capacityWaitItem(draft, "global", nowMs));
-      continue;
-    }
-    const holder = findConflictHolder(draft, claimedKeys);
-    if (holder !== undefined) {
-      waiting.push({
-        workId: draft.item.workId,
-        repo: repoName,
-        status: "blocked",
-        reasons: [{ code: "exclusivity-held", holderWorkId: holder }],
-        nextDeadlineMs: null,
-      });
-      continue;
-    }
-
     for (const target of draft.exclusiveTargets) {
       claimedKeys.set(exclusiveTargetKey(target), draft.item.workId);
     }
     perRepoCount.set(repoName, repoUsed + 1);
-    offers.push({
-      workId: draft.item.workId,
-      repo: repoName,
-      actionKind: draft.item.actionKind,
-      target: draft.target,
-      evidenceRevision: draft.item.evidenceRevision,
-      evaluationGeneration: nextGenerationOf(draft.item),
-      expiresAtMs: nowMs + offerTtlMs,
-      attempt: draft.attempt,
-      memberWorkIds: draft.memberWorkIds,
-      exclusiveTargets: draft.exclusiveTargets,
-      lane: draft.lane,
-      objective: draft.objective,
-      overlapTier: draft.overlapTier,
-      overlapCost: draft.overlapCost,
-      expedited: draft.expedited,
-      reason: draft.reason,
-    });
+    offers.push(buildOfferFromDraft(draft, nowMs, offerTtlMs));
+    // Record non-lead batch members only once the lead offer is actually admitted.
+    for (const memberId of draft.memberWorkIds.slice(1)) {
+      waiting.push({
+        workId: memberId,
+        repo: repoName,
+        status: "batched",
+        reasons: [{ code: "batched-with", leadWorkId: draft.item.workId }],
+        nextDeadlineMs: null,
+      });
+    }
   }
   return offers;
 }
@@ -226,10 +328,55 @@ function buildNextTurnState(
   };
 }
 
+/** Preserve existing overlap waits for open items not yet done (so brief pauses do not wipe history). */
+function seedNextWaits(
+  items: readonly WorkItemState[],
+  existingWaits: Readonly<Record<string, OverlapWait>>,
+): Record<string, OverlapWait> {
+  const openIds = new Set(
+    items.filter((i) => i.state !== "done").map((i) => i.workId),
+  );
+  const nextWaits: Record<string, OverlapWait> = {};
+  for (const [workId, wait] of Object.entries(existingWaits)) {
+    if (openIds.has(workId)) nextWaits[workId] = wait;
+  }
+  return nextWaits;
+}
+
+function collectRepoPickupDrafts(
+  pickupsByRepo: ReadonlyMap<string, EligiblePickupEntry[]>,
+  repoByName: ReadonlyMap<string, RepoState>,
+  existingWaits: Readonly<Record<string, OverlapWait>>,
+  nowMs: number,
+  nextWaits: Record<string, OverlapWait>,
+  waiting: WaitingItem[],
+): CandidateDraft[] {
+  const pickupDrafts: CandidateDraft[] = [];
+  const repoNames = [...pickupsByRepo.keys()].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const repoName of repoNames) {
+    const repo = repoByName.get(repoName);
+    const list = pickupsByRepo.get(repoName);
+    if (repo === undefined || list === undefined) continue;
+    pickupDrafts.push(
+      ...evaluateRepoPickups(
+        repo,
+        list,
+        existingWaits,
+        nowMs,
+        nextWaits,
+        waiting,
+      ),
+    );
+  }
+  return pickupDrafts;
+}
+
 function collectEligibleDrafts(
   sortedItems: readonly WorkItemState[],
   repoByName: ReadonlyMap<string, RepoState>,
-  repoItemsMap: ReadonlyMap<string, Map<string, WorkItemState>>,
+  repoItemsMap: ReadonlyMap<string, Map<string, WorkItemState[]>>,
   heldMap: ReadonlyMap<string, string>,
   existingWaits: Readonly<Record<string, OverlapWait>>,
   gateCtx: GateContext,
@@ -243,7 +390,7 @@ function collectEligibleDrafts(
   for (const item of sortedItems) {
     const repo = repoByName.get(item.repo);
     const repoMap =
-      repoItemsMap.get(item.repo) ?? new Map<string, WorkItemState>();
+      repoItemsMap.get(item.repo) ?? new Map<string, WorkItemState[]>();
     const gate = evaluateBaseGates(item, repo, repoMap, heldMap, gateCtx);
     if (gate.duty !== undefined) duties.push(gate.duty);
     if (!gate.eligible || repo === undefined) {
@@ -265,26 +412,17 @@ function collectEligibleDrafts(
     }
   }
 
-  const pickupDrafts: CandidateDraft[] = [];
-  const repoNames = [...pickupsByRepo.keys()].sort((a, b) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  for (const repoName of repoNames) {
-    const repo = repoByName.get(repoName);
-    const list = pickupsByRepo.get(repoName);
-    if (repo === undefined || list === undefined) continue;
-    pickupDrafts.push(
-      ...evaluateRepoPickups(
-        repo,
-        list,
-        existingWaits,
-        gateCtx.nowMs,
-        nextWaits,
-        waiting,
-      ),
-    );
-  }
-  return [...nonPickups, ...pickupDrafts];
+  return [
+    ...nonPickups,
+    ...collectRepoPickupDrafts(
+      pickupsByRepo,
+      repoByName,
+      existingWaits,
+      gateCtx.nowMs,
+      nextWaits,
+      waiting,
+    ),
+  ];
 }
 
 /**
@@ -320,16 +458,17 @@ export function evaluateEligibility(
     ]),
   );
 
+  const existingWaits = input.overlapWaits ?? {};
   const duties = collectRedBaseDuties(input.repos, gateCtx);
   const waiting: WaitingItem[] = [];
-  const nextWaits: Record<string, OverlapWait> = {};
+  const nextWaits = seedNextWaits(sortedItems, existingWaits);
 
   const allDrafts = collectEligibleDrafts(
     sortedItems,
     repoByName,
     indexItemsByRepo(sortedItems),
     heldMap,
-    input.overlapWaits ?? {},
+    existingWaits,
     gateCtx,
     duties,
     waiting,
@@ -355,6 +494,7 @@ export function evaluateEligibility(
     turnState: input.turnState,
     hostRanking: input.hostRanking,
   });
+  recordHostWithheld(turned.withheld, waiting);
 
   const offers = admitDrafts(
     turned.ordered.map((entry) => entry.draft),

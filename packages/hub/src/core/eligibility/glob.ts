@@ -1,9 +1,10 @@
 // Scope: portable repository-relative path glob matcher for overlap and
 // serialized-area evaluation. Pure TypeScript with zero runtime imports;
-// invalid globs fail closed (return false) rather than throwing.
+// exposes `globProblem` so callers fail closed on invalid configured globs.
 
 const WILDCARD_RE = /[*?[\]{}]/;
 const MAX_CACHED_GLOBS = 1024;
+const MAX_BRACE_DEPTH = 16;
 const compiledCache = new Map<string, RegExp | null>();
 
 function cachePattern(glob: string, compiled: RegExp | null): void {
@@ -32,64 +33,107 @@ function parseStar(
   pos: number,
 ): { readonly part: string; readonly step: number } {
   if (glob[pos + 1] !== "*") return { part: "[^/]*", step: 1 };
-  if (glob[pos + 2] === "/") return { part: "(?:[^]*/)?", step: 3 };
+  const atSegmentStart = pos === 0 || glob[pos - 1] === "/";
+  if (atSegmentStart && glob[pos + 2] === "/") {
+    return { part: "(?:[^]*/)?", step: 3 };
+  }
   return { part: "[^]*", step: 2 };
 }
 
 function parseCharClass(
   glob: string,
   pos: number,
-): { readonly part: string; readonly step: number } | null {
+): { readonly part: string; readonly step: number } | string {
   const invert = glob[pos + 1] === "!" || glob[pos + 1] === "^";
   const bodyStart = invert ? pos + 2 : pos + 1;
   const searchFrom = glob[bodyStart] === "]" ? bodyStart + 1 : bodyStart;
   const closePos = glob.indexOf("]", searchFrom);
   if (closePos < 0) return { part: "\\[", step: 1 };
   const raw = glob.slice(bodyStart, closePos);
-  if (!hasValidRanges(raw)) return null;
+  if (!hasValidRanges(raw)) return `invalid character range in [${raw}]`;
   const escaped = raw.replace(/[\\\]^]/g, "\\$&");
   const prefix = invert ? "^" : "";
   return { part: `(?!/)[${prefix}${escaped}]`, step: closePos - pos + 1 };
+}
+
+function stepBraceToken(
+  ch: string,
+  braceDepth: number,
+):
+  | {
+      readonly part: string;
+      readonly step: number;
+      readonly depthDelta: number;
+    }
+  | string
+  | null {
+  if (ch === "{") {
+    return braceDepth >= MAX_BRACE_DEPTH
+      ? "brace nesting exceeds limit"
+      : { part: "(?:", step: 1, depthDelta: 1 };
+  }
+  if (ch === "}" && braceDepth > 0)
+    return { part: ")", step: 1, depthDelta: -1 };
+  if (ch === "," && braceDepth > 0)
+    return { part: "|", step: 1, depthDelta: 0 };
+  return null;
 }
 
 function stepToken(
   glob: string,
   pos: number,
   braceDepth: number,
-): {
-  readonly part: string;
-  readonly step: number;
-  readonly depthDelta: number;
-} | null {
+):
+  | {
+      readonly part: string;
+      readonly step: number;
+      readonly depthDelta: number;
+    }
+  | string {
   const ch = glob[pos] as string;
   if (ch === "*") return { ...parseStar(glob, pos), depthDelta: 0 };
   if (ch === "[") {
     const parsed = parseCharClass(glob, pos);
-    return parsed === null ? null : { ...parsed, depthDelta: 0 };
+    return typeof parsed === "string" ? parsed : { ...parsed, depthDelta: 0 };
   }
   if (ch === "?") return { part: "[^/]", step: 1, depthDelta: 0 };
-  if (ch === "{") return { part: "(?:", step: 1, depthDelta: 1 };
-  if (ch === "}" && braceDepth > 0)
-    return { part: ")", step: 1, depthDelta: -1 };
-  if (ch === "," && braceDepth > 0)
-    return { part: "|", step: 1, depthDelta: 0 };
+  const brace = stepBraceToken(ch, braceDepth);
+  if (brace !== null) return brace;
   return { part: escapeRegexChar(ch), step: 1, depthDelta: 0 };
 }
 
-function compileGlob(glob: string): RegExp | null {
+function buildGlobSource(
+  glob: string,
+):
+  | { readonly ok: true; readonly source: string }
+  | { readonly ok: false; readonly problem: string } {
+  if (glob.trim() === "")
+    return { ok: false, problem: "glob must not be empty" };
   const parts: string[] = ["^"];
   let depth = 0;
   let pos = 0;
   while (pos < glob.length) {
     const token = stepToken(glob, pos, depth);
-    if (token === null) return null;
+    if (typeof token === "string") return { ok: false, problem: token };
     parts.push(token.part);
     depth += token.depthDelta;
     pos += token.step;
   }
-  if (depth !== 0) return null;
+  if (depth !== 0) return { ok: false, problem: "unclosed {" };
   parts.push("$");
-  return new RegExp(parts.join(""));
+  return { ok: true, source: parts.join("") };
+}
+
+/** Explain why `glob` is invalid, or return `null` when it compiles cleanly. */
+export function globProblem(glob: string): string | null {
+  const built = buildGlobSource(glob);
+  return built.ok ? null : built.problem;
+}
+
+function compileGlob(glob: string): RegExp | null {
+  const built = buildGlobSource(glob);
+  if (!built.ok) return null;
+  return new RegExp(built.source);
 }
 
 function lookupCompiled(glob: string): RegExp | null {
@@ -124,6 +168,54 @@ export function bareDir(dir: string): string {
   return dir.slice(0, end);
 }
 
+function splitFirstBraceGroup(glob: string): {
+  readonly prefix: string;
+  readonly parts: readonly string[];
+  readonly suffix: string;
+} | null {
+  const open = glob.indexOf("{");
+  if (open < 0) return null;
+  let depth = 0;
+  let start = open + 1;
+  const parts: string[] = [];
+  for (let i = open; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        parts.push(glob.slice(start, i));
+        return {
+          prefix: glob.slice(0, open),
+          parts,
+          suffix: glob.slice(i + 1),
+        };
+      }
+    } else if (ch === "," && depth === 1) {
+      parts.push(glob.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return null;
+}
+
+/** Expand top-level `{a,b}` brace groups (bounded) so slashes inside braces split cleanly. */
+function expandTopLevelBraces(glob: string, limit = 64): string[] {
+  const group = splitFirstBraceGroup(glob);
+  if (group === null) return [glob];
+  const out: string[] = [];
+  for (const part of group.parts) {
+    const expanded = expandTopLevelBraces(
+      `${group.prefix}${part}${group.suffix}`,
+      limit - out.length,
+    );
+    out.push(...expanded);
+    if (out.length >= limit) return out.slice(0, limit);
+  }
+  return out;
+}
+
 function segmentMatchesLiteral(pattern: string, literal: string): boolean {
   if (!WILDCARD_RE.test(pattern)) return pattern === literal;
   return matchesGlob(literal, pattern);
@@ -149,10 +241,7 @@ function prefixCompatible(
   return prefixCompatible(pattern, dirSegments, pi + 1, di + 1);
 }
 
-/** Whether `glob` can match a path under `dir` (a directory without trailing `/`). */
-export function globReachesDir(glob: string, dir: string): boolean {
-  const cleanDir = bareDir(dir);
-  if (cleanDir === "") return true;
+function singleGlobReachesDir(glob: string, cleanDir: string): boolean {
   if (!WILDCARD_RE.test(glob)) return glob.startsWith(`${cleanDir}/`);
   const fixed = staticDir(glob);
   if (fixed === cleanDir || fixed.startsWith(`${cleanDir}/`)) return true;
@@ -168,12 +257,25 @@ export function globReachesDir(glob: string, dir: string): boolean {
   return prefixCompatible(glob.split("/"), cleanDir.split("/"), 0, 0);
 }
 
+/** Whether `glob` can match a path under `dir` (a directory without trailing `/`). */
+export function globReachesDir(glob: string, dir: string): boolean {
+  const cleanDir = bareDir(dir);
+  if (cleanDir === "") return true;
+  return expandTopLevelBraces(glob).some((branch) =>
+    singleGlobReachesDir(branch, cleanDir),
+  );
+}
+
 /** Whether two globs can match at least one common path. */
 export function globsMeet(a: string, b: string): boolean {
   if (!WILDCARD_RE.test(a)) return a === b || matchesGlob(a, b);
   if (!WILDCARD_RE.test(b)) return matchesGlob(b, a);
-  const da = staticDir(a);
-  const db = staticDir(b);
-  if (da === "" || db === "") return true;
-  return globReachesDir(a, db) || globReachesDir(b, da);
+  return expandTopLevelBraces(a).some((ba) =>
+    expandTopLevelBraces(b).some((bb) => {
+      const da = staticDir(ba);
+      const db = staticDir(bb);
+      if (da === "" || db === "") return true;
+      return singleGlobReachesDir(ba, db) || singleGlobReachesDir(bb, da);
+    }),
+  );
 }

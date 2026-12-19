@@ -165,7 +165,6 @@ function replayWithEvaluator(scenario: ParityCase) {
 
   let hubUp = true;
   let fleetState: "running" | "stopped" = "running";
-  let lastResult = evaluateEligibility({ nowMs: baseMs, repos: [], items: [] });
 
   const buildInput = (nowMs: number) => {
     const coordinatorGrant = grants.get("coordinator") ?? new Set<string>();
@@ -215,7 +214,6 @@ function replayWithEvaluator(scenario: ParityCase) {
   const stepEvaluate = (nowMs: number) => {
     const input = buildInput(nowMs);
     const result = evaluateEligibility(input);
-    lastResult = result;
 
     // Emit due human-decision notices.
     for (const duty of result.duties) {
@@ -339,7 +337,7 @@ function replayWithEvaluator(scenario: ParityCase) {
 
   // Re-evaluate once at the end to collect final statuses & blockers from the evaluator.
   const finalMs = baseMs + ((scenario.events.at(-1)?.at ?? 0) + 1) * 1_000;
-  lastResult = evaluateEligibility(buildInput(finalMs));
+  const lastResult = evaluateEligibility(buildInput(finalMs));
   const waitingById = new Map(lastResult.waiting.map((w) => [w.workId, w]));
   const coordinatorGrant = grants.get("coordinator") ?? new Set<string>();
 

@@ -2,11 +2,12 @@
 // (`plugin/dispatch/lib/apply-order.ts`, `weighted-turn.ts`, `ranker.ts#weightedWalk`).
 // Pure and deterministic: prevents a large backlog in one repository or launch
 // group from starving other repositories.
-import { isWeightedLane, weightedWalk } from "./ranking.ts";
+import { isWeightedLane, laneShares, weightedWalk } from "./ranking.ts";
 import {
   type PriorityLane,
   type RankingPolicy,
   type TurnState,
+  type UnallocatedPolicy,
   WEIGHTED_LANES,
   type WeightedLane,
   type WorkActionKind,
@@ -21,6 +22,13 @@ export interface TurnOffer {
   readonly lane: PriorityLane | "unallocated";
   readonly memberCount: number;
   readonly expedited: boolean;
+}
+
+export interface HostTurnWithheld<T extends TurnOffer> {
+  readonly offer: T;
+  readonly code: "lane-paused" | "unallocated-held";
+  readonly lane: WeightedLane | "unallocated";
+  readonly detail: string;
 }
 
 /** Whether an action belongs to the `drives` (PR follow-through) or `background` (pickup) group. */
@@ -85,24 +93,18 @@ function selectWeightedRepo(
   return activeRepos[activeRepos.length - 1] as string;
 }
 
-function pickNextRepo(
-  activeRepos: readonly string[],
-  weights: Readonly<Record<string, number>>,
-  launchCounts: Readonly<Record<string, number>>,
-  rrCursor: number,
-): { readonly repo: string; readonly usedRoundRobin: boolean } {
-  const activeWeights = activeRepos.map((repo) => repoWeightOf(weights, repo));
-  const firstWeight = activeWeights[0] as number;
-  if (activeWeights.every((w) => Math.abs(w - firstWeight) < 1e-9)) {
-    return {
-      repo: activeRepos[rrCursor % activeRepos.length] as string,
-      usedRoundRobin: true,
-    };
+function nextRoundRobinIndex(
+  orderedRepos: readonly string[],
+  queuesByRepo: ReadonlyMap<string, readonly unknown[]>,
+  startCursor: number,
+): number {
+  const len = orderedRepos.length;
+  for (let offset = 0; offset < len; offset++) {
+    const idx = (startCursor + offset) % len;
+    const repo = orderedRepos[idx] as string;
+    if ((queuesByRepo.get(repo)?.length ?? 0) > 0) return idx;
   }
-  return {
-    repo: selectWeightedRepo(activeRepos, activeWeights, launchCounts),
-    usedRoundRobin: false,
-  };
+  return -1;
 }
 
 function interleaveByRepository<T extends TurnOffer>(
@@ -118,12 +120,28 @@ function interleaveByRepository<T extends TurnOffer>(
       (repo) => (queuesByRepo.get(repo)?.length ?? 0) > 0,
     );
     if (activeRepos.length === 0) break;
-    const picked = pickNextRepo(activeRepos, weights, launchCounts, rrCursor);
-    if (picked.usedRoundRobin) rrCursor += 1;
-    const next = queuesByRepo.get(picked.repo)?.shift();
+    const activeWeights = activeRepos.map((repo) =>
+      repoWeightOf(weights, repo),
+    );
+    const firstWeight = activeWeights[0] as number;
+    const equalWeights = activeWeights.every(
+      (w) => Math.abs(w - firstWeight) < 1e-9,
+    );
+
+    let chosenRepo: string;
+    if (equalWeights) {
+      const idx = nextRoundRobinIndex(orderedRepos, queuesByRepo, rrCursor);
+      if (idx < 0) break;
+      chosenRepo = orderedRepos[idx] as string;
+      rrCursor = (idx + 1) % orderedRepos.length;
+    } else {
+      chosenRepo = selectWeightedRepo(activeRepos, activeWeights, launchCounts);
+    }
+
+    const next = queuesByRepo.get(chosenRepo)?.shift();
     if (next === undefined) break;
     out.push(next);
-    launchCounts[picked.repo] = (launchCounts[picked.repo] ?? 0) + 1;
+    launchCounts[chosenRepo] = (launchCounts[chosenRepo] ?? 0) + 1;
   }
   return out;
 }
@@ -141,25 +159,76 @@ function buildRepoQueues<T extends TurnOffer>(
   return queues;
 }
 
+function hostWithholdReason<T extends TurnOffer>(
+  item: T,
+  pausedLanes: ReadonlySet<WeightedLane>,
+  unallocatedPolicy: UnallocatedPolicy,
+): HostTurnWithheld<T> | null {
+  if (
+    !item.expedited &&
+    isWeightedLane(item.lane) &&
+    pausedLanes.has(item.lane)
+  ) {
+    return {
+      offer: item,
+      code: "lane-paused",
+      lane: item.lane,
+      detail: `lane ${item.lane} is out of rotation (weight 0 or unreadable)`,
+    };
+  }
+  if (
+    item.lane === "unallocated" &&
+    (unallocatedPolicy === "hold" ||
+      (unallocatedPolicy === "hold-unless-urgent" && !item.expedited))
+  ) {
+    return {
+      offer: item,
+      code: "unallocated-held",
+      lane: "unallocated",
+      detail: `unallocated work is held by policy (${unallocatedPolicy})`,
+    };
+  }
+  return null;
+}
+
 function interleaveHostPrioritized<T extends TurnOffer>(
   orderedRepos: readonly string[],
   items: readonly T[],
   hostRanking: RankingPolicy,
   weights: Readonly<Record<string, number>>,
   launchCounts: Record<string, number>,
-): T[] {
+): { readonly ordered: T[]; readonly withheld: HostTurnWithheld<T>[] } {
+  const shares = laneShares(hostRanking.weights);
+  const pausedLanes = new Set<WeightedLane>(
+    WEIGHTED_LANES.filter((lane) => shares[lane] === 0),
+  );
+  const unallocatedPolicy = hostRanking.unallocatedPolicy ?? "start";
+  const kept: T[] = [];
+  const withheld: HostTurnWithheld<T>[] = [];
+  for (const item of items) {
+    const held = hostWithholdReason(item, pausedLanes, unallocatedPolicy);
+    if (held !== null) withheld.push(held);
+    else kept.push(item);
+  }
+
   const byLane = (filter: (item: T) => boolean): T[] =>
     interleaveByRepository(
       orderedRepos,
-      buildRepoQueues(orderedRepos, items.filter(filter)),
+      buildRepoQueues(orderedRepos, kept.filter(filter)),
       weights,
-      { ...launchCounts },
+      launchCounts,
     );
 
-  const urgent = byLane((i) => i.lane === "urgent");
-  const bugHigh = byLane((i) => i.lane === "bug-high");
+  const urgent = byLane((i) => i.lane === "urgent" || i.expedited);
+  const urgentIds = new Set(urgent.map((i) => i.workId));
+  const bugHigh = byLane(
+    (i) => !urgentIds.has(i.workId) && i.lane === "bug-high",
+  );
   const weightedQueues = new Map<WeightedLane, T[]>(
-    WEIGHTED_LANES.map((lane) => [lane, byLane((i) => i.lane === lane)]),
+    WEIGHTED_LANES.map((lane) => [
+      lane,
+      byLane((i) => !urgentIds.has(i.workId) && i.lane === lane),
+    ]),
   );
   const weighted = weightedWalk(
     weightedQueues,
@@ -168,44 +237,19 @@ function interleaveHostPrioritized<T extends TurnOffer>(
   );
   const unallocated = byLane(
     (i) =>
-      i.lane !== "urgent" && i.lane !== "bug-high" && !isWeightedLane(i.lane),
+      !urgentIds.has(i.workId) &&
+      i.lane !== "bug-high" &&
+      !isWeightedLane(i.lane),
   );
-  const result = [...urgent, ...bugHigh, ...weighted, ...unallocated];
-  for (const entry of result) {
-    launchCounts[entry.repo] = (launchCounts[entry.repo] ?? 0) + 1;
-  }
-  return result;
-}
-
-function orderGroup<T extends TurnOffer>(
-  group: LaunchGroup,
-  groupOffers: readonly T[],
-  rotatedRepos: readonly string[],
-  weights: Readonly<Record<string, number>>,
-  launchCounts: Record<string, number>,
-  hostRanking: RankingPolicy | undefined,
-): T[] {
-  if (groupOffers.length === 0) return [];
-  if (group === "background" && hostRanking?.enforce === true) {
-    return interleaveHostPrioritized(
-      rotatedRepos,
-      groupOffers,
-      hostRanking,
-      weights,
-      launchCounts,
-    );
-  }
-  return interleaveByRepository(
-    rotatedRepos,
-    buildRepoQueues(rotatedRepos, groupOffers),
-    weights,
-    launchCounts,
-  );
+  return {
+    ordered: [...urgent, ...bugHigh, ...weighted, ...unallocated],
+    withheld,
+  };
 }
 
 /**
  * Order eligible offers across repositories with fair turn-sharing and return
- * the next persisted `TurnState`.
+ * the ordered offers, any offers withheld by `hostRanking`, and the next `TurnState`.
  */
 export function orderAcrossRepositories<T extends TurnOffer>(input: {
   readonly offers: readonly T[];
@@ -213,34 +257,53 @@ export function orderAcrossRepositories<T extends TurnOffer>(input: {
   readonly repoWeights?: Readonly<Record<string, number>> | undefined;
   readonly turnState?: TurnState | undefined;
   readonly hostRanking?: RankingPolicy | undefined;
-}): { readonly ordered: T[]; readonly nextTurnState: TurnState } {
+}): {
+  readonly ordered: T[];
+  readonly withheld: HostTurnWithheld<T>[];
+  readonly nextTurnState: TurnState;
+} {
   const turnIndex = input.turnState?.turnIndex ?? 0;
   const launchCounts: Record<string, number> = {
     ...(input.turnState?.repoLaunchCount ?? {}),
   };
   const weights = input.repoWeights ?? {};
-  const uniqueRepos = [...new Set(input.repoOrder)].sort((a, b) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
+  // Include any offer's repo missing from `repoOrder` so no offer is dropped.
+  const uniqueRepos = [
+    ...new Set([...input.repoOrder, ...input.offers.map((o) => o.repo)]),
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const rotatedRepos = rotateRepositories(uniqueRepos, turnIndex);
+
   const ordered: T[] = [];
+  const withheld: HostTurnWithheld<T>[] = [];
   for (const group of launchGroupOrder(turnIndex)) {
     const groupOffers = input.offers.filter(
       (offer) => launchGroupOf(offer.actionKind) === group,
     );
-    ordered.push(
-      ...orderGroup(
-        group,
-        groupOffers,
+    if (groupOffers.length === 0) continue;
+    if (group === "background" && input.hostRanking?.enforce === true) {
+      const res = interleaveHostPrioritized(
         rotatedRepos,
+        groupOffers,
+        input.hostRanking,
         weights,
         launchCounts,
-        input.hostRanking,
-      ),
-    );
+      );
+      ordered.push(...res.ordered);
+      withheld.push(...res.withheld);
+    } else {
+      ordered.push(
+        ...interleaveByRepository(
+          rotatedRepos,
+          buildRepoQueues(rotatedRepos, groupOffers),
+          weights,
+          launchCounts,
+        ),
+      );
+    }
   }
   return {
     ordered,
+    withheld,
     nextTurnState: {
       turnIndex: ordered.length > 0 ? turnIndex + 1 : turnIndex,
       repoLaunchCount: launchCounts,

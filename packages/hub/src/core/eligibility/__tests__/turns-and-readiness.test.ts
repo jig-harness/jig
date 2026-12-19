@@ -148,6 +148,83 @@ describe("fair cross-repository turn-sharing", () => {
       "org/a#pr-1",
     ]);
   });
+
+  test("round-robin does not skip a sibling when a repo drains and includes repos missing from repoOrder", () => {
+    const rr = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "a1"),
+        offer("org/a", "a2"),
+        offer("org/b", "b1"),
+        offer("org/c", "c1"),
+        offer("org/c", "c2"),
+      ],
+      repoOrder: ["org/a", "org/b", "org/c"],
+      turnState: { turnIndex: 0 },
+    });
+    // When org/b drains after b1, org/c still gets c1 before org/a takes a2.
+    expect(rr.ordered.map((o) => o.workId)).toEqual([
+      "org/a#a1",
+      "org/b#b1",
+      "org/c#c1",
+      "org/a#a2",
+      "org/c#c2",
+    ]);
+
+    const missingOrder = orderAcrossRepositories({
+      offers: [offer("org/a", "a1"), offer("org/unlisted", "u1")],
+      repoOrder: ["org/a"],
+      turnState: { turnIndex: 0 },
+    });
+    expect(missingOrder.ordered.map((o) => o.workId)).toEqual([
+      "org/a#a1",
+      "org/unlisted#u1",
+    ]);
+  });
+
+  test("hostRanking surfaces paused lanes and held unallocated offers in withheld and honors expedited", () => {
+    const res = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "p-tactical", {
+          actionKind: "pickup",
+          lane: "tactical",
+        }),
+        offer("org/a", "p-unalloc", {
+          actionKind: "pickup",
+          lane: "unallocated",
+        }),
+        offer("org/b", "p-core", { actionKind: "pickup", lane: "core" }),
+        offer("org/b", "p-exp", {
+          actionKind: "pickup",
+          lane: "tactical",
+          expedited: true,
+        }),
+      ],
+      repoOrder: ["org/a", "org/b"],
+      turnState: { turnIndex: 1 },
+      hostRanking: {
+        enforce: true,
+        weights: { core: 100, tactical: 0, peripheral: 0, "bug-other": 0 },
+        unallocatedPolicy: "hold",
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+      },
+    });
+    expect(res.ordered.map((o) => o.workId)).toEqual([
+      "org/b#p-exp",
+      "org/b#p-core",
+    ]);
+    expect(res.withheld).toEqual([
+      expect.objectContaining({
+        code: "lane-paused",
+        lane: "tactical",
+        offer: expect.objectContaining({ workId: "org/a#p-tactical" }),
+      }),
+      expect.objectContaining({
+        code: "unallocated-held",
+        offer: expect.objectContaining({ workId: "org/a#p-unalloc" }),
+      }),
+    ]);
+  });
 });
 
 describe("pull-request merge-readiness projection", () => {

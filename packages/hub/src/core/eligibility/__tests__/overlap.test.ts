@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { globReachesDir, globsMeet, matchesGlob } from "../glob.ts";
 import {
+  globProblem,
+  globReachesDir,
+  globsMeet,
+  matchesGlob,
+} from "../glob.ts";
+import {
+  advanceMemberWait,
+  canonicalFootprint,
   combinedFootprint,
   combinedWait,
   createOverlapModel,
@@ -288,5 +295,62 @@ describe("serialized area holds", () => {
       ],
     });
     expect(held.get("urgent-2")?.behind).toBe("pickup-1");
+  });
+
+  test("handles mid-segment **, brace alternations with slashes, trailing-slash dir normalization, and per-member waits", () => {
+    expect(globProblem("packages/hub/**")).toBeNull();
+    expect(globProblem("")).not.toBeNull();
+    expect(globProblem("packages/{a,b")).not.toBeNull();
+    expect(globProblem("src/[z-a].ts")).not.toBeNull();
+
+    // Mid-segment `**/` must not erase the preceding literal prefix `foo`.
+    expect(matchesGlob("src/foobar/bar.ts", "src/foo**/bar.ts")).toBe(true);
+    expect(matchesGlob("src/foo/sub/bar.ts", "src/foo**/bar.ts")).toBe(true);
+    expect(matchesGlob("src/bar.ts", "src/foo**/bar.ts")).toBe(false);
+
+    // Brace alternations containing `/` work in dir reachability and glob intersection.
+    expect(
+      globReachesDir("{packages/hub,packages/cli}/index.ts", "packages/cli"),
+    ).toBe(true);
+    expect(
+      globReachesDir("{packages/hub,packages/cli}/index.ts", "packages/web"),
+    ).toBe(false);
+    expect(
+      globsMeet("{packages/hub,packages/cli}/index.ts", "packages/cli/**/*.ts"),
+    ).toBe(true);
+
+    // `dirs` entries without a trailing slash normalize to `dir/` and never prefix-match sibling dirs.
+    const model = createOverlapModel({ settings: { boundPatienceMs: 10_000 } });
+    expect(canonicalFootprint(fp([], ["packages/hub"]), model).dirs).toEqual([
+      "packages/hub/",
+    ]);
+    expect(
+      reachesArea(fp([], ["packages/hub"]), "hub-extra", {
+        areaGlobs: (area) =>
+          area === "hub-extra" ? ["packages/hub-extra/**"] : [],
+      }),
+    ).toBe(false);
+
+    // Per-member wait updates do not copy another member's prior promotion onto a fresh member.
+    const freshWait = advanceMemberWait(
+      undefined,
+      3,
+      false,
+      1_000,
+      model.settings,
+    );
+    expect(freshWait).toEqual({
+      sinceMs: 1_000,
+      tier3SinceMs: 1_000,
+      promotedMs: null,
+    });
+    const promotedWait = advanceMemberWait(
+      { sinceMs: 0, tier3SinceMs: 0, promotedMs: null },
+      3,
+      false,
+      20_000,
+      model.settings,
+    );
+    expect(promotedWait?.promotedMs).toBe(20_000);
   });
 });

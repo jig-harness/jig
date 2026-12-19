@@ -32,17 +32,29 @@ export function cleanNumber(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
-/** Normalized shares of weighted lanes; weight 0 or null has share 0 (out of rotation). */
+function positiveWeight(value: number | null | undefined): number {
+  return value !== null &&
+    value !== undefined &&
+    Number.isFinite(value) &&
+    value > 0
+    ? value
+    : 0;
+}
+
+/** Normalized shares of weighted lanes; non-positive, non-finite or null weight has share 0 (out of rotation). */
 export function laneShares(
   weights: Readonly<Record<WeightedLane, number | null>>,
 ): Record<WeightedLane, number> {
-  const total = WEIGHTED_LANES.reduce(
-    (sum, lane) => sum + (weights[lane] ?? 0),
-    0,
-  );
+  const clamped = {} as Record<WeightedLane, number>;
+  let total = 0;
+  for (const lane of WEIGHTED_LANES) {
+    const w = positiveWeight(weights[lane]);
+    clamped[lane] = w;
+    total += w;
+  }
   const out = {} as Record<WeightedLane, number>;
   for (const lane of WEIGHTED_LANES) {
-    out[lane] = total > 0 ? (weights[lane] ?? 0) / total : 0;
+    out[lane] = total > 0 ? clamped[lane] / total : 0;
   }
   return out;
 }

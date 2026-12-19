@@ -168,4 +168,36 @@ describe("work-batch grouping", () => {
     // Budget fits lead + 1 sibling -> `same-file` beats `same-epic` and `other-dir`.
     expect(groups[0]?.memberItemIds).toEqual(["lead", "same-file"]);
   });
+
+  test("splits non-contiguous batches when enforceOrderContiguity is enabled", () => {
+    const model = createOverlapModel({});
+    const ordered = [
+      item("1", { size: "small", areas: ["core"], lane: "core" }),
+      item("2", { size: "small", areas: ["docs"], lane: "tactical" }),
+      item("3", { size: "small", areas: ["core"], lane: "core" }),
+    ];
+    const nonContiguous = batchPickups(ordered, {
+      policy: POLICY,
+      inFlight: [],
+      overlapModel: model,
+      enforceOrderContiguity: false,
+    });
+    expect(nonContiguous.map((g) => g.memberItemIds)).toEqual([
+      ["1", "3"],
+      ["2"],
+    ]);
+
+    const contiguous = batchPickups(ordered, {
+      policy: POLICY,
+      inFlight: [],
+      overlapModel: model,
+      enforceOrderContiguity: true,
+    });
+    // Item `2` sits between `1` and `3`, so `3` cannot leapfrog `2` into `1`'s batch.
+    expect(contiguous.map((g) => g.memberItemIds)).toEqual([
+      ["1"],
+      ["2"],
+      ["3"],
+    ]);
+  });
 });

@@ -333,6 +333,7 @@ export type WaitReason =
     }
   | { readonly code: "stopped"; readonly scope: "item" | "repo" }
   | { readonly code: "red-base" }
+  | { readonly code: "missing-base-sha" }
   | { readonly code: "decision-pending"; readonly question: string }
   | {
       readonly code: "active-lease";

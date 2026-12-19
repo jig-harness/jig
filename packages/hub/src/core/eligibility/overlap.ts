@@ -163,21 +163,30 @@ export function createOverlapModel(input: {
   };
 }
 
-/** Canonical footprint with deduplicated paths and ignored paths stripped. */
+function normalizeDir(dir: string): string | null {
+  const clean = bareDir(dir);
+  return clean === "" ? null : `${clean}/`;
+}
+
+/** Canonical footprint with deduplicated paths, normalized trailing dir slashes, and ignored paths stripped. */
 export function canonicalFootprint(
   footprint: Footprint,
   model: OverlapModel,
 ): Footprint {
+  const rawDirs = [
+    ...footprint.dirs,
+    ...footprint.files.filter((f) => f.endsWith("/")),
+  ];
+  const dirs = unique(
+    rawDirs.map(normalizeDir).filter((d): d is string => d !== null),
+  ).filter((d) => !model.ignored(d));
   return {
     known: footprint.known,
     ...(footprint.incomplete === true ? { incomplete: true } : {}),
     files: unique(footprint.files).filter(
       (f) => !f.endsWith("/") && !model.ignored(f),
     ),
-    dirs: unique([
-      ...footprint.dirs,
-      ...footprint.files.filter((f) => f.endsWith("/")),
-    ]).filter((d) => !model.ignored(`${bareDir(d)}/`)),
+    dirs,
     areas: unique(footprint.areas),
   };
 }
@@ -256,10 +265,11 @@ export function reachesArea(
 ): boolean {
   if (!footprint.known) return false;
   const target: Element = { kind: "area", key: area };
-  const dirs = [
-    ...footprint.dirs,
-    ...footprint.files.filter((f) => f.endsWith("/")),
-  ];
+  const dirs = unique(
+    [...footprint.dirs, ...footprint.files.filter((f) => f.endsWith("/"))]
+      .map(normalizeDir)
+      .filter((d): d is string => d !== null),
+  );
   const files = footprint.files.filter((f) => !f.endsWith("/"));
   return elementsOf({ ...footprint, files, dirs }).some(
     (e) => holdsElement(target, e, model) || holdsElement(e, target, model),
@@ -569,8 +579,23 @@ export function walkOverlap(
   return placed;
 }
 
-const isOpenEnded = (footprint: Footprint): boolean =>
+/** Compute one member's individual next wait (never inheriting another batch member's earlier wait). */
+export function advanceMemberWait(
+  previous: OverlapWait | undefined,
+  raw: OverlapTier,
+  expedited: boolean,
+  nowMs: number,
+  settings: OverlapSettings,
+): OverlapWait | null {
+  if (expedited) return previous ?? null;
+  return nextWaitOf(previous, raw, nowMs, settings);
+}
+
+/** Whether a candidate's footprint cannot exclude any serialized area (unknown or incomplete batch). */
+export const isOpenEndedFootprint = (footprint: Footprint): boolean =>
   !footprint.known || footprint.incomplete === true;
+
+const isOpenEnded = isOpenEndedFootprint;
 
 function serialHoldReason(
   area: string,

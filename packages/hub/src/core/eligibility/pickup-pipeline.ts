@@ -11,16 +11,19 @@ import {
   defaultExclusiveTargets,
   isExpeditedPickup,
   minDeadline,
+  resolvedPickupBaseSha,
 } from "./gates.ts";
+import { globProblem } from "./glob.ts";
 import {
+  advanceMemberWait,
   combinedWait,
   createOverlapModel,
   type OverlapCandidate,
   type OverlapModel,
+  overlapTurns,
   patienceKeyOf,
   type PlacedOverlap,
   serialPickupHolds,
-  walkOverlap,
 } from "./overlap.ts";
 import { type RankedItem, rankItems } from "./ranking.ts";
 import {
@@ -32,6 +35,7 @@ import {
   type RepoState,
   UNKNOWN_FOOTPRINT,
   type WaitingItem,
+  type WaitReason,
   type WorkItemState,
 } from "./types.ts";
 
@@ -44,6 +48,9 @@ export interface CandidateDraft {
   readonly overlapTier: OverlapTier;
   readonly overlapCost: number;
   readonly patienceEndsMs: number | null;
+  readonly promotesAtMs: number | null;
+  readonly boundPath: string | null;
+  readonly boundPaths: readonly string[];
   readonly expedited: boolean;
   readonly target: WorkOfferTarget;
   readonly memberWorkIds: readonly string[];
@@ -56,14 +63,32 @@ export interface EligiblePickupEntry {
   readonly attempt: number;
 }
 
+/** Validate configured repo globs (`areaGlobs`, `overlap.ignore`) so malformed patterns fail closed. */
+function invalidRepoGlobReason(repo: RepoState): string | null {
+  for (const pattern of repo.overlap?.ignore ?? []) {
+    const problem = globProblem(pattern);
+    if (problem !== null) {
+      return `invalid overlap.ignore glob "${pattern}": ${problem}`;
+    }
+  }
+  for (const [area, patterns] of Object.entries(repo.areaGlobs ?? {})) {
+    for (const pattern of patterns) {
+      const problem = globProblem(pattern);
+      if (problem !== null) {
+        return `invalid areaGlobs[${area}] glob "${pattern}": ${problem}`;
+      }
+    }
+  }
+  return null;
+}
+
 function buildPickupTarget(
   lead: WorkItemState,
   memberItemIds: readonly string[],
   repo: RepoState,
 ): WorkOfferTarget {
   if (lead.target.targetKind !== "pickup") return lead.target;
-  const baseSha =
-    lead.target.baseSha || repo.defaultBranchSha || "0".repeat(40);
+  const baseSha = resolvedPickupBaseSha(lead, repo) ?? lead.target.baseSha;
   if (memberItemIds.length > 1) {
     return {
       targetKind: "pickup",
@@ -82,6 +107,25 @@ function buildPickupTarget(
   };
 }
 
+function pushGroupWait(
+  waiting: WaitingItem[],
+  repoName: string,
+  memberWorkIds: readonly string[],
+  status: WaitingItem["status"],
+  reasons: readonly WaitReason[],
+  nextDeadlineMs: number | null,
+): void {
+  for (const workId of memberWorkIds) {
+    waiting.push({
+      workId,
+      repo: repoName,
+      status,
+      reasons,
+      nextDeadlineMs,
+    });
+  }
+}
+
 function applySerialHolds(
   repo: RepoState,
   groups: readonly BatchGroup[],
@@ -90,20 +134,18 @@ function applySerialHolds(
   overlapModel: OverlapModel,
   waiting: WaitingItem[],
 ): BatchGroup[] {
-  if (repo.serializedUndecidedReason != null) {
+  const undecidedReason =
+    repo.serializedUndecidedReason ?? invalidRepoGlobReason(repo);
+  if (undecidedReason !== null) {
     for (const group of groups) {
-      waiting.push({
-        workId: group.leadWorkId,
-        repo: repo.repo,
-        status: "blocked",
-        reasons: [
-          {
-            code: "serialized-undecided",
-            detail: repo.serializedUndecidedReason,
-          },
-        ],
-        nextDeadlineMs: null,
-      });
+      pushGroupWait(
+        waiting,
+        repo.repo,
+        group.memberWorkIds,
+        "blocked",
+        [{ code: "serialized-undecided", detail: undecidedReason }],
+        null,
+      );
     }
     return [];
   }
@@ -124,11 +166,12 @@ function applySerialHolds(
   return groups.filter((group) => {
     const hold = serialHeld.get(group.leadWorkId);
     if (hold === undefined) return true;
-    waiting.push({
-      workId: group.leadWorkId,
-      repo: repo.repo,
-      status: "blocked",
-      reasons: [
+    pushGroupWait(
+      waiting,
+      repo.repo,
+      group.memberWorkIds,
+      "blocked",
+      [
         {
           code: "serialized-hold",
           area: hold.area,
@@ -136,8 +179,8 @@ function applySerialHolds(
           unknown: hold.unknown,
         },
       ],
-      nextDeadlineMs: null,
-    });
+      null,
+    );
     return false;
   });
 }
@@ -169,12 +212,37 @@ function draftFromPlaced(
     overlapTier: placed.tier,
     overlapCost: placed.evaluation.cost,
     patienceEndsMs: placed.patienceEndsMs,
+    promotesAtMs: placed.promotesAtMs,
+    boundPath: placed.evaluation.bound?.path ?? null,
+    boundPaths: placed.evaluation.boundPaths,
     expedited: placed.expedited,
     target: buildPickupTarget(entry.item, group.memberItemIds, repo),
     memberWorkIds: group.memberWorkIds,
     exclusiveTargets,
     reason: `${rankInfo.reason} (tier ${placed.tier})${batchSuffix}`,
   };
+}
+
+function recordMemberWaits(
+  group: BatchGroup,
+  placed: PlacedOverlap,
+  existingWaits: Readonly<Record<string, OverlapWait>>,
+  overlapModel: OverlapModel,
+  nowMs: number,
+  nextWaits: Record<string, OverlapWait>,
+): void {
+  // Update each member from its own prior wait so a new batch member never inherits another's promotion.
+  for (const memberId of group.memberWorkIds) {
+    const updated = advanceMemberWait(
+      existingWaits[memberId],
+      placed.raw,
+      placed.expedited,
+      nowMs,
+      overlapModel.settings,
+    );
+    if (updated !== null) nextWaits[memberId] = updated;
+    else delete nextWaits[memberId];
+  }
 }
 
 function recordPlacedOverlap(
@@ -185,23 +253,28 @@ function recordPlacedOverlap(
   repo: RepoState,
   byWorkId: ReadonlyMap<string, EligiblePickupEntry>,
   overlapModel: OverlapModel,
+  existingWaits: Readonly<Record<string, OverlapWait>>,
   nowMs: number,
   nextWaits: Record<string, OverlapWait>,
   waiting: WaitingItem[],
 ): CandidateDraft | null {
-  if (placed.wait !== null) {
-    for (const memberId of group.memberWorkIds) {
-      nextWaits[memberId] = placed.wait;
-    }
-  }
+  recordMemberWaits(
+    group,
+    placed,
+    existingWaits,
+    overlapModel,
+    nowMs,
+    nextWaits,
+  );
   if (overlapModel.settings.holdTier3 === true && placed.tier === 3) {
     const promotesAtMs =
       placed.promotesAtMs ?? nowMs + overlapModel.settings.boundPatienceMs + 1;
-    waiting.push({
-      workId: group.leadWorkId,
-      repo: repo.repo,
-      status: "blocked",
-      reasons: [
+    pushGroupWait(
+      waiting,
+      repo.repo,
+      group.memberWorkIds,
+      "blocked",
+      [
         {
           code: "overlap-bound",
           boundPath: placed.evaluation.bound?.path ?? "",
@@ -210,11 +283,39 @@ function recordPlacedOverlap(
           promotesAtMs,
         },
       ],
-      nextDeadlineMs: minDeadline(null, promotesAtMs, nowMs),
-    });
+      minDeadline(null, promotesAtMs, nowMs),
+    );
     return null;
   }
   return draftFromPlaced(placed, group, entry, rankInfo, repo, byWorkId);
+}
+
+function buildGroupWaitMap(
+  groups: readonly BatchGroup[],
+  existingWaits: Readonly<Record<string, OverlapWait>>,
+): Map<string, OverlapWait> {
+  const waitMap = new Map<string, OverlapWait>();
+  for (const group of groups) {
+    const joined = combinedWait(
+      group.memberWorkIds.map((id) => existingWaits[id]),
+    );
+    if (joined !== undefined) waitMap.set(group.leadWorkId, joined);
+  }
+  return waitMap;
+}
+
+function buildOverlapCandidates(
+  groups: readonly BatchGroup[],
+  byWorkId: ReadonlyMap<string, EligiblePickupEntry>,
+): OverlapCandidate[] {
+  return groups.map((group) => {
+    const lead = (byWorkId.get(group.leadWorkId) as EligiblePickupEntry).item;
+    return {
+      workId: group.leadWorkId,
+      priority: patienceKeyOf(lead.priority),
+      footprint: group.footprint,
+    };
+  });
 }
 
 function collectOverlapDrafts(input: {
@@ -230,51 +331,47 @@ function collectOverlapDrafts(input: {
   readonly waiting: WaitingItem[];
 }): CandidateDraft[] {
   const { repo, groups, byWorkId, rankedById, overlapModel, nowMs } = input;
-  const waitMap = new Map<string, OverlapWait>();
-  for (const group of groups) {
-    const joined = combinedWait(
-      group.memberWorkIds.map((id) => input.existingWaits[id]),
-    );
-    if (joined !== undefined) waitMap.set(group.leadWorkId, joined);
-  }
+  const waitMap = buildGroupWaitMap(groups, input.existingWaits);
   const groupByLead = new Map(groups.map((g) => [g.leadWorkId, g]));
-  const candidates: OverlapCandidate[] = groups.map((group) => {
-    const lead = (byWorkId.get(group.leadWorkId) as EligiblePickupEntry).item;
-    return {
-      workId: group.leadWorkId,
-      priority: patienceKeyOf(lead.priority),
-      footprint: group.footprint,
-    };
-  });
-  const placedList = walkOverlap(
+  const candidates = buildOverlapCandidates(groups, byWorkId);
+
+  // Step overlapTurns manually so items beyond repo.maxOffers do not inflate in-flight overlap.
+  const turns = overlapTurns(
     candidates,
     input.inFlight,
     waitMap,
     overlapModel,
     nowMs,
   );
-
+  const maxAdmit = repo.maxOffers ?? Number.POSITIVE_INFINITY;
+  let admittedCount = 0;
   const drafts: CandidateDraft[] = [];
-  for (const placed of placedList) {
+  let turn = turns.next();
+  while (!turn.done) {
+    const placed = turn.value;
     const group = groupByLead.get(placed.candidate.workId);
     const entry = byWorkId.get(placed.candidate.workId);
     const rankInfo = rankedById.get(placed.candidate.workId);
-    if (group === undefined || entry === undefined || rankInfo === undefined) {
-      continue;
-    }
-    const draft = recordPlacedOverlap(
-      placed,
-      group,
-      entry,
-      rankInfo,
-      repo,
-      byWorkId,
-      overlapModel,
-      nowMs,
-      input.nextWaits,
-      input.waiting,
-    );
+    const draft =
+      group !== undefined && entry !== undefined && rankInfo !== undefined
+        ? recordPlacedOverlap(
+            placed,
+            group,
+            entry,
+            rankInfo,
+            repo,
+            byWorkId,
+            overlapModel,
+            input.existingWaits,
+            nowMs,
+            input.nextWaits,
+            input.waiting,
+          )
+        : null;
+    const startedInFlight = draft !== null && admittedCount < maxAdmit;
     if (draft !== null) drafts.push(draft);
+    if (startedInFlight) admittedCount += 1;
+    turn = turns.next(startedInFlight);
   }
   return drafts;
 }
@@ -347,19 +444,13 @@ export function evaluateRepoPickups(
     batchCandidates,
     repo.batch === undefined
       ? undefined
-      : { policy: repo.batch, inFlight, overlapModel },
+      : {
+          policy: repo.batch,
+          inFlight,
+          overlapModel,
+          enforceOrderContiguity: repo.ranking?.enforce === true,
+        },
   );
-  for (const group of groups) {
-    for (const memberId of group.memberWorkIds.slice(1)) {
-      waiting.push({
-        workId: memberId,
-        repo: repo.repo,
-        status: "batched",
-        reasons: [{ code: "batched-with", leadWorkId: group.leadWorkId }],
-        nextDeadlineMs: null,
-      });
-    }
-  }
 
   const unheldGroups = applySerialHolds(
     repo,

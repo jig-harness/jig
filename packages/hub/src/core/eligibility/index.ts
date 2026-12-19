@@ -21,12 +21,14 @@ export {
 } from "./evaluator.ts";
 export {
   bareDir,
+  globProblem,
   globReachesDir,
   globsMeet,
   matchesGlob,
   staticDir,
 } from "./glob.ts";
 export {
+  advanceMemberWait,
   canonicalFootprint,
   combinedFootprint,
   combinedWait,
@@ -34,6 +36,7 @@ export {
   DEFAULT_OVERLAP,
   evaluateFootprint,
   type FootprintEvaluation,
+  isOpenEndedFootprint,
   type OverlapCandidate,
   type OverlapModel,
   type OverlapShare,
@@ -76,6 +79,7 @@ export {
   type PrReadinessVerdict,
 } from "./readiness.ts";
 export {
+  type HostTurnWithheld,
   type LaunchGroup,
   launchGroupOf,
   launchGroupOrder,

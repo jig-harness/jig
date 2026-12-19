@@ -231,4 +231,37 @@ describe("priority lane ranking", () => {
       "bug-other": 0,
     });
   });
+
+  test("clamps negative and non-finite lane weights to 0 (paused)", () => {
+    const shares = laneShares({
+      core: 50,
+      tactical: -10,
+      peripheral: Number.NaN,
+      "bug-other": Number.POSITIVE_INFINITY,
+    });
+    expect(shares).toEqual({
+      core: 1,
+      tactical: 0,
+      peripheral: 0,
+      "bug-other": 0,
+    });
+    const ranked = rankItems(
+      [
+        candidate("1", { lane: "core" }),
+        candidate("2", { lane: "tactical" }),
+        candidate("3", { lane: "peripheral" }),
+      ],
+      policy({
+        weights: {
+          core: 50,
+          tactical: -5,
+          peripheral: Number.NaN,
+          "bug-other": 0,
+        },
+      }),
+    );
+    expect(ranked.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
+    expect(ranked.pausedLanes.has("tactical")).toBe(true);
+    expect(ranked.pausedLanes.has("peripheral")).toBe(true);
+  });
 });

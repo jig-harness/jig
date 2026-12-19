@@ -1,16 +1,22 @@
 // Scope: per-item eligibility base gates (authority, controls, dependencies,
-// decisions, red-base, leases, stalled pickups, budget, pending offers and
-// external exclusive targets) for the pure hub eligibility evaluator.
+// decisions, red-base, baseSha, leases, stalled pickups, budget, pending offers
+// and external exclusive targets) for the pure hub eligibility evaluator.
 import { isEvaluationCurrent } from "./affected.ts";
 import { patienceKeyOf } from "./overlap.ts";
+import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import type {
   EligibleDutyOffer,
-  ExclusiveTargetSpec,
   RepoState,
   WaitingItem,
   WaitReason,
   WorkItemState,
 } from "./types.ts";
+
+export {
+  dedupeExclusiveTargets,
+  defaultExclusiveTargets,
+  exclusiveTargetKey,
+} from "./targets.ts";
 
 export interface GateContext {
   readonly nowMs: number;
@@ -29,21 +35,6 @@ export interface GateOutcome {
   readonly attempt: number;
 }
 
-/** Canonical key matching `targetKey` in `packages/hub/src/storage/work.ts`. */
-export function exclusiveTargetKey(target: ExclusiveTargetSpec): string {
-  if (target.kind === "branch") {
-    return `branch:${JSON.stringify([
-      target.sourceInstanceId,
-      target.repositoryId,
-      target.ref,
-    ])}`;
-  }
-  return `tracker-assignment:${JSON.stringify([
-    target.workspaceId,
-    target.itemId,
-  ])}`;
-}
-
 export function minDeadline(
   current: number | null,
   candidate: number | null | undefined,
@@ -60,8 +51,23 @@ export function minDeadline(
   return current === null ? candidate : Math.min(current, candidate);
 }
 
+/** Effective evidence revision honoring a higher validated incoming revision. */
+export function effectiveEvidenceRevisionOf(item: WorkItemState): number {
+  return Math.max(
+    item.evidenceRevision,
+    item.incomingEvidenceRevision ?? item.evidenceRevision,
+  );
+}
+
+/** Next monotonic evaluation generation (>= 1), never below a validated incoming generation. */
 export function nextGenerationOf(item: WorkItemState): number {
-  return Math.max(0, Math.floor(item.evaluationGeneration)) + 1;
+  const nextFromCurrent =
+    Math.max(0, Math.floor(item.evaluationGeneration)) + 1;
+  const incoming =
+    item.incomingEvaluationGeneration !== undefined
+      ? Math.max(1, Math.floor(item.incomingEvaluationGeneration))
+      : 1;
+  return Math.max(nextFromCurrent, incoming);
 }
 
 export function isRepoHoldActive(repo: RepoState, nowMs: number): boolean {
@@ -77,47 +83,15 @@ export function isExpeditedPickup(
   return expedite.includes(patienceKeyOf(item.priority));
 }
 
-export function defaultExclusiveTargets(
+export function resolvedPickupBaseSha(
   item: WorkItemState,
-): readonly ExclusiveTargetSpec[] {
-  if (item.exclusiveTargets !== undefined) return item.exclusiveTargets;
-  if (item.target.targetKind === "pickup") {
-    const subjects = item.target.subjects ?? [item.target.itemId];
-    return subjects.map((subjectId) => ({
-      kind: "tracker-assignment" as const,
-      sourceInstanceId: item.repo,
-      workspaceId: item.repo,
-      itemId: subjectId,
-    }));
-  }
-  if (item.target.targetKind === "pr-branch") {
-    const ref = item.target.branch.startsWith("refs/heads/")
-      ? item.target.branch
-      : `refs/heads/${item.target.branch}`;
-    return [
-      {
-        kind: "branch" as const,
-        sourceInstanceId: item.repo,
-        repositoryId: item.repo,
-        ref,
-      },
-    ];
-  }
-  return [];
-}
-
-export function dedupeExclusiveTargets(
-  targets: readonly ExclusiveTargetSpec[],
-): ExclusiveTargetSpec[] {
-  const seen = new Set<string>();
-  const out: ExclusiveTargetSpec[] = [];
-  for (const target of targets) {
-    const key = exclusiveTargetKey(target);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(target);
-  }
-  return out;
+  repo: RepoState | undefined,
+): string | null {
+  if (item.target.targetKind !== "pickup") return null;
+  const fromTarget = item.target.baseSha.trim();
+  if (fromTarget.length > 0) return fromTarget;
+  const fromRepo = repo?.defaultBranchSha?.trim() ?? "";
+  return fromRepo.length > 0 ? fromRepo : null;
 }
 
 function isStaleEvaluation(item: WorkItemState): boolean {
@@ -157,6 +131,24 @@ function authorityReasons(
   return reasons;
 }
 
+function isItemHoldActive(item: WorkItemState, nowMs: number): boolean {
+  return (
+    item.hold === true &&
+    (item.holdUntilMs === undefined || item.holdUntilMs > nowMs)
+  );
+}
+
+function appendHoldReason(
+  reasons: WaitReason[],
+  source: "repo" | "item",
+  untilMs: number | undefined,
+  deadline: number | null,
+  nowMs: number,
+): number | null {
+  reasons.push({ code: "held", source, untilMs: untilMs ?? null });
+  return minDeadline(deadline, untilMs, nowMs);
+}
+
 function controlAndHoldReasons(
   item: WorkItemState,
   repo: RepoState | undefined,
@@ -167,23 +159,22 @@ function controlAndHoldReasons(
   if (repo?.stopped === true) reasons.push({ code: "stopped", scope: "repo" });
   if (item.stopped === true) reasons.push({ code: "stopped", scope: "item" });
   if (repo !== undefined && isRepoHoldActive(repo, nowMs)) {
-    reasons.push({
-      code: "held",
-      source: "repo",
-      untilMs: repo.holdUntilMs ?? null,
-    });
-    deadline = minDeadline(deadline, repo.holdUntilMs, nowMs);
+    deadline = appendHoldReason(
+      reasons,
+      "repo",
+      repo.holdUntilMs,
+      deadline,
+      nowMs,
+    );
   }
-  if (
-    item.hold === true &&
-    (item.holdUntilMs === undefined || item.holdUntilMs > nowMs)
-  ) {
-    reasons.push({
-      code: "held",
-      source: "item",
-      untilMs: item.holdUntilMs ?? null,
-    });
-    deadline = minDeadline(deadline, item.holdUntilMs, nowMs);
+  if (isItemHoldActive(item, nowMs)) {
+    deadline = appendHoldReason(
+      reasons,
+      "item",
+      item.holdUntilMs,
+      deadline,
+      nowMs,
+    );
   }
   if (item.carriedHold === true) {
     reasons.push({ code: "held", source: "carried", untilMs: null });
@@ -219,7 +210,7 @@ function pendingDecisionGate(
         occurrenceId: `${item.workId}?${question}`,
         itemId: item.itemId,
       },
-      evidenceRevision: item.evidenceRevision,
+      evidenceRevision: effectiveEvidenceRevisionOf(item),
       evaluationGeneration: nextGenerationOf(item),
       expiresAtMs: ctx.nowMs + ctx.offerTtlMs,
       reason: `human decision pending: ${question}`,
@@ -227,15 +218,22 @@ function pendingDecisionGate(
   };
 }
 
+/** A dependency is satisfied only when at least one matching work item exists and every match is `done`. */
 function activeBlockersOf(
   item: WorkItemState,
-  repoItemsById: ReadonlyMap<string, WorkItemState>,
+  repoItemsById: ReadonlyMap<string, readonly WorkItemState[]>,
 ): string[] {
   const open: string[] = [];
   for (const dep of item.blockedBy ?? []) {
-    const found =
+    const matches =
       repoItemsById.get(dep) ?? repoItemsById.get(`${item.repo}#${dep}`);
-    if (found?.state !== "done") open.push(dep);
+    if (
+      matches === undefined ||
+      matches.length === 0 ||
+      matches.some((m) => m.state !== "done")
+    ) {
+      open.push(dep);
+    }
   }
   return open;
 }
@@ -248,6 +246,33 @@ function availabilityReasons(
   if (!ctx.hubUp) return [{ code: "hub-down" }];
   if (ctx.fleetState === "stopped") return [{ code: "fleet-stopped" }];
   return [];
+}
+
+/** Collect execution-side future deadlines even when an earlier gate holds the item. */
+function executionDeadlinesOf(
+  item: WorkItemState,
+  ctx: GateContext,
+): number | null {
+  let deadline: number | null = null;
+  if (item.activeLease !== undefined) {
+    const drain = item.activeLease.drainMarginMs ?? ctx.defaultDrainMarginMs;
+    deadline = minDeadline(
+      deadline,
+      item.activeLease.expiresAtMs + drain,
+      ctx.nowMs,
+    );
+  }
+  if (item.pendingOffer !== undefined) {
+    deadline = minDeadline(deadline, item.pendingOffer.expiresAtMs, ctx.nowMs);
+  }
+  if (item.actionKind === "pickup" && item.stall !== undefined) {
+    deadline = minDeadline(
+      deadline,
+      item.stall.idleSinceMs + item.stall.stalledAfterMs,
+      ctx.nowMs,
+    );
+  }
+  return deadline;
 }
 
 function evaluateStallGate(
@@ -281,7 +306,7 @@ function evaluateStallGate(
             occurrenceId: `${item.workId}@${attempt}:stalled`,
             itemId: item.itemId,
           },
-          evidenceRevision: item.evidenceRevision,
+          evidenceRevision: effectiveEvidenceRevisionOf(item),
           evaluationGeneration: nextGenerationOf(item),
           expiresAtMs: ctx.nowMs + ctx.offerTtlMs,
           reason: "claimed pickup stalled past stalledAfterMs without retry",
@@ -294,6 +319,15 @@ function evaluateStallGate(
     duty,
     attempt,
   };
+}
+
+function isStalledRetryDue(item: WorkItemState, nowMs: number): boolean {
+  return (
+    item.actionKind === "pickup" &&
+    item.stall !== undefined &&
+    item.stall.retryAllowed &&
+    nowMs >= item.stall.idleSinceMs + item.stall.stalledAfterMs
+  );
 }
 
 function evaluateLeaseOrOfferGate(
@@ -311,7 +345,7 @@ function evaluateLeaseOrOfferGate(
       attempt,
     };
   }
-  if (item.activeLease !== undefined) {
+  if (item.activeLease !== undefined && !isStalledRetryDue(item, ctx.nowMs)) {
     const drain = item.activeLease.drainMarginMs ?? ctx.defaultDrainMarginMs;
     const releaseAtMs = item.activeLease.expiresAtMs + drain;
     if (ctx.nowMs < releaseAtMs) {
@@ -330,10 +364,11 @@ function evaluateLeaseOrOfferGate(
       };
     }
   }
+  const effectiveRev = effectiveEvidenceRevisionOf(item);
   if (
     item.pendingOffer !== undefined &&
     item.pendingOffer.evaluationGeneration === item.evaluationGeneration &&
-    item.pendingOffer.evidenceRevision === item.evidenceRevision &&
+    item.pendingOffer.evidenceRevision === effectiveRev &&
     item.pendingOffer.expiresAtMs > ctx.nowMs
   ) {
     return {
@@ -364,10 +399,11 @@ function evaluateReadyExecutionGates(
   deadline: number | null,
   ctx: GateContext,
 ): GateOutcome {
-  const activeOutcome = evaluateLeaseOrOfferGate(item, attempt, deadline, ctx);
-  if (activeOutcome !== null) return activeOutcome;
+  // Check stall before lease so a claimed pickup's stall deadline/notice is never shadowed by a live lease.
   const stallOutcome = evaluateStallGate(item, attempt, deadline, ctx);
   if (stallOutcome !== null) return stallOutcome;
+  const activeOutcome = evaluateLeaseOrOfferGate(item, attempt, deadline, ctx);
+  if (activeOutcome !== null) return activeOutcome;
   if (item.remainingAttempts !== undefined && item.remainingAttempts <= 0) {
     return {
       eligible: false,
@@ -401,15 +437,47 @@ function evaluateReadyExecutionGates(
   };
 }
 
-/** Evaluate all per-item base gates before ranking, batching and overlap. */
-export function evaluateBaseGates(
+function pickupPreconditionReasons(
   item: WorkItemState,
   repo: RepoState | undefined,
-  repoItemsById: ReadonlyMap<string, WorkItemState>,
-  heldMap: ReadonlyMap<string, string>,
+): WaitReason[] {
+  if (item.actionKind !== "pickup") return [];
+  const reasons: WaitReason[] = [];
+  if (repo?.redBase === true && !isExpeditedPickup(item, repo)) {
+    reasons.push({ code: "red-base" });
+  }
+  if (
+    item.target.targetKind === "pickup" &&
+    resolvedPickupBaseSha(item, repo) === null
+  ) {
+    reasons.push({ code: "missing-base-sha" });
+  }
+  return reasons;
+}
+
+function collectPreExecutionReasons(
+  item: WorkItemState,
+  repo: RepoState | undefined,
+  repoItemsById: ReadonlyMap<string, readonly WorkItemState[]>,
+  auth: readonly WaitReason[],
+  ctrlReasons: readonly WaitReason[],
+  decisionReason: WaitReason | undefined,
   ctx: GateContext,
-): GateOutcome {
-  const attempt = Math.max(1, item.attempt ?? 1);
+): WaitReason[] {
+  const blockers = activeBlockersOf(item, repoItemsById);
+  const reasons: WaitReason[] = [...auth, ...ctrlReasons];
+  if (decisionReason !== undefined) reasons.push(decisionReason);
+  if (blockers.length > 0)
+    reasons.push({ code: "blocked-by", blockerIds: blockers });
+  reasons.push(...pickupPreconditionReasons(item, repo));
+  reasons.push(...availabilityReasons(item, ctx));
+  return reasons;
+}
+
+function shortCircuitGateOutcome(
+  item: WorkItemState,
+  attempt: number,
+): GateOutcome | null {
   if (isStaleEvaluation(item)) {
     return {
       eligible: false,
@@ -435,33 +503,48 @@ export function evaluateBaseGates(
       attempt,
     };
   }
+  return null;
+}
+
+/** Evaluate all per-item base gates before ranking, batching and overlap. */
+export function evaluateBaseGates(
+  item: WorkItemState,
+  repo: RepoState | undefined,
+  repoItemsById: ReadonlyMap<string, readonly WorkItemState[]>,
+  heldMap: ReadonlyMap<string, string>,
+  ctx: GateContext,
+): GateOutcome {
+  const attempt = Math.max(1, item.attempt ?? 1);
+  const terminal = shortCircuitGateOutcome(item, attempt);
+  if (terminal !== null) return terminal;
 
   const auth = authorityReasons(item, repo);
   const ctrl = controlAndHoldReasons(item, repo, ctx.nowMs);
+  const combinedDeadline = minDeadline(
+    ctrl.deadline,
+    executionDeadlinesOf(item, ctx),
+    ctx.nowMs,
+  );
   const decision = pendingDecisionGate(item, auth.length > 0, ctx);
-  const blockers = activeBlockersOf(item, repoItemsById);
-  const reasons: WaitReason[] = [...auth, ...ctrl.reasons];
-  if (decision.reason !== undefined) reasons.push(decision.reason);
-  if (blockers.length > 0)
-    reasons.push({ code: "blocked-by", blockerIds: blockers });
-  if (
-    repo?.redBase === true &&
-    item.actionKind === "pickup" &&
-    !isExpeditedPickup(item, repo)
-  ) {
-    reasons.push({ code: "red-base" });
-  }
-  reasons.push(...availabilityReasons(item, ctx));
+  const reasons = collectPreExecutionReasons(
+    item,
+    repo,
+    repoItemsById,
+    auth,
+    ctrl.reasons,
+    decision.reason,
+    ctx,
+  );
 
   if (item.state !== "ready") {
+    const waitingOnly = reasons.length === 0;
     return {
       eligible: false,
-      status: reasons.length === 0 ? "waiting" : "blocked",
-      reasons:
-        reasons.length === 0
-          ? [{ code: "not-ready", sourceState: item.state }]
-          : reasons,
-      nextDeadlineMs: ctrl.deadline,
+      status: waitingOnly ? "waiting" : "blocked",
+      reasons: waitingOnly
+        ? [{ code: "not-ready", sourceState: item.state }]
+        : reasons,
+      nextDeadlineMs: combinedDeadline,
       duty: decision.duty,
       attempt,
     };
@@ -471,7 +554,7 @@ export function evaluateBaseGates(
       eligible: false,
       status: "blocked",
       reasons,
-      nextDeadlineMs: ctrl.deadline,
+      nextDeadlineMs: combinedDeadline,
       duty: decision.duty,
       attempt,
     };
@@ -480,7 +563,7 @@ export function evaluateBaseGates(
     item,
     heldMap,
     attempt,
-    ctrl.deadline,
+    combinedDeadline,
     ctx,
   );
 }

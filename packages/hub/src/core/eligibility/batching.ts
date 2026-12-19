@@ -51,6 +51,8 @@ export interface BatchingContext {
   readonly policy: BatchPolicy;
   readonly inFlight?: readonly InFlightWork[];
   readonly overlapModel?: OverlapModel;
+  /** When true (enforced priority ranking), only contiguous members in ranked order may share a batch. */
+  readonly enforceOrderContiguity?: boolean;
 }
 
 /** Classify a candidate against in-flight work so overlapping/unknown items never drag clean siblings down. */
@@ -261,9 +263,38 @@ function bucketCandidates(
   return buckets;
 }
 
+function splitNonContiguous(
+  members: readonly BatchCandidate[],
+  rankIndex: ReadonlyMap<string, number>,
+): BatchCandidate[][] {
+  if (members.length < 2) return [[...members]];
+  const sorted = [...members].sort(
+    (a, b) => (rankIndex.get(a.workId) ?? 0) - (rankIndex.get(b.workId) ?? 0),
+  );
+  const runs: BatchCandidate[][] = [];
+  let current: BatchCandidate[] = [sorted[0] as BatchCandidate];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1] as BatchCandidate;
+    const next = sorted[i] as BatchCandidate;
+    if (
+      (rankIndex.get(next.workId) ?? 0) ===
+      (rankIndex.get(prev.workId) ?? 0) + 1
+    ) {
+      current.push(next);
+    } else {
+      runs.push(current);
+      current = [next];
+    }
+  }
+  runs.push(current);
+  return runs;
+}
+
 /**
  * Group ranked pickup candidates into single or multi-item batch offers while
- * preserving the lead's ranked order.
+ * preserving the lead's ranked order. Under `enforceOrderContiguity`, members
+ * separated by another ranked item split into contiguous runs so lower-ranked
+ * items never jump ahead of intervening work.
  */
 export function batchPickups(
   candidates: readonly BatchCandidate[],
@@ -272,6 +303,7 @@ export function batchPickups(
   if (context === undefined || !context.policy.enabled) {
     return candidates.map(soloGroup);
   }
+  const rankIndex = new Map(candidates.map((c, i) => [c.workId, i]));
   const buckets = bucketCandidates(candidates, context);
   const batchedByLead = new Map<string, BatchGroup>();
   const absorbed = new Set<string>();
@@ -281,18 +313,23 @@ export function batchPickups(
       context.policy,
       context.overlapModel,
     );
-    if (members.length < 2) continue;
-    const lead = members[0] as BatchCandidate;
-    batchedByLead.set(lead.workId, {
-      leadWorkId: lead.workId,
-      memberWorkIds: members.map((m) => m.workId),
-      memberItemIds: members.map((m) => m.itemId),
-      footprint: combinedFootprint(
-        members.map((m) => m.footprint ?? UNKNOWN_FOOTPRINT),
-      ),
-      area: singleAreaOf(lead.areas),
-    });
-    for (const member of members.slice(1)) absorbed.add(member.workId);
+    const runs = context.enforceOrderContiguity
+      ? splitNonContiguous(members, rankIndex)
+      : [members];
+    for (const run of runs) {
+      if (run.length < 2) continue;
+      const lead = run[0] as BatchCandidate;
+      batchedByLead.set(lead.workId, {
+        leadWorkId: lead.workId,
+        memberWorkIds: run.map((m) => m.workId),
+        memberItemIds: run.map((m) => m.itemId),
+        footprint: combinedFootprint(
+          run.map((m) => m.footprint ?? UNKNOWN_FOOTPRINT),
+        ),
+        area: singleAreaOf(lead.areas),
+      });
+      for (const member of run.slice(1)) absorbed.add(member.workId);
+    }
   }
 
   return candidates
