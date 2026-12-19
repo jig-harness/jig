@@ -278,6 +278,38 @@ describe("the protection of the branch", () => {
     expect(await protection(registry)).toEqual(NEITHER);
   });
 
+  test("a rule missing from the ruleset detail cannot count even if the branch still lists it", async () => {
+    const registry = githubRegistry();
+    registry.fake.hook = (request, serve) => {
+      if (!request.route.endsWith("rulesets/70")) return serve();
+      registry.repository.editRuleset(70, { rules: [{ type: "deletion" }] });
+      const answer = serve();
+      registry.repository.editRuleset(70, {
+        rules: [{ type: "deletion" }, { type: "non_fast_forward" }],
+      });
+      return answer;
+    };
+    expect(await protection(registry)).toEqual({
+      nonFastForwardBlocked: false,
+      deletionBlocked: true,
+    });
+  });
+
+  test("a ruleset retargeted while reading its detail protects nothing", async () => {
+    const registry = githubRegistry();
+    registry.fake.hook = (request, serve) => {
+      const answer = serve();
+      if (request.route.endsWith("rulesets/70"))
+        registry.repository.editRuleset(70, {
+          conditions: {
+            ref_name: { include: ["refs/heads/next"], exclude: [] },
+          },
+        });
+      return answer;
+    };
+    expect(await protection(registry)).toEqual(NEITHER);
+  });
+
   test("the rules of every page count", async () => {
     const registry = githubRegistry({ protected: false });
     registry.repository.addRuleset({
@@ -289,7 +321,7 @@ describe("the protection of the branch", () => {
       registry.fake.requests.filter(({ route }) =>
         route.includes("/rules/branches/main"),
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(4);
   });
 
   test("a branch name with a slash is one branch", async () => {

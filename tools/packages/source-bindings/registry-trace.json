@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-12-19T20:19:04Z",
+  "recordedAt": "2026-12-19T20:34:30Z",
   "repository": "jig-disposable-registry-trace",
   "branch": "registry",
   "held": true,
@@ -10,21 +10,32 @@
       "held": true,
       "found": {
         "before": {
-          "nonFastForwardBlocked": false,
-          "deletionBlocked": false
+          "nonFastForwardBlocked": true,
+          "deletionBlocked": true
         },
         "after": {
           "nonFastForwardBlocked": true,
           "deletionBlocked": true
         },
-        "head": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+        "head": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
       },
       "requests": [
         {
           "method": "GET",
           "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
           "status": 200,
-          "answer": []
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "POST",
@@ -48,9 +59,9 @@
           }
         },
         {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets",
-          "status": 201,
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets/30004185",
+          "status": 200,
           "answer": {
             "id": 30004185,
             "name": "Append-only registry branch",
@@ -71,30 +82,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
-          },
-          "sent": {
-            "name": "Append-only registry branch",
-            "target": "branch",
-            "enforcement": "active",
-            "bypass_actors": [],
-            "conditions": {
-              "ref_name": {
-                "include": ["refs/heads/registry"],
-                "exclude": []
-              }
-            },
-            "rules": [
-              {
-                "type": "deletion"
-              },
-              {
-                "type": "non_fast_forward"
-              }
-            ]
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "GET",
@@ -158,151 +166,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
         },
         {
-          "method": "POST",
-          "route": "graphql",
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
           "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": null
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
-          "status": 201,
-          "answer": {
-            "sha": "bb37cfaea105e1d72e76d8e0875450b86dca2122",
-            "tree": [
-              {
-                "type": "blob",
-                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
-              }
-            ]
-          },
-          "sent": {
-            "tree": [
-              {
-                "path": "README.md",
-                "mode": "100644",
-                "type": "blob",
-                "content": "Source bindings.\n"
-              }
-            ]
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
-          "status": 201,
-          "answer": {
-            "sha": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-            "tree": {
-              "sha": "bb37cfaea105e1d72e76d8e0875450b86dca2122"
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
             },
-            "message": "Start the registry",
-            "parents": []
-          },
-          "sent": {
-            "message": "Start the registry",
-            "tree": "bb37cfaea105e1d72e76d8e0875450b86dca2122",
-            "parents": [],
-            "author": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:06Z"
-            },
-            "committer": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:06Z"
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
             }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "updateRefs": {}
-            }
-          },
-          "operation": "JigRegistryUpdate",
-          "sent": {
-            "input": {
-              "repositoryId": "<repository-node-id>",
-              "refUpdates": [
-                {
-                  "name": "refs/heads/registry",
-                  "beforeOid": "0000000000000000000000000000000000000000",
-                  "afterOid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                  "force": false
-                }
-              ]
-            }
-          }
+          ]
         },
         {
           "method": "POST",
@@ -319,7 +203,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
                   }
                 }
               }
@@ -344,39 +228,39 @@
             "kind": "repository",
             "forgeId": "github.com",
             "ownerId": "<owner-id>",
-            "repoId": "af1ba617-4b44-4788-abe2-9539792fc441-first"
+            "repoId": "e5235270-77bb-4c58-be0d-bc06eac40359-first"
           },
           "mode": "unmanaged",
           "proof": "verified-absence",
           "authorityGeneration": 0,
-          "head": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-          "verifiedAtMs": 1797711550308
+          "head": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+          "verifiedAtMs": 1797712474019
         },
         "activated": {
           "subject": {
             "kind": "repository",
             "forgeId": "github.com",
             "ownerId": "<owner-id>",
-            "repoId": "af1ba617-4b44-4788-abe2-9539792fc441-first"
+            "repoId": "e5235270-77bb-4c58-be0d-bc06eac40359-first"
           },
           "mode": "managed",
           "pinnedInstanceId": "trace-a",
           "authorityGeneration": 1,
-          "head": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-          "verifiedAtMs": 1797711555517
+          "head": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+          "verifiedAtMs": 1797712481093
         },
         "after": {
           "subject": {
             "kind": "repository",
             "forgeId": "github.com",
             "ownerId": "<owner-id>",
-            "repoId": "af1ba617-4b44-4788-abe2-9539792fc441-first"
+            "repoId": "e5235270-77bb-4c58-be0d-bc06eac40359-first"
           },
           "mode": "managed",
           "pinnedInstanceId": "trace-a",
           "authorityGeneration": 1,
-          "head": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-          "verifiedAtMs": 1797711556874
+          "head": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+          "verifiedAtMs": 1797712482876
         }
       },
       "requests": [
@@ -442,10 +326,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "POST",
@@ -462,7 +363,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
                   }
                 }
               }
@@ -491,6 +392,39 @@
                   "history": {
                     "nodes": [
                       {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
                         "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
                         "parents": {
                           "totalCount": 0,
@@ -507,7 +441,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
           }
         },
         {
@@ -526,8 +460,26 @@
                   "__typename": "Commit",
                   "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
                 },
+                "c1": {
+                  "__typename": "Commit",
+                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                },
+                "c2": {
+                  "__typename": "Commit",
+                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                },
+                "c3": {
+                  "__typename": "Commit",
+                  "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                },
                 "f0": null,
-                "f1": null
+                "f1": null,
+                "f2": null,
+                "f3": null,
+                "f4": null,
+                "f5": null,
+                "f6": null,
+                "f7": null
               }
             }
           },
@@ -536,8 +488,17 @@
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
             "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
-            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json"
+            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+            "c2": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "c3": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
+            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json",
+            "f4": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f5": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json",
+            "f6": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f7": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:org-default.json"
           }
         },
         {
@@ -602,10 +563,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "POST",
@@ -622,7 +600,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
                   }
                 }
               }
@@ -651,6 +629,39 @@
                   "history": {
                     "nodes": [
                       {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
                         "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
                         "parents": {
                           "totalCount": 0,
@@ -667,7 +678,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
           }
         },
         {
@@ -686,8 +697,26 @@
                   "__typename": "Commit",
                   "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
                 },
+                "c1": {
+                  "__typename": "Commit",
+                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                },
+                "c2": {
+                  "__typename": "Commit",
+                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                },
+                "c3": {
+                  "__typename": "Commit",
+                  "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                },
                 "f0": null,
-                "f1": null
+                "f1": null,
+                "f2": null,
+                "f3": null,
+                "f4": null,
+                "f5": null,
+                "f6": null,
+                "f7": null
               }
             }
           },
@@ -696,8 +725,17 @@
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
             "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
-            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json"
+            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+            "c2": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "c3": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
+            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json",
+            "f4": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f5": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json",
+            "f6": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f7": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:org-default.json"
           }
         },
         {
@@ -714,7 +752,7 @@
                 },
                 "object": {
                   "tree": {
-                    "oid": "bb37cfaea105e1d72e76d8e0875450b86dca2122"
+                    "oid": "6850e60b6012085bdc9768e97acb00476c8f0b74"
                   }
                 }
               }
@@ -724,7 +762,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
           }
         },
         {
@@ -732,7 +770,7 @@
           "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
           "status": 201,
           "answer": {
-            "sha": "b786dee97eace850b22c14eb4a028fc7a7c33765",
+            "sha": "d5274018b763b4d458016c2997b91427558e0102",
             "tree": [
               {
                 "type": "blob",
@@ -740,18 +778,22 @@
               },
               {
                 "type": "tree",
-                "sha": "64d0c421398b04b6af9662f20f49997f04eff9e0"
+                "sha": "b4445c4bb687203d54c263bfaf6b3bf1674aac37"
+              },
+              {
+                "type": "tree",
+                "sha": "f3d97926d81b930fd032847d02b306f6a3016477"
               }
             ]
           },
           "sent": {
-            "base_tree": "bb37cfaea105e1d72e76d8e0875450b86dca2122",
+            "base_tree": "6850e60b6012085bdc9768e97acb00476c8f0b74",
             "tree": [
               {
-                "path": "repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
+                "path": "repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
                 "mode": "100644",
                 "type": "blob",
-                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797711551711,\"priorDigest\":null}\n"
+                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797712475795,\"priorDigest\":null}\n"
               }
             ]
           }
@@ -761,30 +803,30 @@
           "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
           "status": 201,
           "answer": {
-            "sha": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+            "sha": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
             "tree": {
-              "sha": "b786dee97eace850b22c14eb4a028fc7a7c33765"
+              "sha": "d5274018b763b4d458016c2997b91427558e0102"
             },
-            "message": "activate for trace-a: repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json at generation 1\n\nAttempt: 41648a78-6ca4-472c-b89a-ce99f294dc33",
+            "message": "activate for trace-a: repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json at generation 1\n\nAttempt: 81d33e25-115f-485e-82fe-d6dc3776bd04",
             "parents": [
               {
-                "sha": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                "sha": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
               }
             ]
           },
           "sent": {
-            "message": "activate for trace-a: repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json at generation 1\n\nAttempt: 41648a78-6ca4-472c-b89a-ce99f294dc33",
-            "tree": "b786dee97eace850b22c14eb4a028fc7a7c33765",
-            "parents": ["56aa54ccdaf5dea9e8245760abe994ef885b3110"],
+            "message": "activate for trace-a: repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json at generation 1\n\nAttempt: 81d33e25-115f-485e-82fe-d6dc3776bd04",
+            "tree": "d5274018b763b4d458016c2997b91427558e0102",
+            "parents": ["c0c4735a74febc4bc4e2f149973bad8b031f00b7"],
             "author": {
               "name": "Jig source bindings",
               "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:11Z"
+              "date": "2026-12-19T20:34:35Z"
             },
             "committer": {
               "name": "Jig source bindings",
               "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:11Z"
+              "date": "2026-12-19T20:34:35Z"
             }
           }
         },
@@ -825,8 +867,8 @@
               "refUpdates": [
                 {
                   "name": "refs/heads/registry",
-                  "beforeOid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                  "afterOid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                  "beforeOid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                  "afterOid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
                   "force": false
                 }
               ]
@@ -895,10 +937,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "POST",
@@ -915,7 +974,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                    "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
                   }
                 }
               }
@@ -944,6 +1003,39 @@
                   "history": {
                     "nodes": [
                       {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
                         "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
                         "parents": {
                           "totalCount": 1,
@@ -971,7 +1063,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
           }
         },
         {
@@ -988,11 +1080,11 @@
                 },
                 "c0": {
                   "__typename": "Commit",
-                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                  "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
                 },
                 "f0": {
                   "__typename": "Blob",
-                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797711551711,\"priorDigest\":null}\n",
+                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797712475795,\"priorDigest\":null}\n",
                   "isBinary": false,
                   "isTruncated": false,
                   "byteSize": 137
@@ -1005,9 +1097,9 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "c0": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-            "f0": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
-            "f1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json"
+            "c0": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+            "f0": "1f26670fed5061e6139cb2f7f525b7d7350629a4:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f1": "1f26670fed5061e6139cb2f7f525b7d7350629a4:org-default.json"
           }
         },
         {
@@ -1072,10 +1164,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         },
         {
           "method": "POST",
@@ -1092,7 +1201,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                    "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
                   }
                 }
               }
@@ -1121,6 +1230,39 @@
                   "history": {
                     "nodes": [
                       {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
                         "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
                         "parents": {
                           "totalCount": 1,
@@ -1148,7 +1290,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
           }
         },
         {
@@ -1171,16 +1313,34 @@
                   "__typename": "Commit",
                   "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
                 },
+                "c2": {
+                  "__typename": "Commit",
+                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                },
+                "c3": {
+                  "__typename": "Commit",
+                  "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                },
+                "c4": {
+                  "__typename": "Commit",
+                  "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                },
                 "f0": null,
                 "f1": null,
-                "f2": {
+                "f2": null,
+                "f3": null,
+                "f4": null,
+                "f5": null,
+                "f6": null,
+                "f7": null,
+                "f8": {
                   "__typename": "Blob",
-                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797711551711,\"priorDigest\":null}\n",
+                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797712475795,\"priorDigest\":null}\n",
                   "isBinary": false,
                   "isTruncated": false,
                   "byteSize": 137
                 },
-                "f3": null
+                "f9": null
               }
             }
           },
@@ -1190,10 +1350,19 @@
             "name": "jig-disposable-registry-trace",
             "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
             "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
+            "c2": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "c3": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+            "c4": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
             "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
-            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/af1ba617-4b44-4788-abe2-9539792fc441-first.json",
-            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json"
+            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json",
+            "f4": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f5": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json",
+            "f6": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f7": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:org-default.json",
+            "f8": "1f26670fed5061e6139cb2f7f525b7d7350629a4:repos/e5235270-77bb-4c58-be0d-bc06eac40359-first.json",
+            "f9": "1f26670fed5061e6139cb2f7f525b7d7350629a4:org-default.json"
           }
         }
       ]
@@ -1213,13 +1382,13 @@
                 "kind": "repository",
                 "forgeId": "github.com",
                 "ownerId": "<owner-id>",
-                "repoId": "af1ba617-4b44-4788-abe2-9539792fc441-contended"
+                "repoId": "e5235270-77bb-4c58-be0d-bc06eac40359-contended"
               },
               "mode": "managed",
               "pinnedInstanceId": "trace-b",
               "authorityGeneration": 1,
-              "head": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-              "verifiedAtMs": 1797711562675
+              "head": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+              "verifiedAtMs": 1797712489676
             }
           },
           {
@@ -1227,13 +1396,13 @@
               "kind": "repository",
               "forgeId": "github.com",
               "ownerId": "<owner-id>",
-              "repoId": "af1ba617-4b44-4788-abe2-9539792fc441-contended"
+              "repoId": "e5235270-77bb-4c58-be0d-bc06eac40359-contended"
             },
             "mode": "managed",
             "pinnedInstanceId": "trace-b",
             "authorityGeneration": 1,
-            "head": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-            "verifiedAtMs": 1797711561871
+            "head": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+            "verifiedAtMs": 1797712489272
           }
         ]
       },
@@ -1338,7 +1507,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
@@ -1367,504 +1536,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
         },
         {
-          "method": "POST",
-          "route": "graphql",
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
           "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "history": {
-                    "nodes": [
-                      {
-                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                        "parents": {
-                          "totalCount": 1,
-                          "nodes": [
-                            {
-                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                        "parents": {
-                          "totalCount": 0,
-                          "nodes": []
-                        }
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryHistory",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "history": {
-                    "nodes": [
-                      {
-                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                        "parents": {
-                          "totalCount": 1,
-                          "nodes": [
-                            {
-                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                        "parents": {
-                          "totalCount": 0,
-                          "nodes": []
-                        }
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryHistory",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "c0": {
-                  "__typename": "Commit",
-                  "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                },
-                "c1": {
-                  "__typename": "Commit",
-                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-                },
-                "f0": null,
-                "f1": null,
-                "f2": null,
-                "f3": null
-              }
-            }
-          },
-          "operation": "JigRegistryFiles",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
-            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "c0": {
-                  "__typename": "Commit",
-                  "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                },
-                "c1": {
-                  "__typename": "Commit",
-                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-                },
-                "f0": null,
-                "f1": null,
-                "f2": null,
-                "f3": null
-              }
-            }
-          },
-          "operation": "JigRegistryFiles",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
-            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "tree": {
-                    "oid": "b786dee97eace850b22c14eb4a028fc7a7c33765"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryTree",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "tree": {
-                    "oid": "b786dee97eace850b22c14eb4a028fc7a7c33765"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryTree",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
-          "status": 201,
-          "answer": {
-            "sha": "e7700c5e693824b5be0173d71aaee148a409fb2a",
-            "tree": [
-              {
-                "type": "blob",
-                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
-              },
-              {
-                "type": "tree",
-                "sha": "c1fdaae78b34fc71d70e65938cc6551e6b724224"
-              }
-            ]
-          },
-          "sent": {
-            "base_tree": "b786dee97eace850b22c14eb4a028fc7a7c33765",
-            "tree": [
-              {
-                "path": "repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-                "mode": "100644",
-                "type": "blob",
-                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797711558271,\"priorDigest\":null}\n"
-              }
-            ]
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
-          "status": 201,
-          "answer": {
-            "sha": "95e45e784c318da441f0b440e92a2b53712ed2eb",
-            "tree": [
-              {
-                "type": "blob",
-                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
-              },
-              {
-                "type": "tree",
-                "sha": "0fb56337c3b2cd9f558577c373104444bd6120f0"
-              }
-            ]
-          },
-          "sent": {
-            "base_tree": "b786dee97eace850b22c14eb4a028fc7a7c33765",
-            "tree": [
-              {
-                "path": "repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-                "mode": "100644",
-                "type": "blob",
-                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797711558252,\"priorDigest\":null}\n"
-              }
-            ]
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
-          "status": 201,
-          "answer": {
-            "sha": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-            "tree": {
-              "sha": "e7700c5e693824b5be0173d71aaee148a409fb2a"
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
             },
-            "message": "activate for trace-b: repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json at generation 1\n\nAttempt: 947b3033-eaf3-4036-861f-d1f4aab336f9",
-            "parents": [
-              {
-                "sha": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-              }
-            ]
-          },
-          "sent": {
-            "message": "activate for trace-b: repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json at generation 1\n\nAttempt: 947b3033-eaf3-4036-861f-d1f4aab336f9",
-            "tree": "e7700c5e693824b5be0173d71aaee148a409fb2a",
-            "parents": ["166ba7e3d5c721f75cceb26fcca9b11bf95b865f"],
-            "author": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:18Z"
-            },
-            "committer": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:18Z"
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
             }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
-          "status": 201,
-          "answer": {
-            "sha": "a72dd3e122ed09ba192a1a4ac58a4f4032aff22e",
-            "tree": {
-              "sha": "95e45e784c318da441f0b440e92a2b53712ed2eb"
-            },
-            "message": "activate for trace-a: repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json at generation 1\n\nAttempt: 9288de27-98f2-4547-a809-1a57e98b26a7",
-            "parents": [
-              {
-                "sha": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-              }
-            ]
-          },
-          "sent": {
-            "message": "activate for trace-a: repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json at generation 1\n\nAttempt: 9288de27-98f2-4547-a809-1a57e98b26a7",
-            "tree": "95e45e784c318da441f0b440e92a2b53712ed2eb",
-            "parents": ["166ba7e3d5c721f75cceb26fcca9b11bf95b865f"],
-            "author": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:18Z"
-            },
-            "committer": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:18Z"
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "updateRefs": {}
-            }
-          },
-          "operation": "JigRegistryUpdate",
-          "sent": {
-            "input": {
-              "repositoryId": "<repository-node-id>",
-              "refUpdates": [
-                {
-                  "name": "refs/heads/registry",
-                  "beforeOid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                  "afterOid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-                  "force": false
-                }
-              ]
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "errors": [
-              {
-                "message": "Something went wrong while executing your query on 2026-12-19T20:19:20Z. Please include `C352:33D636:B9E83CA:11CBE28C:6B26E6C7` when reporting this issue."
-              }
-            ]
-          },
-          "operation": "JigRegistryUpdate",
-          "sent": {
-            "input": {
-              "repositoryId": "<repository-node-id>",
-              "refUpdates": [
-                {
-                  "name": "refs/heads/registry",
-                  "beforeOid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                  "afterOid": "a72dd3e122ed09ba192a1a4ac58a4f4032aff22e",
-                  "force": false
-                }
-              ]
-            }
-          }
+          ]
         },
         {
           "method": "GET",
@@ -1894,32 +1586,11 @@
                 "databaseId": "<repository-id>",
                 "owner": {
                   "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
                 },
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                    "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
                   }
                 }
               }
@@ -1933,35 +1604,6 @@
           }
         },
         {
-          "method": "GET",
-          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets/30004185",
-          "status": 200,
-          "answer": {
-            "id": 30004185,
-            "name": "Append-only registry branch",
-            "target": "branch",
-            "source_type": "Repository",
-            "enforcement": "active",
-            "conditions": {
-              "ref_name": {
-                "exclude": [],
-                "include": ["refs/heads/registry"]
-              }
-            },
-            "rules": [
-              {
-                "type": "deletion"
-              },
-              {
-                "type": "non_fast_forward"
-              }
-            ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
-            "bypass_actors": [],
-            "current_user_can_bypass": "never"
-          }
-        },
-        {
           "method": "POST",
           "route": "graphql",
           "status": 200,
@@ -1976,7 +1618,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                    "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
                   }
                 }
               }
@@ -2005,633 +1647,16 @@
                   "history": {
                     "nodes": [
                       {
-                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
                         "parents": {
                           "totalCount": 1,
                           "nodes": [
                             {
-                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
                             }
                           ]
                         }
                       },
-                      {
-                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                        "parents": {
-                          "totalCount": 1,
-                          "nodes": [
-                            {
-                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                        "parents": {
-                          "totalCount": 0,
-                          "nodes": []
-                        }
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryHistory",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "history": {
-                    "nodes": [
-                      {
-                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-                        "parents": {
-                          "totalCount": 1,
-                          "nodes": [
-                            {
-                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
-                        "parents": {
-                          "totalCount": 1,
-                          "nodes": [
-                            {
-                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
-                        "parents": {
-                          "totalCount": 0,
-                          "nodes": []
-                        }
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryHistory",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-          }
-        },
-        {
-          "method": "GET",
-          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
-          "status": 200,
-          "answer": [
-            {
-              "type": "deletion",
-              "ruleset_source_type": "Repository",
-              "ruleset_id": 30004185
-            },
-            {
-              "type": "non_fast_forward",
-              "ruleset_source_type": "Repository",
-              "ruleset_id": 30004185
-            }
-          ]
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "c0": {
-                  "__typename": "Commit",
-                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-                },
-                "f0": {
-                  "__typename": "Blob",
-                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797711558271,\"priorDigest\":null}\n",
-                  "isBinary": false,
-                  "isTruncated": false,
-                  "byteSize": 137
-                },
-                "f1": null
-              }
-            }
-          },
-          "operation": "JigRegistryFiles",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "c0": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-            "f0": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f1": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json"
-          }
-        },
-        {
-          "method": "GET",
-          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets/30004185",
-          "status": 200,
-          "answer": {
-            "id": 30004185,
-            "name": "Append-only registry branch",
-            "target": "branch",
-            "source_type": "Repository",
-            "enforcement": "active",
-            "conditions": {
-              "ref_name": {
-                "exclude": [],
-                "include": ["refs/heads/registry"]
-              }
-            },
-            "rules": [
-              {
-                "type": "deletion"
-              },
-              {
-                "type": "non_fast_forward"
-              }
-            ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
-            "bypass_actors": [],
-            "current_user_can_bypass": "never"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "c0": {
-                  "__typename": "Commit",
-                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-                },
-                "f0": {
-                  "__typename": "Blob",
-                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797711558271,\"priorDigest\":null}\n",
-                  "isBinary": false,
-                  "isTruncated": false,
-                  "byteSize": 137
-                },
-                "f1": null
-              }
-            }
-          },
-          "operation": "JigRegistryFiles",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "c0": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-            "f0": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/af1ba617-4b44-4788-abe2-9539792fc441-contended.json",
-            "f1": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json"
-          }
-        }
-      ]
-    },
-    {
-      "step": "Update the branch from a commit it no longer holds",
-      "expected": "the update is refused although each move is a fast-forward, and the branch stays",
-      "held": true,
-      "found": {
-        "head": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-        "next": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
-        "last": "6533bc8f9ca9ec89cd1dce8b883e56c6c6be16c4",
-        "update": "updated",
-        "stale": "conflict",
-        "after": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
-      },
-      "requests": [
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "tree": {
-                    "oid": "e7700c5e693824b5be0173d71aaee148a409fb2a"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryTree",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
-          "status": 201,
-          "answer": {
-            "sha": "6850e60b6012085bdc9768e97acb00476c8f0b74",
-            "tree": [
-              {
-                "type": "blob",
-                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
-              },
-              {
-                "type": "tree",
-                "sha": "c1fdaae78b34fc71d70e65938cc6551e6b724224"
-              },
-              {
-                "type": "tree",
-                "sha": "f3d97926d81b930fd032847d02b306f6a3016477"
-              }
-            ]
-          },
-          "sent": {
-            "base_tree": "e7700c5e693824b5be0173d71aaee148a409fb2a",
-            "tree": [
-              {
-                "path": "trace/af1ba617-4b44-4788-abe2-9539792fc441.txt",
-                "mode": "100644",
-                "type": "blob",
-                "content": "next\n"
-              }
-            ]
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
-          "status": 201,
-          "answer": {
-            "sha": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
-            "tree": {
-              "sha": "6850e60b6012085bdc9768e97acb00476c8f0b74"
-            },
-            "message": "Trace af1ba617-4b44-4788-abe2-9539792fc441: next",
-            "parents": [
-              {
-                "sha": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
-              }
-            ]
-          },
-          "sent": {
-            "message": "Trace af1ba617-4b44-4788-abe2-9539792fc441: next\n",
-            "tree": "6850e60b6012085bdc9768e97acb00476c8f0b74",
-            "parents": ["67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"],
-            "author": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:22Z"
-            },
-            "committer": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:22Z"
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "tree": {
-                    "oid": "6850e60b6012085bdc9768e97acb00476c8f0b74"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryTree",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
-          "status": 201,
-          "answer": {
-            "sha": "27d9a5770ba24b72fab5df4fe4579c3be6101577",
-            "tree": [
-              {
-                "type": "blob",
-                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
-              },
-              {
-                "type": "tree",
-                "sha": "c1fdaae78b34fc71d70e65938cc6551e6b724224"
-              },
-              {
-                "type": "tree",
-                "sha": "f33ed08424ac2fe9ff2aa7e2958bccdfc214548e"
-              }
-            ]
-          },
-          "sent": {
-            "base_tree": "6850e60b6012085bdc9768e97acb00476c8f0b74",
-            "tree": [
-              {
-                "path": "trace/af1ba617-4b44-4788-abe2-9539792fc441.txt",
-                "mode": "100644",
-                "type": "blob",
-                "content": "last\n"
-              }
-            ]
-          }
-        },
-        {
-          "method": "POST",
-          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
-          "status": 201,
-          "answer": {
-            "sha": "6533bc8f9ca9ec89cd1dce8b883e56c6c6be16c4",
-            "tree": {
-              "sha": "27d9a5770ba24b72fab5df4fe4579c3be6101577"
-            },
-            "message": "Trace af1ba617-4b44-4788-abe2-9539792fc441: last",
-            "parents": [
-              {
-                "sha": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
-              }
-            ]
-          },
-          "sent": {
-            "message": "Trace af1ba617-4b44-4788-abe2-9539792fc441: last\n",
-            "tree": "27d9a5770ba24b72fab5df4fe4579c3be6101577",
-            "parents": ["c0c4735a74febc4bc4e2f149973bad8b031f00b7"],
-            "author": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:24Z"
-            },
-            "committer": {
-              "name": "Jig source bindings",
-              "email": "source-bindings@jig.invalid",
-              "date": "2026-12-19T20:19:24Z"
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "updateRefs": {}
-            }
-          },
-          "operation": "JigRegistryUpdate",
-          "sent": {
-            "input": {
-              "repositoryId": "<repository-node-id>",
-              "refUpdates": [
-                {
-                  "name": "refs/heads/registry",
-                  "beforeOid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-                  "afterOid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
-                  "force": false
-                }
-              ]
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryIdentity",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "errors": [
-              {
-                "message": "Something went wrong while executing your query on 2026-12-19T20:19:27Z. Please include `AA5E:3A43E3:BE5E55E:122CA904:6B26E6CE` when reporting this issue."
-              }
-            ]
-          },
-          "operation": "JigRegistryUpdate",
-          "sent": {
-            "input": {
-              "repositoryId": "<repository-node-id>",
-              "refUpdates": [
-                {
-                  "name": "refs/heads/registry",
-                  "beforeOid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
-                  "afterOid": "6533bc8f9ca9ec89cd1dce8b883e56c6c6be16c4",
-                  "force": false
-                }
-              ]
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "ref": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
-                  }
-                }
-              }
-            }
-          },
-          "operation": "JigRegistryRef",
-          "sent": {
-            "owner": "<owner>",
-            "name": "jig-disposable-registry-trace",
-            "ref": "refs/heads/registry"
-          }
-        },
-        {
-          "method": "POST",
-          "route": "graphql",
-          "status": 200,
-          "answer": {
-            "data": {
-              "repository": {
-                "id": "<repository-node-id>",
-                "databaseId": "<repository-id>",
-                "owner": {
-                  "databaseId": "<owner-id>"
-                },
-                "object": {
-                  "history": {
-                    "nodes": [
                       {
                         "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
                         "parents": {
@@ -2682,7 +1707,532 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "history": {
+                    "nodes": [
+                      {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+                        "parents": {
+                          "totalCount": 0,
+                          "nodes": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryHistory",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "c0": {
+                  "__typename": "Commit",
+                  "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                },
+                "c1": {
+                  "__typename": "Commit",
+                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                },
+                "c2": {
+                  "__typename": "Commit",
+                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                },
+                "c3": {
+                  "__typename": "Commit",
+                  "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                },
+                "c4": {
+                  "__typename": "Commit",
+                  "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                },
+                "f0": null,
+                "f1": null,
+                "f2": null,
+                "f3": null,
+                "f4": null,
+                "f5": null,
+                "f6": null,
+                "f7": null,
+                "f8": null,
+                "f9": null
+              }
+            }
+          },
+          "operation": "JigRegistryFiles",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+            "c2": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "c3": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+            "c4": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
+            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json",
+            "f4": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f5": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json",
+            "f6": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f7": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:org-default.json",
+            "f8": "1f26670fed5061e6139cb2f7f525b7d7350629a4:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f9": "1f26670fed5061e6139cb2f7f525b7d7350629a4:org-default.json"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "tree": {
+                    "oid": "d5274018b763b4d458016c2997b91427558e0102"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryTree",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "c0": {
+                  "__typename": "Commit",
+                  "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                },
+                "c1": {
+                  "__typename": "Commit",
+                  "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                },
+                "c2": {
+                  "__typename": "Commit",
+                  "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                },
+                "c3": {
+                  "__typename": "Commit",
+                  "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                },
+                "c4": {
+                  "__typename": "Commit",
+                  "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                },
+                "f0": null,
+                "f1": null,
+                "f2": null,
+                "f3": null,
+                "f4": null,
+                "f5": null,
+                "f6": null,
+                "f7": null,
+                "f8": null,
+                "f9": null
+              }
+            }
+          },
+          "operation": "JigRegistryFiles",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "c0": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+            "c1": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+            "c2": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "c3": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+            "c4": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+            "f0": "56aa54ccdaf5dea9e8245760abe994ef885b3110:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f1": "56aa54ccdaf5dea9e8245760abe994ef885b3110:org-default.json",
+            "f2": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f3": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f:org-default.json",
+            "f4": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f5": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6:org-default.json",
+            "f6": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f7": "c0c4735a74febc4bc4e2f149973bad8b031f00b7:org-default.json",
+            "f8": "1f26670fed5061e6139cb2f7f525b7d7350629a4:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f9": "1f26670fed5061e6139cb2f7f525b7d7350629a4:org-default.json"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
+          "status": 201,
+          "answer": {
+            "sha": "81c943e4286967a7d3a6f6670baa0348a84af0cb",
+            "tree": [
+              {
+                "type": "blob",
+                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
+              },
+              {
+                "type": "tree",
+                "sha": "a4d4e301d505c1c50278895922ce3221a5f07be3"
+              },
+              {
+                "type": "tree",
+                "sha": "f3d97926d81b930fd032847d02b306f6a3016477"
+              }
+            ]
+          },
+          "sent": {
+            "base_tree": "d5274018b763b4d458016c2997b91427558e0102",
+            "tree": [
+              {
+                "path": "repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+                "mode": "100644",
+                "type": "blob",
+                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-a\",\"authorityGeneration\":1,\"updatedAtMs\":1797712484630,\"priorDigest\":null}\n"
+              }
+            ]
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "tree": {
+                    "oid": "d5274018b763b4d458016c2997b91427558e0102"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryTree",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
+          "status": 201,
+          "answer": {
+            "sha": "89ac08fb887c9306c4662fa7230ebf647cab4c07",
+            "tree": {
+              "sha": "81c943e4286967a7d3a6f6670baa0348a84af0cb"
+            },
+            "message": "activate for trace-a: repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json at generation 1\n\nAttempt: e0c4dbf4-f6a3-4862-a16b-e7c6badd48c0",
+            "parents": [
+              {
+                "sha": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+              }
+            ]
+          },
+          "sent": {
+            "message": "activate for trace-a: repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json at generation 1\n\nAttempt: e0c4dbf4-f6a3-4862-a16b-e7c6badd48c0",
+            "tree": "81c943e4286967a7d3a6f6670baa0348a84af0cb",
+            "parents": ["1f26670fed5061e6139cb2f7f525b7d7350629a4"],
+            "author": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:44Z"
+            },
+            "committer": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:44Z"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
+          "status": 201,
+          "answer": {
+            "sha": "2f05d663211aa12c3ff1010254ec5b18a844a0ff",
+            "tree": [
+              {
+                "type": "blob",
+                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
+              },
+              {
+                "type": "tree",
+                "sha": "522120b3fb50137162c3663ee36e39a17dc035e8"
+              },
+              {
+                "type": "tree",
+                "sha": "f3d97926d81b930fd032847d02b306f6a3016477"
+              }
+            ]
+          },
+          "sent": {
+            "base_tree": "d5274018b763b4d458016c2997b91427558e0102",
+            "tree": [
+              {
+                "path": "repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+                "mode": "100644",
+                "type": "blob",
+                "content": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797712485041,\"priorDigest\":null}\n"
+              }
+            ]
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
+          "status": 201,
+          "answer": {
+            "sha": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+            "tree": {
+              "sha": "2f05d663211aa12c3ff1010254ec5b18a844a0ff"
+            },
+            "message": "activate for trace-b: repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json at generation 1\n\nAttempt: 8432b50f-f45e-4c3c-873e-c0752893180c",
+            "parents": [
+              {
+                "sha": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+              }
+            ]
+          },
+          "sent": {
+            "message": "activate for trace-b: repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json at generation 1\n\nAttempt: 8432b50f-f45e-4c3c-873e-c0752893180c",
+            "tree": "2f05d663211aa12c3ff1010254ec5b18a844a0ff",
+            "parents": ["1f26670fed5061e6139cb2f7f525b7d7350629a4"],
+            "author": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:45Z"
+            },
+            "committer": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:45Z"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "errors": [
+              {
+                "message": "Something went wrong while executing your query on 2026-12-19T20:34:47Z. Please include `D202:2B0A92:C410A18:12BDBF9B:6B26EA66` when reporting this issue."
+              }
+            ]
+          },
+          "operation": "JigRegistryUpdate",
+          "sent": {
+            "input": {
+              "repositoryId": "<repository-node-id>",
+              "refUpdates": [
+                {
+                  "name": "refs/heads/registry",
+                  "beforeOid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                  "afterOid": "89ac08fb887c9306c4662fa7230ebf647cab4c07",
+                  "force": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "updateRefs": {}
+            }
+          },
+          "operation": "JigRegistryUpdate",
+          "sent": {
+            "input": {
+              "repositoryId": "<repository-node-id>",
+              "refUpdates": [
+                {
+                  "name": "refs/heads/registry",
+                  "beforeOid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                  "afterOid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                  "force": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
           }
         },
         {
@@ -2700,7 +2250,921 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                    "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryRef",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "ref": "refs/heads/registry"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets/30004185",
+          "status": 200,
+          "answer": {
+            "id": 30004185,
+            "name": "Append-only registry branch",
+            "target": "branch",
+            "source_type": "Repository",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": ["refs/heads/registry"]
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              }
+            ],
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
+            "bypass_actors": [],
+            "current_user_can_bypass": "never"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "history": {
+                    "nodes": [
+                      {
+                        "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+                        "parents": {
+                          "totalCount": 0,
+                          "nodes": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryHistory",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "ref": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryRef",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "ref": "refs/heads/registry"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "history": {
+                    "nodes": [
+                      {
+                        "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+                        "parents": {
+                          "totalCount": 0,
+                          "nodes": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryHistory",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rulesets/30004185",
+          "status": 200,
+          "answer": {
+            "id": 30004185,
+            "name": "Append-only registry branch",
+            "target": "branch",
+            "source_type": "Repository",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": ["refs/heads/registry"]
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              }
+            ],
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
+            "bypass_actors": [],
+            "current_user_can_bypass": "never"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "c0": {
+                  "__typename": "Commit",
+                  "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                },
+                "f0": {
+                  "__typename": "Blob",
+                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797712485041,\"priorDigest\":null}\n",
+                  "isBinary": false,
+                  "isTruncated": false,
+                  "byteSize": 137
+                },
+                "f1": null
+              }
+            }
+          },
+          "operation": "JigRegistryFiles",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "c0": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+            "f0": "0f62c0e8039e25731f478047474fc0f98b6d8ba3:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f1": "0f62c0e8039e25731f478047474fc0f98b6d8ba3:org-default.json"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "ref": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryRef",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "ref": "refs/heads/registry"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "c0": {
+                  "__typename": "Commit",
+                  "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                },
+                "f0": {
+                  "__typename": "Blob",
+                  "text": "{\"schemaVersion\":1,\"mode\":\"managed\",\"pinnedInstanceId\":\"trace-b\",\"authorityGeneration\":1,\"updatedAtMs\":1797712485041,\"priorDigest\":null}\n",
+                  "isBinary": false,
+                  "isTruncated": false,
+                  "byteSize": 137
+                },
+                "f1": null
+              }
+            }
+          },
+          "operation": "JigRegistryFiles",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "c0": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+            "f0": "0f62c0e8039e25731f478047474fc0f98b6d8ba3:repos/e5235270-77bb-4c58-be0d-bc06eac40359-contended.json",
+            "f1": "0f62c0e8039e25731f478047474fc0f98b6d8ba3:org-default.json"
+          }
+        }
+      ]
+    },
+    {
+      "step": "Update the branch from a commit it no longer holds",
+      "expected": "the update is refused although each move is a fast-forward, and the branch stays",
+      "held": true,
+      "found": {
+        "head": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+        "next": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+        "last": "81f6253a2cb3f85cc831eb12ab34fc418bed2969",
+        "update": "updated",
+        "stale": "conflict",
+        "after": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "ref": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryRef",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "ref": "refs/heads/registry"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "tree": {
+                    "oid": "2f05d663211aa12c3ff1010254ec5b18a844a0ff"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryTree",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
+          "status": 201,
+          "answer": {
+            "sha": "676f214a92452ead09f8051f60e1d022f4e572f6",
+            "tree": [
+              {
+                "type": "blob",
+                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
+              },
+              {
+                "type": "tree",
+                "sha": "522120b3fb50137162c3663ee36e39a17dc035e8"
+              },
+              {
+                "type": "tree",
+                "sha": "abc0bad219dab87322a5a8714fc02491215fb4c2"
+              }
+            ]
+          },
+          "sent": {
+            "base_tree": "2f05d663211aa12c3ff1010254ec5b18a844a0ff",
+            "tree": [
+              {
+                "path": "trace/e5235270-77bb-4c58-be0d-bc06eac40359.txt",
+                "mode": "100644",
+                "type": "blob",
+                "content": "next\n"
+              }
+            ]
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
+          "status": 201,
+          "answer": {
+            "sha": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+            "tree": {
+              "sha": "676f214a92452ead09f8051f60e1d022f4e572f6"
+            },
+            "message": "Trace e5235270-77bb-4c58-be0d-bc06eac40359: next",
+            "parents": [
+              {
+                "sha": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+              }
+            ]
+          },
+          "sent": {
+            "message": "Trace e5235270-77bb-4c58-be0d-bc06eac40359: next\n",
+            "tree": "676f214a92452ead09f8051f60e1d022f4e572f6",
+            "parents": ["0f62c0e8039e25731f478047474fc0f98b6d8ba3"],
+            "author": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:49Z"
+            },
+            "committer": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:49Z"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "tree": {
+                    "oid": "676f214a92452ead09f8051f60e1d022f4e572f6"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryTree",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/trees",
+          "status": 201,
+          "answer": {
+            "sha": "81758ecba4d849bf62c6dacbdf1d53025a649177",
+            "tree": [
+              {
+                "type": "blob",
+                "sha": "a2666355d10486a6bc211e156edcee04c503caed"
+              },
+              {
+                "type": "tree",
+                "sha": "522120b3fb50137162c3663ee36e39a17dc035e8"
+              },
+              {
+                "type": "tree",
+                "sha": "94ffe1c273954d33e45a4ee42051f64247feac4e"
+              }
+            ]
+          },
+          "sent": {
+            "base_tree": "676f214a92452ead09f8051f60e1d022f4e572f6",
+            "tree": [
+              {
+                "path": "trace/e5235270-77bb-4c58-be0d-bc06eac40359.txt",
+                "mode": "100644",
+                "type": "blob",
+                "content": "last\n"
+              }
+            ]
+          }
+        },
+        {
+          "method": "POST",
+          "route": "repos/<owner>/jig-disposable-registry-trace/git/commits",
+          "status": 201,
+          "answer": {
+            "sha": "81f6253a2cb3f85cc831eb12ab34fc418bed2969",
+            "tree": {
+              "sha": "81758ecba4d849bf62c6dacbdf1d53025a649177"
+            },
+            "message": "Trace e5235270-77bb-4c58-be0d-bc06eac40359: last",
+            "parents": [
+              {
+                "sha": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
+              }
+            ]
+          },
+          "sent": {
+            "message": "Trace e5235270-77bb-4c58-be0d-bc06eac40359: last\n",
+            "tree": "81758ecba4d849bf62c6dacbdf1d53025a649177",
+            "parents": ["b78caec563e8dbef5cd6b05267a2b29c8e7ef767"],
+            "author": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:51Z"
+            },
+            "committer": {
+              "name": "Jig source bindings",
+              "email": "source-bindings@jig.invalid",
+              "date": "2026-12-19T20:34:51Z"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "updateRefs": {}
+            }
+          },
+          "operation": "JigRegistryUpdate",
+          "sent": {
+            "input": {
+              "repositoryId": "<repository-node-id>",
+              "refUpdates": [
+                {
+                  "name": "refs/heads/registry",
+                  "beforeOid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                  "afterOid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+                  "force": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryIdentity",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "errors": [
+              {
+                "message": "Something went wrong while executing your query on 2026-12-19T20:34:54Z. Please include `D202:2B0A92:C415713:12BE36F1:6B26EA6D` when reporting this issue."
+              }
+            ]
+          },
+          "operation": "JigRegistryUpdate",
+          "sent": {
+            "input": {
+              "repositoryId": "<repository-node-id>",
+              "refUpdates": [
+                {
+                  "name": "refs/heads/registry",
+                  "beforeOid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                  "afterOid": "81f6253a2cb3f85cc831eb12ab34fc418bed2969",
+                  "force": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "ref": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryRef",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "ref": "refs/heads/registry"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "object": {
+                  "history": {
+                    "nodes": [
+                      {
+                        "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "166ba7e3d5c721f75cceb26fcca9b11bf95b865f",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "56aa54ccdaf5dea9e8245760abe994ef885b3110",
+                        "parents": {
+                          "totalCount": 0,
+                          "nodes": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "operation": "JigRegistryHistory",
+          "sent": {
+            "owner": "<owner>",
+            "name": "jig-disposable-registry-trace",
+            "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
+          }
+        },
+        {
+          "method": "POST",
+          "route": "graphql",
+          "status": 200,
+          "answer": {
+            "data": {
+              "repository": {
+                "id": "<repository-node-id>",
+                "databaseId": "<repository-id>",
+                "owner": {
+                  "databaseId": "<owner-id>"
+                },
+                "ref": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
                   }
                 }
               }
@@ -2721,12 +3185,12 @@
       "held": true,
       "found": {
         "admin": true,
-        "head": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
-        "older": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+        "head": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+        "older": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
         "forceRefused": true,
-        "afterForce": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
+        "afterForce": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
         "deletionRefused": true,
-        "afterDeletion": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+        "afterDeletion": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
       },
       "requests": [
         {
@@ -2761,7 +3225,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                    "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
                   }
                 }
               }
@@ -2789,6 +3253,39 @@
                 "object": {
                   "history": {
                     "nodes": [
+                      {
+                        "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "oid": "1f26670fed5061e6139cb2f7f525b7d7350629a4",
+                        "parents": {
+                          "totalCount": 1,
+                          "nodes": [
+                            {
+                              "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                            }
+                          ]
+                        }
+                      },
                       {
                         "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7",
                         "parents": {
@@ -2839,7 +3336,7 @@
           "sent": {
             "owner": "<owner>",
             "name": "jig-disposable-registry-trace",
-            "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+            "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
           }
         },
         {
@@ -2851,7 +3348,7 @@
             "status": "422"
           },
           "sent": {
-            "sha": "67ffbc98f026d563384cbf6bcc6d9ef2238a95e6",
+            "sha": "0f62c0e8039e25731f478047474fc0f98b6d8ba3",
             "force": true
           }
         },
@@ -2870,7 +3367,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                    "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
                   }
                 }
               }
@@ -2907,7 +3404,7 @@
                 "ref": {
                   "target": {
                     "__typename": "Commit",
-                    "oid": "c0c4735a74febc4bc4e2f149973bad8b031f00b7"
+                    "oid": "b78caec563e8dbef5cd6b05267a2b29c8e7ef767"
                   }
                 }
               }
@@ -2927,12 +3424,12 @@
       "expected": "the ruleset's updated_at changes and the adapter reports no protection, until the ruleset is restored",
       "held": true,
       "found": {
-        "updatedAt": "2026-12-19T21:19:05.299+01:00",
+        "updatedAt": "2026-12-19T21:19:32.369+01:00",
         "during": {
           "nonFastForwardBlocked": false,
           "deletionBlocked": false
         },
-        "editedAt": "2026-12-19T21:19:31.273+01:00",
+        "editedAt": "2026-12-19T21:34:58.987+01:00",
         "after": {
           "nonFastForwardBlocked": true,
           "deletionBlocked": true
@@ -2980,7 +3477,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:05.299+01:00",
+            "updated_at": "2026-12-19T21:19:32.369+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
@@ -3009,7 +3506,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:31.273+01:00",
+            "updated_at": "2026-12-19T21:34:58.987+01:00",
             "bypass_actors": [
               {
                 "actor_type": "RepositoryRole",
@@ -3069,7 +3566,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:31.273+01:00",
+            "updated_at": "2026-12-19T21:34:58.987+01:00",
             "bypass_actors": [
               {
                 "actor_type": "RepositoryRole",
@@ -3141,7 +3638,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:31.273+01:00",
+            "updated_at": "2026-12-19T21:34:58.987+01:00",
             "bypass_actors": [
               {
                 "actor_type": "RepositoryRole",
@@ -3175,7 +3672,7 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:32.369+01:00",
+            "updated_at": "2026-12-19T21:35:00.483+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           },
@@ -3262,10 +3759,27 @@
                 "type": "non_fast_forward"
               }
             ],
-            "updated_at": "2026-12-19T21:19:32.369+01:00",
+            "updated_at": "2026-12-19T21:35:00.483+01:00",
             "bypass_actors": [],
             "current_user_can_bypass": "never"
           }
+        },
+        {
+          "method": "GET",
+          "route": "repos/<owner>/jig-disposable-registry-trace/rules/branches/registry?per_page=100",
+          "status": 200,
+          "answer": [
+            {
+              "type": "deletion",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            },
+            {
+              "type": "non_fast_forward",
+              "ruleset_source_type": "Repository",
+              "ruleset_id": 30004185
+            }
+          ]
         }
       ]
     }

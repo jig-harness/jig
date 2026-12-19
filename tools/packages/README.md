@@ -276,20 +276,26 @@ it, and lets administrators bypass the ruleset for a moment. It prints these
 steps before it changes anything, and stops at the first that does not go as
 expected.
 
-```sh
-GITHUB_TOKEN=<token> bun tools/packages/source-bindings/record-registry-trace.ts \
-  <owner>/jig-disposable-<name> --out <file>
-```
-
 It starts as soon as it has printed the steps, without asking, and changes the
 repository on github.com for good, so it refuses a name that does not start with
 `jig-disposable-`. The repository needs a first commit, and GitHub must offer
-rulesets for it: its free plans do so for public repositories only. The token
-must administer the repository; use one limited to it, taken from a secret store
-and not typed into the command. `--branch` names the branch to use, `registry`
+rulesets for it: its free plans do so for public repositories only.
+`--branch` names the branch to use, `registry`
 when left out. It may not be the default branch, which GitHub keeps from
 deletion without any ruleset. Should the last step fail to restore the ruleset,
-the command says so, and a person sets it back by hand. The trace is a JSON file with each request, its answer's status
+the command says so, and a person sets it back by hand.
+
+Have your secret store inject `GITHUB_TOKEN` into the recorder's environment.
+Use a token with administration rights limited to the disposable repository.
+Replace the example repository with yours and choose a new output file.
+The recorder overwrites an existing file at the given path.
+
+```sh
+bun tools/packages/source-bindings/record-registry-trace.ts \
+  "example/jig-disposable-registry" --out "live-registry-trace.json"
+```
+
+The trace is a JSON file with each request, its answer's status
 and the fields that matter. The token, the owner's name and ID and the
 repository's IDs are left out, and a trace that still held one would not be
 written. The command exits 0 when every step went as expected, 1 when one did

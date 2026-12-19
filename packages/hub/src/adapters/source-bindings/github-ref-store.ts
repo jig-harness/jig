@@ -56,6 +56,10 @@ export class GitHubRefStore implements GitRefStore {
   readonly #objects = new RegistryObjects();
 
   constructor(options: GitHubRefStoreOptions) {
+    if (options.registry.location.forgeId !== "github.com")
+      throw new RegistryOperationError(
+        "the GitHub registry requires forgeId github.com",
+      );
     this.#connection = { timeoutMs: DEFAULT_TIMEOUT_MS, ...options };
   }
 
@@ -141,9 +145,10 @@ export class GitHubRefStore implements GitRefStore {
     // No error of GitHub's says that the branch had moved: the branch does.
     const head = await this.#head(calls, branch);
     if (head === expectedOldOid) throw error;
-    return (await this.#holds(calls, head, newOid, expectedOldOid))
-      ? "updated"
-      : "conflict";
+    // Another writer may have proposed the same commit. Only the service
+    // knows which commit it gave a unique attempt ID.
+    if (await this.#holds(calls, head, newOid, expectedOldOid)) throw error;
+    return "conflict";
   }
 
   async #head(calls: RegistryCalls, branch: string): Promise<string | null> {

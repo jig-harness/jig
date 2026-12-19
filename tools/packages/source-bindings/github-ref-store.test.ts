@@ -27,6 +27,15 @@ import {
 
 refuseUnknownRequests();
 
+test("the store refuses a registry on another forge before sending a request", () => {
+  const { store, fake } = githubRegistry();
+  const location = { ...LOCATION, forgeId: "forge.example" };
+  expect(() => store({ registry: { location } })).toThrow(
+    RegistryOperationError,
+  );
+  expect(fake.requests).toEqual([]);
+});
+
 gitRefStoreContract(
   "the GitHub registry as its administrator",
   async (options) => {
@@ -85,7 +94,7 @@ describe("reading the history", () => {
     ).toEqual({
       // Its identity, the rules on the branch and their one ruleset.
       JigRegistryIdentity: 1,
-      "GET repos/example-owner/.jig-hub-authority/rules/branches/main": 1,
+      "GET repos/example-owner/.jig-hub-authority/rules/branches/main": 2,
       "GET repos/example-owner/.jig-hub-authority/rulesets/70": 1,
       JigRegistryRef: 1,
       // 350 commits in pages of 100.
@@ -109,6 +118,7 @@ describe("reading the history", () => {
     registry.fake.requests.length = 0;
     expect(await first.verify(SUBJECT)).toMatchObject({ mode: "managed" });
     expect(registry.fake.operations().sort()).toEqual([
+      "GET repos/example-owner/.jig-hub-authority/rules/branches/main",
       "GET repos/example-owner/.jig-hub-authority/rules/branches/main",
       "GET repos/example-owner/.jig-hub-authority/rulesets/70",
       "JigRegistryFiles",
@@ -231,18 +241,32 @@ describe("the conditional update", () => {
     ).toMatchObject({ mode: "managed", pinnedInstanceId: "hub-a" });
   });
 
-  test("an update GitHub applied but answered with an error is reported as landed", async () => {
-    const { store, fake, head, next } = await ready();
+  test("two attempts to make the same move cannot both report success", async () => {
+    const { store, head, next } = await ready();
+    expect(await store.updateRef(branch, next, head)).toBe("updated");
+    await expect(store.updateRef(branch, next, head)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+  });
+
+  test("the service identifies its own applied update after a GraphQL error", async () => {
+    const registry = await ready();
+    const { store, fake, head, next } = registry;
     fake.hook = (request, serve) => {
       const answer = serve();
       return request.operation === "JigRegistryUpdate"
         ? Response.json({ errors: [{ message: "Something went wrong" }] })
         : answer;
     };
-    expect(await store.updateRef(branch, next, head)).toBe("updated");
+    await expect(store.updateRef(branch, next, head)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    expect(
+      await bindings(registry, store).activate(OTHER, ACTIVATION),
+    ).toMatchObject({ mode: "managed", pinnedInstanceId: "hub-a" });
   });
 
-  test("an applied update is still reported as landed when another writer moved on from it", async () => {
+  test("an update error remains ambiguous when another writer moved on from the proposed commit", async () => {
     const { store, fake, repository, head, next, write } = await ready();
     const later = await write(next, "2\n");
     fake.hook = (request, serve) => {
@@ -251,7 +275,9 @@ describe("the conditional update", () => {
       repository.refs.set(ref, later);
       return Response.json({ errors: [{ message: "Something went wrong" }] });
     };
-    expect(await store.updateRef(branch, next, head)).toBe("updated");
+    await expect(store.updateRef(branch, next, head)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
   });
 
   test("a refused update whose branch moved before it was read again is a conflict, and the service tries again", async () => {

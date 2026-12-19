@@ -88,8 +88,9 @@ export async function readProtection(
   branch: string,
   attestations: readonly RulesetAttestation[],
 ): Promise<BranchProtection> {
+  const path = `rules/branches/${encodeURIComponent(branch)}?per_page=100`;
   const [listed] = await Promise.all([
-    calls.list(`rules/branches/${encodeURIComponent(branch)}?per_page=100`),
+    calls.list(path),
     // The rules are read by the repository's name; this proves which it is.
     calls.repository(IDENTITY),
   ]);
@@ -97,20 +98,38 @@ export async function readProtection(
     .map(ruleOf)
     .filter(({ type }) => type === "non_fast_forward" || type === "deletion");
   const ids = [...new Set(rules.map(({ rulesetId }) => rulesetId))];
-  const verdicts = new Map(
+  const details = new Map(
     await Promise.all(
-      ids.map(
-        async (id): Promise<[number, Verdict]> => [
-          id,
-          verdictOn(await calls.read(`rulesets/${id}`), id, attestations),
-        ],
-      ),
+      ids.map(async (id) => {
+        const detail = await calls.read(`rulesets/${id}`);
+        const verdict = verdictOn(detail, id, attestations);
+        const types = new Set(
+          Array.isArray(detail.rules)
+            ? detail.rules.map((rule) => fieldsOf(rule)?.type)
+            : [],
+        );
+        return [id, { verdict, types }] as const;
+      }),
     ),
   );
+  // A ruleset can lose a rule or change targets between requests. Count
+  // only rules present in its detail and in both lists for this branch.
+  const candidates = rules.filter(({ rulesetId, type }) => {
+    const detail = details.get(rulesetId);
+    return detail?.types.has(type) && detail.verdict !== false;
+  });
+  const current = candidates.length ? (await calls.list(path)).map(ruleOf) : [];
   const verdictsFor = (type: string) =>
-    rules
-      .filter((rule) => rule.type === type)
-      .map(({ rulesetId }) => verdicts.get(rulesetId) ?? false);
+    candidates
+      .filter(
+        (rule) =>
+          rule.type === type &&
+          current.some(
+            (entry) =>
+              entry.type === type && entry.rulesetId === rule.rulesetId,
+          ),
+      )
+      .map(({ rulesetId }) => details.get(rulesetId)?.verdict ?? false);
   return {
     nonFastForwardBlocked: blocked(verdictsFor("non_fast_forward")),
     deletionBlocked: blocked(verdictsFor("deletion")),

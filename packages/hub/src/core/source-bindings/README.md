@@ -224,15 +224,19 @@ What the adapter proves before it answers:
   not see proves nothing.
 - **The branch can only grow.** A rule counts only when it comes from an
   active [ruleset](../../../../../GLOSSARY.md#ruleset), of the repository or
-  of its organization, that nobody may bypass. The older kind of branch
+  of its organization, that nobody may bypass. The adapter checks that the
+  ruleset contains the rule and that GitHub lists it for this branch both
+  before and after the adapter reads the ruleset. The older kind of branch
   protection is not read.
-- **An update lost or landed.** GitHub moves the branch only from the commit
-  the update expects, and the adapter never forces a move. No error of
-  GitHub's says that an update lost a race, so after a refusal the adapter
-  reads the branch. If the branch still holds the expected commit, the update
-  failed. If the branch holds the new commit, or grew past it, the update
-  landed. Anything else is a conflict. When no answer comes at all, the
-  adapter reports an outage and the service reads back.
+- **Updates are conditional.** GitHub moves the branch only from the commit
+  the update expects, and the adapter never forces a move. Only an explicit
+  success from GitHub counts as `updated`. After an operation error, the
+  adapter reads the branch. It reports a conflict if the branch moved and
+  the adapter cannot find the proposed commit in the history it checks.
+  Otherwise it returns the error, because two callers can propose the same
+  commit. The service gives each attempt a unique ID in the commit message.
+  It can therefore check its own commit and binding by reading them back,
+  even when the answer was lost.
 - **A missing file is missing.** GitHub answers the same for a file that does
   not exist and for a commit it does not have, so each commit is asked for
   beside its files. A directory, a binary file, or a text that arrives cut
@@ -296,8 +300,8 @@ on from what the first one read.
 - A submodule entry at a record's path reads as an absent file, because GitHub
   answers the same for both. One that replaces a record is refused as a
   deletion.
-- The adapter reaches github.com whatever `forgeId` the configuration gives
-  the forge. GitHub Enterprise Server is not supported.
+- The adapter requires `forgeId` to be `github.com`. It rejects any other
+  forge before sending a request. GitHub Enterprise Server is not supported.
 
 ## Left out
 
