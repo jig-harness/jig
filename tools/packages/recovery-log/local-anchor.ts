@@ -11,18 +11,23 @@ import {
   type HeadRow,
   matchesFence,
   success,
+  synchronousValue,
   validateAppend,
+  validEvidenceKey,
   validFence,
+  validPurgeMarker,
   validTail,
   verifyTail,
 } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
   type ReadRecoveryTail,
   type RecoveryCoordinatorPort,
+  type RecoveryEvidence,
   type RecoveryFence,
-  type RecoveryLogPort,
+  type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "../../../packages/hub/src/recovery-log/port.ts";
 
@@ -45,7 +50,11 @@ function inStore<T>(read: () => RecoveryResult<T>): RecoveryResult<T> {
 
 export function openLocalRecoveryAnchor(
   path: string,
-): RecoveryLogPort & RecoveryCoordinatorPort {
+  {
+    instanceId = "hub",
+    partitions = ["work"],
+  }: { instanceId?: string; partitions?: readonly string[] } = {},
+): HostedRecoveryLog & RecoveryCoordinatorPort & Disposable {
   closeSync(openSync(path, "a", 0o600));
   const db = new Database(path);
   db.exec(
@@ -57,10 +66,14 @@ export function openLocalRecoveryAnchor(
     db.transaction(() => {
       db.exec(readFileSync(schema, "utf8"));
       db.exec(readFileSync(payloadSchema, "utf8"));
-      db.run("INSERT INTO coordinator VALUES ('hub', 1, 0)");
-      db.run("INSERT INTO anchor_head VALUES ('hub', 'work', 0, ?)", [
-        EMPTY_RECOVERY_CHECKPOINT.digest,
-      ]);
+      db.run("INSERT INTO coordinator VALUES (?, 1, 0)", [instanceId]);
+      for (const partition of partitions) {
+        db.run("INSERT INTO anchor_head VALUES (?, ?, 0, ?)", [
+          instanceId,
+          partition,
+          EMPTY_RECOVERY_CHECKPOINT.digest,
+        ]);
+      }
     }).immediate();
   }
 
@@ -93,6 +106,36 @@ export function openLocalRecoveryAnchor(
         "SELECT bytes FROM recovery_payload WHERE instance_id = ? AND digest = ?",
       )
       .get(instanceId, digest)?.bytes;
+
+  const marker = (instanceId: string, objectId: string) =>
+    db
+      .query<{ through_rev: number }, [string, string]>(
+        "SELECT through_rev FROM purge_marker WHERE instance_id = ? AND object_id = ?",
+      )
+      .get(instanceId, objectId)?.through_rev ?? 0;
+
+  const storeEvidence = db.transaction((request: AppendRecoveryEntry) => {
+    const active = checkFence(request);
+    if (!active.ok) return active;
+    const evidence = request.evidence;
+    if (!evidence) return success(undefined);
+    const { instanceId } = request;
+    const { objectId, revision, digest, bytes } = evidence;
+    if (marker(instanceId, objectId) >= revision)
+      return failure("evidence-purged");
+    db.run(
+      "INSERT INTO recovery_evidence VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      [instanceId, objectId, revision, digest, bytes],
+    );
+    const stored = db
+      .query<{ digest: string; bytes: Uint8Array }, [string, string, number]>(
+        "SELECT digest,bytes FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=?",
+      )
+      .get(instanceId, objectId, revision);
+    return stored?.digest === digest && digestBytes(stored.bytes) === digest
+      ? success(undefined)
+      : failure("payload-digest-mismatch");
+  });
 
   const storePayload = db.transaction((request: AppendRecoveryEntry) => {
     const active = checkFence(request);
@@ -207,6 +250,8 @@ export function openLocalRecoveryAnchor(
       return inStore(() => {
         const invalid = validateAppend(request);
         if (invalid) return failure(invalid);
+        const evidence = storeEvidence.immediate(request);
+        if (!evidence.ok) return evidence;
         const stored = storePayload.immediate(request);
         return stored.ok ? append.immediate(request) : stored;
       });
@@ -223,5 +268,107 @@ export function openLocalRecoveryAnchor(
     async advanceFence(expected, reason) {
       return inStore(() => advanceFence.immediate(expected, reason));
     },
+    async withCurrentFence(expected, emit) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            return active.ok ? synchronousValue(emit) : active;
+          })
+          .immediate(),
+      );
+    },
+    async readPartitions(expected) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            return active.ok
+              ? success(
+                  db
+                    .query<{ p: string }, [string]>(
+                      "SELECT p FROM anchor_head WHERE instance_id=? ORDER BY p COLLATE BINARY",
+                    )
+                    .all(expected.instanceId)
+                    .map(({ p }) => p),
+                )
+              : active;
+          })
+          .deferred(),
+      );
+    },
+    async readEvidence(expected, key) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            if (!validEvidenceKey(key)) return failure("invalid-input");
+            const { instanceId } = expected;
+            if (marker(instanceId, key.objectId) >= key.revision)
+              return success(undefined);
+            const row = db
+              .query<
+                Pick<RecoveryEvidence, "digest" | "bytes">,
+                [string, string, number]
+              >(
+                "SELECT digest,bytes FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=?",
+              )
+              .get(instanceId, key.objectId, key.revision);
+            if (!row) return success(undefined);
+            return row.digest === digestBytes(row.bytes)
+              ? success({ ...key, ...row })
+              : failure("payload-digest-mismatch");
+          })
+          .deferred(),
+      );
+    },
+    async readPurgeMarkers(expected) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            return active.ok
+              ? success(
+                  db
+                    .query<RecoveryPurgeMarker, [string]>(
+                      "SELECT object_id AS objectId,through_rev AS throughRevision FROM purge_marker WHERE instance_id=?",
+                    )
+                    .all(expected.instanceId),
+                )
+              : active;
+          })
+          .deferred(),
+      );
+    },
+    async purgeEvidence(expected, purge) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            if (!validPurgeMarker(purge)) return failure("invalid-input");
+            const { instanceId } = expected;
+            const { objectId, throughRevision } = purge;
+            db.run(
+              `INSERT INTO purge_marker VALUES (?, ?, ?, ?)
+          ON CONFLICT(instance_id,object_id) DO UPDATE SET through_rev=max(through_rev,excluded.through_rev)`,
+              [
+                instanceId,
+                objectId,
+                throughRevision,
+                Temporal.Now.instant().epochMilliseconds,
+              ],
+            );
+            db.run(
+              "DELETE FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision<=?",
+              [instanceId, objectId, throughRevision],
+            );
+            return success(undefined);
+          })
+          .immediate(),
+      );
+    },
+    [Symbol.dispose]: () => db.close(),
   };
 }

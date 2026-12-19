@@ -22,6 +22,12 @@ import {
   sourcePosition,
   trusted,
 } from "./hub-storage-fixture.ts";
+import {
+  hold,
+  offerToRunner,
+  open,
+  recoveryFixture,
+} from "./hub-storage-recovery-fixture.ts";
 
 test("wraps non-contention SQLite constraint, read-only, corrupt and closed-connection failures as HubStorageError", () => {
   using f = fixture();
@@ -410,4 +416,45 @@ test("acquires owner generation 2 only after the drain margin and former owner a
     host_id: "runner",
     released_ms: null,
   });
+});
+
+test("the recovery coordinator reports driver failures and damaged records with the same codes", async () => {
+  using f = recoveryFixture();
+  const hub = await open(f);
+  const failed = async (run: () => unknown) => {
+    let error: unknown;
+    try {
+      await run();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(HubStorageError);
+    return error as HubStorageError;
+  };
+
+  f.db.exec(`CREATE TRIGGER fail_control BEFORE INSERT ON control_request
+    BEGIN SELECT RAISE(ABORT, 'constraint check failed'); END`);
+  const refused = await failed(() => hub.recordWorkControl(hold("first")));
+  expect(refused.code).toBe("storage-error");
+  expect(refused.cause).toBeInstanceOf(SQLiteError);
+  f.db.exec("DROP TRIGGER fail_control");
+  // Nothing reached the recovery log, so the coordinator keeps serving.
+  expect(await hub.recordWorkControl(hold("first"))).toEqual(accepted);
+
+  const claim = await offerToRunner(hub);
+  expect(await hub.claimWork(claim)).toMatchObject(accepted);
+  f.db.exec(
+    `UPDATE replay SET outcome=replace(outcome,'"attempt":1','"attempt":0') WHERE operation='OP-HOST-04'`,
+  );
+  expect((await failed(() => hub.claimWork(claim))).code).toBe(
+    "invalid-database",
+  );
+
+  hub[Symbol.dispose]();
+  for (const read of [
+    () => hub.burnTip("runner", "boot"),
+    () => hub.effectStatus("missing"),
+    () => hub.signReservation("missing", () => undefined),
+  ])
+    expect((await failed(read)).code).toBe("storage-error");
 });

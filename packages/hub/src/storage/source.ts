@@ -358,7 +358,7 @@ export function sourceEvidenceMatches(
   );
 }
 
-export function sourceOperations(db: Queries, mutate: Mutate) {
+export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);

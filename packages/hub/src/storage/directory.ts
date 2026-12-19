@@ -7,6 +7,7 @@ import {
   orderedPartitions,
   type Mutate,
   type Queries,
+  readHead,
   readQuery,
   refuse,
   safeInteger,
@@ -148,7 +149,37 @@ function decodePropagation(changeBody: string) {
   );
 }
 
-export function directoryOperations(db: Queries, mutate: Mutate) {
+function confirmPropagation(
+  tx: Queries,
+  input: GrantPropagation,
+  confirmedAtMs: number,
+) {
+  const { subject, revision, destination } = input;
+  const obligation = propagation(tx, input);
+  if (!obligation) return refuse("grant-unavailable");
+  if (obligation.confirmed_ms !== null) return unchanged;
+  const local = readAccess(tx, destination, subject);
+  if (local?.grant_rev !== BigInt(revision)) return refuse("grant-unavailable");
+  const { enabled, snapshot } = decodePropagation(obligation.change_body);
+  const expected = enabled ? 1n : 0n;
+  if (local.enabled !== expected) return refuse("grant-unavailable");
+  if (snapshot === undefined) {
+    const grant = readAccess(tx, "directory", subject);
+    if (!grant || !sameAccess(local, { ...grant, enabled: expected }))
+      return refuse("grant-unavailable");
+  } else if (snapshot !== accessSnapshot(local)) {
+    return refuse("grant-unavailable");
+  }
+  tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
+    WHERE p='directory' AND subject=${subject} AND destination=${destination}
+      AND revision<=${revision} AND confirmed_ms IS NULL`);
+  return changed;
+}
+
+export function directoryOperations<Result>(
+  db: Queries,
+  mutate: Mutate<Result>,
+) {
   return {
     /** Latest unconfirmed propagation for each subject of one destination. */
     pendingDirectoryGrants(destination: string): GrantPropagation[] {
@@ -281,28 +312,39 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
     confirmDirectoryGrant(input: GrantPropagation, confirmedAtMs: number) {
       validatePropagation(input);
       safeInteger(confirmedAtMs, "grant confirmation time");
-      const { subject, revision, destination } = input;
-      return mutate("directory", [destination], (tx) => {
-        const obligation = propagation(tx, input);
-        if (!obligation) return refuse("grant-unavailable");
-        if (obligation.confirmed_ms !== null) return unchanged;
-        const local = readAccess(tx, destination, subject);
-        if (local?.grant_rev !== BigInt(revision))
+      const { destination } = input;
+      return mutate("directory", [destination], (tx) =>
+        confirmPropagation(tx, input, confirmedAtMs),
+      );
+    },
+
+    /** Confirm a directory change only after all of its destinations applied it. */
+    confirmDirectoryChange(
+      subject: string,
+      revision: number,
+      confirmedAtMs: number,
+    ) {
+      identifier(subject);
+      safeInteger(revision, "grant confirmation revision", 1);
+      safeInteger(confirmedAtMs, "grant confirmation time");
+      return mutate("directory", [], (tx) => {
+        if (
+          readAccess(tx, "directory", subject)?.grant_rev !== BigInt(revision)
+        )
           return refuse("grant-unavailable");
-        const { enabled, snapshot } = decodePropagation(obligation.change_body);
-        const expected = enabled ? 1n : 0n;
-        if (local.enabled !== expected) return refuse("grant-unavailable");
-        if (snapshot === undefined) {
-          const grant = readAccess(tx, "directory", subject);
-          if (!grant || !sameAccess(local, { ...grant, enabled: expected }))
-            return refuse("grant-unavailable");
-        } else if (snapshot !== accessSnapshot(local)) {
-          return refuse("grant-unavailable");
+        const destinations = tx.all<{ destination: string }>(sql`
+          SELECT destination FROM propagation WHERE p='directory' AND subject=${subject} AND revision=${revision}
+            AND confirmed_ms IS NULL ORDER BY destination COLLATE BINARY`);
+        for (const { destination } of destinations) {
+          if (!readHead(tx, destination)) return refuse("missing-partition");
+          const applied = confirmPropagation(
+            tx,
+            { subject, revision, destination },
+            confirmedAtMs,
+          );
+          if (!applied.ok) return applied;
         }
-        tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
-          WHERE p='directory' AND subject=${subject} AND destination=${destination}
-            AND revision<=${revision} AND confirmed_ms IS NULL`);
-        return changed;
+        return destinations.length ? changed : unchanged;
       });
     },
   };
