@@ -91,20 +91,30 @@ function isDeletion(value: unknown): value is Deletion {
   );
 }
 
+/** Whether a value is a non-negative whole number: a count or a millisecond time. */
+const isNatural = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+/** Whether a value is a whole number: an exit status, -1 when the run failed. */
+const isWhole = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value);
+
 function isTiming(value: unknown): value is RunTiming {
   return (
     isRecord(value) &&
-    typeof value.wallMs === "number" &&
-    typeof value.lockWaitMs === "number" &&
-    (value.firstFailureMs === null || typeof value.firstFailureMs === "number")
+    isNatural(value.wallMs) &&
+    isNatural(value.lockWaitMs) &&
+    (value.firstFailureMs === null || isNatural(value.firstFailureMs))
   );
 }
 
 function isCounts(value: Record<string, unknown>): boolean {
   return (
-    ["testFiles", "tests", "failed", "skipped", "exit"].every(
-      (key) => typeof value[key] === "number",
-    ) && isStrings(value.failures)
+    ["testFiles", "tests", "failed", "skipped"].every((key) =>
+      isNatural(value[key]),
+    ) &&
+    isWhole(value.exit) &&
+    isStrings(value.failures)
   );
 }
 
@@ -136,8 +146,8 @@ export function isReplayRecord(value: unknown): value is ReplayRecord {
     ["tag", "commit", "digest", "runner", "bun"].every(
       (key) => typeof value[key] === "string",
     ) &&
-    typeof value.files === "number" &&
-    typeof value.installMs === "number" &&
+    isNatural(value.files) &&
+    isNatural(value.installMs) &&
     Array.isArray(value.runs) &&
     value.runs.every(isRun) &&
     Array.isArray(value.workflows) &&

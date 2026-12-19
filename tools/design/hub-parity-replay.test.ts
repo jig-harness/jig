@@ -172,6 +172,40 @@ describe("the archived replay", () => {
     ).toBe(true);
   });
 
+  test("a negative or fractional count is not a replay record", () => {
+    const cold = parityCopy();
+    editRecord(cold, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/send");
+      if (run === undefined) throw new Error("no plugin/send run");
+      run.tests = 0;
+      run.skipped = -1;
+    });
+    expect(
+      problems(cold).some((p) => p.includes("is not a replay record")),
+    ).toBe(true);
+
+    const warm = parityCopy();
+    editRecord(warm, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/worker");
+      if (run === undefined || run.warm === null)
+        throw new Error("no warm plugin/worker run");
+      run.warm.skipped = -1;
+    });
+    expect(
+      problems(warm).some((p) => p.includes("is not a replay record")),
+    ).toBe(true);
+
+    const fractional = parityCopy();
+    editRecord(fractional, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/ask");
+      if (run === undefined) throw new Error("no plugin/ask run");
+      run.tests = 1.5;
+    });
+    expect(
+      problems(fractional).some((p) => p.includes("is not a replay record")),
+    ).toBe(true);
+  });
+
   test("the deletion list is required, not read as empty", () => {
     const dir = parityCopy();
     rmSync(join(dir, DELETIONS_FILE));
