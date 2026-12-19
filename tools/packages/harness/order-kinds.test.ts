@@ -222,6 +222,55 @@ describe.skipIf(
     },
   );
 
+  test.each(["partial", "unexpected", "late-cancel"] as const)(
+    "validates the %s input at the proposal boundary",
+    async (tail) => {
+      planAgent(suite, planOf(WORK.review));
+      const attempt = newAttempt(suite, `proposal-boundary-${tail}`);
+      const session = new Dispatcher(suite, home, attempt.root);
+      await session.send(handshake(home, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      await session.send(attempt.orderOf(WORK.review.kind, WORK.review.own));
+      const asked = await session.next();
+      expect(asked?.kind).toBe("worker.evidence.refresh");
+      const answer = JSON.stringify({
+        ...message("worker.evidence.updated", {
+          workId: "w7",
+          attempt: 3,
+          snapshot: attempt.deliver("boundary.json", {
+            evidenceRevision: 82,
+          }),
+        }),
+        replyTo: asked?.id,
+      });
+      const matchingCancel = message("worker.cancel", {
+        workId: "w7",
+        attempt: 3,
+        reason: "work-stopped",
+        cleanupDeadlineAtMs: Temporal.Now.instant().epochMilliseconds + 1_000,
+      });
+      const remaining =
+        tail === "partial"
+          ? '{"kind":'
+          : `${JSON.stringify(tail === "late-cancel" ? matchingCancel : handshake(home, true))}\n`;
+      const split = Math.floor(answer.length / 2);
+      await session.raw(answer.slice(0, split));
+      await session.raw(`${answer.slice(split)}\n${remaining}`);
+      const received = await session.next();
+      const ran = await session.ended();
+      if (tail === "late-cancel") {
+        expect(received?.kind).toBe("review.proposed");
+        expectSpawnExit(ran, 0, "a matching late cancel");
+      } else {
+        expect(received?.kind).toBe("error");
+        expectSpawnExit(ran, 2, "malformed input at the proposal boundary");
+        expect(ran.stderr).toContain(
+          tail === "partial" ? "partial input frame" : "unexpected frame",
+        );
+      }
+    },
+  );
+
   const { pickup, review, reviewPage, followup } = WORK;
   test.each<[string, Work, string]>([
     [
