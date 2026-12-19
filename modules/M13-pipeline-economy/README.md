@@ -303,8 +303,9 @@ for. Such a pipeline answers an event for any label but the hold's with a
 
 A mirror that waits for the real run holds a runner, and its required check
 stays pending meanwhile. A short probe on the lightest available runner can
-confirm a passing result and let the required check report it without using a
-full virtual machine. Both jobs still queue. If the probe cannot confirm a
+confirm a passing attempt and let the required check verify it again without
+using a full virtual machine. Both jobs still queue. The required check fails
+if it cannot confirm that the same passing attempt still leads. If the probe cannot confirm a
 pass, the required job uses a runner with time to poll. Skipped heavy jobs may
 show under their own names as skipped, with their results on the real run.
 

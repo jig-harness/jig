@@ -107,7 +107,7 @@ test("the probe confirms only a stable passing result for the newest eligible ru
   }
   const confirmed = probe([listing(older, completed, self)], jobs("success"));
   expectSpawnExit(confirmed.result, 0, "stable passing run");
-  expect(confirmed.output).toBe("passed_run=100\n");
+  expect(confirmed.output).toBe("passed_run=100 1 completed\n");
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "gates-mirror-"));
@@ -282,6 +282,30 @@ test("the step's marker is the start of the name run-name gives a mirror run", (
   expect(realName).toBeTruthy();
   expect(realName?.startsWith(mirrorName ?? "")).toBe(false);
   expect(mirrorName?.startsWith(realName ?? "")).toBe(false);
+});
+
+test("the short path checks the probe's attempt again on the required runner", () => {
+  const completed = run(100, "completed");
+  for (const [runs, verdict, exit] of [
+    [[listing(completed)], "success", 0],
+    [[listing(completed, run(101, "in_progress"))], "success", 1],
+    [[listing({ ...completed, run_attempt: 2 })], "failure", 1],
+    [[listing(completed)], "failure", 1],
+    [
+      [listing(completed), listing(completed, run(101, "in_progress"))],
+      "success",
+      1,
+    ],
+  ] as const) {
+    const { result } = mirror([...runs], [jobs(verdict)], {
+      PASSED_RUN: "100 1 completed",
+    });
+    expectSpawnExit(
+      result,
+      exit,
+      "the queued job revalidates the probe result",
+    );
+  }
 });
 
 test("it reads every page of runs", () => {

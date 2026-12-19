@@ -536,11 +536,6 @@ jobs:
             .workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.run_attempt) \(.status)"
           PROBE_ONLY: "true"
         run: &mirror-verdict |
-          if [ -n "${PASSED_RUN:-}" ]; then
-            echo "::notice::the newest real gates run observed by the probe passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PASSED_RUN"
-            exit 0
-          fi
-
           # read_api updates these counters through a Bash name reference.
           # shellcheck disable=SC2034
           listing_misses=0
@@ -575,9 +570,18 @@ jobs:
 
           if [ "${PROBE_ONLY:-}" = true ]; then
             if read_latest_run && [[ "$latest" == *" completed" ]] && read_verdict && [ "$verdict" = success ]; then
-              echo "passed_run=$run" >> "$GITHUB_OUTPUT"
+              echo "passed_run=$latest" >> "$GITHUB_OUTPUT"
             fi
             exit 0
+          fi
+
+          if [ -n "${PASSED_RUN:-}" ]; then
+            if read_latest_run && [ "$latest" = "$PASSED_RUN" ] && read_verdict && [ "$verdict" = success ]; then
+              echo "::notice::the newest real gates run on this head passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 0
+            fi
+            echo "::error::could not confirm the passing gates attempt again. Push, or change a label again, to run CI."
+            exit 1
           fi
 
           deadline=$((SECONDS + DEADLINE_SECONDS))
@@ -625,8 +629,8 @@ jobs:
   # In a mirror run it repeats the newest real run's `gates` result instead of
   # judging the skipped jobs, and fails closed: on a real `gates` that did not
   # pass, on no real run, on three API reads in a row that do not answer, and at
-  # its deadline. A confirmed passing verdict from the slim probe lets
-  # the required job report that observation without a second poll.
+  # its deadline. The slim probe selects the short path, where the required
+  # job must confirm the same passing attempt again after it starts.
   gates:
     needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages, mirror-runner]
     if: ${{ !cancelled() }}
