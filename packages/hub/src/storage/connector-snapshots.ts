@@ -73,17 +73,27 @@ function assemble(
   const canonical = canonicalJson({ source, ...comparison(evidence), events });
   const digest = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
   if (digest !== snapshot.snapshotDigest) invalid();
-  // A delayed page may complete the current snapshot, but cannot restore
-  // history superseded by a later connector observation of this pull.
-  const latest = Math.max(...slices.map((slice) => slice.sourceRevision));
+  // A delayed page may complete the current snapshot only when no connector
+  // observation of this pull superseded its generation. Pages of this snapshot
+  // share its digest; any other connector observation after the earliest page
+  // began the snapshot fences assembly.
+  const generationStart = Math.min(
+    ...slices.map((slice) => slice.sourceRevision),
+  );
   const target = canonicalJson(["pull", observation.prNumber]);
   if (
     first(
       tx,
       sql`SELECT 1 FROM observation
-    WHERE p=${partition} AND source='forge' AND revision>${latest}
+    WHERE p=${partition} AND source='forge' AND revision>${generationStart}
     AND (event_id=${`connector:${target}`} OR
-      (event_id=${target} AND json_extract(details,'$.trust')='connector')) LIMIT 1`,
+      (event_id=${target} AND json_extract(details,'$.trust')='connector'))
+    AND COALESCE(
+      CASE WHEN json_valid(details) THEN
+        json_extract(details,'$.observation.approvalEvidence.historySnapshot.snapshotDigest')
+      END,
+      '')<>${snapshot.snapshotDigest}
+    LIMIT 1`,
     )
   )
     return;

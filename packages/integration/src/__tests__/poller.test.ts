@@ -14,7 +14,12 @@ import type {
   IntakeInventorySubmitRequest,
   TrackerObservedRequest,
 } from "@jig/protocol/contract";
-import { poll, type PollDiagnostic, type PollOptions } from "../main.ts";
+import {
+  poll,
+  pollFailureOf,
+  type PollDiagnostic,
+  type PollOptions,
+} from "../main.ts";
 
 const peer = { versions: [1] };
 const target = {
@@ -111,6 +116,48 @@ async function fixture(use: (options: PollOptions) => Promise<void>) {
 }
 
 describe("private reporting poller", () => {
+  test("keeps both causes when the diagnostic callback throws", async () => {
+    await fixture(async (options) => {
+      const cause = new Error("private adapter detail");
+      const callbackError = new Error("private callback detail");
+      const outcome = await poll({
+        ...options,
+        source: {
+          kind: "observations",
+          readCost: 2,
+          async readPage() {
+            throw cause;
+          },
+        },
+        onDiagnostic() {
+          throw callbackError;
+        },
+      });
+      expect(outcome).toMatchObject({
+        status: "dependency-unavailable",
+        pages: 0,
+        reads: 1,
+      });
+      const failure = pollFailureOf(outcome);
+      expect(failure).toMatchObject({
+        code: "dependency-unavailable",
+        operation: "source-read",
+      });
+      expect(failure?.cause).toBe(cause);
+      expect(failure?.diagnosticErrors).toEqual([callbackError]);
+      expect(JSON.stringify(outcome)).not.toContain(cause.message);
+      expect(JSON.stringify(outcome)).not.toContain(callbackError.message);
+    });
+  });
+
+  test("keeps a completed poll free of a private failure", async () => {
+    await fixture(async (options) => {
+      const outcome = await poll(options);
+      expect(outcome.status).toBe("complete");
+      expect(pollFailureOf(outcome)).toBeUndefined();
+    });
+  });
+
   test.each(["source-read", "hub-send"] as const)(
     "keeps the original %s failure in private diagnostics",
     async (operation) => {
@@ -512,6 +559,55 @@ describe("private reporting poller", () => {
         }),
       ).toMatchObject({ status: "invalid-request", pages: 0 });
       expect(sent).toBe(false);
+    });
+  });
+
+  test("keeps a gap unresolved after its scan ends", async () => {
+    await fixture(async (options) => {
+      const firstPass: PollOptions = {
+        ...options,
+        limits: { ...options.limits, maxPages: 1 },
+        source: {
+          kind: "observations",
+          readCost: 1,
+          async readPage() {
+            return {
+              kind: "tracker.observed",
+              observations: [tracker("item-1")],
+              nextCursor: "page-2",
+              done: false,
+              gap: true,
+            };
+          },
+        },
+      };
+      expect(await poll(firstPass)).toMatchObject({
+        status: "page-limit",
+        incomplete: true,
+        lastGapAtMs: expect.any(Number),
+      });
+      const completed = await poll(options);
+      expect(completed).toMatchObject({ status: "incomplete" });
+      expect(completed.lastCompletedAtMs).toBeUndefined();
+      const empty: PollOptions = {
+        ...options,
+        source: {
+          kind: "observations",
+          readCost: 1,
+          async readPage({ cursor }) {
+            return {
+              kind: "tracker.observed",
+              observations: [],
+              nextCursor: cursor,
+              done: true,
+              gap: false,
+            };
+          },
+        },
+      };
+      const later = await poll(empty);
+      expect(later).toMatchObject({ status: "incomplete", incomplete: true });
+      expect(later.lastCompletedAtMs).toBeUndefined();
     });
   });
 

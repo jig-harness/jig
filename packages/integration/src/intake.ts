@@ -73,19 +73,44 @@ export class PollStopped extends Error {
   }
 }
 
+export interface PollFailure {
+  readonly code: PollStatus;
+  readonly operation: PollDiagnostic["operation"] | undefined;
+  readonly cause: unknown;
+  readonly diagnosticErrors: readonly unknown[];
+}
+
+const failures = new WeakMap<object, PollFailure>();
+
+/** Attach the private failure detail to a result without serializing it. */
+export function attachPollFailure<T extends object>(
+  result: T,
+  failure: PollFailure,
+): T {
+  failures.set(result, failure);
+  return result;
+}
+
+/** The private failure behind a poll result, when the run stopped on one. */
+export function pollFailureOf(result: object): PollFailure | undefined {
+  return failures.get(result);
+}
+
 export function reportDiagnostic(
   handler: PollDiagnosticHandler | undefined,
   failure: PollStopped,
-): void {
-  if (!handler || failure.operation === undefined) return;
+): readonly unknown[] {
+  if (!handler || failure.operation === undefined) return [];
   try {
     handler({
       code: failure.code,
       operation: failure.operation,
       cause: failure.cause,
     });
-  } catch {
-    // Preserve the polling outcome if the diagnostic callback fails.
+    return [];
+  } catch (error) {
+    // Preserve the polling outcome and the callback's error for local inspection.
+    return [error];
   }
 }
 

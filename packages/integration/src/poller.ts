@@ -10,12 +10,14 @@ import {
   type Scan,
 } from "./checkpoint.ts";
 import {
+  attachPollFailure,
   bounded,
   checkRequest,
   type InventoryBoundary,
   type InventoryPayload,
   type IntakeTransport,
   type PollDiagnosticHandler,
+  type PollFailure,
   PollStopped,
   type PollStatus,
   reportDiagnostic,
@@ -206,10 +208,14 @@ function checkpointMatches(
 function reportFailure(
   error: unknown,
   diagnostic: PollDiagnosticHandler | undefined,
-): PollStatus {
+): PollFailure {
   if (!(error instanceof PollStopped)) throw error;
-  reportDiagnostic(diagnostic, error);
-  return error.code;
+  return {
+    code: error.code,
+    operation: error.operation,
+    cause: error.cause,
+    diagnosticErrors: reportDiagnostic(diagnostic, error),
+  };
 }
 
 /** One bounded polling run. Each checkpoint belongs to a single source reader. */
@@ -228,11 +234,12 @@ export async function poll(options: PollOptions): Promise<PollResult> {
     const absolute = resolve(options.checkpointPath);
     path = join(realpathSync(dirname(absolute)), basename(absolute));
   } catch (cause) {
-    const failure = new PollStopped("checkpoint-unavailable", {
+    const stopped = new PollStopped("checkpoint-unavailable", {
       operation: "checkpoint-open",
       cause,
     });
-    return { ...initial, status: reportFailure(failure, options.onDiagnostic) };
+    const failure = reportFailure(stopped, options.onDiagnostic);
+    return attachPollFailure({ ...initial, status: failure.code }, failure);
   }
   if (active.has(path)) return { ...initial, status: "local-contention" };
   active.add(path);
@@ -245,7 +252,8 @@ export async function poll(options: PollOptions): Promise<PollResult> {
   try {
     return await pollPages(options, path, deadline, deadlineAt);
   } catch (error) {
-    return { ...initial, status: reportFailure(error, options.onDiagnostic) };
+    const failure = reportFailure(error, options.onDiagnostic);
+    return attachPollFailure({ ...initial, status: failure.code }, failure);
   } finally {
     clearTimeout(timer);
     active.delete(path);
@@ -305,7 +313,8 @@ async function pollPages(
   ): PollResult | undefined {
     const hasGap = state.gapInProgress || gap;
     next.incomplete = !done || hasGap;
-    next.gapInProgress = !done && hasGap;
+    // Keep an unresolved gap across later polls until a repair or full rescan.
+    next.gapInProgress = hasGap;
     if (gap) next.lastGapAtMs = wallMs();
     if (done && !hasGap) next.lastCompletedAtMs = wallMs();
     save(next);
@@ -442,8 +451,11 @@ async function pollPages(
     }
     return result("page-limit");
   } catch (error) {
-    const status = reportFailure(error, onDiagnostic);
-    if (status === "scan-boundary-expired" && source.kind === "inventory") {
+    const failure = reportFailure(error, onDiagnostic);
+    if (
+      failure.code === "scan-boundary-expired" &&
+      source.kind === "inventory"
+    ) {
       try {
         save({
           ...withoutScan(state),
@@ -451,9 +463,10 @@ async function pollPages(
           lastGapAtMs: wallMs(),
         });
       } catch (clearError) {
-        return result(reportFailure(clearError, onDiagnostic));
+        const cleared = reportFailure(clearError, onDiagnostic);
+        return attachPollFailure(result(cleared.code), cleared);
       }
     }
-    return result(status);
+    return attachPollFailure(result(failure.code), failure);
   }
 }

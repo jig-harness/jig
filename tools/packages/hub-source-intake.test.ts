@@ -109,6 +109,7 @@ async function withIntake(
   run: (fixture: IntakeFixture) => Promise<void>,
   readGrant: SourceIntakeOptions["readGrant"] = () => grant,
   now: () => number = () => CLOCK_MS,
+  onDefect?: (event: { readonly cause: unknown }) => void,
 ) {
   using f = fixture();
   const instance = {
@@ -154,6 +155,7 @@ async function withIntake(
     },
     signingKey: hubKey.privateKey,
     now,
+    ...(onDefect === undefined ? {} : { onDefect }),
     auth: {
       credential: ({ credentialId: caller }) =>
         caller === credentialId
@@ -844,6 +846,68 @@ test("complete tracker history cannot omit retained workflow transitions", async
       [1],
     ]);
   });
+});
+
+test("a stale tracker report still validates its history and keeps the cause", async () => {
+  const defects: unknown[] = [];
+  await withIntake(
+    async ({ report, db }) => {
+      const start = {
+        eventId: "start",
+        eventKind: "workflow" as const,
+        revision: 1,
+        occurredAtMs: CLOCK_MS - 1,
+        state: "draft",
+      };
+      const end = {
+        ...start,
+        eventId: "end",
+        occurredAtMs: CLOCK_MS,
+        state: "open",
+      };
+      const send = (sourceRevision: number, events: (typeof start)[]) =>
+        report({
+          kind: "tracker.observed",
+          observations: [
+            {
+              ...tracker,
+              sourceRevision,
+              deliveryHistory: { coverage: "complete", events },
+            },
+          ],
+        });
+      accepted(await send(5, [start, end]));
+      refused(await send(3, [end]), 400, "invalid-request");
+      expect(db.query("SELECT revision FROM observation").values()).toEqual([
+        [5],
+      ]);
+      expect(String(defects.at(-1))).toContain("missing retained workflow");
+    },
+    () => grant,
+    () => CLOCK_MS,
+    ({ cause }) => defects.push(cause),
+  );
+});
+
+test("a missing source partition keeps its storage refusal as the cause", async () => {
+  const defects: unknown[] = [];
+  await withIntake(
+    async ({ report, db }) => {
+      db.exec("DELETE FROM partition_head WHERE p='tracker:tracker'");
+      refused(
+        await report({ kind: "tracker.observed", observations: [tracker] }),
+        503,
+        "recovery-paused",
+      );
+      expect(defects).toEqual([
+        expect.objectContaining({ code: "missing-partition" }),
+      ]);
+      expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+    },
+    () => grant,
+    () => CLOCK_MS,
+    ({ cause }) => defects.push(cause),
+  );
 });
 
 test.each([true, false])(

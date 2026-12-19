@@ -77,13 +77,10 @@ function recordObservationHistory(
   }
 }
 
-function recordHistoryAndReadRevision(
+function readRevision(
   tx: Queries,
-  member: BatchMember,
+  { input, partition, target }: BatchMember,
 ): EvidenceAssignments[number] {
-  if (!recordObservationHistory(tx, member))
-    throw new HubStorageError("invalid-input", "invalid connector history");
-  const { input, partition, target } = member;
   const fence = first<{ latest: bigint }>(
     tx,
     sql`
@@ -118,15 +115,25 @@ function applyObservations(
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
-    if (decision.changed) {
-      history.record();
-      assignments.push(recordHistoryAndReadRevision(tx, member));
-    }
+    history.record();
+    if (!recordObservationHistory(tx, member))
+      throw new HubStorageError("invalid-input", "invalid connector history");
+    if (decision.changed) assignments.push(readRevision(tx, member));
   }
   return retainedPage || assignments.length > 0 ? changed : unchanged;
 }
 
-const invalidInput = { ok: false, code: "invalid-input" } as const;
+interface InvalidInputFailure {
+  readonly ok: false;
+  readonly code: "invalid-input";
+  readonly cause?: unknown;
+}
+
+function invalidInput(cause?: unknown): InvalidInputFailure {
+  return cause === undefined
+    ? { ok: false, code: "invalid-input" }
+    : { ok: false, code: "invalid-input", cause };
+}
 
 export function sourceBatchOperations(mutate: Mutate) {
   return {
@@ -142,7 +149,7 @@ export function sourceBatchOperations(mutate: Mutate) {
           !partition ||
           members.some((member) => member.partition !== partition)
         )
-          return invalidInput;
+          return invalidInput();
         const assignedEvidenceRevisions: EvidenceAssignments = [];
         const result = mutate(partition, ["directory"], (tx) => {
           checkGrant();
@@ -167,7 +174,7 @@ export function sourceBatchOperations(mutate: Mutate) {
         };
       } catch (error) {
         if (error instanceof HubStorageError && error.code === "invalid-input")
-          return invalidInput;
+          return invalidInput(error);
         throw error;
       }
     },

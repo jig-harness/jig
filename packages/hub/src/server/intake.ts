@@ -300,13 +300,13 @@ function integrationIdentity({
 function refuseStorageOutcome(failure: StorageFailure): never {
   switch (failure.code) {
     case "invalid-input":
-      throw new RequestRefusal("invalid-request");
+      throw new RequestRefusal("invalid-request", undefined, failure.cause);
     case "revision-conflict":
       throw new RequestRefusal("stale-revision");
     case "busy":
       throw new RequestRefusal("hub-busy", undefined, failure.cause);
     default:
-      throw new RequestRefusal("recovery-paused");
+      throw new RequestRefusal("recovery-paused", undefined, failure);
   }
 }
 

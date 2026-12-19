@@ -202,3 +202,71 @@ test.each([false, true])(
     expect(events()).toEqual(superseded ? [] : [[10], [12]]);
   },
 );
+
+test("a delayed page cannot complete a snapshot after an intervening observation", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const first = report([approval], { coverage: "partial" });
+  const last = report([dismissal], { coverage: "partial" });
+  const snapshotDigest = approvalHistorySnapshotDigest(
+    { forgeId: "forge", repoId: "repository", pullId: "1" },
+    [first.approvalEvidence, last.approvalEvidence].filter(
+      (e) => e !== undefined,
+    ),
+  );
+  if (!snapshotDigest) throw new TypeError("no digest");
+  function save(o: ForgeObservation, page: number, revision: number) {
+    const evidence = o.approvalEvidence;
+    if (!evidence) throw new TypeError("no approval");
+    return store.recordConnectorBatch(
+      [
+        {
+          kind: "forge",
+          repositoryId: "repository",
+          trust: "connector",
+          coverage: "partial",
+          observation: {
+            ...o,
+            sourceRevision: revision,
+            approvalEvidence: {
+              ...evidence,
+              historySnapshot: {
+                snapshotDigest,
+                page,
+                totalPages: 2,
+                complete: page === 1,
+              },
+            },
+          },
+        },
+      ],
+      () => undefined,
+    );
+  }
+  const events = () =>
+    f.db
+      .query(
+        "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
+      )
+      .values();
+  expect(save(first, 0, 11).ok).toBe(true);
+  expect(
+    store.recordConnectorBatch(
+      [
+        {
+          kind: "forge",
+          repositoryId: "repository",
+          trust: "connector",
+          coverage: "partial",
+          observation: {
+            ...report([], { coverage: "partial" }),
+            sourceRevision: 12,
+          },
+        },
+      ],
+      () => undefined,
+    ).ok,
+  ).toBe(true);
+  expect(save(last, 1, 13)).toMatchObject({ ok: true });
+  expect(events()).toEqual([]);
+});
