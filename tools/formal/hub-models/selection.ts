@@ -12,7 +12,8 @@ export interface Selection {
 }
 
 /** Paths whose change can alter any check: the index, the checker and what it
-    imports to run and bound Apalache, and the documents the static check reads. */
+    imports to run, lock and bound Apalache, and the documents the static check
+    reads. */
 export const ALL_PATHS = [
   INDEX_PATH,
   "tools/formal/hub-models/",
@@ -30,6 +31,10 @@ export const ALL_PATHS = [
   "plugin/shared/errors.ts",
   "plugin/shared/log.ts",
   "plugin/shared/dropped.ts",
+  "plugin/shared/file-lock.ts",
+  "plugin/shared/liveness.ts",
+  "plugin/shared/process-table.ts",
+  "plugin/shared/fixture-observer.ts",
   "design/hub-verification.md",
   "design/hub-protocol/verification-matrix.md",
 ];

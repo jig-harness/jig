@@ -1733,9 +1733,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "9133cee753b9d86ecb8b8af950701f36e1f984b779d7f7806900a28b19919760",
+      "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "Counted release re-runs map forge.write rerun-checks onto OP-HOST-16 under a counted permission; the publication model already holds each permission to at most one handoff for its bound operation."
     },
     {
       "id": "OP-HOST-17",

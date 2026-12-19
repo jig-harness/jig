@@ -71,7 +71,9 @@ export async function expectRulesPass(from: number, to: number): Promise<void> {
     JSON.stringify(record?.checks.filter((c) => c.outcome === "fail")),
   ).toBe(0);
   expect(record?.passed).toBeGreaterThan(ids.length * 3);
-  expect(record?.models.map((m) => m.rule).sort()).toEqual([...ids].sort());
+  expect(
+    record?.models.map((m) => m.rule).sort((a, b) => a.localeCompare(b)),
+  ).toEqual([...ids].sort((a, b) => a.localeCompare(b)));
   expect(record?.tools.quint).toBe(index.tools.quint);
   const written = JSON.parse(
     readFileSync(join(root, ".context/hub-models/run-record.json"), "utf8"),

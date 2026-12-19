@@ -82,7 +82,9 @@ describe("check-hub-models", () => {
   });
 
   test("an unknown option is a usage error", () => {
-    expectSpawnExit(run(["--bogus"]), 2, "usage");
+    const proc = run(["--bogus"]);
+    expectSpawnExit(proc, 2, "usage");
+    expect(proc.stderr.toString()).toContain("usage:");
   });
 
   test("--write refuses a changed specification without a reason, then records one", () => {

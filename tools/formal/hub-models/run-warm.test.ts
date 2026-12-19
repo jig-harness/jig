@@ -1,4 +1,4 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -6,18 +6,17 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { failed, ok } from "../../../plugin/shared/outcome.ts";
-import { sha256 } from "./catalog-ops.ts";
 import { planIndex } from "./checks.ts";
 import { loadIndex } from "./index-file.ts";
 import { runModels } from "./run.ts";
 import { cleanup, fresh } from "./run.test-helper.ts";
-import { warmRustEvaluator } from "./warm.ts";
+import { warmRustEvaluator, warmupLockPath } from "./warm.ts";
 
 afterEach(cleanup);
 
@@ -45,10 +44,7 @@ function fakeBin(name: string, script: string): string {
 }
 
 function lockOf(quintHome: string): string {
-  return join(
-    tmpdir(),
-    `jig-hub-models-evaluator-${sha256(quintHome).slice(0, 16)}.lock`,
-  );
+  return warmupLockPath({ QUINT_HOME: quintHome });
 }
 
 test("concurrent warmups run one probe at a time and clean up the lock", async () => {
@@ -106,8 +102,12 @@ exit 1
   );
   const quintHome = join(bin, "quint");
   const lock = lockOf(quintHome);
-  writeFileSync(lock, "999999\n");
-  utimesSync(lock, 1, 1);
+  const dead = Bun.spawn([process.execPath, "--no-env-file", "-e", ""], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await dead.exited;
+  writeFileSync(lock, `${dead.pid}\n`);
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH ?? ""}`,
@@ -125,6 +125,72 @@ exit 1
   expect(existsSync(lock)).toBe(false);
 });
 
+test("simultaneous stale-lock recovery runs one probe at a time", async () => {
+  const bin = tempDir("jig-warm-bin-");
+  const calls = join(bin, "calls.log");
+  const running = join(bin, "running");
+  writeFileSync(
+    join(bin, "bunx"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> '${calls}'
+if [ -e '${running}' ]; then printf 'overlap\\n' >> '${calls}'; exit 1; fi
+: > '${running}'
+sleep 0.3
+rm -f '${running}'
+printf 'found a counterexample\n' >&2
+printf '  ❌ violated\n' >&2
+exit 1
+`,
+  );
+  chmodSync(join(bin, "bunx"), 0o755);
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  const dead = Bun.spawn([process.execPath, "--no-env-file", "-e", ""], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await dead.exited;
+  writeFileSync(lock, `${dead.pid}\n`);
+  const module = fileURLToPath(new URL("./warm.ts", import.meta.url));
+  const script = `
+    import { warmRustEvaluator } from ${JSON.stringify(module)};
+    const warmed = await warmRustEvaluator(
+      { tools: ${JSON.stringify(tools)}, timeoutMs: 5000 },
+      process.env,
+      process.env.SCRATCH,
+      "127.0.0.1:9999",
+    );
+    if (!warmed.ok) {
+      console.error(warmed.failure.reason);
+      process.exit(1);
+    }
+  `;
+  const procs = [0, 1, 2].map((n) => {
+    const scratch = tempDir(`jig-warm-scratch-${n}-`);
+    return Bun.spawn([process.execPath, "--no-env-file", "-e", script], {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        QUINT_HOME: quintHome,
+        SCRATCH: scratch,
+      },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+  });
+  const results = await Promise.all(
+    procs.map(async (proc) => ({
+      code: await proc.exited,
+      stderr: await new Response(proc.stderr).text(),
+    })),
+  );
+  for (const result of results) expect(result.code, result.stderr).toBe(0);
+  const log = readFileSync(calls, "utf8").trim().split("\n");
+  expect(log).not.toContain("overlap");
+  expect(log).toHaveLength(3);
+  expect(existsSync(lock)).toBe(false);
+}, 30_000);
+
 test("a held warmup lock that never clears fails the warmup", async () => {
   const calls = join(tempDir("jig-warm-calls-"), "calls.log");
   const bin = fakeBin(
@@ -136,20 +202,16 @@ exit 1
   );
   const quintHome = join(bin, "quint");
   const lock = lockOf(quintHome);
-  writeFileSync(lock, "999999\n");
-  const start = Temporal.Now.instant().epochMilliseconds;
-  const held = new Date(start + 3_600_000);
-  utimesSync(lock, held, held);
+  writeFileSync(lock, `${process.pid}\n`);
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     QUINT_HOME: quintHome,
   };
   const scratch = tempDir("jig-warm-scratch-");
-  const jump = setTimeout(() => setSystemTime(new Date(start + 3_600_000)), 50);
   try {
     const warmed = await warmRustEvaluator(
-      { tools, timeoutMs: 5000 },
+      { tools, timeoutMs: 100 },
       env,
       scratch,
       undefined,
@@ -157,14 +219,12 @@ exit 1
     expect(warmed.ok).toBe(false);
     if (!warmed.ok) expect(warmed.failure.reason).toContain("lock");
   } finally {
-    clearTimeout(jump);
-    setSystemTime();
     rmSync(lock, { force: true });
   }
   expect(existsSync(calls)).toBe(false);
-});
+}, 15_000);
 
-test("a stale warmup lock that cannot be removed fails the warmup", async () => {
+test("a lock path that is not a lock file fails the warmup without a probe", async () => {
   const calls = join(tempDir("jig-warm-calls-"), "calls.log");
   const bin = fakeBin(
     "bunx",
@@ -176,10 +236,7 @@ exit 1
   );
   const quintHome = join(bin, "quint");
   const lock = lockOf(quintHome);
-  // A directory at the lock path cannot be claimed and is not a file that
-  // rmSync removes, so the stale removal fails instead of releasing the lock.
   mkdirSync(lock);
-  utimesSync(lock, 1, 1);
   dirs.push(lock);
   const env = {
     ...process.env,
@@ -187,12 +244,17 @@ exit 1
     QUINT_HOME: quintHome,
   };
   const scratch = tempDir("jig-warm-scratch-");
-  await expect(
-    warmRustEvaluator({ tools, timeoutMs: 5000 }, env, scratch, undefined),
-  ).rejects.toThrow();
+  const warmed = await warmRustEvaluator(
+    { tools, timeoutMs: 100 },
+    env,
+    scratch,
+    undefined,
+  );
+  expect(warmed.ok).toBe(false);
+  if (!warmed.ok) expect(warmed.failure.reason).toContain("lock");
   expect(existsSync(calls)).toBe(false);
   expect(existsSync(lock)).toBe(true);
-});
+}, 15_000);
 
 test("a warmup probe that finds no counterexample fails the warmup", async () => {
   const bin = fakeBin(
