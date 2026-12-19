@@ -1,30 +1,10 @@
 /** Native reads shared by dispatch before repository-specific interpretation. */
 import type {
-  CanonicalState,
-  Tracker,
   FacetReadOptions,
   PoolIssue,
   QueueRelation,
   IssueRelation,
 } from "./port.ts";
-import { trackerStateMaps } from "./port.ts";
-
-/** Native selectors a scope must retain before any repository's state interpretation. */
-export function nativeQueueRequirements(
-  tracker: Pick<Tracker, "stateName" | "stateMaps">,
-  states: readonly CanonicalState[],
-): string[] {
-  const names = trackerStateMaps(tracker).flatMap((map) =>
-    states.flatMap((state) =>
-      map[state] === null ? [] : [`queue-state:${map[state]}`],
-    ),
-  );
-  const closed = states.some(
-    (state) =>
-      state === "done" || state === "canceled" || state === "duplicate",
-  );
-  return [...new Set([...names, ...(closed ? ["queue-closed"] : [])])];
-}
 
 /** The selectors the repositories sharing one scope demand, growing as each configures. */
 export interface Demand {

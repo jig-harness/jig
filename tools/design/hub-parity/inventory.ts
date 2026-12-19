@@ -69,7 +69,7 @@ function treeRunner(root: string): JigRunner {
       stderr: "pipe",
     });
     return {
-      exit: result.exitCode,
+      exit: result.exitCode ?? 1,
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
     };

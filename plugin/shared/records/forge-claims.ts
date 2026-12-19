@@ -52,7 +52,7 @@
  * same way passes. The rule narrows that window to the read-back and each
  * later check; the earlier comment still wins at the first read that lists
  * both, and each kind says what its callers do then (a driver stands down at
- * its next round boundary, a follow-up stops before its next act and the
+ * its next ledger beat or round boundary, a follow-up stops before its next act and the
  * dispatcher reports two markers, a duplicate announcement is withdrawn).
  *
  * Every forge call goes through `ghCall` (`shared/proc.ts`), under its
@@ -166,12 +166,14 @@ export interface Arbitrable {
   key: string;
   generation?: number;
   at: string;
+  /** The claim's own fields, for a kind whose lapse window its claims name. */
+  payload?: Record<string, unknown>;
 }
 
 /** The rule's settings for one kind. */
 export interface ClaimRule {
-  /** A winner lapses when a later claim on its key and generation was made more than this many milliseconds after it. */
-  lapseMs?: number;
+  /** A winner lapses when a later claim on its key and generation was made more than this many milliseconds after it; a function reads the window from the winner. */
+  lapseMs?: number | ((winner: Arbitrable) => number);
   /** How many more reads a read-back makes while the listing does not show the caller's own comment. */
   retries?: number;
   /** The wait before each of those reads, in milliseconds. */
@@ -352,10 +354,14 @@ export function arbitrate<T extends Arbitrable>(
   return [...winners.values()].sort((a, b) => a.id - b.id);
 }
 
-function lapsed(winner: Arbitrable, later: Arbitrable, lapseMs?: number) {
-  return (
-    lapseMs !== undefined && parseMs(later.at) - parseMs(winner.at) > lapseMs
-  );
+function lapsed(
+  winner: Arbitrable,
+  later: Arbitrable,
+  lapseMs: ClaimRule["lapseMs"],
+) {
+  if (lapseMs === undefined) return false;
+  const window = typeof lapseMs === "function" ? lapseMs(winner) : lapseMs;
+  return parseMs(later.at) - parseMs(winner.at) > window;
 }
 
 /**
@@ -483,7 +489,7 @@ function pagesOf(stdout: string): Outcome<unknown[], "unreadable"> {
  * for a reader that reads a pull request's comments once and shares them
  * between several kinds.
  */
-export function listedFrom(
+function listedFrom(
   kind: ClaimKind,
   comments: readonly unknown[],
   target: ClaimTarget,
@@ -497,10 +503,9 @@ export function listedFrom(
 
 /**
  * Every comment on `target`, as the forge's issue-comment objects, or why
- * they could not be read: the one listing `list` reads, for a reader that
- * shares it between several kinds (`listedFrom`).
+ * they could not be read.
  */
-export async function listComments(
+async function listComments(
   target: ClaimTarget,
   deadline: Deadline = {},
 ): Promise<Outcome<unknown[], "unreadable">> {

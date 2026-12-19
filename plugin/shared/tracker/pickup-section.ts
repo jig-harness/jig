@@ -11,7 +11,7 @@ import { CANONICAL_STATES } from "./port.ts";
 export const DEFAULT_DISPATCH_STATES = ["todo"];
 
 /** Every key the `dispatch` section accepts: a misspelt one would silently keep the default it was written to change. */
-export const DISPATCH_KEYS = [
+const DISPATCH_KEYS = [
   "identity",
   "person",
   "states",

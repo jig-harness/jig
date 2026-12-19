@@ -17,10 +17,15 @@ import {
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
+import { receiptPaths } from "../gc/receipts.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { isoOf } from "../shared/time.ts";
-import { orcaInstalledName } from "../shared/orca.ts";
-import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
+import {
+  jigTestTimeout,
+  type Machine,
+  machine,
+  SCHEDULERS,
+} from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
@@ -56,36 +61,24 @@ test.skipIf(onWindows)(
 );
 
 /**
- * A finished dispatcher tick's receipt, with its exit status, written as the
- * file `jig doctor` reads (`<state>/dispatch/receipts/<date>/<run>.json`).
+ * A finished collection run's receipt with the exit status given, written as
+ * a copy of the newest receipt (`<state>/gc/receipts` layout) under a new run id.
  */
-function dispatchReceipt(m: Machine, exitStatus: number): void {
-  const now = Temporal.Now.instant();
-  const startedAt = isoOf(now);
-  const runId = `${startedAt.replace(/[:.]/g, "-")}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
-  const dir = join(
-    m.home,
-    ".local",
-    "state",
-    "jig",
-    "dispatch",
-    "receipts",
-    startedAt.slice(0, 10),
-  );
+function gcReceipt(m: Machine, exitStatus: number): void {
+  const root = join(m.home, ".local", "state", "jig", "gc");
+  const [path] = receiptPaths(root).slice(-1);
+  if (path === undefined) throw new Error("no collection receipt to copy");
+  const startedAt = isoOf(Temporal.Now.instant());
+  const runId = `${startedAt.replaceAll(":", "-")}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+  const copy = {
+    ...(JSON.parse(readFileSync(path, "utf8")) as object),
+    runId,
+    startedAt,
+    exitStatus,
+  };
+  const dir = join(root, startedAt.slice(0, 10));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(
-    join(dir, `${runId}.json`),
-    `${JSON.stringify({
-      version: 1,
-      runId,
-      startedAt,
-      finishedAt: startedAt,
-      completed: true,
-      apply: true,
-      exitStatus,
-      repos: [],
-    })}\n`,
-  );
+  writeFileSync(join(dir, `${runId}.json`), `${JSON.stringify(copy)}\n`);
 }
 
 /**
@@ -123,17 +116,11 @@ test.skipIf(onWindows)(
 );
 
 test.skipIf(onWindows)(
-  "jig doctor passes when both jobs are installed and last ran green",
+  "jig doctor passes when the job is installed and last ran green",
   () => {
     const m = machine(SCHEDULERS[0]);
-    m.writeDispatchFile();
-    writeFakeProgram(
-      join(m.root, "bin", orcaInstalledName()),
-      "#!/bin/sh\nexit 0\n",
-    );
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
     expectSpawnExit(m.jig(["run", "gc"]), 0);
-    dispatchReceipt(m, 0);
 
     const result = m.jig(["doctor", "--json"]);
     expectSpawnExit(result, 0);
@@ -156,30 +143,18 @@ test.skipIf(onWindows)(
       "gc:launcher": "pass",
       "gc:programs": "pass",
       "gc:last-run": "pass",
-      "dispatch:machine-file": "pass",
-      "dispatch:orca": "pass",
-      "dispatch:launcher": "pass",
-      "dispatch:programs": "pass",
-      "dispatch:last-run": "pass",
       "config-fit": "pass",
     });
 
-    // A failed tick is named, with where to read why.
-    dispatchReceipt(m, 1);
-    const failed = m.jig(["doctor", "dispatch"]);
+    // A failed run is named, with where to read why.
+    gcReceipt(m, 1);
+    const failed = m.jig(["doctor", "gc"]);
     expectSpawnExit(failed, 1);
     expect(failed.stdout.toString()).toMatch(
-      /FAIL {2}dispatch:last-run: \S+ exited 1(: [^\n]+)?\n {6}fix: jig receipts dispatch \S+/,
-    );
-
-    // A run of failed ticks is named with how many and since when.
-    dispatchReceipt(m, 1);
-    const again = m.jig(["doctor", "dispatch"]);
-    expectSpawnExit(again, 1);
-    expect(again.stdout.toString()).toMatch(
-      /FAIL {2}dispatch:last-run: \S+ exited 1(: [^\n;]+)?; 2 runs in a row have failed, since \S+\n/,
+      /FAIL {2}gc:last-run: \S+ exited 1(: [^\n]+)?\n {6}fix: jig receipts gc \S+/,
     );
   },
+  jigTestTimeout(4),
 );
 
 test.skipIf(onWindows)(
@@ -211,6 +186,7 @@ test.skipIf(onWindows)(
     expectSpawnExit(m.jig(["upgrade"]), 0);
     expect(readFileSync(hooksFile, "utf8")).toBe(before);
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -361,6 +337,7 @@ test.skipIf(onWindows)(
       expect.objectContaining({ id: "plugin:claude:scopes", status: "pass" }),
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -416,6 +393,7 @@ test.skipIf(onWindows)(
       "0.1.0",
     ]);
   },
+  jigTestTimeout(2),
 );
 
 /** The next release, whose launcher differs from the installed one's; offered on the channel. */
@@ -447,6 +425,7 @@ test.skipIf(onWindows)(
       ),
     ).toBe(readFileSync(launcher, "utf8"));
   },
+  jigTestTimeout(2),
 );
 
 /** How each scheduler's text spells the launcher option the next release adds. */
@@ -463,9 +442,8 @@ test.skipIf(onWindows).each(SCHEDULERS)(
   "a launcher change in a new plugin version reaches the installed jobs through jig upgrade: each launcher copy is refreshed and each job rewritten, keeping what its install recorded (%s)",
   (variant) => {
     const m = machine(variant);
-    m.writeDispatchFile();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
-    const jobs = ["jig-gc", "jig-dispatch"];
+    const jobs = ["jig-gc"];
     const before = Object.fromEntries(jobs.map((job) => [job, m.jobText(job)]));
     const command = join(m.home, ".local", "bin", "jig");
     const commandBefore = readFileSync(command, "utf8");
@@ -488,7 +466,6 @@ test.skipIf(onWindows).each(SCHEDULERS)(
     const state = join(m.home, ".local", "state", "jig");
     for (const directory of [
       join(state, "gc", "launcher"),
-      join(state, "dispatch", "launcher"),
       join(state, "launcher"),
     ])
       expect(readFileSync(join(directory, "launcher.ts"), "utf8")).toBe(
@@ -516,19 +493,7 @@ test.skipIf(onWindows).each(SCHEDULERS)(
     for (const target of [...jobs, "jig command"])
       expect(again.stdout.toString()).toContain(`${target}: unchanged`);
   },
-);
-
-test.skipIf(onWindows)(
-  "jig doctor fails the dispatcher's missing machine file while its timer is installed",
-  () => {
-    const m = machine(SCHEDULERS[0]);
-    m.writeDispatchFile();
-    expectSpawnExit(m.jig(["install", "--yes"]), 0);
-    rmSync(join(m.home, ".jig", "dispatch.yaml"));
-    const result = m.jig(["doctor", "dispatch"]);
-    expectSpawnExit(result, 1);
-    expect(result.stdout.toString()).toContain("FAIL  dispatch:machine-file");
-  },
+  jigTestTimeout(3),
 );
 
 for (const variant of SCHEDULERS)
@@ -554,6 +519,7 @@ for (const variant of SCHEDULERS)
       expectSpawnExit(result, 1);
       expect(result.stdout.toString()).toContain("jig-gc: failed");
     },
+    jigTestTimeout(2),
   );
 
 test.skipIf(onWindows || !SCHEDULERS.some((name) => name === "systemd"))(
@@ -568,6 +534,7 @@ test.skipIf(onWindows || !SCHEDULERS.some((name) => name === "systemd"))(
       /FAIL {2}gc:launcher: the job is only partly installed/,
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -585,6 +552,7 @@ test.skipIf(onWindows)(
       /FAIL {2}command:launcher: .*gone\/bun does not exist\n {6}fix: \S*bun\S* --no-env-file \S*--config=\S*bunfig\.toml\S* \S*jig\.ts\S* install --yes\n/,
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -620,4 +588,5 @@ test.skipIf(onWindows)(
       /FAIL {2}command:launcher: .*names no agent tool\n {6}fix: \S*bun\S* --no-env-file \S*--config=\S*bunfig\.toml\S* \S*jig\.ts\S* install --yes\n/,
     );
   },
+  jigTestTimeout(2),
 );

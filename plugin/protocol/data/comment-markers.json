@@ -1,7 +1,7 @@
 {
   "chapter": "comment-markers",
   "title": "Hidden comment markers on the forge and the tracker",
-  "version": 5,
+  "version": 6,
   "status": "stable",
   "fields": {
     "kind": {
@@ -96,32 +96,6 @@
   "values": [
     {
       "kind": "active",
-      "name": "dispatch-rearm-request",
-      "part": "marker",
-      "marker": "jig-dispatch-rearm-request",
-      "fieldType": null,
-      "fieldRequired": null,
-      "medium": "forge",
-      "version": 1,
-      "key": "^rearm$",
-      "writtenBy": "Jig",
-      "meaning": "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
-    },
-    {
-      "kind": "active",
-      "name": "dispatch-rearm-request",
-      "part": "marker",
-      "marker": "jig-dispatch-rearm-request-data",
-      "fieldType": null,
-      "fieldRequired": null,
-      "medium": "forge",
-      "version": 1,
-      "key": "^rearm$",
-      "writtenBy": "Jig",
-      "meaning": "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
-    },
-    {
-      "kind": "active",
       "name": "drive-ledger",
       "part": "marker",
       "marker": "drive-pr-ledger",
@@ -131,7 +105,7 @@
       "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
-      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
+      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover, its heartbeat renewed at each ledger beat: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
     },
     {
       "kind": "active",
@@ -144,20 +118,7 @@
       "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
-      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
-    },
-    {
-      "kind": "active",
-      "name": "delegated-merge",
-      "part": "marker",
-      "marker": "jig-delegated-merge",
-      "fieldType": null,
-      "fieldRequired": null,
-      "medium": "forge",
-      "version": 0,
-      "key": null,
-      "writtenBy": "Jig",
-      "meaning": "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author."
+      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover, its heartbeat renewed at each ledger beat: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
     },
     {
       "kind": "active",
@@ -457,19 +418,6 @@
       "key": "^claim$",
       "writtenBy": "Jig",
       "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
-    },
-    {
-      "kind": "active",
-      "name": "tracker-steward-settle",
-      "part": "marker",
-      "marker": "jig-steward-settle",
-      "fieldType": null,
-      "fieldRequired": null,
-      "medium": "tracker",
-      "version": 0,
-      "key": null,
-      "writtenBy": "Jig",
-      "meaning": "Identifies the audit of a steward settlement so the tick can verify a trusted comment after a lost response. The comment records the change, the checks and how to reverse it."
     },
     {
       "kind": "active",
@@ -1807,7 +1755,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -2738,7 +2688,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -3613,7 +3565,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true
@@ -4484,7 +4438,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true
@@ -4594,92 +4550,6 @@
             "via": true
           },
           "required": [],
-          "additionalProperties": true
-        }
-      ]
-    },
-    "dispatch-rearm-request": {
-      "allOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "dispatch-rearm-request"
-            },
-            "v": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1
-            },
-            "key": {
-              "type": "string",
-              "pattern": "^rearm$"
-            },
-            "writer": {
-              "type": "object",
-              "properties": {
-                "login": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "host": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "bootId": {
-                  "type": "string"
-                },
-                "pid": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
-                },
-                "start": {
-                  "type": "string"
-                }
-              },
-              "required": ["host"],
-              "additionalProperties": true
-            },
-            "at": {
-              "type": "string",
-              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
-            },
-            "generation": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": ["kind", "v", "key", "writer", "at"],
-          "additionalProperties": true
-        },
-        {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "stopComment": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "armHead": true,
-            "requestId": true,
-            "reason": true,
-            "needsPerson": true,
-            "failureStop": true,
-            "failureGeneration": true
-          },
-          "required": ["label", "stopComment"],
           "additionalProperties": true
         }
       ]

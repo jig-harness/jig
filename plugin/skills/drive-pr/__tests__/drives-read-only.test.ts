@@ -1,6 +1,6 @@
 /**
  * `drives-read-only.ts --json`: the listing a reader that is not a driver
- * runs (`jig ask`). Opening the drive's database creates it, migrates its
+ * runs. Opening the drive's database creates it, migrates its
  * schema and reads the clone's state directory in, so this lists only a
  * database that is already current and leaves the file as it found it:
  * none is no drives, one behind, or not yet read in, is exit 4 naming why.

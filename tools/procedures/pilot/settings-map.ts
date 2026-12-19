@@ -33,7 +33,7 @@ export interface ConsumerProbe extends ModuleExport {
 }
 
 export interface MappedSetting {
-  /** What a finding's scope calls it, such as `steward.every`. */
+  /** What a finding's scope calls it, such as `receipts_days`. */
   name: string;
   /** The reference, and the name its table gives the setting. */
   reference: { file: string; entry: string };
@@ -52,32 +52,18 @@ export interface MappedSetting {
 }
 
 const REFERENCE = "plugin/CONFIGURATION.md";
-const REVIEW_CONFIG = "plugin/dispatch/lib/progress-review-config.ts";
-const STEWARD_CONFIG = "plugin/dispatch/lib/steward-config.ts";
+const GC_CONFIG = "plugin/gc/config.ts";
 
-const REVIEW = {
-  readers: [REVIEW_CONFIG],
-  read: { file: REVIEW_CONFIG, name: "progressReviewSettings" },
-  consumer: {
-    file: "plugin/dispatch/lib/progress-review-tick.ts",
-    name: "reviewPrepared",
-    adapter: join(import.meta.dir, "settings-probe-review.ts"),
-  },
+const GC = {
+  readers: [GC_CONFIG],
+  read: { file: GC_CONFIG, name: "parseMachine" },
 } as const;
 
-const STEWARD = {
-  readers: [STEWARD_CONFIG],
-  read: { file: STEWARD_CONFIG, name: "stewardSettings" },
+const SCHEDULE = {
+  file: "plugin/gc/job-spec.ts",
+  name: "gcJobSpec",
+  adapter: join(import.meta.dir, "settings-probe-schedule.ts"),
 } as const;
-
-const STEWARD_STAGE = {
-  file: "plugin/dispatch/lib/steward-apply.ts",
-  name: "applyStewardRecords",
-  adapter: join(import.meta.dir, "settings-probe-steward.ts"),
-} as const;
-
-const ON_OR_OFF = { key: "enabled", supplied: [true, false] } as const;
-const INTERVAL = { key: "every", supplied: ["90m", "7h"] } as const;
 
 const named = (name: string) => ({
   name,
@@ -87,32 +73,30 @@ const named = (name: string) => ({
 /** The settings of the pilot's study. */
 export const SETTING_MAP: readonly MappedSetting[] = [
   {
-    ...named("progress_review.enabled"),
-    ...REVIEW,
-    ...ON_OR_OFF,
+    ...named("receipts"),
+    ...GC,
+    key: "receipts",
+    supplied: [true, false],
     beside: {},
-  },
-  {
-    ...named("progress_review.every"),
-    ...REVIEW,
-    ...INTERVAL,
-    // While the review is off nothing runs, whatever its interval.
-    beside: { enabled: true },
-  },
-  {
-    ...named("steward.enabled"),
-    ...STEWARD,
-    ...ON_OR_OFF,
-    beside: {},
-    consumer: STEWARD_STAGE,
-  },
-  {
-    ...named("steward.every"),
-    ...STEWARD,
-    ...INTERVAL,
-    beside: {},
-    // The reader is where it ends, so there is no consumer to ask.
+    // The plan that acts on it is not exported, so the reader is where it ends.
     consumer: null,
+  },
+  {
+    ...named("receipts_days"),
+    ...GC,
+    key: "receipts_days",
+    supplied: [14, 90],
+    // While receipts are not collected, nothing keeps them for any number of days.
+    beside: { receipts: true },
+    consumer: null,
+  },
+  {
+    ...named("hour"),
+    ...GC,
+    key: "hour",
+    supplied: [7, 22],
+    beside: {},
+    consumer: SCHEDULE,
   },
 ];
 

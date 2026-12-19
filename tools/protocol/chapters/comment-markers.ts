@@ -6,7 +6,7 @@
  *
  * It lists every forge and tracker kind that carries a hidden marker, except
  * the forge claims, which have chapters of their own: the follow-up claim
- * (`followup-claim.ts`) and the takeover, launch and merge-ready claims
+ * (`followup-claim.ts`) and the takeover and merge-ready claims
  * (`forge-claims.ts`). A kind on another medium is outside the chapter, whatever it carries; a
  * forge or tracker kind it does not list is named in `EXCLUSIONS` with why.
  */
@@ -32,7 +32,6 @@ import {
 } from "../../../plugin/shared/records/envelope-shape.ts";
 import {
   ANSWER_PAYLOAD_SHAPE,
-  REARM_REQUEST_PAYLOAD_SHAPE,
   ATTACHMENT_MARKER_SHAPE,
   CLAIM_MARKER_PAYLOAD_SHAPE,
   CLAIM_OUTCOME_PAYLOAD_SHAPE,
@@ -90,12 +89,6 @@ export const MARKER_SCHEMAS = {
       shape: enveloped("drive-answer", ANSWER_PAYLOAD_SHAPE),
     },
   ],
-  "dispatch-rearm-request": [
-    {
-      name: "dispatch-rearm-request",
-      shape: enveloped("dispatch-rearm-request", REARM_REQUEST_PAYLOAD_SHAPE),
-    },
-  ],
   "tracker-claim-marker": [
     {
       name: "tracker-claim-marker",
@@ -140,8 +133,6 @@ export const MARKER_SCHEMAS = {
 
 /** These markers carry text or delimit prose, never a parsed JSON document. */
 export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
-  "delegated-merge":
-    "A certified head on a marker line before the merge audit.",
   "summary-answer": "A fingerprint in a marker line.",
   "thread-reply": "A marker at the end of a prose reply.",
   "deferred-section": "A prose section with space-separated entry attributes.",
@@ -156,7 +147,6 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "tracker-blocker-override": "An attempt id on a marker line.",
   "followup-reference-comment":
     "A marker line naming the merged pull request and its merge commit, with no JSON body.",
-  "tracker-steward-settle": "An audit marker on a steward settlement comment.",
   "issue-fields-sweep": "A prose facet-sweep marker.",
   "fleet-health-suspicion": "A prose suspicion marker.",
   "epic-acceptance-verdict": "A verdict word on a marker line.",
@@ -173,14 +163,13 @@ const LABEL = "a label on the pull request, not a hidden marker";
 const ITEM =
   "the item's own assignee and state on the tracker, not a hidden marker";
 const FORGE_CLAIM =
-  "a forge claim, which has a chapter of its own: [Forge claims: takeover, launch and merge-ready](forge-claims.md)";
+  "a forge claim, which has a chapter of its own: [Forge claims: takeover and merge-ready](forge-claims.md)";
 
 /** The forge and tracker kinds the chapter does not list, each with why. */
 export const EXCLUSIONS: Readonly<Record<string, string>> = {
   "drive-takeover-claim": FORGE_CLAIM,
   "dispatch-followup":
     "the follow-up claim, which has a chapter of its own: [The follow-up claim and its result](followup-claim.md)",
-  "dispatch-launch-claim": FORGE_CLAIM,
   "drive-merge-ready": FORGE_CLAIM,
   "scanner-finding-reply":
     "its marker line is written by the session the resolve-review-comments skill instructs, not by Jig's code, so the registry holds no marker for it; [RECORDS.md](../RECORDS.md) gives its form",
@@ -188,9 +177,6 @@ export const EXCLUSIONS: Readonly<Record<string, string>> = {
   "dispatch-command-label": LABEL,
   "dispatch-state-label": LABEL,
   "tracker-claim": ITEM,
-  "dispatch-pickup-assignment": ITEM,
-  "dispatch-pool-readiness":
-    "the item's own state on the tracker, and who moved it there, not a hidden marker",
   "deferred-issue":
     "an issue whose description names the finding, not a hidden marker",
   "reflection-escalation":
@@ -443,7 +429,7 @@ export const COMMENT_MARKERS: Chapter = {
   title: "Hidden comment markers on the forge and the tracker",
   summary:
     "The hidden markers Jig writes and reads in comments and bodies on the forge and the tracker: what record each marks, who writes it, its version and what it means.",
-  version: 5,
+  version: 6,
   status: "stable",
   planItems: [],
   module: "tools/protocol/chapters/comment-markers.ts",

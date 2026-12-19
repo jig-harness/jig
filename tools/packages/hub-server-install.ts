@@ -17,16 +17,16 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import {
-  type FixtureMessage,
   HubFixtureError,
   type RunningScenario,
+  type SentMessage,
   type StartupScenario,
   type UnsafeScenario,
 } from "./hub-server-data.ts";
+import { HubInbox, INBOX_WAITS, within } from "./hub-server-inbox.ts";
 import { OUTPUTS_MANIFEST } from "./inputs.ts";
 
 const root = join(import.meta.dirname, "..", "..");
-const deadlineMs = 5_000;
 
 async function prepareProtocol(): Promise<void> {
   const protocol = join(root, "packages", "protocol");
@@ -58,20 +58,6 @@ async function prepareProtocol(): Promise<void> {
   );
 }
 
-function withDeadline<T>(result: Promise<T>, purpose: string): Promise<T> {
-  const deadline = Promise.withResolvers<never>();
-  const timer = setTimeout(
-    () =>
-      deadline.reject(new HubFixtureError(`timed out waiting for ${purpose}`)),
-    deadlineMs,
-  );
-  return Promise.race([result, deadline.promise]).finally(() =>
-    clearTimeout(timer),
-  );
-}
-
-type MessageType = FixtureMessage["type"];
-type MessageOf<T extends MessageType> = Extract<FixtureMessage, { type: T }>;
 type SpawnConfig = ReturnType<typeof spawnConfig>;
 
 function spawnConfig(scratch: string, digest: string, publicKey: string) {
@@ -96,14 +82,10 @@ const hubCommand = (scenario: StartupScenario) => [
 ];
 
 async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
-  const messages: FixtureMessage[] = [];
-  let onMessage: (() => void) | undefined;
+  const inbox = new HubInbox();
   const child = Bun.spawn(hubCommand(scenario), {
     ...config,
-    ipc(message: FixtureMessage) {
-      messages.push(message);
-      onMessage?.();
-    },
+    ipc: (sent: SentMessage) => inbox.deliver(sent),
   });
   const diagnostics = Promise.all([
     new Response(child.stdout).text(),
@@ -111,46 +93,19 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
     child.exited,
   ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
 
-  async function receive<T extends MessageType>(
-    type: T,
-    matches: (message: MessageOf<T>) => boolean = () => true,
-  ): Promise<MessageOf<T>> {
-    const queued = Promise.withResolvers<MessageOf<T>>();
-    const readQueue = () => {
-      const index = messages.findIndex(
-        (message) => message.type === type && matches(message as MessageOf<T>),
-      );
-      if (index >= 0)
-        queued.resolve(messages.splice(index, 1)[0] as MessageOf<T>);
-    };
-    onMessage = readQueue;
-    readQueue();
-    try {
-      return await withDeadline(
-        Promise.race([
-          queued.promise,
-          diagnostics.then((result) => {
-            expectSpawnExit(result, 0, `installed Hub exited before ${type}`);
-            throw new HubFixtureError(
-              `the installed Hub exited before sending ${type}`,
-            );
-          }),
-        ]),
-        `installed Hub ${type}`,
-      );
-    } finally {
-      onMessage = undefined;
-    }
-  }
+  const ended = async (awaited: string): Promise<never> => {
+    const result = await diagnostics;
+    expectSpawnExit(result, 0, `installed Hub exited before ${awaited}`);
+    throw new HubFixtureError(
+      `the installed Hub exited before sending ${awaited}`,
+    );
+  };
 
-  let ready: MessageOf<"ready">;
-  try {
-    ready = await receive("ready");
-  } catch (error) {
+  const ready = await inbox.receive("ready", ended).catch(async (error) => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await diagnostics;
     throw error;
-  }
+  });
   const hubKey = createPublicKey({
     key: Buffer.from(ready.hubPublicKey, "base64url"),
     format: "der",
@@ -167,24 +122,32 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
       return new URL(address);
     },
     dispatch: (id: string) =>
-      receive("dispatch", (message) => message.id === id),
+      inbox.receive("dispatch", ended, (message) => message.id === id),
     incoming: (id: string) =>
-      receive("request", (message) => message.id === id),
+      inbox.receive("request", ended, (message) => message.id === id),
     cancelled: (id: string) =>
-      receive("cancelled", (message) => message.id === id),
-    release: () => child.send("release"),
+      inbox.receive("cancelled", ended, (message) => message.id === id),
+    /**
+     * Releases the requests held now. Await it: a release still on its way
+     * also releases whatever the next request holds.
+     */
+    async release() {
+      child.send("release");
+      await inbox.receive("released", ended);
+    },
     async statistics() {
       child.send("statistics");
-      return (await receive("statistics")).statistics;
+      return (await inbox.receive("statistics", ended)).statistics;
     },
     async stop() {
       try {
         if (child.exitCode === null) child.send("stop");
-        expectSpawnExit(
-          await withDeadline(diagnostics, "installed Hub shutdown"),
-          0,
-          "installed Hub shutdown",
-        );
+        const stopped = await within(diagnostics, INBOX_WAITS.messageMs);
+        if (stopped === undefined)
+          throw new HubFixtureError(
+            "timed out waiting for installed Hub shutdown",
+          );
+        expectSpawnExit(stopped, 0, "installed Hub shutdown");
       } finally {
         if (child.exitCode === null) child.kill("SIGKILL");
         await diagnostics;
@@ -221,7 +184,7 @@ export async function installHub() {
       unsafeStartup(scenario: UnsafeScenario) {
         return Bun.spawnSync(hubCommand(scenario), {
           ...config,
-          timeout: deadlineMs,
+          timeout: INBOX_WAITS.messageMs,
         });
       },
     };

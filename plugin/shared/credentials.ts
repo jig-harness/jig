@@ -5,21 +5,15 @@
  * (`ghp_…`, `github_pat_…`, `sk-…`, `xox…-`, `lin_api_…`) and a JSON Web
  * Token. Where each one starts and ends is the grammar in
  * `credential-grammar.ts`, which the process spool's streaming cut reads too.
- * One list serves every record that must name no secret: the steward
- * digest's durable output summary (`dispatch/lib/pass-output.ts`) and the
- * closing report (`closing-report.ts`), each with its own mark. Beside the
+ * One list serves every record that must name no secret: a pass's
+ * durable output summary and the closing report (`closing-report.ts`), each
+ * with its own mark. Beside the
  * patterns, every exact secret this process holds is replaced: a provider
  * account's resolved credential (`rememberSecret`), and inside a pass the
  * values of the variables its launch names in `JIG_SECRET_VARIABLES`.
  */
 
-import {
-  type CredentialKind,
-  isCredentialKey,
-  scanCredentials,
-} from "./credential-grammar.ts";
-
-export { isCredentialKey };
+import { type CredentialKind, scanCredentials } from "./credential-grammar.ts";
 
 /**
  * Exact secret values this process holds, such as a provider account's
@@ -139,14 +133,6 @@ export function occurrenceRanges(
       start = text.indexOf(value, start + 1);
     }
   return ranges;
-}
-
-/** Find credential-bearing source ranges without first rewriting their neighbours: the shared grammar's spans and every exact secret this process holds. */
-export function credentialRanges(text: string): CredentialRange[] {
-  const ranges: CredentialRange[] = scanCredentials(text).spans.map(
-    ({ start, end }) => ({ start, end }),
-  );
-  return [...ranges, ...occurrenceRanges(text, exactSecrets())];
 }
 
 /** Replace every occurrence of each of `values` (and of every secret this process holds) in `text` with `mark`. */

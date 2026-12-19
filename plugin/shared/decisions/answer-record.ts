@@ -39,7 +39,6 @@ import { type Envelope, decodeMarker, encode } from "../records/envelope.ts";
 import type { Writer } from "../records/writer-shape.ts";
 import { matches } from "../shapes.ts";
 import { ANSWER_PAYLOAD_SHAPE } from "../records/marker-shapes.ts";
-import { isRecord } from "../guards.ts";
 import {
   answerLine,
   type CardAnswer,
@@ -54,9 +53,6 @@ export const ANSWER_KIND = "drive-answer";
 const ANSWER_MARKER = "jig-send-answer";
 const ANSWER_OPEN = `<!-- ${ANSWER_MARKER}`;
 const ANSWER_CLOSE = "\n-->";
-/** The host a record on the forge or the tracker names: a digest, never a machine's name. */
-const HOST_DIGEST = /^sha256:[0-9a-f]{16}$/;
-
 /** What a structured answer adds to its comment: the note line and the record's payload fields. */
 export interface StructuredParts {
   note?: string;
@@ -119,57 +115,6 @@ export function withoutAnswerRecord(body: string): string {
   const start = text.indexOf(`${ANSWER_OPEN}\n`);
   const end = text.indexOf(ANSWER_CLOSE, start) + ANSWER_CLOSE.length;
   return `${text.slice(0, start)}${text.slice(end)}`.trimEnd();
-}
-
-/** Where `body`'s answer record opens, or `-1` when it has none. */
-export function answerRecordStart(body: string): number {
-  return body.indexOf(ANSWER_OPEN);
-}
-
-/** What the record of an answer says. */
-export interface SentAnswer {
-  /** The decision's key, as the record's key names it. */
-  key: string;
-  /** The login the sender wrote as. */
-  login: string;
-  /** The digest of the framing the person read; absent when the record names none. */
-  decision?: string;
-  choice?: WrittenChoice;
-  /** `hub` when the dashboard's act route sent it; never proof that a person gave it. */
-  via?: "hub";
-}
-
-function writtenChoice(value: unknown): WrittenChoice | undefined {
-  return isRecord(value) &&
-    typeof value.option === "string" &&
-    (value.form === "approve" || value.form === "choose")
-    ? { option: value.option, form: value.form }
-    : undefined;
-}
-
-/**
- * The record `body` carries, when it reads and names its sender and the
- * digest of the sender's host; `null` otherwise, so a comment of any other
- * shape is never taken for a sent answer.
- */
-export function readSentAnswer(body: string): SentAnswer | null {
-  if (!body.includes(ANSWER_OPEN)) return null;
-  const read = decodeMarker(body, ANSWER_MARKER, ANSWER_KIND);
-  if (!read.ok || !matches(ANSWER_PAYLOAD_SHAPE, read.value.payload))
-    return null;
-  const { envelope, payload } = read.value;
-  const { login, host } = envelope.writer;
-  if (login === undefined || !HOST_DIGEST.test(host)) return null;
-  const choice = writtenChoice(payload.choice);
-  return {
-    key: envelope.key.slice("answer:".length),
-    login,
-    ...(typeof payload.decision === "string"
-      ? { decision: payload.decision }
-      : {}),
-    ...(choice === undefined ? {} : { choice }),
-    ...(payload.via === "hub" ? { via: "hub" as const } : {}),
-  };
 }
 
 /** The record's payload parts for a card's answer: a pick's choice, digest and note; a free answer has none. */

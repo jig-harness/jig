@@ -245,7 +245,6 @@ test("the skills are in families, in the order they are used, each saying how it
         "resolve-conflicts",
         "fix-ci",
         "followup",
-        "steward",
       ],
     ],
     ["Review a change", ["change-areas", "review", "github-actions"]],
@@ -267,14 +266,7 @@ test("the skills are in families, in the order they are used, each saying how it
     ],
     [
       "Inspect and analyse",
-      [
-        "audit",
-        "code-stats",
-        "docs",
-        "changelog",
-        "capacity",
-        "programmatic-execution",
-      ],
+      ["audit", "code-stats", "docs", "changelog", "programmatic-execution"],
     ],
   ]);
 });
@@ -450,6 +442,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
 
   test("follow-up runners reach the site", () => {
     const actors = f.line.find((s) => s.id === "b7")?.actors ?? [];
+    expect(actors.some((a) => "name" in a && a.name === "main")).toBe(false);
     expect(actors.filter((a) => a.kind === "tool").map((a) => a.name)).toEqual([
       "repository follow-up",
       "dispatcher",

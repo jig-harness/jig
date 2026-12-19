@@ -15,7 +15,7 @@ export type Bump = "patch" | "minor" | "major";
 const BUMPS: readonly Bump[] = ["patch", "minor", "major"];
 
 /** The Bun that ships `Bun.markdown`, which Jig tests with. */
-export const MARKDOWN_BUN = "1.4.3";
+export const MARKDOWN_BUN = "1.5.0";
 
 export interface ChangeNote {
   /** The note's file name, for messages. */

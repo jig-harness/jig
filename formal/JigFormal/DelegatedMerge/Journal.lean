@@ -1,7 +1,7 @@
 /-
   Delegated Merge Journal & Crash-Recovery Interlock Model (ADR-0030)
-  Pure Lean 4 state machine for `plugin/dispatch/lib/merge-journal.ts`,
-  `plugin/dispatch/lib/merge-pause.ts`, and `plugin/dispatch/lib/tick-merge.ts`.
+  Pure Lean 4 state machine for `merge-journal.ts`, `merge-pause.ts` and
+  `tick-merge.ts` of the dispatcher in the released plugin on `main`.
   Zero external dependencies (Init only).
 -/
 namespace JigFormal.DelegatedMerge.Journal
@@ -53,7 +53,7 @@ def hostStopped (s : HostState) : Bool :=
 def attemptsFor (s : HostState) (t : Target) : List AttemptRecord :=
   s.attempts.filter (fun a => a.target == t)
 
-/-- Matches `previouslyAttempted` in `plugin/dispatch/lib/merge-journal.ts`.
+/-- Matches `previouslyAttempted` in `merge-journal.ts` (released dispatcher).
     Both check `refused && !(closed || merged || audited || exhausted || mismatch)`,
     so a recorded mismatch fences the attempt on its own; the single-writer
     assumption is what additionally rules out `refused` and `mismatch`
@@ -151,7 +151,7 @@ def step (s : HostState) (ev : Event) : HostState × Bool :=
         ({ s with liveUnsent := false, sentTargets := sent' }, true)
 
   | .recoverTick _repoSlug pauseWriteOk =>
-    -- Matches `recoverMergeVerification` in `plugin/dispatch/lib/merge-pause.ts`
+    -- Matches `recoverMergeVerification` in `merge-pause.ts` (released dispatcher)
     -- Runs in a fresh tick (only when previous process is no longer holding the act lock).
     if s.liveUnsent then (s, false)
     else

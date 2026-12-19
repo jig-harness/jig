@@ -1,6 +1,6 @@
 /**
  * `events`: the drive's recoveries, kept in the drive state and mirrored to
- * the ledger so the morning report and `loop-metrics.ts` can count them for
+ * the ledger so `loop-metrics.ts` can count them for
  * a pull request whichever clone drove it.
  *
  *   - `restart`: the driver restarted itself from a stop that needs no

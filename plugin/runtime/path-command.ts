@@ -170,8 +170,7 @@ export function checkCommandPath(): Outcome<void, "refused"> {
 /**
  * The command's preview, then, with `confirm`, the launcher copy and the script.
  * `deadlineSec` is the longest run any component's job is granted: the
- * launcher stops a command at its collection default otherwise, which is
- * shorter than a dispatcher tick's budget.
+ * launcher stops a command at its collection default otherwise.
  */
 export function installCommand(options: {
   confirm: boolean;

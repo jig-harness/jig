@@ -336,8 +336,7 @@ function quotaWindowOf(args: readonly string[], resource?: string): string {
 /**
  * The credential a run's row is kept under: the client's. A change probe's
  * run of the stored login that names its repository in `GH_REPO` reads as
- * the account the client picks for that repository, one run per account
- * (`dispatch/lib/change-probe-credentials.ts`), so its row is kept under
+ * the account the client picks for that repository, one run per account, so its row is kept under
  * that repository's credential, the key the account's owner is kept under
  * (`github-owner.ts`): one stored login's probe runs on different accounts
  * keep apart, and the probe share reads each owner's spending.

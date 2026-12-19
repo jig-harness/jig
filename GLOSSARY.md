@@ -1924,8 +1924,8 @@ make, use the entry's term instead.
   on another machine resumes where the last one stopped. Across clones it is
   also how a stuck driver is taken over: the new driver posts a **takeover
   claim** on the pull request, the earliest claim wins, and every driver
-  reads the claims each round and stops when a newer one is there
-  ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
+  reads the claims at each ledger beat and each round, and stops when a
+  newer one is there ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
 - **Park and framed decision (of a drive)** — a *PR drive loop* **parks** an
   item when its decision is a person's: it records it and stops counting it
   as live work. A park is reserved for the decision classes of the *HITL*
@@ -2101,17 +2101,11 @@ make, use the entry's term instead.
   otherwise escalate a call no *decision class* reserves: a review thread
   answered with a reply outcome (`rejected`, `wont-fix` or `deferred`, never
   a fix) marked `**provisional**`, or a `decide` ruling marked so. It is
-  recorded, listed first in the *morning report*, and reversed by a comment
+  recorded on the pull request and reversed by a comment
   from an owner, member or collaborator, after which the drive parks it for
   that person; unresolving the thread alone reverses nothing. It is
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
-- **Morning report** — what `drives.ts --report` prints for a person after
-  an unattended night: for each pull request this clone drove or the
-  account authored or drove, its terminal state and what it means, the
-  *provisional decisions* first, takeovers and re-arms, parked decisions,
-  issues filed and deferred findings not yet filed
-  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
   is holding open until its fix is pushed, which carries no new finding: a
   confirmation marked with the bot's confirmation marker, or a chat
@@ -2177,6 +2171,16 @@ make, use the entry's term instead.
   expires instead of blocking forever.
   A lease may also be granted by a *hub* to a host for a launch or an
   owner duty, renewed by that host's calls and lapsing when they stop.
+- <a id="lease-window"></a>**Lease window** — how long a running *drive
+  ledger*'s heartbeat may go unrenewed before its driver counts as dead and
+  another clone may take the drive over: three *ledger beats* (9 minutes) when
+  the ledger declares that its driver beats, else the doctor's stall threshold
+  (240 minutes by default)
+  ([drive-pr](plugin/skills/drive-pr/README.md#how-a-dead-driver-is-noticed)).
+- **Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
+  heartbeat, every 3 minutes from a timer that runs through whatever the
+  driver waits for, so a few missed beats mean the driver died and not that it
+  is busy.
 - **Process identity** — what a component records so another process can
   later tell whether the recorded one still runs: the machine's **host id**
   (an id that survives a rename and a restart), its host name, the boot it
@@ -2728,7 +2732,7 @@ make, use the entry's term instead.
   whose key names what it claims. Every kind is posted, read back and
   decided by one module (`plugin/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
-  takeover claim whose owner never acted lapses after the lease window), and
+  takeover claim whose owner never acted lapses after the *lease window*), and
   a later claimant stands down. The forge cannot create
   a comment only if none exists, so the claim is read back after posting and
   checked again before each act it guards
@@ -2753,12 +2757,12 @@ make, use the entry's term instead.
   history rows and board, so each is written once. They coordinate launches
   and never authorize an act a person takes
   ([plugin/RECORDS.md](plugin/RECORDS.md)).
-- **Component (of the `jig` command)** — one of the machine-level tools the
-  plugin's `jig` command joins into one command line: resource collection
-  (`jig gc`) and the *dispatcher* (`jig dispatch`). Each defines its command
-  beside its code, and `jig` combines them, so help and shell completion
-  cover every component the same way; each also implements one interface
-  the *lifecycle verbs* act through. A component is a program that runs,
+- **Component (of the `jig` command)** — a machine-level tool the plugin's
+  `jig` command joins into one command line. Resource collection (`jig gc`)
+  is the one it has; the release on `main` also has the *dispatcher*. A
+  component defines its command beside its code, and `jig` combines them, so
+  help and shell completion cover every component the same way; each also
+  implements one interface the *lifecycle verbs* act through. A component is a program that runs,
   unlike Jig's practice modules, which are documented practices.
 - **Lifecycle verb (of the `jig` command)** — a command that acts the same
   way on every *component* of the `jig` command, rather than doing one
@@ -2789,7 +2793,7 @@ make, use the entry's term instead.
   Jig is built toward one; the merge stays a person's.
 - **Provisional decision** — a decision an agent takes under the `wide`
   *autonomy level* because nobody is there to ask, marked as such where it
-  is taken and listed first in the morning report, so a person can reverse
+  is taken, so a person can reverse
   it before the merge. Under `wide`, a drive that parked re-arms once every
   unanswered item is provisionally decided, where the item's class allows
   it ([configuration](plugin/CONFIGURATION.md#autonomy)).
@@ -3027,7 +3031,7 @@ make, use the entry's term instead.
   transport* asks it before each request and tells it what each answer
   said; the dispatcher's own reads keep to a share of each limit
   (`outbound_share`,
-  [configuration reference](plugin/CONFIGURATION.md)).
+  [configuration reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - **Cost ledger** — the record of what Jig's calls to outside systems
   cost: for each hour, system, credential, named operation and caller, the
   requests sent, the cost in the system's own unit (a tracker's complexity
@@ -3088,7 +3092,7 @@ make, use the entry's term instead.
   not admitted. Its *spend cap* is enforced and a provider's refusal parks
   the account by its class: until the reset for a rate limit, until the next
   day for credit that is spent
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Compatible provider profile** — a machine-file declaration that adds a
   named provider route for an Anthropic Messages or OpenAI Responses
@@ -3097,7 +3101,7 @@ make, use the entry's term instead.
   them. This is a protocol and host pin, not a *harness profile* or a
   *transport profile*. A compatible-profile account is configured, not
   admitted until its harness request path can refuse cross-host redirects
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#compatible-provider-profiles)).
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#compatible-provider-profiles)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
@@ -3150,7 +3154,7 @@ make, use the entry's term instead.
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
   over its reservation is not stopped
-  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
+  ([plugin/CONFIGURATION.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Usage window** — a span of time over which a flat-rate plan's vendor
   bounds its use, refilled whole when the window resets: an OpenCode Go plan
@@ -3234,7 +3238,8 @@ make, use the entry's term instead.
   each stop only a person settles today, and starts pickups and follow-ups
   where its *session runtime* can bind a session to the account it bills;
   the rest is [ROADMAP.md](ROADMAP.md) item 33. It is Jig's first
-  *control plane*.
+  *control plane*. It ships with the release on `main`; on the `hub-1.0`
+  branch the hosted hub replaces it.
 - **Tick** — one run of the *dispatcher*: read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
@@ -3336,7 +3341,7 @@ make, use the entry's term instead.
   it is removed seven days after that cause is recorded, and at the latest
   after the host's receipts retention. Jig keeps none for a run that
   reported, and never deletes the vendor's own files
-  ([plugin/README.md](plugin/README.md#the-closing-report)).
+  ([plugin/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-closing-report)).
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
@@ -3961,7 +3966,7 @@ make, use the entry's term instead.
   the workspace's comment and on the launch record, and a workspace the
   dispatcher creates is named by its first part (`⚙ dispatched · rearm
   #456`). A person may rename the workspace; the mark outlives the name,
-  so the morning report still lists the workspace as dispatched.
+  so the workspace still reads as dispatched.
 - **Run tab** — a terminal tab Jig opens in a workspace to run a drive or
   another stage of the line: one `drive-pr` arms a drive in, or one the
   *dispatcher* launches into. Jig records each one it opens. A run the
@@ -4259,7 +4264,7 @@ make, use the entry's term instead.
   It writes records from a closed list, and the next *tick* carries them
   out under its own guards. It never merges, answers a parked question,
   re-arms a drive a person stopped or held, writes code or sends a session free
-  text ([steward](plugin/skills/steward/README.md)).
+  text ([steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md)).
   *Avoid:* orchestrator.
 - **Judgment backlog** — the work in one repository that no rule of the
   *tick* settles and no *steward* pass has judged yet: a stalled pickup or
@@ -4293,7 +4298,7 @@ make, use the entry's term instead.
   a missing facet, a queue order or a run's cause), the kind's own fields,
   and a reason in the steward's words. The tick checks each against what it
   reads itself before acting on it, and refuses one whose facts no longer
-  hold ([plugin/protocol/steward-records.md](plugin/protocol/steward-records.md)).
+  hold ([plugin/protocol/steward-records.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md)).
 - **Priority lane** (lane, in the priorities design) — one kind of work that
   competes for starts: Urgent issues first, then High-priority bugs, then the
   weighted lanes (other bugs and the core, tactical and peripheral objectives)
@@ -4322,7 +4327,7 @@ make, use the entry's term instead.
 - **Brief profile** — a file of extra instructions the host adds to a
   worker's brief. A host can choose one for a role or for a *model family*,
   a group of model identifiers the host lists together
-  ([host workers](plugin/CONFIGURATION.md#host-workers)).
+  ([host workers](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#host-workers)).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat
   reaches them (direct messages, quiet hours). It is a host-local file,
@@ -4573,7 +4578,7 @@ make, use the entry's term instead.
   from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
   reports each stage's and account's tokens this way, so the cache's share
   and a reasoning model's cost can be seen
-  ([capacity](plugin/skills/capacity/README.md)).
+  ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of
@@ -4585,12 +4590,12 @@ make, use the entry's term instead.
   `jig dispatch capacity` prints: a dispatch host's accounts, stages and
   models over a window, with their *token anatomy*, *coupling ratios* and
   waste findings, carrying counts and names only
-  ([capacity](plugin/skills/capacity/README.md#the-report)).
+  ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md#the-report)).
 - **Plan catalog** — the list of subscription and per-token plans the
   capacity simulator offers, each price and term with the vendor page it
   was read from and the day; a value the page did not state is unknown. A
   machine's own file replaces or adds plans and names each account's plan
-  ([its fields](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+  ([its fields](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
 - **Trap** (plan catalog) — an entry of the *plan catalog* that names a
   model and the plans on which running it has a cost a person may not
   expect, with the vendor pages that show it; the simulator shows it when
@@ -4598,7 +4603,7 @@ make, use the entry's term instead.
 - **Review-usage export** — a SQLite file in the `jig-review-usage`
   schema Jig defines, which an external AI reviewer writes so its reviews'
   tokens, models and tiers join the capacity report as the `ai-review`
-  stage ([its schema](plugin/skills/capacity/references/review-usage-schema.md)).
+  stage ([its schema](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/references/review-usage-schema.md)).
   Jig reads no reviewer's own database.
 - **Classify command** — a command a repository supplies to the code-stats
   skill (`code_stats.classify_command`) when globs cannot describe its

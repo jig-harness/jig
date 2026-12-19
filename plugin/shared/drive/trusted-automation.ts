@@ -69,7 +69,7 @@ const ENTRY_KEYS = /* @__PURE__ */ new Set([
 ]);
 
 /** A login as the trusted list compares it: case folded, a GitHub App's `app/<name>` as `<name>[bot]`. */
-export function trustedLogin(login: string): string {
+function trustedLogin(login: string): string {
   const folded = login.trim().toLowerCase();
   return folded.startsWith("app/") ? `${folded.slice(4)}[bot]` : folded;
 }

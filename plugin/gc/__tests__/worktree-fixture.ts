@@ -1,9 +1,18 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import type { ProcessWorktreeOwner } from "../../shared/process-worktree-owner.ts";
 import { gitEnvironment } from "../git.ts";
 
 export const FIXTURE_REMOTE = "fakeforge:acme/app.git";
+
+/** A checkout's owner record, as `process-worktree-owner.ts` reads it from the Git directory `admin`. */
+function writeWorktreeOwner(admin: string, owner: ProcessWorktreeOwner): void {
+  writeFileSync(
+    join(admin, "jig-process-owner.json"),
+    `${JSON.stringify(owner)}\n`,
+  );
+}
 
 /** The common local repository and fake forge that worktree fixtures use. */
 export function setupWorktreeFixture(root: string) {
@@ -55,5 +64,5 @@ export function setupWorktreeFixture(root: string) {
     `url.${bareRepository}.pushInsteadOf`,
     FIXTURE_REMOTE,
   ]);
-  return { repo, user, bin, env, command };
+  return { repo, user, bin, env, command, writeWorktreeOwner };
 }

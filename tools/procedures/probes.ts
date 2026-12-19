@@ -37,7 +37,7 @@ import {
 import { INPUTS, PROCEDURE, SCRATCH } from "./sandbox.ts";
 import { endScope, occupied } from "./scope.ts";
 import { REFUSED_ERRNO } from "./seccomp.ts";
-import { stagePrefix } from "./staging.ts";
+import { scopedStagePrefix } from "./staging.ts";
 
 const PROGRAM = join(import.meta.dir, "assets/probe.ts");
 
@@ -87,7 +87,7 @@ function requestFor(
     credential: fixture.credential,
     hostName: hostname(),
     hostNames: own,
-    staging: stagePrefix(),
+    staging: scopedStagePrefix(),
     port: fixture.port,
     socket: fixture.socket,
     abstractSocket: fixture.abstractSocket,

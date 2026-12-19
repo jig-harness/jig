@@ -63,7 +63,6 @@ import { attempt, failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
   isOpenCodeSession,
-  openCodeSessionIn,
   openCodePermissionRequestScanner,
   openCodeStop,
   openCodeUsage,
@@ -593,7 +592,6 @@ const environment: HarnessEnvironment = {
 };
 
 const capabilities: HarnessCapabilities = {
-  sessionId: "printed",
   turnCap: false,
   bypassOptIn: true,
   hostArgsAt: "never",
@@ -669,7 +667,6 @@ export const opencode: AgentHarness = {
   environment,
   accountIdentity,
   wallReader: null,
-  sessionIdIn: openCodeSessionIn,
   transcript: () => null,
   usage: openCodeUsage,
   classifyStop: openCodeStop,

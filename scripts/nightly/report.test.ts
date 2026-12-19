@@ -136,7 +136,7 @@ describe("the nightly run's report", () => {
           verdict: "passed",
           stale: [
             {
-              file: "plugin/dispatch/__tests__/a.test.ts",
+              file: "plugin/example/__tests__/a.test.ts",
               name: "notifies `once`",
               issue: "#818",
             },
@@ -147,7 +147,7 @@ describe("the nightly run's report", () => {
     expect(red).toBe(false);
     expect(text).toContain("passed.");
     expect(text).toContain(
-      "Remove these entries from `.config/nightly-baseline.yaml`:\n\n- `plugin/dispatch/__tests__/a.test.ts`: `` notifies `once` `` on macos (#818)",
+      "Remove these entries from `.config/nightly-baseline.yaml`:\n\n- `plugin/example/__tests__/a.test.ts`: `` notifies `once` `` on macos (#818)",
     );
     expect(text).not.toContain("| Job |");
   });
