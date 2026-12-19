@@ -1,7 +1,7 @@
 /**
  * Pure Optique command definition for `jig dispatch` and its subcommands.
  * Kept free of runtime handlers, SQLite, forge/tracker clients, and the
- * dashboard server so `jig --help`, `jig dispatch --help`, and shell
+ * dispatcher servers so `jig --help`, `jig dispatch --help`, and shell
  * completion parse without loading the dispatcher's runtime modules.
  */
 import { dateValue, pathValue } from "../shared/command-line.ts";
@@ -27,7 +27,6 @@ import {
 } from "../shared/vendor/optique.mjs";
 import {
   CAPACITY_DAYS,
-  DEFAULT_PORT,
   OWED_PLAN_STATES,
   PROBE_COMMAND_SERVICES,
 } from "./lib/command-constants.ts";
@@ -89,50 +88,6 @@ const localIntervalValue: ValueParser<"sync", number> = {
   format: (ms) => `${ms / 1000}s`,
 };
 
-/** A port between 1 and 65535. */
-const portValue: ValueParser<"sync", number> = {
-  mode: "sync",
-  metavar: "PORT",
-  placeholder: 1,
-  parse: (input) =>
-    /^[1-9][0-9]*$/.test(input) && Number(input) <= 65_535
-      ? { success: true, value: Number(input) }
-      : {
-          success: false,
-          error: message`Expected a port between 1 and 65535, but got ${input}.`,
-        },
-  format: (value) => String(value),
-};
-
-const dashboard = command(
-  "dashboard",
-  object({
-    action: constant("dashboard"),
-    install: option("--install"),
-    uninstall: option("--uninstall"),
-    confirm: option("--yes"),
-    status: option("--status"),
-    access: option("--access"),
-    scheduled: option("--scheduled"),
-    port: optional(
-      option("--port", portValue, {
-        description: message`The port to listen on. Without it, the port dashboard.listen names, else ${String(DEFAULT_PORT)}.`,
-      }),
-    ),
-    snapshot: optional(
-      option("--snapshot", pathValue, {
-        description: message`Write the page's snapshot of the state database to this file and exit: the whole schema, and the rows of the tables the page and its opener read, for a dashboard that reads it in place.`,
-      }),
-    ),
-  }),
-  {
-    brief: message`Serve one page over the outcome log, filtered by time, repository, stage, account and class.`,
-    description: message`Listens on the machine file's dashboard.listen, an address in the private or loopback ranges, until stopped; prints its URL with the token a request needs. It reads the log when the page asks and writes nothing. --access prints the installed reader's URL, or the token-free address of a front named as dashboard.front with its QR code. --snapshot writes the page's snapshot of the state database for a dashboard that cannot reach it.`,
-  },
-);
-
-export type DashboardArgs = InferValue<typeof dashboard>;
-
 const probe = command(
   "probe",
   object({
@@ -171,7 +126,7 @@ const local = command(
   }),
   {
     brief: message`Read this host alone (its gauges, each recorded run's processes, the sessions) and wake the ticks that have something to act on.`,
-    description: message`One run of the local loop, which its own timer runs every local_loop.interval: the gauges as the tick's load factor reads them, whether each recorded run's processes are alive, and each session's state, every value stamped with the time it was read. With --apply it writes that local view, which the dashboard shows beside the tick's line, and wakes a repository's tick for a run that is gone with no end recorded, a session that ended while its launch record is open, or a launch held for load that the gauges would now let start. It calls nothing outside the host and starts nothing itself.`,
+    description: message`One run of the local loop, which its own timer runs every local_loop.interval: the gauges as the tick's load factor reads them, whether each recorded run's processes are alive, and each session's state, every value stamped with the time it was read. With --apply it writes that local view, which the line JSON carries beside the tick's line, and wakes a repository's tick for a run that is gone with no end recorded, a session that ended while its launch record is open, or a launch held for load that the gauges would now let start. It calls nothing outside the host and starts nothing itself.`,
   },
 );
 
@@ -537,8 +492,8 @@ const line = command(
     }),
   }),
   {
-    brief: message`Print the newest tick's line as JSON, as the dashboard's GET /state answers.`,
-    description: message`Reads the state database and prints one JSON document, the answer the dashboard's GET /state gives: {"ok":true,"value":{now, timeZone, plugin, schema, line}}, its line versioned by the line's own version field. It takes no lock and never creates the database; with no database or no line yet, line is null and it exits 0. A line that cannot be read exits 1 with one line on standard error.`,
+    brief: message`Print the newest tick's line as JSON.`,
+    description: message`Reads the state database and prints one JSON document: {"ok":true,"value":{now, timeZone, plugin, schema, line}}, its line versioned by the line's own version field. It takes no lock and never creates the database; with no database or no line yet, line is null and it exits 0. A line that cannot be read exits 1 with one line on standard error.`,
   },
 );
 
@@ -590,7 +545,6 @@ const dispatch = (wholeMinutes: boolean) =>
         marker,
         labels,
         check,
-        dashboard,
         log,
         line,
         clear,

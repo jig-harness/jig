@@ -293,5 +293,3 @@ export interface HostCapacity {
   busy: number | null;
   slots: number | null;
 }
-
-export type { LineHealth } from "../../shared/line-health.ts";

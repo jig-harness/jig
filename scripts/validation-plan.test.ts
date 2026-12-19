@@ -87,10 +87,10 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
     "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
   );
   // A generator whose source the change touches is owed a run.
-  const dashboard = jigPlan("dashboard/src/main.tsx");
-  expect(dashboard.localChecks[0]).toBe("bun dashboard/build.ts");
-  expect(dashboard.verificationChecks).toContain(
-    "bun dashboard/build.ts --check",
+  const migrations = jigPlan("plugin/hub/storage/schema.ts");
+  expect(migrations.localChecks[0]).toBe("bun tools/hub/migrations.ts");
+  expect(migrations.verificationChecks).toContain(
+    "bun tools/hub/migrations.ts --check",
   );
 });
 

@@ -24,8 +24,6 @@ import type {
   Placement,
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type { NeedAct } from "../../shared/acts.ts";
-import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
-import type { DispatchCost } from "./capacity-state.ts";
 import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
 import type {
   HostCapacity,
@@ -49,25 +47,17 @@ export type * from "./line-evidence-contract.ts";
 export type {
   ActivityInterval,
   ActivityIntervalKind,
-  AnswerSubmissionState,
   DashboardHealthSummary,
   DependencyHoldRef,
   EvidenceGap,
   EvidenceGapKind,
-  HealthDailyBucket,
-  HostHealthCapacity,
   HostHealthResources,
-  HostHealthSummary,
-  InboxActorMetadata,
   InboxDecisionMetadata,
-  InboxReceiver,
-  InboxSubmissionStatus,
   IssuePriority,
   LineSummaryCounts,
   MergeRankingEvidence,
   RoundEvidence,
   SharedFileRecheckHint,
-  StationReceiptState,
   WorkChangeArea,
   WorkEvidence,
 } from "./dashboard-relay-contract.ts";
@@ -938,11 +928,6 @@ export interface RowsAnswer {
   logHasRows: boolean;
 }
 
-/** What a read answers with: the value, or a coded failure and a reason for a person. */
-export type Answer<T> =
-  | { ok: true; value: T }
-  | { ok: false; failure: { code: string; reason: string } };
-
 /**
  * The launches running at once over the report window, for the Capacity view's
  * sparkline: at most one bucket an hour, so a week carries at most a
@@ -962,17 +947,3 @@ export interface DashboardConcurrencyHours {
    */
   complete: boolean;
 }
-
-/** The longest hourly series a read carries: a week of buckets. */
-export const MAX_CONCURRENCY_BUCKETS = 168;
-
-/** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
-export type DashboardCapacity = Pick<
-  CapacitySnapshot,
-  "schema" | "generatedAt" | "window" | "stages" | "workers" | "unread"
-> & {
-  /** Costs read from pass-usage rows for counted dispatch launches. */
-  dispatchCost?: DispatchCost;
-  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
-  concurrencyHours?: DashboardConcurrencyHours;
-};

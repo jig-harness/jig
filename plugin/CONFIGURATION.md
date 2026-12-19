@@ -2713,17 +2713,6 @@ failures:
 not_settled:
   backoff: 15m                      # the wait after a re-arm stops on exit 4 on a head, doubled after each one
   notify_after: 3                   # such stops on one head at which a person is told
-dashboard:
-  listen: 100.64.0.7:8765           # jig dispatch dashboard; private or loopback only
-  # require_token: false            # only with a loopback listen: a front authenticates
-  # allowed_hosts: [host.example.ts.net]  # names that front forwards under
-  # front: https://host.example.ts.net:8443/  # that front's token-free address, which --access prints
-  # socket: /run/user/1000/jig-dashboard.sock  # a second listener, mode 0600, that a front targets
-  # acts: {logins: [me@example.com]}  # the act route on that socket, for these tailnet logins
-  # grants:                          # local dashboard only: each viewer and the repositories it reads
-  #   me@example.com: all            # all repositories and machine/fleet resources
-  #   bob@example.com: [acme/core]   # only these repositories; machine/fleet details hidden
-  #   carol@example.com: {repositories: all, fleet: false}  # all repositories, no machine/fleet details
 records:
   shared: forge                     # where another host reads this host's launches
 change_probe: true                  # false turns the change probes off; or per service: {forge: 2m, linear: false}
@@ -2855,52 +2844,6 @@ rejects any other form.
 | `load.disk_free_gb` | `10`; the free space, in GiB, kept on the filesystems of the workspaces and the repositories |
 | `load.forge_floor` | `0.1`; the share of the forge's core budget kept, the share below which the tick already skips its optional reads; above 0 and below 1 |
 | `load.reservations_gb.<kind>` | `pickup` 2, `drive` 1.5 (a re-arm, takeover or re-drive pass), `followup` 1, `steward` 1; each kind's memory reservation in GiB until it is measured. On Linux each `--apply` tick records, per running session, the memory of the processes whose working directory is in its workspace, and keeps each kind's newest 20 samples in the state database; once a kind has 5, its reservation is their 90th percentile. Elsewhere no process's working directory is shown, and the defaults stand |
-| `dashboard.listen` | None; the address `jig dispatch dashboard` listens on: a numeric address in the loopback or private ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `::1`, `fc00::/7`, `fe80::/10`) with an optional port (`8765` when none is named; `--port` overrides it). A host name or any other address is refused. Without it, the dashboard does not start |
-| `dashboard.require_token` | `true`; whether a request needs the token the command prints. `false` serves the page with no token and is accepted only when `dashboard.listen` is a loopback address (`127.0.0.0/8`, `::1`), so the only way in from another machine is a front on the host (Tailscale Serve, a reverse proxy) that authenticates the person first. The page is read-only either way |
-| `dashboard.allowed_hosts` | None; the host names a front forwards requests under (the `Host` header), read only with `require_token: false`. A tokenless dashboard answers `localhost`, `127.0.0.0/8` and `::1` and these names, and refuses any other `Host` with 403, so a page on another origin cannot read it by pointing its own name at this address |
-| `dashboard.front` | None; the token-free HTTPS address a private-network front (Tailscale Serve, a reverse proxy that signs the person in) publishes for the dashboard, such as `https://host.example.ts.net:8443/`. With it, `jig dispatch dashboard --access` prints this address in place of the reader's own URL and, on a terminal, a [QR code](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (a square barcode a phone camera reads) of the same address. Accepted only with `require_token: false` or `dashboard.socket`, and only as an `https:` address with no user name, password, query or fragment, and no `%3F`, `%23` or `;` in its path, whose host is a name or an address in the private ranges other than loopback and link-local; `localhost` and the other names for this machine are refused. It is printed exactly as configured, so it must not carry a token anywhere, its path included. A refusal shows only its scheme, host and path. Jig never resolves the name. Without `dashboard.socket`, the front's name normally belongs in `allowed_hosts` too, unless the front sends a `Host` the dashboard already allows; `--access` says so when it is missing. The page the reader serves is the same with or without it |
-| `dashboard.socket` | None; an absolute path (at most 100 bytes) of a Unix socket the dashboard also listens on, beside `dashboard.listen`, which it needs. The reader creates it mode 0600, owned by the user it runs as, so only that user and root can open it, and replaces a socket file a stopped reader left behind; a path holding anything else is refused and left alone. It answers the same read routes and 405 to every request that is not a read, as the address does (with `dashboard.acts`, the act route's paths besides), and asks for neither the token nor a `Host` name: no browser can open a Unix socket. A front points at it (`tailscale serve --bg --https=8443 unix:<path>`), as [the phone guide](phone-access.md#a-private-socket-for-the-front) says. Changing it restarts the installed reader. `--status` fails when the socket is missing, is not a socket, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or to the dashboard's port |
-| `dashboard.acts` | None, and the dashboard takes no act; a mapping whose `logins` is a nonempty list of tailnet logins (compared without case) who may act through the private socket. It turns on the act route, on `dashboard.socket` alone and never on `dashboard.listen`: `POST /act/plan` and `POST /act/send` refuse every command, `merge` among them, and `GET /acts` answers the act log's last 200 lines. Each request needs a listed login in `Tailscale-User-Login` and, in `Tailscale-App-Capabilities`, the capability `jig-harness.dev/cap/dashboard` with a value `{"acts": true}`, which a tailnet grant gives the devices that may act and the front passes on when it is served with `tailscale serve --accept-app-caps=jig-harness.dev/cap/dashboard`; a plan or a send also needs the `Origin` of `dashboard.front`, `Sec-Fetch-Site: same-origin` and a JSON object body sent as `application/json`, at most 16 KiB. Every refused plan or send appends a line to `dashboard/acts.jsonl` under the state root. Needs `dashboard.socket` and `dashboard.front`; refused without either, or with an empty or malformed `logins`. Changing it restarts the installed reader. [The phone guide](phone-access.md#acts) says how to turn it on |
-| `dashboard.hub` | None, and the dashboard reads this host's own dispatcher database; a mapping naming the hub's source feed so one dashboard shows every enrolled host's work and the hub's health without needing a local dispatcher database. Takes exactly one of `socket` (the absolute path of the hub's feed Unix socket, at most 100 bytes) or `url` (an `https:` private-network front URL or a loopback `http:` URL with no credentials, query or fragment; plain `http:` to any other address is refused), plus optional `secret_file` (with `url`, a mode `0600` file holding `x-jig-front-secret`) and optional `viewer` (the viewer identity used for token-protected loopback requests, requiring `dashboard.require_token: true`; requests on `dashboard.socket` always forward the front's `Tailscale-User-Login` or `X-Jig-Viewer` header instead and fail closed when absent). With no `viewer` and no `dashboard.socket`, startup accepts the setting and every read answers 401. With `secret_file`, the file must be a regular file, not a link, owned by the user the dashboard runs as. Cannot be combined with `dashboard.acts`. Changing it restarts the installed reader |
-| `dashboard.grants` | None, and the local dashboard answers every viewer as the owner; a mapping from each viewer identity (lower-cased) to `all`, a list of `owner/name` repositories, or `{repositories: all \| [owner/name…], fleet: bool}`. Before serialization, the local dashboard omits ungranted repositories and their aggregate counts, and omits machine/fleet details (accounts, workspaces, host paths, capacity, load and Jig releases) unless the viewer has `all` and `fleet` is not `false`; the scoreboard by release and receipts are refused without fleet visibility, and rows that cannot be scoped safely are refused. Cannot be combined with `dashboard.hub`, whose `feed.grants` enforce the viewer's grant instead |
-
-The same dashboard settings apply to the foreground command and to
-`jig dispatch dashboard --install --yes`. The installed reader has its own
-retry timer and requires a fixed listen port. Linux systemd requires user
-[lingering](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), which keeps the account's service manager running without a login; Linux cron is also supported. macOS LaunchAgents tied to a login cannot keep
-a reader through logout, so installation refuses them. No Orca install is
-needed. `--status` reports availability and diagnosis (and the private socket's and Funnel's state, below); `--access` alone
-prints the installed reader's private URL, or the front's address and its QR
-code when `dashboard.front` names one; `--uninstall --yes` removes it.
-`--snapshot <file>` writes the dashboard's snapshot of the state database for
-a dashboard that cannot read the host's own, owner-only and never over the
-state database itself, and reads no dashboard setting.
-See [the dashboard's availability and host checks](README.md#the-dispatcher)
-and [opening it from a phone](phone-access.md).
-
-Apart from the act route `dashboard.acts` turns on, the dashboard only reads. Besides the page, `GET /state`, `GET /rows`,
-`GET /receipt` and `GET /pr`, it answers the reads over what the host
-recorded, each as `{ok: true, value}` or a coded failure, under the same token
-and host checks:
-
-- `GET /scoreboard[?window=7d|30d]`: six numbers per release that ran
-  something in the window (merged pull requests, answers per merge, median need
-  age, session-hours not converged, idle slot-hours, median rounds), the newest
-  release first, and the end causes new under a release (absent for 14 days,
-  then three runs under one release). A record counts under the release it
-  names; those that name none count under `null`. Idle slot-hours are an
-  estimate from the accounts' caps in the newest line.
-- `GET /checks`: the live-check report, or the failure `checks-unavailable`
-  while this release has none.
-- `GET /health[?window=yesterday|7d|14d][&host=<id>]`: the distinct pull
-  requests merged and what became of the others, the median time from pickup to
-  merge, agent hours, new stalls and the slots in use, over the window and for
-  each of its days (7 days unless the request names another). `partial` and
-  `gaps` say what is missing: a host with no current report is named in
-  `staleHosts` and left out of the slots, which are `null` when no host is
-  current or the newest line could not be read, and runs whose duration was
-  not recorded are counted and left out of the agent hours. `host` narrows the
-  answer when the dashboard reads a hub.
 
 Unless a field specifies otherwise, durations are a whole number with `s`, `m`, `h` or `d`; each field states its supported range. What a run keeps lives
 under `~/.local/state/jig/dispatch/`. The files there are `receipts/` (one
@@ -2916,10 +2859,7 @@ recorded, one file a repository in `scopes/`, its own `state.json` and its
 timer's launcher copy),
 `local/` (the local loop's lock and its timer's launcher copy),
 the outcome log's text copy, `log-<year>-<month>.jsonl`, which nothing
-removes, and `dashboard/` (the installed reader's `enabled` record, its
-`access.json` with the access credentials, its `reader.<digest>.lock`,
-the scheduler's launcher copy, and, with `dashboard.acts`, the act log
-`acts.jsonl`), and `unanswered.json` (the outside
+removes, and `dashboard/` (what an earlier release's dashboard reader kept there), and `unanswered.json` (the outside
 systems the last tick held because they did not answer, which the next
 tick probes once). Everything else is one
 SQLite database, `state.sqlite`: the launch records (one per launch,
@@ -3042,6 +2982,21 @@ need, and `jig doctor` fails with the diagnostic. Billing terms come from
 the machine file in all cases. `jig doctor` and `jig dispatch line` show the
 effective override values and their sources, including when the saved
 settings are in use.
+
+### Retired dashboard settings
+
+The `dashboard.*` settings keep their syntax and validation, so an existing machine file still loads, but none of them has a current effect: the `jig dispatch dashboard` command, its server and its page have left the `hub-1.0` line, and `jig dispatch install` removes the dashboard's timer job where an earlier release installed one. The rows below describe what each setting did for that command, and nothing reads a setting's value now. The hosted hub's Relay page replaces the dashboard once it ships; until then no browser page reads this file's dashboard settings.
+
+| Setting | What it did, and what the file still checks |
+|---|---|
+| `dashboard.listen` | None; the address `jig dispatch dashboard` listens on: a numeric address in the loopback or private ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `::1`, `fc00::/7`, `fe80::/10`) with an optional port (`8765` when none is named; `--port` overrides it). A host name or any other address is refused. Without it, the dashboard does not start |
+| `dashboard.require_token` | `true`; whether a request needs the token the command prints. `false` serves the page with no token and is accepted only when `dashboard.listen` is a loopback address (`127.0.0.0/8`, `::1`), so the only way in from another machine is a front on the host (Tailscale Serve, a reverse proxy) that authenticates the person first. The page is read-only either way |
+| `dashboard.allowed_hosts` | None; the host names a front forwards requests under (the `Host` header), read only with `require_token: false`. A tokenless dashboard answers `localhost`, `127.0.0.0/8` and `::1` and these names, and refuses any other `Host` with 403, so a page on another origin cannot read it by pointing its own name at this address |
+| `dashboard.front` | None; the token-free HTTPS address a private-network front (Tailscale Serve, a reverse proxy that signs the person in) publishes for the dashboard, such as `https://host.example.ts.net:8443/`. With it, `jig dispatch dashboard --access` prints this address in place of the reader's own URL and, on a terminal, a [QR code](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (a square barcode a phone camera reads) of the same address. Accepted only with `require_token: false` or `dashboard.socket`, and only as an `https:` address with no user name, password, query or fragment, and no `%3F`, `%23` or `;` in its path, whose host is a name or an address in the private ranges other than loopback and link-local; `localhost` and the other names for this machine are refused. It is printed exactly as configured, so it must not carry a token anywhere, its path included. A refusal shows only its scheme, host and path. Jig never resolves the name. Without `dashboard.socket`, the front's name normally belongs in `allowed_hosts` too, unless the front sends a `Host` the dashboard already allows; `--access` says so when it is missing. The page the reader serves is the same with or without it |
+| `dashboard.socket` | None; an absolute path (at most 100 bytes) of a Unix socket the dashboard also listens on, beside `dashboard.listen`, which it needs. The reader creates it mode 0600, owned by the user it runs as, so only that user and root can open it, and replaces a socket file a stopped reader left behind; a path holding anything else is refused and left alone. It answers the same read routes and 405 to every request that is not a read, as the address does (with `dashboard.acts`, the act route's paths besides), and asks for neither the token nor a `Host` name: no browser can open a Unix socket. A front points at it (`tailscale serve --bg --https=8443 unix:<path>`). Changing it restarts the installed reader. `--status` fails when the socket is missing, is not a socket, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or to the dashboard's port |
+| `dashboard.acts` | None, and the dashboard takes no act; a mapping whose `logins` is a nonempty list of tailnet logins (compared without case) who may act through the private socket. It turns on the act route, on `dashboard.socket` alone and never on `dashboard.listen`: `POST /act/plan` runs `jig send --dry-run <address> <verb> <args…>` and answers its plan, the plan's digest and a single-use nonce good for five minutes; `POST /act/send` with that nonce and digest runs the same command once, without `--dry-run`, and answers its exit, output and undo text; `GET /acts` answers the act log's last 200 lines. `jig send` stays the only writer, run with no shell, without the line's variables and with `JIG_SEND_VIA=hub`, so an answer it writes carries `via: "hub"`, which no reader takes as proof that a person gave it. Each request needs a listed login in `Tailscale-User-Login` and, in `Tailscale-App-Capabilities`, the capability `jig-harness.dev/cap/dashboard` with a value `{"acts": true}`, which a tailnet grant gives the devices that may act and the front passes on when it is served with `tailscale serve --accept-app-caps=jig-harness.dev/cap/dashboard`; a plan or a send also needs the `Origin` of `dashboard.front`, `Sec-Fetch-Site: same-origin` and a JSON object body sent as `application/json`, at most 16 KiB. `merge` is refused (merging stays a person's act at the terminal), as is a verb `jig send` does not know; at most ten plans and ten sends start a minute, and one act at a time runs per target. Every send and every refused plan or send appends a line to `dashboard/acts.jsonl` under the state root (a plan that succeeds writes nothing and is not logged). Needs `dashboard.socket` and `dashboard.front`; refused without either, or with an empty or malformed `logins`. Changing it restarts the installed reader. |
+| `dashboard.hub` | None, and the dashboard reads this host's own dispatcher database; a mapping naming the hub's source feed so one dashboard shows every enrolled host's work and the hub's health without needing a local dispatcher database. Takes exactly one of `socket` (the absolute path of the hub's feed Unix socket, at most 100 bytes) or `url` (an `https:` private-network front URL or a loopback `http:` URL with no credentials, query or fragment; plain `http:` to any other address is refused), plus optional `secret_file` (with `url`, a mode `0600` file holding `x-jig-front-secret`) and optional `viewer` (the viewer identity used for token-protected loopback requests, requiring `dashboard.require_token: true`; requests on `dashboard.socket` always forward the front's `Tailscale-User-Login` or `X-Jig-Viewer` header instead and fail closed when absent). With no `viewer` and no `dashboard.socket`, startup accepts the setting and every read answers 401. With `secret_file`, the file must be a regular file, not a link, owned by the user the dashboard runs as. Cannot be combined with `dashboard.acts`. Changing it restarts the installed reader |
+| `dashboard.grants` | None, and the local dashboard answers every viewer as the owner; a mapping from each viewer identity (lower-cased) to `all`, a list of `owner/name` repositories, or `{repositories: all \| [owner/name…], fleet: bool}`. Before serialization, the local dashboard omits ungranted repositories and their aggregate counts, and omits machine/fleet details (accounts, workspaces, host paths, capacity, load and Jig releases) unless the viewer has `all` and `fleet` is not `false`; the scoreboard by release and receipts are refused without fleet visibility, and rows that cannot be scoped safely are refused. Cannot be combined with `dashboard.hub`, whose `feed.grants` enforce the viewer's grant instead |
 
 ### Host workers
 

@@ -33,7 +33,6 @@ describe("scope", () => {
     expect(inScope("plugin/gc/vendor/x.ts")).toBe(false);
     expect(inScope("plugin/shared/proc.ts")).toBe(false);
     expect(inScope("plugin/skills/drive-pr/scripts/drive.ts")).toBe(false);
-    expect(inScope("plugin/dispatch/dashboard-page/index.html")).toBe(false);
   });
 });
 

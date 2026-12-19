@@ -25,7 +25,6 @@ const COMMAND_MODULES = [
 const FORBIDDEN_IN_PARSERS = [
   /^plugin\/(gc|dispatch|budget)\/(component|cli)\.ts$/,
   /\/tick\.ts$/,
-  /\/dashboard\.ts$/,
   /\/harness\.ts$/,
   /\/upgrade\.ts$/,
   /\/state\.ts$/,

@@ -64,7 +64,7 @@
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
  *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
- *   # acts: {logins: [me@example.com]} # the act route on that socket: dashboard-acts.ts
+ *   # acts: {logins: [me@example.com]}
  * records:
  *   shared: forge
  * send: true

@@ -32,7 +32,6 @@ tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
 plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653
-plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/dashboard-install.ts #3653
 plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/install.ts #3653
 plugin/shared/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
 plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653

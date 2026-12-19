@@ -24,7 +24,7 @@ function sha256(value: string): string {
 }
 
 /** Context describing the need and host that owns a decision. */
-export interface InboxDecisionContext {
+interface InboxDecisionContext {
   readonly repo: string;
   readonly target: string;
   readonly pr: number | null;
@@ -235,7 +235,7 @@ function stampedReceiver(
 }
 
 /** Build durable `InboxDecisionMetadata` for one decision on a need. */
-export function buildInboxMetadata(
+function buildInboxMetadata(
   decision: LineDecision,
   ctx: InboxDecisionContext,
 ): InboxDecisionMetadata {

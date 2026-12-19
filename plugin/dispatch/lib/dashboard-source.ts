@@ -257,7 +257,7 @@ const PICKUP_LOOKBACK_DAYS = 14;
 const MAX_ROWS = 50_000;
 
 /** What one request for the figures asks. */
-export interface HealthQuery {
+interface HealthQuery {
   window: HealthWindow;
   days: HealthDaySpan[];
   /** The span of the rows to read, which reaches before the window for the pickups. */
@@ -266,7 +266,7 @@ export interface HealthQuery {
 }
 
 /** The query a request names: 7 days unless it names another window. */
-export function healthQuery(
+function healthQuery(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,
