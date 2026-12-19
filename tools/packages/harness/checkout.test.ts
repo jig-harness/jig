@@ -295,6 +295,33 @@ describe.skipIf(
     expect(calls).toBeGreaterThan(1);
   });
 
+  test("an index of version 4 with long and non-ASCII paths is read as git wrote it", async () => {
+    const before = git(repository, ["rev-parse", "HEAD"]);
+    try {
+      for (const name of [`${"d".repeat(200)}.txt`, "é1.txt", "ê2.txt"])
+        writeFileSync(join(repository, name), name);
+      git(repository, ["add", "."]);
+      git(repository, ["commit", "-q", "-m", "long paths"]);
+      git(repository, ["update-index", "--index-version", "4"]);
+      const index = readFileSync(join(repository, ".git", "index"));
+      expect(index.readUInt32BE(4)).toBe(4);
+      const at = git(repository, ["rev-parse", "HEAD"]);
+      expect(
+        reasonOf(
+          await checkoutProblem(
+            repository,
+            order({ headSha: at }),
+            snapshot(),
+            FORGES,
+          ),
+        ),
+      ).toBeUndefined();
+    } finally {
+      git(repository, ["reset", "-q", "--hard", before]);
+      git(repository, ["update-index", "--index-version", "2"]);
+    }
+  });
+
   test("a metadata file that is a FIFO is refused without blocking", async () => {
     const headFile = join(repository, ".git", "HEAD");
     const saved = readFileSync(headFile);

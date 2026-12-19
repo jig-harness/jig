@@ -77,8 +77,8 @@ one program behind Jig's local work: `jig`, a single executable that a person
 installs once, apart from any agent plugin. In this release it carries out
 one *work order* for a dispatcher: it checks the order, its checkout and its
 evidence, starts the agent tool, checks what the tool left and returns a
-proposal. It publishes nothing itself, needs no dispatcher or hub to run and
-reads no network. Local runs with a person's own credentials are not part of
+proposal. A work order publishes nothing itself and reads no network; only
+`jig hub` talks to a hub. Local runs with a person's own credentials are not part of
 this release; installing and verifying the set are. No release of it is
 published yet, and no skill starts it yet.
 
@@ -241,7 +241,8 @@ governed forge transport that boundary needs.
 ```sh
 bun tools/plugin/artifact.ts <artifact>
 bun tools/packages/harness/release.ts --key <private key file> --sequence <n> \
-  --out <directory> --tool claude-code=<artifact>/plugin
+  --out <directory> --tool codex=<artifact>/plugin \
+  --tool claude-code=<artifact>/plugin
 ```
 
 The first command writes the plugin as a machine installs it. The repository's

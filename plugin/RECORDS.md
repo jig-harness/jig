@@ -291,13 +291,13 @@ bun --no-env-file --config=<plugin folder>/runtime/bunfig.toml \
   <plugin folder>/runtime/standalone-harness.ts \
   --release <release> --trust-key <key file> -- \
   install --release <release> --trust-key <key file> \
-  --git <git program> --tool claude-code=<plugin folder>,<claude program>
+  --git <git program> --tool codex=<plugin folder>,<codex program>
 ```
 
 Run it from another folder than the release's: the launcher, like the
 harness, uses no file below the working directory or in a checkout, and none
-that its group or everyone can write to, nor one in a folder that another
-user can enter and its group or everyone can write to.
+that its group or everyone can write to, nor one below a folder that its group
+or everyone can write to.
 
 Installing the same release again repairs a damaged program or manifest in a
 separate folder with the digest and a unique suffix. The record switches to it

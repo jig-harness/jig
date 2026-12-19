@@ -73,17 +73,15 @@ const sameIdentity = (a: Identity, b: Identity): boolean =>
   a.mtimeNs === b.mtimeNs &&
   a.ctimeNs === b.ctimeNs;
 
-/** A varint as the index version 4's prefix length writes it. */
-function varint(bytes: Buffer, cursor: { at: number }): number {
-  let value = 0;
-  let scale = 1;
+/** The number of bytes a version 4 entry drops from the path before it, in git's offset encoding. */
+function stripLength(bytes: Buffer, cursor: { at: number }): number {
+  let value = -1;
   for (;;) {
     const byte = bytes[cursor.at++];
     if (byte === undefined) throw new Malformed("the index ends early");
-    value += (byte & 0x7f) * scale;
+    value = (value + 1) * 128 + (byte & 0x7f);
     if ((byte & 0x80) === 0) return value;
-    scale *= 128;
-    if (scale > 2 ** 49) throw new Malformed("the index entry is too large");
+    if (value > 2 ** 40) throw new Malformed("the index entry is too large");
   }
 }
 
@@ -124,19 +122,17 @@ function indexPathV4(
   const cursor = { at };
   let strip: number;
   try {
-    strip = varint(bytes, cursor);
+    strip = stripLength(bytes, cursor);
   } catch {
     return problem("has a truncated index");
   }
   const nulAt = bytes.indexOf(0, cursor.at);
-  if (nulAt < 0 || strip > previous.length)
+  const before = Buffer.from(previous, "utf8");
+  if (nulAt < 0 || strip > before.length)
     return problem("has a truncated index");
-  const suffix = bytes.toString("utf8", cursor.at, nulAt);
-  return {
-    ok: true,
-    path: `${previous.slice(0, previous.length - strip)}${suffix}`,
-    next: nulAt + 1,
-  };
+  const kept = before.subarray(0, before.length - strip);
+  const path = Buffer.concat([kept, bytes.subarray(cursor.at, nulAt)]);
+  return { ok: true, path: path.toString("utf8"), next: nulAt + 1 };
 }
 
 /** One entry's path and the position after its padding. */
