@@ -47,6 +47,8 @@ import {
   runPlan,
   TRACE_ENV,
 } from "./gates-scope-base.ts";
+import type { Plan } from "./gates-scope.ts";
+import { scopeStages } from "./gates-stage-scope.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
@@ -641,26 +643,40 @@ export function omittedDispatchChecks(stages: Stage[]): string {
 }
 
 /**
- * Narrows the run's generated-file stage to the checks the base's planner
- * finds the change owes (scripts/gates-scope.ts), and under `TRACE_ENV`
- * audits what each reads. `--full`, and a CI run without a base, run them all.
- * The planner's code is the base's, but this runner, which chooses the base
- * and applies the answer, is the checkout's own: scoping narrows what a run
- * does and is not a boundary the change cannot reach.
+ * Narrows the run to what the base's planner finds the change owes
+ * (scripts/gates-scope.ts): the generated-file stage to the checks whose
+ * inputs changed, and each modelled stage (scripts/gates-stage-scope.ts) to
+ * a run only when the change is not docs-only or touches its inputs. Under
+ * `TRACE_ENV` each check and modelled stage that runs is held to its input
+ * model by the read audit. `--full`, and a CI run without a base, run them
+ * all. The planner runs once per run, and its code is the base's, but this
+ * runner, which chooses the base and applies the answer, is the checkout's
+ * own: scoping narrows what a run does and is not a boundary the change
+ * cannot reach.
  */
-export function scopeGenerated(
+export function scopeRun(
   run: GateRun,
   full: boolean,
   env: Record<string, string | undefined> = process.env,
 ): void {
+  const plans = new Map<string, Promise<Plan>>();
+  const planFor = (r: string) => {
+    let found = plans.get(r);
+    if (found === undefined) {
+      found = runPlan(r, env, full);
+      plans.set(r, found);
+    }
+    return found;
+  };
+  const trace = env[TRACE_ENV] === "1";
+  scopeStages(run.stages, planFor, trace);
   const at = run.stages.findIndex((stage) => stage.name === GENERATED_STAGE);
   if (at < 0) return;
-  const trace = env[TRACE_ENV] === "1";
   run.stages[at] = {
     name: GENERATED_STAGE,
     asyncHeavy: true,
     check: async (r, ctx) => {
-      const { skip, note } = generatedScope(await runPlan(r, env, full));
+      const { skip, note } = generatedScope(await planFor(r));
       console.log(note);
       return checkGeneratedFiles(r, { withSlot: ctx?.withSlot, skip, trace });
     },
@@ -681,7 +697,7 @@ async function gates(fast: boolean): Promise<number> {
   const full = process.argv.includes("--full");
   if (fast && full) return couldNotCheck("gates", "choose --fast or --full");
   const run = gateRun(fast, part, root, process.env, full);
-  scopeGenerated(run, full);
+  scopeRun(run, full);
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);

@@ -400,11 +400,17 @@ export const GLOBAL_INPUTS: readonly string[] = [
   "**/.git",
 ];
 
-/** A generated-file entry as the model reads it. */
+/** A generated-file entry, or a modelled gate stage, as the model reads it. */
 export interface ModelEntry {
   check: string;
   source: readonly string[];
   outputs: readonly string[];
+  /**
+   * Globs of the code files whose imports are inputs, when not every code
+   * file `source` matches is loaded; `notCode` takes files back out.
+   */
+  code?: readonly string[];
+  notCode?: readonly string[];
 }
 
 /** A check's inputs, or the reason the model cannot bound them. */
@@ -445,8 +451,14 @@ export function checkInputs(
   const listed = new Set<string>([""]);
   try {
     const named = commandPaths(tree, check);
-    globs.push(...named.dirs.map((dir) => `${dir}/**`));
-    const scripts = [...named.files, ...sourceCode(tree, globs)];
+    const dirs = named.dirs.map((dir) => `${dir}/**`);
+    globs.push(...dirs);
+    const loaded = entries.flatMap((entry) => entry.code ?? entry.source);
+    const unloaded = entries.flatMap((entry) => entry.notCode ?? []);
+    const scripts = [
+      ...named.files,
+      ...sourceCode(tree, [...loaded.map(normal), ...dirs], unloaded),
+    ];
     for (const file of importClosure(tree, scripts)) {
       paths.add(file);
       const dir = posix.dirname(file);
@@ -484,11 +496,21 @@ function commandPaths(
  * The code files the source globs match: each is read as code too, so its
  * imports are inputs (a bundler's entry, a module a generator loads by path).
  */
-function sourceCode(tree: Tree, globs: readonly string[]): string[] {
+function sourceCode(
+  tree: Tree,
+  globs: readonly string[],
+  excluded: readonly string[] = [],
+): string[] {
   const sources = globs.map(glob);
+  const skipped = excluded.map((pattern) => glob(normal(pattern)));
   return tree
     .files()
-    .filter((file) => CODE.test(file) && sources.some((g) => g.match(file)));
+    .filter(
+      (file) =>
+        CODE.test(file) &&
+        sources.some((g) => g.match(file)) &&
+        !skipped.some((g) => g.match(file)),
+    );
 }
 
 const globCache = new Map<string, Bun.Glob>();

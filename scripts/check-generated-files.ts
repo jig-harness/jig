@@ -56,7 +56,7 @@ const SHOWN = 20;
  * running, was cut off or could not start, or ended with a different exit
  * than the first run's trace shows.
  */
-async function repeatTraced(
+export async function repeatTraced(
   run: TracedCommand,
   root: string,
   before: number | undefined,

@@ -1,0 +1,278 @@
+// The gate stages a docs-only change may leave out (STAGE_MODELS in
+// scripts/gates-scope.ts): the base's planner decides, and the gate runner
+// applies its answer and, under the read audit, holds each stage that runs
+// to its input model.
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
+import { type GateRun, scopeRun } from "./gates.ts";
+import { importClosure, workingTree } from "./scope-inputs.ts";
+
+const jig = resolve(import.meta.dir, "..");
+const BUILD = "bun run build";
+
+function git(root: string, ...args: string[]): string {
+  const child = Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "-C",
+      root,
+      ...args,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  if (child.exitCode !== 0)
+    throw new Error(`git ${args.join(" ")}: ${child.stderr.toString()}`);
+  return child.stdout.toString();
+}
+
+function write(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+const CATALOG = `profiles:
+  docs: {}
+  area: {}
+areas:
+  code:
+    title: Code
+    paths: ["tools/**", "scripts/**", "modules/**", "lib/**", "plugin/**", "src/**", "data/**", "out/**", ".config/**", "package.json", ".gitignore"]
+    generated:
+      - outputs: ["out/x.txt"]
+        source: ["data/x.txt"]
+        command: "true"
+        check: "true"
+  docs:
+    title: Docs
+    paths: ["docs/**", "design/**"]
+    validation:
+      profile: docs
+`;
+
+/** A build that passes while the design helper it imports says so. */
+const BUILD_SCRIPT = `import { ok } from "../design/lib.ts";
+process.exit(ok() ? 0 : 1);
+`;
+
+const temps: string[] = [];
+afterEach(() => {
+  for (const dir of temps.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * A committed repository whose `bun run build` runs tools/build.ts, which
+ * imports design/lib.ts, a file in the docs profile; docs/guide.md is a
+ * document nothing reads, src/app.ts code the build never reads and
+ * stray.txt a file no area claims. The planner with what it imports is Jig's own.
+ */
+function fixture(build = BUILD_SCRIPT): { root: string; base: string } {
+  const root = mkdtempSync(join(tmpdir(), "jig-stage-scope-"));
+  temps.push(root);
+  git(root, "init", "-q", "-b", "main");
+  git(root, "config", "core.fileMode", "true");
+  write(root, ".config/change-areas.yaml", CATALOG);
+  write(root, ".gitignore", "node_modules/\n.context/\n");
+  write(
+    root,
+    "package.json",
+    `${JSON.stringify({ scripts: { build: "bun tools/build.ts" } })}\n`,
+  );
+  write(root, "tools/build.ts", build);
+  write(root, "design/lib.ts", "export const ok = () => true;\n");
+  write(root, "docs/guide.md", "prose\n");
+  write(root, "src/app.ts", "export {};\n");
+  write(root, "stray.txt", "x\n");
+  write(root, "data/x.txt", "x\n");
+  write(root, "out/x.txt", "x\n");
+  for (const file of importClosure(workingTree(jig), [
+    "scripts/gates-scope.ts",
+  ]))
+    write(root, file, readFileSync(join(jig, file), "utf8"));
+  for (const stub of [
+    "scripts/gates.ts",
+    "scripts/gates-scope-base.ts",
+    "scripts/check-generated-files.ts",
+  ])
+    write(root, stub, "export {};\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  return { root, base: git(root, "rev-parse", "HEAD").trim() };
+}
+
+function skipped(result: Plan): string[] {
+  if (result.full)
+    throw new Error(`expected a scoped plan, got full: ${result.reason}`);
+  return result.skipStages ?? [];
+}
+
+test("the build is the stage a docs change may leave out", () => {
+  expect(STAGE_MODELS.map((model) => model.check)).toEqual([BUILD]);
+});
+
+describe("the planner leaves a stage out only for a docs change it reads none of", () => {
+  test("a document the build never reads leaves the build out", () => {
+    const { root, base } = fixture();
+    write(root, "docs/guide.md", "changed\n");
+    expect(skipped(plan(root, base))).toEqual([BUILD]);
+  });
+
+  test("a docs-profile file the build imports runs the build", () => {
+    const { root, base } = fixture();
+    write(root, "design/lib.ts", "export const ok = () => false;\n");
+    expect(skipped(plan(root, base))).toEqual([]);
+  });
+
+  test("a document added beside a file the build imports runs the build", () => {
+    const { root, base } = fixture();
+    write(root, "design/notes.md", "new\n");
+    expect(skipped(plan(root, base))).toEqual([]);
+  });
+
+  test("a code file the build never reads, edited beside a document, runs the build", () => {
+    const { root, base } = fixture();
+    write(root, "docs/guide.md", "changed\n");
+    write(root, "src/app.ts", "export const x = 1;\n");
+    expect(skipped(plan(root, base))).toEqual([]);
+  });
+
+  test("an edit to a file no area claims runs the build", () => {
+    const { root, base } = fixture();
+    write(root, "docs/guide.md", "changed\n");
+    write(root, "stray.txt", "y\n");
+    expect(skipped(plan(root, base))).toEqual([]);
+  });
+
+  test("an edit to the catalog or the gate scripts runs everything", () => {
+    for (const path of [".config/change-areas.yaml", "scripts/gates.ts"]) {
+      const { root, base } = fixture();
+      write(root, "docs/guide.md", "changed\n");
+      write(root, path, `${readFileSync(join(root, path), "utf8")}\n`);
+      expect(plan(root, base).full).toBe(true);
+    }
+  });
+});
+
+describe("the docs profile", () => {
+  const catalog = (yaml: string) => Bun.YAML.parse(yaml) as unknown;
+
+  test("a path an area of a deeper profile also claims lies outside it", () => {
+    expect(
+      outsideDocs(
+        catalog(`${CATALOG}  wide:\n    title: W\n    paths: ["docs/**"]\n`),
+        ["docs/guide.md"],
+      ),
+    ).toBe("docs/guide.md lies outside the docs profile");
+  });
+
+  test("a catalog without the profile, or out of shape, leaves every path outside it", () => {
+    expect(outsideDocs(catalog("areas: {a: {paths: ['**']}}"), ["x.md"])).toBe(
+      "the catalog declares no docs profile",
+    );
+    expect(
+      outsideDocs(catalog("profiles: {docs: {}}\nareas: [1]"), ["x.md"]),
+    ).toBe("`areas` is not a mapping");
+  });
+});
+
+/** The status of the build stage as the gate runner runs it, scoped or `--full`. */
+async function buildStage(
+  root: string,
+  full: boolean,
+  env: Record<string, string> = {},
+): Promise<number> {
+  const run: GateRun = {
+    stages: [{ name: BUILD, command: ["run", "build"] }],
+    notes: [],
+    dispatch: false,
+  };
+  scopeRun(run, full, { JIG_GATES_BASE: "HEAD", ...env });
+  const stage = run.stages[0] as { check: (root: string) => Promise<number> };
+  return await stage.check(root);
+}
+
+describe("same-revision differential: the scoped build fails wherever the full one does", () => {
+  // Each mutation with whether the full run's build fails and whether the
+  // planner leaves it out, so a fixture that stops failing, or a planner
+  // that always runs it, fails here.
+  const mutations: [string, (root: string) => void, boolean, boolean][] = [
+    [
+      "a document nothing reads",
+      (r) => write(r, "docs/guide.md", "changed\n"),
+      false,
+      true,
+    ],
+    [
+      "a docs-profile helper the build imports",
+      (r) => write(r, "design/lib.ts", "export const ok = () => false;\n"),
+      true,
+      false,
+    ],
+    [
+      "a code file the build imports beside a document",
+      (r) => {
+        write(r, "docs/guide.md", "changed\n");
+        write(r, "tools/build.ts", "process.exit(1);\n");
+      },
+      true,
+      false,
+    ],
+  ];
+  for (const [name, mutate, fails, leftOut] of mutations)
+    test(name, async () => {
+      const { root, base } = fixture();
+      mutate(root);
+      expect(skipped(plan(root, base)).includes(BUILD)).toBe(leftOut);
+      const full = await buildStage(root, true);
+      expect(full !== 0).toBe(fails);
+      expect(await buildStage(root, false)).toBe(full);
+    });
+});
+
+test("--full runs the build even where the scope would leave it out", async () => {
+  const { root } = fixture("process.exit(1);\n");
+  write(root, "docs/guide.md", "changed\n");
+  expect(await buildStage(root, false)).toBe(0);
+  expect(await buildStage(root, true)).toBe(1);
+});
+
+const strace = Bun.which("strace");
+/** Set where the live test must run, so a missing strace fails it instead of skipping it. */
+const REQUIRE_STRACE = process.env.JIG_REQUIRE_STRACE === "1";
+
+describe("the read audit around a modelled stage", () => {
+  test.skipIf(
+    process.platform !== "linux" || (strace === null && !REQUIRE_STRACE),
+  )(
+    "a build that reads only its model passes, and one that reads outside it fails",
+    async () => {
+      expect(strace).not.toBeNull();
+      const trace = { JIG_GATES_TRACE_INPUTS: "1" };
+      const { root } = fixture();
+      expect(await buildStage(root, true, trace)).toBe(0);
+      write(root, "docs/secret.md", "read\n");
+      write(
+        root,
+        "tools/build.ts",
+        `import { readFileSync } from "node:fs";\nreadFileSync("docs/secret.md");\n${BUILD_SCRIPT}`,
+      );
+      expect(await buildStage(root, true, trace)).toBe(1);
+    },
+  );
+});

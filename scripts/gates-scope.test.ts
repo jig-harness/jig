@@ -24,7 +24,7 @@ import {
   generatedScope,
   runPlan,
 } from "./gates-scope-base.ts";
-import { type GateRun, scopeGenerated } from "./gates.ts";
+import { type GateRun, scopeRun } from "./gates.ts";
 import { importClosure, workingTree } from "./scope-inputs.ts";
 
 const jig = resolve(import.meta.dir, "..");
@@ -304,11 +304,13 @@ describe("routing comes from the base", () => {
     write(root, "data/b.txt", "changed\n");
     const cache = mkdtempSync(join(tmpdir(), "jig-gates-scope-cache-"));
     temps.push(cache);
+    // The fixture's catalog declares no docs profile, so no stage is left out.
     expect(await basePlan(root, base, cache)).toEqual({
       full: false,
       base,
       run: [B, ALWAYS],
       skip: [A],
+      skipStages: [],
     });
   });
 
@@ -634,7 +636,7 @@ describe("the gate runner's generated-file stage", () => {
         notes: [],
         dispatch: false,
       };
-      scopeGenerated(run, full, { JIG_GATES_BASE: "HEAD" });
+      scopeRun(run, full, { JIG_GATES_BASE: "HEAD" });
       return run.stages[0] as { check: (root: string) => Promise<number> };
     };
     expect(await stage(true).check(root)).toBe(1);
