@@ -3,8 +3,10 @@ import {
   first,
   HubStorageError,
   identifier,
+  isIdentifier,
   type Queries,
   safeInteger,
+  storedInteger,
 } from "./connection.ts";
 
 /** Encode only JSON data, sorting object keys by code unit for a stable body. */
@@ -56,6 +58,14 @@ export function trackerPartition(sourceInstanceId: string): string {
   return `tracker:${identifier(sourceInstanceId)}`;
 }
 
+export function isSourcePartition(value: unknown): value is string {
+  return (
+    isIdentifier(value) &&
+    ((value.startsWith("repo:") && value.length > "repo:".length) ||
+      (value.startsWith("tracker:") && value.length > "tracker:".length))
+  );
+}
+
 export interface CheckedHost {
   readonly hostId: string;
   readonly boot: string;
@@ -98,9 +108,9 @@ export function hostGrantMatches(
       (row) =>
         row.enabled === 1n &&
         row.incarnation === boot &&
-        safeInteger(row.grant_rev, "access_revision.grant_rev", 1) ===
+        storedInteger(row.grant_rev, "access_revision.grant_rev", 1) ===
           grantRevision &&
-        safeInteger(row.expires_ms, "access_revision.expires_ms") > nowMs,
+        storedInteger(row.expires_ms, "access_revision.expires_ms") > nowMs,
     )
   );
 }
@@ -112,6 +122,7 @@ export function quarantined(db: Queries, nowMs: number): boolean {
   );
   return (
     !root ||
-    safeInteger(root.quarantine_until, "instance_root.quarantine_until") > nowMs
+    storedInteger(root.quarantine_until, "instance_root.quarantine_until") >
+      nowMs
   );
 }

@@ -22,7 +22,8 @@ import {
   orderedPartitions,
   readHead,
   refuse,
-  safeInteger,
+  storageFailure,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import { claimOperations } from "./claim.ts";
@@ -148,7 +149,7 @@ function coordinatorWriter(
         if (writingDurably) return pause(error);
         const blocked = contention(error);
         if (blocked && !blocked.ok) return blocked;
-        throw error;
+        throw storageFailure(error);
       }
     });
   }
@@ -166,12 +167,12 @@ function coordinatorWriter(
       if (!local) return refuse("missing-partition");
       const previous = checkpoint(local);
       const opId = randomUUID();
-      const serial = safeInteger(
+      const serial = storedInteger(
         Number(position.serial) + 1,
         "next recovery serial",
         1,
       );
-      const seq = safeInteger(previous.seq + 1, "next partition sequence", 1);
+      const seq = storedInteger(previous.seq + 1, "next partition sequence", 1);
       const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;

@@ -11,7 +11,7 @@ import {
   first,
   HubStorageError,
   type Queries,
-  safeInteger,
+  storedInteger,
 } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 
@@ -111,7 +111,7 @@ export function liveBurnTip(tx: Queries, id: JournalIdentity): BurnTip {
   );
   const genesis = journalGenesis(id);
   if (!row) return { seq: 0, digest: genesis };
-  const seq = safeInteger(row.seq, "burn anchor sequence");
+  const seq = storedInteger(row.seq, "burn anchor sequence");
   if (!validDigest(row.tip_digest) || storedAnchor(tx, id, 0) !== genesis)
     throw new HubStorageError("invalid-database", "invalid stored burn anchor");
   return { seq, digest: row.tip_digest };

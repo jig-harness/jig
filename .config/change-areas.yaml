@@ -758,7 +758,7 @@ areas:
       ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
-    title: "Stand-in local harness package"
+    title: "Local harness package"
     category: library
     paths: ["packages/harness/**"]
     workspace: ["packages/harness"]

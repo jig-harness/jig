@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   orderedPartitions,
 } from "../../packages/hub/src/storage/connection.ts";
 import {
+  HubStorageError,
   type ListenerStorageConfig,
   openHubStorage,
   repoPartition,
@@ -117,7 +118,16 @@ test("rolls back the source record, fence, refresh obligation and head together"
   } catch (error) {
     failure = error;
   }
-  expect(failure).toHaveProperty("cause.message", "forced rollback");
+  expect(failure).toBeInstanceOf(HubStorageError);
+  expect(failure).toMatchObject({
+    name: "HubStorageError",
+    code: "storage-error",
+  });
+  expect((failure as HubStorageError).cause).toBeInstanceOf(SQLiteError);
+  expect((failure as HubStorageError).cause).toHaveProperty(
+    "message",
+    "forced rollback",
+  );
   expect(f.db.query("SELECT * FROM observation").all()).toEqual([]);
   expect(f.db.query("SELECT * FROM source_fence").all()).toEqual([]);
   expect(f.db.query("SELECT * FROM invalidation").all()).toEqual([]);
@@ -563,9 +573,56 @@ test("refuses a stored work offer that breaks the offer invariants", () => {
   f.db
     .query("UPDATE offer SET payload=? WHERE offer_id='stored'")
     .run(JSON.stringify(invalid));
-  expect(() => store.claimWork(claimInput("stored"))).toThrow(
-    /invalid stored Hub work offer/,
-  );
+  let invalidTargetError: unknown;
+  try {
+    store.claimWork(claimInput("stored"));
+  } catch (error) {
+    invalidTargetError = error;
+  }
+  expect(invalidTargetError).toBeInstanceOf(HubStorageError);
+  expect(invalidTargetError).toMatchObject({
+    name: "HubStorageError",
+    code: "invalid-database",
+    message: "invalid stored Hub work offer",
+  });
+
+  for (const partition of [
+    "work",
+    "directory",
+    "host:runner",
+    "repo:",
+    "tracker:",
+  ]) {
+    const nonSource = {
+      version: 1,
+      targets: [
+        {
+          kind: "branch",
+          id: JSON.stringify([
+            branch.sourceInstanceId,
+            branch.repositoryId,
+            branch.ref,
+          ]),
+        },
+      ],
+      inputs: [{ partition, target: position.target, watermark: 1 }],
+    };
+    f.db
+      .query("UPDATE offer SET payload=? WHERE offer_id='stored'")
+      .run(JSON.stringify(nonSource));
+    let nonSourceError: unknown;
+    try {
+      store.claimWork(claimInput("stored"));
+    } catch (error) {
+      nonSourceError = error;
+    }
+    expect(nonSourceError).toBeInstanceOf(HubStorageError);
+    expect(nonSourceError).toMatchObject({
+      name: "HubStorageError",
+      code: "invalid-database",
+      message: "invalid stored Hub work offer",
+    });
+  }
 });
 
 function competingClaim(
