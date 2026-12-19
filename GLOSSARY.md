@@ -1151,8 +1151,8 @@ make, use the entry's term instead.
   several; a required category, at least one. An open category accepts any name matching a pattern after the
   prefix. A field-only category holds values the tracker keeps in a field
   it reads as labels but never writes (a Jira version field read as
-  `fixversion:2.4`): they are set on that field after filing, never filed
-  as labels.
+  `fixversion:2.4`): a person sets them on that field after filing, never
+  filed as labels.
 - **Facet** — a label that refines another and means nothing without it,
   such as the stakeholder label beside a human-in-the-loop flag; the
   *label taxonomy* says which label it requires, and the label validator

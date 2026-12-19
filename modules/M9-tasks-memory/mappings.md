@@ -107,8 +107,8 @@ view, an API query) can be gated — the export is the only per-tracker adapter.
 ## Field-only label categories
 
 A taxonomy category marked `field_only: true` holds values the tracker keeps
-in a field it reads as labels but never writes, so a filing sets them on that
-field afterwards and never as labels.
+in a field it reads as labels but never writes; a person sets them on that
+field after filing, never as labels.
 
 | Tracker | Such a field | Mapping |
 |---------|--------------|---------|
