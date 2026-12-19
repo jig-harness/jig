@@ -105,6 +105,29 @@ function runCheck(
   });
 }
 
+// On main, a file gets a body and moves twice. Each hop keeps most of the file,
+// but the first and last paths share too little for one rename detection to
+// pair them.
+function renameTwiceOnMain(root: string): void {
+  const lines = (replaced: number[]) =>
+    Array.from({ length: 10 }, (_, line) =>
+      replaced.includes(line)
+        ? `export const changed${line} = ${line};\n`
+        : `export const original${line} = ${line};\n`,
+    ).join("");
+  git(root, ["checkout", "main"]);
+  write(root, "tests/a.test.ts", lines([]));
+  git(root, ["commit", "-am", "give the file a body"]);
+  git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
+  write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "first move"]);
+  git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
+  write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "second move"]);
+}
+
 describe("check-slow-tests-baseline", () => {
   test("adding an entry to the baseline fails the check", () => {
     const root = initRepo(`version: 1
@@ -180,6 +203,140 @@ files:
 
     write(root, SLOW_TESTS_BASELINE_FILE, "version: 1\nfiles: []\n");
     expectSpawnExit(runCheck(root), 0, "empty baseline passes");
+  });
+
+  test("an entry follows its file through a rename on the branch", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "uncommitted move keeps its entry");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "move"]);
+    expectSpawnExit(runCheck(root), 0, "committed move keeps its entry");
+  });
+
+  test("an entry follows its file through a rename the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    git(root, ["checkout", "main"]);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    git(root, ["commit", "-m", "move without the baseline"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "the base's move keeps its entry");
+
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+  - path: tests/b.test.ts
+    issue: "#101"
+    reason: "Newly added slow file."
+`,
+    );
+    const added = runCheck(root);
+    expectSpawnExit(added, 1, "a move does not admit another file");
+    expect(added.stderr.toString()).toContain(
+      "tests/b.test.ts was added to the slow-tests baseline",
+    );
+    expect(added.stderr.toString()).not.toContain("tests/moved/a.test.ts was");
+  });
+
+  test("an entry follows its file through two renames the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    renameTwiceOnMain(root);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved-twice.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(
+      runCheck(root),
+      0,
+      "the entry follows both of the base's moves",
+    );
+  });
+
+  test("a file created at a path an entry passed through does not inherit it", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    renameTwiceOnMain(root);
+    write(root, "tests/moved-once.test.ts", "export const other = 1;\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "a different file at the old path"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved-twice.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+  - path: tests/moved-once.test.ts
+    issue: "#101"
+    reason: "A different file."
+`,
+    );
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "the intermediate path is not inherited");
+    expect(result.stderr.toString()).toContain(
+      "tests/moved-once.test.ts was added to the slow-tests baseline",
+    );
+    expect(result.stderr.toString()).not.toContain(
+      "tests/moved-twice.test.ts was",
+    );
   });
 
   test("introducing the baseline when absent on the base branch passes", () => {

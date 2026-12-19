@@ -1,0 +1,377 @@
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import { reportDefect } from "./server/defect.ts";
+import { type DispatchContext, dispatch } from "./server/dispatch.ts";
+import { createChallengeQuota, createLanes } from "./server/lanes.ts";
+import { type Failure, failed, type Outcome } from "./server/outcome.ts";
+import { requestFailure, RequestRefusal } from "./server/refusal.ts";
+import {
+  frameRefusal,
+  frameReply,
+  type ReplyCorrelation,
+  type ReplyFrame,
+  replyTraceId,
+} from "./server/reply.ts";
+import {
+  createHubReplySigner,
+  hostSignatureNonce,
+} from "./server/signatures.ts";
+import {
+  checkStartup,
+  HubStartupError,
+  isNonNegativeInteger,
+} from "./server/startup.ts";
+import type {
+  HubAddress,
+  HubHandlers,
+  HubListener,
+  HubOptions,
+  HubStartupFailureCode,
+  HubStartupOutcome,
+  HubStopOutcome,
+  RunningHub,
+} from "./server/types.ts";
+import { readHeaders } from "./server/wire.ts";
+
+export type { Failure, Outcome } from "./server/outcome.ts";
+export type {
+  HostCredential,
+  HostNonce,
+  HubAddress,
+  HubAuth,
+  HubAuthMode,
+  HubDefect,
+  HubHandler,
+  HubHandlers,
+  HubLanes,
+  HubListener,
+  HubOptions,
+  HubPrincipal,
+  HubRateLimitRequest,
+  HubReply,
+  HubRequest,
+  HubRequestDeadline,
+  HubStartupEvidence,
+  HubStartupFailureCode,
+  HubStartupOutcome,
+  HubStopOutcome,
+  RunningHub,
+  ViewerPrincipal,
+  WebhookSource,
+} from "./server/types.ts";
+
+function writeFrame(
+  response: ServerResponse,
+  frame: ReplyFrame,
+  close: boolean,
+): void {
+  if (response.destroyed) return;
+  const headers = Object.fromEntries(frame.headers);
+  if (close) headers.Connection = "close";
+  response.writeHead(frame.status, headers);
+  response.end(frame.bytes);
+}
+
+function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
+  if (socket.destroyed || !socket.writable) return;
+  const headers = [
+    `HTTP/1.1 ${frame.status} Request Refused`,
+    "Connection: close",
+    ...Array.from(frame.headers, ([name, value]) => `${name}: ${value}`),
+    "",
+    "",
+  ].join("\r\n");
+  socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
+}
+
+function refusedProtocol(
+  context: DispatchContext,
+  listener: HubListener,
+  request?: IncomingMessage,
+): ReplyFrame {
+  const correlation: ReplyCorrelation = {};
+  if (request?.method) correlation.method = request.method;
+  if (request && listener === "host") {
+    try {
+      const nonce = hostSignatureNonce(readHeaders(request));
+      if (nonce !== undefined) correlation.nonce = nonce;
+    } catch (error) {
+      if (!(error instanceof RequestRefusal)) {
+        return frameRefusal(
+          context,
+          listener,
+          correlation,
+          requestFailure("internal-defect", undefined, error),
+        );
+      }
+    }
+  }
+  return frameRefusal(
+    context,
+    listener,
+    correlation,
+    requestFailure("invalid-request"),
+  );
+}
+
+async function requestFrame(
+  context: DispatchContext,
+  listener: HubListener,
+  request: IncomingMessage,
+  correlation: ReplyCorrelation,
+): Promise<ReplyFrame> {
+  const outcome = await dispatch(context, listener, request, correlation);
+  if (!outcome.ok)
+    return frameRefusal(context, listener, correlation, outcome.failure);
+  try {
+    return frameReply(context, listener, correlation, outcome.value);
+  } catch (cause) {
+    return frameRefusal(
+      context,
+      listener,
+      correlation,
+      requestFailure("internal-defect", undefined, cause),
+    );
+  }
+}
+
+function listenerServer(
+  context: DispatchContext,
+  listener: HubListener,
+): Server {
+  // Bun's Fetch request normalizes the target and coalesces duplicate Host fields.
+  // IncomingMessage retains both the wire target and the list of header fields.
+  const server = createServer(
+    {
+      headersTimeout: 10_000,
+      requestTimeout: 45_000,
+      requireHostHeader: false,
+    },
+    async (request, response) => {
+      request.on("error", () => {
+        // The socket closes on transport errors, including errors after an early refusal.
+      });
+      const correlation: ReplyCorrelation = {};
+      try {
+        const frame = await requestFrame(
+          context,
+          listener,
+          request,
+          correlation,
+        );
+        writeFrame(response, frame, !request.complete);
+      } catch (cause) {
+        reportDefect(context.onDefect, {
+          phase: "request",
+          listener,
+          traceId: replyTraceId(correlation),
+          cause,
+        });
+        response.destroy();
+      }
+    },
+  );
+  // Handle parser and protocol refusals before Node can emit an unsigned reply.
+  server.on("clientError", (_error, socket) => {
+    writeRawFrame(socket, refusedProtocol(context, listener));
+  });
+  server.on("connect", (request, socket) => {
+    writeRawFrame(socket, refusedProtocol(context, listener, request));
+  });
+  server.on("upgrade", (request, socket) => {
+    writeRawFrame(socket, refusedProtocol(context, listener, request));
+  });
+  const expect = (request: IncomingMessage, response: ServerResponse) => {
+    writeFrame(response, refusedProtocol(context, listener, request), true);
+  };
+  server.on("checkContinue", expect);
+  server.on("checkExpectation", expect);
+  return server;
+}
+
+async function bind(
+  server: Server,
+  listener: HubListener,
+  address: HubAddress,
+): Promise<Outcome<URL, Failure<"listener-bind-failed">>> {
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  server.once("error", reject);
+  try {
+    server.listen({ host: address.hostname, port: address.port }, resolve);
+    await promise;
+    const bound = server.address();
+    if (!bound || typeof bound === "string") {
+      return failed(
+        "listener-bind-failed",
+        `Could not read the bound ${listener} address`,
+      );
+    }
+    const host = bound.family === "IPv6" ? `[${bound.address}]` : bound.address;
+    return { ok: true, value: new URL(`http://${host}:${bound.port}`) };
+  } catch (cause) {
+    return failed(
+      "listener-bind-failed",
+      `Could not bind the ${listener} listener`,
+      cause,
+    );
+  } finally {
+    server.off("error", reject);
+  }
+}
+
+async function close(
+  server: Server,
+  listener: HubListener,
+): Promise<HubStopOutcome> {
+  return await new Promise((resolve) => {
+    function refused(cause: unknown) {
+      resolve(
+        failed(
+          "listener-close-failed",
+          `Could not close the ${listener} listener`,
+          cause,
+        ),
+      );
+    }
+    try {
+      server.close((error) => {
+        if (
+          error &&
+          (!("code" in error) || error.code !== "ERR_SERVER_NOT_RUNNING")
+        ) {
+          refused(error);
+        } else {
+          resolve({ ok: true, value: undefined });
+        }
+      });
+      server.closeAllConnections();
+    } catch (cause) {
+      refused(cause);
+    }
+  });
+}
+
+function copyHandlers(handlers: HubHandlers | undefined): HubHandlers {
+  return {
+    host: { ...handlers?.host },
+    webhooks: { ...handlers?.webhooks },
+    feed: { ...handlers?.feed },
+    auth: { ...handlers?.auth },
+  };
+}
+
+function startupContext(options: HubOptions, accepting: () => boolean) {
+  const { authMode, addresses, compatibleDigests, expectedManifestDigest } =
+    checkStartup(options);
+  const clock = options.now ?? (() => Temporal.Now.instant().epochMilliseconds);
+  const now = () => {
+    const time = clock();
+    if (!isNonNegativeInteger(time)) {
+      throw new HubStartupError("invalid-configuration", "Invalid Hub clock");
+    }
+    return time;
+  };
+  const hostScheme = options.hostScheme ?? "http";
+  if (hostScheme !== "http" && hostScheme !== "https") {
+    throw new HubStartupError(
+      "invalid-configuration",
+      "Invalid public Host scheme",
+    );
+  }
+  const context: DispatchContext = {
+    instanceId: options.instanceId,
+    recoveryEpoch: options.recoveryEpoch,
+    dashboardOrigin: options.dashboardOrigin,
+    hostScheme,
+    authMode,
+    auth: { ...options.auth },
+    handlers: copyHandlers(options.handlers),
+    compatibleDigests,
+    expectedManifestDigest,
+    lanes: createLanes(options.lanes),
+    challengeQuota: createChallengeQuota(),
+    quarantineActive: options.startup.recovery.quarantineActive,
+    quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,
+    signer: createHubReplySigner(options.signingKey),
+    now,
+    accepting,
+    onDefect: options.onDefect,
+  };
+  now();
+  return { context, addresses };
+}
+
+/** Verify the release and recovery position, then bind isolated audience listeners. */
+export async function startHub(
+  options: HubOptions,
+): Promise<HubStartupOutcome> {
+  let accepting = false;
+  const servers = new Map<HubListener, Server>();
+  const listeners: Partial<Record<HubListener, URL>> = {};
+  let stopped: Promise<HubStopOutcome> | undefined;
+  function stop(): Promise<HubStopOutcome> {
+    accepting = false;
+    stopped ??= Promise.all(
+      Array.from(servers, ([listener, server]) => close(server, listener)),
+    ).then((outcomes): HubStopOutcome => {
+      const failures = outcomes.flatMap((outcome) =>
+        outcome.ok ? [] : [outcome.failure],
+      );
+      const [first, ...rest] = failures;
+      if (first === undefined) return { ok: true, value: undefined };
+      if (rest.length === 0) return { ok: false, failure: first };
+      return failed(
+        "listener-close-failed",
+        failures.map(({ reason }) => reason).join("; "),
+        new AggregateError(
+          failures.map(({ cause }) => cause),
+          "Could not close every listener",
+        ),
+      );
+    });
+    return stopped;
+  }
+  async function rollback(
+    failure: Failure<HubStartupFailureCode>,
+  ): Promise<HubStartupOutcome> {
+    const cleanup = await stop();
+    if (!cleanup.ok) {
+      return failed(
+        "listener-close-failed",
+        "Could not close every listener after startup failed",
+        new AggregateError(
+          [failure, cleanup.failure],
+          "Hub startup rollback failed",
+        ),
+      );
+    }
+    return { ok: false, failure };
+  }
+  try {
+    const { context, addresses } = startupContext(options, () => accepting);
+    for (const [listener, address] of addresses) {
+      const server = listenerServer(context, listener);
+      servers.set(listener, server);
+      const bound = await bind(server, listener, address);
+      if (!bound.ok) return await rollback(bound.failure);
+      listeners[listener] = bound.value;
+    }
+  } catch (cause) {
+    if (cause instanceof HubStartupError) {
+      return await rollback({ code: cause.code, reason: cause.message });
+    }
+    reportDefect(options.onDefect, { phase: "startup", cause });
+    return await rollback(
+      failed("internal-defect", "The Hub could not start", cause).failure,
+    );
+  }
+  accepting = true;
+  return {
+    ok: true,
+    value: {
+      listeners: Object.freeze(listeners) as RunningHub["listeners"],
+      stop,
+    },
+  };
+}
