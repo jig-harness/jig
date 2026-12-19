@@ -54,6 +54,7 @@ export function createHarness(
     store: options.store ?? createMemoryBreakerStore({ recoveryEpoch: 1 }),
     budget: createMemoryBudget({
       capacity: options.capacity ?? 100,
+      clock,
       ...(options.resetAtMs === undefined
         ? {}
         : { resetAtMs: options.resetAtMs }),

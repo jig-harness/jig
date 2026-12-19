@@ -66,9 +66,11 @@ export function chooseBackoff(input: {
   if (!Number.isSafeInteger(nowMs) || nowMs < 0)
     return failed("backoff-overflow");
   const interval = intervalMs(policy, Math.max(1, input.failures));
-  const half = Math.floor(interval / 2);
-  const choices = interval - half + 1;
-  const delayMs = half + Math.min(choices - 1, Math.floor(sample * choices));
+  // The upper half of [0, interval] starts at its midpoint, rounded up so a
+  // one-millisecond interval still yields a whole millisecond, never zero.
+  const lower = Math.ceil(interval / 2);
+  const choices = interval - lower + 1;
+  const delayMs = lower + Math.min(choices - 1, Math.floor(sample * choices));
   let dueAtMs = nowMs + delayMs;
   for (const floor of input.floors) {
     if (!floor.trusted || !Number.isSafeInteger(floor.atMs))

@@ -7,6 +7,7 @@
 import type { HubClock } from "./clock.ts";
 import {
   type LogEntry,
+  type LogEventRegistry,
   type LogInput,
   encodeEntry,
   projectLogRecord,
@@ -40,6 +41,19 @@ const DEFAULT_LIMITS: LoggerLimits = {
   failurePauseMs: 1_000,
   maxAbandonedWrites: 2,
 };
+
+/** A limit that is a whole number at least `least`; anything else takes its default. */
+function limitOf(
+  value: number | undefined,
+  least: number,
+  fallback: number,
+): number {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= least
+    ? value
+    : fallback;
+}
 
 /** Local counters; they are read, never logged, so a failing writer cannot recurse. */
 export interface LoggerStats {
@@ -79,10 +93,41 @@ const ENCODER = new TextEncoder();
 export function createBoundedLogger(options: {
   readonly clock: HubClock;
   readonly writer: LogWriter;
+  /** The events this logger may emit, each with its allowed fields. */
+  readonly events: LogEventRegistry;
   readonly limits?: Partial<LoggerLimits>;
 }): BoundedLogger {
-  const { clock, writer } = options;
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+  const { clock, writer, events } = options;
+  // Invalid limits are clamped to their defaults at construction, so a zero batch
+  // size or a negative bound cannot defeat the queue's limits or loop forever.
+  const limits: LoggerLimits = {
+    maxRecords: limitOf(
+      options.limits?.maxRecords,
+      1,
+      DEFAULT_LIMITS.maxRecords,
+    ),
+    maxBytes: limitOf(options.limits?.maxBytes, 1, DEFAULT_LIMITS.maxBytes),
+    batchRecords: limitOf(
+      options.limits?.batchRecords,
+      1,
+      DEFAULT_LIMITS.batchRecords,
+    ),
+    writeTimeoutMs: limitOf(
+      options.limits?.writeTimeoutMs,
+      1,
+      DEFAULT_LIMITS.writeTimeoutMs,
+    ),
+    failurePauseMs: limitOf(
+      options.limits?.failurePauseMs,
+      0,
+      DEFAULT_LIMITS.failurePauseMs,
+    ),
+    maxAbandonedWrites: limitOf(
+      options.limits?.maxAbandonedWrites,
+      0,
+      DEFAULT_LIMITS.maxAbandonedWrites,
+    ),
+  };
   const queue: Queued[] = [];
   const counters = {
     queuedBytes: 0,
@@ -167,7 +212,7 @@ export function createBoundedLogger(options: {
   return {
     log(input) {
       try {
-        const projection = projectLogRecord(input, clock.wallMs());
+        const projection = projectLogRecord(input, clock.wallMs(), events);
         counters.droppedFields += projection.droppedFields;
         if (projection.entry === null) {
           counters.rejected += 1;
@@ -178,7 +223,7 @@ export function createBoundedLogger(options: {
         counters.queuedBytes += bytes;
         while (
           queue.length > limits.maxRecords ||
-          (counters.queuedBytes > limits.maxBytes && queue.length > 1)
+          counters.queuedBytes > limits.maxBytes
         )
           dropOldest();
         ensureDraining();

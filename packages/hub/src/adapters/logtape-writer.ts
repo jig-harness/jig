@@ -40,8 +40,17 @@ export interface LogTapeWriter extends LogWriter {
 export function createLogTapeWriter(out: TextOut = stderrOut): LogTapeWriter {
   let warnings = 0;
   let pending: Promise<void>[] = [];
-  const emit = (line: string) => {
+  const emit = (line: string): void => {
     pending.push(out(`${line}\n`));
+  };
+  // A diagnostic the library itself reports must never throw back into it; a
+  // failed output still rejects the batch so the bounded logger counts the loss.
+  const emitDiagnostic = (line: string): void => {
+    try {
+      pending.push(out(`${line}\n`));
+    } catch (error) {
+      pending.push(Promise.reject(error));
+    }
   };
   configureSync({
     reset: true,
@@ -69,11 +78,18 @@ export function createLogTapeWriter(out: TextOut = stderrOut): LogTapeWriter {
             : {}),
           fields: (fields ?? {}) as LogEntry["fields"],
         };
-        emit(encodeEntry(entry));
+        try {
+          emit(encodeEntry(entry));
+        } catch (error) {
+          // The record is lost; let LogTape invoke its diagnostic sink, and
+          // keep the batch's failure so the logger counts the loss accurately.
+          pending.push(Promise.reject(error));
+          throw error;
+        }
       },
       diagnostic: () => {
         warnings += 1;
-        emit(LOGGING_FAILED_LINE);
+        emitDiagnostic(LOGGING_FAILED_LINE);
       },
     },
     loggers: [
@@ -102,7 +118,9 @@ export function createLogTapeWriter(out: TextOut = stderrOut): LogTapeWriter {
         else if (entry.level === "warn") scoped.warn(entry.event, properties);
         else scoped.error(entry.event, properties);
       }
-      await Promise.all(pending);
+      const writes = pending;
+      pending = [];
+      await Promise.all(writes);
     },
     libraryWarnings: () => warnings,
     dispose: () => resetSync(),

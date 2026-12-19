@@ -1,14 +1,36 @@
 // Scope: what a hub log record may carry and how a call site's input becomes one
 // (design/hub-observability.md, "From a typed event to an operator"). A record is built
-// fresh from an event name, validated trace and span identifiers, a level and typed
-// fields. A request, a configuration, an error or any other object is never spread
-// into it, and free text is never kept.
-import { safeToken, scrub } from "./redact.ts";
+// fresh from a declared event, that event's allowed fields, validated trace and span
+// identifiers and a level. Each event declares its fields and each field's kind (a
+// flag, a finite value, a bounded identifier, a closed code set or a label domain),
+// so an arbitrary field map can never be spread into a record and free text is
+// never kept. A field the event does not allow or whose value is outside its kind
+// is dropped and counted, never repaired or echoed.
+import { safeIdentifier, scrub } from "./redact.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 /** A field value: a finite number, a flag or a bounded token. Anything else is dropped. */
 export type LogField = string | number | boolean;
+
+/** What one declared field may hold for one event. */
+export type LogFieldSpec =
+  /** A boolean flag. */
+  | "flag"
+  /** A finite number. */
+  | "finite"
+  /** A bounded identifier token that carries no secret shape and no prose. */
+  | "identifier"
+  /** One of the event's closed code set. */
+  | { readonly codes: readonly string[] }
+  /** One of the event's closed label domain. */
+  | { readonly labels: readonly string[] };
+
+/** One event's allowed fields: any field name absent here is dropped. */
+export type LogEventSchema = Readonly<Record<string, LogFieldSpec>>;
+
+/** The closed set of events a caller may emit, each with its allowed fields. */
+export type LogEventRegistry = Readonly<Record<string, LogEventSchema>>;
 
 export interface LogInput {
   readonly level: LogLevel;
@@ -58,43 +80,98 @@ function validId(
   return /^0+$/.test(value) ? undefined : value;
 }
 
-function projectField(name: string, value: unknown): LogField | undefined {
+function scalarField(
+  spec: "flag" | "finite" | "identifier",
+  value: unknown,
+): LogField | undefined {
+  if (spec === "flag") return typeof value === "boolean" ? value : undefined;
+  if (spec === "finite")
+    return typeof value === "number" && Number.isFinite(value)
+      ? value
+      : undefined;
+  return typeof value === "string"
+    ? (safeIdentifier(value) ?? undefined)
+    : undefined;
+}
+
+function allowedValue(
+  spec: LogFieldSpec,
+  value: unknown,
+): LogField | undefined {
+  if (typeof spec === "string") return scalarField(spec, value);
+  if (typeof value !== "string") return undefined;
+  const allowed = "codes" in spec ? spec.codes : spec.labels;
+  return allowed.includes(value) ? value : undefined;
+}
+
+function projectField(
+  name: string,
+  spec: LogFieldSpec,
+  value: unknown,
+): LogField | undefined {
   if (!FIELD_NAME.test(name) || DENIED_NAME.test(name.toLowerCase()))
     return undefined;
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number")
-    return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== "string") return undefined;
-  return safeToken(value) ?? undefined;
+  return allowedValue(spec, value);
+}
+
+type DeclaredEvent = {
+  readonly event: string;
+  readonly schema: LogEventSchema;
+};
+
+function declaredEvent(
+  input: unknown,
+  events: LogEventRegistry,
+): DeclaredEvent | null {
+  if (typeof input !== "string") return null;
+  if (!EVENT.test(input) || input.length > 64) return null;
+  if (scrub(input) !== input) return null;
+  if (!Object.hasOwn(events, input)) return null;
+  const schema = events[input];
+  return schema === undefined ? null : { event: input, schema };
+}
+
+function projectFields(
+  schema: LogEventSchema,
+  fields: Readonly<Record<string, LogField>> | undefined,
+): { fields: Record<string, LogField>; droppedFields: number } {
+  const kept: Record<string, LogField> = {};
+  let droppedFields = 0;
+  for (const [name, value] of Object.entries(fields ?? {})) {
+    const spec = Object.hasOwn(schema, name) ? schema[name] : undefined;
+    const field =
+      Object.keys(kept).length < MAX_FIELDS && spec !== undefined
+        ? projectField(name, spec, value)
+        : undefined;
+    if (field === undefined) droppedFields += 1;
+    else kept[name] = field;
+  }
+  return { fields: kept, droppedFields };
 }
 
 /**
  * Project one call site's input to a record, or none when the event name is not a
- * valid token. Invalid identifiers are omitted, never repaired or echoed.
+ * declared event's valid token. Invalid identifiers are omitted, never repaired
+ * or echoed; fields the event does not allow are dropped and counted.
  */
-export function projectLogRecord(input: LogInput, atMs: number): Projection {
-  if (!EVENT.test(input.event) || input.event.length > 64)
-    return { entry: null, droppedFields: 0 };
-  const event = scrub(input.event);
-  if (event !== input.event) return { entry: null, droppedFields: 0 };
-
-  const fields: Record<string, LogField> = {};
-  let droppedFields = 0;
-  for (const [name, value] of Object.entries(input.fields ?? {})) {
-    const kept =
-      Object.keys(fields).length < MAX_FIELDS
-        ? projectField(name, value)
-        : undefined;
-    if (kept === undefined) droppedFields += 1;
-    else fields[name] = kept;
-  }
+export function projectLogRecord(
+  input: LogInput,
+  atMs: number,
+  events: LogEventRegistry,
+): Projection {
+  const declared = declaredEvent(input.event, events);
+  if (declared === null) return { entry: null, droppedFields: 0 };
+  const { fields, droppedFields } = projectFields(
+    declared.schema,
+    input.fields,
+  );
   const traceId = validId(input.traceId, TRACE_ID);
   const spanId = validId(input.spanId, SPAN_ID);
   return {
     entry: {
       atMs: Number.isSafeInteger(atMs) ? atMs : 0,
       level: input.level,
-      event,
+      event: declared.event,
       ...(traceId === undefined ? {} : { traceId }),
       ...(spanId === undefined ? {} : { spanId }),
       fields,

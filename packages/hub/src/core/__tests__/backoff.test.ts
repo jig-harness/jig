@@ -80,4 +80,10 @@ describe("backoff", () => {
       "backoff-sample-invalid",
     ]);
   });
+
+  test("a one-millisecond base still waits a whole millisecond, never zero", () => {
+    const result = choose({ policy: { baseMs: 1, capMs: 1 }, sample: 0 });
+    expect(result.ok && result.value.delayMs).toBe(1);
+    expect(result.ok && result.value.dueAtMs).toBe(10_001);
+  });
 });

@@ -62,6 +62,15 @@ export function scrub(text: string): string {
 }
 
 /**
+ * A bounded identifier token carried unchanged: a token the scrubber leaves
+ * exactly as it is, or null when it is prose or carries a secret shape.
+ */
+export function safeIdentifier(value: string): string | null {
+  if (!TOKEN.test(value)) return null;
+  return scrub(value) === value ? value : null;
+}
+
+/**
  * A string as a record may carry it: a bounded token scrubbed of anything secret,
  * or null when it is prose. Free text is never logged verbatim.
  */

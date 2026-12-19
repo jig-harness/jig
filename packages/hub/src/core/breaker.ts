@@ -239,6 +239,13 @@ export type ProbeResult =
   /** A permanent refusal, an invalid check or a defect: stop automatic probes. */
   | { kind: "stopped" };
 
+/** The trusted due time a hold kept before this probe: a reopening retains it as a floor. */
+function retainedFloors(record: BreakerRecord): TrustedFloor[] {
+  return record.nextProbeAtMs === null
+    ? []
+    : [{ atMs: record.nextProbeAtMs, trusted: true }];
+}
+
 /** The record to write for a settlement, or null when the claim is stale. */
 export function settleProbe(
   record: BreakerRecord,
@@ -274,13 +281,13 @@ export function settleProbe(
       return hold(record, registration, moment, {
         cause: result.cause,
         failures: record.failures + 1,
-        floors: result.floors,
+        floors: [...retainedFloors(record), ...result.floors],
       });
     case "cancelled":
       return hold(record, registration, moment, {
         cause,
         failures: Math.max(1, record.failures),
-        floors: [],
+        floors: retainedFloors(record),
       });
     case "stopped":
       return toOperator(record, cause, moment, record.failures);
@@ -302,10 +309,7 @@ export function expireProbe(
   return hold(record, registration, moment, {
     cause: record.cause ?? "unreachable",
     failures: Math.max(1, record.failures),
-    floors:
-      record.nextProbeAtMs === null
-        ? []
-        : [{ atMs: record.nextProbeAtMs, trusted: true }],
+    floors: retainedFloors(record),
   });
 }
 

@@ -34,14 +34,17 @@ export interface Settlement {
 export interface OutboundBudget {
   reserve(
     request: AttemptRequest,
+    signal?: AbortSignal,
   ): Promise<Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>>;
   /**
    * Settle a reservation. The first settlement decides the charge; every later one
    * of the same reservation is a no-op reporting `firstSettlement: false`.
+   * `signal` aborts when the caller's deadline or cancellation ends the wait.
    */
   settle(
     reservationId: string,
     settlement: Settlement,
+    signal?: AbortSignal,
   ): Promise<
     Outcome<
       { firstSettlement: boolean },

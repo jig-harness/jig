@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { initialRecord } from "../../core/breaker.ts";
+import type { HubClock } from "../../core/clock.ts";
 import { createMemoryBreakerStore } from "../memory-breaker-store.ts";
 import { createMemoryBudget } from "../memory-budget.ts";
+
+function clockAt(wallMs: { value: number }): HubClock {
+  return {
+    wallMs: () => wallMs.value,
+    monotonicMs: () => 0,
+    sleep: () => new Promise(() => undefined),
+    sample: () => 0,
+  };
+}
 
 describe("memory breaker store", () => {
   test("a key never written is closed in the store's recovery epoch", async () => {
@@ -63,7 +73,12 @@ describe("memory budget", () => {
   });
 
   test("refuses what the capacity cannot hold, naming its reset", async () => {
-    const budget = createMemoryBudget({ capacity: 3, resetAtMs: 123 });
+    const wall = { value: 0 };
+    const budget = createMemoryBudget({
+      capacity: 3,
+      resetAtMs: 123,
+      clock: clockAt(wall),
+    });
     await budget.reserve(attempt);
     const refused = await budget.reserve(attempt);
     expect(refused.ok ? "" : refused.failure).toEqual({
@@ -71,6 +86,63 @@ describe("memory budget", () => {
       resetAtMs: 123,
     });
     expect(budget.charged()).toBe(2);
+  });
+
+  test("a reset the budget names refills the balance once its wall time arrives", async () => {
+    const wall = { value: 0 };
+    const budget = createMemoryBudget({
+      capacity: 2,
+      resetAtMs: 100,
+      clock: clockAt(wall),
+    });
+    expect((await budget.reserve(attempt)).ok).toBe(true);
+    const refused = await budget.reserve(attempt);
+    expect(refused.ok ? "" : refused.failure).toEqual({
+      code: "budget-exhausted",
+      resetAtMs: 100,
+    });
+    wall.value = 100;
+    expect((await budget.reserve(attempt)).ok).toBe(true);
+    expect(budget.charged()).toBe(2);
+    // The next window has no known reset, so a later refusal names none.
+    const later = await budget.reserve(attempt);
+    expect(later.ok ? "" : later.failure).toEqual({
+      code: "budget-exhausted",
+      resetAtMs: null,
+    });
+  });
+
+  test("does not advertise a reset it has no clock to observe", async () => {
+    const budget = createMemoryBudget({ capacity: 2, resetAtMs: 123 });
+    expect((await budget.reserve(attempt)).ok).toBe(true);
+    const refused = await budget.reserve(attempt);
+    expect(refused.ok ? "" : refused.failure).toEqual({
+      code: "budget-exhausted",
+      resetAtMs: null,
+    });
+  });
+
+  test("keeps only a bounded record of settled reservations and a running balance", async () => {
+    const budget = createMemoryBudget({
+      capacity: 10,
+      maxRetainedReservations: 2,
+    });
+    for (let index = 0; index < 4; index += 1) {
+      const reserved = await budget.reserve(attempt);
+      if (!reserved.ok) throw new Error("the fixture budget must reserve");
+      await budget.settle(reserved.value.id, { sent: true });
+    }
+    expect(budget.charged()).toBe(8);
+    expect(budget.ledger()).toHaveLength(2);
+    expect(budget.ledger().map((entry) => entry.id)).toEqual([
+      "reservation-3",
+      "reservation-4",
+    ]);
+    const evicted = await budget.settle("reservation-1", { sent: true });
+    expect(evicted.ok ? "" : evicted.failure.code).toBe("reservation-unknown");
+    const kept = await budget.settle("reservation-3", { sent: true });
+    expect(kept.ok && kept.value.firstSettlement).toBe(false);
+    expect(budget.charged()).toBe(8);
   });
 
   test("a sent settlement keeps the charge once, however often it is reported", async () => {

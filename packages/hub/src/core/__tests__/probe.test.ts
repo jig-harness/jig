@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { BreakerRecord } from "../breaker.ts";
+import type { BreakerStore, Decision } from "../breaker-store.ts";
 import { startDeadline } from "../clock.ts";
 import {
   type ProbeSend,
@@ -290,11 +292,41 @@ describe("one permit per probe", () => {
     );
     expect(sends).toBe(0);
     expect(result.ok && result.value.sent).toBe(false);
-    expect((await recordOf(harness)).state).toBe("open");
+    // The old coordinator lost authority, so its settlement cannot change the
+    // breaker; the permit waits for its lease to expire and the scheduler.
+    expect((await recordOf(harness)).state).toBe("half-open");
     expect(
       harness.budget.ledger().filter((entry) => entry.kind === "probe")[0]
         ?.state,
     ).toBe("refunded");
+    await harness.clock.advance(15_000);
+    await expireProbeLease(harness, TRACKER);
+    expect((await recordOf(harness)).state).toBe("open");
+  });
+
+  test("a leader that loses its fence while the probe is in flight cannot close the hold", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    let current = 7;
+    const slow = controlledSend<ProbeSend>();
+    const running = runProbe(
+      harness,
+      probeRequest({ currentFence: () => current, send: slow.send }),
+    );
+    await harness.clock.advance(0);
+    current = 8;
+    slow.release({ kind: "success" });
+    const result = await running;
+    expect(result.ok && result.value).toMatchObject({
+      sent: true,
+      applied: false,
+      state: "half-open",
+    });
+    expect((await recordOf(harness)).state).not.toBe("closed");
+    expect(
+      harness.budget.ledger().filter((entry) => entry.kind === "probe")[0]
+        ?.state,
+    ).toBe("sent");
   });
 });
 
@@ -464,6 +496,158 @@ describe("a stale probe", () => {
     controller.abort();
     slow.release({ kind: "success" });
     expect((await running).ok && (await recordOf(harness)).state).toBe("open");
+  });
+});
+
+describe("bounded probe waits", () => {
+  test("untrusted time at the serialized permit decision refuses the probe and refunds it", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const base = harness.store;
+    let stepped = false;
+    const store: BreakerStore = {
+      ...base,
+      async read(key, signal) {
+        const read = await base.read(key, signal);
+        if (!stepped) {
+          stepped = true;
+          harness.clock.stepWall(3_600_000);
+        }
+        return read;
+      },
+    };
+    let sends = 0;
+    const result = await runProbe(
+      { ...harness, store },
+      probeRequest({
+        send: () => {
+          sends += 1;
+          return probeOk();
+        },
+      }),
+    );
+    expect(code(result)).toBe("time-untrusted");
+    expect(sends).toBe(0);
+    expect((await recordOf(harness)).state).toBe("open");
+    expect(harness.budget.charged()).toBe(1);
+  });
+
+  test("untrusted time before the handoff stops the probe and leaves the hold unclosed", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    let sends = 0;
+    let checks = 0;
+    const result = await runProbe(
+      harness,
+      probeRequest({
+        currentFence: () => {
+          checks += 1;
+          if (checks === 1) harness.clock.stepWall(3_600_000);
+          return 7;
+        },
+        send: () => {
+          sends += 1;
+          return probeOk();
+        },
+      }),
+    );
+    expect(sends).toBe(0);
+    expect(result.ok && result.value.sent).toBe(false);
+    expect((await recordOf(harness)).state).not.toBe("closed");
+    expect(
+      harness.budget.ledger().filter((entry) => entry.kind === "probe")[0]
+        ?.state,
+    ).toBe("refunded");
+  });
+
+  test("the probe's elapsed lease counts the permit transaction's response delay", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const base = harness.store;
+    const gate = Promise.withResolvers<void>();
+    let intercepted = false;
+    const store: BreakerStore = {
+      ...base,
+      async transact<Answer>(
+        key: string,
+        decide: (current: BreakerRecord) => Decision<Answer>,
+        signal?: AbortSignal,
+      ) {
+        const answer = await base.transact(key, decide, signal);
+        if (!intercepted) {
+          intercepted = true;
+          await gate.promise;
+        }
+        return answer;
+      },
+    };
+    const slow = controlledSend<ProbeSend>();
+    const running = runProbe(
+      { ...harness, store },
+      probeRequest({ send: slow.send }),
+    );
+    await harness.clock.advance(0);
+    // The transaction's response arrives 500 ms later, the wall clock steps
+    // back 500 ms (inside the accepted skew), and the probe then runs on.
+    await harness.clock.advance(500);
+    harness.clock.stepWall(-500);
+    gate.resolve();
+    await harness.clock.advance(0);
+    // 14.5 s remain on the 15 s lease; a success at 15 s total is past it.
+    await harness.clock.advance(14_500);
+    slow.release({ kind: "success" });
+    const result = await running;
+    expect(result.ok && result.value).toMatchObject({
+      sent: true,
+      state: "open",
+    });
+    expect((await recordOf(harness)).state).toBe("open");
+  });
+
+  test("a failed probe settlement is reported with its reservation for reconciliation", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const budget = {
+      ...harness.budget,
+      settle: () =>
+        Promise.resolve({
+          ok: false as const,
+          failure: { code: "budget-unavailable" as const },
+        }),
+    };
+    const result = await runProbe(
+      { ...harness, budget },
+      probeRequest({ send: probeOk }),
+    );
+    expect(result.ok && result.value).toMatchObject({
+      sent: true,
+      applied: true,
+      state: "closed",
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: "reservation-2",
+        sent: true,
+      },
+    });
+  });
+
+  test("a transport that ignores the probe deadline cannot hold its reservation", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const hangs = new Promise<ProbeSend>(() => undefined);
+    const running = runProbe(harness, probeRequest({ send: () => hangs }));
+    await harness.clock.advance(0);
+    await harness.clock.advance(15_000);
+    const result = await running;
+    expect(result.ok && result.value).toMatchObject({
+      sent: true,
+      applied: false,
+      state: "half-open",
+    });
+    expect(
+      harness.budget.ledger().filter((entry) => entry.kind === "probe")[0]
+        ?.state,
+    ).toBe("sent");
   });
 });
 

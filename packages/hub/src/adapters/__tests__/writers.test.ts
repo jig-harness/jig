@@ -125,7 +125,9 @@ describe("LogTape writer", () => {
       lines.push(text);
       return Promise.resolve();
     });
-    await writer.write(entries.slice(0, 2), new AbortController().signal);
+    await expect(
+      writer.write(entries.slice(0, 2), new AbortController().signal),
+    ).rejects.toThrow();
     expect(writer.libraryWarnings()).toBe(1);
     const joined = lines.join("");
     expect(joined).not.toContain("ghp_");
@@ -136,6 +138,37 @@ describe("LogTape writer", () => {
     expect(lines.filter((line) => line.includes("hub.job.done"))).toHaveLength(
       1,
     );
+  });
+
+  test("a synchronous output failure rejects the batch so the bounded logger counts the loss", async () => {
+    const clock = createScriptedClock();
+    let calls = 0;
+    writer = createLogTapeWriter(() => {
+      calls += 1;
+      if (calls === 1) throw new Error("pipe closed");
+      return Promise.resolve();
+    });
+    const logger = createBoundedLogger({
+      clock,
+      writer,
+      events: {
+        "hub.job.failed": { code: { codes: ["unreachable"] } },
+      },
+    });
+    logger.log({
+      level: "warn",
+      event: "hub.job.failed",
+      fields: { code: "unreachable" },
+    });
+    await clock.advance(0);
+    await clock.advance(1_000);
+    await logger.idle();
+    expect(logger.stats()).toMatchObject({
+      writeFailures: 1,
+      lostRecords: 1,
+      written: 0,
+    });
+    expect(writer.libraryWarnings()).toBe(1);
   });
 
   test("writes nothing to the default console", async () => {
@@ -165,7 +198,15 @@ describe("LogTape writer", () => {
     const { lines, out } = collector();
     writer = createLogTapeWriter(out);
     const clock = createScriptedClock();
-    const logger = createBoundedLogger({ clock, writer });
+    const logger = createBoundedLogger({
+      clock,
+      writer,
+      events: {
+        "hub.lease.renewal-failed": {
+          code: { codes: ["unreachable"] },
+        },
+      },
+    });
     logger.log({
       level: "warn",
       event: "hub.lease.renewal-failed",

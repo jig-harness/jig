@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HubClock } from "../clock.ts";
-import type { LogEntry, LogInput } from "../log-record.ts";
+import type { LogEntry, LogEventRegistry, LogInput } from "../log-record.ts";
 import { type LogWriter, createBoundedLogger } from "../logger.ts";
 import { createScriptedClock } from "./scripted-clock.ts";
 
@@ -8,6 +8,12 @@ const TRACE_A = "1".repeat(32);
 const TRACE_B = "2".repeat(32);
 const SPAN_A = "a".repeat(16);
 const SPAN_B = "b".repeat(16);
+
+const EVENTS: LogEventRegistry = {
+  "hub.test.event": { index: "finite" },
+  "hub.x": { count: "finite" },
+  "hub.lease.renewed": { renewal: "finite" },
+};
 
 function event(index: number, extra: Partial<LogInput> = {}): LogInput {
   return {
@@ -45,7 +51,7 @@ describe("bounded logger", () => {
   test("writes records in order with their own trace and span identifiers", async () => {
     const clock = createScriptedClock();
     const { writer, batches } = scriptedWriter();
-    const logger = createBoundedLogger({ clock, writer });
+    const logger = createBoundedLogger({ clock, writer, events: EVENTS });
     logger.log(event(1, { traceId: TRACE_A, spanId: SPAN_A }));
     logger.log(event(2, { traceId: TRACE_B, spanId: SPAN_B }));
     logger.log(event(3));
@@ -65,6 +71,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: { batchRecords: 1_000, maxRecords: 5_000 },
     });
     for (let index = 0; index < 2_500; index += 1) logger.log(event(index));
@@ -78,6 +85,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: { maxRecords: 3, batchRecords: 1 },
     });
     for (let index = 0; index < 10; index += 1) logger.log(event(index));
@@ -94,6 +102,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: { maxRecords: 1_000, maxBytes: 600, batchRecords: 1 },
     });
     for (let index = 0; index < 50; index += 1) logger.log(event(index));
@@ -109,6 +118,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: { failurePauseMs: 1_000 },
     });
     expect(() => logger.log(event(1))).not.toThrow();
@@ -131,7 +141,7 @@ describe("bounded logger", () => {
   test("a rejecting writer is counted and its error text goes nowhere", async () => {
     const clock = createScriptedClock();
     const { writer, batches } = scriptedWriter("reject");
-    const logger = createBoundedLogger({ clock, writer });
+    const logger = createBoundedLogger({ clock, writer, events: EVENTS });
     logger.log(event(1));
     await clock.advance(0);
     await clock.advance(1_000);
@@ -149,6 +159,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: { writeTimeoutMs: 10_000, failurePauseMs: 1_000 },
     });
     logger.log(event(1));
@@ -169,6 +180,7 @@ describe("bounded logger", () => {
     const logger = createBoundedLogger({
       clock,
       writer,
+      events: EVENTS,
       limits: {
         writeTimeoutMs: 1_000,
         failurePauseMs: 100,
@@ -189,7 +201,7 @@ describe("bounded logger", () => {
   test("a log call neither throws nor waits on any input", () => {
     const clock = createScriptedClock();
     const { writer } = scriptedWriter("hang");
-    const logger = createBoundedLogger({ clock, writer });
+    const logger = createBoundedLogger({ clock, writer, events: EVENTS });
     const circular: Record<string, unknown> = {};
     circular.self = circular;
     for (const input of [
@@ -209,7 +221,7 @@ describe("bounded logger", () => {
   test("counts an invalid event and dropped fields locally, writing nothing for the first", async () => {
     const clock = createScriptedClock();
     const { writer, batches } = scriptedWriter();
-    const logger = createBoundedLogger({ clock, writer });
+    const logger = createBoundedLogger({ clock, writer, events: EVENTS });
     logger.log({ level: "info", event: "Not A Token" });
     logger.log({
       level: "info",
@@ -223,6 +235,47 @@ describe("bounded logger", () => {
       written: 1,
     });
     expect(batches[0]?.[0]?.fields).toEqual({ count: 1 });
+  });
+
+  test("a single record larger than the byte cap is dropped instead of exceeding it", async () => {
+    const clock = createScriptedClock();
+    const { writer, batches } = scriptedWriter();
+    const logger = createBoundedLogger({
+      clock,
+      writer,
+      events: EVENTS,
+      limits: { maxBytes: 10, batchRecords: 1 },
+    });
+    logger.log(event(1));
+    expect(logger.stats()).toMatchObject({
+      queued: 0,
+      queuedBytes: 0,
+      dropped: 1,
+    });
+    await logger.idle();
+    expect(batches).toHaveLength(0);
+  });
+
+  test("invalid limits are clamped at construction", async () => {
+    const clock = createScriptedClock();
+    const { writer, batches } = scriptedWriter();
+    const logger = createBoundedLogger({
+      clock,
+      writer,
+      events: EVENTS,
+      limits: {
+        batchRecords: 0,
+        maxRecords: -1,
+        maxBytes: 0,
+        writeTimeoutMs: -5,
+        failurePauseMs: -1,
+        maxAbandonedWrites: -1,
+      },
+    });
+    logger.log(event(1));
+    await logger.idle();
+    expect(batches.map((batch) => batch.length)).toEqual([1]);
+    expect(logger.stats().written).toBe(1);
   });
 });
 
@@ -252,6 +305,7 @@ describe("renewals under a failing collector", () => {
       const logger = createBoundedLogger({
         clock,
         writer,
+        events: EVENTS,
         limits: { writeTimeoutMs: 10_000, failurePauseMs: 1_000 },
       });
       const stop = new AbortController();

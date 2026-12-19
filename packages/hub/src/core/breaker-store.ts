@@ -17,13 +17,18 @@ export type StoreFailureCode = "store-unavailable";
 
 export interface BreakerStore {
   /** The latest record of a key. A key never written is closed in the store's recovery epoch. */
-  read(key: string): Promise<Outcome<BreakerRecord, StoreFailureCode>>;
+  read(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<Outcome<BreakerRecord, StoreFailureCode>>;
   /**
    * Run `decide` serialized against the latest record. A returned `next` is stored
-   * with the next revision; the answer is returned either way.
+   * with the next revision; the answer is returned either way. `signal` aborts
+   * when the caller's deadline or cancellation ends the wait.
    */
   transact<Answer>(
     key: string,
     decide: (current: BreakerRecord) => Decision<Answer>,
+    signal?: AbortSignal,
   ): Promise<Outcome<Answer, StoreFailureCode>>;
 }

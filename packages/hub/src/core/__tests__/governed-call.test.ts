@@ -398,4 +398,125 @@ describe("an ordinary call", () => {
     });
     expect(harness.budget.ledger()).toHaveLength(0);
   });
+
+  test("a success returned after the caller aborted is not accepted", async () => {
+    const harness = createHarness();
+    const controller = new AbortController();
+    const result = await governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, {
+        allowancesMs: [30_000],
+        signal: controller.signal,
+      }),
+      send: () => {
+        controller.abort();
+        return Promise.resolve<SendResult<string>>({
+          kind: "success",
+          value: "done",
+        });
+      },
+    });
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "cancelled",
+      requests: 1,
+    });
+    expect((await recordOf(harness)).state).toBe("closed");
+  });
+
+  test("a success returned after the deadline expired is not accepted", async () => {
+    const harness = createHarness();
+    const result = await governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, { allowancesMs: [1_000] }),
+      send: async () => {
+        await harness.clock.advance(1_000);
+        return { kind: "success", value: "done" };
+      },
+    });
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "deadline-passed",
+      requests: 1,
+    });
+    expect(harness.budget.charged()).toBe(1);
+    expect((await recordOf(harness)).state).toBe("closed");
+  });
+
+  test("a transport that ignores its deadline cannot hold the call or its reservation", async () => {
+    const harness = createHarness();
+    const hangs = new Promise<SendResult<string>>(() => undefined);
+    const running = governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, { allowancesMs: [1_000] }),
+      send: () => hangs,
+    });
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "deadline-passed",
+      requests: 1,
+    });
+    expect(harness.budget.ledger()[0]?.state).toBe("sent");
+  });
+
+  test("a failed budget settlement is surfaced with its reservation for reconciliation", async () => {
+    const harness = createHarness();
+    const budget = {
+      ...harness.budget,
+      settle: () =>
+        Promise.resolve({
+          ok: false as const,
+          failure: { code: "budget-unavailable" as const },
+        }),
+    };
+    const result = await governedCall(
+      { ...harness, budget },
+      request(harness, succeeds),
+    );
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "budget-unavailable",
+      requests: 1,
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: "reservation-1",
+        sent: true,
+      },
+    });
+  });
+
+  test("a failed refund is surfaced with its reservation for reconciliation", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const budget = {
+      ...harness.budget,
+      reserve: async (
+        attempt: Parameters<typeof harness.budget.reserve>[0],
+      ) => {
+        const reserved = await harness.budget.reserve(attempt);
+        await harness.clock.advance(2_000);
+        return reserved;
+      },
+      settle: () =>
+        Promise.resolve({
+          ok: false as const,
+          failure: { code: "reservation-unknown" as const },
+        }),
+    };
+    const result = await governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "deadline-passed",
+      requests: 0,
+      reconciliation: {
+        code: "reservation-unknown",
+        reservationId: "reservation-1",
+        sent: false,
+      },
+    });
+  });
 });

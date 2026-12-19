@@ -111,6 +111,23 @@ describe("probe settlement", () => {
         settleProbe(record, registration, moment(), claim, { kind: "success" }),
       ).toBeNull();
   });
+
+  test("a cancelled or failed probe keeps the prior trusted due time as a floor", () => {
+    const { record, claim } = halfOpen();
+    const prior = record.nextProbeAtMs ?? 0;
+    // A wall clock stepped back during the probe would draw an earlier delay.
+    const steppedBack = moment(NOW - 1_000_000);
+    const cancelled = settleProbe(record, registration, steppedBack, claim, {
+      kind: "cancelled",
+    });
+    expect(cancelled?.nextProbeAtMs).toBe(prior);
+    const failed = settleProbe(record, registration, steppedBack, claim, {
+      kind: "remote-failure",
+      cause: "server-fault",
+      floors: [],
+    });
+    expect(failed?.nextProbeAtMs).toBe(prior);
+  });
 });
 
 describe("transitions", () => {

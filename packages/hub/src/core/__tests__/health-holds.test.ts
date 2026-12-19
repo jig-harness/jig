@@ -130,14 +130,16 @@ describe("health holds projection", () => {
     expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
-  test("a held key the registry does not know makes the answer incomplete", () => {
+  test("a held key the registry does not know leaves no trace, not even in `complete`", () => {
     const projection = projectHolds(
       registryOf("a"),
       [held("a"), held("stranger")],
       all,
     );
-    expect(projection.complete).toBe(false);
+    expect(projection.complete).toBe(true);
     expect(projection.holds).toHaveLength(1);
+    expect(JSON.stringify(projection)).not.toContain("stranger");
+    expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
   test("exactly the contract's limit is complete, one more is cut and incomplete", () => {

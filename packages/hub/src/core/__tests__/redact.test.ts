@@ -1,9 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { type LogInput, encodeEntry, projectLogRecord } from "../log-record.ts";
+import {
+  type LogEventRegistry,
+  type LogInput,
+  encodeEntry,
+  projectLogRecord,
+} from "../log-record.ts";
 import { safeToken, scrub } from "../redact.ts";
 
 const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SPAN = "00f067aa0ba902b7";
+
+const EVENTS: LogEventRegistry = {
+  "hub.lease.renewal-failed": {
+    attempt: "finite",
+    held: "flag",
+    code: { codes: ["unreachable"] },
+    count: "finite",
+    ok: "flag",
+    scope: "identifier",
+    plain: "identifier",
+  },
+};
 
 /** Each secret as it might be pasted into text, with the part that must not survive. */
 const SECRETS: readonly { name: string; text: string; secret: string }[] = [
@@ -166,6 +183,7 @@ describe("a projected record", () => {
     const projection = projectLogRecord(
       { ...base, fields: { attempt: 2, held: true, code: "unreachable" } },
       1_765_900_000_000,
+      EVENTS,
     );
     expect(projection.entry).toEqual({
       atMs: 1_765_900_000_000,
@@ -189,7 +207,11 @@ describe("a projected record", () => {
       [TRACE.slice(1), SPAN.slice(1)],
       ["ghp_0123456789abcdefghijklmnopqrstuvwxyz1234", "/home/someone"],
     ] as const) {
-      const entry = projectLogRecord({ ...base, traceId, spanId }, 1).entry;
+      const entry = projectLogRecord(
+        { ...base, traceId, spanId },
+        1,
+        EVENTS,
+      ).entry;
       expect(entry).not.toBeNull();
       expect(entry).not.toHaveProperty("traceId");
       expect(entry).not.toHaveProperty("spanId");
@@ -206,7 +228,36 @@ describe("a projected record", () => {
       "/home/someone/file",
       "{template}",
     ])
-      expect(projectLogRecord({ ...base, event }, 1).entry).toBeNull();
+      expect(projectLogRecord({ ...base, event }, 1, EVENTS).entry).toBeNull();
+  });
+
+  test("an event outside the declared set makes no record", () => {
+    expect(
+      projectLogRecord(
+        { level: "info", event: "hub.undeclared", fields: { count: 1 } },
+        1,
+        EVENTS,
+      ).entry,
+    ).toBeNull();
+  });
+
+  test("a declared field must hold its declared kind", () => {
+    const projection = projectLogRecord(
+      {
+        ...base,
+        fields: {
+          attempt: "two" as unknown as number,
+          held: "yes" as unknown as string,
+          code: "not-a-code",
+          count: 1,
+          ok: true,
+        },
+      },
+      1,
+      EVENTS,
+    );
+    expect(projection.entry?.fields).toEqual({ count: 1, ok: true });
+    expect(projection.droppedFields).toBe(3);
   });
 
   test("drops fields whose name says they hold a secret, prose or a location", () => {
@@ -247,7 +298,7 @@ describe("a projected record", () => {
     const fields = Object.fromEntries(
       names.map((name) => [name, "safe-token"]),
     );
-    const projection = projectLogRecord({ ...base, fields }, 1);
+    const projection = projectLogRecord({ ...base, fields }, 1, EVENTS);
     expect(projection.entry?.fields).toEqual({});
     expect(projection.droppedFields).toBe(names.length);
   });
@@ -270,11 +321,12 @@ describe("a projected record", () => {
         },
       },
       1,
+      EVENTS,
     );
     expect(projection.entry?.fields).toEqual({ count: 3, ok: false });
   });
 
-  test("redacts a credential that arrives shaped like a token", () => {
+  test("drops a credential that arrives in an allowed field and an unlisted field", () => {
     const projection = projectLogRecord(
       {
         ...base,
@@ -282,15 +334,15 @@ describe("a projected record", () => {
           code: "ghp_0123456789abcdefghijklmnopqrstuvwxyz1234",
           scope: "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9v",
           plain: "tracker-read-a",
+          accessKey: "hunter2",
+          pwd: "hunter2",
         },
       },
       1,
+      EVENTS,
     );
-    expect(projection.entry?.fields).toEqual({
-      code: "[redacted]",
-      scope: "[redacted]",
-      plain: "tracker-read-a",
-    });
+    expect(projection.entry?.fields).toEqual({ plain: "tracker-read-a" });
+    expect(projection.droppedFields).toBe(4);
     expect(safeToken("tracker-read-a")).toBe("tracker-read-a");
     expect(safeToken("has space")).toBeNull();
   });
@@ -299,7 +351,15 @@ describe("a projected record", () => {
     const fields = Object.fromEntries(
       Array.from({ length: 40 }, (_, index) => [`field${index}`, index]),
     );
-    const projection = projectLogRecord({ ...base, fields }, 1);
+    const many: LogEventRegistry = {
+      "hub.lease.renewal-failed": Object.fromEntries(
+        Array.from(
+          { length: 40 },
+          (_, index) => [`field${index}`, "finite"] as const,
+        ),
+      ),
+    };
+    const projection = projectLogRecord({ ...base, fields }, 1, many);
     expect(Object.keys(projection.entry?.fields ?? {})).toHaveLength(16);
     expect(projection.droppedFields).toBe(24);
   });
@@ -311,9 +371,15 @@ describe("a projected record", () => {
       fields[`field${index}`] = entry.text;
       fields[`prompt${index}`] = entry.text;
     });
+    const hostile: LogEventRegistry = {
+      "hub.hostile": Object.fromEntries(
+        SECRETS.map((_, index) => [`field${index}`, "identifier"] as const),
+      ),
+    };
     const projection = projectLogRecord(
       { ...base, event: "hub.hostile", fields },
       1,
+      hostile,
     );
     const line = encodeEntry(
       projection.entry as NonNullable<typeof projection.entry>,
