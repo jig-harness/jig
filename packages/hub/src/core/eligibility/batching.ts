@@ -160,7 +160,14 @@ function isUnbatchablePriority(
   priority: number | undefined,
   model?: OverlapModel,
 ): boolean {
-  if (priority === undefined || priority <= 1) return true;
+  if (
+    priority === undefined ||
+    !Number.isFinite(priority) ||
+    priority <= 1 ||
+    priority > 4
+  ) {
+    return true;
+  }
   const expedite = model?.settings.expedite ?? ["urgent"];
   return expedite.includes(patienceKeyOf(priority));
 }

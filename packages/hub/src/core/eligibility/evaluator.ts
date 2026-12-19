@@ -32,6 +32,7 @@ import type {
   EligibleDutyOffer,
   EligibleOffer,
   OverlapWait,
+  RankingPolicy,
   RepoState,
   TurnState,
   WaitingItem,
@@ -354,6 +355,7 @@ function collectRepoPickupDrafts(
   nowMs: number,
   nextWaits: Record<string, OverlapWait>,
   waiting: WaitingItem[],
+  hostRanking: RankingPolicy | undefined,
 ): CandidateDraft[] {
   const pickupDrafts: CandidateDraft[] = [];
   const repoNames = [...pickupsByRepo.keys()].sort((a, b) =>
@@ -371,6 +373,7 @@ function collectRepoPickupDrafts(
         nowMs,
         nextWaits,
         waiting,
+        hostRanking,
       ),
     );
   }
@@ -387,6 +390,7 @@ function collectEligibleDrafts(
   duties: EligibleDutyOffer[],
   waiting: WaitingItem[],
   nextWaits: Record<string, OverlapWait>,
+  hostRanking: RankingPolicy | undefined,
 ): CandidateDraft[] {
   const pickupsByRepo = new Map<string, EligiblePickupEntry[]>();
   const nonPickups: CandidateDraft[] = [];
@@ -425,6 +429,7 @@ function collectEligibleDrafts(
       gateCtx.nowMs,
       nextWaits,
       waiting,
+      hostRanking,
     ),
   ];
 }
@@ -477,6 +482,7 @@ export function evaluateEligibility(
     duties,
     waiting,
     nextWaits,
+    input.hostRanking,
   );
 
   const repoWeights: Record<string, number> = {};

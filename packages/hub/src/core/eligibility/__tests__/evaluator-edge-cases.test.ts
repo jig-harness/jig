@@ -586,4 +586,73 @@ describe("pure eligibility evaluator edge cases", () => {
       }),
     ).toContain("acme/bad#b1");
   });
+
+  test("hostRanking paused-lane pickup never starves active-lane pickup in serialized area or overlap bound", () => {
+    const hostRanking = {
+      enforce: true,
+      weights: { core: 100, tactical: 0, peripheral: 0, "bug-other": 0 },
+      week: { d0: 0, charges: [] },
+      epochs: { startN: {} },
+    };
+
+    // Case 1: Shared serialized area — paused tactical pickup must not occupy the area and block core.
+    const serializedRes = evaluateEligibility({
+      nowMs: NOW,
+      repos: [
+        repo("acme/app", {
+          serializedAreas: ["schema"],
+          areaGlobs: { schema: ["db/**"] },
+        }),
+      ],
+      items: [
+        pickup("tact", {
+          priority: 2,
+          lane: "tactical",
+          footprint: { known: true, files: ["db/a.sql"], dirs: [], areas: [] },
+        }),
+        pickup("core", {
+          priority: 3,
+          lane: "core",
+          footprint: { known: true, files: ["db/b.sql"], dirs: [], areas: [] },
+        }),
+      ],
+      hostRanking,
+    });
+    expect(serializedRes.offers.map((o) => o.workId)).toEqual([
+      "acme/app#core",
+    ]);
+    expect(serializedRes.waiting).toEqual([
+      expect.objectContaining({
+        workId: "acme/app#tact",
+        status: "blocked",
+        reasons: [{ code: "lane-paused", lane: "tactical" }],
+      }),
+    ]);
+
+    // Case 2: Shared maxPerFile: 1 + holdTier3: true file — paused tactical pickup must not bound core or pollute nextWaits.
+    const overlapRes = evaluateEligibility({
+      nowMs: NOW,
+      repos: [
+        repo("acme/app", {
+          maxOffers: 1,
+          overlap: { maxPerFile: 1, holdTier3: true },
+        }),
+      ],
+      items: [
+        pickup("tact", {
+          priority: 2,
+          lane: "tactical",
+          footprint: { known: true, files: ["hot.ts"], dirs: [], areas: [] },
+        }),
+        pickup("core", {
+          priority: 3,
+          lane: "core",
+          footprint: { known: true, files: ["hot.ts"], dirs: [], areas: [] },
+        }),
+      ],
+      hostRanking,
+    });
+    expect(overlapRes.offers.map((o) => o.workId)).toEqual(["acme/app#core"]);
+    expect(overlapRes.nextWaits["acme/app#core"]).toBeUndefined();
+  });
 });

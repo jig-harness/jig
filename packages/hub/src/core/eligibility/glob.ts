@@ -146,6 +146,7 @@ function lookupCompiled(glob: string): RegExp | null {
 
 /** Whether `path` matches `glob` (`**` spans directories, `*`/`?` stay within a segment). */
 export function matchesGlob(path: string, glob: string): boolean {
+  if (glob.trim() === "") return false;
   if (!WILDCARD_RE.test(glob)) return path === glob;
   return lookupCompiled(glob)?.test(path) ?? false;
 }

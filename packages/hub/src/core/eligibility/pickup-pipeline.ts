@@ -25,17 +25,25 @@ import {
   type PlacedOverlap,
   serialPickupHolds,
 } from "./overlap.ts";
-import { type RankedItem, rankItems } from "./ranking.ts";
+import {
+  isWeightedLane,
+  laneShares,
+  type RankedItem,
+  rankItems,
+} from "./ranking.ts";
 import {
   type ExclusiveTargetSpec,
   type InFlightWork,
   type OverlapTier,
   type OverlapWait,
   type PriorityLane,
+  type RankingPolicy,
   type RepoState,
   UNKNOWN_FOOTPRINT,
   type WaitingItem,
   type WaitReason,
+  WEIGHTED_LANES,
+  type WeightedLane,
   type WorkItemState,
 } from "./types.ts";
 
@@ -376,6 +384,67 @@ function collectOverlapDrafts(input: {
   return drafts;
 }
 
+function hostRankingWithholdReason(
+  lane: RankedItem["lane"],
+  expedited: boolean,
+  pausedLanes: ReadonlySet<WeightedLane>,
+  unallocatedPolicy: NonNullable<RankingPolicy["unallocatedPolicy"]>,
+): WaitReason | null {
+  if (!expedited && isWeightedLane(lane) && pausedLanes.has(lane)) {
+    return { code: "lane-paused", lane };
+  }
+  if (
+    lane === "unallocated" &&
+    (unallocatedPolicy === "hold" ||
+      (unallocatedPolicy === "hold-unless-urgent" && !expedited))
+  ) {
+    return {
+      code: "unallocated-held",
+      detail: `unallocated work is held by policy (${unallocatedPolicy})`,
+    };
+  }
+  return null;
+}
+
+function filterHostWithheldRanked(
+  ordered: readonly RankedItem[],
+  byWorkId: ReadonlyMap<string, EligiblePickupEntry>,
+  repo: RepoState,
+  hostRanking: RankingPolicy | undefined,
+  waiting: WaitingItem[],
+): RankedItem[] {
+  if (hostRanking?.enforce !== true) return [...ordered];
+  const shares = laneShares(hostRanking.weights);
+  const pausedLanes = new Set<WeightedLane>(
+    WEIGHTED_LANES.filter((lane) => shares[lane] === 0),
+  );
+  const unallocatedPolicy = hostRanking.unallocatedPolicy ?? "start";
+  const kept: RankedItem[] = [];
+  for (const r of ordered) {
+    const entry = byWorkId.get(r.workId);
+    const expedited =
+      entry !== undefined && isExpeditedPickup(entry.item, repo);
+    const reason = hostRankingWithholdReason(
+      r.lane,
+      expedited,
+      pausedLanes,
+      unallocatedPolicy,
+    );
+    if (reason !== null) {
+      waiting.push({
+        workId: r.workId,
+        repo: repo.repo,
+        status: "blocked",
+        reasons: [reason],
+        nextDeadlineMs: null,
+      });
+    } else {
+      kept.push(r);
+    }
+  }
+  return kept;
+}
+
 /** Run ranking, batching, serialized holds and overlap ordering for one repository's pickups. */
 export function evaluateRepoPickups(
   repo: RepoState,
@@ -384,6 +453,7 @@ export function evaluateRepoPickups(
   nowMs: number,
   nextWaits: Record<string, OverlapWait>,
   waiting: WaitingItem[],
+  hostRanking?: RankingPolicy,
 ): CandidateDraft[] {
   if (eligiblePickups.length === 0) return [];
   const byWorkId = new Map(eligiblePickups.map((e) => [e.item.workId, e]));
@@ -417,6 +487,16 @@ export function evaluateRepoPickups(
       nextDeadlineMs: null,
     });
   }
+  // Filter hostRanking-withheld pickups before batching, serialization and overlap so
+  // paused-lane items never occupy serialized areas or overlap slots and starve active lanes.
+  const activeRanked = filterHostWithheldRanked(
+    ranked.ordered,
+    byWorkId,
+    repo,
+    hostRanking,
+    waiting,
+  );
+  if (activeRanked.length === 0) return [];
 
   const overlapModel = createOverlapModel({
     settings: repo.overlap,
@@ -424,7 +504,7 @@ export function evaluateRepoPickups(
     areaGlobs: repo.areaGlobs,
   });
   const inFlight: readonly InFlightWork[] = repo.inFlight ?? [];
-  const batchCandidates: BatchCandidate[] = ranked.ordered.map((r) => {
+  const batchCandidates: BatchCandidate[] = activeRanked.map((r) => {
     const entry = byWorkId.get(r.workId) as EligiblePickupEntry;
     return {
       workId: entry.item.workId,
@@ -448,7 +528,8 @@ export function evaluateRepoPickups(
           policy: repo.batch,
           inFlight,
           overlapModel,
-          enforceOrderContiguity: repo.ranking?.enforce === true,
+          enforceOrderContiguity:
+            repo.ranking?.enforce === true || hostRanking?.enforce === true,
         },
   );
 
@@ -464,7 +545,7 @@ export function evaluateRepoPickups(
     repo,
     groups: unheldGroups,
     byWorkId,
-    rankedById: new Map(ranked.ordered.map((r) => [r.workId, r])),
+    rankedById: new Map(activeRanked.map((r) => [r.workId, r])),
     inFlight,
     overlapModel,
     existingWaits,
