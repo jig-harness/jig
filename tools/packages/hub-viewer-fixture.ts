@@ -225,6 +225,8 @@ export async function openFixture(
     hubNow?: () => number;
     /** Runs while a decision waits for the reply to its append. */
     onAppend?: () => void;
+    /** Receives the storage failures the Hub's operator sees. */
+    onFailure?: (failure: unknown) => void;
     holdChanges?: { entered: () => void; proceed: Promise<void> };
     changesFailure?: { entered: () => void; failure: Promise<unknown> };
     onDefect?: (event: { traceId: string; category: string }) => void;
@@ -267,6 +269,7 @@ export async function openFixture(
         expectedFence,
         reason,
         now: hubNow,
+        ...(options.onFailure ? { onFailure: options.onFailure } : {}),
       },
     );
     if (!opened.ok) assert.fail(opened.code);

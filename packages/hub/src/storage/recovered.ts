@@ -292,7 +292,9 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     claimOperations(writer.mutate, now),
-    controlOperations(writer.mutate, read, writer.serving, now),
+    controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
+      diagnose(options.onFailure, failure),
+    ),
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),

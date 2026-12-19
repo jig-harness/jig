@@ -1,5 +1,6 @@
 import { isJsonObject } from "@jig/protocol/bindings/cli";
 import { sql } from "drizzle-orm/sql";
+import { validDigest } from "../recovery-log/integrity.ts";
 import {
   changed,
   type Decision,
@@ -168,7 +169,8 @@ function readReplay(
       WHERE caller=${principalId} AND operation=${operation} AND retry_key=${key}`,
   );
   const outcome = parseStoredJson(stored?.outcome);
-  if (!stored || outcome === undefined) invalid("invalid stored viewer replay");
+  if (!stored || outcome === undefined || !validDigest(stored.payload_digest))
+    invalid("invalid stored viewer replay");
   return { payloadDigest: stored.payload_digest, outcome };
 }
 
@@ -244,8 +246,9 @@ function decodeRequest(
   nowMs: number,
 ): StoredViewerRequest | undefined {
   const body = parseStoredJson(row.arguments);
-  // An administrator's control carries no viewer request body.
-  if (!isJsonObject(body) || !("repoId" in body)) return undefined;
+  if (!isJsonObject(body)) invalid("invalid stored viewer request");
+  // An administrator's control carries an empty body, not a viewer request.
+  if (Object.keys(body).length === 0) return undefined;
   const { args, repoId, recordedAtMs, updatedAtMs } = body;
   if (
     !actions.has(row.action) ||
@@ -283,7 +286,30 @@ export function controlOperations(
   read: Queries,
   serving: () => boolean,
   now: () => number,
+  report: (failure: unknown) => void,
 ) {
+  /** A person gets a general answer, so the cause goes to the Hub's operator. */
+  function reported(error: unknown): never {
+    report(error);
+    throw error;
+  }
+
+  function find(requestId: string) {
+    const row = first<{
+      request_id: string;
+      target: string;
+      action: string;
+      revision: bigint;
+      disposition: string | null;
+      arguments: string;
+    }>(
+      read,
+      sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
+        WHERE p='work' AND request_id=${requestId}`,
+    );
+    return row && decodeRequest(row, safeInteger(now(), "Hub clock"));
+  }
+
   return {
     /**
      * Run a synchronous viewer decision inside the one writer. The caller's
@@ -318,10 +344,11 @@ export function controlOperations(
           };
         },
         { retryKey },
-      );
-      return outcome.ok
-        ? ({ ok: true, value: outcome.value } as const)
-        : outcome;
+      ).catch(reported);
+      if (outcome.ok) return { ok: true, value: outcome.value } as const;
+      // The coordinator reports the failure that paused it.
+      if (outcome.code !== "recovery-paused") report(outcome);
+      return outcome;
     },
 
     /** A request by ID, or undefined when none is stored under it. */
@@ -329,22 +356,11 @@ export function controlOperations(
       if (!serving()) return refuse("recovery-paused");
       if (!isIdentifier(requestId))
         return { ok: true, value: undefined } as const;
-      const row = first<{
-        request_id: string;
-        target: string;
-        action: string;
-        revision: bigint;
-        disposition: string | null;
-        arguments: string;
-      }>(
-        read,
-        sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
-          WHERE p='work' AND request_id=${requestId}`,
-      );
-      return {
-        ok: true,
-        value: row && decodeRequest(row, safeInteger(now(), "Hub clock")),
-      } as const;
+      try {
+        return { ok: true, value: find(requestId) } as const;
+      } catch (error) {
+        return reported(error);
+      }
     },
   };
 }

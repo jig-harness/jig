@@ -18,6 +18,7 @@ import {
   hold as adminHold,
   initial,
   offerToRunner,
+  reserveLaunch,
 } from "../design/hub-storage-recovery-fixture.ts";
 import { frame, openFixture, tokens } from "./hub-viewer-fixture.ts";
 
@@ -738,6 +739,117 @@ test("a hold with a deadline blocks until it and a refused request appends nothi
         evaluationGeneration: second.evaluation,
       }),
     ).toMatchObject({ ok: true, changed: true });
+  } finally {
+    fx.close();
+  }
+});
+
+test("a timed hold refuses a running attempt's reserved effect until its deadline", async () => {
+  const clock = { now: 220 };
+  const fx = await openFixture({ hubNow: () => clock.now });
+  try {
+    const consume = await reserveLaunch(fx.hub());
+    const held = await send(fx.handler(), "hold", {
+      workId: "work-order",
+      expectedEvidenceRevision: 1,
+      idempotencyKey: "hold-1",
+      reason: "hold",
+      holdUntilAtMs: 240,
+    });
+    expect(held.status).toBe(200);
+    expect(order(fx, "work-order")).toMatchObject({ next_due: 220 });
+    clock.now = 239;
+    expect(await fx.hub().consumeEffect(consume)).toMatchObject({ ok: false });
+    clock.now = 240;
+    expect(await fx.hub().consumeEffect(consume)).toMatchObject({
+      ok: true,
+      changed: true,
+    });
+  } finally {
+    fx.close();
+  }
+});
+
+test("hides work, receipts and requests of a repository outside the grant", async () => {
+  const fx = await openFixture();
+  try {
+    const requests = workRequests(fx.hub());
+    const signal = new AbortController().signal;
+    const request = {
+      kind: "work.retry",
+      v: 1,
+      id: "wire",
+      payload: retry,
+    } as const;
+    const outside = { ...person(), repositories: ["sample/other"] };
+    const hidden = { ok: false, code: "not-found" };
+    expect(await requests.record(outside, request, signal)).toMatchObject(
+      hidden,
+    );
+    expect(fx.entries).toHaveLength(0);
+    const recorded = await requests.record(person(), request, signal);
+    if (!recorded.ok) throw new Error(recorded.code);
+    const { requestId } = recorded.value;
+    expect(await requests.record(outside, request, signal)).toMatchObject(
+      hidden,
+    );
+    expect(await requests.show(outside, requestId, signal)).toMatchObject(
+      hidden,
+    );
+    expect(await requests.show(person(), requestId, signal)).toMatchObject({
+      ok: true,
+      value: { requestId },
+    });
+  } finally {
+    fx.close();
+  }
+});
+
+test("refuses a retry once the budget is spent", async () => {
+  const fx = await openFixture();
+  try {
+    fx.db.run("UPDATE work_order SET remaining=1 WHERE work_id='work-7'");
+    const fetch = fx.handler();
+    expect((await send(fetch, "retry", retry)).status).toBe(200);
+    const spent = await send(fetch, "retry", {
+      ...retry,
+      idempotencyKey: "retry-2",
+    });
+    expect(spent.body.payload.code).toBe("budget-exhausted");
+    expect(order(fx, "work-7")?.remaining).toBe(0);
+    expect(fx.entries).toHaveLength(1);
+  } finally {
+    fx.close();
+  }
+});
+
+test("a damaged stored request is a reported defect, not an absent request", async () => {
+  const failures: unknown[] = [];
+  const fx = await openFixture({
+    onFailure: (failure) => failures.push(failure),
+  });
+  try {
+    const fetch = fx.handler();
+    const recorded = await send(fetch, "retry", retry);
+    expect(recorded.status).toBe(200);
+    const { requestId } = recorded.body.payload;
+    for (const damaged of ["{", '{"args":{}}']) {
+      fx.db.run("UPDATE control_request SET arguments=?", [damaged]);
+      const shown = await send(fetch, "show", { requestId });
+      expect(shown.body.payload.code).toBe("internal-defect");
+    }
+    fx.db.run("UPDATE replay SET payload_digest='damaged'");
+    const repeated = await send(fetch, "retry", retry);
+    expect(repeated.body.payload.code).toBe("internal-defect");
+    expect(failures).toEqual(
+      Array(3).fill(expect.objectContaining({ code: "invalid-database" })),
+    );
+    // An administrator's control is no viewer request, so it stays hidden.
+    expect(await fx.hub().recordWorkControl(adminHold("admin"))).toMatchObject({
+      ok: true,
+    });
+    const admin = await send(fetch, "show", { requestId: "admin" });
+    expect(admin.body.payload.code).toBe("not-found");
   } finally {
     fx.close();
   }
