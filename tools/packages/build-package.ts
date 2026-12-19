@@ -30,12 +30,14 @@ export interface BuildResult {
 }
 
 /**
- * Build `<root>/<dir>` into its `dist/`. Bundles from the repository root, so
- * the comment Bun writes above each module is a path inside the repository.
+ * Build `<root>/<dir>` into its `dist/`, or into `out` when a check needs its
+ * own copy. Bundles from the repository root, so the comment Bun writes above
+ * each module is a path inside the repository.
  */
 export async function buildPackage(
   root: string,
   dir: string,
+  out: string = join(root, dir, "dist"),
 ): Promise<BuildResult> {
   const packages = listPackages(root);
   const self = packages.find((p) => p.dir === dir);
@@ -44,7 +46,6 @@ export async function buildPackage(
     throw new BuildError(
       `${dir}: not a workspace package, or it depends on one that is missing`,
     );
-  const out = join(root, dir, "dist");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const result = await Bun.build({

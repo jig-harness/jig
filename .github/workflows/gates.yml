@@ -68,8 +68,9 @@
 # uses them without charge, and `ubuntu-latest` there is a 4-vCPU machine.
 # The larger runners are charged even on a public repository, so no job
 # names one. `gates` only reads the other jobs' results, so it runs on the
-# smallest, `ubuntu-slim`, except in a mirror run: that waits as long as the real
-# run it copies, and a single-CPU runner ends every job at 15 minutes.
+# smallest, `ubuntu-slim`. A mirror checks there for a completed real run.
+# If it cannot confirm completion, it waits on a full runner because a
+# single-CPU runner ends every job at 15 minutes.
 name: gates
 run-name: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('gates mirror ({0} label)', github.event.label.name) || github.event_name == 'pull_request' && format('gates - {0}', github.event.pull_request.title) || '' }}
 
@@ -553,6 +554,107 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Only mirrors skip area resolution while the hold is off.
+  mirror-runner:
+    needs: areas
+    if: ${{ !cancelled() && needs.areas.result == 'skipped' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed_run: ${{ steps.probe.outputs.passed_run }}
+    steps:
+      - name: Probe the newest real run
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+          PR: ${{ github.event.pull_request.number }}
+          MIRROR: "gates mirror ("
+          RUNS_JQ: &mirror-runs-jq >-
+            .workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.run_attempt) \(.status)"
+          PROBE_ONLY: "true"
+        run: &mirror-verdict |
+          # read_api updates these counters through a Bash name reference.
+          # shellcheck disable=SC2034
+          listing_misses=0
+          # shellcheck disable=SC2034
+          jobs_misses=0
+          read_api() {
+            local -n misses="$1"
+            shift
+            while :; do
+              if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
+              misses=$((misses + 1))
+              if [ "$misses" -ge 3 ]; then
+                echo "::error::three API reads in a row failed for the same endpoint. Push, or change a label again, to run CI."
+                exit 1
+              fi
+              # The short path has no outer poll. Spend the same per-endpoint
+              # retry budget here so every read can tolerate transient errors.
+              [ -n "${PASSED_RUN:-}" ] || return 1
+            done
+          }
+          read_latest_run() {
+            # Label events can push the real run past the first page.
+            read_api listing_misses --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" --jq "$RUNS_JQ" || return 1
+            latest=$(printf '%s\n' "$out" | sort -n | tail -n 1)
+          }
+          read_verdict() {
+            local observed="$latest"
+            run=${observed%% *}
+            read_api jobs_misses "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name == "gates")] | if length == 1 then (.[0].conclusion // "none") else "missing" end' || return 1
+            verdict=$out
+            # A newer run or a rerun can arrive while reading the jobs.
+            # Confirm the same completed attempt still leads before using it.
+            read_latest_run && [ "$latest" = "$observed" ]
+          }
+
+          if [ "${PROBE_ONLY:-}" = true ]; then
+            if read_latest_run && [[ "$latest" == *" completed" ]] && read_verdict && [ "$verdict" = success ]; then
+              echo "passed_run=$latest" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if [ -n "${PASSED_RUN:-}" ]; then
+            if read_latest_run && [ "$latest" = "$PASSED_RUN" ] && read_verdict && [ "$verdict" = success ]; then
+              echo "::notice::the newest real gates run on this head passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 0
+            fi
+            echo "::error::could not confirm the passing gates attempt again. Push, or change a label again, to run CI."
+            exit 1
+          fi
+
+          deadline=$((SECONDS + DEADLINE_SECONDS))
+          grace=$((SECONDS + GRACE_SECONDS))
+          while :; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::no real gates run on $HEAD_SHA completed before this run's deadline. Push, or change a label again, to run CI."
+              exit 1
+            fi
+            if read_latest_run; then
+              if [ -z "$latest" ]; then
+                if [ "$SECONDS" -ge "$grace" ]; then
+                  echo "::error::no real gates run of pull request #$PR exists on $HEAD_SHA, so there is no result to repeat (GitHub links a fork's runs to no pull request, and a commit that heads several to all of them). Push to run CI."
+                  exit 1
+                fi
+              elif [[ "$latest" == *" completed" ]] && read_verdict; then
+                url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+                if [ "$verdict" = success ]; then
+                  echo "::notice::the newest real gates run on this head passed: $url"
+                  exit 0
+                fi
+                echo "::error::the newest real gates run on this head did not pass (its gates job: $verdict): $url"
+                exit 1
+              fi
+            fi
+            sleep "$POLL_SECONDS"
+          done
+
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved and every job selected for this
   # run (see `Require every selected job` below) passed or was not needed.
@@ -572,13 +674,13 @@ jobs:
   # In a mirror run it repeats the newest real run's `gates` result instead of
   # judging the skipped jobs, and fails closed: on a real `gates` that did not
   # pass, on no real run, on three API reads in a row that do not answer, and at
-  # its deadline, which outlasts the longest real run and ends inside the job's
-  # timeout.
+  # its deadline. The slim probe selects the short path, where the required
+  # job must confirm the same passing attempt again after it starts.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages, mirror-runner]
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
-    timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
+    runs-on: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 50 || 5 }}
     permissions:
       actions: write
     steps:
@@ -606,54 +708,12 @@ jobs:
           # The start of every mirror run's name; run-name above writes it, and
           # gives a real pull-request run a name that starts otherwise.
           MIRROR: "gates mirror ("
+          RUNS_JQ: *mirror-runs-jq
+          PASSED_RUN: ${{ needs.mirror-runner.outputs.passed_run }}
           DEADLINE_SECONDS: "2700"
           GRACE_SECONDS: "60"
           POLL_SECONDS: "10"
-        run: |
-          deadline=$((SECONDS + DEADLINE_SECONDS))
-          grace=$((SECONDS + GRACE_SECONDS))
-          misses=0
-          # One API read, bounded; the third failed read in a row ends the step.
-          read_api() {
-            if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
-            misses=$((misses + 1))
-            if [ "$misses" -ge 3 ]; then
-              echo "::error::three API reads in a row failed, so this run cannot repeat the head's gates result. Push, or change a label again, to run CI."
-              exit 1
-            fi
-            return 1
-          }
-          while :; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::no real gates run on $HEAD_SHA completed before this run's deadline. Push, or change a label again, to run CI."
-              exit 1
-            fi
-            # Every page: label events can push the real run past the first.
-            if read_api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
-              --jq '.workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.status)"'; then
-              out=$(printf '%s\n' "$out" | sort -n | tail -n 1)
-              if [ -z "$out" ]; then
-                if [ "$SECONDS" -ge "$grace" ]; then
-                  echo "::error::no real gates run of pull request #$PR exists on $HEAD_SHA, so there is no result to repeat (GitHub links a fork's runs to no pull request, and a commit that heads several to all of them). Push to run CI."
-                  exit 1
-                fi
-              else
-                run=${out%% *}
-                status=${out#* }
-                if [ "$status" = completed ] && read_api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
-                  --jq '[.jobs[] | select(.name == "gates")] | if length == 1 then (.[0].conclusion // "none") else "missing" end'; then
-                  url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-                  if [ "$out" = success ]; then
-                    echo "::notice::the newest real gates run on this head passed: $url"
-                    exit 0
-                  fi
-                  echo "::error::the newest real gates run on this head did not pass (its gates job: $out): $url"
-                  exit 1
-                fi
-              fi
-            fi
-            sleep "$POLL_SECONDS"
-          done
+        run: *mirror-verdict
       - name: Require every selected job
         if: ${{ !(github.event.label.name && github.event.label.name != 'ci:hold') }}
         env:
