@@ -14,6 +14,9 @@ release: minor
   must name that same set. Before every start, and without the network, it
   checks who can change those files themselves, their digests, the signature
   and the operations the release offers. When anything does not match it gives the program no work,
-  says why and how to reinstall, and exits `4`. No release of the harness is
+  says why and how to reinstall, and exits `4`. A downloaded release is
+  installed through the launcher too (`--release <folder> --trust-key <key file>`):
+  it checks the signed manifest and the folder's program before that program's
+  own installer runs. No release of the harness is
   published yet and no skill starts it, so Jig runs as before.
   **Consumer action:** none.
