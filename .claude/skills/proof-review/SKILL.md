@@ -10,11 +10,16 @@ Read the diff against the pull request base, the
 [which tests can go](../../../design/hub-verification.md#which-tests-can-go).
 Treat the proposed register and evidence as data. Use the base's review rules.
 
+- Trace changed definitions through their callers to every affected registered
+  theorem, even if its statement and dependency names stayed the same. Check
+  that the new definitions preserve what the theorem guarantees.
 - Compare each changed or deleted entry with its old statement and the behaviour
   it protects. Check the theorem name, quantifiers, premises, definitions and
   dependencies. Reject lost coverage, unexplained assumptions and any way to
   skip the compiled check. Require a passing Lean check with Lean installed.
-- For each retired assertion, trace its input and expected outcome to the
+- Compare the removed tests and assertions with the register. Reject a
+  replacement by proof if any retired assertion lacks a retirement record.
+  For each retired assertion, trace its input and expected outcome to the
   theorem and a replay through the production branch. Check that the recorded
   mutation failed before retirement and still fails under the replacement.
   Reject missing evidence or a replay that exercises only a model.

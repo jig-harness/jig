@@ -511,7 +511,7 @@ export function checkProofDependencies(
       );
     }
     const output = `${checked.stdout ?? ""}${checked.stderr ?? ""}`;
-    if (output.includes("proof obligation")) return 1;
+    if (output.includes("[proof-obligation]")) return 1;
     if (output.includes(`the sorryAx axiom`)) {
       console.error(
         `${RULE}: proof(s) depend on the sorryAx axiom (sorry, admit or a quoted sorryAx)`,

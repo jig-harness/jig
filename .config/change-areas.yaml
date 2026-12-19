@@ -937,8 +937,7 @@ areas:
     title: "Compiled proof obligations and test retirement evidence"
     category: tooling
     paths:
-      - "formal/JigFormal/Obligation.lean"
-      - "formal/JigFormal/Obligations.lean"
+      - "formal/**/*.lean"
       - "tools/formal/CheckObligations.lean"
       - "tools/formal/check-formal.ts"
     workspace: []

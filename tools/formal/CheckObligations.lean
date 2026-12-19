@@ -15,25 +15,25 @@ def checkObligations : Lean.Elab.Command.CommandElabM Unit := do
 
   let mut seen : List Name := []
   if obligations.isEmpty then
-    throwError "proof obligation register is empty"
+    throwError "[proof-obligation] proof obligation register is empty"
   for entry in obligations do
     let name := entry.property
     if seen.contains name then
-      throwError "duplicate proof obligation {name}"
+      throwError "[proof-obligation] duplicate proof obligation {name}"
     seen := name :: seen
-    let some (.thmInfo thm) := env.find? name | throwError "missing proof obligation {name}"
+    let some (.thmInfo thm) := env.find? name | throwError "[proof-obligation] missing proof obligation {name}"
     unless inProject name do
-      throwError "proof obligation {name} is outside the project"
+      throwError "[proof-obligation] proof obligation {name} is outside the project"
     let some (.defnInfo expected) := env.find? entry.expected |
-      throwError "proof obligation {name} needs an expected proposition"
+      throwError "[proof-obligation] proof obligation {name} needs an expected proposition"
     unless thm.type == expected.value do
-      throwError "proof obligation {name} has changed type, expected {expected.value}, got {thm.type}"
+      throwError "[proof-obligation] proof obligation {name} has changed type, expected {expected.value}, got {thm.type}"
     for assumption in ← Lean.collectAxioms name do
       unless entry.assumptions.contains assumption do
-        throwError "proof obligation {name} uses unapproved axiom {assumption}"
+        throwError "[proof-obligation] proof obligation {name} uses unapproved axiom {assumption}"
     let dependencies := (ConstantInfo.thmInfo thm).getUsedConstantsAsSet.toList.filter inProject
     unless dependencies.all entry.dependencies.contains && entry.dependencies.all dependencies.contains do
-      throwError "proof obligation {name} has changed dependencies, got {dependencies}"
+      throwError "[proof-obligation] proof obligation {name} has changed dependencies, got {dependencies}"
     for record in entry.retirements do
       if [record.assertion, record.replay, record.mutationCheck].any (·.trimAscii.isEmpty) then
-        throwError "proof obligation {name} lacks retirement evidence"
+        throwError "[proof-obligation] proof obligation {name} lacks retirement evidence"

@@ -249,9 +249,14 @@ areas:
   }
 });
 
-test("each proof register file requires review before a test can be retired", () => {
-  for (const file of ["Obligation.lean", "Obligations.lean"]) {
-    const result = run(root, `formal/JigFormal/${file}\n`);
+test("the proof register and definitions it relies on require review", () => {
+  for (const file of [
+    "JigFormal/Obligation.lean",
+    "JigFormal/Obligations.lean",
+    "JigFormal/DrivePr/LeaseFencing.lean",
+    "Main.lean",
+  ]) {
+    const result = run(root, `formal/${file}\n`);
     expectSpawnExit(result, 0);
     const plan = JSON.parse(result.stdout.toString());
     expect(plan.areas).toContain("formal");
