@@ -1,7 +1,12 @@
 /** Read driver policy and derive exit codes from the terminal-state contract. */
 import { readRemoteName } from "../../../../../shared/consumer.ts";
 
-import { isDigits, fail, shellQuote, testPacing } from "../cli.ts";
+import {
+  isDigits,
+  fail,
+  shellQuote,
+  testPacing,
+} from "../../../../../shared/drive/cli.ts";
 
 import { DRIVE_EXIT, driverOnlyExitCode } from "../status/terminal-states.ts";
 
@@ -13,9 +18,9 @@ import {
   passTransportRetriesSetting,
   DEFAULT_PASS_DEADLINE_RETRIES,
   DEFAULT_PASS_TRANSPORT_RETRIES,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 
-import { reflectionSwitch } from "../../../../reflect/scripts/lib/settings.ts";
+import { reflectionSwitch } from "../../../../../shared/reflection/settings.ts";
 
 // The words `mark-ready.ts` documents as its whole exit-0 STDOUT contract (its
 // own top-of-file comment). Exit 0 with anything else is a malformed or

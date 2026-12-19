@@ -9,7 +9,7 @@ import {
 import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
 import { failureOf, outboundFailure } from "../../shared/outbound/failure.ts";
 import { recordCall } from "../../shared/outbound/ledger.ts";
-import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { httpTransport } from "../../shared/tracker/linear-transport.ts";
 import type { OutboundPort } from "../core/outbound.ts";
 import { exposure } from "./settings.ts";
 import { classifyBunSqlite, sqliteUnavailable } from "./sqlite.ts";

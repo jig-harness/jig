@@ -28,25 +28,22 @@ import { failedBy, outboundFailure } from "../../shared/outbound/failure.ts";
 import { parseMs } from "../../shared/time.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { within } from "../../ask/lib/reading.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOf } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { AssignerUnknown } from "../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
+import { issueKeysOf } from "../../shared/tracker/keys.ts";
+import { AssignerUnknown } from "../../shared/tracker/assigner-unknown.ts";
 import {
   assignableFromMs,
   waitBeforeAssigning,
   windowWords,
-} from "../../skills/do-item/scripts/lib/tracker/assignment-window.ts";
-import type {
-  CanonicalState,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/assignment-window.ts";
+import type { CanonicalState, Tracker } from "../../shared/tracker/port.ts";
 import {
   lineMove,
   startDeadlineMs,
   startWithClaimLock,
   startWriteDetails,
   startStateRefusal,
-} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
+} from "../../shared/tracker/start-for-line.ts";
 import { type RepoTracker, readPickup } from "../../ask/lib/pickup.ts";
 import { readTrackerConfig } from "./answer-tracker.ts";
 import { formatAddress } from "../../shared/address.ts";

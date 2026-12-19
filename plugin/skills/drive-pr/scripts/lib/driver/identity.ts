@@ -1,5 +1,5 @@
 /** Refresh account diagnostics only while the driver still owns its locks and no pass is running. */
-import { isDigits, sleep } from "./../cli.ts";
+import { isDigits, sleep } from "../../../../../shared/drive/cli.ts";
 import { type ClaimDiag, heartbeatStaleMs } from "./../claim.ts";
 import { type AccountIdentity, resolveAccountIdentity } from "./../identity.ts";
 import { noteTakeover, touchLock } from "./lifecycle.ts";

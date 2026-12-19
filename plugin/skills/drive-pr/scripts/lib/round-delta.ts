@@ -46,9 +46,9 @@ import { definedFields } from "../../../../shared/defined-fields.ts";
  * network", which is true and beside the point here.
  */
 
-import { isGitSha, short } from "./cli.ts";
-import { prBaseRef } from "./overlay.ts";
-import { git } from "./proc.ts";
+import { isGitSha, short } from "../../../../shared/drive/cli.ts";
+import { prBaseRef } from "../../../../shared/drive/overlay.ts";
+import { git } from "../../../../shared/drive/proc.ts";
 import { runDriveState } from "./state/client.ts";
 
 /**

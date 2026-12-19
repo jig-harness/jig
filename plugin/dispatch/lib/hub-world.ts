@@ -67,7 +67,7 @@ import { ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
 import { followupWindow } from "./followup-window.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   type HubNotServed,
   type HubCopies,
@@ -82,7 +82,7 @@ import type { HubPullLookup } from "./hub-pull-reads.ts";
 import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import type { TickContext } from "./tick-context.ts";
 import { releaseStationOn } from "./release-handoff.ts";

@@ -25,7 +25,7 @@ import {
   nowAt,
   parseEvent,
   type ReflectionEvent,
-} from "../events.ts";
+} from "../../../../../shared/reflection/events.ts";
 import { type GitHubClient, GitHubApiError } from "./api.ts";
 import {
   type Comment,

@@ -6,7 +6,7 @@
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
+import { MODEL_TOKEN_PATTERN } from "../../shared/pickup/routing-fields.ts";
 import { duration, optionalDuration } from "../../shared/duration.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {

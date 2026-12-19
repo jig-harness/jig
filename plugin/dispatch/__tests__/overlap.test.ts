@@ -30,7 +30,7 @@ import {
   overlapModel,
 } from "../lib/overlap-plan.ts";
 import { parseMs } from "../../shared/time.ts";
-import type { ChangeAreaCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 
 const HOUR = 3_600_000;
 const NOW = parseMs("2026-11-18T12:00:00.000Z");

@@ -17,13 +17,16 @@
  * month a repository runs `wide`, below one in ten documents the dial as
  * available; above, the arbiter's escalations were right and it stays dark.
  */
-import { qualifyingOutcome, isProvisionalReply } from "./outcome.ts";
+import {
+  qualifyingOutcome,
+  isProvisionalReply,
+} from "../../../../shared/drive/outcome.ts";
 import {
   type BotMarkers,
   botMarkers,
   isTransparentFollowUp,
-} from "./bot-confirmation.ts";
-import { reviewBotEntries } from "./overlay.ts";
+} from "../../../../shared/drive/bot-confirmation.ts";
+import { reviewBotEntries } from "../../../../shared/drive/overlay.ts";
 import { reversalInThread } from "./provisional.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { countByCause, type DriveEvent } from "./state/events.ts";

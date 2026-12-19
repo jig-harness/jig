@@ -35,10 +35,7 @@ import type { AskContext } from "../../ask/lib/station.ts";
 import { answerComment } from "../../shared/decisions/answer-record.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type {
-  Tracker,
-  TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker, TrackerUser } from "../../shared/tracker/port.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   issueNode,

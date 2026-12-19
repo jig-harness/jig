@@ -137,29 +137,28 @@
  * then reports the item as claimed with no session.
  */
 
-import { jiraStateMaps } from "./lib/tracker/jira/state-maps.ts";
+import { jiraStateMaps } from "../../../shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
-import { isRateLimited } from "../../../shared/outbound/budget.ts";
-import {
-  EXIT_OF_CLASS,
-  failureOf,
-  OutboundError,
-} from "../../../shared/outbound/failure.ts";
+import { EXIT_OF_CLASS } from "../../../shared/outbound/failure.ts";
+import { failureExit } from "../../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
 import {
   type ServedClaim,
   claimServedIssue,
   claimFactoryIssue,
-} from "./lib/served-claim.ts";
+} from "../../../shared/pickup/served-claim.ts";
 import {
   CLAIM_EXIT,
   type ClaimCommandResult,
   claimLockKey,
   claimUnderLock,
   withClaimLock,
-} from "./lib/claim-lock.ts";
-import { claimIssue, refusalBeforeWrite } from "./lib/claim.ts";
+} from "../../../shared/pickup/claim-lock.ts";
+import {
+  claimIssue,
+  refusalBeforeWrite,
+} from "../../../shared/pickup/claim.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
 import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
@@ -168,14 +167,14 @@ import {
   postCommentChecked,
   preflightRefusal,
   withOverrideRecorded,
-} from "./lib/blocker-override.ts";
+} from "../../../shared/pickup/blocker-override.ts";
 import {
   CLAIM_VALUED_OPTION,
   type ClaimOptions,
   WORK_BATCH_FLAG,
   normalizeClaimOptions,
   resolveClaimOptions,
-} from "./lib/claim-options.ts";
+} from "../../../shared/pickup/claim-options.ts";
 import { getIssue } from "./get_issue.ts";
 import {
   claimPreflightCommand,
@@ -185,25 +184,28 @@ import {
 import {
   claimAuthorityFromDefaultBranch,
   claimSettingsFromDefaultBranch,
-} from "./lib/claim-settings.ts";
-import { claimWithMarkerFor } from "./lib/claim-token.ts";
+} from "../../../shared/pickup/claim-settings.ts";
+import { claimWithMarkerFor } from "../../../shared/pickup/claim-token.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
 import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import { syncPlanBlocks } from "./lib/plan-blocks.ts";
-import { executionPlanBlock } from "./select_execution_issue.ts";
-import { runEntry, UsageError } from "./lib/cli.ts";
-import { startCommand } from "./lib/start-command.ts";
+import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
+import { runEntry, UsageError } from "../../../shared/pickup/cli.ts";
+import { startCommand } from "../../../shared/pickup/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
 import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
-import { ownTrackerConfig } from "./lib/tracker/config.ts";
-import { closerSentence, parsePostMerge } from "./lib/post-merge.ts";
-import { issueKeysOf, ANY_KEY_SOURCE } from "./lib/tracker/keys.ts";
+import { ownTrackerConfig } from "../../../shared/tracker/config.ts";
+import {
+  closerSentence,
+  parsePostMerge,
+} from "../../../shared/pickup/post-merge.ts";
+import { issueKeysOf, ANY_KEY_SOURCE } from "../../../shared/tracker/keys.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
   openTracker,
-} from "./lib/tracker/index.ts";
+} from "../../../shared/tracker/index.ts";
 import {
   CLOSED_STATE_TYPES,
   type IssuePatch,
@@ -213,9 +215,8 @@ import {
   type Tracker,
   UNRELATE_TYPES,
   TrackerRequestError,
-} from "./lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { labelsAsConfig } from "../../../shared/tracker-labels.ts";
-import { currentMs, isoFromMs } from "../../../shared/time.ts";
 
 const USAGE = `usage:
   tracker.ts children <issue-key>
@@ -901,31 +902,6 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   if (args.length !== op.arity)
     throw new UsageError(`${name} takes ${op.takes}`);
   return { args, flags: new Set(flags) };
-}
-
-/** The exit code and the error line of a failure: by its class when a call to the tracker failed, else 1. */
-export function failureExit(error: unknown): { code: number; line: string } {
-  const failure =
-    isRateLimited(error) || error instanceof OutboundError
-      ? failureOf(error)
-      : null;
-  if (failure?.code === "rate-limited")
-    return {
-      code: EXIT_OF_CLASS["rate-limited"],
-      line: `RATE-LIMITED until ${isoFromMs(failure.until ?? currentMs())}: ${failure.reason}`,
-    };
-  if (failure !== null) {
-    const lost =
-      failure.sent === true ? " (the request may have been applied)" : "";
-    return {
-      code: EXIT_OF_CLASS[failure.code],
-      line: `${failure.code.toUpperCase()}: ${failure.reason}${lost}`,
-    };
-  }
-  return {
-    code: 1,
-    line: `ERROR: ${error instanceof Error ? error.message : String(error)}`,
-  };
 }
 
 function reportFailure(error: unknown): number {

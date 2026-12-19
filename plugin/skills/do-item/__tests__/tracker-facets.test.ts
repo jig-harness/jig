@@ -6,30 +6,30 @@ import {
   facetInputs,
   facetsOf,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   readTaxonomyValues,
   resolveFacets,
   type ResolvedFacet,
   type TaxonomyValues,
-} from "../scripts/lib/tracker/facets/config.ts";
+} from "../../../shared/tracker/facets/config.ts";
 import {
   numberedValue,
   numberIsShared,
   sharedNumber,
   valueMap,
-} from "../scripts/lib/tracker/facets/values.ts";
-import { labelCodec } from "../scripts/lib/tracker/facets/label.ts";
+} from "../../../shared/tracker/facets/values.ts";
+import { labelCodec } from "../../../shared/tracker/facets/label.ts";
 import {
   type CoreTracker,
   withFacets,
-} from "../scripts/lib/tracker/facets/tracker.ts";
-import type { NewIssue } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/facets/tracker.ts";
+import type { NewIssue } from "../../../shared/tracker/port.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import { linearFacets } from "../scripts/lib/tracker/linear-facets.ts";
+} from "../../../shared/tracker/linear.ts";
+import { linearFacets } from "../../../shared/tracker/linear-facets.ts";
 import { movedFacets } from "../../file-issue/scripts/lib/move.ts";
 import { parseNewIssue, parsePatch } from "../scripts/tracker.ts";
 import { gitHub, issueNode, conn, JIG_TAXONOMY } from "./github-fixtures.ts";

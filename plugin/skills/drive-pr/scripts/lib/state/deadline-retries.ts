@@ -12,7 +12,7 @@
  * optional in a stored state, like `drivenBranch`: a file written before the
  * field existed reads as zero.
  */
-import { fail, printCliOut } from "../cli.ts";
+import { fail, printCliOut } from "../../../../../shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 
 /** Absent, or a whole number: what a stored state may hold. */

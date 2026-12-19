@@ -14,7 +14,7 @@ import {
   withCaller,
   withLedgerPath,
 } from "../../shared/outbound/ledger.ts";
-import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { httpTransport } from "../../shared/tracker/linear-transport.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import { quotaRisks } from "../lib/outbound-report.ts";
 import { SLUG, world, type World } from "./fixtures.ts";

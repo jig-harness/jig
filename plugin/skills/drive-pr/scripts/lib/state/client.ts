@@ -7,8 +7,15 @@
  */
 import { join, resolve } from "node:path";
 import { withIsolatedForgeLimit } from "../../../../../shared/outbound/forge-limit-seen.ts";
-import { type InProcessCliOptions, runCliInProcess } from "../cli.ts";
-import { type RunResult, run, tsArgv } from "../proc.ts";
+import {
+  type InProcessCliOptions,
+  runCliInProcess,
+} from "../../../../../shared/drive/cli.ts";
+import {
+  type RunResult,
+  run,
+  tsArgv,
+} from "../../../../../shared/drive/proc.ts";
 import { reversalParkedKeys } from "./decisions.ts";
 import { executeDriveState } from "./dispatch.ts";
 import { prospectiveReviewRound, reviewRound } from "./review-rounds.ts";

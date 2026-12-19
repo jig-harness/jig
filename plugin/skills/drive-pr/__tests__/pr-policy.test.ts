@@ -10,8 +10,8 @@ import { join } from "node:path";
 import {
   conventionalCommitlintConfig,
   findCommitlintConfig,
-} from "../scripts/lib/commitlint.ts";
-import { inferTitleFormat } from "../scripts/lib/pr-conventions.ts";
+} from "../../../shared/drive/commitlint.ts";
+import { inferTitleFormat } from "../../../shared/drive/pr-conventions.ts";
 import {
   DEFAULT_BRANCH_PATTERN,
   findCodeowners,
@@ -32,7 +32,7 @@ import {
   slugify,
   stackRoot,
   walkChain,
-} from "../scripts/lib/pr-policy.ts";
+} from "../../../shared/drive/pr-policy.ts";
 
 const policy = (section: Record<string, unknown> | undefined) =>
   parsePrPolicy(section === undefined ? {} : { pull_requests: section });

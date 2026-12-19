@@ -5,7 +5,7 @@ import {
   reviewerEvidence,
   reviewerLabel,
   reviewsDrafts,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 import { readArrayPages } from "../paged-read.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { commentSaysDraftSkip } from "../../../../../shared/reviewer-profiles.ts";

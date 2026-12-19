@@ -23,8 +23,8 @@ import {
   readPickup,
   renewPickup,
   withFileLock,
-} from "../../../do-item/scripts/lib/intent-chain-pickup.ts";
-import { ANY_KEY_SOURCE } from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/pickup/intent-chain-pickup.ts";
+import { ANY_KEY_SOURCE } from "../../../../shared/tracker/keys.ts";
 import { topLevelParagraphs } from "./markdown-paragraphs.ts";
 import {
   INTENT_CHAIN_SUBDIR,
@@ -35,7 +35,7 @@ import { currentMs } from "../../../../shared/time.ts";
 
 /** A snapshot is budgeted at 4000 characters by the writer; this bound only
  * refuses a file that is not one, rather than copy something unbounded. */
-export { PICKUP_MAX_BYTES as CAPTURE_MAX_BYTES } from "../../../do-item/scripts/lib/intent-chain-pickup.ts";
+export { PICKUP_MAX_BYTES as CAPTURE_MAX_BYTES } from "../../../../shared/pickup/intent-chain-pickup.ts";
 
 export interface CaptureInput {
   pr: string;

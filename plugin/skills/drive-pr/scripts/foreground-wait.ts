@@ -101,13 +101,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { testPacing } from "./lib/cli.ts";
+import { testPacing } from "../../../shared/drive/cli.ts";
 import {
   refuseUnderCodex,
   relayLog,
   reportLost,
 } from "./lib/foreground-log.ts";
-import { readTimeoutEnv } from "./lib/proc.ts";
+import { readTimeoutEnv } from "../../../shared/drive/proc.ts";
 import {
   preciseLinuxIdentity,
   preciseLinuxSubtree,

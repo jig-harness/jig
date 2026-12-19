@@ -84,7 +84,7 @@ from it says so, since the numbers were then read off a remote-tracking ref of
 unknown age. In an ordinary round, `overlapCount` rather than `behind` is the
 predicate for a piggyback base merge. A CI-repair round instead synchronizes
 any advanced base before reproducing the failure, so its local validation uses
-the same gates and configuration as CI. `scripts/lib/base-drift.ts` defines
+the same gates and configuration as CI. `shared/drive/base-drift.ts` defines
 the fields.
 
 Every count under `work` is **`null` when `evaluate()` never measured it**, and a
@@ -2466,7 +2466,7 @@ Three properties make it a guard rather than a gesture:
 Each of those is pinned by its own mutation probe, so a typo in the pattern or
 the walker cannot make the sweep vacuously green.
 
-The deadline lives in **one** place, `scripts/lib/proc.ts`: the timer runs in
+The deadline lives in **one** place, `shared/drive/proc.ts`: the timer runs in
 the same process that spawned the child, so there is no external binary
 (coreutils `timeout`) to depend on and no watchdog to outlive the script. A
 shell background-and-`kill` watchdog would fire `kill` at a reused PID — it

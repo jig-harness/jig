@@ -27,7 +27,7 @@ import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import type { LensResult } from "./lens-selection.ts";
+import type { LensResult } from "../../../shared/review-lenses/lens-selection.ts";
 import {
   type LensFinding,
   type LensOutcome,

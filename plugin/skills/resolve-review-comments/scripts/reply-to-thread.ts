@@ -38,8 +38,8 @@ import {
   type RunResult,
 } from "../../../shared/proc.ts";
 import { traceGhRunner } from "../../../shared/trace.ts";
-import { realGhForAuthorizedCall } from "./lib/gh.ts";
-import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
+import { realGhForAuthorizedCall } from "../../../shared/review-threads/gh.ts";
+import { assertThreadPrOpen } from "../../../shared/review-threads/thread-liveness.ts";
 
 /**
  * The reply POST's `gh`: the real binary by absolute path

@@ -10,18 +10,18 @@
 import { layeredConfig } from "../../shared/consumer.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { TrackerKeyForm } from "../../shared/address.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   type TrackerConfig,
   trackerConfigFrom,
-} from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { issueKeysOf } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { remoteUrl } from "../../skills/do-item/scripts/lib/tracker/github/refs.ts";
+} from "../../shared/tracker/config.ts";
+import { issueKeysOf } from "../../shared/tracker/keys.ts";
+import { remoteUrl } from "../../shared/tracker/github/refs.ts";
 import {
   type CanonicalState,
   type Issue,
   isWorkingIssue,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { pickupClaimed } from "../../dispatch/lib/actions/pickup-hold.ts";
 import { holdsItem } from "../../dispatch/lib/launch-pickups.ts";
 import type { ReadRecord } from "../../dispatch/lib/launches.ts";

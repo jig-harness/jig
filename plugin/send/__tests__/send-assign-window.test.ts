@@ -17,11 +17,11 @@ import {
   LINEAR_CREATION_QUIET_MS,
   WINDOW_MARGIN_MS,
   waitBeforeAssigning,
-} from "../../skills/do-item/scripts/lib/tracker/assignment-window.ts";
+} from "../../shared/tracker/assignment-window.ts";
 import {
   startForLine,
   type StartTracker,
-} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
+} from "../../shared/tracker/start-for-line.ts";
 import { assignableFrom, unseenAssignment } from "../lib/assign.ts";
 
 const FROM = T0 + LINEAR_CREATION_QUIET_MS + WINDOW_MARGIN_MS;

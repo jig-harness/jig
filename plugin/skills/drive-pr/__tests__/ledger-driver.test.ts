@@ -420,7 +420,7 @@ describe("the driver's last ledger write", () => {
     const forge = fakeForge([], { login: "drive-bot" });
     const r = await probe(
       forge,
-      `const cli = await import(${JSON.stringify(join(SCRIPTS, "lib", "cli.ts"))});
+      `const cli = await import(${JSON.stringify(join(import.meta.dir, "../../../shared/drive/cli.ts"))});
 async function drive() {
   await using settlement = d.ledgerSettlement("999", [{ dir: "held-lock" }]);
   void settlement;
@@ -442,7 +442,7 @@ await drive();`,
     const forge = fakeForge([], { login: "drive-bot" });
     const r = await probe(
       forge,
-      `const cli = await import(${JSON.stringify(join(SCRIPTS, "lib", "cli.ts"))});
+      `const cli = await import(${JSON.stringify(join(import.meta.dir, "../../../shared/drive/cli.ts"))});
 const seeded = Bun.spawnSync([process.execPath, ${JSON.stringify(join(SCRIPTS, "drive-state.ts"))}, "record-event", "999"], { stdin: Buffer.from('{"kind":"stop","cause":"0"}') });
 if (seeded.exitCode !== 0) throw new Error("seed: " + seeded.stderr.toString());
 async function drive() {

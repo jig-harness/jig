@@ -120,14 +120,19 @@ function isTransparentFollowUp(c: LiveComment): boolean {
   );
 }
 
-import { isTransparentFollowUp as isTransparentFollowUpShared } from "./lib/bot-confirmation.ts";
-import { fail, isDigits, runMain, short } from "./lib/cli.ts";
-import { qualifyingOutcome } from "./lib/outcome.ts";
+import { isTransparentFollowUp as isTransparentFollowUpShared } from "../../../shared/drive/bot-confirmation.ts";
+import { fail, isDigits, runMain, short } from "../../../shared/drive/cli.ts";
+import { qualifyingOutcome } from "../../../shared/drive/outcome.ts";
 import {
   heldThreadMayResolve,
   resolveHeldUnlessAlertOpen,
 } from "./lib/scanner-sweep-guard.ts";
-import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import {
+  ghCall,
+  git,
+  readTimeoutEnv,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import {
   repositoryAuthorTrust,

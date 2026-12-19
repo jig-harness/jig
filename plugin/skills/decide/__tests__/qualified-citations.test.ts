@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { gitIdentityEnv } from "../../drive-pr/scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { parseSource as parseExplainer } from "../../explain/scripts/explainer-sheet/source.ts";
 import { parseSource as parseDecision } from "../scripts/decision-sheet/source.ts";
 import { sheetRepositories } from "../scripts/lib/overlay.ts";

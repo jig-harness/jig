@@ -1,4 +1,4 @@
-import type { Tracker } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../../shared/tracker/port.ts";
 import {
   ArchiveReferenceError,
   type ArchiveReferenceCheck,

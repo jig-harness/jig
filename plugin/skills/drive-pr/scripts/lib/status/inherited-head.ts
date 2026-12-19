@@ -12,13 +12,13 @@
  */
 import { consumerRoot, remoteName } from "../../../../../shared/consumer.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import {
   git,
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   type RunResult,
-} from "../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 /** A full object name: SHA-1 or SHA-256. */
 const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;

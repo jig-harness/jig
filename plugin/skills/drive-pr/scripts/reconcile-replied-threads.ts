@@ -131,13 +131,17 @@ import {
   printCliErr,
   runMain,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   hasLeaveOpenMarker,
   isProvisionalReply,
   qualifyingOutcome as sharedQualifyingOutcome,
-} from "./lib/outcome.ts";
-import { ghCall, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+} from "../../../shared/drive/outcome.ts";
+import {
+  ghCall,
+  readTimeoutEnv,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import {
   runListUnresolvedThreads,

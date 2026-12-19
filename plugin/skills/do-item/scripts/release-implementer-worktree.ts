@@ -10,7 +10,7 @@ import {
   run,
   type RunResult,
 } from "../../../shared/proc.ts";
-import { parseArgs } from "./lib/cli.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
 
 interface Request {
   tree: string;

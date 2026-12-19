@@ -16,8 +16,8 @@
  * `outbox` shows the driver's `ack` of each directive it acted on.
  */
 import { definedFields } from "../../../shared/defined-fields.ts";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
-import { resolvePr } from "./lib/proc.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
+import { resolvePr } from "../../../shared/drive/proc.ts";
 import {
   appendDirective,
   appendNote,

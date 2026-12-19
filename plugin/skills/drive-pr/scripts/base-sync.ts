@@ -120,11 +120,11 @@ import {
   probeBaseDrift,
   refuseOpenOperation,
   verifyRemoteIsPrRepo,
-} from "./lib/base-drift.ts";
+} from "../../../shared/drive/base-drift.ts";
 import { prepareAndMergeBase } from "./lib/prepared-merge.ts";
 import { shellQuote } from "../../../shared/cli.ts";
-import { fail, runMain } from "./lib/cli.ts";
-import { drivenBranchName } from "./lib/driven-branch.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
+import { drivenBranchName } from "../../../shared/drive/driven-branch.ts";
 import { ignoreDriveContext } from "./lib/context-ignore.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
@@ -134,7 +134,7 @@ import {
   gitIdentityEnv,
   resolvePr,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   assertTreeMutationAllowed,
   resolveFenceContext,

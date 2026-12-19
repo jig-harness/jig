@@ -1,5 +1,5 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
-import { fail, isDigits, shellQuote } from "./../cli.ts";
+import { fail, isDigits, shellQuote } from "../../../../../shared/drive/cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
 import { exportThreadScope } from "../thread-scope.ts";
 
@@ -11,7 +11,10 @@ import {
   UNSUPPORTED_CLI_EXIT,
 } from "./settings.ts";
 
-import { type MarkReady, prPolicy } from "./../pr-policy.ts";
+import {
+  type MarkReady,
+  prPolicy,
+} from "../../../../../shared/drive/pr-policy.ts";
 
 import {
   resolvePr,
@@ -21,7 +24,7 @@ import {
   run,
   tsArgv,
   helperTimeoutSeconds,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import { resolveStateDir, worktreeLockName } from "./../state/store.ts";
 

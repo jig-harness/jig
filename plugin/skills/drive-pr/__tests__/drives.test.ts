@@ -28,7 +28,7 @@ import {
   heartbeatStaleMs,
   parseDiagText,
 } from "../scripts/lib/claim.ts";
-import { ExitError } from "../scripts/lib/cli.ts";
+import { ExitError } from "../../../shared/drive/cli.ts";
 import {
   acquire,
   type DriveLock,

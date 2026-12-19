@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { TrackerRateLimited } from "../../../shared/outbound/budget.ts";
-import { FacetReadStopped } from "../scripts/lib/tracker/facets/bounds.ts";
-import { LinearApiError } from "../scripts/lib/tracker/linear-transport.ts";
+import { FacetReadStopped } from "../../../shared/tracker/facets/bounds.ts";
+import { LinearApiError } from "../../../shared/tracker/linear-transport.ts";
 import {
   failedHealth,
   isUnavailable,
-} from "../scripts/lib/tracker/unavailable.ts";
+} from "../../../shared/tracker/unavailable.ts";
 
 describe("isUnavailable", () => {
   test.each([

@@ -27,7 +27,7 @@ const real = await import(observation);
 const { emptyReport } = await import(${JSON.stringify(`${dispatch}/lib/tick-context.ts`)});
 const events = [];
 const paths = process.argv.slice(2);
-const trackers = ${JSON.stringify(resolve(import.meta.dir, "../../skills/do-item/scripts/lib/tracker/index.ts"))};
+const trackers = ${JSON.stringify(resolve(import.meta.dir, "../../shared/tracker/index.ts"))};
 const trackerModule = await import(trackers);
 mock.module(trackers, () => ({ ...trackerModule, openTracker: (config) => ({ adapter: "github", team: "sample/issues", stateName: (state) => state, dispatchSource: {
   credential: async () => "fixture", requirements: [config.github.repository],

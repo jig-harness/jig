@@ -1,10 +1,7 @@
 /** Failed ready-pool calls use the same row accounting as factory reads. */
 import { describe, expect, it } from "bun:test";
-import { AssignerUnknown } from "../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { AssignerUnknown } from "../../shared/tracker/assigner-unknown.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";

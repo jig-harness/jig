@@ -19,10 +19,10 @@ plugin/skills/audit/__tests__/config-schema-provider-profiles.test.ts -> plugin/
 plugin/skills/audit/__tests__/config-schema-worker-profiles.test.ts -> plugin/dispatch/lib/machine-config.ts #3651
 plugin/skills/audit/scripts/lib/machine-layers.ts -> plugin/dispatch/lib/machine-config.ts #3651
 plugin/skills/audit/scripts/lib/machine-layers.ts -> plugin/dispatch/lib/worker-profiles.ts #3651
-plugin/skills/do-item/scripts/lib/start-command.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts #3651
-plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts #3651
+plugin/shared/pickup/start-command.ts -> plugin/dispatch/lib/machine-config.ts #3651
+plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts #3651
+plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts #3651
+plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 tools/procedures/grants.ts -> plugin/dispatch/lib/machine-config.ts #3651
 tools/procedures/grants.ts -> plugin/dispatch/lib/machine-values.ts #3651
 tools/procedures/grants.ts -> plugin/dispatch/lib/provider-account.ts #3651
@@ -34,8 +34,8 @@ tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
 plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653
 plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/install.ts #3653
-plugin/shared/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
-plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
+plugin/skills/drive-pr/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
+plugin/skills/drive-pr/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
 
 # #3654: The jig command frame still registers send, ask and worker, and their tests import them. Deleting the three commands removes these edges.
 plugin/jig.ts -> plugin/ask/command.ts #3654
@@ -112,8 +112,8 @@ plugin/skills/do-item/__tests__/tracker-ready-selectors.test.ts -> plugin/dispat
 plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/section.ts #3657
 plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/sources/served.ts #3657
 plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/sources/tracker.ts #3657
-plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts #3657
-plugin/skills/do-item/scripts/lib/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts #3657
+plugin/shared/pickup/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts #3657
+plugin/shared/pickup/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts #3657
 plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/__tests__/fixtures.ts #3657
 plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/line-decision.ts #3657
 plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/notices.ts #3657

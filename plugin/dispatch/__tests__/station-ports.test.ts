@@ -16,7 +16,7 @@ import type {
   CommentFact,
   Tracker,
   TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { releaseEnded } from "../lib/actions/pickup-hold.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
 import {

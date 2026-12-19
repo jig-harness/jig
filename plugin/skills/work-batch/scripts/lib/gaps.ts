@@ -14,12 +14,9 @@
  */
 
 import { withScreenCoverage } from "../../../../shared/facet-screens.ts";
-import { JIRA_TIMEOUT_MS } from "../../../do-item/scripts/lib/tracker/jira/transport.ts";
+import { JIRA_TIMEOUT_MS } from "../../../../shared/tracker/jira/transport.ts";
 import { currentMs } from "../../../../shared/time.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../../../shared/tracker/port.ts";
 import {
   areaShapedLabels,
   batchableSizeOf,

@@ -93,20 +93,20 @@ import {
 import { matches } from "../../../shared/shapes.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, runMain, short } from "./lib/cli.ts";
+import { fail, runMain, short } from "../../../shared/drive/cli.ts";
 import {
   gatesCommand,
   loadGuardCommand,
   prBaseRef,
   shellArgv,
   validationPlanCommand,
-} from "./lib/overlay.ts";
+} from "../../../shared/drive/overlay.ts";
 import {
   git,
   gitCallTimeoutSeconds,
   run,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   changedFilesSince,
   readVerifiedSha,

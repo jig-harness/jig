@@ -35,13 +35,10 @@
  */
 import { inHostPlace } from "../apply-order.ts";
 import { leftBehind } from "./followup-lane.ts";
-import { renderBranchName } from "../../../skills/drive-pr/scripts/lib/pr-policy.ts";
+import { renderBranchName } from "../../../shared/drive/pr-policy.ts";
 import { carried, returnCarried } from "../station-answer-store.ts";
-import type { IssueKeys } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { IssueKeys } from "../../../shared/tracker/keys.ts";
+import type { PoolIssue, Tracker } from "../../../shared/tracker/port.ts";
 import {
   ancestorsOf,
   batchItemsOf,

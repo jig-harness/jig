@@ -15,8 +15,11 @@
  */
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { lstatSync } from "node:fs";
-import { fail } from "../cli.ts";
-import { git, gitCallTimeoutSeconds } from "../proc.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+} from "../../../../../shared/drive/proc.ts";
 import { resolveActor } from "./actor.ts";
 import { peekCloneKey } from "./clone-key.ts";
 import { DB_FILE, driveDbInstance } from "./db.ts";

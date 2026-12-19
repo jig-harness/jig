@@ -13,7 +13,7 @@ import { peekCloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.
 import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import type { DriveReading } from "../../ask/lib/drive.ts";
 import { launchesWhere, machineFile } from "../../ask/lib/local.ts";
-import { repoFromRemote } from "../../skills/do-item/scripts/lib/tracker/github/refs.ts";
+import { repoFromRemote } from "../../shared/tracker/github/refs.ts";
 import type { AskContext } from "../../ask/lib/station.ts";
 import type { ReadRecord } from "../../dispatch/lib/launches.ts";
 

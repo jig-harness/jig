@@ -1,6 +1,6 @@
 /** Shared stop details and the reset wait during the converged CI watch. */
 import { isoFromMs } from "../../../../../shared/time.ts";
-import { sleep } from "../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { type ForgeLimit, limitLine, limitPlan } from "../forge-limit.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { driverRuntime } from "./runtime.ts";

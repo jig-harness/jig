@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { printCliErr, printCliOut } from "./lib/cli.ts";
+import { printCliErr, printCliOut } from "../../../shared/drive/cli.ts";
 import { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 import { definedFields } from "../../../shared/defined-fields.ts";
@@ -89,8 +89,8 @@ import {
   reviewerEvidence,
   reviewerExpected,
   stickyMarker,
-} from "./lib/overlay.ts";
-import { ghCall } from "./lib/proc.ts";
+} from "../../../shared/drive/overlay.ts";
+import { ghCall } from "../../../shared/drive/proc.ts";
 import { type PagedRead, slurpPages } from "./lib/paged-read.ts";
 import {
   type BacklogEntry,
@@ -126,7 +126,10 @@ import {
 } from "./lib/status/summary-sticky.ts";
 
 export { parseDeclaredUnanchored };
-import { severityOf, stickySeverityOf } from "./lib/severity-formats.ts";
+import {
+  severityOf,
+  stickySeverityOf,
+} from "../../../shared/drive/severity-formats.ts";
 
 export {
   categoryOf,

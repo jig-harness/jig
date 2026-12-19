@@ -1,6 +1,6 @@
 /** What a served queue's failed reads leave: the rows they report and what fails the record. */
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { isUnavailable } from "../../../skills/do-item/scripts/lib/tracker/unavailable.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
+import { isUnavailable } from "../../../shared/tracker/unavailable.ts";
 import {
   isRateLimited,
   type TrackerRateLimited,

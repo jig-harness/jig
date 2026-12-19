@@ -42,14 +42,14 @@ import { finalParkLedgers } from "./final-park-ledgers.ts";
 import {
   branchPattern,
   trackerConfigOf,
-} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+} from "../../shared/pickup/dispatch-section.ts";
 import {
   type OpenedRepo,
   observeRepo,
   openRepo,
   type RepoObservation,
 } from "./tick-observe.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { closedReleaseItems, reportedClosedReads } from "./release-closed.ts";
 import { observeReleaseTags } from "./release-gates.ts";
 import { rereadPendingArms } from "./arm-reread.ts";

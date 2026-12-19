@@ -62,7 +62,7 @@ import {
 import {
   type CatalogGenerated,
   catalogGeneratedEntries,
-} from "./lib/classify.ts";
+} from "../../../shared/conflicts/classify.ts";
 import { THROWAWAY_INDEX_CONFIG } from "./lib/attributes.ts";
 import { droppedLines } from "./lib/drops.ts";
 import { checkMigrations } from "./lib/migration-check.ts";
@@ -75,14 +75,14 @@ import {
   readBlob,
   splitNul,
   topLevel,
-} from "./lib/git.ts";
-import { markerLines } from "./lib/markers.ts";
+} from "../../../shared/conflicts/git.ts";
+import { markerLines } from "../../../shared/conflicts/markers.ts";
 import {
   obligationEntries,
   runObligations,
   type ObligationEntry,
   type ObligationResult,
-} from "./lib/obligations.ts";
+} from "../../../shared/conflicts/obligations.ts";
 import { provenanceProblems } from "./lib/provenance.ts";
 import {
   currentSnapshot,
@@ -91,7 +91,7 @@ import {
   NEEDS_REASON,
   type PathEntry,
   type Snapshot,
-} from "./lib/snapshot.ts";
+} from "../../../shared/conflicts/snapshot.ts";
 
 export interface Finding {
   path: string;

@@ -246,7 +246,7 @@ import {
   probeBaseDrift,
   verifyCheckoutIsPrHead,
   verifyRemoteIsPrRepo,
-} from "./lib/base-drift.ts";
+} from "../../../shared/drive/base-drift.ts";
 import {
   fail,
   failFrom,
@@ -257,7 +257,7 @@ import {
   testPacing,
   writeCliStderr,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   fleetHealthLine,
   fleetHealthPayload,
@@ -274,9 +274,12 @@ import {
   // Windows case-folding that two measured leaks had already been fixed for.
   gitIdentityEnv,
   readTimeoutEnv,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runReconcileRepliedThreads } from "./lib/in-process-scripts.ts";
-import { reviewerApp, reviewerPollMaxSeconds } from "./lib/overlay.ts";
+import {
+  reviewerApp,
+  reviewerPollMaxSeconds,
+} from "../../../shared/drive/overlay.ts";
 // The code itself, not hand-written `11`/`13` literals repeated here: this
 // script's exit means what `drive-state.ts`'s means, and two independent
 // numbers are exactly how that stops being true.
@@ -291,7 +294,7 @@ import {
   structuralEscalationArmed,
   structuralEscalationInvariant,
 } from "./lib/state/schema.ts";
-import { reflectionSwitch } from "../../reflect/scripts/lib/settings.ts";
+import { reflectionSwitch } from "../../../shared/reflection/settings.ts";
 import {
   emptyReport,
   evaluate,

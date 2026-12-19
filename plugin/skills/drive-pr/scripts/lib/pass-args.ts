@@ -46,14 +46,14 @@
  */
 import { basename } from "node:path";
 import { passVendor } from "./identity.ts";
-import { CODEX_BYPASS } from "./pass-command.ts";
+import { CODEX_BYPASS } from "../../../../shared/agent-harness/codex.ts";
 import {
   codexPassArgsSetting,
   DEFAULT_PASS_ARGS,
   passArgsSetting,
   refusedPassArgs,
-} from "./overlay.ts";
-import { DEFAULT_CODEX_PASS_ARGS } from "./codex-pass-args.ts";
+} from "../../../../shared/drive/overlay.ts";
+import { DEFAULT_CODEX_PASS_ARGS } from "../../../../shared/drive/codex-pass-args.ts";
 import { withoutModel } from "./pass-model.ts";
 
 /** Extra pass arguments and where they came from. */

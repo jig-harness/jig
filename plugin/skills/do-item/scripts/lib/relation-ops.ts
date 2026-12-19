@@ -1,12 +1,12 @@
 /** `tracker.ts`'s relation operations: read, record and remove an issue's relations. */
-import { UsageError } from "./cli.ts";
-import { openTracker } from "./tracker/index.ts";
+import { UsageError } from "../../../../shared/pickup/cli.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
 import {
   RELATION_TYPES,
   type RelationType,
   UNRELATE_TYPES,
   type UnrelateType,
-} from "./tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 
 /** One operation, as `tracker.ts` runs it. */
 export interface RelationOperation {

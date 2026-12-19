@@ -85,6 +85,7 @@ areas:
     category: skill
     paths:
       - "plugin/skills/drive-pr/**"
+      - "plugin/shared/drive/**"
       - "tools/protocol/drive-exit-gate.ts"
       - "tools/protocol/chapters/drive-exits.ts"
     workspace: []
@@ -101,7 +102,7 @@ areas:
   resolve-review-comments:
     title: "resolve-review-comments skill"
     category: skill
-    paths: ["plugin/skills/resolve-review-comments/**"]
+    paths: ["plugin/skills/resolve-review-comments/**", "plugin/shared/review-threads/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -112,7 +113,7 @@ areas:
   do-item:
     title: "do-item skill"
     category: skill
-    paths: ["plugin/skills/do-item/**"]
+    paths: ["plugin/skills/do-item/**", "plugin/shared/pickup/**"]
     workspace: []
     impliedBy: [resolve-review-comments, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -160,7 +161,7 @@ areas:
   tracker:
     title: "The tracker interface and its adapters"
     category: library
-    paths: ["plugin/skills/do-item/scripts/lib/tracker/**"]
+    paths: ["plugin/shared/tracker/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -199,7 +200,7 @@ areas:
   changelog:
     title: "changelog skill and releases"
     category: skill
-    paths: ["plugin/skills/changelog/**"]
+    paths: ["plugin/skills/changelog/**", "plugin/shared/changelog/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -254,7 +255,7 @@ areas:
   file-issue:
     title: "file-issue skill"
     category: skill
-    paths: ["plugin/skills/file-issue/**"]
+    paths: ["plugin/skills/file-issue/**", "plugin/shared/taxonomy/**"]
     workspace: []
     impliedBy: [do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -265,7 +266,7 @@ areas:
   reflect:
     title: "reflect and review-reflections skills"
     category: skill
-    paths: ["plugin/skills/reflect/**", "plugin/skills/review-reflections/**"]
+    paths: ["plugin/skills/reflect/**", "plugin/shared/reflection/**", "plugin/skills/review-reflections/**"]
     workspace: []
     impliedBy: [do-item, resolve-conflicts, drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -276,7 +277,7 @@ areas:
   resolve-conflicts:
     title: "resolve-conflicts skill"
     category: skill
-    paths: ["plugin/skills/resolve-conflicts/**"]
+    paths: ["plugin/skills/resolve-conflicts/**", "plugin/shared/conflicts/**"]
     workspace: []
     impliedBy: [drive-pr, do-item, changelog, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -287,7 +288,7 @@ areas:
   review:
     title: "review skill and its lenses"
     category: skill
-    paths: ["plugin/skills/review/**"]
+    paths: ["plugin/skills/review/**", "plugin/shared/review-lenses/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -408,7 +409,7 @@ areas:
   followup:
     title: "followup skill"
     category: skill
-    paths: ["plugin/skills/followup/**"]
+    paths: ["plugin/skills/followup/**", "plugin/shared/followup/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -419,7 +420,7 @@ areas:
   change-areas:
     title: "change-areas skill"
     category: skill
-    paths: ["plugin/skills/change-areas/**"]
+    paths: ["plugin/skills/change-areas/**", "plugin/shared/change-areas/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -586,11 +587,11 @@ areas:
         source:
           - "CHANGELOG.md"
           - ".config/jig.yaml"
-          - "plugin/skills/changelog/scripts/consumer-actions.ts"
+          - "plugin/shared/changelog/consumer-actions.ts"
           - "plugin/skills/changelog/scripts/consumer-actions-record.ts"
-          - "plugin/skills/changelog/scripts/markdown-blocks.ts"
-          - "plugin/skills/changelog/scripts/formats.ts"
-          - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/shared/changelog/markdown-blocks.ts"
+          - "plugin/shared/changelog/formats.ts"
+          - "plugin/shared/changelog/config.ts"
           - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
@@ -1033,7 +1034,7 @@ areas:
           - "plugin/skills/steward/SKILL.md"
           - "plugin/skills/drive-pr/SKILL.md"
           - "plugin/skills/drive-pr/scripts/drive-status.ts"
-          - "plugin/skills/drive-pr/scripts/lib/outcome.ts"
+          - "plugin/shared/drive/outcome.ts"
           - "plugin/skills/drive-pr/scripts/drive.ts"
           - "plugin/skills/drive-pr/scripts/lib/driver/**"
           - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
@@ -1103,13 +1104,13 @@ areas:
           - "plugin/shared/rule-matcher-values.ts"
           - "plugin/shared/shapes.ts"
           - "plugin/shared/time.ts"
-          - "plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts"
+          - "plugin/shared/tracker/facets/facet-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/ledger-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
-          - "plugin/skills/reflect/scripts/lib/event-shapes.ts"
+          - "plugin/shared/reflection/event-shapes.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/decisions/answer-normalize.ts"
           - "plugin/shared/decisions/decision-values.ts"

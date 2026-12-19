@@ -1,7 +1,7 @@
 /**
  * The tracker side of /jig:plan-epic: reading an epic into a snapshot, and
  * the list of open epics a sweep ranks. Every read is a call of the tracker
- * port (`do-item/scripts/lib/tracker/port.ts`), which gives it the adapter's
+ * port (`shared/tracker/port.ts`), which gives it the adapter's
  * own transport, budget and failure classes; this module adds no request of
  * its own.
  *
@@ -19,7 +19,7 @@ import type {
   IssueRelation,
   PoolIssue,
   Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import {
   type Child,
   type IssueRef,

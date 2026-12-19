@@ -4,14 +4,11 @@
  * step waiting on its predecessors names the predecessor instead.
  */
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import {
   renderExecutionPlan,
   type ExecutionPlan,
-} from "../../skills/do-item/scripts/lib/execution-plan.ts";
+} from "../../shared/pickup/execution-plan.ts";
 import { readServedPickups } from "../lib/sources/served.ts";
 import { dropRepeatedItemNeeds } from "../lib/sources/served-repo.ts";
 import { buildLine } from "../lib/line.ts";

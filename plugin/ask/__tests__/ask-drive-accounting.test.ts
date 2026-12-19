@@ -86,7 +86,7 @@ it.each(["pipe", "ignore", "inherit"] as const)(
       const listing = join(root, "listing.ts");
       writeFileSync(
         listing,
-        `import { run, tsArgv } from ${JSON.stringify(join(import.meta.dir, "../../skills/drive-pr/scripts/lib/proc.ts"))};
+        `import { run, tsArgv } from ${JSON.stringify(join(import.meta.dir, "../../shared/drive/proc.ts"))};
       const helper = ${JSON.stringify(join(root, "middle.ts"))};
       const result = await run(tsArgv(helper, []), {stderr: ${JSON.stringify(stderrMode)}, timeoutSec: 10});
       if (result.code !== 0 || (${JSON.stringify(stderrMode)} !== "pipe" && result.stderr !== "")) process.exit(3);
@@ -141,10 +141,7 @@ it.each(["pipe", "ignore", "inherit"] as const)(
   },
 );
 
-for (const runner of [
-  "../../shared/proc.ts",
-  "../../skills/drive-pr/scripts/lib/proc.ts",
-]) {
+for (const runner of ["../../shared/proc.ts", "../../shared/drive/proc.ts"]) {
   it.each([0, 7])(
     `preserves ignored output with accounting in ${runner} (exit %i)`,
     async (code) => {

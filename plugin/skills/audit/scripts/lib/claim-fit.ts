@@ -11,7 +11,7 @@
 import {
   DEFAULT_DISPATCH_STATES,
   SERVED_OPEN_STATES,
-} from "../../../do-item/scripts/lib/dispatch-section.ts";
+} from "../../../../shared/pickup/dispatch-section.ts";
 import { at, type Finding } from "./schema.ts";
 
 type Config = Record<string, unknown>;

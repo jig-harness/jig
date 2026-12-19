@@ -14,10 +14,10 @@
  */
 
 import { setTimeout as sleepMs } from "node:timers/promises";
-import { readSignal } from "../../../do-item/scripts/lib/tracker/facets/bounds.ts";
-import type { FacetReadOptions } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { TrackerConfigError } from "../../../do-item/scripts/lib/tracker/config-error.ts";
-import { TrackerRequestError } from "../../../do-item/scripts/lib/tracker/port.ts";
+import { readSignal } from "../../../../shared/tracker/facets/bounds.ts";
+import type { FacetReadOptions } from "../../../../shared/tracker/port.ts";
+import { TrackerConfigError } from "../../../../shared/tracker/config-error.ts";
+import { TrackerRequestError } from "../../../../shared/tracker/port.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 /** What pacing reads the time from, and how it waits; tests pass their own. */

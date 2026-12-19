@@ -1,6 +1,6 @@
 /** Read every place an answer can be, then classify it through one parser. */
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall, ghRepoEnv } from "../proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../../shared/drive/proc.ts";
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import {

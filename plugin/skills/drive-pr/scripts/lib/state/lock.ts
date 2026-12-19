@@ -41,7 +41,7 @@ import {
   printCliErr,
   sleep,
   testPacing,
-} from "../cli.ts";
+} from "../../../../../shared/drive/cli.ts";
 import { type DriveDb, driveDb } from "./db.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
 

@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { assignedIssue, SLUG, TICK_STAGES, type World } from "./fixtures.ts";
 import { fromCopy, heldCopy, signedHub } from "./hub-copy-fixture.ts";
 import {

@@ -4,7 +4,7 @@ import { canonicalPr, resolveStateDir } from "./state/store.ts";
 import type { RecoveryRecord, RequestedRun } from "./cancelled-recovery.ts";
 import { labelRerunKey } from "./label-cancelled-runs.ts";
 import type { WorkflowRun } from "./status/workflow-runs.ts";
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 export async function observeCancellation(

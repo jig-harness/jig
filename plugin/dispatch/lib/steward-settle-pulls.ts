@@ -3,8 +3,8 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   bodyLinker,
   hasPullAssociation,
-} from "../../skills/do-item/scripts/lib/linked-pr.ts";
-import type { CommentFact } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/pickup/linked-pr.ts";
+import type { CommentFact } from "../../shared/tracker/port.ts";
 import type { ListedPr } from "./forge.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";

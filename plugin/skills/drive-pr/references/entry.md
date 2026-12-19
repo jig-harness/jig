@@ -232,7 +232,7 @@ could forge or forget.
      only after these positive checks:
      `bun "<skill-dir>/scripts/drive-state.ts" lease <PR>` names a pid,
      the process-check command printed in the refusal (from `pidCheckCommand`
-     in `scripts/lib/proc.ts`) confirms *your* session on the recorded host,
+     in `shared/drive/proc.ts`) confirms *your* session on the recorded host,
      and `bun "<skill-dir>/scripts/drives.ts"` lists no live drive on
      this PR. Use the printed command rather than choosing a host's process
      probe yourself. If the check cannot be completed, report the holder and

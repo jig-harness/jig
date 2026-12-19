@@ -24,10 +24,7 @@ import {
 import { isoFromMs } from "../../shared/time.ts";
 import { printable } from "../../ask/lib/render.ts";
 import { PAST_DEADLINE, within } from "../../ask/lib/reading.ts";
-import type {
-  Tracker,
-  TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker, TrackerUser } from "../../shared/tracker/port.ts";
 import type { Verb } from "./verbs.ts";
 
 /** The tick a send names as its reader when it woke none. */

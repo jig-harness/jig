@@ -44,9 +44,9 @@ import {
   DISMISS_REASONS,
   isDismissOutcome,
   readAlert,
-} from "./lib/code-scanning.ts";
-import { ghOrExit } from "./lib/gh.ts";
-import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
+} from "../../../shared/review-threads/code-scanning.ts";
+import { ghOrExit } from "../../../shared/review-threads/gh.ts";
+import { assertThreadPrOpen } from "../../../shared/review-threads/thread-liveness.ts";
 
 const LABEL = "dismiss-alert";
 const CLI = {

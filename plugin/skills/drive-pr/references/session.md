@@ -439,7 +439,7 @@ A fired deadline is an ordinary non-zero exit, and every caller treats it as an
 never permission to push. Widen a knob if a slow link makes one fire routinely;
 do not remove it.
 
-The deadline is implemented once per script family. `scripts/lib/proc.ts`
+The deadline is implemented once per script family. `shared/drive/proc.ts`
 is the chokepoint for this skill's scripts — the timer runs in the process that
 spawned the child. On Windows, tree enumeration uses the native process
 provider through PowerShell. The

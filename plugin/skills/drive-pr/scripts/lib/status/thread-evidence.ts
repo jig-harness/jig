@@ -1,9 +1,9 @@
-import { isTransparentFollowUp } from "../bot-confirmation.ts";
+import { isTransparentFollowUp } from "../../../../../shared/drive/bot-confirmation.ts";
 import {
   hasLeaveOpenMarker,
   hasNoOutcomeMarker,
   qualifyingOutcome,
-} from "../outcome.ts";
+} from "../../../../../shared/drive/outcome.ts";
 import type { UnresolvedThread } from "./evidence.ts";
 
 /**

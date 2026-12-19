@@ -26,7 +26,7 @@ import {
   withdrawAnnouncement,
 } from "./announce.ts";
 import { checkPattern } from "./merge-ready.ts";
-import { draftSkippingReviewers } from "./overlay.ts";
+import { draftSkippingReviewers } from "../../../../shared/drive/overlay.ts";
 import { readTimeline } from "./pr-timeline.ts";
 import {
   runTitleSays,

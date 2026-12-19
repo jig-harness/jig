@@ -21,14 +21,22 @@ import {
   expectSpawnExit,
 } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import * as review from "../../../shared/proc.ts";
-import * as drive from "../scripts/lib/proc.ts";
+import * as drive from "../../../shared/drive/proc.ts";
 
 it("re-exports the shared timeout reader rather than a copy", () => {
   expect(drive.readTimeoutEnv).toBe(review.readTimeoutEnv);
 });
 
 it("one forwarder per cancellation signal with both modules loaded", () => {
-  const driveProc = join(import.meta.dir, "..", "scripts", "lib", "proc.ts");
+  const driveProc = join(
+    import.meta.dir,
+    "..",
+    "..",
+    "..",
+    "shared",
+    "drive",
+    "proc.ts",
+  );
   const reviewProc = join(
     import.meta.dir,
     "..",
@@ -56,7 +64,15 @@ it("a deadlined child is cancelled through the shared registry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "proc-parity-"));
   const childFile = join(dir, "child.pid");
   const cancelFile = join(dir, "cancel");
-  const driveProc = join(import.meta.dir, "..", "scripts", "lib", "proc.ts");
+  const driveProc = join(
+    import.meta.dir,
+    "..",
+    "..",
+    "..",
+    "shared",
+    "drive",
+    "proc.ts",
+  );
   const childSource = `const fs=require("node:fs"); const file=${JSON.stringify(childFile)}; fs.writeFileSync(file+".tmp", String(process.pid)); fs.renameSync(file+".tmp", file); setInterval(() => {}, 1000);`;
   const parent = Bun.spawn(
     [
@@ -128,7 +144,7 @@ await p;`,
 
 it("uses the shared command-line boundary, so a shared refusal keeps its exit code", async () => {
   const sharedCli = await import("../../../shared/cli.ts");
-  const driveCli = await import("../scripts/lib/cli.ts");
+  const driveCli = await import("../../../shared/drive/cli.ts");
   expect(driveCli.ExitError).toBe(sharedCli.ExitError);
   expect(driveCli.runMain).toBe(sharedCli.runMain);
   expect(driveCli.fail).toBe(sharedCli.fail);

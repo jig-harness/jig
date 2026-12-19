@@ -8,10 +8,7 @@ import type { TickReceipt } from "../receipts.ts";
 import { assignedIssue, SLUG, type World, world } from "./fixtures.ts";
 import { account, dispatchState, machineFile } from "./launch-fixtures.ts";
 
-const TRACKER = resolve(
-  import.meta.dir,
-  "../../skills/do-item/scripts/lib/tracker",
-);
+const TRACKER = resolve(import.meta.dir, "../../shared/tracker");
 const DISPATCH = resolve(import.meta.dir, "..");
 const SHARED = resolve(import.meta.dir, "../../shared");
 type Kind = "claimed" | "assigner" | "marker";

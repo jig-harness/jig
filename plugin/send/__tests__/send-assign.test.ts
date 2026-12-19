@@ -141,8 +141,8 @@ const OBSERVE_PICKUP_CONDITIONS = `
 import { report } from ${at("../../dispatch/__tests__/line-fixtures.ts")};
 import { personPickupHolds } from ${at("../../dispatch/lib/person-pickup-holds.ts")};
 import { readPickupConditions } from ${at("../../dispatch/lib/tick-pickup-conditions.ts")};
-import { openTracker } from ${at("../../skills/do-item/scripts/lib/tracker/index.ts")};
-import { trackerConfigFrom } from ${at("../../skills/do-item/scripts/lib/tracker/config.ts")};
+import { openTracker } from ${at("../../shared/tracker/index.ts")};
+import { trackerConfigFrom } from ${at("../../shared/tracker/config.ts")};
 const [slug, root, checkout] = process.argv.slice(1);
 const holds = personPickupHolds(slug, root);
 if (!holds.ok) throw new Error(holds.failure.reason);

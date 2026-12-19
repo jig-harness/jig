@@ -151,8 +151,8 @@
  */
 
 import { consumerRoot, readRemoteName } from "../../../shared/consumer.ts";
-import { verifyRemoteIsPrRepo } from "./lib/base-drift.ts";
-import { runMain } from "./lib/cli.ts";
+import { verifyRemoteIsPrRepo } from "../../../shared/drive/base-drift.ts";
+import { runMain } from "../../../shared/drive/cli.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
   ghCall,
@@ -161,7 +161,7 @@ import {
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   resolvePr,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   categoryOfRecord,
   type LabelledRecord,

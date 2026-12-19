@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import {
   deferralClient,
   deferralEnvironment,
-} from "../scripts/lib/tracker/linear-deferral.ts";
-import { httpTransport } from "../scripts/lib/tracker/linear-transport.ts";
+} from "../../../shared/tracker/linear-deferral.ts";
+import { httpTransport } from "../../../shared/tracker/linear-transport.ts";
 
 test("deferral uses adapter response parsing and refuses a malformed data object", async () => {
   let calls = 0;

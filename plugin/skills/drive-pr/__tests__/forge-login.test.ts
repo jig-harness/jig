@@ -13,7 +13,7 @@ for (const budget of ["on", "off"]) {
         `
           import { setDefaultLedgerPath } from ${JSON.stringify(join(SCRIPTS, "../../../shared/outbound/ledger.ts"))};
           import { reuseForgeIdentity } from ${JSON.stringify(join(SCRIPTS, "../../../shared/outbound/github-budget.ts"))};
-          import { ghCall } from ${JSON.stringify(join(SCRIPTS, "lib/proc.ts"))};
+          import { ghCall } from ${JSON.stringify(join(import.meta.dir, "../../../shared/drive/proc.ts"))};
           import { resolveLogin } from ${JSON.stringify(join(SCRIPTS, "lib/state/ledger-forge.ts"))};
           setDefaultLedgerPath(${JSON.stringify(join(forge.dir, "budget.sqlite"))});
           reuseForgeIdentity();

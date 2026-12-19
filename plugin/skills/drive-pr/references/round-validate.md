@@ -107,7 +107,7 @@ and therefore already tests this branch against the base's current tip: a
 that merge ref. Drift left alone until it becomes a conflict is a required-check
 blackout that widens for as long as the drive runs, and the round's own local
 gates were meanwhile validating a tree CI never sees. Full argument, and what
-was measured: `scripts/lib/base-drift.ts`.
+was measured: `shared/drive/base-drift.ts`.
 
 **Refresh dependencies after a base merge.** When `base-sync.ts` reports
 `action: "merged"`, run this before resolving or running the validation plan:

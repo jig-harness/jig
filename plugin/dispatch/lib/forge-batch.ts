@@ -51,7 +51,7 @@ import {
   sizeToKeep,
   startSize,
 } from "../../shared/outbound/paging.ts";
-import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghCall, ghRepoEnv } from "../../shared/drive/proc.ts";
 import { failedBy, outboundOf } from "../../shared/outbound/failure.ts";
 import { graphqlAnswer } from "../../shared/outbound/github.ts";
 import { checksFail } from "./automation.ts";

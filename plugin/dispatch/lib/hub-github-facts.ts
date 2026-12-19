@@ -12,8 +12,8 @@ import {
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
-import type { FacetStoreSeed } from "../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
-import type { DispatchRawIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { FacetStoreSeed } from "../../shared/tracker/dispatch-source.ts";
+import type { DispatchRawIssue } from "../../shared/tracker/port.ts";
 import type { HubReads } from "./hub-forge.ts";
 import type { HubHeld, HubHeldFact } from "./hub-tick.ts";
 

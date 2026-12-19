@@ -60,7 +60,7 @@ import type {
   DispatchRawIssue,
   DispatchSource,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import type { HubNotServed } from "./hub-forge.ts";
 import { registerDirectTracker } from "./hub-github-tracker.ts";
 import type { HubHeld, HubReadSlot, HubTick } from "./hub-tick.ts";

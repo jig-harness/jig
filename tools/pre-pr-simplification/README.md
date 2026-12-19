@@ -25,7 +25,7 @@ The simplification challenge uses Jig's
 [review lens](../../GLOSSARY.md#review-lens) contract directly:
 
 - `lenses/LENS-001-simplification.md` follows the repository lens format
-  validated by `plugin/skills/review/scripts/lens-file.ts` (`parseLens`).
+  validated by `plugin/shared/review-lenses/lens-file.ts` (`parseLens`).
 - `study.ts --lens-views` runs `selectLens` and `lensBrief` to produce the
   simplification brief on matching diffs.
 - `findings.ts` applies `rate()` from `lens-verdict.ts` so every finding stays

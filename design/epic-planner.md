@@ -21,7 +21,7 @@ This is the design of [plan.md](plan.md) item 56. Of the
 removes a blocker (`unrelate`), the planner is the skill at
 `plugin/skills/plan-epic/`, and it keeps a plan current. Steps 3 to 5 and 7
 are open. The reader side is:
-`plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
+`plugin/shared/pickup/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
 `plugin/dispatch/lib/sources/served-plan.ts` (the dispatcher's) and
@@ -143,7 +143,7 @@ structure hash no longer matches the tracker.
 | The priority rule | Moves as it is, written through the priority facet's store ([Tracker facets chapter](../plugin/protocol/tracker-facets.md#stores)); the declared priorities that Task 4 of #1177 designs decide whether a ranker reads the rule or replaces it |
 | `sweep` | Moves as it is, over the repository's tracker scope |
 | The tracker client | Replaced by Jig's tracker interface (below) |
-| Its own copy of the `execution-plan-v1` writer | Joins Jig's format module, which stays in `plugin/skills/do-item/scripts/lib/execution-plan.ts`; the planner imports it by its sibling path, as `file-issue` imports the tracker, so one module holds the reader and the writer and nothing under `plugin/shared/` imports a skill |
+| Its own copy of the `execution-plan-v1` writer | Joins Jig's format module, which stays in `plugin/shared/pickup/execution-plan.ts`; the planner imports it by its sibling path, as `file-issue` imports the tracker, so one module holds the reader and the writer and nothing under `plugin/shared/` imports a skill |
 | Fixed label names (`hitl`, `manual-ops`, `epic`, the area label prefix) | Read from `issue_tracker.labels` and the change-area catalog's tracker labels |
 | The check that an operator's step after a merge is complete, read from the consumer's own ledger of out-of-tree work | Becomes an optional command the repository declares (`plan_epic.ops_check_command`), as #303 records; Jig keeps no such ledger ([LIFECYCLE.md](../docs/LIFECYCLE.md), ops drain). The command runs without a shell, gets the child's key as its one argument, has a bounded run time, and prints one JSON line `{"complete": true|false, "evidence": "<text>"}`; only `complete: true` with evidence lets the planner propose the closure, as an approval row. Any other result (`false`, an empty or malformed line, a non-zero exit, a timeout) keeps the child open and is reported. Without the command, a child waiting on an operator step is never closed by the planner |
 | The handoff from filing: comments that carry a filing's judgment before the children have keys | Moves as it is, read only; a later step has `/jig:file-issue` write it |
@@ -154,7 +154,7 @@ structure hash no longer matches the tracker.
 ### Through Jig's tracker interface
 
 The planner reads and writes only through the tracker port
-(`plugin/skills/do-item/scripts/lib/tracker/port.ts`), so it works on
+(`plugin/shared/tracker/port.ts`), so it works on
 GitHub Issues, Linear and Jira alike.
 
 | What it needs | The port today |

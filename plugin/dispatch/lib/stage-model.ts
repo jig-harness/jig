@@ -32,7 +32,7 @@ import {
   workBatchModelCell,
   type Stage,
   type Tier,
-} from "../../skills/do-item/scripts/lib/routing.ts";
+} from "../../shared/pickup/routing.ts";
 
 /** The environment the host's layers are read from. */
 type Env = Record<string, string | undefined>;

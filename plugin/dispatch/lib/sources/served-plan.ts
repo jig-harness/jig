@@ -1,4 +1,4 @@
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import { planMergeEvidence, type PlanMergeReader } from "./plan-merges.ts";
 /** Execution-plan eligibility is shared with interactive pickup; absent merge proof holds a conflict. */
 import {
@@ -9,7 +9,7 @@ import {
   readExecutionPlan,
   type LiveIssue,
   type ExecutionPlan,
-} from "../../../skills/do-item/scripts/lib/execution-plan.ts";
+} from "../../../shared/pickup/execution-plan.ts";
 import { failureText } from "../../../shared/failure-text.ts";
 import { PERSON_HOLD } from "../queue-rank.ts";
 

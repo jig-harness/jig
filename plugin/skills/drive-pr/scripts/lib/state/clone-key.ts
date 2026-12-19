@@ -28,7 +28,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ExitError, fail, writeCliStderr } from "../cli.ts";
+import {
+  ExitError,
+  fail,
+  writeCliStderr,
+} from "../../../../../shared/drive/cli.ts";
 import {
   createExclusiveDurable,
   ExclusiveDurabilityUnconfirmed,

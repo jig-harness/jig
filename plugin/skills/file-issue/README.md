@@ -406,8 +406,8 @@ The body is written for a reader who arrives after the code has moved
 | `scripts/lib/move.ts`, `scripts/lib/move-record.ts` | The move's phases and its record |
 | `scripts/lib/pace.ts` | How the sweep and the move pace their writes and report a failure |
 | `scripts/lib/sections.ts` | The `issue_tracker.facets` sections a move goes between |
-| `scripts/lib/taxonomy.ts` | The schema and the lint's rules |
-| `scripts/lib/validate.ts` | The validator's rules |
+| `shared/taxonomy/taxonomy.ts` | The schema and the lint's rules |
+| `shared/taxonomy/validate.ts` | The validator's rules |
 | `templates/issue-body.md` | The issue body skeleton |
 | `__tests__/` | The self-tests, with good and bad taxonomy fixtures |
 

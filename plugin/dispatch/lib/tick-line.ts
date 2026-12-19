@@ -94,8 +94,8 @@ import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/set
 import { receiptJson, type TickReceipt } from "../receipts.ts";
 import type { ClaimedItem, DrivenPr, RepoReport, WantedItem } from "./types.ts";
 import { workLinks } from "../../skills/followup/scripts/lib/work-links.ts";
-import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { IssueKeys } from "../../shared/tracker/keys.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 
 type VisibilityTracker = Pick<Tracker, "sharesVisibility">;
 import { parseMs } from "../../shared/time.ts";

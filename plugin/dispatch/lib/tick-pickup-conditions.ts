@@ -8,7 +8,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { readPrLiveness } from "../../shared/gh-conditional.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import {
   personPickupHolds,
   settlePickupHold,

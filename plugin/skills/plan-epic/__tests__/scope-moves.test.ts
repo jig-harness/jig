@@ -33,7 +33,7 @@ import {
 } from "../scripts/lib/settings.ts";
 import type { StartEvidence } from "../scripts/lib/start-evidence.ts";
 import type { ReadContext } from "../scripts/lib/tracker-read.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 import { memoryIssue, memoryState } from "./memory-tracker.ts";

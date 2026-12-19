@@ -16,7 +16,7 @@ import {
   reviewerExpected,
   skipNoticeMarker,
   stickyMarker,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 import { checkPattern } from "../merge-ready.ts";
 import {
   listingCutShort,
@@ -33,7 +33,7 @@ import {
 export type { CheckRun } from "./commit-observations.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { parseSummaryReportLite } from "../../../../../shared/summary-compact.ts";
-import { ghCall } from "../proc.ts";
+import { ghCall } from "../../../../../shared/drive/proc.ts";
 import {
   runListUnresolvedThreads,
   runSummaryFindings,

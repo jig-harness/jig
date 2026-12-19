@@ -69,9 +69,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRemoteName } from "../../../shared/consumer.ts";
 import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
-import { fail, isDigits, isGitSha, runMain, sleep } from "./lib/cli.ts";
-import { ghCall, git, readTimeoutEnv, resolvePr, run } from "./lib/proc.ts";
-import { repoOfUrl } from "./lib/repo-url.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  runMain,
+  sleep,
+} from "../../../shared/drive/cli.ts";
+import {
+  ghCall,
+  git,
+  readTimeoutEnv,
+  resolvePr,
+  run,
+} from "../../../shared/drive/proc.ts";
+import { repoOfUrl } from "../../../shared/drive/repo-url.ts";
 import {
   assertRemoteMutationAllowed,
   assertTreeMutationAllowed,

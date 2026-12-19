@@ -3,9 +3,9 @@ import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { readPickups } from "../../../dispatch/lib/sources/tracker.ts";
 import { readServedPickups } from "../../../dispatch/lib/sources/served.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import { startForLine } from "../scripts/lib/tracker/start-for-line.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { startForLine } from "../../../shared/tracker/start-for-line.ts";
 import {
   conn,
   gitHub,

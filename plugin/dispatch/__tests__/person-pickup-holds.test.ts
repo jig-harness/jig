@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { personPickupBlock } from "../lib/person-pickup-holds.ts";
 import type { LaunchRecord } from "../lib/launches.ts";
 import { pool } from "../lib/pool.ts";

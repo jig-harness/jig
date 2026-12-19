@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { GitHubApiError } from "../scripts/lib/tracker/github/transport.ts";
+import { GitHubApiError } from "../../../shared/tracker/github/transport.ts";
 import {
   type Call,
   conn,

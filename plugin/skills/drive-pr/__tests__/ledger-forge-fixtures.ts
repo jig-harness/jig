@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { type Ledger, renderLedger } from "../scripts/lib/state/ledger.ts";
 import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 

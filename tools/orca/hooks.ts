@@ -18,12 +18,9 @@ import {
   userLayerEnabled,
   valueAt,
 } from "../../plugin/shared/config-layers.ts";
-import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../plugin/skills/reflect/scripts/lib/context.ts";
-import {
-  readJournal,
-  unsent,
-} from "../../plugin/skills/reflect/scripts/lib/journal.ts";
-import { expandPathWith } from "../../plugin/skills/reflect/scripts/lib/settings.ts";
+import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../plugin/shared/reflection/context.ts";
+import { readJournal, unsent } from "../../plugin/shared/reflection/journal.ts";
+import { expandPathWith } from "../../plugin/shared/reflection/settings.ts";
 import {
   CREATE_HOOK_CLAIM,
   CREATE_HOOK_MARK,

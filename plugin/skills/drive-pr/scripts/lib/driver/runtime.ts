@@ -1,6 +1,6 @@
 /** Process-lifetime state shared by cancellation, heartbeat callbacks and round phases. */
 import type { ProbeStop } from "../status/probe-stop.ts";
-import type { RunHandle } from "./../proc.ts";
+import type { RunHandle } from "../../../../../shared/drive/proc.ts";
 
 interface DriverRuntime {
   /** The status probe report this driver stopped on. */

@@ -16,12 +16,9 @@ import {
   text,
   trackerOf,
   withTrusted,
-} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
-import type { TrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import type {
-  CanonicalState,
-  PoolQuery,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/pickup/dispatch-section.ts";
+import type { TrackerConfig } from "../../shared/tracker/config.ts";
+import type { CanonicalState, PoolQuery } from "../../shared/tracker/port.ts";
 import { unknownKeys } from "../../shared/unknown-keys.ts";
 import { duration } from "./machine-config.ts";
 import { parseOverlap } from "./overlap-config.ts";

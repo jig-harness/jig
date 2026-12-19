@@ -7,7 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { parseMs } from "../../../shared/time.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import { computeChangeset } from "../scripts/lib/changeset.ts";
 import { lint } from "../scripts/lib/lint.ts";
 import type { Child, Plan, Snapshot } from "../scripts/lib/model.ts";

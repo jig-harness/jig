@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { OutboundError, outboundOf } from "../../shared/outbound/failure.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { trackerWriter } from "../lib/plan.ts";
 import {
   pullRequest,

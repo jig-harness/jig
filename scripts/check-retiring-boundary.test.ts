@@ -15,14 +15,12 @@ import {
   chainTo,
   checkRetiringBoundary,
   closureOf,
-  importGraph,
-  importsOf,
   isRetiring,
   judge,
   keptToRetiring,
   readAllowList,
-  resolveImport,
 } from "./check-retiring-boundary.ts";
+import { importGraph, importsOf, resolveImport } from "./import-graph.ts";
 
 const root = join(import.meta.dir, "..");
 const temporary: string[] = [];
@@ -388,13 +386,11 @@ describe("the local state's import closure", () => {
   });
 
   const SERVED_CLAIM =
-    "plugin/skills/do-item/scripts/lib/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts";
+    "plugin/shared/pickup/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts";
 
   test("the claim-marker code reaches retiring code only through the one served-parents read the dispatcher's deletion removes", () => {
     const roots = paths.filter((p) =>
-      /^plugin\/skills\/do-item\/scripts\/lib\/claim-(?:marker|token|settings)\.ts$/.test(
-        p,
-      ),
+      /^plugin\/shared\/pickup\/claim-(?:marker|token|settings)\.ts$/.test(p),
     );
     // `claim-token.ts` re-reads a served claim through `served-claim.ts`,
     // which asks the dispatcher's served-parents module whether a parent plan
@@ -405,18 +401,17 @@ describe("the local state's import closure", () => {
 
   test("the follow-up skill's scripts reach retiring code only through the edges the list removes later", () => {
     const roots = paths.filter(
-      (p) => code(p) && p.startsWith("plugin/skills/followup/scripts/"),
+      (p) =>
+        code(p) &&
+        (p.startsWith("plugin/skills/followup/scripts/") ||
+          p.startsWith("plugin/shared/followup/")),
     );
-    // The tracker command's pickup-claim table and served-claim read (#3657)
-    // and the machine file's reader behind the start rules and the routed
-    // Linear transport (#3651); nothing else.
+    // The machine file's reader behind the routed Linear transport (#3651);
+    // nothing else.
     const expected = [
-      "plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts",
-      SERVED_CLAIM,
-      "plugin/skills/do-item/scripts/lib/start-command.ts -> plugin/dispatch/lib/machine-config.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts",
+      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts",
+      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts",
+      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts",
     ];
     expect(crossings(roots).sort()).toEqual([...expected].sort());
     expect(reachedRetiring(roots, expected)).toEqual([]);
@@ -432,7 +427,7 @@ describe("the local state's import closure", () => {
       "plugin/shared/pickup-refusal.ts",
       "plugin/shared/pickup-wait-for.ts",
       "plugin/shared/unknown-keys.ts",
-      "plugin/skills/do-item/scripts/lib/dispatch-section.ts",
+      "plugin/shared/pickup/dispatch-section.ts",
       "plugin/skills/drive-pr/scripts/lib/default-branch.ts",
       "plugin/skills/drive-pr/scripts/lib/default-branch-labels.ts",
       "plugin/skills/followup/scripts/lib/work-links.ts",

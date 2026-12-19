@@ -22,7 +22,7 @@ import {
   forgetMissingCredentials,
   NOTE_HOLDS_MS,
 } from "../../../shared/outbound/missing-credential.ts";
-import { cliTransport } from "../scripts/lib/tracker/linear-transport.ts";
+import { cliTransport } from "../../../shared/tracker/linear-transport.ts";
 
 const roots: string[] = [];
 afterEach(() => {

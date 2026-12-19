@@ -237,7 +237,7 @@ nothing in this page's decision changes, and no new gate is owed.
 
 ## Note: the existing parity copies have no drift gate
 
-Recorded because it is the cost any future vendoring would inherit. `scripts/lib/cli.ts` and `scripts/lib/proc.ts`
+Recorded because it is the cost any future vendoring would inherit. `shared/drive/cli.ts` and `shared/drive/proc.ts`
 exist in both skills as deliberate parity copies — supersets of each other rather
 than byte-identical, since each skill's own needs have grown them apart — and
 **no gate fails when they drift**. A fix landing in one is ported to the

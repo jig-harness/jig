@@ -7,7 +7,7 @@
  */
 import { configSource } from "../../../../shared/consumer.ts";
 import { DecodeError } from "../../../../shared/guards.ts";
-import { readOptionalOverlay } from "./overlay.ts";
+import { readOptionalOverlay } from "../../../../shared/drive/overlay.ts";
 
 /** The round ceiling when `drive.max_total_rounds` is not set. */
 export const DEFAULT_MAX_TOTAL_ROUNDS = 8;

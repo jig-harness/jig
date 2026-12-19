@@ -6,7 +6,7 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   parseObligations,
   runObligations,
-} from "../scripts/lib/obligations.ts";
+} from "../../../shared/conflicts/obligations.ts";
 import { CONFIG_COMBINED, mergeConflict, Scratch } from "./scratch.ts";
 
 /**

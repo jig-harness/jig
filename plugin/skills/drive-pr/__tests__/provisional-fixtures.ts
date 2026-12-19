@@ -29,7 +29,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { copyEmptyRepo } from "./scratch-repo-templates.ts";

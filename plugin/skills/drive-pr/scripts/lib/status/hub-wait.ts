@@ -54,7 +54,7 @@ import {
   type WatchAnswer,
   watchPull,
 } from "../../../../../hub/host/watch.ts";
-import { reviewerPollMaxSeconds } from "../overlay.ts";
+import { reviewerPollMaxSeconds } from "../../../../../shared/drive/overlay.ts";
 import type { StatusReport } from "./evaluate.ts";
 import { type HubReads, hubReadsFor } from "./hub-copy.ts";
 import {

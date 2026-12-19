@@ -1,9 +1,9 @@
 /** Confirm historical reviewer evidence independently of a drive ledger. */
 import { OVERLAY_RELPATH } from "../../../../shared/config-layers.ts";
 import { proveBaseMerge } from "./base-merge-proof.ts";
-import { isGitSha } from "./cli.ts";
+import { isGitSha } from "../../../../shared/drive/cli.ts";
 import type { ReadyRules } from "./merge-ready.ts";
-import { git, gitIdentityEnv } from "./proc.ts";
+import { git, gitIdentityEnv } from "../../../../shared/drive/proc.ts";
 import { checkRunsFor, type CheckRun } from "./status/commit-observations.ts";
 
 export async function basePreservesReview(

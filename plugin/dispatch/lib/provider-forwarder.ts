@@ -28,7 +28,7 @@ import {
 import { failureFields, swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { codexProfileRoutingArgProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+import { codexProfileRoutingArgProblem } from "../../shared/drive/codex-pass-args.ts";
 import type { LaunchRecord } from "./launches.ts";
 import { claudeSettingsBaseUrl } from "./provider-default-route.ts";
 import {

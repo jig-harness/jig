@@ -9,10 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { decisionDigest } from "../../shared/decisions/digest.ts";
 import { recordsWanted, releaseEnded } from "../lib/actions/pickup-hold.ts";

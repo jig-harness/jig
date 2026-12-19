@@ -38,7 +38,7 @@ import type {
   DispatchRawIssue,
   DispatchSource,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import type { HubNotServed, HubReads } from "./hub-forge.ts";
 import {
   canonicalKey,

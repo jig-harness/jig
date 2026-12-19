@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { PendingParent } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { PendingParent } from "../../../shared/tracker/port.ts";
 import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
 import { TYPES } from "../../do-item/__tests__/jira-facet-fixtures.ts";
 import {
@@ -102,7 +102,7 @@ describe("--check-tracker with a pending parent", () => {
     const { code, out } = await capture(
       stub(draft({ type: "docs" }), async () => {
         const { TrackerRequestError } = await import(
-          "../../do-item/scripts/lib/tracker/port.ts"
+          "../../../shared/tracker/port.ts"
         );
         throw new TrackerRequestError("refused", "no child there");
       }),

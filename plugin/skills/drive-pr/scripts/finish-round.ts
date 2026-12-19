@@ -166,10 +166,19 @@ import { retryAttempts } from "../../../shared/retry.ts";
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isTransparentFollowUp } from "./lib/bot-confirmation.ts";
+import { isTransparentFollowUp } from "../../../shared/drive/bot-confirmation.ts";
 import { applyCommitPrefix } from "./lib/commit-prefix-step.ts";
-import { fail, isDigits, isGitSha, runMain, short } from "./lib/cli.ts";
-import { hasLeaveOpenMarker, qualifyingOutcome } from "./lib/outcome.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  runMain,
+  short,
+} from "../../../shared/drive/cli.ts";
+import {
+  hasLeaveOpenMarker,
+  qualifyingOutcome,
+} from "../../../shared/drive/outcome.ts";
 import { threadAwaitsAlert } from "./lib/scanner-sweep-guard.ts";
 import {
   ciHoldTimeoutSeconds,
@@ -181,7 +190,7 @@ import {
   run,
   tsArgv,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { runListUnresolvedThreads } from "./lib/rrc-scripts.ts";
 import { runDriveStatus } from "./lib/run-drive-status.ts";

@@ -60,7 +60,7 @@ import {
   reviewerEvidence,
   reviewerExpected,
   reviewerLabel,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 import { withObservedEvaluation } from "../gh-conditional.ts";
 import { readSummaryReport } from "../../summary-findings.ts";
 import {

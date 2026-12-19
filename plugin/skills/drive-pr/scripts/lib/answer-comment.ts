@@ -12,7 +12,7 @@
  */
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { ghCall, ghRepoEnv } from "./proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../shared/drive/proc.ts";
 import { ANSWER_TEXT_MAX } from "../../../../shared/decisions/answer-limits.ts";
 import { answerTextFault } from "../../../../shared/decisions/answer-text.ts";
 import {

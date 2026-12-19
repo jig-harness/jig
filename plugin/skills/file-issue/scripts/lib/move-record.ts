@@ -25,12 +25,12 @@ import {
 import { dirname } from "node:path";
 import { validateRecordContents } from "./move-record-validation.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import type { FacetEntries } from "../../../do-item/scripts/lib/tracker/facets/config.ts";
+import type { FacetEntries } from "../../../../shared/tracker/facets/config.ts";
 import {
   FACETS,
   type Facet,
   type FacetStoreKind,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 
 export const MOVE_RECORD_KIND = "facet-move";
 export const MOVE_RECORD_VERSION = 1;

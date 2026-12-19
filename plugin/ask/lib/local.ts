@@ -42,10 +42,7 @@ import { type ReadRecord, readLaunches } from "../../dispatch/lib/launches.ts";
 import { type LogRow, rowsFor } from "../../dispatch/lib/log.ts";
 import { readOnlyStateDb, statePath } from "../../dispatch/lib/state.ts";
 import { stateRoot } from "../../dispatch/receipts.ts";
-import {
-  remoteUrl,
-  repoFromRemote,
-} from "../../skills/do-item/scripts/lib/tracker/github/refs.ts";
+import { remoteUrl, repoFromRemote } from "../../shared/tracker/github/refs.ts";
 import type { CiHoldDiagnosis } from "../../skills/drive-pr/scripts/lib/ci-hold-diagnosis.ts";
 import { PAST_DEADLINE, type Reading } from "./reading.ts";
 

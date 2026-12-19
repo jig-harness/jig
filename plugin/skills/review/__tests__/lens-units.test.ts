@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { DiffError, diffLines, unquote } from "../scripts/diff-lines.ts";
+import {
+  DiffError,
+  diffLines,
+  unquote,
+} from "../../../shared/review-lenses/diff-lines.ts";
 import {
   EffectiveDiffError,
   effectiveDiff,
@@ -9,13 +13,16 @@ import {
   gitVersionProblem,
 } from "../scripts/effective-diff.ts";
 import { lensBrief } from "../scripts/lens-brief.ts";
-import { LensConfigError, parseLens } from "../scripts/lens-file.ts";
+import {
+  LensConfigError,
+  parseLens,
+} from "../../../shared/review-lenses/lens-file.ts";
 import {
   firstMatch,
   parseLensConfig,
   requireKnownIds,
   selectLens,
-} from "../scripts/lens-selection.ts";
+} from "../../../shared/review-lenses/lens-selection.ts";
 import { lensesLine, rate, tier3, verdict } from "../scripts/lens-verdict.ts";
 import { options, refusal } from "../scripts/select-lenses.ts";
 import { decode, renderText, summarize } from "../scripts/summarize-lenses.ts";

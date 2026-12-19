@@ -7,7 +7,7 @@ import { ciRepairSettings } from "../../../../shared/ci-status.ts";
 import { configSource } from "../../../../shared/consumer.ts";
 import { DecodeError } from "../../../../shared/guards.ts";
 import { attempt, ok, type Outcome } from "../../../../shared/outcome.ts";
-import { readOptionalOverlay } from "./overlay.ts";
+import { readOptionalOverlay } from "../../../../shared/drive/overlay.ts";
 
 /**
  * Configuration that controls a CI-repair delegate.  A driver reads the

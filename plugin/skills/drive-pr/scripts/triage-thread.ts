@@ -294,16 +294,27 @@
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, isDigits, readStdinAll, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  readStdinAll,
+  runMain,
+} from "../../../shared/drive/cli.ts";
 import {
   hasLeaveOpenMarker,
   LEAVE_OPEN_MARKER,
   LEAVE_OPEN_MARKER_PRODUCER_ENV,
   type Outcome,
   qualifyingOutcome,
-} from "./lib/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import { refuseOverrulingPersonThread } from "./lib/person-threads.ts";
-import { ghCall, readTimeoutEnv, resolvePr, run, tsArgv } from "./lib/proc.ts";
+import {
+  ghCall,
+  readTimeoutEnv,
+  resolvePr,
+  run,
+  tsArgv,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { refuseProvisional } from "./lib/provisional.ts";
 import {

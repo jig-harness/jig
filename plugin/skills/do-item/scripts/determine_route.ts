@@ -59,35 +59,37 @@ import {
   matchOne,
   reason,
 } from "../../../shared/rule-matcher.ts";
-import { applyImpliedClosure } from "../../change-areas/scripts/lib/resolve.ts";
-import type { ChangeAreaCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { applyImpliedClosure } from "../../../shared/change-areas/resolve.ts";
+import type { ChangeAreaCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import {
   taxonomyAt,
   taxonomySetting,
-} from "../../file-issue/scripts/lib/config.ts";
-import { lintTaxonomyFile } from "../../file-issue/scripts/lib/taxonomy.ts";
-import { declaresLabel } from "../../file-issue/scripts/lib/validate.ts";
+} from "../../../shared/taxonomy/config.ts";
+import { lintTaxonomyFile } from "../../../shared/taxonomy/taxonomy.ts";
+import { declaresLabel } from "../../../shared/taxonomy/validate.ts";
+import { determineAgents, loadCatalog } from "./determine_agent.ts";
 import {
   type AgentRouting,
   catalogPathFromOverlay,
-  determineAgents,
-  loadCatalog,
   areaOfLabel,
   parseAgentRouting,
-} from "./determine_agent.ts";
+} from "../../../shared/pickup/agent-routing.ts";
 import {
   deriveType,
   type IssueFacts,
   printDerived,
   typeSettings,
 } from "./determine_type.ts";
-import { runEntry } from "./lib/cli.ts";
-import { facetsOf, parseTrackerConfig } from "./lib/tracker/config.ts";
+import { runEntry } from "../../../shared/pickup/cli.ts";
+import {
+  facetsOf,
+  parseTrackerConfig,
+} from "../../../shared/tracker/config.ts";
 import {
   facetValueOf,
   type ResolvedFacet,
   usable,
-} from "./lib/tracker/facets/config.ts";
+} from "../../../shared/tracker/facets/config.ts";
 import {
   EFFORTS,
   type Effort,
@@ -102,12 +104,12 @@ import {
   TIER_TABLE,
   type Tier,
   undeclaredRaiseLabels,
-} from "./lib/routing.ts";
+} from "../../../shared/pickup/routing.ts";
 import {
   isDefaultType,
   UNKNOWN_TYPE,
   type WorkTypes,
-} from "./lib/work-types.ts";
+} from "../../../shared/pickup/work-types.ts";
 
 /** A mandatory review the item's labels reach: the area and its skills. */
 export interface Review {

@@ -1,9 +1,9 @@
 /** Initialize per-drive counters and repeat the round coordinator until it returns a terminal verdict. */
 import type { DriveLock } from "./locks.ts";
 
-import type { MarkReady } from "./../pr-policy.ts";
+import type { MarkReady } from "../../../../../shared/drive/pr-policy.ts";
 
-import { isDigits } from "./../cli.ts";
+import { isDigits } from "../../../../../shared/drive/cli.ts";
 
 import {
   ciRepairRounds,

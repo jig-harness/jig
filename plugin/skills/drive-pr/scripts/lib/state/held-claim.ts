@@ -6,7 +6,7 @@ import {
   testDelaySeconds,
   testStall,
   writeCliStdout,
-} from "../cli.ts";
+} from "../../../../../shared/drive/cli.ts";
 import type { Args } from "./args.ts";
 import {
   claimCreate,

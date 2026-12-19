@@ -12,7 +12,7 @@
 import {
   areasOf,
   type ChangeAreaCatalog,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
 import type { PathSummary } from "./report.ts";
 
 /** One area to serialize, and the hotspots that point at it. */

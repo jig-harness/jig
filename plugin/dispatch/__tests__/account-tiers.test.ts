@@ -30,7 +30,7 @@ import {
 } from "../lib/pickup-tier.ts";
 import { addProviderNeed } from "../lib/provider-allow.ts";
 import type { Action, RepoReport } from "../lib/types.ts";
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
 
 const localIt = process.platform === "win32" ? it.skip : it;
 

@@ -13,7 +13,7 @@ import {
   resolveAreas,
   seedGlobs,
   transitiveImpliedBy,
-} from "../scripts/lib/resolve.ts";
+} from "../../../shared/change-areas/resolve.ts";
 import { fakeGit, fixture } from "./helpers.ts";
 
 const catalog = fixture();

@@ -1,4 +1,4 @@
-import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { keyFromBranch } from "../../../shared/tracker/keys.ts";
 import { run, type RunResult } from "../../../shared/proc.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";

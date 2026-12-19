@@ -140,9 +140,9 @@ import {
   ANY_KEY_SOURCE,
   type IssueKeys,
   issueKeysOrNull,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/tracker/keys.ts";
 import { remoteName } from "../../../shared/consumer.ts";
-import { fail, runMain } from "./lib/cli.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
 import {
   anchorLine,
   declinedAtOf,
@@ -153,8 +153,11 @@ import {
   supersededCandidateInOwnPr,
 } from "./lib/escape.ts";
 import { baselineDocPath } from "./lib/escape-baseline.ts";
-import { DECLINED_OUTCOMES, type Outcome } from "./lib/outcome.ts";
-import { ghCall, git, gitIdentityEnv } from "./lib/proc.ts";
+import {
+  DECLINED_OUTCOMES,
+  type Outcome,
+} from "../../../shared/drive/outcome.ts";
+import { ghCall, git, gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import {
   type PrSample,
   resolveRepo,
@@ -1990,9 +1993,7 @@ async function main(): Promise<number> {
       anomaly: string;
     };
     try {
-      const mod = await import(
-        "../../resolve-review-comments/scripts/lib/ladder.ts"
-      );
+      const mod = await import("../../../shared/review-threads/ladder.ts");
       resolved = await mod.ladderDeclinePatterns();
     } catch (err) {
       return fail(

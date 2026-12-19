@@ -1,5 +1,5 @@
 /** The proposal's command-line values and its pool's de-duplication, read the same way by every mode. */
-import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../../shared/tracker/port.ts";
 import { Refusal } from "./errors.ts";
 
 /** `--<flag>`'s whole number, `fallback` when absent; any other value is refused with `usage`. */

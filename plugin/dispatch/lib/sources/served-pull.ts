@@ -3,12 +3,12 @@ import {
   EPIC_PICKUP_REASON,
   isEpicPickup,
 } from "../../../shared/epic-pickup.ts";
-import { PULL_DEPTH } from "../../../skills/do-item/scripts/lib/blocker-chain.ts";
+import { PULL_DEPTH } from "../../../shared/pickup/blocker-chain.ts";
 import type {
   IssueRelation,
   PoolIssue,
   QueueRelation,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { PERSON_HOLD, queueHold } from "../queue-rank.ts";
 import { otherRepoLabel, type RepoScope } from "./served-repo.ts";
 

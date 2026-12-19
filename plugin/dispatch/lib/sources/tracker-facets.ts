@@ -25,7 +25,7 @@ import type {
   FacetStores,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { failureText } from "../../../shared/failure-text.ts";
 import type { FacetRecord, FacetStoreLine } from "../types.ts";
 import { currentMs } from "../../../shared/time.ts";

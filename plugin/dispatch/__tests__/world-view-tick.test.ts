@@ -26,7 +26,7 @@ import type { TickReceipt } from "../receipts.ts";
 import type { ForgeRead } from "../lib/tick-forge.ts";
 import type { DrivenPr, LedgerClass } from "../lib/types.ts";
 import { keepStewardRun, submitStewardRecords } from "../lib/steward.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import { FRESHNESS_BOUND_MS, forgeFacts } from "../lib/world-view.ts";
 import { hubRetryPath } from "../lib/hub-budget-counts.ts";
 import { readLine } from "../lib/line-store.ts";

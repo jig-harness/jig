@@ -16,7 +16,7 @@ import {
 import { isRecord } from "../../shared/guards.ts";
 import { log } from "../../shared/log.ts";
 import { isMergeFact, type MergeFact } from "./merge-facts.ts";
-import type { PullFact } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import type { PullFact } from "../../shared/pickup/linked-pr.ts";
 import type { ThreadComments } from "../../skills/drive-pr/scripts/lib/thread-comments.ts";
 
 /** Lazy per-PR lookup table matching `Map.get`. */
