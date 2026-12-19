@@ -221,6 +221,12 @@ export class CommandTokens {
     );
   }
 
+  #isPending({ clientCorrelationId }: PendingEntry): boolean {
+    return this.#pending().some(
+      (entry) => entry.clientCorrelationId === clientCorrelationId,
+    );
+  }
+
   async #withIssueLock<T>(id: string, work: () => Promise<T>): Promise<T> {
     const locks = this.#locks;
     return locks
@@ -268,7 +274,8 @@ export class CommandTokens {
       `jig-relay-token-issue/${entry.clientCorrelationId}`,
       { ifAvailable: true },
       async (lock) => {
-        if (!lock) return;
+        // The issuing tab may have shown the token since the list was read.
+        if (!lock || !this.#isPending(entry)) return;
         await this.#revoke(tokenId, signal);
         revoked = true;
       },
@@ -285,22 +292,27 @@ export class CommandTokens {
     const clientCorrelationId = `relay-${randomHex(16)}`;
     this.#addPending(clientCorrelationId);
     try {
-      const issued = await this.#withIssueLock(clientCorrelationId, () =>
-        this.#viewer.change(
-          "viewer.token.issue",
-          {
-            idempotencyKey: randomHex(16),
-            clientCorrelationId,
-            label: this.#label.value.trim(),
-            tokenClass:
-              this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
-            capabilities: asked.filter((name) => granted.includes(name)),
-            ttlMs: Number(this.#hours.value) * 3_600_000,
-          },
-          signal,
-        ),
+      const issued = await this.#withIssueLock(
+        clientCorrelationId,
+        async () => {
+          const reply = await this.#viewer.change(
+            "viewer.token.issue",
+            {
+              idempotencyKey: randomHex(16),
+              clientCorrelationId,
+              label: this.#label.value.trim(),
+              tokenClass:
+                this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
+              capabilities: asked.filter((name) => granted.includes(name)),
+              ttlMs: Number(this.#hours.value) * 3_600_000,
+            },
+            signal,
+          );
+          // Still under the lock, so no other tab takes it for an orphan.
+          this.#removePending(clientCorrelationId);
+          return reply;
+        },
       );
-      this.#removePending(clientCorrelationId);
       this.#secret = issued.token;
       this.#label.value = "";
     } catch (error) {

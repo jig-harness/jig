@@ -450,9 +450,6 @@ export class PersonalWrites {
     this.#viewer = viewer;
     this.vault = vault;
     this.#page = page;
-    vault.subscribe(() => {
-      if (vault.state.status === "empty") this.#forgetSaved();
-    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -474,19 +471,6 @@ export class PersonalWrites {
     const saved = this.#persist();
     for (const listener of this.#listeners) listener();
     return saved;
-  }
-
-  #forgetSaved(): void {
-    this.#outcomes.clear();
-    this.#touched.clear();
-    const storage = this.#page.storage;
-    if (storage)
-      try {
-        storage.removeItem(OUTCOMES_KEY);
-      } catch (error) {
-        void error;
-      }
-    for (const listener of this.#listeners) listener();
   }
 
   /**
@@ -513,24 +497,32 @@ export class PersonalWrites {
     }
   }
 
-  #restore(): void {
+  #saved(): readonly Recovery[] {
     const storage = this.#page.storage;
     const parts = this.#identity && identityParts(this.#identity);
-    if (!storage || !parts) return;
+    if (!storage || !parts) return [];
     let raw: string | null;
     try {
       raw = storage.getItem(OUTCOMES_KEY);
     } catch (error) {
       void error;
-      return;
+      return [];
     }
     const scopes = raw === null ? undefined : readScopes(raw, STORE);
-    const recoveries = scopes ? scopeItems(scopes, parts[0], parts[1]) : [];
-    for (const recovery of recoveries)
+    return scopes ? scopeItems(scopes, parts[0], parts[1]) : [];
+  }
+
+  /** Takes over saved attempts that this page has no outcome of its own for. */
+  #restore(subject?: string): void {
+    for (const recovery of this.#saved()) {
+      if (subject !== undefined && recovery.subject !== subject) continue;
+      const state = this.#outcomes.get(recovery.subject)?.state;
+      if (state !== undefined && state !== "refused") continue;
       this.#outcomes.set(recovery.subject, {
         state: "unknown",
         attempt: restoredAttempt(recovery),
       });
+    }
   }
 
   outcome(subject: string): Outcome | undefined {
@@ -1006,6 +998,8 @@ export class PersonalWrites {
   }
 
   #requireSettled(subject: string): void {
+    // Another tab may have left this one uncertain since the page opened.
+    this.#restore(subject);
     const state = this.#outcomes.get(subject)?.state;
     if (state === "sent") refuse("Already sent from this page.");
     if (state === "unknown")

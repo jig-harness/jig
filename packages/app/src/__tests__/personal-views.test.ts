@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { CommandTokens } from "../command-tokens.ts";
 import { HubActions } from "../hub-actions.ts";
 import { InboxView } from "../inbox-view.ts";
-import { ViewerRefusal } from "../protocol.ts";
+import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
 import { WorkList } from "../work-list.ts";
 import { NOW, scope, snapshot } from "./fixtures.ts";
@@ -421,6 +421,23 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
   expect(sent[3]).toEqual(sent[2]);
 });
 
+test("a Hub that is recovering is named as the reason a request fails", async () => {
+  const fixture = await writesFixture();
+  Object.defineProperty(fixture.viewer, "change", {
+    value: () => Promise.reject(new ViewerError("recovery-paused")),
+  });
+  const actions = new HubActions(fixture.viewer);
+  actions.update(fixture.state, issue);
+  const reason = actions.root.querySelector("input");
+  if (!reason) throw new Error("Reason unavailable");
+  reason.value = "Waiting for the release";
+  submit(actions.root);
+  await until(() => !!find(actions.root, "Repeat the same request"));
+  const text = actions.root.textContent;
+  expect(text).toContain("the Hub takes no changes while it recovers");
+  expect(text).not.toContain("did not arrive");
+});
+
 test("a Hub token lost in transit is found and revoked, never issued again", async () => {
   const fixture = await writesFixture();
   const { viewer } = fixture;
@@ -646,4 +663,61 @@ test("a token still being issued in another tab is not revoked", async () => {
     "viewer.token.issue",
     "viewer.token.revoke",
   ]);
+});
+
+test("a token issued while another tab looks for orphans is kept", async () => {
+  const fixture = await writesFixture();
+  const { viewer } = fixture;
+  const sent: string[] = [];
+  const items: Record<string, unknown>[] = [];
+  const answer = Promise.withResolvers<void>();
+  const listed = Promise.withResolvers<void>();
+  Object.defineProperties(viewer, {
+    tokens: {
+      value: async () => {
+        const read = [...items];
+        if (read.length && !sent.includes("issued")) await listed.promise;
+        return { items: read, page: snapshot.page, serverTimeMs: NOW };
+      },
+    },
+    change: {
+      value: async (kind: string, payload: Record<string, unknown>) => {
+        sent.push(kind);
+        if (kind === "viewer.token.revoke") return {};
+        items.push({
+          ...payload,
+          tokenId: "56".repeat(16),
+          revokedAtMs: null,
+          expiresAtMs: NOW + 3_600_000,
+        });
+        await answer.promise;
+        sent.push("issued");
+        return { token: "shown-once" };
+      },
+    },
+  });
+  const issuing = new CommandTokens(viewer, fixture.storage, locks(true));
+  issuing.update(fixture.state);
+  await until(
+    () => !!issuing.root.textContent?.includes("No active Hub tokens"),
+  );
+  submit(issuing.root);
+  await until(() => items.length === 1);
+  const looking = new CommandTokens(viewer, fixture.storage, {
+    // The issuing tab's answer arrives just before this tab gets the lock.
+    request: async (
+      _name: string,
+      _options: LockOptions,
+      work: (lock: Lock | null) => Promise<void>,
+    ) => {
+      answer.resolve();
+      await until(() => !!issuing.root.textContent?.includes("shown-once"));
+      await work({} as Lock);
+    },
+  } as unknown as LockManager);
+  looking.update(fixture.state);
+  listed.resolve();
+  await until(() => !!issuing.root.textContent?.includes("shown-once"));
+  await until(() => !!looking.root.textContent?.includes("56565656"));
+  expect(sent).not.toContain("viewer.token.revoke");
 });

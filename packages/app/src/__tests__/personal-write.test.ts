@@ -409,16 +409,39 @@ test("saved uncertain writes merge across tabs and people", async () => {
   expect(writes.outcome(dispatch.subject)?.state).toBe("unknown");
 });
 
-test("forgetting the saved credentials forgets uncertain writes", async () => {
-  const fixture = await writesFixture();
-  const { writes, github, vault } = fixture;
+test("forgetting the tokens keeps an uncertain write to read back", async () => {
+  const { writes, github, vault } = await writesFixture();
   const prepared = await writes.prepareAnswer(question, include, signal);
   github.onWrite = () => Promise.reject(new TypeError("connection lost"));
   await refusal(writes.send(prepared, signal));
-  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(true);
   vault.forget();
-  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(false);
-  expect(writes.outcome(prepared.subject)).toBeUndefined();
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  await vault.add(newCredential);
+  expect(
+    await refusal(writes.prepareAnswer(question, include, signal)),
+  ).toContain("Check whether the earlier attempt");
+  expect(github.writes).toHaveLength(1);
+});
+
+test("an open tab sees another tab's uncertain write before it sends", async () => {
+  const { writes, github, viewer, vault, storage } = await writesFixture();
+  const other = new PersonalWrites(viewer, vault, {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: undefined,
+    storage,
+  });
+  other.bind(hello);
+  const ready = await other.prepareAnswer(question, include, signal);
+  const prepared = await writes.prepareAnswer(question, include, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(await refusal(other.send(ready, signal))).toContain(
+    "Check whether the earlier attempt",
+  );
+  expect(github.writes).toHaveLength(1);
+  expect(other.outcome(ready.subject)?.state).toBe("unknown");
 });
 
 test("a second tab cannot send the same answer at the same time", async () => {

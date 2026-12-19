@@ -6,7 +6,12 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { button, choice, h, replaceWithFocus, words } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
-import { diagnostic, randomHex, ViewerRefusal } from "./protocol.ts";
+import {
+  diagnostic,
+  randomHex,
+  ViewerError,
+  ViewerRefusal,
+} from "./protocol.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
@@ -20,6 +25,8 @@ interface Intent {
   /** `sending`, `unknown`, or the state the Hub last reported. */
   state: string;
   requestId?: string;
+  /** The Hub answered that it records nothing until it has recovered. */
+  paused?: boolean;
 }
 
 const labels: Record<Verb, string> = {
@@ -205,7 +212,11 @@ export class HubActions {
           (first || error.code === "stale-revision")
         )
           this.#intents.delete(intent.workId);
-        else intent.state = "unknown";
+        else {
+          intent.state = "unknown";
+          intent.paused =
+            error instanceof ViewerError && error.code === "recovery-paused";
+        }
         throw error;
       }
     });
@@ -250,7 +261,9 @@ export class HubActions {
         h(
           "p",
           "",
-          `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
+          intent.paused
+            ? `${name}: the Hub takes no changes while it recovers, so this may or may not be recorded. Repeating it cannot work until the Hub has recovered.`
+            : `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
         ),
         act("Repeat the same request", () => this.#submitIntent(intent)),
       ];
