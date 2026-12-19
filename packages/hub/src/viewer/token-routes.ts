@@ -19,11 +19,12 @@ function outcome(
   tokens: ViewerTokens,
   actor: TokenActor,
   request: TokenMessage,
+  signal: AbortSignal,
 ): Promise<ViewerResult<object>> {
   if (request.kind === "viewer.token.list")
     return tokens.list(actor, request.payload);
   if (request.kind === "viewer.token.revoke")
-    return tokens.revoke(actor, request.payload);
+    return tokens.revoke(actor, request.payload, signal);
   if (!("session" in actor))
     return Promise.resolve(
       refuse(
@@ -32,8 +33,8 @@ function outcome(
       ),
     );
   return request.kind === "viewer.token.issue"
-    ? tokens.issue(actor.session, request.payload)
-    : tokens.refresh(actor.session, request.payload);
+    ? tokens.issue(actor.session, request.payload, signal)
+    : tokens.refresh(actor.session, request.payload, signal);
 }
 
 export async function serveTokenRequest(
@@ -41,6 +42,7 @@ export async function serveTokenRequest(
   route: { name: string; endpoint: Endpoint },
   body: string,
   actor: TokenActor,
+  signal: AbortSignal,
 ): Promise<Response> {
   const read = readRequest(cli, { ...route.endpoint, body }, { versions: [1] });
   if (!read.ok)
@@ -51,7 +53,7 @@ export async function serveTokenRequest(
       ),
     );
   const request = read.message as TokenMessage;
-  const result = await outcome(tokens, actor, request);
+  const result = await outcome(tokens, actor, request, signal);
   if (!result.ok) return feedError(result, request.id);
   const reply = writeReply(cli, route.name, {
     kind: cli.routes[route.name]?.replies[0]?.kind,

@@ -74,6 +74,49 @@ const serviceCapability = (capability: ViewerCapability): boolean =>
   capability === "health.read" ||
   capability === "fleet.read";
 
+type AccessCheck = {
+  access: BearerViewerAccess;
+  change: "unchanged" | "narrowed";
+};
+
+function sameCredential(
+  previous: BearerViewerAccess,
+  current: BearerViewerAccess,
+): boolean {
+  return (
+    current.tokenId === previous.tokenId &&
+    current.principalId === previous.principalId &&
+    current.principalKind === previous.principalKind
+  );
+}
+
+function subset(
+  current: readonly string[],
+  previous: readonly string[],
+): boolean {
+  return current.every((value) => previous.includes(value));
+}
+
+function scopeNarrowed(
+  previous: BearerViewerAccess,
+  current: BearerViewerAccess,
+): boolean {
+  const fleetNarrows =
+    current.fleetScope === previous.fleetScope ||
+    current.fleetScope === "none" ||
+    previous.fleetScope === "all";
+  return (
+    current.grantRevision > previous.grantRevision &&
+    current.scopeDigest !== previous.scopeDigest &&
+    current.capabilities.includes("work.read") &&
+    fleetNarrows &&
+    subset(current.capabilities, previous.capabilities) &&
+    subset(current.repositories, previous.repositories) &&
+    subset(current.teamIds, previous.teamIds) &&
+    subset(current.visibleHostIds, previous.visibleHostIds)
+  );
+}
+
 export function createViewerAuthority(
   instanceId: string,
   directory: ViewerTokenDirectory,
@@ -159,21 +202,27 @@ export function createViewerAuthority(
       return resolveHash(await sha256(credential), audience);
     },
     async recheck(
-      access: BearerViewerAccess,
-    ): Promise<ViewerResult<BearerViewerAccess>> {
-      const current = await resolveHash(access.tokenHash, access.audience);
+      previous: BearerViewerAccess,
+    ): Promise<ViewerResult<AccessCheck>> {
+      const current = await resolveHash(previous.tokenHash, previous.audience);
       if (!current.ok) return current;
-      if (
-        current.value.tokenId !== access.tokenId ||
-        current.value.principalId !== access.principalId ||
-        current.value.grantRevision !== access.grantRevision ||
-        current.value.scopeDigest !== access.scopeDigest
-      )
+      const access = current.value;
+      if (!sameCredential(previous, access))
         return refuse(
-          "grant-changed",
-          "The viewer grant changed while serving the request.",
+          "unauthorized",
+          "The viewer credential changed while serving the request.",
         );
-      return current;
+      if (
+        access.grantRevision === previous.grantRevision &&
+        access.scopeDigest === previous.scopeDigest
+      )
+        return succeed({ access, change: "unchanged" });
+      if (scopeNarrowed(previous, access))
+        return succeed({ access, change: "narrowed" });
+      return refuse(
+        "grant-changed",
+        "The viewer grant changed while serving the request.",
+      );
     },
     subscribe: (access: BearerViewerAccess, changed: () => void) =>
       directory.subscribe(access.principalId, access.tokenId, changed),

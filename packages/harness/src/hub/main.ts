@@ -1,12 +1,26 @@
-import { viewerError, viewerExit } from "@jig/protocol/bindings/cli";
+import {
+  isViewerError,
+  viewerError,
+  viewerExit,
+} from "@jig/protocol/bindings/cli";
 import type { ErrorEnvelope } from "@jig/protocol/contract";
 import { HUB_USAGE, parseHubArgs } from "./arguments.ts";
 import { connectHub } from "./client.ts";
+import { ioReason } from "./io-errors.ts";
 import { runWatch } from "./watch.ts";
 
 function output(text: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    process.stdout.write(text, (error) => (error ? reject(error) : resolve()));
+    process.stdout.write(text, (error) => {
+      if (error)
+        reject(
+          viewerError(
+            "dependency-unavailable",
+            ioReason("Could not write Hub output", error),
+          ),
+        );
+      else resolve();
+    });
   });
 }
 
@@ -20,38 +34,40 @@ export async function runHub(
   argv: readonly string[],
   env = process.env,
 ): Promise<number> {
-  const parsed = parseHubArgs(argv);
   const machine = argv.includes("--json") || argv.includes("--jsonl");
-  if (parsed.kind === "help") {
-    await output(HUB_USAGE);
-    return 0;
-  }
-  if (parsed.kind === "invalid") return report(parsed.error, machine);
   const signal = new AbortController().signal;
   try {
+    const parsed = parseHubArgs(argv);
+    if (parsed.kind === "help") {
+      await output(HUB_USAGE);
+      return 0;
+    }
+    if (parsed.kind === "invalid") return await report(parsed.error, machine);
     const connection = connectHub(env, signal);
     if ("error" in connection)
-      return report(connection.error, parsed.kind !== "watch" && machine);
+      return await report(connection.error, parsed.kind !== "watch" && machine);
     const { client } = connection;
     if (parsed.kind === "watch") {
       const error = await runWatch(client, parsed.options, signal, output);
-      return error === undefined ? 0 : report(error, false);
+      return error === undefined ? 0 : await report(error, false);
     }
 
     const hello = await client.hello();
-    if (!hello.ok) return report(hello.error, machine);
+    if (!hello.ok) return await report(hello.error, machine);
     const result =
       parsed.route === "viewer.hello"
         ? hello
         : await client.call(parsed.route, parsed.request);
-    if (!result.ok) return report(result.error, machine);
+    if (!result.ok) return await report(result.error, machine);
     await output(
       `${JSON.stringify(result.reply, null, machine ? undefined : 2)}\n`,
     );
     return 0;
-  } catch {
+  } catch (error) {
     return report(
-      viewerError("dependency-unavailable", "Could not write Hub output."),
+      isViewerError(error)
+        ? error
+        : viewerError("internal-defect", "The Hub command failed locally."),
       false,
     );
   }

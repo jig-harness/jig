@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { cliRequest } from "../../packages/harness/src/hub/arguments.ts";
+import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import type {
   ViewerBatchReply,
   ViewerHelloReply,
@@ -39,7 +41,8 @@ function fixture(
     path: string,
     value: Record<string, unknown>,
     id: string,
-  ) => Response,
+  ) => Response | Promise<Response>,
+  helloPayload = () => hello,
 ) {
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -53,13 +56,64 @@ function fixture(
       const { pathname } = new URL(request.url);
       if (pathname === "/feed/hello")
         return Response.json(
-          frame<ViewerHelloReply>("viewer.hello", hello, id),
+          frame<ViewerHelloReply>("viewer.hello", helloPayload(), id),
         );
       expect(request.headers.get("x-jig-instance-id")).toBe("test-hub");
       return respond(pathname, payload, id);
     },
   });
 }
+
+test("a held poll keeps the time remaining when the Hub produces its reply", async () => {
+  const started = performance.now();
+  const serverTimeMs = () => now + Math.round(performance.now() - started);
+  const grantExpiresAtMs = now + 1_100;
+  const server = fixture(
+    async (path, _payload, id) => {
+      expect(path).toBe("/feed/changes");
+      // The test Hub holds the poll before stamping the response.
+      await Bun.sleep(700);
+      return Response.json(
+        frame<ViewerBatchReply>(
+          "viewer.batch",
+          {
+            ...scope,
+            grantExpiresAtMs,
+            serverTimeMs: serverTimeMs(),
+            cursor: "live-cursor",
+            streamSeq: 3,
+            updates: [],
+            removals: [],
+          },
+          id,
+        ),
+      );
+    },
+    () => ({ ...hello, grantExpiresAtMs, serverTimeMs: serverTimeMs() }),
+  );
+  try {
+    const connection = connectHub(
+      { JIG_HUB_URL: server.url.origin, JIG_HUB_TOKEN: "fixture-token" },
+      new AbortController().signal,
+    );
+    expect("client" in connection).toBe(true);
+    if (!("client" in connection)) return;
+    expect((await connection.client.hello()).ok).toBe(true);
+    const result = await connection.client.call(
+      "viewer.changes",
+      cliRequest("viewer.changes", {
+        cursor: "start-cursor",
+        waitMs: 30_000,
+      }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      reply: { payload: { cursor: "live-cursor" } },
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
 
 async function jig(url: URL, args: string[], expected: number, label: string) {
   const child = Bun.spawn(

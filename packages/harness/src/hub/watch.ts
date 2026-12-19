@@ -15,6 +15,7 @@ import type {
 import { cliRequest, type WatchOptions } from "./arguments.ts";
 import type { HubClient } from "./client.ts";
 import { watchCursorFile } from "./cursor-file.ts";
+import { ioReason } from "./io-errors.ts";
 import { completeBatch, type CompleteBatch, readBatch } from "./watch-batch.ts";
 
 const PAGE_LIMIT = 200;
@@ -82,10 +83,20 @@ async function emit(
       "internal-defect",
       "The Hub watch could not encode a versioned record.",
     );
-  await watch.output(
-    records.map((record) => `${JSON.stringify(record)}\n`).join(""),
-  );
-  if (cursor !== undefined) await watch.file.save(cursor);
+  const text = records.map((record) => `${JSON.stringify(record)}\n`).join("");
+  await watch.output(text).catch((error: unknown) => {
+    throw problem(
+      "dependency-unavailable",
+      ioReason("Could not write watch output", error),
+    );
+  });
+  if (cursor !== undefined)
+    await watch.file.save(cursor).catch((error: unknown) => {
+      throw problem(
+        "dependency-unavailable",
+        ioReason("Could not save the watch cursor", error),
+      );
+    });
   watch.cursor = cursor;
 }
 
@@ -200,7 +211,12 @@ async function reset(
       },
     },
   ]);
-  await watch.file.clear();
+  await watch.file.clear().catch((error: unknown) => {
+    throw problem(
+      "dependency-unavailable",
+      ioReason("Could not clear the watch cursor after reset", error),
+    );
+  });
 }
 
 /** Returns whether the next poll is a transport retry of the same cursor. */
@@ -296,12 +312,15 @@ export async function runWatch(
   signal: AbortSignal,
   output: Write,
 ): Promise<ErrorEnvelope | undefined> {
-  const file = await watchCursorFile(options.cursorFile).catch(() => undefined);
-  if (file === undefined)
+  let file: CursorFile;
+  try {
+    file = await watchCursorFile(options.cursorFile);
+  } catch (error) {
     return problem(
       "invalid-cursor",
-      "The cursor file is not a readable Hub cursor.",
+      ioReason("Could not read a valid Hub cursor from the file", error),
     );
+  }
   try {
     const hello = await client.hello();
     if (!hello.ok) throw hello.error;
@@ -321,17 +340,14 @@ export async function runWatch(
   } catch (error) {
     if (signal.aborted) return undefined;
     if (!isViewerError(error))
-      return problem(
-        "dependency-unavailable",
-        "Could not write watch output or save its cursor.",
-      );
+      return problem("internal-defect", "The Hub watch failed locally.");
     if (viewerExit(error.payload.code) === 3) {
       try {
         await file.clear();
-      } catch {
+      } catch (cause) {
         return problem(
           error.payload.code,
-          `${error.payload.reason} The cursor file could not be cleared.`.slice(
+          `${error.payload.reason} ${ioReason("Could not clear the watch cursor", cause)}`.slice(
             0,
             512,
           ),

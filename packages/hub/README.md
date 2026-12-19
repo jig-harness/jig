@@ -121,6 +121,8 @@ instance-specific HMAC-SHA-256 key for token metadata paging. The optional
 browser token session callback belongs on the trusted browser listener and
 verifies both Origin and the session's anti-forgery token for writes.
 Serve `/mcp` on the bearer-only private ingress.
+The optional `onDefect` callback receives a trace ID and an exception category
+for failures at the viewer boundary.
 
 Use `createSqliteViewerWorkStore` with the Hub's migrated authority database,
 the independent recovery log and the shared directory-then-work writer
@@ -132,3 +134,5 @@ receipt. A lost or ambiguous append closes admission until fenced recovery.
 The recovery coordinator can apply verified viewer decisions using
 `applyRecoveredViewerRequest`. The browser's shared viewer operations can
 use the same store to replay the same receipt across clients.
+Use `onDiagnostic` to capture a work transaction phase and safe storage or
+recovery code.

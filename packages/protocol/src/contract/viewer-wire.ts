@@ -66,6 +66,19 @@ export const isJsonObject = (
 export const VIEWER_BODY_BYTES = 16 * 1024;
 const MIB = 1024 * 1024;
 
+export class ViewerBodyEncodingError extends Error {}
+
+function decodeUtf8(decoder: TextDecoder, bytes?: Uint8Array): string {
+  try {
+    return decoder.decode(bytes, { stream: bytes !== undefined });
+  } catch (cause) {
+    throw new ViewerBodyEncodingError(
+      "The viewer body contains invalid UTF-8.",
+      { cause },
+    );
+  }
+}
+
 /** Transport limits apply to the decoded body, including a chunked response. */
 export function viewerReplyLimit(route: string): number {
   switch (route) {
@@ -120,13 +133,13 @@ export async function readViewerBody(
       signal?.throwIfAborted();
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
-      if (done) return chunks.join("") + decoder.decode();
+      if (done) return chunks.join("") + decodeUtf8(decoder);
       bytes += value.byteLength;
       if (bytes > maximum) {
         await reader.cancel();
         return null;
       }
-      chunks.push(decoder.decode(value, { stream: true }));
+      chunks.push(decodeUtf8(decoder, value));
     }
   } finally {
     signal?.removeEventListener("abort", stop);

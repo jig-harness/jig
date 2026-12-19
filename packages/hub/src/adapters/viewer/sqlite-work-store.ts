@@ -4,6 +4,7 @@ import {
   refuse,
   succeed,
   type ViewerAccess,
+  type ViewerFailure,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import {
@@ -22,6 +23,7 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type RecoveryCheckpoint,
   type RecoveryEntry,
+  type RecoveryFailureCode,
   type RecoveryFence,
   type RecoveryLogPort,
 } from "../../recovery-log/port.ts";
@@ -42,6 +44,23 @@ const OPERATIONS = new Set([
   "work.stop",
 ]);
 const encode = new TextEncoder();
+const databaseCodes = new Set([
+  "SQLITE_BUSY",
+  "SQLITE_LOCKED",
+  "SQLITE_CORRUPT",
+  "SQLITE_IOERR",
+  "SQLITE_READONLY",
+  "SQLITE_CONSTRAINT",
+  "SQLITE_FULL",
+  "SQLITE_ERROR",
+]);
+type WorkDiagnosticPhase =
+  | "append"
+  | "transaction"
+  | "rollback"
+  | "read"
+  | "recovery";
+type WorkDiagnostic = { phase: WorkDiagnosticPhase; code: string };
 
 export interface SqliteViewerWorkOptions {
   /** The Hub's authority database, after fenced recovery and migration. */
@@ -61,6 +80,26 @@ export interface SqliteViewerWorkOptions {
   applyControl(decision: AcceptedWorkRequest): void;
   /** Pause the shared coordinator and signing boundary on any uncertain outcome. */
   pause(): void;
+  onDiagnostic?(event: WorkDiagnostic): void;
+}
+
+function reportDiagnostic(
+  report: SqliteViewerWorkOptions["onDiagnostic"],
+  event: WorkDiagnostic,
+): void {
+  try {
+    report?.(event);
+  } catch {
+    // Diagnostics are outside the admission decision.
+  }
+}
+
+function databaseCode(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error ? error.code : undefined;
+  return typeof code === "string" && databaseCodes.has(code)
+    ? code
+    : "unexpected-exception";
 }
 
 function pauseFailure() {
@@ -231,12 +270,27 @@ function workFence(
   return fence;
 }
 
-function rollback(database: Database, pause: () => void): void {
+function rollback(
+  database: Database,
+  report: SqliteViewerWorkOptions["onDiagnostic"],
+): boolean {
   try {
     database.exec("ROLLBACK");
-  } catch {
-    pause();
+    return true;
+  } catch (error) {
+    reportDiagnostic(report, { phase: "rollback", code: databaseCode(error) });
+    return false;
   }
+}
+
+function confirmationProblem(
+  result: Awaited<ReturnType<RecoveryLogPort["append"]>>,
+  prior: RecoveryCheckpoint,
+): RecoveryFailureCode | undefined {
+  if (!result.ok) return result.code;
+  if (result.value.seq !== prior.seq + 1 || !validDigest(result.value.digest))
+    return "checkpoint-mismatch";
+  return undefined;
 }
 
 function writeAccess(
@@ -264,9 +318,30 @@ export function createSqliteViewerWorkStore(
   const pause = () => {
     if (!paused) {
       paused = true;
-      options.pause();
+      try {
+        options.pause();
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, {
+          phase: "transaction",
+          code: databaseCode(error),
+        });
+      }
     }
     return pauseFailure();
+  };
+  const transactionFailure = (
+    error: unknown,
+    attempted: boolean,
+  ): ViewerFailure => {
+    const code = databaseCode(error);
+    reportDiagnostic(options.onDiagnostic, { phase: "transaction", code });
+    if (attempted) return pause();
+    return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED"
+      ? refuse("hub-busy", "The Hub work database is locked.")
+      : refuse(
+          "internal-defect",
+          "The Hub could not complete its work transaction.",
+        );
   };
   return {
     async write(access, signal, decide) {
@@ -277,15 +352,14 @@ export function createSqliteViewerWorkStore(
             "deadline-passed",
             "The request expired before the work lock was taken.",
           );
-        const fence = workFence(options, access.instanceId);
-        if (fence === undefined) return pause();
         let attempted = false;
         let began = false;
+        let failure: ViewerFailure;
         try {
+          const fence = workFence(options, access.instanceId);
+          if (fence === undefined) return pause();
           database.exec("BEGIN IMMEDIATE");
           began = true;
-          const current = writeAccess(options, access);
-          if (!current.ok) return current;
           const transaction: WorkRequestTransaction = {
             work: readWork,
             replay: (key) => replay(database, key),
@@ -313,35 +387,34 @@ export function createSqliteViewerWorkStore(
                 ),
                 decidedTransition: JSON.stringify({ format: FORMAT, decision }),
               });
-              if (
-                !confirmed.ok ||
-                confirmed.value.seq !== prior.seq + 1 ||
-                !validDigest(confirmed.value.digest)
-              )
+              const issue = confirmationProblem(confirmed, prior);
+              if (!confirmed.ok || issue !== undefined) {
+                reportDiagnostic(options.onDiagnostic, {
+                  phase: "append",
+                  code: issue ?? "unexpected-confirmation",
+                });
                 return pause();
+              }
               applyDecision(database, decision, confirmed.value, applyControl);
               return succeed(undefined);
             },
           };
-          const result = await decide(transaction);
-          if (paused) return pauseFailure();
-          if (!result.ok)
-            return attempted || result.code === "recovery-paused"
+          const current = writeAccess(options, access);
+          const result = current.ok ? await decide(transaction) : current;
+          if (result.ok && !paused) {
+            database.exec("COMMIT");
+            return result;
+          }
+          failure =
+            result.ok || attempted || result.code === "recovery-paused"
               ? pause()
               : result;
-          database.exec("COMMIT");
-          began = false;
-          return result;
-        } catch {
-          return attempted
-            ? pause()
-            : refuse(
-                "hub-busy",
-                "The Hub could not open or complete the work transaction.",
-              );
-        } finally {
-          if (began) rollback(database, pause);
+        } catch (error) {
+          failure = transactionFailure(error, attempted);
         }
+        return began && !rollback(database, options.onDiagnostic)
+          ? pause()
+          : failure;
       });
     },
     findRequest(requestId, signal) {
@@ -349,8 +422,13 @@ export function createSqliteViewerWorkStore(
       if (signal.aborted)
         return refuse("deadline-passed", "The receipt lookup expired.");
       try {
-        return find(database, requestId);
-      } catch {
+        const found = find(database, requestId);
+        return !found.ok && found.code === "recovery-paused" ? pause() : found;
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, {
+          phase: "read",
+          code: databaseCode(error),
+        });
         return pause();
       }
     },
@@ -404,6 +482,7 @@ export function applyRecoveredViewerRequest(
   database: Database,
   entry: RecoveryEntry,
   applyControl: SqliteViewerWorkOptions["applyControl"],
+  onDiagnostic?: SqliteViewerWorkOptions["onDiagnostic"],
 ): ViewerResult<boolean> {
   try {
     const transition: unknown = JSON.parse(entry.decidedTransition);
@@ -434,7 +513,11 @@ export function applyRecoveredViewerRequest(
         return succeed(true);
       })
       .immediate();
-  } catch {
+  } catch (error) {
+    reportDiagnostic(onDiagnostic, {
+      phase: "recovery",
+      code: databaseCode(error),
+    });
     return pauseFailure();
   }
 }

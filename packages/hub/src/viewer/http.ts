@@ -5,12 +5,17 @@ import {
   type Endpoint,
   readRequest,
   readViewerBody,
+  ViewerBodyEncodingError,
   VIEWER_BODY_BYTES,
   viewerDeadlineMs,
   viewerReplyLimit,
   writeReply,
 } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
+import type {
+  ViewerBatchReply,
+  ViewerChangesRequest,
+} from "@jig/protocol/contract";
 import {
   createViewerAuthority,
   type ViewerAuthority,
@@ -63,6 +68,10 @@ const admissionExpired = refuse(
 const deliveryExpired = refuse(
   "deadline-passed",
   "The viewer request expired before delivery.",
+);
+const accessChanged = refuse(
+  "grant-changed",
+  "Viewer authorization changed while serving the request.",
 );
 
 function feedRoutes(): Map<string, Route> {
@@ -124,6 +133,11 @@ export interface PrivateViewerFeedOptions {
   projection: ViewerProjection;
   requests: ViewerWorkStore;
   nowMs: () => number;
+  /** Receives only a trace ID and the exception category. */
+  onDefect?: (event: {
+    traceId: string;
+    category: "syntax" | "type" | "range" | "unknown";
+  }) => void;
   /**
    * From the trusted browser listener only. For a write this verifies Origin
    * and the synchronizer token along with the human session.
@@ -167,12 +181,43 @@ async function bodyOf(
     return value === null
       ? refuse("payload-too-large", "The viewer request exceeds 16 KiB.")
       : succeed(value);
-  } catch {
-    return refuse(
-      "invalid-request",
-      "The viewer request must contain valid UTF-8.",
-    );
+  } catch (error) {
+    if (signal.aborted) return deliveryExpired;
+    return error instanceof ViewerBodyEncodingError
+      ? refuse(
+          "invalid-request",
+          "The viewer request must contain valid UTF-8.",
+        )
+      : refuse(
+          "dependency-unavailable",
+          "The Hub could not read the viewer request body.",
+        );
   }
+}
+
+function serveDefect(
+  error: unknown,
+  failureResponse: ErrorResponse,
+  onDefect: PrivateViewerFeedOptions["onDefect"],
+): Response {
+  const traceId = crypto.randomUUID();
+  const category =
+    error instanceof SyntaxError
+      ? "syntax"
+      : error instanceof TypeError
+        ? "type"
+        : error instanceof RangeError
+          ? "range"
+          : "unknown";
+  try {
+    onDefect?.({ traceId, category });
+  } catch {
+    // Diagnostics are outside the viewer response.
+  }
+  return failureResponse({
+    ...refuse("internal-defect", "The Hub could not serve the viewer request."),
+    traceId,
+  });
 }
 
 function bindingFailure(code: string, route: string): ViewerFailure {
@@ -212,41 +257,82 @@ async function guard(
   nowMs: () => number,
   failureResponse: ErrorResponse,
   call: (signal: AbortSignal) => Promise<Response>,
+  onNarrowing?: (current: BearerViewerAccess) => Response,
 ): Promise<Response> {
   const changed = new AbortController();
-  const unsubscribe = authority.subscribe(access, () => changed.abort());
+  let changes = 0;
+  const unsubscribe = authority.subscribe(access, () => {
+    changes++;
+    changed.abort();
+  });
   const remaining = Math.max(
     0,
     Math.min(2_147_483_647, access.grantExpiresAtMs - nowMs()),
   );
   const expiry = AbortSignal.timeout(remaining);
   const signal = AbortSignal.any([changed.signal, deadline, expiry]);
+  async function checkGrant(
+    onDeadline: ViewerFailure,
+  ): Promise<Response | undefined> {
+    const observedChanges = changes;
+    const check = await untilAbort(deadline, () => authority.recheck(access));
+    if (check === undefined || deadline.aborted)
+      return failureResponse(onDeadline);
+    if (!check.ok) return failureResponse(check);
+    if (changes !== observedChanges) return failureResponse(accessChanged);
+    if (check.value.change === "narrowed")
+      return (
+        onNarrowing?.(check.value.access) ?? failureResponse(accessChanged)
+      );
+    return undefined;
+  }
+
   try {
-    const authorized = await untilAbort(deadline, () =>
-      authority.recheck(access),
-    );
-    if (authorized === undefined) return failureResponse(admissionExpired);
-    if (!authorized.ok) return failureResponse(authorized);
+    const early = await checkGrant(admissionExpired);
+    if (early !== undefined) return early;
     const response = await untilAbort(signal, () => call(signal));
-    const current = await untilAbort(deadline, () => authority.recheck(access));
-    if (current !== undefined && !current.ok) return failureResponse(current);
+    const late = await checkGrant(deliveryExpired);
+    if (late !== undefined) return late;
     if (expiry.aborted)
       return failureResponse(
         refuse("token-revoked", "The viewer authorization expired."),
       );
-    if (changed.signal.aborted)
-      return failureResponse(
-        refuse(
-          "grant-changed",
-          "Viewer authorization changed while serving the request.",
-        ),
-      );
-    return current === undefined || response === undefined
-      ? failureResponse(deliveryExpired)
-      : response;
+    if (changed.signal.aborted) return failureResponse(accessChanged);
+    return response ?? failureResponse(deliveryExpired);
   } finally {
     unsubscribe();
   }
+}
+
+function narrowingReset(
+  replyTo: string,
+  access: BearerViewerAccess,
+  now: number,
+): Response {
+  if (access.grantExpiresAtMs <= now)
+    return feedError(
+      refuse("grant-stale", "The narrowed grant expired before delivery."),
+    );
+  const reset: ViewerBatchReply = {
+    kind: "viewer.batch",
+    v: 1,
+    id: crypto.randomUUID(),
+    replyTo,
+    payload: {
+      cursor: null,
+      streamSeq: 0,
+      grantRevision: access.grantRevision,
+      grantExpiresAtMs: access.grantExpiresAtMs,
+      scopeDigest: access.scopeDigest,
+      serverTimeMs: now,
+      reset: true,
+      updates: [],
+      removals: [],
+      scopeInvalidation: { reason: "grant-narrowed" },
+    },
+  };
+  const result = serialize(cli, "viewer.changes", reset);
+  return result.ok ? jsonResponse(result.value) : feedError(result);
 }
 
 export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
@@ -303,7 +389,7 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
   ) {
     const body = await bodyOf(request, signal);
     return body.ok
-      ? serveTokenRequest(tokens, route, body.value, actor)
+      ? serveTokenRequest(tokens, route, body.value, actor, signal)
       : feedError(body);
   }
 
@@ -373,6 +459,42 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     return result.ok ? jsonResponse(result.value) : feedError(result);
   }
 
+  async function servePoll(
+    request: Request,
+    route: Route,
+    access: BearerViewerAccess,
+    deadline: AbortSignal,
+  ): Promise<Response> {
+    const body = await untilAbort(deadline, () => bodyOf(request, deadline));
+    if (body === undefined || deadline.aborted)
+      return feedError(admissionExpired);
+    if (!body.ok) return feedError(body);
+    const read = readRequest(
+      cli,
+      { ...route.endpoint, body: body.value },
+      {
+        versions: [1],
+        capabilities: access.capabilities,
+      },
+    );
+    if (!read.ok) return feedError(bindingFailure(read.code, route.name));
+    const message = read.message as ViewerChangesRequest;
+    return guard(
+      authority,
+      access,
+      deadline,
+      nowMs,
+      feedError,
+      async (signal) => {
+        const result = await operate(route.name, message, { access, signal });
+        if (!result.ok) return feedError(result);
+        const response = serialize(cli, route.name, result.value);
+        return response.ok ? jsonResponse(response.value) : feedError(response);
+      },
+      (current) => narrowingReset(message.id, current, nowMs()),
+    );
+  }
+
   async function serveBearer(
     request: Request,
     destination: Destination,
@@ -401,6 +523,11 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         );
         return revoked ?? failure(deliveryExpired);
       }
+      if (
+        destination.audience === "cli" &&
+        destination.route.name === "viewer.changes"
+      )
+        return await servePoll(request, destination.route, access, deadline);
       return await guard(
         authority,
         access,
@@ -445,13 +572,8 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
           browserTokenSession,
         );
       return await serveBearer(request, destination, authorization, deadline);
-    } catch {
-      return failure(
-        refuse(
-          "internal-defect",
-          "The Hub could not serve the viewer request.",
-        ),
-      );
+    } catch (error) {
+      return serveDefect(error, failure, options.onDefect);
     }
   };
 }

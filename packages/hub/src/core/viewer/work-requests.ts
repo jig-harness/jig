@@ -179,10 +179,6 @@ export function createWorkRequests(
       };
       const payloadDigest = await sha256(canonicalWorkArguments(payload));
       return store.write(access, signal, async (transaction) => {
-        const work = await transaction.work(payload.workId);
-        if (!work.ok) return work;
-        if (!access.repositories.includes(work.value.repoId))
-          return refuse("not-found", "No such work is visible to the viewer.");
         const prior = await transaction.replay(key);
         if (!prior.ok) return prior;
         if (prior.value !== undefined) {
@@ -198,6 +194,10 @@ export function createWorkRequests(
                 "This idempotency key already records a different request.",
               );
         }
+        const work = await transaction.work(payload.workId);
+        if (!work.ok) return work;
+        if (!access.repositories.includes(work.value.repoId))
+          return refuse("not-found", "No such work is visible to the viewer.");
         const now = nowMs();
         const problem = precondition(request, work.value, now);
         if (problem !== undefined) return problem;

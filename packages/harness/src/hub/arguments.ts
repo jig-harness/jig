@@ -237,14 +237,15 @@ function checkedCall(route: Route, payload: Payload): Invocation {
 }
 
 function jsonCall(route: Route, raw: string): Invocation {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!isJsonObject(value))
-      return invalid("The --payload value must be a JSON object.");
-    return checkedCall(route, value);
+    value = JSON.parse(raw);
   } catch {
     return invalid("The --payload value must be valid JSON.");
   }
+  if (!isJsonObject(value))
+    return invalid("The --payload value must be a JSON object.");
+  return checkedCall(route, value);
 }
 
 function flagCall(

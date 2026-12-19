@@ -6,6 +6,7 @@ import {
   type Peer,
   readReply,
   readViewerBody,
+  ViewerBodyEncodingError,
   viewerDeadlineMs,
   viewerError,
   viewerReplyLimit,
@@ -90,14 +91,37 @@ function unavailable<R extends Route>(status: number): HubCall<R> {
   );
 }
 
-function grantDeadline(payload: unknown, sentAt: number): number {
+interface HubClock {
+  latestOffset?: number;
+}
+
+function grantDeadline(
+  payload: unknown,
+  sentAt: number,
+  receivedAt: number,
+  clock: HubClock,
+): number {
   if (
-    isJsonObject(payload) &&
-    typeof payload.grantExpiresAtMs === "number" &&
-    typeof payload.serverTimeMs === "number"
+    !isJsonObject(payload) ||
+    typeof payload.grantExpiresAtMs !== "number" ||
+    typeof payload.serverTimeMs !== "number"
   )
-    return sentAt + payload.grantExpiresAtMs - payload.serverTimeMs;
-  return Number.POSITIVE_INFINITY;
+    return Number.POSITIVE_INFINITY;
+  const { grantExpiresAtMs, serverTimeMs } = payload;
+  if (grantExpiresAtMs <= serverTimeMs) return receivedAt;
+
+  // The Hub stamps the reply between send and header arrival. Use the tighter
+  // upper offset bound from the short hello while subsequent samples agree
+  // with it. A held poll's full duration is only a fallback on a clock step.
+  const lower = serverTimeMs - receivedAt;
+  const upper = serverTimeMs + 1 - sentAt;
+  const previous = clock.latestOffset;
+  const bounded =
+    previous === undefined || lower > previous
+      ? upper
+      : Math.min(previous, upper);
+  clock.latestOffset = bounded;
+  return grantExpiresAtMs - bounded;
 }
 
 function decodeError<R extends Route>(
@@ -124,8 +148,22 @@ async function decodeReply<R extends Route>(
   requestId: unknown,
   token: string,
   started: number,
+  clock: HubClock,
+  signal: AbortSignal,
 ): Promise<HubCall<R>> {
-  const text = await readViewerBody(response, viewerReplyLimit(route));
+  const received = performance.now();
+  let text: string | null;
+  try {
+    text = await readViewerBody(response, viewerReplyLimit(route), signal);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return error instanceof ViewerBodyEncodingError
+      ? failure("internal-defect", "The Hub response contained invalid UTF-8.")
+      : failure(
+          "dependency-unavailable",
+          "Could not read the Hub response body.",
+        );
+  }
   if (text === null) return unavailable(response.status);
   const decoded = readReply(cli, route, text);
   if (!decoded.ok) return unavailable(response.status);
@@ -138,7 +176,7 @@ async function decodeReply<R extends Route>(
       (!("replyTo" in answer) || answer.replyTo !== requestId))
   )
     return unavailable(response.status);
-  const expiresAt = grantDeadline(answer.payload, started);
+  const expiresAt = grantDeadline(answer.payload, started, received, clock);
   if (expiresAt <= performance.now())
     return failure("grant-stale", "The viewer grant expired before delivery.");
   return { ok: true, reply: answer, expiresAt };
@@ -154,6 +192,7 @@ export function connectHub(
   const { url, token } = configuration;
   let instance = configuration.instance;
   let peer: Peer = { versions: [1] };
+  const clock: HubClock = {};
 
   async function call<R extends Route>(
     route: R,
@@ -172,6 +211,7 @@ export function connectHub(
         written.reason,
       );
     const deadline = AbortSignal.timeout(viewerDeadlineMs(route));
+    const requestSignal = AbortSignal.any([signal, deadline]);
     const started = performance.now();
     try {
       const { method, path, body } = written.wire;
@@ -187,10 +227,18 @@ export function connectHub(
         cache: "no-store",
         credentials: "omit",
         redirect: "error",
-        signal: AbortSignal.any([signal, deadline]),
+        signal: requestSignal,
       });
       const requestId = isJsonObject(request) ? request.id : undefined;
-      return await decodeReply(route, response, requestId, token, started);
+      return await decodeReply(
+        route,
+        response,
+        requestId,
+        token,
+        started,
+        clock,
+        requestSignal,
+      );
     } catch {
       return deadline.aborted
         ? failure("deadline-passed", "The Hub request reached its deadline.")

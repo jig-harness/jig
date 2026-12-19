@@ -12,6 +12,7 @@ export type ViewerFailure = {
   code: ErrorEnvelope["payload"]["code"];
   reason: string;
   retryMs?: number;
+  traceId?: string;
 };
 
 export type ViewerResult<T> = { ok: true; value: T } | ViewerFailure;
@@ -61,7 +62,10 @@ export interface ViewerTokenRecord {
   };
 }
 
-/** Authoritative Directory transaction. A commit includes the authorization ledger. */
+/**
+ * Authoritative Directory transaction. Check cancellation before starting the
+ * recovery append. Once admission is durable, finish the local commit.
+ */
 export interface ViewerTokenTransaction {
   grant: LiveViewerGrant;
   token(tokenId: string): ViewerTokenRecord | undefined;
@@ -71,15 +75,18 @@ export interface ViewerTokenTransaction {
   issue(
     record: ViewerTokenRecord,
     key: string,
+    signal: AbortSignal,
   ): Awaitable<ViewerResult<undefined>>;
   rotate(
     prior: ViewerTokenRecord,
     successor: ViewerTokenRecord,
     key: string,
+    signal: AbortSignal,
   ): Awaitable<ViewerResult<undefined>>;
   revoke(
     tokenIds: readonly string[],
     revokedAtMs: number,
+    signal: AbortSignal,
   ): Awaitable<ViewerResult<undefined>>;
 }
 
@@ -106,6 +113,7 @@ export interface ViewerTokenDirectory {
   ): () => void;
   write<T>(
     principalId: string,
+    signal: AbortSignal,
     decide: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
   ): Promise<ViewerResult<T>>;
 }

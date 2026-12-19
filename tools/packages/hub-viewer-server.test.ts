@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectHub } from "../../packages/harness/src/hub/client.ts";
+import { runWatch } from "../../packages/harness/src/hub/watch.ts";
 import {
   applyRecoveredViewerRequest,
   createSqliteViewerWorkStore,
@@ -22,6 +24,7 @@ import type {
   RecoveryLogPort,
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { createPrivateViewerFeed } from "../../packages/hub/src/viewer/http.ts";
+import type { WatchRecord } from "../../packages/protocol/src/contract/entry.ts";
 
 const now = 1_800_000_000_000;
 const human = "viewer-human";
@@ -32,7 +35,10 @@ const tokens = {
   service: "fixture-service",
 };
 
-async function viewerDirectory() {
+async function viewerDirectory(options: {
+  cliRepositories?: string[];
+  initialRepositories?: string[];
+}) {
   const grants = new Map<string, LiveViewerGrant>();
   const records = new Map<string, ViewerTokenRecord>();
   const subscriptions = new Map<string, Set<() => void>>();
@@ -42,7 +48,10 @@ async function viewerDirectory() {
     const grant: LiveViewerGrant = {
       principalId,
       principalKind: channel === "service" ? "service" : "human",
-      repositories: ["sample/widgets", "sample/other"],
+      repositories: options.initialRepositories ?? [
+        "sample/widgets",
+        "sample/other",
+      ],
       capabilities: ["work.read", "work.operate"],
       grantRevision: 7,
       scopeDigest: `sha256:${"a".repeat(64)}`,
@@ -62,7 +71,10 @@ async function viewerDirectory() {
           : channel === "cli"
             ? "human-cli"
             : "human-mcp",
-      repositories: ["sample/widgets"],
+      repositories:
+        channel === "cli"
+          ? (options.cliRepositories ?? ["sample/widgets"])
+          : ["sample/widgets"],
       capabilities: grant.capabilities,
       grantRevision: grant.grantRevision,
       createdAtMs: now,
@@ -74,6 +86,14 @@ async function viewerDirectory() {
   const notify = (principal: string) => {
     for (const change of subscriptions.get(principal) ?? []) change();
   };
+  function writeWaiter() {
+    return {
+      entered: Promise.withResolvers<void>(),
+      proceed: Promise.withResolvers<void>(),
+      finished: Promise.withResolvers<void>(),
+    };
+  }
+  let delayed: ReturnType<typeof writeWaiter> | undefined;
   const transaction = (grant: LiveViewerGrant): ViewerTokenTransaction => {
     const owner = grant.principalId;
     const owns = (record: ViewerTokenRecord) => record.principalId === owner;
@@ -147,17 +167,50 @@ async function viewerDirectory() {
         ? read(transaction(grant))
         : refuse("unauthorized", "Unknown viewer.");
     },
-    async write(id, write) {
-      const grant = grants.get(id);
-      return grant
-        ? write(transaction(grant))
-        : refuse("unauthorized", "Unknown viewer.");
+    async write(id, _signal, write) {
+      const current = delayed;
+      delayed = undefined;
+      if (current) {
+        current.entered.resolve();
+        await current.proceed.promise;
+      }
+      try {
+        const grant = grants.get(id);
+        return grant
+          ? await write(transaction(grant))
+          : refuse("unauthorized", "Unknown viewer.");
+      } finally {
+        current?.finished.resolve();
+      }
     },
   };
-  return { directory, records };
+  return {
+    directory,
+    records,
+    holdNextWrite() {
+      delayed = writeWaiter();
+      return delayed;
+    },
+    replaceRepositories(repositories: string[]) {
+      const grant = grants.get(human);
+      if (grant === undefined) throw new Error("Missing fixture grant.");
+      grants.set(human, {
+        ...grant,
+        repositories,
+        grantRevision: grant.grantRevision + 1,
+      });
+      notify(human);
+    },
+  };
 }
 
-async function openFixture(options: { dropAppendConfirmation?: boolean } = {}) {
+async function openFixture(
+  options: {
+    dropAppendConfirmation?: boolean;
+    cliRepositories?: string[];
+    initialRepositories?: string[];
+  } = {},
+) {
   const path = mkdtempSync(join(tmpdir(), "jig-viewer-store-"));
   const database = new Database(join(path, "hub.sqlite"));
   database.exec(
@@ -173,7 +226,8 @@ async function openFixture(options: { dropAppendConfirmation?: boolean } = {}) {
   database.run(
     "INSERT INTO work_order VALUES ('work', 'work-7', 'sample/widgets', 42, 0, NULL, 3, 'eligible')",
   );
-  const { directory, records } = await viewerDirectory();
+  const { directory, records, holdNextWrite, replaceRepositories } =
+    await viewerDirectory(options);
   const tokenPageKey = await crypto.subtle.generateKey(
     { name: "HMAC", hash: "SHA-256" },
     false,
@@ -258,7 +312,33 @@ async function openFixture(options: { dropAppendConfirmation?: boolean } = {}) {
   const readNotFound = () => refuse("not-found", "No fixture rows.");
   const projection: ViewerProjection = {
     "health.check": readNotFound,
-    "viewer.snapshot": readNotFound,
+    "viewer.snapshot"(_payload, { access }) {
+      return succeed({
+        cursor: "snapshot-cursor",
+        streamSeq: 14,
+        page: {
+          hasMore: false,
+          nextCursor: null,
+          limit: 200,
+          totalEstimate: access.repositories.length,
+          watermarkRevision: 14,
+        },
+        rows: access.repositories.map((repoId, index) => ({
+          repoId,
+          workId: `work-${index}`,
+          state: "queued",
+          evidenceRevision: 14,
+          updatedAtMs: now,
+        })),
+        inbox: [],
+        health: {
+          quarantineActive: false,
+          activeHosts: 0,
+          degradedSources: [],
+          escalatedEffects: 0,
+        },
+      });
+    },
     "work.list": readNotFound,
     "work.show": readNotFound,
     "receipt.get": readNotFound,
@@ -284,27 +364,29 @@ async function openFixture(options: { dropAppendConfirmation?: boolean } = {}) {
       });
     },
   };
+  const handler = (db: Database) =>
+    createPrivateViewerFeed({
+      instanceId: "hub",
+      directory,
+      tokenPageKey,
+      projection,
+      requests: workStore(db),
+      nowMs: () => now,
+      async browserTokenSession(request, write) {
+        if (
+          write &&
+          (request.headers.get("origin") !== "https://viewer.invalid" ||
+            request.headers.get("x-jig-csrf") !== "fixture-csrf")
+        )
+          return refuse("csrf-failed", "Invalid proof.");
+        return succeed({ principalId: human, authenticatedAtMs: now });
+      },
+    });
   const listen = (db: Database) =>
     Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: createPrivateViewerFeed({
-        instanceId: "hub",
-        directory,
-        tokenPageKey,
-        projection,
-        requests: workStore(db),
-        nowMs: () => now,
-        async browserTokenSession(request, write) {
-          if (
-            write &&
-            (request.headers.get("origin") !== "https://viewer.invalid" ||
-              request.headers.get("x-jig-csrf") !== "fixture-csrf")
-          )
-            return refuse("csrf-failed", "Invalid proof.");
-          return succeed({ principalId: human, authenticatedAtMs: now });
-        },
-      }),
+      fetch: handler(db),
     });
   return {
     path,
@@ -314,6 +396,9 @@ async function openFixture(options: { dropAppendConfirmation?: boolean } = {}) {
     poll,
     cancelled,
     records,
+    holdNextWrite,
+    replaceRepositories,
+    handler,
     restore(entry: RecoveryEntry) {
       const recovered = applyRecoveredViewerRequest(database, entry, () =>
         applyControl(database),
@@ -423,6 +508,19 @@ test("feed and MCP share one durable keyed request across concurrent calls and r
     expect(await conflict.json()).toMatchObject({
       error: { data: { payload: { code: "key-reused" } } },
     });
+    const changedWork = await post(
+      restarted.url,
+      "/feed/requests/retry",
+      frame("work.retry", {
+        ...retry,
+        workId: "absent-work",
+      }),
+      tokens.cli,
+    );
+    expect(changedWork.status).toBe(409);
+    expect(await changedWork.json()).toMatchObject({
+      payload: { code: "key-reused" },
+    });
     const status = await post(
       restarted.url,
       "/feed/requests/show",
@@ -442,6 +540,140 @@ test("feed and MCP share one durable keyed request across concurrent calls and r
     rmSync(path, { recursive: true, force: true });
   }
 });
+
+test("a narrowed grant resets a held watch before a scoped snapshot", async () => {
+  const { path, database, listen, poll, replaceRepositories } =
+    await openFixture({
+      cliRepositories: ["sample/widgets", "sample/other"],
+    });
+  const server = listen(database);
+  const controller = new AbortController();
+  try {
+    const connection = connectHub(
+      { JIG_HUB_URL: server.url.origin, JIG_HUB_TOKEN: tokens.cli },
+      controller.signal,
+    );
+    expect("client" in connection).toBe(true);
+    if (!("client" in connection)) return;
+    const output: WatchRecord[] = [];
+    const watch = runWatch(
+      connection.client,
+      { startCursor: "fixture-cursor" },
+      controller.signal,
+      async (text) => {
+        const records = text
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as WatchRecord);
+        output.push(...records);
+        if (records.some((record) => record.kind === "watch.snapshot"))
+          controller.abort();
+      },
+    );
+    await poll.promise;
+    replaceRepositories(["sample/widgets"]);
+    expect(await watch).toBeUndefined();
+    expect(output).toMatchObject([
+      {
+        kind: "watch.reset",
+        payload: { reason: "grant-narrowed", grantRevision: 8 },
+      },
+      {
+        kind: "watch.snapshot",
+        payload: { grantRevision: 8, rows: [{ repoId: "sample/widgets" }] },
+      },
+    ]);
+  } finally {
+    controller.abort();
+    await server.stop(true);
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("a wider grant cannot restart a held watch with more visibility", async () => {
+  const { path, database, listen, poll, replaceRepositories } =
+    await openFixture({
+      cliRepositories: ["sample/widgets", "sample/other"],
+      initialRepositories: ["sample/widgets"],
+    });
+  const server = listen(database);
+  try {
+    const pending = post(
+      server.url,
+      "/feed/changes",
+      frame("viewer.changes", { cursor: "cursor", waitMs: 30_000 }),
+      tokens.cli,
+    );
+    await poll.promise;
+    replaceRepositories(["sample/widgets", "sample/other"]);
+    const changed = await pending;
+    expect(changed.status).toBe(403);
+    expect(await changed.json()).toMatchObject({
+      payload: { code: "grant-changed" },
+    });
+  } finally {
+    await server.stop(true);
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  {
+    verb: "issue",
+    payload: {
+      idempotencyKey: "issue-key",
+      label: "CLI",
+      tokenClass: "human-cli",
+      capabilities: ["work.read"],
+      repositories: ["sample/widgets"],
+      ttlMs: 120_000,
+    },
+    proof: { origin: "https://viewer.invalid", "x-jig-csrf": "fixture-csrf" },
+  },
+  {
+    verb: "refresh",
+    payload: { idempotencyKey: "refresh-key", tokenId: "1".repeat(32) },
+    proof: { origin: "https://viewer.invalid", "x-jig-csrf": "fixture-csrf" },
+  },
+  {
+    verb: "revoke",
+    payload: { idempotencyKey: "revoke-key", tokenId: "1".repeat(32) },
+    proof: { authorization: `Bearer ${tokens.cli}` },
+  },
+])(
+  "an expired $verb request cannot write tokens after entering the directory transaction",
+  async ({ verb, payload, proof }) => {
+    const { path, database, handler, holdNextWrite, records } =
+      await openFixture();
+    const fetch = handler(database);
+    const before = [...records.values()];
+    const pending = holdNextWrite();
+    try {
+      const controller = new AbortController();
+      const reply = fetch(
+        new Request(`https://viewer.invalid/feed/tokens/${verb}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...proof },
+          body: JSON.stringify(frame(`viewer.token.${verb}`, payload)),
+          signal: controller.signal,
+        }),
+      );
+      await pending.entered.promise;
+      controller.abort();
+      const expired = await reply;
+      expect(expired.status).toBe(504);
+      pending.proceed.resolve();
+      await pending.finished.promise;
+      expect([...records.values()]).toEqual(before);
+    } finally {
+      pending.proceed.resolve();
+      database.close();
+      rmSync(path, { recursive: true, force: true });
+    }
+  },
+);
 
 test("private MCP permits only generated tools and rejects personal writes by service credentials", async () => {
   const { path, database, listen, entries } = await openFixture();

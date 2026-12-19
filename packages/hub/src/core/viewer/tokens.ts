@@ -79,6 +79,17 @@ function currentActor(
   return succeed(token);
 }
 
+function writeActor(
+  actor: TokenActor,
+  transaction: ViewerTokenTransaction,
+  now: number,
+  signal: AbortSignal,
+): ViewerResult<ViewerTokenRecord | undefined> {
+  return signal.aborted
+    ? refuse("deadline-passed", "The token request expired before admission.")
+    : currentActor(actor, transaction, now);
+}
+
 const ownerOf = (actor: TokenActor): string =>
   "session" in actor ? actor.session.principalId : actor.bearer.principalId;
 
@@ -138,149 +149,194 @@ export function createViewerTokens(
     issue(
       session: TokenSession,
       payload: ViewerTokenIssueRequest["payload"],
+      signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenIssuedReply["payload"]>> {
-      return directory.write(session.principalId, async (transaction) => {
-        const now = nowMs();
-        const actor = currentActor({ session }, transaction, now);
-        if (!actor.ok) return actor;
-        const { grant } = transaction;
-        const repos = uniqueSorted(payload.repositories ?? grant.repositories);
-        const capabilities = uniqueSorted(payload.capabilities);
-        if (
-          payload.tokenClass === "service-read" ||
-          repos.some((repo) => !grant.repositories.includes(repo)) ||
-          capabilities.some(
-            (capability) => !grant.capabilities.includes(capability),
+      return directory.write(
+        session.principalId,
+        signal,
+        async (transaction) => {
+          const now = nowMs();
+          const actor = writeActor({ session }, transaction, now, signal);
+          if (!actor.ok) return actor;
+          const { grant } = transaction;
+          const repos = uniqueSorted(
+            payload.repositories ?? grant.repositories,
+          );
+          const capabilities = uniqueSorted(payload.capabilities);
+          if (
+            payload.tokenClass === "service-read" ||
+            repos.some((repo) => !grant.repositories.includes(repo)) ||
+            capabilities.some(
+              (capability) => !grant.capabilities.includes(capability),
+            )
           )
-        )
-          return refuse(
-            "outside-scope",
-            "The requested viewer token scope exceeds the human grant.",
-          );
-        if (payload.ttlMs < 1 || payload.ttlMs > DAY)
-          return refuse(
-            "invalid-request",
-            "The token lifetime must be positive and at most 24 hours.",
-          );
-        if (transaction.spent("issue", payload.idempotencyKey))
-          return refuse(
-            "key-reused",
-            "This issue key is spent. List tokens to check the outcome.",
-          );
-        if (transaction.activeCount(now) >= MAX_ACTIVE)
-          return refuse(
-            "rate-limited",
-            "This viewer already holds the maximum number of active tokens.",
-          );
-        const renewedUntilMs = session.authenticatedAtMs + SIGN_IN_WINDOW;
-        const { secret, record } = await newToken({
-          tokenClass: payload.tokenClass,
-          label: payload.label,
-          principalId: session.principalId,
-          repositories: repos,
-          capabilities,
-          createdAtMs: now,
-          renewedUntilMs,
-          expiresAtMs: Math.min(
-            now + payload.ttlMs,
-            grant.expiresAtMs,
+            return refuse(
+              "outside-scope",
+              "The requested viewer token scope exceeds the human grant.",
+            );
+          if (payload.ttlMs < 1 || payload.ttlMs > DAY)
+            return refuse(
+              "invalid-request",
+              "The token lifetime must be positive and at most 24 hours.",
+            );
+          if (transaction.spent("issue", payload.idempotencyKey))
+            return refuse(
+              "key-reused",
+              "This issue key is spent. List tokens to check the outcome.",
+            );
+          if (transaction.activeCount(now) >= MAX_ACTIVE)
+            return refuse(
+              "rate-limited",
+              "This viewer already holds the maximum number of active tokens.",
+            );
+          const renewedUntilMs = session.authenticatedAtMs + SIGN_IN_WINDOW;
+          const { secret, record } = await newToken({
+            tokenClass: payload.tokenClass,
+            label: payload.label,
+            principalId: session.principalId,
+            repositories: repos,
+            capabilities,
+            createdAtMs: now,
             renewedUntilMs,
-          ),
-          grantRevision: grant.grantRevision,
-          ...(payload.clientCorrelationId === undefined
-            ? {}
-            : { clientCorrelationId: payload.clientCorrelationId }),
-        });
-        const commit = await transaction.issue(record, payload.idempotencyKey);
-        return commit.ok ? succeed(issued(secret, record, now)) : commit;
-      });
+            expiresAtMs: Math.min(
+              now + payload.ttlMs,
+              grant.expiresAtMs,
+              renewedUntilMs,
+            ),
+            grantRevision: grant.grantRevision,
+            ...(payload.clientCorrelationId === undefined
+              ? {}
+              : { clientCorrelationId: payload.clientCorrelationId }),
+          });
+          const admittedAt = nowMs();
+          const current = writeActor(
+            { session },
+            transaction,
+            admittedAt,
+            signal,
+          );
+          if (!current.ok) return current;
+          if (record.expiresAtMs <= admittedAt)
+            return refuse("grant-stale", "The token expired before admission.");
+          const commit = await transaction.issue(
+            record,
+            payload.idempotencyKey,
+            signal,
+          );
+          return commit.ok ? succeed(issued(secret, record, now)) : commit;
+        },
+      );
     },
 
     refresh(
       session: TokenSession,
       payload: ViewerTokenRefreshRequest["payload"],
+      signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenIssuedReply["payload"]>> {
-      return directory.write(session.principalId, async (transaction) => {
-        const now = nowMs();
-        const actor = currentActor({ session }, transaction, now);
-        if (!actor.ok) return actor;
-        if (transaction.spent("refresh", payload.idempotencyKey))
-          return refuse(
-            "key-reused",
-            "This refresh key is spent. List tokens to check the outcome.",
+      return directory.write(
+        session.principalId,
+        signal,
+        async (transaction) => {
+          const now = nowMs();
+          const actor = writeActor({ session }, transaction, now, signal);
+          if (!actor.ok) return actor;
+          if (transaction.spent("refresh", payload.idempotencyKey))
+            return refuse(
+              "key-reused",
+              "This refresh key is spent. List tokens to check the outcome.",
+            );
+          const { grant } = transaction;
+          const prior = transaction.token(payload.tokenId);
+          if (
+            prior === undefined ||
+            prior.tokenClass === "service-read" ||
+            prior.principalId !== session.principalId
+          )
+            return refuse("not-found", "No such viewer token.");
+          const invalid = tokenProblem(prior, grant, now);
+          if (invalid !== undefined) return invalid;
+          if (prior.rotation !== undefined)
+            return refuse(
+              "key-reused",
+              "This token already has a replacement.",
+            );
+          if (transaction.activeCount(now) >= MAX_ACTIVE)
+            return refuse(
+              "rate-limited",
+              "This viewer already holds the maximum number of active tokens.",
+            );
+          const renewedUntilMs = Math.max(
+            prior.renewedUntilMs,
+            session.authenticatedAtMs + SIGN_IN_WINDOW,
           );
-        const { grant } = transaction;
-        const prior = transaction.token(payload.tokenId);
-        if (
-          prior === undefined ||
-          prior.tokenClass === "service-read" ||
-          prior.principalId !== session.principalId
-        )
-          return refuse("not-found", "No such viewer token.");
-        const invalid = tokenProblem(prior, grant, now);
-        if (invalid !== undefined) return invalid;
-        if (prior.rotation !== undefined)
-          return refuse("key-reused", "This token already has a replacement.");
-        if (transaction.activeCount(now) >= MAX_ACTIVE)
-          return refuse(
-            "rate-limited",
-            "This viewer already holds the maximum number of active tokens.",
+          const expiresAtMs = Math.min(
+            now + DAY,
+            grant.expiresAtMs,
+            renewedUntilMs,
           );
-        const renewedUntilMs = Math.max(
-          prior.renewedUntilMs,
-          session.authenticatedAtMs + SIGN_IN_WINDOW,
-        );
-        const expiresAtMs = Math.min(
-          now + DAY,
-          grant.expiresAtMs,
-          renewedUntilMs,
-        );
-        if (expiresAtMs <= now)
-          return refuse(
-            "grant-stale",
-            "A fresh human sign-in is required to rotate the token.",
+          if (expiresAtMs <= now)
+            return refuse(
+              "grant-stale",
+              "A fresh human sign-in is required to rotate the token.",
+            );
+          const { secret, record } = await newToken({
+            tokenClass: prior.tokenClass,
+            label: prior.label,
+            principalId: session.principalId,
+            predecessorId: prior.tokenId,
+            repositories: intersect(prior.repositories, grant.repositories),
+            capabilities: intersect(prior.capabilities, grant.capabilities),
+            createdAtMs: now,
+            expiresAtMs,
+            renewedUntilMs,
+            grantRevision: grant.grantRevision,
+            ...(payload.clientCorrelationId === undefined
+              ? {}
+              : { clientCorrelationId: payload.clientCorrelationId }),
+          });
+          const admittedAt = nowMs();
+          const current = writeActor(
+            { session },
+            transaction,
+            admittedAt,
+            signal,
           );
-        const { secret, record } = await newToken({
-          tokenClass: prior.tokenClass,
-          label: prior.label,
-          principalId: session.principalId,
-          predecessorId: prior.tokenId,
-          repositories: intersect(prior.repositories, grant.repositories),
-          capabilities: intersect(prior.capabilities, grant.capabilities),
-          createdAtMs: now,
-          expiresAtMs,
-          renewedUntilMs,
-          grantRevision: grant.grantRevision,
-          ...(payload.clientCorrelationId === undefined
-            ? {}
-            : { clientCorrelationId: payload.clientCorrelationId }),
-        });
-        const graceEndsAtMs = Math.min(now + ROTATION_GRACE, prior.expiresAtMs);
-        const commit = await transaction.rotate(
-          {
-            ...prior,
-            rotation: {
-              successorId: record.tokenId,
-              grantRevision: grant.grantRevision,
-              graceEndsAtMs,
+          if (!current.ok) return current;
+          const refreshProblem = tokenProblem(prior, grant, admittedAt);
+          if (refreshProblem !== undefined) return refreshProblem;
+          const graceEndsAtMs = Math.min(
+            admittedAt + ROTATION_GRACE,
+            prior.expiresAtMs,
+          );
+          const commit = await transaction.rotate(
+            {
+              ...prior,
+              rotation: {
+                successorId: record.tokenId,
+                grantRevision: grant.grantRevision,
+                graceEndsAtMs,
+              },
             },
-          },
-          record,
-          payload.idempotencyKey,
-        );
-        return commit.ok ? succeed(issued(secret, record, now)) : commit;
-      });
+            record,
+            payload.idempotencyKey,
+            signal,
+          );
+          return commit.ok ? succeed(issued(secret, record, now)) : commit;
+        },
+      );
     },
 
     revoke(
       actor: TokenActor,
       payload: ViewerTokenRevokeRequest["payload"],
+      signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenRevokedReply["payload"]>> {
       return directory.write<ViewerTokenRevokedReply["payload"]>(
         ownerOf(actor),
+        signal,
         async (transaction) => {
           const now = nowMs();
-          const current = currentActor(actor, transaction, now);
+          const current = writeActor(actor, transaction, now, signal);
           if (!current.ok) return current;
           const token = transaction.token(payload.tokenId);
           const bearer = current.value;
@@ -302,7 +358,7 @@ export function createViewerTokens(
             token.predecessorId === undefined
               ? [token.tokenId]
               : [token.tokenId, token.predecessorId];
-          const commit = await transaction.revoke(revoke, now);
+          const commit = await transaction.revoke(revoke, now, signal);
           return commit.ok
             ? succeed({
                 tokenId: token.tokenId,

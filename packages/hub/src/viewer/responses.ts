@@ -9,7 +9,7 @@ export function viewerFailure(
   const frame = viewerError(failure.code, failure.reason, replyTo);
   if (failure.retryMs !== undefined) frame.payload.retryMs = failure.retryMs;
   if (failure.code === "internal-defect")
-    frame.payload.traceId = crypto.randomUUID();
+    frame.payload.traceId = failure.traceId ?? crypto.randomUUID();
   return frame;
 }
 
