@@ -102,8 +102,12 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
         directory,
       );
     const chosen = "customera1234567";
-    const first = stageDirectory({ [STAGE_SCOPE_ENV]: chosen });
+    const first = stageDirectory({
+      NODE_ENV: "test",
+      [STAGE_SCOPE_ENV]: chosen,
+    });
     expect(first).not.toContain("customer");
+    expect(first.startsWith(scopedStagePrefix(chosen))).toBe(true);
     expect(stageName(first)).toBe(true);
     expect(scopedStagePrefix(chosen)).toMatch(
       /^\/tmp\/jig-check-[0-9a-f]{16}_$/,
