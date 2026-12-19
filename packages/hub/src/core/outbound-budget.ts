@@ -57,11 +57,14 @@ export interface OutboundBudget {
    * Settle the reservation reserved for `requestId`: a reserve whose answer
    * was lost is reconciled by the caller's own attempt identity, so identical
    * attempts never settle each other. A request settled before its
-   * reservation arrives keeps that settlement until the reserve terminates,
-   * refusing a late unsent reserve and charging a late sent one once; the
-   * budget refuses to record another when that bounded record is full.
-   * Unknown when no reservation for that request is retained, including a
-   * settled reservation whose record was evicted.
+   * reservation arrives keeps that settlement in a bounded early window:
+   * a late unsent reserve is refused and a late sent one is charged once.
+   * When the window is full the oldest early settlement becomes a retained
+   * settled record that keeps answering for it, so a reserve that cannot
+   * arrive does not refuse another settlement. An identity whose settled
+   * record is retained is never treated as new: a reservation whose record
+   * was evicted from the bounded ledger is unknown, and a reused identity
+   * is refused.
    */
   settleRequest(
     requestId: string,

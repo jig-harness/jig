@@ -273,7 +273,7 @@ describe("memory budget", () => {
     expect(budget.ledger()).toHaveLength(0);
   });
 
-  test("retains an early unsent settlement's tombstone instead of evicting or charging it", async () => {
+  test("releases the oldest early settlement when its bounded window is full", async () => {
     const budget = createMemoryBudget({
       capacity: 4,
       maxRetainedReservations: 2,
@@ -287,14 +287,38 @@ describe("memory budget", () => {
       sent: false,
     });
     expect(second.ok && second.value.firstSettlement).toBe(true);
-    const overflow = await budget.settleRequest(attempt(1).requestId, {
+    const next = await budget.settleRequest(attempt(1).requestId, {
       sent: false,
     });
-    expect(overflow.ok ? "" : overflow.failure.code).toBe("budget-unavailable");
+    expect(next.ok && next.value.firstSettlement).toBe(true);
+    // The released request stays settled: it is not a new settlement and its
+    // late unsent reserve is still refused.
+    const again = await budget.settleRequest(first.requestId, {
+      sent: false,
+    });
+    expect(again.ok && again.value.firstSettlement).toBe(false);
     const late = await budget.reserve(first);
     expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
     expect(budget.charged()).toBe(0);
     expect(budget.ledger()).toHaveLength(0);
+  });
+
+  test("a late sent reserve charges once after its early settlement leaves the window", async () => {
+    const budget = createMemoryBudget({
+      capacity: 2,
+      maxRetainedReservations: 1,
+    });
+    const first = attempt(1);
+    await budget.settleRequest(first.requestId, { sent: true });
+    await budget.settleRequest(attempt(1).requestId, { sent: false });
+    const late = await budget.reserve(first);
+    expect(late.ok).toBe(true);
+    expect(budget.charged()).toBe(1);
+    const again = await budget.settleRequest(first.requestId, {
+      sent: false,
+    });
+    expect(again.ok && again.value.firstSettlement).toBe(false);
+    expect(budget.charged()).toBe(1);
   });
 
   test("an evicted settled request is unknown, not a new early settlement", async () => {
@@ -311,6 +335,31 @@ describe("memory budget", () => {
       if (!next.ok) throw new Error("the fixture budget must reserve");
       await budget.settle(next.value.id, { sent: true });
     }
+    const settled = await budget.settleRequest(first.requestId, {
+      sent: false,
+    });
+    expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
+    const before = budget.charged();
+    const again = await budget.reserve(first);
+    expect(again.ok ? "" : again.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(before);
+  });
+
+  test("keeps an evicted request identity unknown as the ledger turns over", async () => {
+    const budget = createMemoryBudget({
+      capacity: 8,
+      maxRetainedReservations: 2,
+    });
+    const first = attempt(1);
+    const reserved = await budget.reserve(first);
+    if (!reserved.ok) throw new Error("the fixture budget must reserve");
+    await budget.settle(reserved.value.id, { sent: true });
+    for (let index = 0; index < 6; index += 1) {
+      const next = await budget.reserve(attempt(1));
+      if (!next.ok) throw new Error("the fixture budget must reserve");
+      await budget.settle(next.value.id, { sent: true });
+    }
+    expect(budget.ledger().length).toBeLessThanOrEqual(2);
     const settled = await budget.settleRequest(first.requestId, {
       sent: false,
     });
