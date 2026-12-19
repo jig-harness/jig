@@ -600,7 +600,11 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     if (authorized === undefined) return failure(admissionExpired);
     if (!authorized.ok) return failure(authorized);
     const access = authorized.value;
-    const permit = admit(access.principalId);
+    const permit = admit(
+      access.principalId,
+      destination.audience === "cli" &&
+        destination.route.name === "viewer.changes",
+    );
     if (typeof permit !== "function") return failure(permit);
     const scope = admissionScope(permit);
 

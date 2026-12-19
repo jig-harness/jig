@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
+  extraToken,
   frame,
   openFixture,
   post,
@@ -172,55 +173,149 @@ test("a late failure from abandoned viewer work reaches the defect callback", as
   }
 });
 
-test("admission stays accounted until abandoned viewer work settles", async () => {
-  let entered = 0;
-  const allEntered = Promise.withResolvers<void>();
+const changesRequest = (token: string, signal?: AbortSignal) =>
+  new Request("https://viewer.invalid/feed/changes", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(
+      frame("viewer.changes", { cursor: "cursor", waitMs: 30_000 }),
+    ),
+    ...(signal === undefined ? {} : { signal }),
+  });
+const operatorRequest = (token: string, kind: "stop" | "hold") =>
+  new Request(`https://viewer.invalid/feed/requests/${kind}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(
+      kind === "stop"
+        ? frame("work.stop", {
+            scope: "drive",
+            workId: "work-7",
+            idempotencyKey: "stop-work-7",
+            reason: "Stop the drive.",
+          })
+        : frame("work.hold", {
+            workId: "work-7",
+            expectedEvidenceRevision: 42,
+            idempotencyKey: "hold-work-7",
+            reason: "Hold the work.",
+          }),
+    ),
+  });
+
+function heldChanges(count: number) {
+  const reached = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
-  const { path, database, handler } = await openFixture({
-    holdChanges: {
+  let entered = 0;
+  return {
+    entered: () => entered,
+    proceed,
+    options: {
       entered: () => {
         entered++;
-        if (entered === 128) allEntered.resolve();
+        if (entered === count) reached.resolve();
       },
       proceed: proceed.promise,
     },
+    reached: reached.promise,
+  };
+}
+
+test("one viewer holds 8 polls and a 9th is refused while other viewers and stop proceed", async () => {
+  const held = heldChanges(9);
+  const { path, database, handler, entries } = await openFixture({
+    holdChanges: held.options,
   });
   const fetch = handler(database);
-  const changes = (signal?: AbortSignal) =>
-    fetch(
-      new Request("https://viewer.invalid/feed/changes", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${tokens.cli}`,
-        },
-        body: JSON.stringify(
-          frame("viewer.changes", { cursor: "cursor", waitMs: 30_000 }),
-        ),
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+  try {
+    const pending: Promise<Response>[] = [];
+    for (let index = 0; index < 8; index++)
+      pending.push(fetch(changesRequest(tokens.service)));
+    await waitUntil(() => held.entered() === 8);
+    const refused = await fetch(changesRequest(tokens.service));
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({
+      payload: { code: "rate-limited", retryMs: 2_000 },
+    });
+    pending.push(fetch(changesRequest(tokens.cli)));
+    await held.reached;
+    const stopped = await fetch(operatorRequest(tokens.cli, "stop"));
+    expect(stopped.status).toBe(200);
+    expect(entries).toHaveLength(1);
+    held.proceed.resolve();
+    for (const response of pending) expect((await response).status).toBe(200);
+  } finally {
+    held.proceed.resolve();
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("viewers filling the shared poll slots leave stop and hold admitted", async () => {
+  const held = heldChanges(96);
+  const { path, database, handler, entries } = await openFixture({
+    extraViewers: 12,
+    holdChanges: held.options,
+  });
+  const fetch = handler(database);
+  try {
+    const pending: Promise<Response>[] = [];
+    for (let viewer = 0; viewer < 12; viewer++)
+      for (let poll = 0; poll < 8; poll++)
+        pending.push(fetch(changesRequest(extraToken(viewer))));
+    await held.reached;
+    const refused = await fetch(changesRequest(tokens.service));
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      payload: { code: "hub-busy", retryMs: 2_000 },
+    });
+    const hold = await fetch(operatorRequest(tokens.cli, "hold"));
+    expect(hold.status).toBe(200);
+    const stopped = await fetch(operatorRequest(tokens.cli, "stop"));
+    expect(stopped.status).toBe(200);
+    expect(entries).toHaveLength(2);
+    held.proceed.resolve();
+    for (const response of pending) expect((await response).status).toBe(200);
+  } finally {
+    held.proceed.resolve();
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("admission stays accounted until abandoned viewer work settles", async () => {
+  const held = heldChanges(8);
+  const { path, database, handler } = await openFixture({
+    holdChanges: held.options,
+  });
+  const fetch = handler(database);
   try {
     const controllers: AbortController[] = [];
     const pending: Promise<Response>[] = [];
-    for (let index = 0; index < 128; index++) {
+    for (let index = 0; index < 8; index++) {
       const controller = new AbortController();
       controllers.push(controller);
-      pending.push(changes(controller.signal));
+      pending.push(fetch(changesRequest(tokens.cli, controller.signal)));
     }
-    await allEntered.promise;
+    await held.reached;
     for (const controller of controllers) controller.abort();
     for (const response of pending) expect((await response).status).toBe(504);
-    const blocked = await changes();
-    expect(blocked.status).toBe(503);
+    const blocked = await fetch(changesRequest(tokens.cli));
+    expect(blocked.status).toBe(429);
     expect(await blocked.json()).toMatchObject({
-      payload: { code: "hub-busy" },
+      payload: { code: "rate-limited" },
     });
-    proceed.resolve();
+    held.proceed.resolve();
     const deadline = performance.now() + 2_000;
     for (;;) {
-      const retried = await changes();
-      if (retried.status !== 503) {
+      const retried = await fetch(changesRequest(tokens.cli));
+      if (retried.status !== 429) {
         expect(retried.status).toBe(200);
         break;
       }
@@ -231,7 +326,7 @@ test("admission stays accounted until abandoned viewer work settles", async () =
       await Bun.sleep(1);
     }
   } finally {
-    proceed.resolve();
+    held.proceed.resolve();
     database.close();
     rmSync(path, { recursive: true, force: true });
   }

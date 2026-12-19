@@ -99,7 +99,7 @@ function matchesPart(
     part.batchId === start.batchId &&
     part.batchPart === index &&
     part.batchTotal === total &&
-    part.streamSeq === start.streamSeq &&
+    part.streamSeq === start.streamSeq + index - 1 &&
     part.grantRevision === start.grantRevision &&
     part.scopeDigest === start.scopeDigest &&
     (part.cursor !== null) === (index === total)

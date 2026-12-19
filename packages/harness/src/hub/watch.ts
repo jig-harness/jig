@@ -270,13 +270,31 @@ async function recoverPoll(
   return true;
 }
 
+/** A split batch starts above the committed sequence; a single batch may repeat it. */
+function badSequence(
+  watch: Watch,
+  batch: Extract<CompleteBatch, { kind: "complete" }>,
+): boolean {
+  const first = batch.records[0]?.payload;
+  return (
+    batch.records.length > 1 &&
+    first !== undefined &&
+    first.streamSeq <= watch.streamSeq
+  );
+}
+
 async function publishBatch(
   watch: Watch,
   batch: Extract<CompleteBatch, { kind: "complete" }>,
 ): Promise<void> {
   const first = batch.records[0]?.payload;
+  const last = batch.records.at(-1)?.payload;
+  if (first === undefined || last === undefined || badSequence(watch, batch))
+    throw problem(
+      "internal-defect",
+      "The Hub returned an inconsistent watch batch.",
+    );
   if (
-    first === undefined ||
     !sameGrant(watch, first) ||
     first.streamSeq < watch.streamSeq ||
     batch.records.some((record) => !allowedRows(watch, record.payload.updates))
@@ -285,7 +303,7 @@ async function publishBatch(
       "grant-changed",
       "The change batch no longer matches the authorized watch.",
     );
-  watch.streamSeq = first.streamSeq;
+  watch.streamSeq = last.streamSeq;
   watch.expiresAt = Math.min(watch.expiresAt, batch.expiresAt);
   await emit(watch, batch.records, batch.cursor);
 }

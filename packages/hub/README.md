@@ -274,6 +274,15 @@ The optional `onDefect` callback receives a trace ID and an exception category
 for failures at the viewer boundary, including late failures from abandoned
 work that settle after the response deadline.
 
+The viewer feed admits 128 active requests in total and 240 requests a
+minute from each viewer. Change polls, which can be held for 30 seconds, may
+use at most 96 of the 128 slots, and one viewer at most 8 of those. Held polls
+therefore never take the other 32 slots, which serve every other request,
+operator requests included. A viewer over its 8 polls gets `rate-limited`, and
+a poll that finds all 96 taken gets `hub-busy`. Both carry a `retryMs` of
+2,000, and a refused poll does not count toward the viewer's 240. A slot is
+freed only when the request's work settles, which can be after its response.
+
 Use `createSqliteViewerWorkStore` with a migrated database that
 `recoverHubStorage` has not opened, because the store refuses one
 that it has. Give it the independent recovery log and the shared
