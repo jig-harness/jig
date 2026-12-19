@@ -38,7 +38,14 @@ import {
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { toolFor } from "../../../packages/harness/src/tools.ts";
 import type { AgyFixturePlan } from "./antigravity-program.ts";
-import { Dispatcher, handshake, HEAD, message, newAttempt } from "./session.ts";
+import {
+  Dispatcher,
+  handshake,
+  HEAD,
+  isAlive,
+  message,
+  newAttempt,
+} from "./session.ts";
 import {
   type Home,
   homeEnv,
@@ -213,6 +220,64 @@ describe("Antigravity standalone harness unit checks", () => {
       })?.code,
     ).toBe("internal-defect");
   });
+
+  test("classifies NDJSON error events instead of accepting a following SUCCESS result", () => {
+    const streamError = {
+      code: 0,
+      signal: null,
+      stdout: [
+        JSON.stringify({
+          event: "error",
+          error: {
+            message:
+              "tool action command(rm) requires approval and was soft-denied",
+          },
+        }),
+        JSON.stringify({
+          event: "result",
+          result: {
+            status: "SUCCESS",
+            structured_output: { verdict: "approve" },
+            usage: { input_tokens: 10, output_tokens: 5 },
+          },
+        }),
+      ].join("\n"),
+      stderr: "",
+    };
+    expect(classifyAntigravityFailure(streamError)?.code).toBe(
+      "effect-forbidden",
+    );
+    const errorOnly = {
+      code: 1,
+      signal: null,
+      stdout: JSON.stringify({
+        event: "error",
+        error: "authentication required: not signed in",
+      }),
+      stderr: "",
+    };
+    expect(classifyAntigravityFailure(errorOnly)?.code).toBe(
+      "authority-unverified",
+    );
+    const errorThenBareError = {
+      code: 1,
+      signal: null,
+      stdout: [
+        JSON.stringify({
+          event: "error",
+          error: "429 quota exhausted",
+        }),
+        JSON.stringify({
+          event: "result",
+          result: { status: "ERROR" },
+        }),
+      ].join("\n"),
+      stderr: "",
+    };
+    expect(classifyAntigravityFailure(errorThenBareError)?.code).toBe(
+      "dependency-unavailable",
+    );
+  });
 });
 
 describe.skipIf(
@@ -358,7 +423,7 @@ describe.skipIf(
   }
 
   test("runs bounded read-only review via agy -p with least-privilege settings and isolated profile", async () => {
-    const { reply, ended } = await runReviewOnce("agy-ok");
+    const { attempt, reply, ended } = await runReviewOnce("agy-ok");
     expect(reply?.kind).toBe("review.proposed");
     expect(reply?.payload).toMatchObject({
       workId: "w7",
@@ -408,6 +473,13 @@ describe.skipIf(
     expect(printEntry.args).toContain("json");
     expect(printEntry.args).toContain("--print-timeout");
     expect(printEntry.args).not.toContain("--dangerously-skip-permissions");
+    expect(printEntry.settings).toMatchObject({
+      permissions: {
+        allow: expect.arrayContaining([
+          `read_file(${join(attempt.root, "artifacts", "w7-a3")})`,
+        ]),
+      },
+    });
     expect(printEntry.env.HOME).toBe(profileDir);
     expect(printEntry.env.GEMINI_API_KEY).toBeUndefined();
     expect(printEntry.env.AGY_ADC_AUTH).toBeUndefined();
@@ -624,6 +696,24 @@ describe.skipIf(
       reason: expect.stringContaining("workspace"),
     });
 
+    // 7b. Git metadata mutation in the shared repository or the worktree's .git file
+    for (const mode of ["config", "gitfile"] as const) {
+      planAgy(agyDir, {
+        version: "1.6.0",
+        signedIn: true,
+        files: reviewFiles(false),
+        touchGitMetadata: mode,
+        stdout: SUCCESS_STDOUT,
+        exitCode: 0,
+      });
+      expect(
+        (await runReviewOnce(`agy-git-metadata-${mode}`)).reply?.payload,
+      ).toMatchObject({
+        code: "effect-forbidden",
+        reason: expect.stringContaining("git metadata"),
+      });
+    }
+
     // 8. Disallowed "fixed" disposition on read-only route
     planAgy(agyDir, {
       version: "1.6.0",
@@ -654,6 +744,22 @@ describe.skipIf(
       reason: expect.stringContaining("fixed"),
     });
   });
+
+  /** The agent and its own child are both gone after an attempt ended. */
+  async function expectAgentGone(what: string): Promise<void> {
+    const staying = readAgyLog(agyDir).find(
+      (entry) => entry.event === "staying" && entry.child !== undefined,
+    );
+    expect(staying, `${what}: the agent stayed with a child`).toBeDefined();
+    const pids = [staying?.pid, staying?.child];
+    const until = Temporal.Now.instant().epochMilliseconds + 5_000;
+    while (
+      Temporal.Now.instant().epochMilliseconds < until &&
+      pids.some((pid) => isAlive(pid))
+    )
+      await Bun.sleep(20);
+    expect(pids.map((pid) => isAlive(pid))).toEqual([false, false]);
+  }
 
   test("honors cancellation and deadline cleanup cleanly", async () => {
     planAgy(agyDir, {
@@ -692,12 +798,14 @@ describe.skipIf(
     await dCancel.close();
     const ended = await dCancel.ended();
     expectSpawnExit(ended, 10, "cancelled agy attempt");
+    await expectAgentGone("cancelled");
 
-    // Deadline expiry while running refuses with deadline-passed and cleans up.
+    // Deadline expiry while running refuses with deadline-passed and cleans up,
+    // although the agent ignores the polite signal.
     planAgy(agyDir, {
       version: "1.6.0",
       signedIn: true,
-      stays: "until signalled",
+      stays: "until killed",
     });
     const timeoutAttempt = newAttempt(suite, "agy-timeout");
     const dTimeout = new Dispatcher(
@@ -720,6 +828,7 @@ describe.skipIf(
     });
     await dTimeout.close();
     await dTimeout.ended();
+    await expectAgentGone("deadline");
 
     // Cancellation during preflight probe aborts promptly instead of blocking 5s.
     planAgy(agyDir, {
@@ -759,7 +868,7 @@ describe.skipIf(
     expect(
       Temporal.Now.instant().epochMilliseconds - cancelStarted,
     ).toBeLessThan(3_000);
-  });
+  }, 30_000);
 
   test("demonstrates the normal @jig/dispatcher host entry point with a controlled fixture", async () => {
     const fixtureFile = join(suite.scratch, "dispatcher-agy-fixture.json");

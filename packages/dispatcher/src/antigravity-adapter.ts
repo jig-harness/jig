@@ -4,6 +4,20 @@
 // with no network or process calls, ready for M2/M3 host runtime integration.
 import { createHash } from "node:crypto";
 import { isAbsolute, relative, sep } from "node:path";
+import {
+  extractQuotaReset,
+  extractUsage,
+  isPlainRecord,
+  nonJsonStdout,
+  parseOutputEnvelope,
+  type RecordedQuotaReset,
+  type RecordedUsage,
+} from "./antigravity-output.ts";
+
+export type {
+  RecordedQuotaReset,
+  RecordedUsage,
+} from "./antigravity-output.ts";
 
 /** Distinct billing route classes: never merged and never subject to implicit fallback. */
 export type BillingRouteKind =
@@ -20,9 +34,6 @@ export type WorkloadStage =
   | "conflict.resolve"
   | "ci.repair"
   | "followup.execute";
-
-/** Stages admitted on the initial bounded read-only Antigravity route. */
-export type ReadOnlyAntigravityStage = "review.respond" | "analysis.readonly";
 
 export const ANTIGRAVITY_MIN_CLI_VERSION = "1.5.30";
 
@@ -177,19 +188,8 @@ export interface RawExecutionResult {
   readonly stderr: string;
 }
 
-export interface RecordedUsage {
-  readonly source: "agy-json-envelope" | "agy-stream-json-result";
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cacheReadTokens: number | null;
-  readonly cacheWriteTokens: null;
-  readonly costUsd: null;
-}
-
-export interface RecordedQuotaReset {
-  readonly resetsAt: string;
-  readonly source: "cli-error-output" | "agy-usage-json";
-}
+/** Stages admitted on the initial bounded read-only Antigravity route. */
+export type ReadOnlyAntigravityStage = "review.respond" | "analysis.readonly";
 
 export interface InterpretedExecution {
   readonly outcome: ExecutionOutcomeClass;
@@ -634,7 +634,6 @@ export function evaluateAntigravityAdmission(
   };
 }
 
-const ISO_TS_RE = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b/;
 const PERM_RE =
   /\b(?:soft-denied|requires approval|permission denied|blocked by deny rule|not allowed by permissions)\b/i;
 const AUTH_RE =
@@ -643,149 +642,6 @@ const QUOTA_RE =
   /\b(?:429\b|resource_exhausted|quota exhausted|quota exceeded|rate limit(?:ed)?|too many requests|out of prepaid ai credits|spending limit reached)\b/i;
 const TIMEOUT_RE =
   /\b(?:context deadline exceeded|timed? ?out|print[- ]?timeout|canceled|cancelled|interrupted)\b/i;
-
-type JsonObjectResult =
-  | { readonly ok: true; readonly value: Record<string, unknown> }
-  | { readonly ok: false; readonly problem: string };
-
-type ParsedEnvelopeResult =
-  | {
-      readonly ok: true;
-      readonly value: Record<string, unknown>;
-      readonly source: RecordedUsage["source"];
-    }
-  | { readonly ok: false; readonly problem: string };
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseJsonObject(text: string): JsonObjectResult {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{"))
-    return { ok: false, problem: "not a JSON object" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error) {
-    return {
-      ok: false,
-      problem: error instanceof Error ? error.message : String(error),
-    };
-  }
-  return isPlainRecord(parsed)
-    ? { ok: true, value: parsed }
-    : { ok: false, problem: "root value is not a JSON object" };
-}
-
-function unwrapStreamEnvelope(
-  obj: Record<string, unknown>,
-): ParsedEnvelopeResult | null {
-  if (obj.event === "result") {
-    return isPlainRecord(obj.result)
-      ? { ok: true, value: obj.result, source: "agy-stream-json-result" }
-      : {
-          ok: false,
-          problem: "stream-json result event has no object payload",
-        };
-  }
-  return typeof obj.status === "string"
-    ? { ok: true, value: obj, source: "agy-json-envelope" }
-    : null;
-}
-
-function parseNdjsonEnvelope(trimmed: string): ParsedEnvelopeResult {
-  let last: ParsedEnvelopeResult | null = null;
-  for (const rawLine of trimmed.split("\n")) {
-    const line = rawLine.trim();
-    if (!line.startsWith("{")) continue;
-    const parsed = parseJsonObject(line);
-    if (!parsed.ok) return parsed;
-    const unwrapped = unwrapStreamEnvelope(parsed.value);
-    if (unwrapped === null) continue;
-    if (!unwrapped.ok) return unwrapped;
-    last = unwrapped;
-  }
-  return last ?? { ok: false, problem: "no terminal JSON result envelope" };
-}
-
-/** Parse a single-line/pretty-printed JSON envelope or NDJSON stream-json result, failing closed on malformed JSON. */
-function parseOutputEnvelope(stdout: string): ParsedEnvelopeResult {
-  const trimmed = stdout.trim();
-  if (trimmed === "") return { ok: false, problem: "empty stdout" };
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    const whole = parseJsonObject(trimmed);
-    if (whole.ok) {
-      return (
-        unwrapStreamEnvelope(whole.value) ?? {
-          ok: false,
-          problem: "JSON object missing status",
-        }
-      );
-    }
-    if (!trimmed.includes("\n")) return whole;
-  }
-  return parseNdjsonEnvelope(trimmed);
-}
-
-function nonNegInt(value: unknown): number | null {
-  return typeof value === "number" &&
-    Number.isInteger(value) &&
-    Number.isFinite(value) &&
-    value >= 0
-    ? value
-    : null;
-}
-
-function extractUsage(
-  raw: Record<string, unknown>,
-  source: RecordedUsage["source"],
-): RecordedUsage | null {
-  const usage =
-    typeof raw.usage === "object" &&
-    raw.usage !== null &&
-    !Array.isArray(raw.usage)
-      ? (raw.usage as Record<string, unknown>)
-      : null;
-  if (usage === null) return null;
-  const inputTokens = nonNegInt(usage.input_tokens);
-  const outputTokens = nonNegInt(usage.output_tokens);
-  if (inputTokens === null || outputTokens === null) return null;
-  const cacheReadTokens =
-    usage.cache_read_tokens === undefined
-      ? null
-      : nonNegInt(usage.cache_read_tokens);
-  return {
-    source,
-    inputTokens,
-    outputTokens,
-    cacheReadTokens,
-    cacheWriteTokens: null,
-    costUsd: null,
-  };
-}
-
-function extractQuotaReset(text: string): RecordedQuotaReset | null {
-  const found = ISO_TS_RE.exec(text);
-  return found?.[1] === undefined
-    ? null
-    : { resetsAt: found[1], source: "cli-error-output" };
-}
-
-function nonJsonStdout(stdout: string): string {
-  const trimmed = stdout.trim();
-  if (
-    trimmed.startsWith("{") &&
-    trimmed.endsWith("}") &&
-    parseJsonObject(trimmed).ok
-  )
-    return "";
-  return stdout
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("{"))
-    .join("\n")
-    .trim();
-}
 
 function summaryExcerpt(text: string, pattern?: RegExp): string {
   const scrubbed = redactOAuthSecrets(text).replace(

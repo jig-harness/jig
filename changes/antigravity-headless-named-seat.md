@@ -4,9 +4,10 @@ release: minor
 
 ### Added
 
-- Registered the native Antigravity CLI (`agy -p`, version `>= 1.5.30`) behind
-  the [agent-harness interface](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)
-  (`plugin/shared/agent-harness/antigravity.ts`) and as an opt-in, disabled-by-default
+- Added the native Antigravity CLI adapter (`agy -p`, version `>= 1.5.30`)
+  behind the [agent-harness interface](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)
+  (`plugin/shared/agent-harness/antigravity.ts`) without listing it in the
+  plugin's pass registry, and registered it as an opt-in, disabled-by-default
   read-only tool in the [standalone harness](../packages/README.md#the-standalone-harness)
   and host dispatcher admission path (`packages/dispatcher/`). Admission
   requires explicit repository and stage opt-in, a supported CLI version, an

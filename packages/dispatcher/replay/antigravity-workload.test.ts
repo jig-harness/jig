@@ -744,6 +744,37 @@ describe("dispatcher.admit-antigravity-workload", () => {
     expect(streamRun.receipt?.outcome).toBe("success");
     expect(streamRun.receipt?.usage?.source).toBe("agy-stream-json-result");
 
+    // A structured error event before a SUCCESS result is never a success.
+    const streamDenied = runAntigravityFixtureScenario({
+      request: baseRequest(),
+      policy: basePolicy(),
+      host: baseHost(),
+      recheckHost: baseHost(),
+      execution: {
+        exitCode: 0,
+        signal: null,
+        stdout: [
+          JSON.stringify({
+            event: "error",
+            error: {
+              message:
+                "tool action command(rm) requires approval and was soft-denied",
+            },
+          }),
+          JSON.stringify({
+            event: "result",
+            result: {
+              status: "SUCCESS",
+              structured_output: { verdict: "approve" },
+              usage: { input_tokens: 10, output_tokens: 5 },
+            },
+          }),
+        ].join("\n"),
+        stderr: "",
+      },
+    });
+    expect(streamDenied.receipt?.outcome).toBe("permission-refusal");
+
     const crashWithTimestamp = runAntigravityFixtureScenario({
       request: baseRequest(),
       policy: basePolicy(),

@@ -25,7 +25,7 @@ import {
   redactAntigravitySecrets,
 } from "../agent-harness/antigravity-events.ts";
 import {
-  harnessFor,
+  harnessNamed,
   harnessOfProgram,
   harnessOfRuntime,
   harnesses,
@@ -34,12 +34,14 @@ import {
 import type { StopClass } from "../agent-harness/port.ts";
 
 describe("Antigravity registration and version floor", () => {
-  it("registers fourth behind the agent-harness interface", () => {
-    expect(harnesses()[3]).toBe(antigravity);
-    expect(harnessFor(ANTIGRAVITY_NAME)).toBe(antigravity);
-    expect(harnessOfProgram("/usr/local/bin/agy")).toBe(antigravity);
-    expect(harnessOfProgram("agy.exe")).toBe(antigravity);
-    expect(harnessOfRuntime("antigravity")).toBe(antigravity);
+  it("refuses the pass route until launch admission and read-only settings are enforced", () => {
+    expect(
+      harnesses().some((harness) => harness.name === ANTIGRAVITY_NAME),
+    ).toBe(false);
+    expect(harnessNamed(ANTIGRAVITY_NAME)).toBeNull();
+    expect(harnessOfProgram("/usr/local/bin/agy")).toBeNull();
+    expect(harnessOfProgram("agy.exe")).toBeNull();
+    expect(harnessOfRuntime("antigravity")).toBeNull();
     expect(antigravity.identify()).toEqual({
       name: "antigravity",
       label: "Antigravity CLI",

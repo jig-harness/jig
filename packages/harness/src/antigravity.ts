@@ -546,6 +546,7 @@ export function createAntigravitySettingsFile(places: {
           `read_file(${places.workspace})`,
           `read_file(${places.snapshotPath})`,
           `read_file(${places.pluginRoot})`,
+          `read_file(${places.outputDir})`,
           `write_file(${places.outputDir})`,
         ],
         deny: [
@@ -596,26 +597,53 @@ export function createAntigravitySettingsFile(places: {
   }
 }
 
+function streamErrorText(obj: Fields): string | undefined {
+  if (typeof obj.error === "string" && obj.error.trim() !== "")
+    return obj.error.trim();
+  const nested = fields(obj.error, "error");
+  return nested.ok &&
+    typeof nested.value.message === "string" &&
+    nested.value.message.trim() !== ""
+    ? nested.value.message.trim()
+    : undefined;
+}
+
 function unwrapEnvelope(obj: Fields): Fields | "malformed" | undefined {
   if (obj.event === "result") {
     const inner = held(fields(obj.result, "result"));
     return inner ?? "malformed";
   }
+  if (obj.event === "error") return undefined;
   return typeof obj.status === "string" ? obj : undefined;
 }
 
 function parseNdjsonEnvelope(trimmed: string): Fields | undefined {
   let last: Fields | undefined;
+  let streamError: string | undefined;
   for (const rawLine of trimmed.split("\n")) {
     const line = rawLine.trim();
     if (!line.startsWith("{")) continue;
     const obj = held(parseJson(line, fields, "envelope"));
     if (obj === undefined) return undefined;
+    if (obj.event === "error") {
+      const message = streamErrorText(obj);
+      if (message !== undefined)
+        streamError =
+          streamError === undefined ? message : `${streamError} | ${message}`;
+      continue;
+    }
     const unwrapped = unwrapEnvelope(obj);
     if (unwrapped === "malformed") return undefined;
     if (unwrapped !== undefined) last = unwrapped;
   }
-  return last;
+  if (streamError === undefined) return last;
+  if (last === undefined) return { status: "ERROR", error: streamError };
+  const own = typeof last.error === "string" ? last.error : "";
+  return {
+    ...last,
+    status: last.status === "SUCCESS" ? "ERROR" : last.status,
+    error: own === "" ? streamError : `${own} | ${streamError}`,
+  };
 }
 
 /**
@@ -629,6 +657,12 @@ function parseEnvelope(stdout: string): Fields | undefined {
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     const wholeObj = held(parseJson(trimmed, fields, "envelope"));
     if (wholeObj !== undefined) {
+      if (wholeObj.event === "error") {
+        const message = streamErrorText(wholeObj);
+        return message === undefined
+          ? undefined
+          : { status: "ERROR", error: message };
+      }
       const unwrapped = unwrapEnvelope(wholeObj);
       return unwrapped === "malformed" ? undefined : unwrapped;
     }

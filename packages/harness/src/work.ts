@@ -13,6 +13,7 @@ import {
 } from "./antigravity.ts";
 import { verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
+import { gitMetadataDigest } from "./git-metadata.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
@@ -127,6 +128,7 @@ async function verifyReadOnlyWorkspace(
   session: Session,
   checkpoint: Checkpoint,
   hadFailure: boolean,
+  metadataBefore: string | undefined,
 ): Promise<Ending | undefined> {
   if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
   const checked = await verifyCheckout(
@@ -137,11 +139,21 @@ async function verifyReadOnlyWorkspace(
     checkpoint,
   );
   if (!("ok" in checked)) return checked;
-  if (checked.ok) return undefined;
-  return refuse(
-    "effect-forbidden",
-    `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
-  );
+  if (!checked.ok)
+    return refuse(
+      "effect-forbidden",
+      `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
+    );
+  if (metadataBefore === undefined) return undefined;
+  // The worktree scan skips `.git`: its files, refs, config and hooks, and
+  // those of the repository it shares, are compared as a whole.
+  const after = gitMetadataDigest(prepared.workspace);
+  if (!after.ok || after.value !== metadataBefore)
+    return refuse(
+      "effect-forbidden",
+      `read-only ${prepared.tool.id} attempt modified the workspace (git metadata ${after.ok ? "changed" : "could not be verified"})`,
+    );
+  return undefined;
 }
 
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
@@ -167,6 +179,13 @@ async function attemptOrder(
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  // A read-only tool's git metadata is fingerprinted before the handoff, so
+  // that the run can be compared with it.
+  const metadataBefore =
+    TOOLS[prepared.value.tool.id].readOnly === true
+      ? gitMetadataDigest(prepared.value.workspace)
+      : undefined;
+  if (metadataBefore !== undefined && !metadataBefore.ok) return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
   const drift = verified.value.confirm(checkpoint);
@@ -180,6 +199,7 @@ async function attemptOrder(
     session,
     checkpoint,
     end.failure !== undefined,
+    metadataBefore?.value,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
   const payload = proposalOf(order, prepared.value, end, startedAtMs);

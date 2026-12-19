@@ -3,8 +3,13 @@
 // driven by `plan.json` in its fixture directory, logging every invocation to
 // `log.jsonl` (including the `--settings` JSON read at runtime) so tests verify
 // exact isolation, least-privilege settings, and zero PATH/shell fallback.
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 export interface AgyFixturePlan {
   readonly version?: string;
@@ -13,6 +18,7 @@ export interface AgyFixturePlan {
   readonly signedIn?: boolean;
   readonly files?: Readonly<Record<string, string>>;
   readonly touchWorkspaceFile?: string;
+  readonly touchGitMetadata?: "config" | "gitfile";
   readonly stdout?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
@@ -60,16 +66,39 @@ function writeFixtureFiles(outputDir: string, plan: AgyFixturePlan): void {
 
 async function waitUntilSignalled(
   mode: "until signalled" | "until killed",
+  withChild = false,
 ): Promise<void> {
   const keepAlive = setInterval(Boolean, 1_000);
+  // A child of its own, in this program's process group: a cancel or a
+  // deadline must end it too.
+  const child = withChild
+    ? Bun.spawn([process.execPath, "-e", "setInterval(Boolean, 1000)"])
+    : undefined;
+  child?.unref();
   await new Promise<void>((resolve) => {
     process.on(STOP, () => {
       log({ event: "sigterm" });
       if (mode === "until signalled") resolve();
     });
-    log({ event: "staying" });
+    log({ event: "staying", pid: process.pid, child: child?.pid });
   });
   clearInterval(keepAlive);
+}
+
+function touchGitMetadata(mode: "config" | "gitfile"): void {
+  if (mode === "gitfile") {
+    appendFileSync(join(process.cwd(), ".git"), "\n");
+    return;
+  }
+  const dot = join(process.cwd(), ".git");
+  const pointed = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8").trim());
+  if (pointed?.[1] === undefined) return;
+  const gitDir = resolve(process.cwd(), pointed[1].trim());
+  const common = resolve(
+    gitDir,
+    readFileSync(join(gitDir, "commondir"), "utf8").trim(),
+  );
+  appendFileSync(join(common, "config"), "\n# fixture metadata mutation\n");
 }
 
 async function runPrintMode(plan: AgyFixturePlan): Promise<number> {
@@ -78,17 +107,29 @@ async function runPrintMode(plan: AgyFixturePlan): Promise<number> {
     settingsPath !== undefined ? await Bun.file(settingsPath).json() : null;
   const outputDir = flagValue("--add-dir") ?? "";
   const prompt = flagValue("-p") ?? "";
+  let orderData: unknown = null;
+  try {
+    orderData = JSON.parse(
+      readFileSync(join(outputDir, ".jig-order.json"), "utf8"),
+    );
+  } catch {
+    orderData = null;
+  }
   log({
     event: "print",
     pid: process.pid,
     cwd: process.cwd(),
     args,
     settings,
+    prompt,
     promptLength: prompt.length,
+    orderData,
     env: { ...process.env },
   });
   writeFixtureFiles(outputDir, plan);
-  if (plan.stays !== undefined) await waitUntilSignalled(plan.stays);
+  if (plan.touchGitMetadata !== undefined)
+    touchGitMetadata(plan.touchGitMetadata);
+  if (plan.stays !== undefined) await waitUntilSignalled(plan.stays, true);
   if (plan.stderr !== undefined) process.stderr.write(plan.stderr);
   if (plan.stdout !== undefined) process.stdout.write(plan.stdout);
   return plan.exitCode ?? 0;

@@ -2,10 +2,12 @@
  * The agent-harness interface
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
  * what Jig asks of the program that runs a model as an agent. Claude Code,
- * Codex, OpenCode and native Antigravity CLI implement it (`claude-code.ts`,
- * `codex.ts`, `opencode.ts`, `antigravity.ts`) and the registry
- * (`index.ts`) lists them; code outside this directory holds a harness
- * through the interface and names none by value.
+ * Codex and OpenCode implement it (`claude-code.ts`, `codex.ts`,
+ * `opencode.ts`), and the registry (`index.ts`) lists them; the native
+ * Antigravity CLI adapter (`antigravity.ts`) supplies the operations but
+ * is not listed until its launch boundary can enforce the opt-in read-only
+ * settings and its seat, scope, host and version admission. Code outside
+ * this directory holds a harness through the interface and names none by value.
  *
  * Each operation is a function from facts the caller holds to a value or an
  * `Outcome`. An operation no caller needs yet answers through
