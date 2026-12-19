@@ -285,7 +285,7 @@ configuration, because they describe one machine's layout:
 | `DRIVE_PR_STATE_DIR` | State root: the drive's database `<root>/state.sqlite`, and each clone's directory `<root>/<clone-key>/` (an inherited resolved clone directory is also accepted) | Root: `~/.local/state/jig/drive-pr/` |
 | `JIG_VERIFICATION_FIT_LOG` | Where `verification-fit.ts` appends its verdicts | `~/.local/state/jig/verification-fit.jsonl` |
 
-The listing opens the drive's database, which creates and migrates it. A reader that is not a driver, such as `jig ask`, runs the sibling script `drives-read-only.ts` instead: it lists a database that is already current, lists nothing where none exists, and exits `4` with the reason on stderr, writing nothing, for one a driver's next run must first bring forward.
+The listing opens the drive's database, which creates and migrates it. A reader that is not a driver runs the sibling script `drives-read-only.ts` instead: it lists a database that is already current, lists nothing where none exists, and exits `4` with the reason on stderr, writing nothing, for one a driver's next run must first bring forward.
 
 `drives.ts` identifies each drive's repository in both human listings and
 JSON rows (`repository`): the owner/repository of the drive's remote
@@ -377,8 +377,8 @@ running. All local ledger writers serialize payload construction and publication
 so an older in-flight payload finishes before the marker is published; later
 writes retain it. Stop-bearing ledgers use wire version 2, which older readers
 refuse; ordinary ledgers remain version 1. The optional `--reason` records the
-person's reason. A mailbox `stop`, a mailbox `pause` that times out, or `jig send`
-with `stop` keeps its existing operator-stop exit. The dispatcher leaves these
+person's reason. A mailbox `stop` or a mailbox `pause` that times out keeps
+its existing operator-stop exit. The dispatcher leaves these
 stopped until a person re-arms them. Its hold label prevents new launches while
 it remains on the pull request.
 
@@ -572,23 +572,6 @@ failure title), stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
 reviewer has no review of that head.
 
-On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for
-its reviewer or for GitHub to show its push waits on the hub's change feed
-instead of polling: it reads GitHub only when the hub says the pull request
-moved, and then only what moved, or once the wait reaches
-`review.reviewer_poll_max_seconds`. Both reads respect GitHub quota. If
-quota defers the next poll past the deadline, the wait ends without a poll.
-After a hub failure, the drive falls back to timed polling for at least a
-minute and honors any longer hub retry time. If the hub rate-limits the
-drive, it waits for both the transport's fallback hold and any signed retry
-delay before reading the hub or GitHub again. While it waits, each status
-read takes the pull request, its head's checks and statuses, its reviews
-and its comments from the hub's copy wherever the hub holds them whole and
-confirmed within 10 minutes, and reads only the rest on GitHub; a result
-that would end the wait, and every read before the drive acts, come from
-GitHub. `jig budget` counts the reads the hub served and why any went to
-GitHub.
-
 ### The background time limit
 
 None of the limits above bounds the whole drive, but the harness that starts
@@ -676,7 +659,7 @@ For a drive started by the dispatcher, the launch record keeps the session
 ids of its review and repair passes by round. The driver records a Claude
 Code pass's id at spawn and reads a Codex pass's id from its startup output,
 so the pass's transcript can be found after an interrupted drive.
-When the status probe stops a drive, its state and reason are recorded in the driver log, handoff, and ledger. The dispatcher's outcome log and `jig ask` show that reason.
+When the status probe stops a drive, its state and reason are recorded in the driver log, handoff, and ledger. The dispatcher's outcome log shows that reason.
 
 **The pass arguments.** A pass started without a terminal has no one to answer Claude Code's permission prompts, so whatever would ask is denied, every write under a protected path such as `.claude/skills/**` among them in a prompting mode (`auto` lets a classifier approve some). `drive.pass_args`, a list of words such as `[--permission-mode, bypassPermissions]`, adds extra arguments to the pass command before `-p`. It is the host's to set, in its [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) or one run's environment, and empty unless it does. `bypassPermissions` means a pass can do anything the host's account can (explicit ask rules, tools that need a person and checks before removing critical paths still apply), so a host opts in after checking what the account reaches. The drive's command hook refuses direct pushes and merge commands when the harness runs it. The account's own settings can add Claude Code `permissions.deny` rules or hooks. A repository's file that sets the field, an empty list included, stops the drive with an error naming it, since a drive reads that file from the pull request's own checkout. A list that ends in an option left without its value, such as `--permission-mode`, stops the drive too. `--pass-args "<words>"` overrides it for one run (one value, split on spaces; empty for none). `drive.ts` adds the setting only to a pass command with no arguments of its own, so a re-arm or takeover command a stopped drive printed runs the arguments it shows. The driver log's `pass args:` and `permission mode:` lines and `drives.ts` name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in. A Codex pass takes `drive.codex_pass_args` instead, such as `[--dangerously-bypass-hook-trust]`, by the same rules: the host's alone, written after the bypass and before the prompt by an arm and by the dispatcher, added by `drive.ts` only to a Codex command with no arguments of its own, and named on the log's `pass args:` line. It has no flag for one run (`--pass-args`'s words are Claude Code's; its empty value means none for either), and it refuses the words Codex would read as the model (`-m`, `--model`, `-c model=…`), as the prompt or a subcommand, or as the bypass, which is `drive.codex_bypass`'s. A pass command of any other tool ignores both settings and the log says so.
 
@@ -973,9 +956,8 @@ mechanical state rather than on anyone's judgement:
   published to the ledger, so a later restart or a takeover keeps it, and it
   is never renewed without another re-arm: the drive stops on `MAX_ROUNDS`
   again once it spends it. A plain re-arm keeps the spent budget and stops
-  at once. Only a person asks for the flag: `jig send drive@<repo> <PR>
-  rearm` asks the dispatcher for such a re-arm; the steward's and the tick's
-  re-drives never pass it, so an unconverging drive is never renewed without
+  at once. Only a person asks for the flag, on the arm command; the
+  steward's and the tick's re-drives never pass it, so an unconverging drive is never renewed without
   someone reading its handoff.
 - **HITL-parked ([`HITL_PARKED`](../../protocol/drive-exits.md)).** Only decisions the repository's
   human-in-the-loop registry reserves are parked, and the drive's own
@@ -989,19 +971,14 @@ mechanical state rather than on anyone's judgement:
   Null recipient settings are unset; an invalid or unreadable catalog is
   reported and uses the fallback.
   Answer each parked item on its thread, or in a
-  pull-request comment with a line `answer <key>: …`, as the signed-in user or with verified repository write access; `jig send drive@<owner>/<name>#<PR> answer <key> "<text>"`
-  writes that comment after checking the key is parked, and
-  `answer <key> --approve` or `--choose "<option>"` writes a structured
-  answer bound to the digest you read
-  ([the plugin's README](../../README.md#telling-a-station-what-to-do)).
+  pull-request comment with a line `answer <key>: …`, as the signed-in user or with verified repository write access.
   Use `approve` to choose the recommendation or `choose <option name>` to
   choose an option by name. On a thread, either form can be the whole reply.
   Beside an answer, `note <key>: <text>` adds a condition; the forms, the
   lines and their limits are in the Protocol's
   [needs and structured answers](../../protocol/needs-and-answers.md)
   chapter. Other prose or code makes the comment a free answer, which
-  the pass interprets. An unknown option also stays free; `jig ask` labels
-  it that way. Phone typography, case and Markdown emphasis do not affect
+  the pass interprets. An unknown option also stays free. Phone typography, case and Markdown emphasis do not affect
   matching. A note alone does not answer the question.
   Copy the notification's answer line with its
   [decision digest](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -1138,9 +1115,7 @@ hand the pull request to a person with a framed decision
   The counts of the last four rounds are kept in the drive state.
 
 Only you raise a spent ceiling. Answer the `round-ceiling` decision with
-**Allow one more budget** and re-arm (`jig send drive@<repo> <PR> answer
-round-ceiling --choose "Allow one more budget"`, then `rearm`), or arm the
-drive with `--past-ceiling` (`bun "<skill-dir>/scripts/arm-drive.ts" <PR>
+**Allow one more budget** and re-arm the drive, or arm it with `--past-ceiling` (`bun "<skill-dir>/scripts/arm-drive.ts" <PR>
 --past-ceiling`). Either raises the ceiling by one `drive.max_rounds` block,
 and a spent wall-clock cap by one more cap from then, kept in the drive state
 and its ledger so a takeover keeps it, and grants the round budget to match.
@@ -1275,7 +1250,7 @@ repaired while the decision waits. The class is kept whatever `autonomy.park_cla
 
 A stopped driver can leave the configured CI-hold label attached, so full CI
 cannot start even though review is complete. A ledger that still says
-`running` is not proof of a live process. Read `jig ask drive <PR>` or
+`running` is not proof of a live process. Read
 `bun "<skill-dir>/scripts/drives.ts" --doctor` for the drive diagnosis;
 plain `jig doctor` checks installation and configuration instead.
 
@@ -1478,8 +1453,7 @@ question, options, costs, recommendation, steps and work already done. Unknown
 fields are refused by name. Each decision is limited to 8 KiB of UTF-8 JSON
 and must fit the drive ledger's 65,536-byte budget with its other parks;
 refusals name the sizes. The ledger redacts each string value separately.
-Optional option details appear as labels and text on the card and in
-`jig ask`. Decision sheets can supply a park through `parkFromSheet`, which
+Optional option details appear as labels and text on the card. Decision sheets can supply a park through `parkFromSheet`, which
 expands sheet references and requires a recommendation. Parks stored in the
 older Markdown form still read until they leave the ledger. The authoring
 format and command are in [the skill, § 4](SKILL.md).
