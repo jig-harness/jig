@@ -16,6 +16,9 @@ release: minor
   `main`.
   **Consumer action:** advised at machine, instructions. Keep machines that
   rely on these commands, a plugin hub or the operator skill on `main`'s
-  release. A machine file's `hub:` and `workers:` keys still read and are
+  release. On a machine that ran `jig install hub`, remove the hub's job
+  with `jig uninstall hub` before upgrading: this release no longer knows
+  the component, so its job would keep failing and `jig uninstall` could not
+  remove it. A machine file's `hub:` and `workers:` keys still read and are
   ignored. **Detect:** `text:jig send`, `text:jig ask`, `text:jig worker`,
   `text:jig hub`, `text:/jig:operator`.
