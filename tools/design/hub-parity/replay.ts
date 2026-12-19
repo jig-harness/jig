@@ -218,7 +218,9 @@ export function deletionRows(
 
 /** The areas to run: each listed area once, leaving out one inside another listed area. */
 export function runAreas(deletions: Deletion[]): string[] {
-  const all = [...new Set(deletions.flatMap((d) => d.areas))].sort();
+  const all = [...new Set(deletions.flatMap((d) => d.areas))].sort((a, b) =>
+    a.localeCompare(b),
+  );
   return all.filter(
     (area) => !all.some((other) => other !== area && inside(area, other)),
   );
