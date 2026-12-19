@@ -38,6 +38,32 @@ test("keyset navigation remembers only prior page starts and breaks sort ties", 
     { field: "updatedAtMs", direction: "desc" },
     { field: "workId", direction: "asc" },
   ]);
+  expect(
+    withTieBreak([
+      { field: "priority", direction: "asc" },
+      { field: "updatedAtMs", direction: "desc" },
+      { field: "closedAtMs", direction: "desc" },
+      { field: "driveState", direction: "asc" },
+    ]),
+  ).toEqual([
+    { field: "priority", direction: "asc" },
+    { field: "updatedAtMs", direction: "desc" },
+    { field: "closedAtMs", direction: "desc" },
+    { field: "workId", direction: "asc" },
+  ]);
+  expect(
+    withTieBreak([
+      { field: "priority", direction: "asc" },
+      { field: "updatedAtMs", direction: "desc" },
+      { field: "closedAtMs", direction: "desc" },
+      { field: "workId", direction: "desc" },
+    ]),
+  ).toEqual([
+    { field: "priority", direction: "asc" },
+    { field: "updatedAtMs", direction: "desc" },
+    { field: "closedAtMs", direction: "desc" },
+    { field: "workId", direction: "desc" },
+  ]);
 });
 
 test("an explicit null host and a hidden host have different presentations", () => {

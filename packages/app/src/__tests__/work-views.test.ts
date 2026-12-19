@@ -46,7 +46,12 @@ const second = {
   title: "Second pull request",
 };
 
-function setup() {
+function setup(
+  listed?: (pageCursor: string | undefined) => {
+    items: ViewerRowUpdate[];
+    page?: Partial<typeof snapshot.page>;
+  },
+) {
   const viewer = new LiveViewer();
   const ids = new Map<string, ViewerRowUpdate>([
     [first.workId, first],
@@ -63,6 +68,7 @@ function setup() {
     },
     phase: "live",
     problem: undefined,
+    diagnostic: undefined,
     dataVersion: 1,
     scopeEpoch: 0,
     now: NOW,
@@ -71,6 +77,14 @@ function setup() {
   const starts: (string | undefined)[] = [];
   spyOn(viewer, "list").mockImplementation(async ({ pageCursor }) => {
     starts.push(pageCursor);
+    if (listed) {
+      const result = listed(pageCursor);
+      return {
+        ...scope,
+        items: result.items,
+        page: { ...snapshot.page, ...result.page },
+      };
+    }
     return {
       ...scope,
       items: [pageCursor ? second : first],
@@ -141,6 +155,42 @@ test("Work keeps the active keyset page across health and row updates", async ()
     await until(() => fixture.starts.length === 3);
     expect(fixture.starts.at(-1)).toBe("page-two");
     expect(work.root.textContent).toContain("Updated second pull");
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work shows recently done list results outside the committed roster", async () => {
+  const done: ViewerRowUpdate = {
+    workId: "w9",
+    repoId: "example/app",
+    hostId: null,
+    issueKey: "ENG-9",
+    title: "Completed issue",
+    state: "stopped",
+    evidenceRevision: 2,
+    updatedAtMs: NOW,
+    workflowState: "done",
+    closedAtMs: null,
+  };
+  const fixture = setup(() => ({
+    items: [done],
+    page: { hasMore: false, nextCursor: null, totalEstimate: 1 },
+  }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => fixture.starts.length === 1);
+    expect(work.root.textContent).not.toContain("Completed issue");
+    const recentlyDone = [...work.root.querySelectorAll("label")].find(
+      (label) => label.textContent?.includes("Include recently done"),
+    );
+    const checkbox = recentlyDone?.querySelector("input");
+    if (!checkbox) throw new Error("Recently done control unavailable");
+    checkbox.checked = true;
+    const form = work.root.querySelector("form");
+    if (!form) throw new Error("Query form unavailable");
+    form.requestSubmit();
+    await until(() => work.root.textContent?.includes("Completed issue"));
   } finally {
     work.dispose();
   }

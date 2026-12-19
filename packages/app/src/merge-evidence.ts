@@ -42,6 +42,7 @@ export function mergeStatus(row: ViewerRowUpdate, now: number): MergeStatus {
       row.mergeReadiness === "ready" &&
       row.mergeTarget &&
       matchesPull(row.mergeTarget, row) &&
+      row.updatedAtMs <= now &&
       deadline !== undefined &&
       deadline > now
     )

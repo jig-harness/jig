@@ -151,6 +151,26 @@ export class ViewerProtocol {
   }
 }
 
+function refusalReason(cause: unknown): string | undefined {
+  if (typeof cause !== "object" || cause === null) return undefined;
+  if (!("ok" in cause) || cause.ok !== false) return undefined;
+  if (!("reason" in cause) || typeof cause.reason !== "string")
+    return undefined;
+  return cause.reason;
+}
+
+export function diagnosticDetail(error: unknown): string | undefined {
+  // A refusal reason is fixed text except the JSON parser message, which
+  // can echo the reply; keep only the route and fixed description.
+  if (!(error instanceof ViewerError)) return undefined;
+  const reason = refusalReason(error.cause);
+  if (reason === undefined) return undefined;
+  const parser = ": the message is not JSON";
+  const at = reason.indexOf(parser);
+  const safe = at === -1 ? reason : reason.slice(0, at + parser.length);
+  return `${error.code}: ${safe}`;
+}
+
 export function diagnostic(error: unknown, fallback: string): string {
   // Keep reply bodies, request details and browser exception messages out
   // of diagnostics. A trace ID or failure class is safe to show.

@@ -238,6 +238,27 @@ test("narrowing a grant clears the view before a late scoped lookup arrives", as
   }
 });
 
+test("merge readiness rejects evidence observed after the Hub clock", () => {
+  expect(mergeStatus({ ...ready, updatedAtMs: NOW + 1 }, NOW)).toBe("checking");
+});
+
+test("connection failures retain a privacy-safe diagnostic separately", async () => {
+  const viewer = new LiveViewer(fixture(() => new Response("broken input")));
+  try {
+    viewer.setActive(true);
+    const state = await until(
+      viewer,
+      (next) => next.problem !== undefined && next.phase === "offline",
+    );
+    expect(state.problem).toBe("Hub connection interrupted. (invalid-reply)");
+    expect(state.diagnostic).toBe(
+      "invalid-reply: viewer.hello: the message is not JSON",
+    );
+  } finally {
+    viewer.dispose();
+  }
+});
+
 test("invalid replies retain the binding refusal without exposing the reply", async () => {
   const protocol = fixture(() => new Response("broken input"));
   const request = protocol.read(

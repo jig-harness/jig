@@ -11,7 +11,12 @@ import {
   mergeDeadline,
   ServerClock,
 } from "./merge-evidence.ts";
-import { diagnostic, ViewerError, ViewerProtocol } from "./protocol.ts";
+import {
+  diagnostic,
+  diagnosticDetail,
+  ViewerError,
+  ViewerProtocol,
+} from "./protocol.ts";
 import {
   BatchAssembly,
   type CommittedView,
@@ -49,6 +54,8 @@ export interface LiveState {
   readonly view: CommittedView | undefined;
   readonly phase: Phase;
   readonly problem: string | undefined;
+  /** Privacy-safe failure detail retained for operators, not the status text. */
+  readonly diagnostic: string | undefined;
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
@@ -85,6 +92,7 @@ export class LiveViewer {
   #view: CommittedView | undefined;
   #phase: Phase = "connecting";
   #problem: string | undefined;
+  #diagnostic: string | undefined;
   #scopeEpoch = 0;
   #dataVersion = 0;
   #loop: AbortController | undefined;
@@ -103,6 +111,7 @@ export class LiveViewer {
       view: expired ? undefined : this.#view,
       phase: expired ? "connecting" : this.#phase,
       problem: this.#problem,
+      diagnostic: this.#diagnostic,
       now,
       scopeEpoch: this.#scopeEpoch,
       dataVersion: this.#dataVersion,
@@ -241,6 +250,7 @@ export class LiveViewer {
     this.#loop = connection;
     this.#phase = "connecting";
     this.#problem = problem;
+    this.#diagnostic = undefined;
     this.#emit();
     void this.#follow(connection.signal).catch((error: unknown) => {
       if (connection.signal.aborted) return;
@@ -318,6 +328,7 @@ export class LiveViewer {
       throw new ViewerError("outside-scope");
     this.#phase = "catching-up";
     this.#problem = undefined;
+    this.#diagnostic = undefined;
     this.#emit();
     return next;
   }
@@ -451,6 +462,7 @@ export class LiveViewer {
       error,
       unavailable ? "Hub access unavailable." : "Hub connection interrupted.",
     );
+    this.#diagnostic = diagnosticDetail(error);
     this.#emit();
   }
 

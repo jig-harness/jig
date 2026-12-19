@@ -238,7 +238,9 @@ export class WorkList {
       const recentlyClosed =
         result.closedAtMs != null ||
         result.state === "closed" ||
-        result.state === "merged";
+        result.state === "merged" ||
+        result.workflowState === "done" ||
+        result.workflowState === "cancelled";
       if (!this.#query.filter.includeRecentlyDone || !recentlyClosed)
         return undefined;
     }

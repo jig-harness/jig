@@ -94,9 +94,12 @@ export function withTieBreak(
     if (used.has(term.field)) continue;
     used.add(term.field);
     terms.push(term);
-    if (terms.length === 4) return terms;
+    if (terms.length === 4) break;
   }
-  if (!used.has("workId")) terms.push({ field: "workId", direction: "asc" });
+  if (!used.has("workId")) {
+    if (terms.length === 4) terms.pop();
+    terms.push({ field: "workId", direction: "asc" });
+  }
   return terms;
 }
 
