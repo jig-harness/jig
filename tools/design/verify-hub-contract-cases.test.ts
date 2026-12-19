@@ -164,7 +164,7 @@ describe("the independent contract cases", () => {
   }
 
   for (const id of ["consume-expired-reservation", "consume-past-expiry"]) {
-    test(`${id} refuses as reservation-expired and no other code`, () => {
+    test(`${id} refuses as reservation-expired, not already-consumed`, () => {
       const c = caseNamed(id);
       expect(runCase(c, standIn(), protocol)).toEqual([]);
       expect(
