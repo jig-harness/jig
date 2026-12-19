@@ -101,7 +101,9 @@ export function checkBodyLength(headers: Headers, limit: number): void {
 export async function readBody(
   request: IncomingMessage,
   limit: number,
+  signal: AbortSignal,
 ): Promise<Buffer> {
+  signal.throwIfAborted();
   return await new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let length = 0;
@@ -110,13 +112,12 @@ export async function readBody(
       request.off("end", end);
       request.off("close", close);
       request.off("error", close);
+      signal.removeEventListener("abort", abort);
     }
     function data(chunk: Buffer) {
       length += chunk.byteLength;
       if (length > limit) {
-        request.pause();
-        cleanUp();
-        reject(new RequestRefusal("payload-too-large"));
+        refuse(new RequestRefusal("payload-too-large"));
       } else {
         chunks.push(chunk);
       }
@@ -126,9 +127,17 @@ export async function readBody(
       resolve(Buffer.concat(chunks, length));
     }
     function close() {
-      cleanUp();
-      reject(new RequestRefusal("invalid-request"));
+      refuse(new RequestRefusal("invalid-request"));
     }
+    function abort() {
+      refuse(signal.reason);
+    }
+    function refuse(error: unknown) {
+      request.pause();
+      cleanUp();
+      reject(error);
+    }
+    signal.addEventListener("abort", abort, { once: true });
     request.on("data", data);
     request.once("end", end);
     request.once("close", close);

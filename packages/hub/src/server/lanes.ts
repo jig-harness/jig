@@ -2,7 +2,7 @@ import { RequestRefusal } from "./refusal.ts";
 import { HubStartupError, isNonNegativeInteger } from "./startup.ts";
 import type { HubLanes, HubListener } from "./types.ts";
 
-type Lane = Exclude<keyof HubLanes, "retryMs">;
+export type Lane = Exclude<keyof HubLanes, "retryMs">;
 
 const DEFAULT_CAPACITY: Record<Lane, number> = {
   normal: 32,
@@ -14,7 +14,17 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
   webhooks: 4,
 };
 
-function laneFor(
+export const INGRESS_DEADLINE_MS: Record<Lane, number> = {
+  normal: 45_000,
+  renew: 1_000,
+  ack: 1_000,
+  effect: 2_000,
+  result: 2_000,
+  challenge: 2_000,
+  webhooks: 45_000,
+};
+
+export function laneFor(
   listener: HubListener,
   path: string,
   challenge: boolean,
@@ -29,6 +39,21 @@ function laneFor(
   return path.startsWith("/v1/effect/") ? "effect" : "normal";
 }
 
+function lanePool(
+  capacity: Record<Lane, number>,
+  retryMs: (lane: Lane) => number | undefined,
+) {
+  const active = new Map<Lane, number>();
+  return function enter(lane: Lane): () => void {
+    const count = active.get(lane) ?? 0;
+    if (count >= capacity[lane]) {
+      throw new RequestRefusal("hub-busy", retryMs(lane));
+    }
+    active.set(lane, count + 1);
+    return () => active.set(lane, (active.get(lane) ?? 1) - 1);
+  };
+}
+
 export function createLanes(config: HubLanes = {}) {
   const capacity = { ...DEFAULT_CAPACITY, ...config };
   const retryMs = config.retryMs ?? 2_000;
@@ -40,17 +65,12 @@ export function createLanes(config: HubLanes = {}) {
       );
     }
   }
-  const active = new Map<Lane, number>();
-  return function enter(
-    listener: HubListener,
-    path: string,
-    challenge: boolean,
-  ): () => void {
-    const lane = laneFor(listener, path, challenge);
-    const count = active.get(lane) ?? 0;
-    if (count >= capacity[lane]) throw new RequestRefusal("hub-busy", retryMs);
-    active.set(lane, count + 1);
-    return () => active.set(lane, (active.get(lane) ?? 1) - 1);
+  return {
+    // At the hard limit, a challenge reply has no body challenge to echo.
+    ingress: lanePool(DEFAULT_CAPACITY, (lane) =>
+      lane === "challenge" ? undefined : retryMs,
+    ),
+    execution: lanePool(capacity, () => retryMs),
   };
 }
 

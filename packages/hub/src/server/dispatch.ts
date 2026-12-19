@@ -7,7 +7,13 @@ import {
   checkedInstance,
   checkEpoch,
 } from "./auth.ts";
-import type { createChallengeQuota, createLanes } from "./lanes.ts";
+import {
+  type createChallengeQuota,
+  type createLanes,
+  INGRESS_DEADLINE_MS,
+  type Lane,
+  laneFor,
+} from "./lanes.ts";
 import { RequestRefusal } from "./refusal.ts";
 import {
   checkReply,
@@ -54,7 +60,7 @@ import {
 export interface DispatchContext extends AuthContext, ReplyContext {
   readonly compatibleDigests: ReadonlySet<string>;
   readonly handlers: HubHandlers;
-  readonly enterLane: ReturnType<typeof createLanes>;
+  readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly quarantineActive: boolean;
   readonly quarantineEndsAtMs: number | null | undefined;
@@ -69,11 +75,20 @@ async function authenticate(
   body: Uint8Array,
   proof: HostSignatureProof | undefined,
   candidates: readonly ListenerRoute[],
+  signal: AbortSignal,
 ): Promise<HubPrincipal> {
   checkedInstance(headers, context.instanceId);
   if (listener === "host") {
-    if (proof)
-      return await authenticateHost(context, target, headers, body, proof);
+    if (proof) {
+      return await authenticateHost(
+        context,
+        target,
+        headers,
+        body,
+        proof,
+        signal,
+      );
+    }
     if (target.path === "/v1/join-redeem")
       checkEpoch(headers, context.recoveryEpoch);
     return { kind: "challenge" };
@@ -84,12 +99,15 @@ async function authenticate(
       first?.audience === "native" ? first.source : undefined;
     if (
       !source ||
-      (await context.auth.webhook?.({
-        source,
-        instanceId: context.instanceId,
-        headers: new Headers(headers),
-        body: new Uint8Array(body),
-      })) !== true
+      (await context.auth.webhook?.(
+        {
+          source,
+          instanceId: context.instanceId,
+          headers: new Headers(headers),
+          body: new Uint8Array(body),
+        },
+        signal,
+      )) !== true
     ) {
       throw new RequestRefusal("unauthorized");
     }
@@ -101,6 +119,7 @@ async function authenticate(
     target,
     headers,
     browserWrite(listener, target.path, target.method, candidates),
+    signal,
   );
 }
 
@@ -122,8 +141,9 @@ async function checkChallenge(
   context: DispatchContext,
   request: HubRequest,
   challenge: string | undefined,
+  signal: AbortSignal,
 ): Promise<void> {
-  const { path, message, remoteAddress } = request;
+  const { path, message } = request;
   if (!challenge) throw new RequestRefusal("invalid-request");
   const expectedInstanceId = object(
     object(message)?.payload,
@@ -134,15 +154,17 @@ async function checkChallenge(
   ) {
     throw new RequestRefusal("instance-mismatch");
   }
-  context.challengeQuota(path, remoteAddress, context.now());
   if (
     (path === "/v1/join-status" || path === "/v1/join-redeem") &&
-    (await context.auth.enrollment?.({
-      instanceId: context.instanceId,
-      recoveryEpoch: context.recoveryEpoch,
-      path,
-      message,
-    })) !== true
+    (await context.auth.enrollment?.(
+      {
+        instanceId: context.instanceId,
+        recoveryEpoch: context.recoveryEpoch,
+        path,
+        message,
+      },
+      signal,
+    )) !== true
   ) {
     throw new RequestRefusal("unauthorized");
   }
@@ -270,13 +292,19 @@ async function replyForRoute(
   return await handler(request);
 }
 
-async function dispatchMessage(
+interface PreparedRequest {
+  readonly request: HubRequest;
+  readonly route: ListenerRoute;
+  readonly tool: ReturnType<typeof parseToolCall> | undefined;
+}
+
+function prepareRequest(
   context: DispatchContext,
   request: HubRequest,
   candidates: readonly ListenerRoute[],
   correlation: ReplyCorrelation,
-): Promise<HubReply> {
-  const { listener, path, principal } = request;
+): PreparedRequest {
+  const { path, principal } = request;
   const { message, tool } = decodeRequestMessage(request, correlation);
   const route = selectRoute(
     candidates,
@@ -290,19 +318,17 @@ async function dispatchMessage(
     throw new RequestRefusal("invalid-request");
   }
 
-  const handlerRequest = { ...request, message };
-  if (principal.kind === "challenge") {
-    await checkChallenge(context, handlerRequest, correlation.nonce);
-    await checkRate(context, request);
-  }
-  checkQuarantine(context, listener, route.name);
+  return { request: { ...request, message }, route, tool };
+}
+
+async function dispatchMessage(
+  context: DispatchContext,
+  { request, route, tool }: PreparedRequest,
+  correlation: ReplyCorrelation,
+): Promise<HubReply> {
+  checkQuarantine(context, request.listener, route.name);
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
-  const reply = await replyForRoute(
-    context,
-    handlerRequest,
-    route.name,
-    correlation,
-  );
+  const reply = await replyForRoute(context, request, route.name, correlation);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -322,7 +348,7 @@ async function dispatchMessage(
 interface RoutedRequest {
   readonly target: RequestTarget;
   readonly candidates: readonly ListenerRoute[];
-  readonly challenge: boolean;
+  readonly lane: Lane;
   readonly proof: HostSignatureProof | undefined;
   readonly maxBytes: number;
 }
@@ -346,7 +372,18 @@ function routeRequest(
   if (proof) correlation.nonce = proof.nonce;
   const maxBytes = bodyLimit(listener, path);
   checkBodyLength(headers, maxBytes);
-  return { target, candidates, challenge, proof, maxBytes };
+  return {
+    target,
+    candidates,
+    lane: laneFor(listener, path, challenge),
+    proof,
+    maxBytes,
+  };
+}
+
+interface AuthenticatedRequest {
+  readonly request: HubRequest;
+  readonly prepared?: PreparedRequest;
 }
 
 async function readAuthenticatedRequest(
@@ -355,9 +392,12 @@ async function readAuthenticatedRequest(
   raw: IncomingMessage,
   headers: Headers,
   route: RoutedRequest,
-): Promise<HubRequest> {
+  correlation: ReplyCorrelation,
+  signal: AbortSignal,
+): Promise<AuthenticatedRequest> {
   const { target, candidates, proof, maxBytes } = route;
-  const rawBody = await readBody(raw, maxBytes);
+  const rawBody = await readBody(raw, maxBytes, signal);
+  signal.throwIfAborted();
   const principal = await authenticate(
     context,
     listener,
@@ -366,8 +406,10 @@ async function readAuthenticatedRequest(
     rawBody,
     proof,
     candidates,
+    signal,
   );
-  return {
+  signal.throwIfAborted();
+  const request: HubRequest = {
     instanceId: context.instanceId,
     recoveryEpoch: context.recoveryEpoch,
     listener,
@@ -379,6 +421,57 @@ async function readAuthenticatedRequest(
     message: undefined,
     rawBody,
   };
+  if (principal.kind !== "challenge") return { request };
+
+  // An overload reply on the challenge lane must carry the body challenge.
+  const prepared = prepareRequest(context, request, candidates, correlation);
+  await checkChallenge(context, prepared.request, correlation.nonce, signal);
+  return { request, prepared };
+}
+
+async function admit(
+  context: DispatchContext,
+  listener: HubListener,
+  raw: IncomingMessage,
+  headers: Headers,
+  route: RoutedRequest,
+  correlation: ReplyCorrelation,
+): Promise<AuthenticatedRequest> {
+  const release = context.lanes.ingress(route.lane);
+  const controller = new AbortController();
+  const refused = Promise.withResolvers<never>();
+  function cancel(error: RequestRefusal) {
+    controller.abort(error);
+    refused.reject(error);
+  }
+  const disconnected = () => cancel(new RequestRefusal("invalid-request"));
+  const timeoutMs = INGRESS_DEADLINE_MS[route.lane];
+  const deadline = performance.now() + timeoutMs;
+  const timer = setTimeout(
+    () => cancel(new RequestRefusal("deadline-passed")),
+    timeoutMs,
+  );
+  raw.socket.once("close", disconnected);
+  try {
+    // Keep counting a slow authentication hook until it settles.
+    const admission = readAuthenticatedRequest(
+      context,
+      listener,
+      raw,
+      headers,
+      route,
+      correlation,
+      controller.signal,
+    ).finally(release);
+    const authenticated = await Promise.race([admission, refused.promise]);
+    if (performance.now() >= deadline) {
+      throw new RequestRefusal("deadline-passed");
+    }
+    return authenticated;
+  } finally {
+    raw.socket.off("close", disconnected);
+    clearTimeout(timer);
+  }
 }
 
 export async function dispatch(
@@ -389,30 +482,43 @@ export async function dispatch(
   const correlation: ReplyCorrelation = {};
   if (raw.method) correlation.method = raw.method;
   let headers: Headers | undefined;
+  let route: RoutedRequest | undefined;
   let leave: (() => void) | undefined;
   try {
     headers = readHeaders(raw);
-    const route = routeRequest(listener, raw, headers, correlation);
+    route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");
-    leave = context.enterLane(listener, route.target.path, route.challenge);
-    const request = await readAuthenticatedRequest(
+    const { request, prepared } = await admit(
       context,
       listener,
       raw,
       headers,
       route,
+      correlation,
     );
-    if (request.principal.kind !== "challenge")
-      await checkRate(context, request);
+    leave = context.lanes.execution(route.lane);
+    if (request.principal.kind === "challenge") {
+      context.challengeQuota(
+        request.path,
+        request.remoteAddress,
+        context.now(),
+      );
+    }
+    await checkRate(context, request);
     const reply = await dispatchMessage(
       context,
-      request,
-      route.candidates,
+      prepared ??
+        prepareRequest(context, request, route.candidates, correlation),
       correlation,
     );
     return frameReply(context, listener, correlation, reply);
   } catch (error) {
-    if (listener === "host" && correlation.nonce === undefined && headers) {
+    if (
+      listener === "host" &&
+      route?.lane !== "challenge" &&
+      correlation.nonce === undefined &&
+      headers
+    ) {
       const nonce = hostSignatureNonce(headers);
       if (nonce !== undefined) correlation.nonce = nonce;
     }

@@ -200,7 +200,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
     auth: { ...options.auth },
     handlers: copyHandlers(options.handlers),
     compatibleDigests,
-    enterLane: createLanes(options.lanes),
+    lanes: createLanes(options.lanes),
     challengeQuota: createChallengeQuota(),
     quarantineActive: options.startup.recovery.quarantineActive,
     quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,

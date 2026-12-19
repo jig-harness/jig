@@ -81,42 +81,58 @@ export interface HubRateLimitRequest {
   readonly principal: HubPrincipal;
 }
 
+/** An ingress hook should stop promptly when its request expires or disconnects. */
+type IngressHook<Input, Result> = (
+  input: Input,
+  signal: AbortSignal,
+) => Awaitable<Result>;
+
 export interface HubAuth {
-  readonly credential?: (lookup: {
-    readonly instanceId: string;
-    readonly credentialId: string;
-    readonly path: string;
-  }) => Awaitable<HostCredential | undefined>;
+  readonly credential?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly credentialId: string;
+      readonly path: string;
+    },
+    HostCredential | undefined
+  >;
   /** Atomically records a nonce durably until retainUntilAtMs, inclusive. */
-  readonly recordNonce?: (
-    record: HostNonce,
-  ) => Awaitable<"recorded" | "reused" | "unavailable">;
-  readonly front?: (credentials: {
-    readonly instanceId: string;
-    readonly secret: string;
-  }) => Awaitable<ViewerPrincipal | undefined>;
-  readonly bearer?: (credentials: {
-    readonly instanceId: string;
-    readonly token: string;
-  }) => Awaitable<ViewerPrincipal | undefined>;
-  readonly session?: (credentials: {
-    readonly instanceId: string;
-    readonly token: string;
-  }) => Awaitable<ViewerPrincipal | undefined>;
+  readonly recordNonce?: IngressHook<
+    HostNonce,
+    "recorded" | "reused" | "unavailable"
+  >;
+  readonly front?: IngressHook<
+    { readonly instanceId: string; readonly secret: string },
+    ViewerPrincipal | undefined
+  >;
+  readonly bearer?: IngressHook<
+    { readonly instanceId: string; readonly token: string },
+    ViewerPrincipal | undefined
+  >;
+  readonly session?: IngressHook<
+    { readonly instanceId: string; readonly token: string },
+    ViewerPrincipal | undefined
+  >;
   /** Verifies the enrollment poll token or the challenge-bound redemption proof. */
-  readonly enrollment?: (request: {
-    readonly instanceId: string;
-    readonly recoveryEpoch: number;
-    readonly path: "/v1/join-status" | "/v1/join-redeem";
-    readonly message: unknown;
-  }) => Awaitable<boolean>;
+  readonly enrollment?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly recoveryEpoch: number;
+      readonly path: "/v1/join-status" | "/v1/join-redeem";
+      readonly message: unknown;
+    },
+    boolean
+  >;
   /** Authenticates source credentials over the exact bytes before JSON decoding. */
-  readonly webhook?: (request: {
-    readonly instanceId: string;
-    readonly source: WebhookSource;
-    readonly headers: Headers;
-    readonly body: Uint8Array;
-  }) => Awaitable<boolean>;
+  readonly webhook?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly source: WebhookSource;
+      readonly headers: Headers;
+      readonly body: Uint8Array;
+    },
+    boolean
+  >;
   /** Supplies a retry delay in milliseconds when the authenticated caller exceeds its quota. */
   readonly rateLimit?: (
     request: HubRateLimitRequest,

@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, generateKeyPairSync } from "node:crypto";
-import { Server } from "node:http";
+import { type IncomingMessage, Server } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
@@ -20,6 +20,7 @@ import {
   HubFixtureError,
   INCARNATION,
   INSTANCE_ID,
+  JOIN_POLL_TOKEN,
   ORIGIN,
   RATE_RETRY_MS,
   RECOVERY_EPOCH,
@@ -31,7 +32,7 @@ import {
 
 type StartHub = (options: HubOptions) => Promise<RunningHub>;
 const localhost = { hostname: "127.0.0.1", port: 0 };
-const releaseStatuses = Promise.withResolvers<void>();
+const heldRequests = new Set<() => void>();
 const dispatches: Statistics["dispatches"][number][] = [];
 const decodes: Record<string, number> = {};
 const nonceRecords: Statistics["nonceRecords"][number][] = [];
@@ -43,6 +44,15 @@ function send(value: FixtureMessage): void {
 
 function envelope(request: HubRequest) {
   return request.message as { id: string; payload: Record<string, unknown> };
+}
+
+function holdRequest(): Promise<void> {
+  return new Promise((resolve) => heldRequests.add(resolve));
+}
+
+function releaseRequests(): void {
+  for (const resolve of heldRequests) resolve();
+  heldRequests.clear();
 }
 
 function reply(request: HubRequest, kind: string, payload: object): HubReply {
@@ -83,7 +93,7 @@ const handlers: HubHandlers = {
   host: {
     "host.status": dispatch(async (request) => {
       const { id, payload } = envelope(request);
-      if (id.startsWith("held-status-")) await releaseStatuses.promise;
+      if (id.startsWith("held-status-")) await holdRequest();
       if (id === "handler-defect")
         throw new HubFixtureError("private diagnostic detail");
       return reply(request, "host.status.recorded", {
@@ -129,6 +139,15 @@ const handlers: HubHandlers = {
         recordedAtMs: CLOCK_MS,
       }),
     ),
+    "join.status": dispatch(async (request) => {
+      const { challenge, joinId } = envelope(request).payload;
+      await holdRequest();
+      return reply(request, "join.status", {
+        challenge,
+        joinId,
+        status: "pending",
+      });
+    }),
   },
   webhooks: {
     github: dispatch(() => ({ status: 200, message: { accepted: true } })),
@@ -197,7 +216,7 @@ function options(
     signingKey,
     now: () => CLOCK_MS,
     handlers,
-    lanes: { normal: 2, retryMs: BUSY_RETRY_MS },
+    lanes: { normal: 2, renew: 1, challenge: 1, retryMs: BUSY_RETRY_MS },
     auth: {
       credential({ credentialId }) {
         if (
@@ -232,6 +251,9 @@ function options(
           ? { ...browser, capabilities: ["work.read"] }
           : undefined,
       session: ({ token }) => (token === SESSION ? browser : undefined),
+      enrollment: ({ message }) =>
+        (message as { payload: { pollToken?: string } }).payload.pollToken ===
+        JOIN_POLL_TOKEN,
       webhook: ({ source, headers, body }) =>
         source === "github" &&
         headers.get("x-hub-signature-256") === webhookSignature(body),
@@ -266,6 +288,10 @@ async function main(): Promise<void> {
   Server.prototype.listen = new Proxy(Server.prototype.listen, {
     apply(listen, server, args) {
       bindAttempts += 1;
+      server.prependListener("request", (request: IncomingMessage) => {
+        const id = request.headers["x-test-held-request"];
+        if (typeof id === "string") send({ type: "request", id });
+      });
       return Reflect.apply(listen, server, args);
     },
   });
@@ -312,10 +338,10 @@ async function main(): Promise<void> {
         });
         break;
       case "release":
-        releaseStatuses.resolve();
+        releaseRequests();
         break;
       case "stop":
-        releaseStatuses.resolve();
+        releaseRequests();
         await hub.stop();
         process.disconnect?.();
         break;

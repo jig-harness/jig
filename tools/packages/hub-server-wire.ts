@@ -29,6 +29,18 @@ export function sendRequest(
   target: URL,
   message: WireRequest,
 ): Promise<WireReply> {
+  const { outgoing, reply } = openRequest(target, message);
+  outgoing.end(message.body);
+  return reply;
+}
+
+export function holdRequestBody(target: URL, message: WireRequest) {
+  const { outgoing, reply } = openRequest(target, message);
+  outgoing.flushHeaders();
+  return { reply, close: () => outgoing.destroy() };
+}
+
+function openRequest(target: URL, message: WireRequest) {
   const headers: Header[] = [...(message.headers ?? [])];
   if (!headers.some(([name]) => name.toLowerCase() === "host"))
     headers.push(["Host", target.host]);
@@ -39,33 +51,36 @@ export function sendRequest(
     )
   )
     headers.push(["Content-Length", String(Buffer.byteLength(message.body))]);
-  return new Promise((resolve, reject) => {
-    const outgoing = request(
-      {
-        hostname: target.hostname,
-        port: target.port,
-        method: message.method ?? "POST",
-        path: message.path,
-        headers: headers.flat(),
-        agent: false,
-        signal: AbortSignal.timeout(message.deadlineMs ?? 5_000),
-      },
-      (incoming) => {
-        const chunks: Buffer[] = [];
-        incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
-        incoming.on("error", reject);
-        incoming.on("end", () =>
-          resolve({
-            status: incoming.statusCode ?? 0,
-            headers: incoming.rawHeaders,
-            bytes: Buffer.concat(chunks),
-          }),
-        );
-      },
-    );
-    outgoing.on("error", reject);
-    outgoing.end(message.body);
-  });
+  const {
+    promise: reply,
+    resolve,
+    reject,
+  } = Promise.withResolvers<WireReply>();
+  const outgoing = request(
+    {
+      hostname: target.hostname,
+      port: target.port,
+      method: message.method ?? "POST",
+      path: message.path,
+      headers: headers.flat(),
+      agent: false,
+      signal: AbortSignal.timeout(message.deadlineMs ?? 5_000),
+    },
+    (incoming) => {
+      const chunks: Buffer[] = [];
+      incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+      incoming.on("error", reject);
+      incoming.on("end", () =>
+        resolve({
+          status: incoming.statusCode ?? 0,
+          headers: incoming.rawHeaders,
+          bytes: Buffer.concat(chunks),
+        }),
+      );
+    },
+  );
+  outgoing.on("error", reject);
+  return { outgoing, reply };
 }
 
 export async function reverseProxy(

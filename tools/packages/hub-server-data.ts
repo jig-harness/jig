@@ -15,6 +15,9 @@ export const SESSION = "test-session";
 export const BEARER = "test-bearer";
 export const BUSY_RETRY_MS = 1_250;
 export const RATE_RETRY_MS = 2_500;
+export const JOIN_POLL_TOKEN = Buffer.from("test-join-poll-token").toString(
+  "base64url",
+);
 const WEBHOOK_SECRET = "test-source-signing-secret";
 
 export class HubFixtureError extends Error {
@@ -51,4 +54,5 @@ export type FixtureMessage =
       readonly hubPublicKey: string;
     }
   | { readonly type: "dispatch"; readonly id: string }
+  | { readonly type: "request"; readonly id: string }
   | { readonly type: "statistics"; readonly statistics: Statistics };

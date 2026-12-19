@@ -113,6 +113,7 @@ export async function authenticateHost(
   headers: Headers,
   body: Uint8Array,
   proof: HostSignatureProof,
+  signal: AbortSignal,
 ): Promise<HubPrincipal> {
   const { instanceId, recoveryEpoch, now, auth } = context;
   const identity = readHostIdentity(headers, recoveryEpoch);
@@ -121,11 +122,11 @@ export async function authenticateHost(
     throw new RequestRefusal("digest-mismatch");
   if (proof.keyId !== identity.credentialId)
     throw new RequestRefusal("signature-invalid");
-  const credential = await auth.credential?.({
-    instanceId,
-    credentialId: identity.credentialId,
-    path: target.path,
-  });
+  const credential = await auth.credential?.(
+    { instanceId, credentialId: identity.credentialId, path: target.path },
+    signal,
+  );
+  signal.throwIfAborted();
   if (
     !credential ||
     !verifyHostSignature(
@@ -139,13 +140,17 @@ export async function authenticateHost(
   }
   checkHostCredential(context, credential, target.path, identity.incarnation);
   requireCurrentSignature(proof, now());
-  const record = await auth.recordNonce?.({
-    instanceId,
-    credentialId: identity.credentialId,
-    recoveryEpoch,
-    nonce: proof.nonce,
-    retainUntilAtMs: proof.retainUntilAtMs,
-  });
+  const record = await auth.recordNonce?.(
+    {
+      instanceId,
+      credentialId: identity.credentialId,
+      recoveryEpoch,
+      nonce: proof.nonce,
+      retainUntilAtMs: proof.retainUntilAtMs,
+    },
+    signal,
+  );
+  signal.throwIfAborted();
   if (record === "reused") throw new RequestRefusal("nonce-reused");
   if (record !== "recorded") throw new RequestRefusal("recovery-paused");
   requireCurrentSignature(proof, now());
@@ -190,6 +195,7 @@ async function authenticateFeed(
   context: AuthContext,
   path: string,
   headers: Headers,
+  signal: AbortSignal,
 ): Promise<{
   kind: "bearer" | "front";
   viewer: ViewerPrincipal | undefined;
@@ -202,12 +208,14 @@ async function authenticateFeed(
     const token = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(authorization)?.[1];
     return {
       kind: "bearer",
-      viewer: token ? await auth.bearer?.({ instanceId, token }) : undefined,
+      viewer: token
+        ? await auth.bearer?.({ instanceId, token }, signal)
+        : undefined,
     };
   }
   const viewer =
     secret && context.authMode !== "hub" && path !== "/mcp"
-      ? await auth.front?.({ instanceId, secret })
+      ? await auth.front?.({ instanceId, secret }, signal)
       : undefined;
   return { kind: "front", viewer };
 }
@@ -218,6 +226,7 @@ export async function authenticateViewer(
   target: RequestTarget,
   headers: Headers,
   requiresCsrf: boolean,
+  signal: AbortSignal,
 ): Promise<HubPrincipal> {
   const { instanceId, auth } = context;
   let viewer: ViewerPrincipal | undefined;
@@ -225,10 +234,16 @@ export async function authenticateViewer(
   if (listener === "auth") {
     kind = "session";
     const token = sessionCookie(headers);
-    if (token) viewer = await auth.session?.({ instanceId, token });
+    if (token) viewer = await auth.session?.({ instanceId, token }, signal);
   } else {
-    ({ kind, viewer } = await authenticateFeed(context, target.path, headers));
+    ({ kind, viewer } = await authenticateFeed(
+      context,
+      target.path,
+      headers,
+      signal,
+    ));
   }
+  signal.throwIfAborted();
   if (!viewer) throw new RequestRefusal("unauthorized");
   if (viewer.instanceId !== instanceId)
     throw new RequestRefusal("instance-mismatch");

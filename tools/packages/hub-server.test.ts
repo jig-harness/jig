@@ -9,6 +9,7 @@ import {
   CSRF_TOKEN,
   FRONT_SECRET,
   INSTANCE_ID,
+  JOIN_POLL_TOKEN,
   ORIGIN,
   RATE_RETRY_MS,
   RECOVERY_EPOCH,
@@ -18,6 +19,7 @@ import {
 import { installHub } from "./hub-server-install.ts";
 import {
   header,
+  holdRequestBody,
   reverseProxy,
   sendRequest,
   signedRequest,
@@ -35,6 +37,7 @@ beforeAll(async () => {
 afterAll(() => installation?.close());
 
 const statusPath = "/v1/status";
+const renewPath = "/v1/lease/renew";
 const feedPath = "/feed/requests/hold";
 const webhookPath = "/webhooks/github";
 const authPath = "/auth/me";
@@ -56,6 +59,10 @@ const statusMessage = (id = "status") =>
     availableSlots: 1,
     activeAttempts: 0,
     degraded: false,
+  });
+const renewMessage = (id: string) =>
+  message(id, "lease.renew", {
+    leases: [{ leaseId: "f".repeat(32), workId: "test-work", attempt: 1 }],
   });
 const feedMessage = message("hold", "work.hold", {
   workId: "test-work",
@@ -673,6 +680,137 @@ describe("installed Hub listeners", () => {
     ]);
   });
 
+  test("keeps renewal execution available while an unauthenticated body is held", async () => {
+    const socket = hub.address("host");
+    const id = "decode-held-renew";
+    const stalled = hostMessage(renewPath, renewMessage(id), {
+      credentialId: "unknown-host",
+    });
+    const holding = holdRequestBody(socket, {
+      ...stalled.message,
+      headers: [
+        ...(stalled.message.headers ?? []),
+        ["X-Test-Held-Request", id],
+      ],
+    });
+    const closed = holding.reply.catch(() => undefined);
+    try {
+      await hub.incoming(id);
+      const signed = hostMessage(renewPath, renewMessage("verified-renew"));
+      const renewed = await sendRequest(socket, {
+        ...signed.message,
+        deadlineMs: 2_000,
+      });
+      expect(renewed.status).toBe(200);
+      verifyHubReply(renewed, hub.hubKey, signed.nonce, "lease.renewed");
+      const expired = await holding.reply;
+      verifyHubReply(expired, hub.hubKey, stalled.nonce);
+      refusal(expired, 504, "deadline-passed");
+    } finally {
+      holding.close();
+      await closed;
+    }
+    const after = await hub.statistics();
+    expect(after.decodes[id]).toBeUndefined();
+    expect(after.dispatches.some((request) => request.id === id)).toBe(false);
+    expect(
+      after.nonceRecords.some(({ nonce }) => nonce === stalled.nonce),
+    ).toBe(false);
+  });
+
+  test("signs challenge overloads with the challenge from a single decode", async () => {
+    const socket = hub.address("host");
+    const heldId = "decode-held-join";
+    const joinId = "a".repeat(32);
+    const challenge = Buffer.from("held-join-challenge").toString("base64url");
+    const holding = sendRequest(socket, {
+      path: "/v1/join-status",
+      body: JSON.stringify(
+        message(heldId, "join.status", {
+          joinId,
+          challenge,
+          pollToken: JOIN_POLL_TOKEN,
+        }),
+      ),
+    });
+    holding.catch(() => undefined);
+    const shedId = "decode-shed-epoch";
+    try {
+      await hub.dispatch(heldId);
+      const epochChallenge = Buffer.from("overload-epoch-challenge").toString(
+        "base64url",
+      );
+      const busy = await signedRefusal(
+        {
+          path: "/v1/epoch",
+          body: JSON.stringify(
+            message(shedId, "epoch.fetch", { challenge: epochChallenge }),
+          ),
+        },
+        503,
+        "hub-busy",
+        epochChallenge,
+      );
+      expect(result(busy)).toMatchObject({
+        replyTo: shedId,
+        meta: { retryMs: BUSY_RETRY_MS },
+      });
+    } finally {
+      hub.release();
+      await holding;
+    }
+    const released = await holding;
+    expect(released.status).toBe(200);
+    verifyHubReply(released, hub.hubKey, challenge, "join.status");
+    const after = await hub.statistics();
+    expect(after.decodes[heldId]).toBe(1);
+    expect(after.decodes[shedId]).toBe(1);
+  });
+
+  test("refuses excess challenge ingress before decoding or returning a retry delay", async () => {
+    const socket = hub.address("host");
+    const id = "decode-ingress-overload";
+    const epoch = hostMessage(
+      "/v1/epoch",
+      message(id, "epoch.fetch", {
+        challenge: Buffer.from("ingress-overload-challenge").toString(
+          "base64url",
+        ),
+      }),
+    );
+    const held = [0, 1, 2, 3].map((index) => {
+      const requestId = `held-challenge-${index}`;
+      const request = holdRequestBody(socket, {
+        ...epoch.message,
+        headers: [["X-Test-Held-Request", requestId]],
+      });
+      return {
+        requestId,
+        ...request,
+        closed: request.reply.catch(() => undefined),
+      };
+    });
+    try {
+      for (const { requestId } of held) await hub.incoming(requestId);
+      const busy = await signedRefusal(epoch.message, 503, "hub-busy", "");
+      expect(result(busy).meta?.retryMs).toBeUndefined();
+      const signed = hostMessage(
+        renewPath,
+        renewMessage("renew-with-full-ingress"),
+      );
+      const renewed = await sendRequest(socket, {
+        ...signed.message,
+        deadlineMs: 2_000,
+      });
+      expect(renewed.status).toBe(200);
+      verifyHubReply(renewed, hub.hubKey, signed.nonce, "lease.renewed");
+    } finally {
+      for (const request of held) request.close();
+      await Promise.all(held.map(({ closed }) => closed));
+    }
+    expect((await hub.statistics()).decodes[id]).toBeUndefined();
+  });
+
   test("sheds signed normal traffic while renewals and the other dedicated lanes complete", async () => {
     const socket = hub.address("host");
     const before = await hub.statistics();
@@ -695,15 +833,7 @@ describe("installed Hub listeners", () => {
       );
       expect(result(busy).meta?.retryMs).toBe(BUSY_RETRY_MS);
       const urgent = [
-        [
-          "/v1/lease/renew",
-          message("renew", "lease.renew", {
-            leases: [
-              { leaseId: "f".repeat(32), workId: "test-work", attempt: 1 },
-            ],
-          }),
-          "lease.renewed",
-        ],
+        [renewPath, renewMessage("renew"), "lease.renewed"],
         [
           "/v1/ack",
           message("ack", "host.ack", { streamSeq: 1, cursor: "test-cursor" }),
