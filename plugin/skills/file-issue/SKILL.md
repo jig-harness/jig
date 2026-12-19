@@ -343,14 +343,12 @@ lasting false claim on the issue record (an interface-change flag on a
 change that touched only build scripts, because the build area implies a
 service that implies the interface). When a flag the change clearly needs
 is missing from the projection because no directly matched area carries
-it, that is a gap in the catalog: say so (and file it if the user agrees),
-and add the flag here from the description instead; never fall back to the
-closure.
+it, that is a catalog gap: say so (and file it if the user agrees), and
+add the flag from the description instead; never fall back to the closure.
 
 **Without a diff or without a catalog**, choose each label from the
-description, against the
-taxonomy's `apply_when` and `do_not_apply_when` for every flag and the
-`notes` of every label.
+description against the taxonomy's `apply_when` and `do_not_apply_when`
+for every flag and the `notes` of every category and label.
 
 Then complete the issue, in both cases:
 
@@ -361,6 +359,8 @@ Then complete the issue, in both cases:
 - at least one label of every **required category** (an area), except on an
   issue its `not_required_on` exempts;
 - a label of every **recommended category** that fits, within its `max`;
+- a label of a non-recommended category whose `notes` name the issue's
+  work, within its `max` (a label there may choose the PR's base branch);
 - the **flags** whose condition holds, scoped as rule 3 says, with what
   each label in `requires` and at least one label in `requires_one_of`
   beside it, when those rules are set;
