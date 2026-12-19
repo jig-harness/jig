@@ -241,7 +241,11 @@ replay fails on any file its tests import outside them (it runs under
 package under
 `node_modules` is allowed when the package, or a workspace package it bundles,
 lists it in `dependencies`, and so is any package `bun.lock` records beneath
-one that is listed; an import of a registry package nobody lists fails. No package has its own
+one that is listed; an import of a registry package nobody lists fails. Code
+from outside `packages/` reaches a package only through its caller: the hub's
+GitHub registry adapter is handed the governed transport of `plugin/`, and the
+tests that join the two are in
+[tools/packages](../tools/packages/README.md#source-bindings-on-github). No package has its own
 `turbo.json`, and the root `workspaces` stays `["packages/*"]`.
 
 ## Changing the packages

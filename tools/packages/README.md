@@ -253,3 +253,41 @@ JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_t
 JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
+
+## Source bindings on GitHub
+
+The hub's [GitHub registry adapter](../../packages/hub/src/core/source-bindings/README.md#the-github-registry)
+sends through the [governed transport](../../GLOSSARY.md#governed-transport) in
+`plugin/`, which a package may not import. So the code that joins the two lives
+here, in `source-bindings/`:
+
+| File | Role |
+| --- | --- |
+| `fake-github.ts`, `fake-repository.ts`, `graphql-document.ts` | A fake `fetch` that answers as api.github.com does, for the routes and fields the adapter uses. Any other request is a defect that fails the test. |
+| `github-registry.ts` | Test support: a registry on the fake, and adapters over it as each kind of caller. |
+| `*.test.ts` | The adapter's tests over the real transport and the fake, and the recorder's. |
+| `record-registry-trace.ts`, `registry-trace.ts`, `trace-requests.ts` | The trace recorder. |
+
+The recorder shows on a live repository what the adapter relies on. It creates
+the ruleset when none applies, activates a subject through the real service,
+lets two contenders race for another, updates the branch from a commit it no
+longer holds, tries as an administrator to force the branch back and to delete
+it, and lets administrators bypass the ruleset for a moment. It prints these
+steps before it changes anything, and stops at the first that does not go as
+expected.
+
+```sh
+GITHUB_TOKEN=<token> bun tools/packages/source-bindings/record-registry-trace.ts \
+  <owner>/jig-disposable-<name> --out <file>
+```
+
+It changes the repository for good, so it refuses a name that does not start
+with `jig-disposable-`. The repository needs a first commit, and the token must
+administer it. The trace is a JSON file with each request, its answer's status
+and the fields that matter. The token, the owner's name and ID and the
+repository's IDs are left out, and a trace that still held one would not be
+written. The command exits 0 when every step went as expected, 1 when one did
+not, and 2 when it recorded nothing.
+
+It has run only against the fake. No disposable repository exists yet, so there
+is no recorded trace.

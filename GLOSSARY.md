@@ -2810,13 +2810,20 @@ make, use the entry's term instead.
   `Added`, `Removed` and `Fixed`, and every entry one line with a reference
   to the change and its authors (which a project with one contributor may
   leave out).
-- **Ruleset** — GitHub's set of rules for a branch or tag (a pull request
+- <a id="ruleset"></a>**Ruleset** — GitHub's set of rules for a branch or tag (a pull request
   required, checks that must pass, no force pushes), with a list of
   *bypass actors*: the people, teams or apps allowed past the rules. The
   older branch protection grants its exceptions one rule at a time (who may
   push, who may skip the required pull request); a ruleset's bypass actor
   passes every rule in that ruleset, so rules an actor must not pass go in a
   ruleset that does not name it.
+- <a id="ruleset-attestation"></a>**Ruleset attestation** — an operator's
+  recorded statement that nobody may bypass a GitHub *ruleset*: the ruleset's
+  number and the time of its last edit, written down after reading its bypass
+  list with a credential that may edit it. GitHub hides that list from every
+  other credential, so a reader of a [source binding](#source-binding)
+  registry relies on the attestation instead. Any later edit of the ruleset
+  ends it. See [the GitHub registry](packages/hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
 - **GitHub App** — an identity an organization creates for automation, with
   only the permissions it is given and on only the repositories it is
   installed on. A workflow mints a token for it that lasts an hour, so no
@@ -3000,7 +3007,7 @@ make, use the entry's term instead.
   [plugin/EXTENDING.md](plugin/EXTENDING.md#issue-tracker) lists what
   still assumes Linear. Adapters for Linear, GitHub
   Issues and Jira are built.
-- **Governed transport** — the one module through which Jig's code calls
+- <a id="governed-transport"></a>**Governed transport** — the one module through which Jig's code calls
   one outside system: a *forge*, an issue tracker, a reflection store. It
   reuses an answer it holds before it sends, asks the machine's *budget
   record*, bounds what one call can cost (a deadline, a page size on every
