@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { parseManifest } from "../scripts/contracts.ts";
 import {
   distinctPaths,
@@ -18,6 +18,24 @@ test("overlapping round fixes remain conflicts", () => {
     "title: returned\n",
   );
   expect(result.conflict).toBe(true);
+});
+test("a merge stopped by a signal fails and returns no text", () => {
+  const ended = {
+    exitCode: null,
+    signalCode: "SIGKILL",
+    stdout: Buffer.from("title: partial\n"),
+    stderr: Buffer.from(""),
+  } satisfies Partial<ReturnType<typeof Bun.spawnSync>>;
+  const spawn = spyOn(Bun, "spawnSync").mockReturnValue(
+    ended as unknown as ReturnType<typeof Bun.spawnSync>,
+  );
+  try {
+    expect(() => mergeText("a\n", "b\n", "c\n")).toThrow(
+      "git merge-file failed (SIGKILL)",
+    );
+  } finally {
+    spawn.mockRestore();
+  }
 });
 test("a re-applied old line reports the lost repository fix", () => {
   expect(
