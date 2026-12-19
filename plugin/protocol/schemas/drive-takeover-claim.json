@@ -80,7 +80,8 @@
                 },
                 "clone": {
                   "type": "string"
-                }
+                },
+                "beatSeconds": true
               },
               "required": ["actor", "clone"],
               "additionalProperties": true
@@ -98,6 +99,7 @@
         "clone": {
           "type": "string"
         },
+        "beatSeconds": true,
         "generation": {
           "type": "integer",
           "minimum": 0,

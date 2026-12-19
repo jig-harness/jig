@@ -17,8 +17,7 @@
  * host's state root; a `$DRIVE_PR_STATE_DIR` naming one clone's directory
  * (as a driver's own environment does) is read as the root above it.
  */
-import { existsSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import {
   attempt,
@@ -30,7 +29,7 @@ import { openReadOnly } from "../../../../../shared/records/db.ts";
 import { currentMs, parseMs } from "../../../../../shared/time.ts";
 import { heartbeatStaleMs, samePidNamespace } from "../claim.ts";
 import type { HarnessName } from "../../../../../shared/agent-harness/index.ts";
-import { DB_FILE, dbPathFor, MIGRATIONS } from "../state/db.ts";
+import { databaseRoot, dbPathFor, MIGRATIONS } from "../state/db.ts";
 import type { LockRow } from "../state/lock.ts";
 import { type ClaimDiag, claimLive, parseDiagText } from "./../claim.ts";
 import { isAliveSync } from "../../../../../shared/liveness.ts";
@@ -67,13 +66,6 @@ function stateRoot(): Outcome<string, "unreadable"> {
     return ok(resolve(override));
   }
   return ok(join(homedir(), ".local", "state", "jig", "drive-pr"));
-}
-
-/** The directory holding the database: an inherited clone's directory stands for the root above it. */
-function databaseRoot(root: string): string {
-  if (existsSync(join(root, DB_FILE))) return root;
-  const parent = dirname(root);
-  return existsSync(join(parent, DB_FILE)) ? parent : root;
 }
 
 /** The live pull-request drivers in the database under `root` (the host's state root by default). */
