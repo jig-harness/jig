@@ -234,7 +234,7 @@ follow-up then asks the same question.
 A drive parked on a class the registry reserves for a person. These are
 the decisions the line exists to hand over, so they are made cheap to
 answer: framed with a recommendation and answered in a word from the
-dashboard. The acceptance report (`jig dispatch log --acceptance`)
+dashboard. The acceptance report (`main`'s release `jig dispatch log --acceptance`)
 shows how often a class follows its recommendation, and a repository may
 retire a class from `autonomy.park_classes` on that evidence. The steward
 never answers a registry park.
@@ -442,7 +442,7 @@ no need. Repositories that read the same tracker report the need once.
 
 A new state label shipped before the repository had it, and every label
 write in that repository failed. The tick creates a missing dispatch label
-the way `jig dispatch labels` does, and reports one repository need when it
+the way `main`'s release `jig dispatch labels` does, and reports one repository need when it
 cannot, never one per pull request (#946).
 
 #### Settled at the source already, and cost without a need

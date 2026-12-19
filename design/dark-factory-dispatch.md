@@ -16,18 +16,20 @@ and tells a person when a stage stops on something only a person can
 settle. It never merges: that stays a person's
 ([ADR-0003](../docs/adr/ADR-0003-a-person-merges.md)).
 
-This is the design of [plan.md](plan.md) item 33. Every step of its
-[build order](#build-order) through step 12 is built, and the documents that
-describe it are the current truth; steps 13 to 20, which split the refresh
+This is the design of [plan.md](plan.md) item 33 for `main`'s release
+(`v0.442.5`); the standalone dispatcher and its `jig dispatch` subcommands
+run only on `main`'s release and are retired on the hosted-hub line. Every
+step of its [build order](#build-order) through step 12 shipped on `main`'s
+release; steps 13 to 20, which split the refresh
 into [cadences](#refresh-cadences), are a plan waiting for a
 person's review; the item stays open on the roadmap until its "Done when"
 checks run on a host running Orca, each named at its own build step. It
 builds on driving any pull request from anywhere: the
 [drive ledger](../plugin/skills/drive-pr/README.md#where-its-state-lives)
 on each pull request, the re-arm of a stopped drive and the takeover of a
-wedged one are in `drive-pr` today, and so are the framed park (a park that
+wedged one are in `drive-pr`, and so are the framed park (a park that
 carries the question, the options and the recommended one) and the
-[morning report](https://github.com/jig-harness/jig/blob/main/plugin/skills/drive-pr/README.md#the-morning-report). M0 names the service this is: a
+[morning report](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/drive-pr/README.md#the-morning-report). M0 names the service this is: a
 [control plane](../GLOSSARY.md), "a service that tracks an agent's job and
 can reach a person". The dispatcher is the first one Jig ships, for the
 execution line only. Its first [session runtime](../GLOSSARY.md) is Orca
@@ -347,8 +349,8 @@ each phase of its turn (`phasesMs`), and the receipt the tick's own
 (`start`, `observe`, `wait`, `act`, `close`). Phases of one repository
 that run side by side (its tracker and forge, its claims and runtime) each
 keep their own time, so they add up to more than the turn took. The tick's
-text output prints them on one line per repository, and `jig dispatch
-receipts` prints how long each tick took. A receipt written before phases
+text output prints them on one line per repository, and `main`'s release
+`jig dispatch receipts` prints how long each tick took. A receipt written before phases
 were timed has neither, and reads as before; one written before the
 observe phase was split from the act phase carries `repos` for both.
 
@@ -518,7 +520,7 @@ guards keep one stage from starting twice:
   it left, whether or not an answer was written onto it, and a later tick
   starts the follow-up again under a record whose facts carry the recovery
   tag, within the pull request's recovery budget (see Launch records). A
-  pass whose result or exit the host could not write (`jig dispatch result`
+  pass whose result or exit the host could not write (`main`'s release `jig dispatch result`
   keeps that evidence outside the state database when the database refuses
   it, as the wrapper does for an exit) is run again once in the same manner,
   whatever it said and with no age limit, and the question it asked is never
@@ -1253,7 +1255,7 @@ the verified head, `parked` for a park, a stop only a person settles, a
 person's stop and a stop the tick re-drives, `driving` for a stop the tick
 re-arms, nothing for `PR_NOT_OPEN`), and the follow-up writes
 `followed-up` or `followup-failed` when it ends, from the dispatcher's
-wrapper or a person's `jig dispatch marker done` or `marker failed`. Each
+wrapper or a person's `jig dispatch marker done` or `marker failed` (on `main`'s release). Each
 reads `dispatch.labels` from the repository's default branch, as the tick
 does (`label-config.ts`), so a repository with no dispatcher turns the
 labels on the same way and every writer uses one prefix; each writes in one
@@ -1265,7 +1267,7 @@ request carrying `hold` or `held` as it is. Where the tick re-drives a
 stop, it replaces the drive's `parked` with `stale`. There is one mapping, and the
 tick corrects every label at every tick: the drive and the follow-up are
 earlier triggers of the same projection, never a second mapping. No
-writer creates a label: a one-time setup does, `jig dispatch labels
+writer creates a label: a one-time setup does, `main`'s release `jig dispatch labels
 [--repo <path>] [--yes]`, with no job installed, or `jig install dispatch
 --repo <path> --yes` beside the timer, each naming the labels it created
 and listing, with the command, those a person must create. An optional
@@ -1504,6 +1506,7 @@ workspace, still holds it back. **I'll handle it — hide this card** hides the 
 ### The tick reports by default and acts only with `--apply`
 
 ```sh
+# main's release (v0.442.5) dispatcher commands:
 jig dispatch [--repo <path>]... [--json]          # report: what it would start, and why
 jig dispatch --apply [--repo <path>]...           # start what the machine file enables
 jig dispatch install [--interval 5m] --yes        # the timer
@@ -1580,7 +1583,7 @@ person clears, never a false release. A pickup that records of unknown state alo
 held for longer than the stranded-hold bound (30 minutes) is notified to a
 person as needing them, once per record (once for a batch), naming the
 record, what to settle first where a process may still run, and
-`jig dispatch clear`, as a drive's stranded hold is. Legacy wrapper-only claims retain their
+`main`'s release `jig dispatch clear`, as a drive's stranded hold is. Legacy wrapper-only claims retain their
 earlier interpretation. A record that has neither a process
 identity nor an agent id is **pending**: it holds its stage and slot, and
 its launch is retried only under its own token, which the tick hands
@@ -1604,7 +1607,7 @@ record keeps its slot and a person checks that session before clearing it. A
 stuck record is notified to a person as needing them (see Notifications),
 shown on the dashboard as needing a person rather than as an ordinary
 pending launch, and holds its stage and slot until a person checks for a
-session it started and clears it (`jig dispatch clear <record>`, which
+session it started and clears it (`main`'s release `jig dispatch clear <record>`, which
 refuses a record whose process is alive). The next
 tick reads the records: a record whose process is alive under that same
 identity holds its stage; one that ended carries the stage's answer; one
@@ -1645,7 +1648,7 @@ that died, reported with its last state.
 The wrapper is the command a headless pass runs, a drive's or a
 follow-up's. A drive's exit is its answer. A follow-up pass's exit says
 only that it ended, so the prompt the tick composes ends by asking the
-pass to record its result: `jig dispatch result <record> <token>
+pass to record its result on `main`'s release: `jig dispatch result <record> <token>
 done|failed`, which writes the stage's answer into its launch record. Its
 record ends with the pass's exit, with that result, or as failed when none
 was recorded; the wrapper keeps the last `Question:` line of the output of a pass that
@@ -2051,7 +2054,7 @@ parked for a person; the marker stays, so nothing starts it again until a
 person settles it.
 
 A pass that stops for a person also frames what it asks: it records
-`failed` with a `parked-decision/v1` record (`jig dispatch result … failed
+`failed` with a `parked-decision/v1` record (`main`'s release `jig dispatch result … failed
 --decision <file>`), checked as a park's decision is and kept with the
 result and its digest, and the need it raises carries that decision. Every
 reader takes that result as `parked` (see the launch results, below), its
@@ -2078,7 +2081,7 @@ to that account through its configuration directory (`CLAUDE_CONFIG_DIR`,
 runtime in `routing.models`, which the launch reads for the vendor it got,
 so one repository is picked up by whichever account has a free slot. The
 skills are the same text in both agents, and the prompts the tick composes
-and the `jig dispatch result` instruction name no agent. A drive's pass
+and the `main`'s release `jig dispatch result` instruction name no agent. A drive's pass
 runs the drive's documented pass command for the vendor, and a follow-up's
 pass the same non-interactive command on the follow-up command; the dispatcher
 admits an account only for a vendor whose pass command the drive
@@ -2450,7 +2453,7 @@ one after its launch record has gone. What suppresses a repeat is a small suppre
 record per cause (an unchanged refusal not to retry, a notification
 already sent), keyed by the cause's own facts (the item and its state, the
 ledger's generation and exit, the park), and dropped only when those facts
-change or the item or pull request leaves every record the tick reads. `jig dispatch
+change or the item or pull request leaves every record the tick reads. On `main`'s release, `jig dispatch
 receipts` lists them; the morning report (`drives.ts --report`) lists the
 launches, refusals and notifications since the last report beside the
 drives' own.
@@ -2518,7 +2521,7 @@ One tick decides at a time, under the act lock; what a tick's observe phase
 writes is keyed by its own repository, which no other tick reads or acts on
 meanwhile. The wrapper's claim and exit and a session's result are single
 writes that SQLite's own write lock orders against a tick's. The database runs in write-ahead logging mode,
-so the dashboard and `jig dispatch log` read while a tick writes. Its
+so the dashboard and `main`'s release `jig dispatch log` read while a tick writes. Its
 schema carries a version: a database at an older one is migrated forward
 in one transaction, and one a newer plugin wrote is refused, with its
 version named, by every command that opens it, once a step past the
@@ -2730,7 +2733,7 @@ copy are added to the text copy, each to the file of the month its time
 falls in, unless the file already holds a row with that key: the file is
 written whole with them and renamed into place, so a tick that stops
 mid-copy leaves the copy as it was and the next adds the same rows once.
-`jig dispatch log [--since <date>] [--jsonl]` prints the log as text,
+On `main`'s release, `jig dispatch log [--since <date>] [--jsonl]` prints the log as text,
 `--jsonl` as the lines the month files hold; `--acceptance` reports instead,
 per repository and class, how often parked decisions followed the
 recommendation ([structured-answers.md](structured-answers.md#showing-what-was-decided)). The follow-up's outcome record (see Receipts) stays
@@ -2786,7 +2789,7 @@ not prevent a deadline from stopping a queued pass. The day-long live-host
 check after release remains a separate acceptance observation, including
 whether any queued validation reaches its deadline.
 
-**The dashboard.** `jig dispatch dashboard` serves one page that answers, in
+**The dashboard.** On `main`'s release, `jig dispatch dashboard` serves one page that answers, in
 order, what needs a person, what is running on which account, what is coming
 and how it went ([the designed page](prototypes/dispatch-dashboard/README.md)),
 in views: Now for the first three, History for the log, and Help for the
@@ -2860,7 +2863,7 @@ read-only and never migrates one
 dispatcher itself stays without a resident process. The dashboard's server on a
 host listens on loopback, or on a socket only a front reaches, and needs
 no token, since every way in from another machine authenticates the person
-first. From the dashboard's second stage
+first. From the dashboard's second stage on `main`'s release,
 `jig dispatch dashboard` starts that server; once the dashboard's front is built,
 the dashboard drops the private-address bind (`dashboard.listen`) and the
 token in its URL, a machine file that still sets `dashboard.listen` gets a
@@ -3020,7 +3023,7 @@ section plans nothing for that repository and says why.
 
 ### The installed timer
 
-`jig dispatch install` writes a systemd user timer on Linux and a launchd
+On `main`'s release, `jig dispatch install` writes a systemd user timer on Linux and a launchd
 job on macOS, on the same scheduler and launcher code `jig gc install`
 uses (`plugin/gc/scheduler.ts`, `plugin/gc/launcher.ts`): a preview first,
 written only with `--yes`, the installed copy of the plugin found at each
@@ -3031,7 +3034,7 @@ stays the reconcile, so a missed event would cost one interval, and no
 route into the host is opened for events (see Left out). The tick's timer is
 the sweep, one of the [refresh cadences](#refresh-cadences).
 
-Things on the host wake one repository's tick early, both by running
+Things on the host wake one repository's tick early on `main`'s release, both by running
 `jig dispatch --apply --repo <path>`, the invocation the timer makes, so
 the machine file alone decides what that tick starts: Jig's Orca plugin,
 when an agent waits, blocks or finishes or a workspace is removed
@@ -3101,16 +3104,16 @@ cadences, each reading only what it may and each starting only what it may:
 
 |                                     | Reads                                                                                       | May call                                                                    | Triggers                                                                    | Default interval                           | How a host changes it                                                                                                                               |
 | ----------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The local loop**                  | The host's gauges, the process of each recorded run, the session runtime's list of sessions | Nothing outside the host                                                    | Writes the local view the dashboard's line shows; wakes a repository's tick | 30 seconds                                 | `local_loop.interval` in the machine file, or `jig dispatch install --local-interval`; `local_loop: false` removes it                               |
+| **The local loop**                  | The host's gauges, the process of each recorded run, the session runtime's list of sessions | Nothing outside the host                                                    | Writes the local view the dashboard's line shows; wakes a repository's tick | 30 seconds                                 | `local_loop.interval` in the machine file, or `main`'s release `jig dispatch install --local-interval`; `local_loop: false` removes it               |
 | **A change probe, one per service** | One service's own question: what changed since the last answer                              | That service, through its transport and the budget record, and nothing else | Wakes the tick of each repository whose served items changed                | 1 minute for GitHub and Linear, 5 for Jira | `change_probe` in the machine file, a service to a duration or `false`; below the floor the budget allows, the interval is raised to it and says so |
-| **The timer sweep**                 | Everything, as a tick reads it today                                                        | Everything a tick may call                                                  | Everything a tick starts                                                    | 5 minutes                                  | `interval` in the machine file, or `jig dispatch install --interval`                                                                                |
+| **The timer sweep**                 | Everything, as a tick reads it today                                                        | Everything a tick may call                                                  | Everything a tick starts                                                    | 5 minutes                                  | `interval` in the machine file, or `main`'s release `jig dispatch install --interval`                                                               |
 
 The sweep is the reconcile of the other two: it finds what a probe or the
 local loop missed, and a missed change costs at most one sweep interval. The
 two faster cadences only start a tick earlier. Neither adds a way to act:
 what a tick may start is still decided by the tick alone.
 
-**The local loop.** Every interval its own timer runs `jig dispatch local
+**The local loop.** On `main`'s release, every interval its own timer runs `jig dispatch local
 --apply` (`plugin/dispatch/local-command.ts`), which reads this host and
 writes one record, the **local view** (the `local_view` row of the
 dispatcher's state database): each gauge's fill and which gauge binds, read
@@ -3283,14 +3286,14 @@ One pull request each, in this order; each is usable on its own.
    when none holds it, through `openWorkspace` and the Orca workspace
    tool's rules, moved into the plugin in this step), on an admitted account bound through its
    configuration directory; launch records, walls, the machine file,
-   `jig dispatch install`. Usable alone: drives that stop on a usage limit
+   `main`'s release `jig dispatch install`. Usable alone: drives that stop on a usage limit
    or an answered park restart without a person.
 4. **Pickups.** `do-item`'s claim refusal (above) first; then, with
    `--apply`, a workspace and a `do-item` session per item assigned to the
    factory identity in a dispatch state, admitted on an account with a free
    slot and bound to it at launch, once an Orca agent launch is shown to
    bind its account (until then this step reports pickups and starts
-   none), its result recorded through `jig dispatch result` and its slot
+   none), its result recorded through `main`'s release `jig dispatch result` and its slot
    held until its agent ends; the fresh read at launch; stalled
    pickups, double claims and waiting sessions reported. Usable alone:
    assigning an item is the start button. The
@@ -3307,7 +3310,7 @@ One pull request each, in this order; each is usable on its own.
    the receipts join its morning report; a consumer repository's
    follow-up runs the plugin's `/jig:followup` unless it names its own.
 6. **Control.** The outcome log and its classifier, the expectations and
-   stage drift, `jig dispatch dashboard`, the interactive wall record and
+   stage drift, `main`'s release `jig dispatch dashboard`, the interactive wall record and
    waiting episodes, and the `steer` stage with its one nudge. Usable alone: every stage the dispatcher
    launched or notified has a recorded reason, and one view shows all of
    them. Its parts wait on different steps: the log and a drive's drift on
@@ -3348,7 +3351,7 @@ One pull request each, in this order; each is usable on its own.
    move into one database (see What the tick keeps, and where), each a
    table with a unique key, and the outcome log's row is written in the
    same transaction as what it records; the dashboard filters with one
-   query; `jig dispatch log` prints the log as text, and each tick keeps
+   query; on `main`'s release, `jig dispatch log` prints the log as text, and each tick keeps
    its month files current; `jig dispatch clear` removes a launch record
    only a person can settle. The receipts and the walls stay files. A
    machine that ran an earlier version starts a new database: no machine
@@ -3357,7 +3360,7 @@ One pull request each, in this order; each is usable on its own.
    row; the dashboard open while a tick writes shows the new rows on
    refresh and never an error; the first tick creates the database, and a
    database a newer plugin wrote is refused with its version named;
-   `jig dispatch log --jsonl` and the month files hold the same rows as the
+   on `main`'s release, `jig dispatch log --jsonl` and the month files hold the same rows as the
    database. Usable alone: a stop between two writes no longer needs a
    repair at the next tick.
 10. **Labels as the visible protocol.** The label set under the
@@ -3424,7 +3427,7 @@ One pull request each, in this order; each is usable on its own.
     them all, joined by commas. Each launch record keeps the `startedBy` of
     the tick that launched it, and its outcome-log row carries that value,
     kept apart from the tick that observed the launch end and from the
-    row's `cause`. `jig dispatch sweeps` counts the actions a sweep started
+    row's `cause`. On `main`'s release, `jig dispatch sweeps` counts the actions a sweep started
     that no earlier wake, probe or local-loop tick had brought, and prints
     the interval the count supports (The timer sweep, above). Tests: a
     wake's tick, a timer's tick and a command's tick each record their
@@ -3434,7 +3437,7 @@ One pull request each, in this order; each is usable on its own.
     starts only what a wake had already brought counts none. Usable alone: a
     host sees what its sweeps still find that nothing woke, which is what
     step 20 reads.
-14. **The local loop.** `jig dispatch local [--apply] [--json]` and its
+14. **The local loop.** On `main`'s release, `jig dispatch local [--apply] [--json]` and its
     timer (`jig-dispatch-local`, its launcher copy under `local/`),
     `local_loop` in the machine file (`true`, `false`, or `interval:` in
     whole seconds, minutes or hours, from 10 seconds to an hour) and `--local-interval` on
@@ -3467,7 +3470,7 @@ One pull request each, in this order; each is usable on its own.
     waiting out three quarters of a floor above its configured interval
     after the last run;
     `change_probe` as a map of service (`forge`, `linear`, `jira`) to a
-    duration or `false` beside its boolean form; `jig dispatch install`
+    duration or `false` beside its boolean form; `main`'s release `jig dispatch install`
     printing each floor beside the interval it installed, the tick's report
     the same line for every raise (the probe "targets every" that
     interval, since a host keeps its old timer until it installs again),
@@ -3503,7 +3506,7 @@ One pull request each, in this order; each is usable on its own.
     identify across processes (the `linear` command-line client's) is never
     recorded, so a host that reads Linear only through the client has no
     probe. The probe's own marks are the update times of the latest issue
-    and comment it saw for each scope, so one change wakes once. It runs as
+    and comment it saw for each scope, so one change wakes once. On `main`'s release it runs as
     `jig dispatch probe --service linear --apply`, the
     `jig-dispatch-probe-linear` instance of the probe job, installed where
     the machine file serves a person with a Linear identity or a tick
