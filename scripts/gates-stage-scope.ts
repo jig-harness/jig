@@ -47,10 +47,8 @@ export function scopeStages(
       asyncHeavy: true,
       check: async (root, ctx) => {
         const { skip, note } = stageScope(await plan(root), model.check);
-        if (skip) {
-          console.log(note);
-          return 0;
-        }
+        if (note) console.log(note);
+        if (skip) return 0;
         const run = () =>
           trace ? runAudited(root, model) : runPlain(root, model.check);
         return ctx ? await ctx.withSlot(run) : await run();

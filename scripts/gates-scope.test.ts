@@ -311,6 +311,7 @@ describe("routing comes from the base", () => {
       run: [B, ALWAYS],
       skip: [A],
       skipStages: [],
+      stagesRun: "the catalog declares no docs profile",
     });
   });
 

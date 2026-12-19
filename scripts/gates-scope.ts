@@ -1,6 +1,6 @@
 // Scope: which generated-file checks, and which modelled gate stages, a
-// change owes, decided from the base revision. The gate runner (scripts/gates.ts) does not run this file from
-// its own checkout: scripts/gates-scope-base.ts copies this file and what it
+// change owes, decided from the base revision. The gate runner
+// (scripts/gates.ts) does not run this file from its own checkout: scripts/gates-scope-base.ts copies this file and what it
 // imports out of the base revision's objects and runs that copy, so a change
 // to the routing cannot decide its own routing.
 //
@@ -127,6 +127,8 @@ export type Plan =
       skip: string[];
       /** Gate stages left out; a planner that predates them names none. */
       skipStages?: string[];
+      /** Why no gate stage may be left out, when the change is not docs-only. */
+      stagesRun?: string;
     };
 
 /** A change the scope does not follow, so every check runs. */
@@ -405,12 +407,12 @@ function scopedPlan(root: string, base: string): Plan {
       touches(checkInputs(before, group), change, listings);
     (owed ? run : skip).push(check);
   }
-  const skipStages =
-    outsideDocs(catalog, change.paths) === undefined
-      ? STAGE_MODELS.filter(
-          (model) => !touches(checkInputs(before, [model]), change, listings),
-        ).map((model) => model.check)
-      : [];
+  const stagesRun = outsideDocs(catalog, change.paths);
+  if (stagesRun !== undefined)
+    return { full: false, base, run, skip, skipStages: [], stagesRun };
+  const skipStages = STAGE_MODELS.filter(
+    (model) => !touches(checkInputs(before, [model]), change, listings),
+  ).map((model) => model.check);
   return { full: false, base, run, skip, skipStages };
 }
 

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
+import { basePlan, stageScope } from "./gates-scope-base.ts";
 import { type GateRun, scopeRun } from "./gates.ts";
 import { importClosure, workingTree } from "./scope-inputs.ts";
 
@@ -159,6 +160,26 @@ describe("the planner leaves a stage out only for a docs change it reads none of
     expect(skipped(plan(root, base))).toEqual([]);
   });
 
+  test("a deleted file the build imports runs the build", () => {
+    const { root, base } = fixture();
+    rmSync(join(root, "design/lib.ts"));
+    expect(skipped(plan(root, base))).toEqual([]);
+  });
+
+  test("a change outside the profile says why the build runs", () => {
+    const { root, base } = fixture();
+    write(root, "src/app.ts", "export const x = 1;\n");
+    const result = plan(root, base);
+    expect(result).toMatchObject({
+      skipStages: [],
+      stagesRun: "src/app.ts lies outside the docs profile",
+    });
+    expect(stageScope(result, BUILD)).toEqual({
+      skip: false,
+      note: "bun run build: runs (src/app.ts lies outside the docs profile)",
+    });
+  });
+
   test("an edit to the catalog or the gate scripts runs everything", () => {
     for (const path of [".config/change-areas.yaml", "scripts/gates.ts"]) {
       const { root, base } = fixture();
@@ -166,6 +187,51 @@ describe("the planner leaves a stage out only for a docs change it reads none of
       write(root, path, `${readFileSync(join(root, path), "utf8")}\n`);
       expect(plan(root, base).full).toBe(true);
     }
+  });
+});
+
+describe("the runner reads the plan", () => {
+  const scoped = {
+    full: false as const,
+    base: "0123456789abcdef",
+    run: [],
+    skip: [],
+  };
+
+  test("a base planner that predates stage models leaves the build running", () => {
+    expect(stageScope(scoped, BUILD)).toEqual({ skip: false });
+  });
+
+  test("a plan that leaves the build out says so", () => {
+    expect(stageScope({ ...scoped, skipStages: [BUILD] }, BUILD)).toEqual({
+      skip: true,
+      note: "bun run build: skipped (the change touches none of its inputs since 0123456789ab)",
+    });
+  });
+
+  test("a full plan runs the build whatever it names", () => {
+    expect(stageScope({ full: true, reason: "--full" }, BUILD)).toEqual({
+      skip: false,
+    });
+  });
+
+  test("a base planner whose stage answer is out of shape runs everything", async () => {
+    const { root, base } = fixture();
+    write(root, "docs/guide.md", "changed\n");
+    const cache = mkdtempSync(join(tmpdir(), "jig-stage-scope-cache-"));
+    temps.push(cache);
+    const planner = join(cache, base, "scripts/gates-scope.ts");
+    // A cached copy of the base's planner that answers skipStages as text.
+    mkdirSync(dirname(planner), { recursive: true });
+    writeFileSync(
+      planner,
+      `console.log(JSON.stringify({ full: false, base: "${base}", run: [], skip: [], skipStages: "${BUILD}" }));\n`,
+    );
+    writeFileSync(join(cache, base, ".complete"), "");
+    expect(await basePlan(root, base, cache)).toEqual({
+      full: true,
+      reason: "the base planner answered out of shape",
+    });
   });
 });
 

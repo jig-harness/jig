@@ -114,7 +114,8 @@ function isPlan(value: unknown): value is Plan {
     typeof plan.base === "string" &&
     names(plan.run) &&
     names(plan.skip) &&
-    (plan.skipStages === undefined || names(plan.skipStages))
+    (plan.skipStages === undefined || names(plan.skipStages)) &&
+    (plan.stagesRun === undefined || typeof plan.stagesRun === "string")
   );
 }
 
@@ -180,14 +181,18 @@ export { TRACE_ENV } from "./trace-reads.ts";
 
 /**
  * Whether a run's plan leaves out the gate stage `name`, and the note it
- * prints when it does. A plan that runs everything, or names no stages,
- * leaves out none.
+ * prints: why it is left out, or why a scoped run still runs every stage. A
+ * plan that runs everything, or names no stages, leaves out none.
  */
 export function stageScope(
   plan: Plan,
   name: string,
 ): { skip: boolean; note?: string } {
-  if (plan.full || !plan.skipStages?.includes(name)) return { skip: false };
+  if (plan.full) return { skip: false };
+  if (!plan.skipStages?.includes(name))
+    return plan.stagesRun === undefined
+      ? { skip: false }
+      : { skip: false, note: `${name}: runs (${plan.stagesRun})` };
   return {
     skip: true,
     note: `${name}: skipped (the change touches none of its inputs since ${plan.base.slice(0, 12)})`,

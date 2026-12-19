@@ -48,7 +48,9 @@ if (import.meta.main)
     // finding the repository above the fixtures, so the gate lists each
     // fixture as a tree of its own rather than reading this repository's
     // index: the build then reads only files, which the read audit of the
-    // gate set (scripts/gates-stage-scope.ts) holds to its input model.
+    // gate set (scripts/gates-stage-scope.ts) holds to its input model. The
+    // bundle's listing through git is the same shared code the unbundled
+    // gate runs, and its own tests cover it.
     const fixtures = resolve("scripts/tests/fixtures");
     const bundled = (fixture: string, args: string[] = []) =>
       Bun.spawnSync(
