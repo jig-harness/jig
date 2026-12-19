@@ -344,7 +344,7 @@ describe("jig dispatch --apply on Codex accounts", () => {
   it("replays a lost launch under what the tick judged, and not once the host has stopped opting in", async () => {
     const w = fixture();
     machineFile(w, [codexAccount(w, "c", "codex-account-c")], {
-      runtime_timeout: "2s",
+      runtime_timeout: "8s",
     });
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");
     const [lost] = launches(await tick(w));
