@@ -1,7 +1,7 @@
 /**
  * A model provider's refusal, as a harness's program reports it, read as one
  * of the closed failure classes (design/outbound-calls.md § Model providers).
- * Jig sends no model request itself, so it reads what the program printed or
+ * Jig makes no model request itself, so it reads what the program printed or
  * wrote to its transcript, in the program's own error forms only, each at the
  * start of a line: `API Error: 429 …` from Claude Code, `ERROR: … last status:
  * 429` or `ERROR: unexpected status 402` from Codex, OpenCode's error event

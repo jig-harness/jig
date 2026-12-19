@@ -190,11 +190,10 @@ test("a flag that runs no lens says so, and lenses run in one session say they s
   );
 });
 
-test("lenses a jig worker ran each had a fresh context", () => {
-  expect(
-    summary({ selection: SELECTION, runner: "worker", semantic: "NONE" })
-      .lenses,
-  ).toStartWith("Lenses:  2 run, 2 skipped  (");
+test("refuses the removed worker runner", () => {
+  expect(() =>
+    summary({ selection: SELECTION, runner: "worker", semantic: "NONE" }),
+  ).toThrow("runner");
 });
 
 test("the selection may be given as the path of the file the lens step saved", () => {

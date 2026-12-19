@@ -7,7 +7,6 @@
  * reads another shape fails here before the chapter misstates it.
  */
 import { describe, expect, test } from "bun:test";
-import { RESUMABLE_DIRECTIVES } from "../../../shared/send-verb-values.ts";
 import {
   parseInboxMessage,
   parseOutboxRecord,
@@ -220,7 +219,6 @@ describe("the directives", () => {
     expect<readonly string[]>(GATE_NAMES).toEqual(
       DIRECTIVE_COMMANDS.filter((c) => MAILBOX_DIRECTIVES[c].resumable),
     );
-    // `jig send resume` names them from the list shared code holds.
-    expect<readonly string[]>(RESUMABLE_DIRECTIVES).toEqual([...GATE_NAMES]);
+    expect([...GATE_NAMES]).toEqual(["hold-push", "pause", "stop"]);
   });
 });

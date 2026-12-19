@@ -507,10 +507,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // resolve its own root, in which case the pass keeps the old behaviour.
   if (diag.worktree !== "") process.env.DRIVE_PR_WORKTREE = diag.worktree;
 
-  // A pass is a session the line started, so `jig send` refuses it a
-  // person's commands: it carries the launch this driver inherited from the
-  // dispatcher's wrapper, else this driver's own name; a drive a dispatched
-  // session armed also hands them the launch it came from.
+  // Passes inherit the dispatch launch when available. Otherwise the driver
+  // identifies itself as the launcher.
   Object.assign(process.env, passLaunchEnv(process.env, pr, generation));
 
   // DURABLE knowledge of where this drive's state lives, handed to every pass
