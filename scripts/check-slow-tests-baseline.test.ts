@@ -74,13 +74,25 @@ function initRepo(
   return root;
 }
 
+/**
+ * The test process's environment without the GitHub Actions event: a test
+ * states the event it runs the check under, so the suite answers the same on
+ * a pull request run, a push run and a local run.
+ */
+function withoutActionsEvent(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const { GITHUB_EVENT_NAME: _name, GITHUB_EVENT_PATH: _path, ...rest } = env;
+  return rest;
+}
+
 function runCheck(
   root: string,
   extraArgs: string[] = ["--base", "main"],
   env: Record<string, string | undefined> = {},
 ) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...extraArgs, root], {
-    env: { ...withoutLeakyGitEnv(process.env), ...env },
+    env: { ...withoutActionsEvent(withoutLeakyGitEnv(process.env)), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
