@@ -827,9 +827,14 @@ with a `harness` key, where the vendor's terms allow it:
 A Claude Pro or Max login and a Google consumer subscription login (Gemini CLI
 or Antigravity OAuth) are **never** routed through OpenCode, pi or any other
 third-party harness: OpenCode runs only under a provider account, whose pin
-enables its one provider, and no account kind carries a Google consumer
-login. pi is the alternative if OpenCode fails. An Antigravity CLI harness is
-a later implementation of the same interface, with the same rule.
+enables its one provider, and no third-party harness receives a Google consumer
+login. pi is the alternative if OpenCode fails. The native Antigravity CLI
+(`agy -p`, version `>= 1.5.30`) runs behind its own adapter on the agent-harness
+interface for opt-in, bounded read-only workloads on a named user's own
+eligible seat, keeping Google sign-in inside the native client's isolated
+profile and keeping API-key, gateway, shared-account and personal-seat routes
+distinct without silent fallback
+([FAQ checked 2026-12-19](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)).
 
 The trial records, for each pass, its cost, the rounds the drive took to
 converge, how it ended and how often it parked, beside the same figures for the
@@ -942,5 +947,7 @@ per-stage profiles; and the ruling on a default harness from the trial.
   as a wall.
 - **A fast model that switches on its own.** A measurement's verdict is
   information for a person.
-- **An Antigravity CLI harness and a default-harness ruling.** Later steps of
-  the epic.
+- **A default-harness ruling and write-capable Antigravity automation.** Later
+  steps of the epic; the native Antigravity CLI adapter currently admits only
+  explicitly opted-in, bounded read-only workloads on a named user's own
+  eligible seat.

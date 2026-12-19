@@ -2,8 +2,15 @@
 // until the order, its places, its evidence and its tool are checked; what
 // the agent leaves is proposed only when it is exactly what the order asked
 // for and the dispatcher confirms the evidence still stands.
+import { join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import { type Agent, startAgent } from "./agent.ts";
+import {
+  ANTIGRAVITY_PERMISSION_RE,
+  ANTIGRAVITY_PROFILE_ENV,
+  createAntigravitySettingsFile,
+  redactOAuthText,
+} from "./antigravity.ts";
 import { checkoutProblem } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { ORDER_KINDS } from "./orders.ts";
@@ -22,25 +29,40 @@ import {
   watch,
 } from "./watch.ts";
 
-function launch(order: Order, prepared: Prepared, root: string): Agent {
+function launch(
+  order: Order,
+  prepared: Prepared,
+  root: string,
+  settingsFile?: string,
+): Agent {
   const { tool, workspace, outputDir } = prepared;
-  const { model, effort } = order.payload.execution;
+  const { model, effort, deadlineAtMs } = order.payload.execution;
+  const spec = TOOLS[tool.id];
+  const prompt = orderPrompt(order, {
+    snapshot: join(root, order.payload.snapshot.snapshotRef),
+    outputDir,
+    pluginRoot: tool.pluginRoot,
+    readOnly: spec.readOnly === true,
+  });
+  const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
   return startAgent({
     program: tool.program,
-    args: TOOLS[tool.id].order({
+    args: spec.order({
       model,
       effort,
       workspace,
       outputDir,
       pluginRoot: tool.pluginRoot,
+      prompt: spec.promptOnStdin === false ? prompt : undefined,
+      settingsFile,
+      timeoutSeconds: remainingSec,
     }),
     cwd: workspace,
     env: agentEnv(process.env, tool.id),
-    input: orderPrompt(order, {
-      snapshot: `${root}/${order.payload.snapshot.snapshotRef}`,
-      outputDir,
-      pluginRoot: tool.pluginRoot,
-    }),
+    input: spec.promptOnStdin === false ? "" : prompt,
+    redactStderr: tool.id === "antigravity" ? redactOAuthText : undefined,
+    stderrWatch:
+      tool.id === "antigravity" ? ANTIGRAVITY_PERMISSION_RE : undefined,
   });
 }
 
@@ -73,6 +95,54 @@ function prelaunchEnding(order: Order, session: Session): Ending | undefined {
   return pendingEnding(order, session);
 }
 
+/** Runs the configured agent with any ephemeral per-attempt settings cleaned up on exit. */
+async function runWatchedAgent(
+  order: Order,
+  prepared: Prepared,
+  session: Session,
+): Promise<Awaited<ReturnType<typeof watch>> | Refusal> {
+  if (prepared.tool.id !== "antigravity")
+    return watch(launch(order, prepared, session.root), order, session);
+  const ephemeral = createAntigravitySettingsFile({
+    workspace: prepared.workspace,
+    outputDir: prepared.outputDir,
+    snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
+    pluginRoot: prepared.tool.pluginRoot,
+    profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
+  });
+  if (!ephemeral.ok) return ephemeral;
+  try {
+    const agent = launch(order, prepared, session.root, ephemeral.value.file);
+    return await watch(agent, order, session);
+  } finally {
+    ephemeral.value.cleanup();
+  }
+}
+
+/** Ensures a read-only tool left the checked-out worktree untouched. */
+async function verifyReadOnlyWorkspace(
+  order: Order,
+  prepared: Prepared,
+  session: Session,
+  checkpoint: Checkpoint,
+  hadFailure: boolean,
+): Promise<Ending | undefined> {
+  if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
+  const mutated = await checkoutProblem(
+    prepared.workspace,
+    order,
+    prepared.snapshot,
+    session.installed.record.forges.map(({ host }) => host),
+    checkpoint,
+  );
+  if (mutated === undefined) return undefined;
+  if (!("ok" in mutated)) return mutated;
+  return refuse(
+    "effect-forbidden",
+    `read-only ${prepared.tool.id} attempt modified the workspace (${mutated.reason})`,
+  );
+}
+
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
 async function attemptOrder(
   order: Order,
@@ -99,9 +169,16 @@ async function attemptOrder(
   const late = checkpoint();
   if (late !== undefined) return late;
   const startedAtMs = now();
-  const agent = launch(order, prepared.value, session.root);
-  const end = await watch(agent, order, session);
+  const end = await runWatchedAgent(order, prepared.value, session);
   if (!("stdout" in end)) return end;
+  const workspaceEnding = await verifyReadOnlyWorkspace(
+    order,
+    prepared.value,
+    session,
+    checkpoint,
+    end.failure !== undefined,
+  );
+  if (workspaceEnding !== undefined) return workspaceEnding;
   const payload = proposalOf(order, prepared.value, end, startedAtMs);
   if (!payload.ok) return payload;
   const body = replyBody(

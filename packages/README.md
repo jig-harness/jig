@@ -62,9 +62,15 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   The harness is the one package whose bundle may import `node:child_process`
   at all, because it starts the agent tools
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
-- The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
-  proof mapping is the obligation `dispatcher.route-work-order` in
-  `boundaries.json`, and its replay is `replay/route-work-order.test.ts`.
+- The dispatcher's `src/handlers/route-work-order.ts` and
+  `src/handlers/admit-antigravity-workload.ts` are pure handlers. Their proof
+  mappings are the obligations `dispatcher.route-work-order` and
+  `dispatcher.admit-antigravity-workload` in `boundaries.json`, proved by
+  `replay/route-work-order.test.ts` and `replay/antigravity-workload.test.ts`.
+  The host entry point also supports `--antigravity-fixture <path>` to exercise
+  the native Antigravity admission policy, grant recheck, attempt ledger,
+  receipt and operator diagnostics against controlled fixtures without live
+  model traffic.
 
 Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
 ignored by git. They must stay ignored: an output that is tracked becomes an
@@ -169,8 +175,13 @@ One session carries one order:
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
    Managed Claude Code orders are refused until the real CLI's settings and
-   hook boundary is verified; managed work runs on Codex. An owner duty is
-   refused too: no duty has a complete typed output contract yet.
+   hook boundary is verified; managed write orders run on Codex. An opt-in
+   native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
+   inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
+   file, isolated `0700` user profile and verified native login) is disabled by
+   default and accepts only bounded read-only review orders on an isolated
+   Linux host, refusing any workspace mutation or patch artifact. An owner duty
+   is refused too: no duty has a complete typed output contract yet.
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit

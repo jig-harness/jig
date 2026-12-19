@@ -1,11 +1,12 @@
 /**
  * The registry of agent harnesses
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
- * Claude Code, Codex and OpenCode, in that order, which is the order every
- * caller that asks each harness in turn (the quota adapters, the
- * environment's removals) reads them in. A harness is added by writing an implementation of
- * `port.ts` and listing it here; `registerHarness` adds one for the life of
- * the process, which is how a test runs a harness Jig does not ship.
+ * Claude Code, Codex, OpenCode and Antigravity CLI, in that order, which is
+ * the order every caller that asks each harness in turn (the quota adapters,
+ * the environment's removals) reads them in. A harness is added by writing an
+ * implementation of `port.ts` and listing it here; `registerHarness` adds one
+ * for the life of the process, which is how a test runs a harness Jig does not
+ * ship.
  *
  * Callers find a harness by what they hold: an account's or a launch
  * record's vendor (`harnessNamed`), the program a pass command starts
@@ -13,6 +14,7 @@
  */
 import { basename } from "node:path";
 import { Defect } from "../outcome.ts";
+import { antigravity } from "./antigravity.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { opencode } from "./opencode.ts";
@@ -27,7 +29,7 @@ export type {
   PermissionRequestScanner,
 } from "./port.ts";
 
-const registered: AgentHarness[] = [claudeCode, codex, opencode];
+const registered: AgentHarness[] = [claudeCode, codex, opencode, antigravity];
 
 /** Every registered harness, built-in ones first. */
 export function harnesses(): readonly AgentHarness[] {
