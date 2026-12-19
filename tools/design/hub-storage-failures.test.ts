@@ -1,6 +1,6 @@
 import { SQLiteError } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { closeSync, openSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, openSync, statSync, writeSync } from "node:fs";
 import {
   connect,
   gatedWriter,
@@ -17,8 +17,10 @@ import {
   grant,
   host,
   offer,
+  observation,
   propagate,
   sourcePosition,
+  trusted,
 } from "./hub-storage-fixture.ts";
 
 test("wraps non-contention SQLite constraint, read-only, corrupt and closed-connection failures as HubStorageError", () => {
@@ -171,6 +173,81 @@ test("wraps non-contention SQLite constraint, read-only, corrupt and closed-conn
     });
     expect((closedError as HubStorageError).cause).toBeInstanceOf(Error);
   }
+
+  // Opening a read-only database is an operational failure, not damage.
+  {
+    using readonlyFixture = fixture();
+    chmodSync(readonlyFixture.config.databasePath, 0o444);
+    chmodSync(readonlyFixture.dir, 0o555);
+    try {
+      let readonlyOpen: unknown;
+      try {
+        openHubStorage(readonlyFixture.config);
+      } catch (error) {
+        readonlyOpen = error;
+      }
+      expect(readonlyOpen).toBeInstanceOf(HubStorageError);
+      expect(readonlyOpen).toMatchObject({
+        name: "HubStorageError",
+        code: "storage-error",
+      });
+      expect((readonlyOpen as HubStorageError).cause).toBeInstanceOf(
+        SQLiteError,
+      );
+      expect((readonlyOpen as HubStorageError).cause).toMatchObject({
+        code: "SQLITE_READONLY",
+      });
+    } finally {
+      chmodSync(readonlyFixture.dir, 0o755);
+      chmodSync(readonlyFixture.config.databasePath, 0o644);
+    }
+  }
+});
+
+test("reports invalid stored rows as invalid-database on reads", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  const expectInvalidDatabase = (read: () => unknown) => {
+    let error: unknown;
+    try {
+      read();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(HubStorageError);
+    expect(error).toMatchObject({
+      name: "HubStorageError",
+      code: "invalid-database",
+    });
+  };
+
+  f.db.exec("UPDATE propagation SET subject='' WHERE destination='work'");
+  expectInvalidDatabase(() => store.pendingDirectoryGrants("work"));
+  f.db.exec("UPDATE propagation SET subject='runner' WHERE destination='work'");
+
+  f.db.exec(
+    "UPDATE propagation SET destination='' WHERE destination='host:runner'",
+  );
+  expectInvalidDatabase(() => store.outstandingDirectoryGrants("runner", 1));
+  f.db.exec(
+    "UPDATE propagation SET destination='host:runner' WHERE destination=''",
+  );
+
+  expect(
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
+  ).toEqual(accepted);
+  f.db.exec("UPDATE invalidation SET target='' WHERE p='tracker:tracker'");
+  expectInvalidDatabase(() => store.nextSourceInvalidation("tracker:tracker"));
+  f.db.exec(
+    `UPDATE invalidation SET target='[null,"item"]' WHERE p='tracker:tracker'`,
+  );
+
+  f.db.exec(
+    "UPDATE partition_head SET applied_seq=9007199254740993 WHERE p='work'",
+  );
+  expectInvalidDatabase(() => store.partitionHead("work"));
+  f.db.exec("UPDATE partition_head SET applied_seq=0 WHERE p='work'");
 });
 
 test("acquires owner generation 2 only after the drain margin and former owner attempts end", () => {
@@ -221,14 +298,8 @@ test("acquires owner generation 2 only after the drain margin and former owner a
     f.db.query("SELECT generation, lease_id FROM owner_lease").get(),
   ).toEqual({ generation: 1, lease_id: "owner-1" });
 
-  // Give the former owner an active attempt (even on another work target).
-  const position = sourcePosition(store);
-  expect(offer(store, "other-repo-work", position, assignment)).toEqual(
-    accepted,
-  );
-  expect(store.claimWork(claimInput("other-repo-work"))).toEqual(accepted);
-
-  // Before the 60-second drain window closes, takeover is refused.
+  // Before the 60-second drain window closes, takeover is refused even with
+  // no former-owner attempt active.
   expect(
     store.acquireOwnerLease({
       ...successor,
@@ -238,6 +309,13 @@ test("acquires owner generation 2 only after the drain margin and former owner a
       expiresAtMs: 70_000,
     }),
   ).toEqual({ ok: false, code: "lease-unavailable" });
+
+  // Give the former owner an active attempt (even on another work target).
+  const position = sourcePosition(store);
+  expect(offer(store, "other-repo-work", position, assignment)).toEqual(
+    accepted,
+  );
+  expect(store.claimWork(claimInput("other-repo-work"))).toEqual(accepted);
 
   // After the drain window closes, a non-terminal attempt by the former
   // (host_id, boot) still blocks takeover for both a successor and itself.

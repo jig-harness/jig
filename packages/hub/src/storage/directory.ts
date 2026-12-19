@@ -10,6 +10,8 @@ import {
   readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import { parseStoredJson, canonicalJson } from "./records.ts";
@@ -109,9 +111,9 @@ function validatePropagation(input: GrantPropagation) {
 
 function accessSnapshot(access: Access): string {
   return canonicalJson({
-    revision: safeInteger(access.grant_rev, "grant revision", 1),
+    revision: storedInteger(access.grant_rev, "grant revision", 1),
     incarnation: access.incarnation,
-    expiresAtMs: safeInteger(access.expires_ms, "grant expiry"),
+    expiresAtMs: storedInteger(access.expires_ms, "grant expiry"),
     scopeDigest: access.scope_digest,
     scopeBody: access.scope_body,
     enabled: access.enabled === 1n,
@@ -170,13 +172,13 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
             ORDER BY propagation.subject COLLATE BINARY`,
           )
           .map((row) => ({
-            subject: identifier(row.subject),
-            revision: safeInteger(
+            subject: storedIdentifier(row.subject),
+            revision: storedInteger(
               row.revision,
               "grant propagation revision",
               1,
             ),
-            destination: identifier(row.destination),
+            destination: storedIdentifier(row.destination),
           })),
       );
     },
@@ -193,7 +195,7 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
               AND confirmed_ms IS NULL
             ORDER BY destination COLLATE BINARY`,
           )
-          .map((row) => identifier(row.destination)),
+          .map((row) => storedIdentifier(row.destination)),
       );
     },
     recordDirectoryGrant(input: DirectoryGrant) {
@@ -223,7 +225,7 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
           : [];
         const affected = orderedPartitions([
           ...destinations,
-          ...old.map((row) => row.destination),
+          ...old.map((row) => storedIdentifier(row.destination)),
         ]);
         setAccess(tx, "directory", subject, access);
         for (const p of affected) {

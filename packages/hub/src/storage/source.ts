@@ -18,6 +18,8 @@ import {
   readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -137,8 +139,10 @@ function addInvalidation(
     tx,
     sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
   );
-  const previous = prior ? safeInteger(prior.latest, "source_fence.latest") : 0;
-  const watermark = safeInteger(previous + 1, "next source watermark", 1);
+  const previous = prior
+    ? storedInteger(prior.latest, "source_fence.latest")
+    : 0;
+  const watermark = storedInteger(previous + 1, "next source watermark", 1);
   tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
     ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
   tx.run(
@@ -207,7 +211,7 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
   return (
     work && {
-      watermark: safeInteger(work.applied, "work_input.applied"),
+      watermark: storedInteger(work.applied, "work_input.applied"),
       delta: work.value_body,
     }
   );
@@ -341,9 +345,9 @@ export function sourceEvidenceMatches(
   const body = work && decodeSourceDelta(parseStoredJson(work.value_body));
   return (
     !!fence &&
-    safeInteger(fence.latest, "source_fence.latest") === watermark &&
+    storedInteger(fence.latest, "source_fence.latest") === watermark &&
     !!work &&
-    safeInteger(work.applied, "work_input.applied") === watermark &&
+    storedInteger(work.applied, "work_input.applied") === watermark &&
     body !== undefined &&
     body.trust === "trusted" &&
     backedByTrustedObservation(tx, p, target, body) &&
@@ -368,8 +372,12 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         return (
           next && {
             partition: p,
-            target: identifier(next.target),
-            watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
+            target: storedIdentifier(next.target),
+            watermark: storedInteger(
+              next.watermark,
+              "invalidation.watermark",
+              1,
+            ),
           }
         );
       });
@@ -434,7 +442,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       };
       function recordRepeat(prior: PriorObservation) {
         if (
-          safeInteger(prior.revision, "observation.revision", 1) !==
+          storedInteger(prior.revision, "observation.revision", 1) !==
           sourceRevision
         )
           return unchanged;
@@ -536,7 +544,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         );
         if (
           !next ||
-          safeInteger(next.watermark, "invalidation.watermark", 1) !==
+          storedInteger(next.watermark, "invalidation.watermark", 1) !==
             watermark ||
           watermark !== applied + 1
         )

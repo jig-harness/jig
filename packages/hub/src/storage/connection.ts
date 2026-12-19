@@ -75,10 +75,12 @@ export function first<T>(db: Queries, query: SQL): T | undefined {
   return db.all<T>(query)[0];
 }
 
-export function safeInteger(
+function integer(
   value: unknown,
   field: string,
-  minimum = 0,
+  minimum: number,
+  code: "invalid-input" | "invalid-database",
+  label: string,
 ): number {
   const number = typeof value === "bigint" ? Number(value) : value;
   if (
@@ -86,8 +88,31 @@ export function safeInteger(
     !Number.isSafeInteger(number) ||
     number < minimum
   )
-    throw new HubStorageError("invalid-input", `invalid Hub integer: ${field}`);
+    throw new HubStorageError(code, `${label}: ${field}`);
   return number;
+}
+
+export function safeInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  return integer(value, field, minimum, "invalid-input", "invalid Hub integer");
+}
+
+/** Validate an integer decoded from a stored database row. */
+export function storedInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  return integer(
+    value,
+    field,
+    minimum,
+    "invalid-database",
+    "invalid stored Hub integer",
+  );
 }
 
 export function isIdentifier(value: unknown): value is string {
@@ -102,6 +127,16 @@ export function isIdentifier(value: unknown): value is string {
 export function identifier(value: string): string {
   if (!isIdentifier(value))
     throw new HubStorageError("invalid-input", "invalid Hub identifier");
+  return value;
+}
+
+/** Validate an identifier decoded from a stored database row. */
+export function storedIdentifier(value: string): string {
+  if (!isIdentifier(value))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub identifier",
+    );
   return value;
 }
 
@@ -243,9 +278,31 @@ export function readQuery<T>(read: () => T): T {
 }
 
 function databaseFailure(error: unknown): HubStorageError {
-  if (error instanceof HubStorageError && error.code === "invalid-database")
+  if (error instanceof HubStorageError) {
+    if (error.code === "invalid-input")
+      // Stored values are validated during verification; a rejection there
+      // means the database is invalid, not the caller's arguments.
+      return new HubStorageError("invalid-database", error.message, {
+        cause: error,
+      });
     return error;
+  }
   const native = nativeDriverError(error);
+  if (native instanceof SQLiteError) {
+    const primary = native.errno & 0xff;
+    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+    if (primary === 11 || primary === 26)
+      return new HubStorageError(
+        "invalid-database",
+        native.message || "Hub SQLite database is corrupt",
+        { cause: native },
+      );
+    return new HubStorageError(
+      "storage-error",
+      native.message || "Hub SQLite storage failure",
+      { cause: native },
+    );
+  }
   return new HubStorageError(
     "invalid-database",
     native instanceof Error && native.message
@@ -334,7 +391,7 @@ function readHeadQuery(db: Queries, key: string) {
   );
   return (
     row && {
-      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+      sequence: storedInteger(row.applied_seq, "partition_head.applied_seq"),
       operationId: row.op_id,
       entryDigest: row.entry_digest,
     }
@@ -395,7 +452,7 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
           }
           const result = decide(tx);
           if (!result.ok || !result.changed) throw new NoChange(result);
-          const next = safeInteger(
+          const next = storedInteger(
             (sequence ?? Number.NaN) + 1,
             "next partition sequence",
           );

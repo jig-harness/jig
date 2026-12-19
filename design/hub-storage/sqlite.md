@@ -38,11 +38,15 @@ a rollback after the decision has written its state and refresh records.
 
 ## Adapter failure classes
 
-Every operation on the SQLite storage adapter either returns a typed
-`Decision` (with `{ ok: false, code: "busy" }` for `SQLITE_BUSY` and
-`SQLITE_LOCKED` contention, carrying the native error as a non-enumerable
-`cause`) or throws `HubStorageError` with one of these closed codes and
-the native error as `cause`:
+The adapter's mutating operations return a typed `Decision` (with
+`{ ok: false, code: "busy" }` for `SQLITE_BUSY` and `SQLITE_LOCKED`
+contention, carrying the original caught error as a non-enumerable
+`cause`, which may be a wrapper around the native SQLite error). Its read
+operations return their result directly: a partition head, arrays or an
+optional source position. Any operation throws `HubStorageError` with one
+of these closed codes; when it wraps a driver error the native error is
+`cause`, while caller validation and invalid stored records may have no
+`cause`:
 
 | Code | Meaning |
 | --- | --- |

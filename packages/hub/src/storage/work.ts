@@ -13,6 +13,7 @@ import {
   refuse,
   safeInteger,
   storageFailure,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -281,9 +282,9 @@ function matchingOffer(tx: Queries, input: WorkClaim, expectedPayload: string) {
     offer.payload !== expectedPayload ||
     offer.host_id !== input.hostId ||
     offer.boot !== input.boot ||
-    safeInteger(offer.grant_rev, "offer.grant_rev", 1) !==
+    storedInteger(offer.grant_rev, "offer.grant_rev", 1) !==
       input.grantRevision ||
-    safeInteger(offer.expires_ms, "offer.expires_ms") <= input.nowMs
+    storedInteger(offer.expires_ms, "offer.expires_ms") <= input.nowMs
   )
     return undefined;
   return offer;
@@ -298,7 +299,7 @@ function eligibleWork(tx: Queries, offer: StoredOffer): boolean {
   return (
     work !== undefined &&
     work.evaluation === offer.evaluation &&
-    safeInteger(work.remaining, "work_order.remaining") >= 1 &&
+    storedInteger(work.remaining, "work_order.remaining") >= 1 &&
     !blocked(tx, offer.work_id, work.target)
   );
 }
@@ -314,8 +315,9 @@ function recordClaim(
     sql`SELECT attempt_no FROM attempt WHERE p='work'
     AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
   );
-  const attemptNo = safeInteger(
-    (previous ? safeInteger(previous.attempt_no, "attempt.attempt_no") : 0) + 1,
+  const attemptNo = storedInteger(
+    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
+      1,
     "next attempt",
     1,
   );
@@ -388,12 +390,12 @@ function recordEvaluation(
       VALUES ('work',${workId},${target},${evidenceRevision},${evaluation},${remaining},'{}')`);
     return true;
   }
-  const previousEvaluation = safeInteger(
+  const previousEvaluation = storedInteger(
     work.evaluation,
     "work_order.evaluation",
     1,
   );
-  const previousEvidence = safeInteger(
+  const previousEvidence = storedInteger(
     work.evidence_rev,
     "work_order.evidence_rev",
     1,
@@ -552,7 +554,7 @@ export function workOperations(db: Queries, mutate: Mutate) {
         if (
           prior &&
           (nowMs -
-            safeInteger(
+            storedInteger(
               prior.released_ms ?? prior.expires_ms,
               "owner lease drain start",
             ) <
@@ -570,9 +572,9 @@ export function workOperations(db: Queries, mutate: Mutate) {
           )
         )
           return refuse("lease-unavailable");
-        const generation = safeInteger(
+        const generation = storedInteger(
           (prior
-            ? safeInteger(prior.generation, "owner_lease.generation", 1)
+            ? storedInteger(prior.generation, "owner_lease.generation", 1)
             : 0) + 1,
           "next owner generation",
           1,
