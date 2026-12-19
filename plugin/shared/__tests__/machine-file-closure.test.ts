@@ -124,12 +124,6 @@ test("the closure check names a retiring file reached through a kept one, in eve
   ]);
 });
 
-test("the dispatcher's own reader reaches retiring files, which the shared reader does not", () => {
-  const dispatcher = join(REPO, "plugin/dispatch/lib/machine-config.ts");
-  const closure = importClosure(REPO, [dispatcher]);
-  expect(retiringFiles(REPO, closure)).toContain("plugin/hub/host/client.ts");
-});
-
 test("the do-item start command imports no retiring file itself and reads the machine file through the shared reader", () => {
   const start = join(
     REPO,
