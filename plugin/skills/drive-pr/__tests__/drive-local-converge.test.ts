@@ -31,6 +31,51 @@ const thread = {
 };
 
 describe("drive-local convergence", () => {
+  for (const failure of ["read", "admission", "publication"] as const) {
+    test(`stops on ledger ${failure} failure`, async () => {
+      const root = scratch("drive-local-ledger-");
+      const repo = conflictingRepo(root);
+      const forge = recordedForge(repo, [{ mergeable: "CONFLICTING" }, {}]);
+      const reason = "ledger ownership could not be established";
+      const write = forge.writeLedger;
+      if (failure === "read") {
+        Object.assign(forge, {
+          ledgerGeneration: async () => ({ ok: false, reason }),
+        });
+      } else {
+        forge.writeLedger = (pr, ledger) =>
+          failure === "admission" || forge.ledgers.length > 0
+            ? Promise.resolve({ ok: false, reason })
+            : write(pr, ledger);
+      }
+      const ran: string[] = [];
+      const clock = steppedClock();
+      const records = localRecords({
+        stateDir: join(root, "state", "clone"),
+        pr: LOOP_OPTIONS.pr,
+        actor: "fixture-tree",
+        worktree: repo.dir,
+        mailboxDir: join(root, "mailbox"),
+      });
+      const outcome = await runLocalLoop(
+        { ...LOOP_OPTIONS, workspace: repo.dir, outputRoot: join(root, "out") },
+        {
+          forge,
+          records,
+          task: { agent: committingAgent(ran), nowMs: clock.nowMs },
+          clock,
+          log: () => undefined,
+        },
+      );
+      expect(outcome.state).toBe("INDETERMINATE");
+      expect(outcome.reason).toContain(reason);
+      expect(ran).toEqual(
+        failure === "publication" ? ["conflict.resolve"] : [],
+      );
+      expect(forge.calls.every((call) => call === "read")).toBe(true);
+    });
+  }
+
   test("conflict, then CI, then review, then converged", async () => {
     const root = scratch("drive-local-converge-");
     const repo = conflictingRepo(root);
@@ -103,14 +148,14 @@ describe("drive-local convergence", () => {
     ]);
     // The base is merged into the pushed head.
     gitIn(repo.dir, "merge-base", "--is-ancestor", repo.base, "HEAD");
-    // One ledger per round, and the closing one, each a ledger every driver reads.
-    expect(forge.ledgers).toHaveLength(4);
+    // Ledger writes at round boundaries and before each publication effect.
+    expect(forge.ledgers).toHaveLength(12);
     const last = parseLedger(forge.ledgers.at(-1) ?? "");
     expect(last?.kind).toBe("ledger");
     if (last?.kind !== "ledger") return;
     expect(last.ledger.round).toBe(3);
     expect(last.ledger.driver.state).toBe("stopped");
     expect(last.ledger.driver.exit).toBe(0);
-    expect(last.ledger.generation).toBe(4);
+    expect(last.ledger.generation).toBe(12);
   });
 });

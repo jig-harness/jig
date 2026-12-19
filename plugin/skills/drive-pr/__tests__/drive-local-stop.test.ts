@@ -102,7 +102,12 @@ describe("drive-local stop and records", () => {
 
     // The ledgers parse as every driver's ledger does, the last one stopped by the person.
     const parsed = forge.ledgers.map(parseLedger);
-    expect(parsed.map((p) => p?.kind)).toEqual(["ledger", "ledger"]);
+    expect(parsed.map((p) => p?.kind)).toEqual([
+      "ledger",
+      "ledger",
+      "ledger",
+      "ledger",
+    ]);
     const last = parsed.at(-1);
     if (last?.kind !== "ledger") return;
     expect(last.ledger.pr).toBe(LOOP_OPTIONS.pr);

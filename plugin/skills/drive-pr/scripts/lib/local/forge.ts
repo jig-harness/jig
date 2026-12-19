@@ -53,10 +53,14 @@ export type ForgeRead =
   | { ok: false; reason: string };
 export type ForgeWrite = { ok: true } | { ok: false; reason: string };
 
+export type LedgerGeneration =
+  | { ok: true; generation: number }
+  | { ok: false; reason: string };
+
 export interface ForgeReader {
   read(pr: number): Promise<ForgeRead>;
   /** The generation of the drive ledger already on the pull request; 0 when none. */
-  ledgerGeneration(pr: number): Promise<number>;
+  ledgerGeneration(pr: number): Promise<LedgerGeneration>;
 }
 
 export interface ForgeWriter {

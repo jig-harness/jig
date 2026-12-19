@@ -19,7 +19,7 @@ import { SESSION_LEASE_HELD_EXIT } from "../state/lease.ts";
 import { cloneId } from "../state/clone-id.ts";
 import { DRIVE_EXIT, TERMINAL_STATES } from "../status/terminal-states.ts";
 import { type Decision, decide } from "./decide.ts";
-import type { Forge, PrView } from "./forge.ts";
+import type { Forge, ForgeWrite, PrView } from "./forge.ts";
 import { buildOrder } from "./frames.ts";
 import { publish } from "./publish.ts";
 import { type LedgerFacts, ledgerOf, type LocalRecords } from "./records.ts";
@@ -85,6 +85,7 @@ interface Run {
   deps: LoopDeps;
   rounds: RoundRecord[];
   ledgerGeneration: number;
+  ledgerFailure: string | null;
   startedAt: string;
   narrative: string[];
   lastHead: string;
@@ -98,11 +99,13 @@ async function writeLedger(
   run: Run,
   phase: string,
   end?: { exit: number; personStop?: LedgerFacts["personStop"] },
-): Promise<void> {
+): Promise<ForgeWrite> {
+  if (run.ledgerFailure !== null)
+    return { ok: false, reason: run.ledgerFailure };
   const ownership = await run.deps.records.renew();
   if (!ownership.ok) {
-    run.deps.log(`ledger not written: ${ownership.why}`);
-    return;
+    run.ledgerFailure = ownership.why;
+    return { ok: false, reason: ownership.why };
   }
   run.ledgerGeneration += 1;
   const ledger = ledgerOf({
@@ -119,7 +122,8 @@ async function writeLedger(
     ...(end?.personStop === undefined ? {} : { personStop: end.personStop }),
   });
   const w = await run.deps.forge.writeLedger(run.opts.pr, ledger);
-  if (!w.ok) run.deps.log(`ledger not written: ${w.reason}`);
+  if (!w.ok) run.ledgerFailure = w.reason;
+  return w;
 }
 
 async function finish(
@@ -128,13 +132,23 @@ async function finish(
   reason: string,
   personStop?: LedgerFacts["personStop"],
 ): Promise<LoopOutcome> {
-  const exit = LOCAL_EXIT[state];
   run.narrative.push(`${state}: ${reason}`);
-  run.deps.log(`${state} (exit ${exit}): ${reason}`);
-  await writeLedger(run, state.toLowerCase(), {
-    exit,
+  const written = await writeLedger(run, state.toLowerCase(), {
+    exit: LOCAL_EXIT[state],
     ...(personStop === undefined ? {} : { personStop }),
   });
+  if (!written.ok) {
+    run.deps.log(`ledger not written: ${written.reason}`);
+    if (
+      state !== "SESSION_LEASE_HELD" &&
+      state !== "DRIVE_HELD_BY_OTHER_WORKTREE"
+    ) {
+      state = "INDETERMINATE";
+      reason = `ledger not written: ${written.reason}`;
+    }
+  }
+  const exit = LOCAL_EXIT[state];
+  run.deps.log(`${state} (exit ${exit}): ${reason}`);
   return { exit, state, reason, rounds: run.rounds };
 }
 
@@ -218,21 +232,33 @@ export async function runLocalLoop(
     return { exit: claimed.exit, state, reason: claimed.why, rounds: [] };
   }
   deps.log(`driver generation ${deps.records.generation}`);
-  const run: Run = {
-    // Each run writes under its own driver generation, so no earlier run's output is read.
-    opts: {
-      ...opts,
-      outputRoot: join(opts.outputRoot, `g${deps.records.generation}`),
-    },
-    deps,
-    rounds: [],
-    ledgerGeneration: await deps.forge.ledgerGeneration(opts.pr),
-    startedAt: currentIso(),
-    narrative: [],
-    lastHead: "",
-    lastRefusal: null,
-  };
   try {
+    const initial = await deps.forge.ledgerGeneration(opts.pr);
+    if (!initial.ok) {
+      const reason = `ledger admission failed: ${initial.reason}`;
+      deps.log(`INDETERMINATE (exit ${LOCAL_EXIT.INDETERMINATE}): ${reason}`);
+      return {
+        exit: LOCAL_EXIT.INDETERMINATE,
+        state: "INDETERMINATE",
+        reason,
+        rounds: [],
+      };
+    }
+    const run: Run = {
+      // Each run writes under its own driver generation, so no earlier run's output is read.
+      opts: {
+        ...opts,
+        outputRoot: join(opts.outputRoot, `g${deps.records.generation}`),
+      },
+      deps,
+      rounds: [],
+      ledgerGeneration: initial.generation,
+      ledgerFailure: null,
+      startedAt: currentIso(),
+      narrative: [],
+      lastHead: "",
+      lastRefusal: null,
+    };
     return await rounds(run);
   } finally {
     await deps.records.release();
@@ -279,6 +305,8 @@ async function rounds(run: Run): Promise<LoopOutcome> {
     const end = boundaryEnd(run, view, decision, lastSignature);
     if (end !== null) return finish(run, ...end);
     if (decision.kind !== "task") continue;
+    const ownership = await writeLedger(run, decision.task);
+    if (!ownership.ok) return finish(run, "INDETERMINATE", ownership.reason);
     lastSignature = signatureOf(view, decision);
     const fetched = await fetchPr(run.opts.workspace, view);
     if (fetched !== null)
@@ -381,10 +409,7 @@ async function published(
     {
       workspace: opts.workspace,
       outputRoot: opts.outputRoot,
-      async checkOwnership() {
-        const renewed = await deps.records.renew();
-        return renewed.ok ? renewed : { ok: false, reason: renewed.why };
-      },
+      checkOwnership: () => writeLedger(run, r.task),
       pushHeld: () => deps.records.pushHeld(),
     },
     deps.forge,
@@ -399,8 +424,6 @@ async function published(
       "HITL_PARKED",
       `review threads left to a person: ${left}`,
     );
-  const renewed = await renewOrEnd(run);
-  if (renewed !== null) return renewed;
-  await writeLedger(run, r.task);
-  return null;
+  const written = await writeLedger(run, r.task);
+  return written.ok ? null : finish(run, "INDETERMINATE", written.reason);
 }

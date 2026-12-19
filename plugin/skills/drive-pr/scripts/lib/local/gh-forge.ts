@@ -305,12 +305,12 @@ export async function ghForge(): Promise<Forge> {
     },
     async ledgerGeneration(pr) {
       const snapshot = await readLedgerSnapshot(String(pr), await me());
-      if (typeof snapshot === "string") return 0;
+      if (typeof snapshot === "string") return { ok: false, reason: snapshot };
       claimFloors.set(
         pr,
         Math.max(0, ...snapshot.claims.map((claim) => claim.id)),
       );
-      return snapshot.maxGeneration;
+      return { ok: true, generation: snapshot.maxGeneration };
     },
     async push(workspace, branch, expectedHeadSha) {
       const ref = `refs/heads/${branch}`;

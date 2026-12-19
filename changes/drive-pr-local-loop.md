@@ -19,8 +19,10 @@ small local loop that runs the same round tasks a dispatcher runs.
   boundary on a mailbox `stop` (`18`), using the driver's exit codes. Exit `0`
   means no conflict, no failed or pending check and no unresolved thread on
   the head it last read, not the driver's certified convergence. It takes the
-  session lease as a driver session does, honours the mailbox's `hold-push`
-  and `pause`, fetches the base branch from the configured remote before each round, and runs
+  session lease as a driver session does
+  and verifies forge ledger ownership before running round tasks, pushing,
+  replying or resolving threads. A refused ledger write stops the loop.
+  It honours the mailbox's `hold-push` and `pause`, fetches the base branch from the configured remote before each round, and runs
   the agent with `drive.pass_args` (or `--pass-args`) and no permission mode
   of its own. `--dry-run` prints the next round task and changes nothing.
 - `drive-pr`'s `scripts/round-task.ts` runs one round task from a

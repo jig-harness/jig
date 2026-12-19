@@ -403,7 +403,9 @@ Each round it reads the pull request and runs one
 [round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
 in this order: conflict repair, CI repair, review comments. It publishes the
 proposal with the person's own credentials, takes the session lease through
-the driver's admission, writes the drive ledger, honours the mailbox's
+the driver's admission, and checks forge ledger ownership before running a
+round task and before each push, reply and thread resolution. An unreadable
+ledger or a refused ledger write stops the loop. It honours the mailbox's
 `hold-push` before each push and its `pause` and `stop` at each round
 boundary, and parks when a review round leaves threads to a person. The
 agent gets `drive.pass_args` (or `--pass-args`) and no permission mode of its

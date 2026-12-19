@@ -124,7 +124,7 @@ export function recordedForge(
       };
     },
     async ledgerGeneration() {
-      return 0;
+      return { ok: true, generation: 0 } as const;
     },
     async push(workspace, branch, expectedHeadSha) {
       if (expectedHeadSha !== remoteHead)
