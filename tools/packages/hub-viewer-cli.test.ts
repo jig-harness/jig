@@ -345,6 +345,7 @@ test("reconnect delays stay positive and bounded in attempts", () => {
     const high = reconnectDelay(retries, () => 1);
     expect(high).toBeLessThanOrEqual(10_000);
     expect(high).toBeGreaterThanOrEqual(low);
+    if (retries === 0) expect(high).toBeGreaterThan(low);
     retries++;
     expect(retries).toBeLessThan(100);
   }

@@ -31,8 +31,9 @@ const MIN_RECONNECT_MS = 250;
 const MAX_RECONNECT_MS = 10_000;
 
 /**
- * Returns the next reconnect delay. The delay stays positive and below the
- * maximum backoff, and an undefined result means the retry budget is spent.
+ * Returns the next reconnect delay. The delay stays at or above the minimum
+ * and at most the maximum backoff, and an undefined result means the retry
+ * budget is spent.
  */
 export function reconnectDelay(
   retries: number,
@@ -41,7 +42,7 @@ export function reconnectDelay(
   if (retries >= MAX_RECONNECT_RETRIES) return undefined;
   const ceiling = Math.min(
     MAX_RECONNECT_MS,
-    MIN_RECONNECT_MS * 2 ** Math.min(retries, 6),
+    MIN_RECONNECT_MS * 2 ** Math.min(retries + 1, 6),
   );
   return MIN_RECONNECT_MS + random() * (ceiling - MIN_RECONNECT_MS);
 }

@@ -116,13 +116,15 @@ instance. The projection applies repository and fleet visibility before
 paging, filtering or counting. It authenticates and expires feed cursors
 using the effective scope in each request. The directory indexes hashed
 viewer credentials, projects live membership at the intersection of token
-scope and grant and signals withdrawals to held feed requests. Supply an
+scope and grant and signals withdrawals to held feed requests. Its `find`
+and `read` operations take an `AbortSignal`. Supply an
 instance-specific HMAC-SHA-256 key for token metadata paging. The optional
 browser token session callback belongs on the trusted browser listener and
 verifies both Origin and the session's anti-forgery token for writes.
 Serve `/mcp` on the bearer-only private ingress.
 The optional `onDefect` callback receives a trace ID and an exception category
-for failures at the viewer boundary.
+for failures at the viewer boundary, including late failures from abandoned
+work that settle after the response deadline.
 
 Use `createSqliteViewerWorkStore` with the Hub's migrated authority database,
 the independent recovery log and the shared directory-then-work writer

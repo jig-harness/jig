@@ -251,6 +251,7 @@ async function openFixture(
   );
   const entries: RecoveryEntry[] = [];
   let paused = false;
+  let fenceGap = false;
   let pauseFailures = options.pauseFailures ?? 0;
   let pauseCalls = 0;
   const recovery: RecoveryLogPort = {
@@ -280,7 +281,7 @@ async function openFixture(
       database: db,
       recovery,
       fence: () =>
-        paused
+        paused || fenceGap
           ? undefined
           : { instanceId: "hub", coordinatorFenceToken: 1, recoveryEpoch: 0 },
       nowMs: () => now,
@@ -438,6 +439,9 @@ async function openFixture(
     replaceRepositories,
     handler,
     pauseCalls: () => pauseCalls,
+    setFenceGap(value: boolean) {
+      fenceGap = value;
+    },
     restore(entry: RecoveryEntry) {
       const recovered = applyRecoveredViewerRequest(database, entry, () =>
         applyControl(database),
@@ -802,6 +806,44 @@ test("revoking a bearer aborts an in-flight poll before it can release rows", as
     expect(body).not.toContain("hidden-work");
   } finally {
     await server.stop(true);
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("a transient fence gap in a read-only lookup does not pause admission", async () => {
+  const { path, database, handler, pauseCalls, setFenceGap } =
+    await openFixture();
+  const fetch = handler(database);
+  const lookup = () =>
+    fetch(
+      new Request("https://viewer.invalid/feed/requests/show", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${tokens.cli}`,
+        },
+        body: JSON.stringify(
+          frame("request.show", { requestId: "missing-request" }),
+        ),
+      }),
+    );
+  try {
+    setFenceGap(true);
+    const paused = await lookup();
+    expect(paused.status).toBe(503);
+    expect(await paused.json()).toMatchObject({
+      payload: { code: "recovery-paused" },
+    });
+    expect(pauseCalls()).toBe(0);
+
+    setFenceGap(false);
+    const found = await lookup();
+    expect(found.status).toBe(404);
+    expect(await found.json()).toMatchObject({
+      payload: { code: "not-found" },
+    });
+  } finally {
     database.close();
     rmSync(path, { recursive: true, force: true });
   }

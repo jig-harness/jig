@@ -420,18 +420,23 @@ export function createSqliteViewerWorkStore(
       });
     },
     findRequest(requestId, signal) {
-      if (halted || options.fence() === undefined) return pause();
+      // A read-only lookup reports a paused store without latching an
+      // uncertain write or pausing the shared boundary.
+      if (halted) return pause();
+      if (options.fence() === undefined) return pauseFailure();
       if (signal.aborted)
         return refuse("deadline-passed", "The receipt lookup expired.");
       try {
         const found = find(database, requestId);
-        return !found.ok && found.code === "recovery-paused" ? pause() : found;
+        return !found.ok && found.code === "recovery-paused"
+          ? pauseFailure()
+          : found;
       } catch (error) {
         reportDiagnostic(options.onDiagnostic, {
           phase: "read",
           code: databaseCode(error),
         });
-        return pause();
+        return pauseFailure();
       }
     },
   };
