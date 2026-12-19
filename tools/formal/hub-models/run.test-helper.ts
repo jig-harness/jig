@@ -44,10 +44,18 @@ export async function run(root: string, rules: string[]) {
 
 const java = await javaMajor(process.env);
 
-/** Whether the real model runs can happen here. A missing Java 21 fails the
-    file when `JIG_REQUIRE_APALACHE=1`, and skips it otherwise. */
-export const haveJava = (java.major ?? 0) >= 21;
-if (!haveJava && process.env.JIG_REQUIRE_APALACHE === "1")
+/** Whether this is a CI run. The gate set's test legs run the whole suite on
+    CI, so the real model runs would download the evaluator there beside the
+    formal proofs job that already does; they stay in that job. */
+const ci = process.env.CI === "1" || process.env.CI === "true";
+
+/** Whether the real model runs can happen here. On CI they run only when
+    `JIG_REQUIRE_APALACHE=1`, which the formal proofs job sets; locally they
+    run wherever Java 21 is installed. A missing Java 21 fails the file when
+    `JIG_REQUIRE_APALACHE=1`, and skips it otherwise. */
+const required = process.env.JIG_REQUIRE_APALACHE === "1";
+export const haveJava = (required || !ci) && (java.major ?? 0) >= 21;
+if (!haveJava && required)
   test("Java 21 is available for the model checks", () => {
     throw new Defect(
       `the model checks need Java 21 and found none (${java.problem ?? java.major}); JIG_REQUIRE_APALACHE=1 makes a missing tool fail instead of skipping`,

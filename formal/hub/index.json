@@ -1276,9 +1276,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "4eaa94762f6882aedbd0811453088871bd6a68b3ea96cc96dc2fe89e6fb1d059",
+      "specSha256": "829054d127b1617d82d8735ed02a8e494ebcbc972d931e18ddaff9dd16635847",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "review-pages"]
+      "rules": ["access", "publication", "recovery", "review-pages"],
+      "unchangedReason": "Recording and returning the reservation expiry instant only narrows when a reservation can be consumed; the access, publication, recovery and review-pages models abstract reservation lifetime and already bound each permission to one handoff."
     },
     {
       "id": "OP-EFF-02",
@@ -1286,7 +1287,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "572cabbb439080a5e833ebac92e31c7729899d105fb79066ceb704fd23107afa",
+      "specSha256": "32c0532d8a1384ec5100d46da6c4a959fafffc610356ac459f530c0dc02bf37f",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1294,7 +1295,8 @@
         "publication",
         "review-pages",
         "source-intake"
-      ]
+      ],
+      "unchangedReason": "Refusing an expired unconsumed reservation as reservation-expired before the remaining admission checks adds a refusal, not a transition; the models already admit consume only from a live reservation in the safe form, so the handoff, page-order, access and recovery invariants stay unchanged."
     },
     {
       "id": "OP-EFF-03",

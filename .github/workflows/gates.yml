@@ -429,9 +429,18 @@ jobs:
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
         run: bun run test tools/formal/check-formal.test.ts
+      # The bounded models fetch Quint's Rust evaluator and Apalache from
+      # GitHub releases, whose unauthenticated API is rate-limited. Keep the
+      # fetched tools between runs, keyed by the pinned versions in the index.
+      - name: Restore the pinned Quint and Apalache tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.quint
+          key: quint-${{ runner.os }}-${{ hashFiles('formal/hub/index.json') }}
       # The bounded models need Java 21 (the runner's preinstalled Temurin) and
       # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
-      # missing runtime fail the job instead of skipping the checks.
+      # missing runtime fail the job instead of skipping the checks, and keeps
+      # the real runs to this job rather than the gate set's test legs.
       - name: Check the hosted Hub's bounded models
         env:
           JIG_REQUIRE_APALACHE: "1"
