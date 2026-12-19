@@ -26,6 +26,43 @@ function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
   };
 }
 
+function readiness(context: DispatchContext, peer: string | undefined) {
+  if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
+    return;
+  const ready = context.accepting();
+  return frame(
+    ready ? 200 : 503,
+    "text/plain",
+    Buffer.from(ready ? "ready" : "not ready"),
+  );
+}
+
+function viewerAsset(
+  context: DispatchContext,
+  listener: HubListener,
+  relay: NonNullable<HubOptions["relay"]>,
+  { authority, path }: ReturnType<typeof readTarget>,
+) {
+  const viewer = context.authMode === "front" ? "feed" : "auth";
+  if (
+    listener !== viewer ||
+    !context.accepting() ||
+    !context.dashboardOrigin ||
+    authority.toLowerCase() !== new URL(context.dashboardOrigin).host
+  )
+    return;
+  const asset = path === "/" ? "/relay.html" : path;
+  const type = assets.get(asset);
+  const data = relay.get(asset);
+  if (type && data)
+    return frame(
+      200,
+      type,
+      Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+    );
+  return undefined;
+}
+
 /** Only installed browser files and a local probe bypass protocol dispatch. */
 export function relayFrame(
   context: DispatchContext,
@@ -37,40 +74,15 @@ export function relayFrame(
     return;
   try {
     const headers = readHeaders(request);
-    const { path, authority, query } = readTarget(request, headers);
+    const target = readTarget(request, headers);
     if (
       headers.has("transfer-encoding") ||
       (headers.get("content-length") ?? "0") !== "0"
     )
       return;
-    if (listener === "feed" && path === "/ready" && !query) {
-      const peer = request.socket.remoteAddress;
-      if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
-        return;
-      const ready = context.accepting();
-      return frame(
-        ready ? 200 : 503,
-        "text/plain",
-        Buffer.from(ready ? "ready" : "not ready"),
-      );
-    }
-    const viewer = context.authMode === "front" ? "feed" : "auth";
-    if (
-      listener !== viewer ||
-      !context.accepting() ||
-      !context.dashboardOrigin ||
-      authority.toLowerCase() !== new URL(context.dashboardOrigin).host
-    )
-      return;
-    const asset = path === "/" ? "/relay.html" : path;
-    const type = assets.get(asset);
-    const data = relay.get(asset);
-    if (type && data)
-      return frame(
-        200,
-        type,
-        Buffer.from(data.buffer, data.byteOffset, data.byteLength),
-      );
+    if (listener === "feed" && target.path === "/ready" && !target.query)
+      return readiness(context, request.socket.remoteAddress);
+    return viewerAsset(context, listener, relay, target);
   } catch (error) {
     // Let normal dispatch frame the protocol refusal.
     if (!(error instanceof RequestRefusal)) throw error;
