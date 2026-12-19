@@ -6,6 +6,10 @@
 // global configuration, a fixed identity, literal pathspecs, and no
 // replacement objects or grafts, so only the objects the protected branch
 // names are read; a shallow repository is refused.
+//
+// For development and tests only. The `receive.*` settings govern what `git
+// push` may do; they do not stop a program that writes the repository's refs
+// directly, as this adapter does, from rewriting or deleting the branch.
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
