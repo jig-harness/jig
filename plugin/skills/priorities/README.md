@@ -6,8 +6,11 @@ marked important does not lift its children; a long-running goal and a
 small side project compete only through whoever last edited a field; and
 nobody can see what a declared ranking would start next. With this skill a
 repository writes its objectives down in one checked file, the host says how
-its kinds of work share the starts, and the dispatcher reports the
-shortlist those give beside what it actually started.
+its kinds of work share the starts, and a dispatcher can report the
+shortlist those give beside what it actually started. The shortlist preview
+and the progress review are not part of this release: they read dispatcher
+state and are rebuilt with the hosted Hub (see
+[SKILL.md](SKILL.md#what-this-release-leaves-out)).
 
 ## What it does
 
@@ -25,29 +28,13 @@ shortlist those give beside what it actually started.
   repository's record on that host for each repository it names. The file
   must be the host owner's own and not committed; one the dispatcher would
   refuse blocks objective allocation, and the check says why.
-- **Shows the shortlist diff** a proposed record, the individual file or a
-  weights file would give, against the dispatcher's newest ranking on the
-  host.
 - **Prepares the change**: a pull request plan for the repository's record,
   a local diff for the host's weights file or its individual priorities
   file, which never goes into a pull request.
 - **Asks work-batch** which issues may be batched, through its eligibility
   mode, instead of keeping its own rules.
-- **Reviews progress** on demand, the same review the owner host's tick
-  runs on a schedule when its machine file enables `progress_review` (a
-  trial, off by default): every known Urgent issue, or a mark that the
-  reading was incomplete; Urgent work and epics with no movement past the
-  host's threshold, judged only from complete readings; and a
-  recommendation to finish epics before opening more when the epics in
-  progress exceed twice those closed in the last 28 days (never below 3).
-  An unchanged input reuses the last output and says so. It proposes
-  findings and file drafts; it never files, re-ranks or starts anything.
 
-It never starts work and never edits a tracker's Priority field. The
-dispatcher reports the shortlist beside what it started, and starts its
-pickups in the shortlist's order only on a host whose machine file sets
-`priorities.enforce: true`
-([CONFIGURATION.md](../../CONFIGURATION.md#the-machines-dispatch-file)).
+It never starts work and never edits a tracker's Priority field.
 
 ## The lanes
 

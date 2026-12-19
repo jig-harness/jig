@@ -22,7 +22,7 @@ function pragmaNumber(db: Database, name: string): number {
 }
 
 /** Whether enough free pages remain that a later collection should retry reclamation. */
-export function reclaimPending(db: Database): boolean {
+function reclaimPending(db: Database): boolean {
   try {
     return pragmaNumber(db, "freelist_count") >= RECLAIM_FLOOR_PAGES;
   } catch (error) {
