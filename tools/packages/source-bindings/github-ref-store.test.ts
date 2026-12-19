@@ -277,6 +277,34 @@ describe("the conditional update", () => {
     );
   });
 
+  test("an answer that does not show the update ran is settled by the branch", async () => {
+    for (const answer of [{}, { data: null }, { data: { updateRefs: null } }]) {
+      const { store, fake, head, next } = await ready();
+      fake.hook = (request, serve) =>
+        request.operation === "JigRegistryUpdate"
+          ? Response.json(answer)
+          : serve();
+      await expect(store.updateRef(branch, next, head)).rejects.toBeInstanceOf(
+        RegistryOperationError,
+      );
+    }
+  });
+
+  test("a denied update is a denial even when the branch has moved, never a lost race", async () => {
+    const { store, fake, repository, head, next, write } = await ready();
+    const rival = await write(head, "rival\n");
+    fake.hook = (request, serve) => {
+      if (request.operation !== "JigRegistryUpdate") return serve();
+      repository.refs.set(ref, rival);
+      return Response.json({
+        errors: [{ type: "FORBIDDEN", message: "not accessible" }],
+      });
+    };
+    await expect(store.updateRef(branch, next, head)).rejects.toBeInstanceOf(
+      RegistryDeniedError,
+    );
+  });
+
   test("a refusal that leaves the branch where it was is an error, never a conflict", async () => {
     const { store, fake, head, next } = await ready();
     fake.hook = (request, serve) =>

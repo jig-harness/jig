@@ -3,7 +3,9 @@
 // bypass. GitHub shows who may bypass a ruleset only to a credential that
 // may also edit it, which a reader of the registry should not have, so for
 // any other credential the operator's attestation stands in: what a person
-// saw, for the ruleset as it was last edited.
+// saw, for the ruleset as it was last edited. That rests on GitHub giving a
+// ruleset another `updated_at` whenever its bypass list changes, which only
+// the fake in the tests has shown.
 import {
   type BranchProtection,
   RegistryOperationError,

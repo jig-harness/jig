@@ -16,12 +16,12 @@ import { traceText } from "./trace-requests.ts";
 const OWNER = { login: "example-owner", id: 900_100_200 };
 const NAME = "jig-disposable-registry";
 const TOKEN = "example-token";
-const MAIN = "refs/heads/main";
+const BRANCH = "refs/heads/registry";
 const START_MS = 1_700_000_000_000;
 
 type Hook = NonNullable<FakeGitHub["hook"]>;
 
-/** A disposable repository with one commit and no rules, and the command run against it. */
+/** A disposable repository with one commit, which the default and the registry branch hold, and no rules, and the command run against it. */
 function disposable(options: { role?: Role; name?: string } = {}) {
   const { role = "admin", name = NAME } = options;
   const repository = new FakeRepository({
@@ -29,7 +29,10 @@ function disposable(options: { role?: Role; name?: string } = {}) {
     name,
     owner: OWNER,
   });
-  seed(repository, [{ "README.md": "A disposable registry.\n" }]);
+  const [commit] = seed(repository, [
+    { "README.md": "A disposable registry.\n" },
+  ]);
+  repository.refs.set(BRANCH, String(commit));
   const fake = new FakeGitHub([repository], { [TOKEN]: { ...OWNER, role } });
   const printed: string[] = [];
   const files = new Map<string, string>();
@@ -122,9 +125,9 @@ describe("recording a registry trace", () => {
   test("a registry branch the repository does not have yet is started", async () => {
     const { repository, run, trace } = disposable();
     const args = [`${OWNER.login}/${NAME}`, "--out", "trace.json"];
-    expect(await run([...args, "--branch", "registry/main"])).toBe(0);
-    expect(trace().branch).toBe("registry/main");
-    expect(repository.refs.has("refs/heads/registry/main")).toBe(true);
+    expect(await run([...args, "--branch", "fresh/main"])).toBe(0);
+    expect(trace().branch).toBe("fresh/main");
+    expect(repository.refs.has("refs/heads/fresh/main")).toBe(true);
   });
 });
 
@@ -189,8 +192,8 @@ describe("a GitHub that does not behave", () => {
       4,
       (repository) => (request, serve) => {
         if (request.method !== "PATCH") return serve();
-        repository.refs.set(MAIN, String(request.body.sha));
-        return Response.json({ ref: MAIN });
+        repository.refs.set(BRANCH, String(request.body.sha));
+        return Response.json({ ref: BRANCH });
       },
     ],
     [
@@ -198,7 +201,7 @@ describe("a GitHub that does not behave", () => {
       4,
       (repository) => (request, serve) => {
         const answer = serve();
-        if (request.method === "DELETE") repository.refs.delete(MAIN);
+        if (request.method === "DELETE") repository.refs.delete(BRANCH);
         return answer;
       },
     ],
@@ -262,10 +265,43 @@ describe("a GitHub that does not behave", () => {
     expect(repository.rulesets[0]?.bypass_actors).toEqual([]);
   });
 
+  test("a ruleset that could not be restored is named, with why and what to do", async () => {
+    const { fake, run, trace, printed } = disposable();
+    let edits = 0;
+    fake.hook = (request, serve) => {
+      if (request.method === "PUT") edits += 1;
+      return edits === 2
+        ? Response.json({ message: "no more edits" }, { status: 422 })
+        : serve();
+    };
+    expect(await run()).toBe(1);
+    expect(trace().steps.at(-1)?.found).toEqual({
+      error: expect.stringMatching(
+        /restoring rulesets\/70.*set it back by hand.*no more edits/s,
+      ),
+    });
+    expect(printed.at(-2)).toContain("set it back by hand");
+  });
+
+  test("a rewrite GitHub does not answer is an error, not a rewrite it allowed", async () => {
+    const { fake, run, trace } = disposable();
+    fake.hook = (request, serve) =>
+      request.method === "PATCH"
+        ? Response.json({ message: "unavailable" }, { status: 503 })
+        : serve();
+    expect(await run()).toBe(1);
+    expect(trace().steps.at(-1)?.found).toEqual({
+      error: expect.stringContaining("sending PATCH git/refs/heads/registry"),
+    });
+  });
+
   test("a caller that does not administer the repository proves nothing", async () => {
     const { run, trace, repository } = disposable({ role: "write" });
     expect(await run()).toBe(1);
     expect(heldSteps(trace())).toEqual([["Protect the branch", false]]);
+    expect(trace().steps[0]?.found).toEqual({
+      error: expect.stringContaining("creating the ruleset"),
+    });
     expect(repository.rulesets).toEqual([]);
   });
 });
@@ -294,6 +330,16 @@ describe("what the recorder refuses", () => {
     expect(await run()).toBe(2);
     expect(printed.join("\n")).toContain("starts with jig-disposable-");
     expect([fake.requests, [...files]]).toEqual([[], []]);
+  });
+
+  test("the default branch, which needs no ruleset to outlive a deletion: nothing is changed", async () => {
+    const { run, fake, files, printed } = disposable();
+    expect(
+      await run(args(NAME, "--out", "trace.json", "--branch", "main")),
+    ).toBe(2);
+    expect(printed.join("\n")).toContain("main is its default branch");
+    expect(fake.requests.map(({ method }) => method)).toEqual(["GET"]);
+    expect([...files]).toEqual([]);
   });
 
   test("an unknown option is an error", async () => {

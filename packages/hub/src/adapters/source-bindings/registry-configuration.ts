@@ -1,8 +1,8 @@
 // Scope: the one configuration the source's owner keeps of its registries,
-// turned from unknown JSON into the registries it names. Every entry point
-// reads this same configuration, so one namespace, and one tracker instance,
-// has one registry: a configuration that gives either of them two is refused,
-// as is a key this parser does not know.
+// turned from unknown JSON into the registries it names. Within it one
+// namespace, and one tracker instance, has one registry: a configuration that
+// gives either of them two is refused, as is a key this parser does not know.
+// Making every entry point read the same configuration is the callers' part.
 import type { Parsed } from "../../core/source-bindings/mode-record.ts";
 import {
   locationProblem,

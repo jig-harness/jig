@@ -2822,8 +2822,8 @@ make, use the entry's term instead.
   number and the time of its last edit, written down after reading its bypass
   list with a credential that may edit it. GitHub hides that list from every
   other credential, so a reader of a [source binding](#source-binding)
-  registry relies on the attestation instead. Any later edit of the ruleset
-  ends it. See [the GitHub registry](packages/hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
+  registry relies on the attestation instead. It stops counting once the
+  ruleset shows a later edit. See [the GitHub registry](packages/hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
 - **GitHub App** — an identity an organization creates for automation, with
   only the permissions it is given and on only the repositories it is
   installed on. A workflow mints a token for it that lasts an hour, so no

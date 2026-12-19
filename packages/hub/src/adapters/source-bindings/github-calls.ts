@@ -25,6 +25,8 @@ interface Bounds {
 export interface CallFailure {
   code: string;
   reason: string;
+  /** The error the failure stands for, where there was one. */
+  cause?: unknown;
 }
 
 type Called<T> = { ok: true; value: T } | { ok: false; failure: CallFailure };
@@ -72,7 +74,7 @@ const ERROR_OF = new Map<string, PortError>([
 /** The port's error for a failed call, named by `what` was being done. */
 export function registryError(failure: CallFailure, what: string): Error {
   const PortError = ERROR_OF.get(failure.code) ?? RegistryOperationError;
-  return new PortError(`${what}: ${failure.reason}`);
+  return new PortError(`${what}: ${failure.reason}`, { cause: failure });
 }
 
 /** A REST answer's JSON object. */
@@ -183,14 +185,21 @@ export class RegistryCalls {
     return sha;
   }
 
-  /** Sends one mutation: null when GitHub accepted it, or why it failed. */
-  async mutate(query: string, input: Fields): Promise<CallFailure | null> {
+  /** Sends the mutation `name`: null when GitHub's answer shows that it ran, or why it failed. */
+  async mutate(
+    name: string,
+    query: string,
+    input: Fields,
+  ): Promise<CallFailure | null> {
     const called = await this.#api.graphql({
       ...this.#bounds,
       query,
       variables: { input },
     });
-    return called.ok ? null : called.failure;
+    if (!called.ok) return called.failure;
+    return fieldsOf(fieldsOf(called.value)?.[name]) === null
+      ? { code: "invalid", reason: `the answer does not show that ${name} ran` }
+      : null;
   }
 
   #path(route: string): string {

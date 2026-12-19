@@ -28,7 +28,7 @@ import { type Fetch, type Identity, traceText } from "./trace-requests.ts";
 const DISPOSABLE = "jig-disposable-";
 
 const USAGE = `usage: GITHUB_TOKEN=<token> bun tools/packages/source-bindings/record-registry-trace.ts <owner>/${DISPOSABLE}<name> --out <file> [--branch <name>]
-The repository must hold at least one commit, and the token must administer it.`;
+The repository must hold at least one commit, and the token must administer it. The branch (registry when left out) must not be the default one.`;
 
 /** What the command reaches outside itself. */
 export interface TraceCommand {
@@ -49,7 +49,7 @@ function parsed(args: string[]): { target: TraceTarget; out: string } | null {
       args,
       options: {
         out: { type: "string" },
-        branch: { type: "string", default: "main" },
+        branch: { type: "string", default: "registry" },
       },
       allowPositionals: true,
     },
@@ -76,6 +76,10 @@ async function identified(
   });
   if (!called.ok) return called.failure.reason;
   const found = fieldsOf(JSON.parse(called.value.body)) ?? {};
+  // GitHub keeps a default branch from deletion by itself, so a refusal there
+  // would not show that the ruleset works.
+  if (found.default_branch === branch)
+    return `${branch} is its default branch: name another`;
   const repositoryId = String(found.id);
   const ownerId = String(fieldsOf(found.owner)?.id);
   const location = {
@@ -125,7 +129,7 @@ export async function recordTrace(
     });
   const found = await identified(target, transport(command.fetch), nowMs);
   if (typeof found === "string") {
-    print(`${name} could not be read: ${found}`);
+    print(`${name} is not changed: ${found}`);
     return 2;
   }
   print(`This changes ${name}, its rulesets and its branch ${target.branch}:`);

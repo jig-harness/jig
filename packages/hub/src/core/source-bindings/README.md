@@ -245,15 +245,17 @@ carries a [ruleset attestation](../../../../../GLOSSARY.md#ruleset-attestation).
 A person who administers the registry reads the ruleset:
 
 ```sh
-gh api repos/<owner>/<repository>/rulesets/<id> \
+gh api --hostname github.com "repos/<owner>/<repository>/rulesets/<id>" \
   --jq '{id, enforcement, bypass_actors, updated_at}'
 ```
 
 When `enforcement` is `active` and `bypass_actors` is `[]`, they record `id`
-and `updated_at` as the entry's `id` and `updatedAt`. Any later edit of the
-ruleset gives it another `updated_at` and ends the attestation. Until a person
-checks the list again and records the new time, verification is refused with a
-reason that names the ruleset.
+and `updated_at` as the entry's `id` and `updatedAt`. A `bypass_actors` of
+`null` means that this credential may not see the list: record nothing, and
+read it again with one that may. Once the ruleset's `updated_at` differs from
+the recorded one, the attestation no longer counts. Until a person checks the
+list again and records the new time, verification is refused with a reason that
+names the ruleset.
 
 | Who | Repository permissions | Why |
 | --- | --- | --- |
@@ -284,6 +286,14 @@ on from what the first one read.
   that were lifted and put back between two verifications show only as an
   ended attestation, or as a head that does not descend from the last one
   this service verified.
+- An attestation is only as good as `updated_at`. The adapter assumes that
+  GitHub changes it whenever the bypass list changes, and this has not been
+  checked on a live ruleset. If it were not so, a bypass actor added after the
+  attestation would go unseen: a fail-open gap. Rely on no attestation before
+  the last step of the trace recorder below has shown it live.
+- A submodule entry at a record's path reads as an absent file, because GitHub
+  answers the same for both. One that replaces a record is refused as a
+  deletion.
 - The adapter reaches github.com whatever `forgeId` the configuration gives
   the forge. GitHub Enterprise Server is not supported.
 - The adapter's writes have run only against the tests' fake GitHub. The

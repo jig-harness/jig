@@ -9,7 +9,6 @@ import {
   type CommitInput,
   type GitRefStore,
   RegistryOperationError,
-  TransientRegistryError,
 } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
 import { type Fields, fieldsOf } from "./answer-fields.ts";
@@ -123,7 +122,7 @@ export class GitHubRefStore implements GitRefStore {
   ): Promise<"updated" | "conflict"> {
     const calls = new RegistryCalls(this.#connection);
     const { id } = await calls.repository(IDENTITY);
-    const failure = await calls.mutate(UPDATE_REFS, {
+    const failure = await calls.mutate("updateRefs", UPDATE_REFS, {
       repositoryId: id,
       refUpdates: [
         {
@@ -136,8 +135,9 @@ export class GitHubRefStore implements GitRefStore {
     });
     if (failure === null) return "updated";
     const error = registryError(failure, `updating ${branch}`);
-    // The answer was lost, not given: the core reads back what happened.
-    if (error instanceof TransientRegistryError) throw error;
+    // A lost answer is for the core to settle by reading back, and a denial
+    // is no sign that the branch had moved.
+    if (!(error instanceof RegistryOperationError)) throw error;
     // No error of GitHub's says that the branch had moved: the branch does.
     const head = await this.#head(calls, branch);
     if (head === expectedOldOid) throw error;

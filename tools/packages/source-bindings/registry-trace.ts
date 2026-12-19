@@ -124,7 +124,17 @@ async function read(run: Run, route: string): Promise<unknown> {
   return JSON.parse(called.value.body);
 }
 
-/** Whether GitHub refused a request, rather than failing to answer it. */
+/** Sends a request that must succeed. */
+async function sent(
+  run: Run,
+  what: string,
+  ...request: Parameters<Run["send"]>
+): Promise<void> {
+  const called = await run.send(...request);
+  if (!called.ok) throw registryError(called.failure, what);
+}
+
+/** Whether GitHub refused a request; an error when it did not answer it. */
 async function refusedBy(
   run: Run,
   method: string,
@@ -132,7 +142,9 @@ async function refusedBy(
   body?: Fields,
 ): Promise<boolean> {
   const called = await run.send(method, route, body);
-  return !called.ok && REFUSALS.includes(called.failure.code);
+  if (called.ok) return false;
+  if (REFUSALS.includes(called.failure.code)) return true;
+  throw registryError(called.failure, `sending ${method} ${route}`);
 }
 
 async function protect(run: Run): Promise<Shown> {
@@ -140,7 +152,7 @@ async function protect(run: Run): Promise<Shown> {
   const store = storeOf(run);
   const before = await store.protection(branch);
   if (!isProtected(before))
-    await run.send("POST", "rulesets", {
+    await sent(run, "creating the ruleset", "POST", "rulesets", {
       name: "Append-only registry branch",
       target: "branch",
       enforcement: "active",
@@ -328,16 +340,22 @@ async function letAdminsBypass(run: Run): Promise<Shown> {
   );
   let during: BranchProtection | null = null;
   let edited: Fields | null = null;
-  let restored = false;
   try {
-    await run.send("PUT", route, {
+    await sent(run, "letting administrators bypass", "PUT", route, {
       ...definition,
       bypass_actors: [ADMINS_MAY_BYPASS],
     });
     edited = fieldsOf(await read(run, route));
     during = await store.protection(branch);
   } finally {
-    restored = (await run.send("PUT", route, definition)).ok;
+    // Whatever else failed, that the ruleset was left open is what to act on.
+    await sent(
+      run,
+      `restoring ${route}, which still lets administrators bypass it: set it back by hand`,
+      "PUT",
+      route,
+      definition,
+    );
   }
   const after = await store.protection(branch);
   return {
@@ -345,13 +363,11 @@ async function letAdminsBypass(run: Run): Promise<Shown> {
       during !== null &&
       isUnprotected(during) &&
       instantMs(edited?.updated_at) !== instantMs(before.updated_at) &&
-      restored &&
       isProtected(after),
     found: {
       updatedAt: before.updated_at,
       during,
       editedAt: edited?.updated_at,
-      restored,
       after,
     },
   };
