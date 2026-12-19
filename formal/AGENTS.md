@@ -95,6 +95,24 @@ bun tools/formal/check-hub-replay.ts
 bun tools/formal/check-hub-replay.ts --write   # after the cases or a guard change
 ```
 
+The Quint side of those cases is [quint/replay/](quint/replay/hubAdmission.qnt),
+which restates the Lean transition: change both together. Its recorded answers
+are checked without Quint, and compared with a fresh Quint run on request:
+
+```sh
+bun tools/formal/generate-hub-replay.ts --check
+bun tools/formal/generate-hub-replay.ts --verify
+```
+
+After a case changes, regenerate the vectors, then the Quint recording, then the
+archive:
+
+```sh
+bun tools/formal/check-formal.ts --write
+bun tools/formal/generate-hub-replay.ts --write
+bun tools/formal/check-hub-replay.ts --write
+```
+
 Regenerate committed vectors after changing a Lean model or [Main.lean](Main.lean):
 
 ```sh

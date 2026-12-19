@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import * as storage from "../../packages/hub/src/storage/index.ts";
+import { archiveProblems } from "./hub-replay/archive.ts";
 import { loadReplayCases, type ReplayCase } from "./hub-replay/cases.ts";
 import { compareStep, expectedOf } from "./hub-replay/compare.ts";
 import { contractSubject } from "./hub-replay/contract-subject.ts";
@@ -37,7 +38,7 @@ test("the joined gate passes on the tree", () => {
   expect(report.ok).toBe(true);
 });
 
-test("every seeded fault is caught by the model, the contract stand-in and a broken storage guard", () => {
+test("each model fault is caught by the model and a broken storage guard, and each stand-in fault by the contract replay", () => {
   const caught = report.faults
     .map((f) => `${f.fault}/${f.layer}/${f.caught}`)
     .sort();
@@ -64,7 +65,7 @@ test("a storage fault is caught only at the model's own case, step and facet", (
   }
 });
 
-test("the four cases the earlier storage replay held still replay in full against storage", async () => {
+test("a stale grant, a rival claim, a lost reply and a bare read replay in full against storage", async () => {
   const subject = storageSubject(storage);
   for (const name of [
     "widened_grant_live_lease",
@@ -218,7 +219,12 @@ function loadFreshCases(): ReplayCase[] {
 
 test("a fault that changes nothing is reported undetected", async () => {
   const result = await contractFaults(cases, contractSubject(root), {
-    grant: { case: "successful_launch", step: 2, facet: "decision" },
+    grant: {
+      case: "successful_launch",
+      step: 2,
+      facet: "decision",
+      decision: "admitted",
+    },
   });
   expect(result[0]?.caught).toBe(false);
   expect(result[0]?.reason).toContain("no compared difference");
@@ -305,6 +311,32 @@ test("every archived trace's command reproduces its difference", async () => {
   expect(clean.differs).toBe(false);
 });
 
+test("the archive records how far each layer replays each case, so a change is stale", async () => {
+  type Coverage = Record<
+    string,
+    Record<string, { status: string; stopsAt?: { issue: number } }>
+  >;
+  const archive = clone(report.archive) as { coverage: Coverage };
+  expect(Object.keys(archive.coverage).sort()).toEqual(
+    cases
+      .filter((c) => c.fault === "none")
+      .map((c) => c.name)
+      .sort(),
+  );
+  expect(archive.coverage.claim_after_expiry?.storage).toMatchObject({
+    status: "partial",
+    stopsAt: { step: 2, operation: "work.claim", issue: 3559 },
+  });
+  expect(
+    archive.coverage.interleave_revoke_after_consume?.storage,
+  ).toMatchObject({ boundary: { step: 4, name: "receipt withheld" } });
+  expect(await archiveProblems(root, archive)).toEqual([]);
+  const full = archive.coverage.lost_reply_crash_recover?.storage;
+  if (!full) throw new Error("no coverage");
+  full.status = "partial";
+  expect((await archiveProblems(root, archive)).join()).toContain("stale");
+});
+
 test("an unknown case, layer or fault is refused", async () => {
   await expect(reproduce(root, "nope", "storage", undefined)).rejects.toThrow(
     "No case named nope",
@@ -322,16 +354,21 @@ test("the text report names each owed issue, fault, stage and failure", () => {
   const text = formatReport(report);
   expect(text).toContain("owed by #3560");
   expect(text).toContain("fault anyGrant caught by storage");
+  expect(text).toContain("alias storage effect.escalate: lease-lost reads as");
+  expect(text).toContain("projection storage state, durable lease: ");
+  expect(text).toContain(
+    "not compared contract durable targetHeldBy: the stand-in holds",
+  );
   expect(text).toEndWith(
     "OK: test readiness only; no Hub handler was exercised",
   );
-  const [first, ...rest] = report.stages;
-  if (!first) throw new Error("no stage");
   const failed = formatReport({
     ...report,
     ok: false,
     firstFailureMs: 3,
-    stages: [{ ...first, failures: ["broken"] }, ...rest],
+    stages: report.stages.map((stage) =>
+      stage.name === "evidence" ? { ...stage, failures: ["broken"] } : stage,
+    ),
   });
   expect(failed).toContain("first failure after 3 ms");
   expect(failed).toContain("FAIL [evidence] broken");

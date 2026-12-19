@@ -3,13 +3,33 @@
 // read through a separate connection, as a restarted Hub would.
 
 import { Database } from "bun:sqlite";
-import type { DurableFacet, StateFacet } from "./compare.ts";
+import type { DurableFacet, Revision, StateFacet } from "./compare.ts";
 import { hostIdOf, hex } from "./identifiers.ts";
 
 const unhex = (id: string) => Number.parseInt(id, 16);
 
-/** The model revision a stored grant revision of a host stands for. */
-export type ModelRevision = (host: number, stored: number) => number | null;
+/** The model's word for a stored effect kind; any other kind keeps its own. */
+const EFFECT_KINDS: Record<string, string> = {
+  launch: "launch",
+  "tracker.write": "external-write",
+};
+
+const attemptOf = (workId: string) => Number(workId.slice("work-".length));
+const hostOf = (hostId: string) => Number(hostId[0]);
+
+/** The model revision a stored grant revision of a host stands for, or a text
+    that equals no model revision. */
+export type ModelRevision = (host: number, stored: number) => Revision;
+
+interface EffectRow {
+  reservation: string;
+  status: string;
+  invocation: string | null;
+  effect_kind: string;
+  work_id: string;
+  host_id: string;
+  grant_rev: number;
+}
 
 export class StorageReader {
   private readonly db: Database;
@@ -50,6 +70,19 @@ export class StorageReader {
       .get();
   }
 
+  /** The admitted effect the exclusive target names, whatever its status, so a
+      settled effect that still holds the target shows. */
+  private targetHeldBy(db: Database): number | null {
+    const row = db
+      .query<{ reservation: string }, []>(
+        `SELECT e.reservation FROM exclusive_target t JOIN effect e
+           ON e.p=t.p AND e.reservation=t.reservation
+         WHERE t.p='work' AND e.invocation IS NOT NULL ORDER BY e.reservation`,
+      )
+      .get();
+    return row ? unhex(row.reservation) : null;
+  }
+
   /** The earliest lease still held: not ended, not closed and not revoked
       since it was claimed. A later grant revision leaves the lease held but
       unusable; a revocation ends it. */
@@ -72,8 +105,12 @@ export class StorageReader {
     for (const row of rows) {
       if (this.revokedSince(db, row.host_id, Number(row.grant_rev))) continue;
       return {
-        attempt: Number(row.work_id.slice("work-".length)),
-        host: Number(row.host_id[0]),
+        attempt: attemptOf(row.work_id),
+        host: hostOf(row.host_id),
+        grantRevision: this.modelRevision(
+          hostOf(row.host_id),
+          Number(row.grant_rev),
+        ),
         expires: Number(row.expires_ms),
       };
     }
@@ -112,10 +149,13 @@ export class StorageReader {
 
   private effectRows(db: Database) {
     return db
-      .query<
-        { reservation: string; status: string; invocation: string | null },
-        []
-      >("SELECT reservation,status,invocation FROM effect ORDER BY reservation")
+      .query<EffectRow, []>(
+        `SELECT e.reservation,e.status,e.invocation,e.effect_kind,a.work_id,a.host_id,r.grant_rev
+         FROM effect e
+         LEFT JOIN attempt a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+         LEFT JOIN attempt_recovery r ON r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+         ORDER BY e.reservation`,
+      )
       .all();
   }
 
@@ -145,12 +185,26 @@ export class StorageReader {
     try {
       const lease = this.liveLease(db);
       return {
-        lease: lease ? { attempt: lease.attempt, host: lease.host } : null,
+        lease: lease
+          ? {
+              attempt: lease.attempt,
+              host: lease.host,
+              grantRevision: lease.grantRevision,
+            }
+          : null,
         reservations: this.effectRows(db).map((row) => ({
           id: unhex(row.reservation),
           state: row.status,
           invocation: row.invocation === null ? null : unhex(row.invocation),
+          attempt: attemptOf(row.work_id),
+          host: hostOf(row.host_id),
+          effectKind: EFFECT_KINDS[row.effect_kind] ?? row.effect_kind,
+          grantRevision: this.modelRevision(
+            hostOf(row.host_id),
+            Number(row.grant_rev),
+          ),
         })),
+        targetHeldBy: this.targetHeldBy(db),
       };
     } finally {
       db.close();

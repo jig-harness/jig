@@ -1,6 +1,7 @@
-// The archive of failing traces: for each seeded fault and layer, the case, the
-// trace up to and including the first difference, the passing replay of the
-// same case and the command that reproduces it. Everything is normalized to
+// The archive of the replay: how far each layer replays each case and where it
+// stops, so coverage that shrinks shows as a change; and for each seeded fault
+// and layer, the case, the trace up to and including the first difference, the
+// passing replay of the same case and the command that reproduces it. Everything is normalized to
 // model numbering and carries no timing, random identifier, path or signature,
 // so the file is deterministic and a stale copy can be detected by recomputing
 // it.
@@ -29,6 +30,42 @@ interface Entry {
   mutation?: { file: string; find: string; replace: string }[];
   failing: FailingStep[];
   passing: { step: number; op: string; decision: unknown }[];
+}
+
+/** How far one layer replays one case, and what stops it. */
+interface CaseCoverage {
+  status: SubjectRun["status"];
+  replayed: number;
+  total: number;
+  stopsAt?: { step: number; operation: string; issue: number };
+  boundary?: { step: number; name: string };
+}
+
+function coverageOf(run: SubjectRun): CaseCoverage {
+  const { status, replayed, total, stopsAt, boundary } = run;
+  return {
+    status,
+    replayed,
+    total,
+    ...(stopsAt
+      ? {
+          stopsAt: {
+            step: stopsAt.step,
+            operation: stopsAt.operation,
+            issue: stopsAt.issue,
+          },
+        }
+      : {}),
+    ...(boundary ? { boundary: { ...boundary } } : {}),
+  };
+}
+
+/** Every case by name, with each layer's coverage of it. */
+function coverageByCase(runs: readonly SubjectRun[]) {
+  const out: Record<string, Record<string, CaseCoverage>> = {};
+  for (const run of runs)
+    out[run.case] = { ...out[run.case], [run.subject]: coverageOf(run) };
+  return out;
 }
 
 function trimTrace(run: SubjectRun, upTo: number): FailingStep[] {
@@ -126,6 +163,7 @@ function runEntry(result: FaultResult): Entry {
 export function buildArchive(
   cases: readonly ReplayCase[],
   faults: readonly FaultResult[],
+  runs: readonly SubjectRun[],
 ) {
   const order = ["model", "contract", "storage"];
   const entries = [...faults]
@@ -138,8 +176,9 @@ export function buildArchive(
     .map((f) => (f.layer === "model" ? modelEntry(f, cases) : runEntry(f)));
   return {
     $comment:
-      "Failing traces of each seeded fault beside the passing replay of the same case, for the model, the contract stand-in and the real storage. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
+      "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
     casesSha256: casesDigest(cases),
+    coverage: coverageByCase(runs),
     faults: entries,
   };
 }

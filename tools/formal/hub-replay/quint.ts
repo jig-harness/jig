@@ -139,6 +139,29 @@ function readTraceStep(
   };
 }
 
+/** Why a finished Quint process gave no answer: its time ran out, a signal
+    ended it, or it exited with an error. */
+export function exitFailure(
+  child: {
+    exitCode: number | null;
+    signalCode?: string | number | null | undefined;
+    exitedDueToTimeout?: boolean | undefined;
+  },
+  log: string,
+): QuintReplayError | undefined {
+  if (child.exitedDueToTimeout)
+    return new QuintReplayError(
+      "quint-timeout",
+      `Quint did not finish within ${TIMEOUT_MS} ms\n${log}`,
+    );
+  if (child.exitCode === 0) return undefined;
+  const ended =
+    child.exitCode === null
+      ? `was ended by the signal ${child.signalCode ?? "unknown"}`
+      : `exited with ${child.exitCode}`;
+  return new QuintReplayError("quint-run-failed", `Quint ${ended}\n${log}`);
+}
+
 async function runInScratch(
   root: string,
   cases: readonly ReplayCase[],
@@ -170,16 +193,8 @@ async function runInScratch(
     { cwd: scratch, stdout: "pipe", stderr: "pipe", timeout: TIMEOUT_MS },
   );
   const log = `${child.stdout.toString()}\n${child.stderr.toString()}`.trim();
-  if (child.exitCode === null)
-    throw new QuintReplayError(
-      "quint-timeout",
-      `Quint did not finish within ${TIMEOUT_MS} ms\n${log}`,
-    );
-  if (child.exitCode !== 0)
-    throw new QuintReplayError(
-      "quint-run-failed",
-      `Quint exited with ${child.exitCode}\n${log}`,
-    );
+  const failure = exitFailure(child, log);
+  if (failure) throw failure;
   const file = Bun.file(itf);
   if (!(await file.exists()))
     throw new QuintReplayError("quint-trace-invalid", `No trace\n${log}`);

@@ -1,4 +1,5 @@
-// The joined gate's report as text: coverage per layer, each fault and where
+// The joined gate's report as text: coverage per layer, the aliases,
+// projections and fields left out of the comparison, each fault and where
 // it was caught, the time of each stage, then every failure.
 
 import type { FaultResult } from "./faults.ts";
@@ -35,6 +36,23 @@ function faultLine(f: FaultResult): string {
   return `fault ${f.fault} caught by ${f.layer}: ${f.case} step ${at.step} ${at.facet}`;
 }
 
+/** The differences in wording and shape the comparison allows, one a line. */
+function allowanceLines(report: GateReport): string[] {
+  return [
+    ...report.aliases.map(
+      (a) =>
+        `alias ${a.subject} ${a.operation}: ${a.from} reads as ${a.to}${a.conditional ? " in the state the reason names" : ""}: ${a.reason}`,
+    ),
+    ...report.projections.map(
+      (p) =>
+        `projection ${p.subject} ${p.facets.join(", ")} ${p.field}: ${p.reason}`,
+    ),
+    ...report.fieldGaps.map(
+      (g) => `not compared ${g.subject} ${g.facet} ${g.field}: ${g.reason}`,
+    ),
+  ];
+}
+
 const stageLine = ({ name, ms, failures }: StageResult) =>
   `stage ${name}: ${ms} ms${failures.length > 0 ? ` FAILED (${failures.length})` : ""}`;
 
@@ -42,6 +60,7 @@ export function formatReport(report: GateReport): string {
   const first = report.firstFailureMs;
   return [
     ...report.coverage.flatMap(coverageLines),
+    ...allowanceLines(report),
     ...report.faults.map(faultLine),
     ...report.stages.map(stageLine),
     `total ${report.totalMs} ms${first === null ? "" : `, first failure after ${first} ms`}`,

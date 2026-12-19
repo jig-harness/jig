@@ -10,10 +10,10 @@
 // and reported as partial. A step that no rule covers, a skipped step or a
 // case with no replayed step is a failure.
 
-import type { Operation } from "../hub-admission-types.ts";
-import type { ReplayCase, ReplayStep } from "./cases.ts";
+import type { Operation, StateSummary } from "../hub-admission-types.ts";
+import type { AliasTable } from "./aliases.ts";
+import { type ReplayCase, ReplayCaseError, type ReplayStep } from "./cases.ts";
 import {
-  type DecisionFacet,
   type Difference,
   type Facet,
   type Facets,
@@ -22,7 +22,12 @@ import {
   FACETS,
   type Observed,
 } from "./compare.ts";
-import type { StateSummary } from "../hub-admission-types.ts";
+import {
+  type FieldGap,
+  fieldProblems,
+  type Projection,
+  withoutFields,
+} from "./fields.ts";
 
 export type OperationRule =
   | {
@@ -39,11 +44,11 @@ export interface Owed {
   reason: string;
 }
 
-/** A model step the layer is held to differently: the model issues a receipt
-    that the layer refuses to sign. */
+/** A model step the layer is held to differently: the model accepts it and the
+    layer must refuse it, exactly as stated here. */
 export interface Boundary {
   name: string;
-  expected: DecisionFacet;
+  expected: Pick<Facets, "decision" | "effects">;
 }
 
 export interface StepContext {
@@ -62,6 +67,11 @@ export interface Session {
 export interface ReplaySubject {
   name: string;
   operations: OperationTable;
+  aliases: AliasTable;
+  /** Fields inside a facet this layer cannot show. */
+  fieldGaps: readonly FieldGap[];
+  /** Records this layer keeps another way than the model. */
+  projections: readonly Projection[];
   /** Owed because of the model's state before the step, never the layer's answer. */
   owedByContext(step: ReplayStep, previous: StateSummary): Owed | undefined;
   boundaryAt?(step: ReplayStep, previous: StateSummary): Boundary | undefined;
@@ -134,6 +144,101 @@ export function firstDifference(run: SubjectRun): Difference | undefined {
   return differencesOf(run)[0];
 }
 
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+/** Let the layer answer one step; a throw names where it happened. */
+async function answerStep(
+  subject: ReplaySubject,
+  session: Session,
+  replayed: ReplayCase,
+  context: StepContext,
+): Promise<Observed> {
+  try {
+    return await session.act(context);
+  } catch (error) {
+    throw new ReplayCaseError(
+      `${subject.name} ${replayed.name} step ${context.index} (${context.step.event.op}): ${messageOf(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+async function openCase(subject: ReplaySubject, replayed: ReplayCase) {
+  try {
+    return await subject.open(replayed);
+  } catch (error) {
+    throw new ReplayCaseError(
+      `${subject.name} ${replayed.name} did not open: ${messageOf(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Where a case stops before a step: no rule covers it, or it is owed. */
+function stopBefore(
+  run: SubjectRun,
+  subject: ReplaySubject,
+  index: number,
+  step: ReplayStep,
+  previous: StateSummary,
+): StepContext["rule"] | undefined {
+  const rule = stepRule(subject, step);
+  if (rule === undefined) {
+    run.problems.push(
+      `${run.case} step ${index}: ${subject.name} has no rule for ${step.event.op}`,
+    );
+    return undefined;
+  }
+  const owed =
+    rule.mode === "owed" ? rule : subject.owedByContext(step, previous);
+  if (owed === undefined) return rule.mode === "owed" ? undefined : rule;
+  run.status = "partial";
+  run.stopsAt = {
+    step: index,
+    operation: step.event.op,
+    issue: owed.issue,
+    reason: owed.reason,
+  };
+  return undefined;
+}
+
+/** Compare what the layer showed with the model and add it to the run. */
+function recordStep(
+  run: SubjectRun,
+  subject: ReplaySubject,
+  context: StepContext,
+  observed: Observed,
+) {
+  const { index, step, previous, rule, boundary } = context;
+  const wanted: Partial<Facets> =
+    boundary?.expected ?? expectedOf(step, previous);
+  const expected = withoutFields(wanted, subject.fieldGaps);
+  const at = `${run.case} step ${index}: ${subject.name}`;
+  run.steps.push({
+    index,
+    op: step.event.op,
+    expected,
+    observed,
+    unobserved: unobservedOf(observed),
+    differences: compareStep(run.case, index, step.event, expected, observed),
+  });
+  run.replayed += 1;
+  run.problems.push(
+    ...undeclared(observed, expected, rule.unobserved ?? []).map(
+      (facet) =>
+        `${at} observed no ${facet} for ${step.event.op}, and its rule does not say so`,
+    ),
+    ...fieldProblems(wanted, observed, subject.fieldGaps).map(
+      (problem) => `${at} ${problem}`,
+    ),
+  );
+  if (boundary) {
+    run.status = "boundary";
+    run.boundary = { step: index, name: boundary.name };
+  }
+}
+
 /** Replay one case through a layer and compare every replayed step. */
 export async function replayCase(
   subject: ReplaySubject,
@@ -149,57 +254,17 @@ export async function replayCase(
     steps: [],
     problems: [],
   };
-  const session = await subject.open(replayCase);
+  const session = await openCase(subject, replayCase);
   try {
     let previous = replayCase.initial;
     for (const [index, step] of replayCase.steps.entries()) {
-      const rule = stepRule(subject, step);
-      if (rule === undefined) {
-        run.problems.push(
-          `${replayCase.name} step ${index}: ${subject.name} has no rule for ${step.event.op}`,
-        );
-        break;
-      }
-      const owed =
-        rule.mode === "owed" ? rule : subject.owedByContext(step, previous);
-      if (owed !== undefined) {
-        run.status = "partial";
-        run.stopsAt = { step: index, operation: step.event.op, ...owed };
-        break;
-      }
-      if (rule.mode === "owed") break;
+      const rule = stopBefore(run, subject, index, step, previous);
+      if (rule === undefined) break;
       const boundary = subject.boundaryAt?.(step, previous);
       const context: StepContext = { index, step, previous, rule, boundary };
-      const observed = await session.act(context);
-      const expected: Partial<Facets> = boundary
-        ? { decision: boundary.expected }
-        : expectedOf(step, previous);
-      run.steps.push({
-        index,
-        op: step.event.op,
-        expected,
-        observed,
-        unobserved: unobservedOf(observed),
-        differences: compareStep(
-          replayCase.name,
-          index,
-          step.event,
-          expected,
-          observed,
-        ),
-      });
-      run.replayed += 1;
-      run.problems.push(
-        ...undeclared(observed, expected, rule.unobserved ?? []).map(
-          (facet) =>
-            `${replayCase.name} step ${index}: ${subject.name} observed no ${facet} for ${step.event.op}, and its rule does not say so`,
-        ),
-      );
-      if (boundary) {
-        run.status = "boundary";
-        run.boundary = { step: index, name: boundary.name };
-        break;
-      }
+      const observed = await answerStep(subject, session, replayCase, context);
+      recordStep(run, subject, context, observed);
+      if (boundary) break;
       previous = step.state;
     }
   } finally {

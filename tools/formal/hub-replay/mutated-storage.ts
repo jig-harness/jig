@@ -50,21 +50,36 @@ export interface MutatedStorage {
   cleanup(): void;
 }
 
-/** Build and import the storage with the replacements applied. */
-export async function buildMutatedStorage(
+/** The mutated text of every named file, by absolute path. */
+async function mutatedFiles(
   root: string,
   replacements: readonly Replacement[],
-): Promise<MutatedStorage> {
-  const out = mkdtempSync(join(tmpdir(), "jig-mutated-storage-"));
-  const cleanup = () => rmSync(out, { recursive: true, force: true });
+): Promise<Map<string, { file: string; contents: string }>> {
+  const out = new Map<string, { file: string; contents: string }>();
+  for (const file of new Set(replacements.map((r) => r.file))) {
+    const path = resolve(root, file);
+    const text = await Bun.file(path).text();
+    out.set(path, { file, contents: mutatedText(file, text, replacements) });
+  }
+  return out;
+}
+
+/** What went wrong in a build, with the reasons a bundle error holds. */
+function buildFailure(error: unknown): string {
+  if (error instanceof AggregateError)
+    return [error.message, ...error.errors.map(String)].join("; ");
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function bundle(
+  root: string,
+  outdir: string,
+  load: (path: string) => Promise<string>,
+) {
   try {
-    const touched = new Map(
-      replacements.map((r) => [resolve(root, r.file), r.file]),
-    );
-    const seen = new Set<string>();
     const built = await Bun.build({
       entrypoints: [resolve(root, STORAGE_ENTRY)],
-      outdir: out,
+      outdir,
       target: "bun",
       plugins: [
         {
@@ -72,27 +87,39 @@ export async function buildMutatedStorage(
           setup(build) {
             build.onLoad(
               { filter: /packages\/hub\/src\/storage\/.*\.ts$/ },
-              async ({ path }) => {
-                const file = touched.get(path);
-                const text = await Bun.file(path).text();
-                if (file === undefined) return { contents: text, loader: "ts" };
-                seen.add(file);
-                return {
-                  contents: mutatedText(file, text, replacements),
-                  loader: "ts",
-                };
-              },
+              async ({ path }) => ({
+                contents: await load(path),
+                loader: "ts",
+              }),
             );
           },
         },
       ],
     });
-    if (!built.success)
-      throw new MutationError(
-        `the mutated storage did not build: ${built.logs.join("; ")}`,
-      );
-    for (const file of touched.values())
-      if (!seen.has(file))
+    return built.success ? undefined : built.logs.join("; ");
+  } catch (error) {
+    return buildFailure(error);
+  }
+}
+
+/** Build and import the storage with the replacements applied. */
+export async function buildMutatedStorage(
+  root: string,
+  replacements: readonly Replacement[],
+): Promise<MutatedStorage> {
+  const mutated = await mutatedFiles(root, replacements);
+  const out = mkdtempSync(join(tmpdir(), "jig-mutated-storage-"));
+  const cleanup = () => rmSync(out, { recursive: true, force: true });
+  try {
+    const seen = new Set<string>();
+    const failure = await bundle(root, out, async (path) => {
+      seen.add(path);
+      return mutated.get(path)?.contents ?? (await Bun.file(path).text());
+    });
+    if (failure !== undefined)
+      throw new MutationError(`the mutated storage did not build: ${failure}`);
+    for (const [path, { file }] of mutated)
+      if (!seen.has(path))
         throw new MutationError(`${file} is not part of the storage build`);
     const module = (await import(join(out, "index.js"))) as StorageModule;
     return { module, cleanup };

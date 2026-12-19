@@ -2,11 +2,13 @@
 // event, including a refusal that leaves the state unchanged. The bounded
 // models in ../hub search orderings of actions and say nothing about what the
 // hub answers to a request it refuses. This model answers that question for a
-// recorded list of attempted events, so a second, independently written
-// description of the admission rules can be compared with the Lean model one
-// step at a time. It is written from the rules in
-// formal/JigFormal/HubAdmission/Model.lean's header and from the protocol
-// catalog (design/hub-protocol/catalog-*.md), and imports nothing generated.
+// recorded list of attempted events, so its answers can be compared with the
+// Lean model's one step at a time. It restates in Quint the transition that
+// formal/JigFormal/HubAdmission/Model.lean defines, and imports nothing
+// generated. Agreement therefore catches a slip in transcribing a rule or in
+// evaluating one. It does not catch a rule both models state wrongly: that
+// needs the protocol catalog (design/hub-protocol/catalog-*.md) or a layer
+// that was not written from the model.
 //
 // Sentinels, so a trace converts from ITF without optional values:
 //   -1 stands for "none" in every integer field that can be absent

@@ -398,9 +398,12 @@ bounds and counterexample traces ([how to run it](../formal/README.md)).
 Quint cases through the test-only contract subject and the real SQLite
 storage. At each step it compares the decision, the served state, what
 survives a crash and the step's effects, and it proves that each seeded
-fault is caught, including by the storage with one guard broken. One boundary
-is declared: where the model issues a receipt after a revocation or lease
-expiry, storage must refuse to sign it. Operations without storage or
+fault is caught, including by the storage with one guard broken. Two
+boundaries are declared, where storage must refuse what the model accepts: it
+does not sign a receipt after a revocation or lease expiry, and it does not
+settle an effect for a host whose grant is revoked
+([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
+Operations without storage or
 contract support (restore, host sessions, lease renewal and release,
 reservation evidence and administrator resolution) stay owed by the issues
 that build them, and a case that reaches one is reported as partial. A pass

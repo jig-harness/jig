@@ -7,17 +7,18 @@ import { resolve } from "node:path";
 import * as storageModule from "../../../packages/hub/src/storage/index.ts";
 import { verifyHubContractCases } from "../../design/verify-hub-contract-cases.ts";
 import { evidenceProblems } from "../generate-hub-replay.ts";
-import { ARCHIVE_PATH, archiveProblems, buildArchive } from "./archive.ts";
+import { archiveProblems, buildArchive } from "./archive.ts";
 import { type ReplayCase, loadReplayCases } from "./cases.ts";
 import { type Facet, FACETS } from "./compare.ts";
-import { contractSubject, CONTRACT_ALIASES } from "./contract-subject.ts";
+import type { FieldGap, Projection } from "./fields.ts";
+import { contractSubject } from "./contract-subject.ts";
 import {
   type FaultResult,
   contractFaults,
   modelFaults,
   storageFaults,
 } from "./faults.ts";
-import { STORAGE_ALIASES, storageSubject } from "./storage-subject.ts";
+import { storageSubject } from "./storage-subject.ts";
 import type { StorageModule } from "./storage-world.ts";
 import {
   comparedSteps,
@@ -34,7 +35,9 @@ export interface GateOptions {
   /** Replace the recorded cases (tests). */
   cases?: ReplayCase[];
   storage?: StorageModule;
-  /** Skip a stage by name (tests). */
+  /** Build the archive without comparing it with the one on disk. */
+  writing?: boolean;
+  /** Skip a stage by name. */
   skip?: readonly string[];
 }
 
@@ -78,6 +81,12 @@ export interface GateReport {
     conditional: boolean;
     reason: string;
   }[];
+  /** Fields a layer cannot show, left out of the comparison. */
+  fieldGaps: ({ subject: string } & FieldGap)[];
+  /** Records a layer keeps another way than the model. */
+  projections: ({ subject: string } & Projection)[];
+  /** What formal/hub/replay-archive.json should hold. */
+  archive: unknown;
   totalMs: number;
   firstFailureMs: number | null;
   ok: boolean;
@@ -182,29 +191,36 @@ function replayFailures(
   return failures;
 }
 
-function aliasLines(): GateReport["aliases"] {
-  const tables = { storage: STORAGE_ALIASES, contract: CONTRACT_ALIASES };
-  return Object.entries(tables).flatMap(([subject, table]) =>
-    Object.entries(table).flatMap(([operation, entries]) =>
-      (entries ?? []).map(({ from, to, when, reason }) => ({
-        subject,
-        operation,
-        from,
-        to,
-        conditional: when !== undefined,
-        reason,
-      })),
-    ),
+const aliasLines = (subject: ReplaySubject): GateReport["aliases"] =>
+  Object.entries(subject.aliases).flatMap(([operation, entries]) =>
+    (entries ?? []).map(({ from, to, when, reason }) => ({
+      subject: subject.name,
+      operation,
+      from,
+      to,
+      conditional: when !== undefined,
+      reason,
+    })),
   );
-}
 
+const named =
+  (subject: ReplaySubject) =>
+  <T>(entry: T) => ({ subject: subject.name, ...entry });
+
+/** Run one stage. A throw is a failure of that stage, so the later stages and
+    the report still run. */
 async function timed(
   name: string,
   stages: StageResult[],
   run: () => Promise<string[]> | string[],
 ) {
   const started = performance.now();
-  const failures = await run();
+  let failures: string[];
+  try {
+    failures = await run();
+  } catch (error) {
+    failures = [error instanceof Error ? error.message : String(error)];
+  }
   stages.push({ name, ms: Math.round(performance.now() - started), failures });
 }
 
@@ -213,8 +229,8 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
   const root = options.root ?? rootOf();
   const skip = new Set(options.skip ?? []);
   const stages: StageResult[] = [];
-  const all = options.cases ?? (await loadReplayCases(root));
-  const cases = all.filter(isSafe);
+  let all: ReplayCase[] = [];
+  const replayed: SubjectRun[] = [];
   const coverage: SubjectCoverage[] = [];
   let faults: FaultResult[] = [];
   const make = contractSubject(root);
@@ -223,14 +239,21 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
   const stage = (name: string, run: () => Promise<string[]> | string[]) =>
     skip.has(name) ? Promise.resolve() : timed(name, stages, run);
 
+  await stage("cases", async () => {
+    all = options.cases ?? (await loadReplayCases(root));
+    return [];
+  });
+  const cases = all.filter(isSafe);
   await stage("evidence", () => evidenceProblems(root));
   await stage(
     "contract-cases",
     () => verifyHubContractCases({ root }).failures,
   );
-  for (const subject of [contract, storage]) {
+  const subjects = [contract, storage];
+  for (const subject of subjects) {
     await stage(`${subject.name}-replay`, async () => {
       const runs = await replayAll(subject, cases);
+      replayed.push(...runs);
       coverage.push(coverageOf(subject, runs));
       return replayFailures(subject, runs, cases);
     });
@@ -248,15 +271,20 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
           `fault ${f.fault} (${f.layer}) not caught on ${f.case}: ${f.reason}`,
       );
   });
-  await stage("archive", async () =>
-    archiveProblems(root, buildArchive(all, faults)),
-  );
+  let archive: unknown;
+  await stage("archive", () => {
+    archive = buildArchive(all, faults, replayed);
+    return options.writing ? [] : archiveProblems(root, archive);
+  });
   const failing = stages.filter((s) => s.failures.length > 0);
   return {
     stages,
     coverage,
     faults,
-    aliases: aliasLines(),
+    aliases: subjects.flatMap(aliasLines),
+    fieldGaps: subjects.flatMap((s) => s.fieldGaps.map(named(s))),
+    projections: subjects.flatMap((s) => s.projections.map(named(s))),
+    archive,
     totalMs: Math.round(performance.now() - started),
     firstFailureMs: failing.length > 0 ? firstFailureAt(stages) : null,
     ok: failing.length === 0,
@@ -271,5 +299,3 @@ function firstFailureAt(stages: StageResult[]): number {
   }
   return elapsed;
 }
-
-export { ARCHIVE_PATH };

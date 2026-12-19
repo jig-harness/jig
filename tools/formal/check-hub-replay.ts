@@ -8,57 +8,42 @@
  * 3. the cases replay through the contract subject and the real SQLite
  *    storage, four facets compared at every step (decision, state, durable,
  *    effects);
- * 4. each seeded fault is caught by the model, the contract stand-in or a
- *    broken storage guard;
- * 5. formal/hub/replay-archive.json matches the failing traces just made.
+ * 4. each fault seeded in the model is caught by the model and by the storage
+ *    with its guard broken, and each of the stand-in's own faults by the
+ *    contract replay;
+ * 5. formal/hub/replay-archive.json matches the coverage and the failing
+ *    traces just made.
  *
  * A pass means test readiness only: no Hub request handler exists yet.
  *
  * Usage:
- *   bun tools/formal/check-hub-replay.ts [--root <dir>] [--json]
+ *   bun tools/formal/check-hub-replay.ts [--json]
  *   bun tools/formal/check-hub-replay.ts --case <name> [--subject storage|contract|model] [--fault <id>]
  *   bun tools/formal/check-hub-replay.ts --write
  *
  * Exits 0 when every check passes, 1 when one fails, 2 on a usage error.
  */
-import { resolve } from "node:path";
-import * as storageModule from "../../packages/hub/src/storage/index.ts";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import {
   ARCHIVE_PATH,
   archiveFile,
   archiveText,
-  buildArchive,
 } from "./hub-replay/archive.ts";
-import { loadReplayCases } from "./hub-replay/cases.ts";
-import { contractSubject } from "./hub-replay/contract-subject.ts";
-import {
-  contractFaults,
-  modelFaults,
-  storageFaults,
-} from "./hub-replay/faults.ts";
 import { rootOf, runGate } from "./hub-replay/gate.ts";
 import { formatReport } from "./hub-replay/report.ts";
 import { reproduce } from "./hub-replay/reproduce.ts";
-import { storageSubject } from "./hub-replay/storage-subject.ts";
 
-const USAGE = `usage: check-hub-replay.ts [--root <dir>] [--json] | --case <name> [--subject storage|contract|model] [--fault <id>] | --write`;
+const USAGE = `usage: check-hub-replay.ts [--json] | --case <name> [--subject storage|contract|model] [--fault <id>] | --write`;
 
+/** Write the archive, only when everything it records passes. */
 async function write(root: string): Promise<number> {
-  const cases = await loadReplayCases(root);
-  const faults = [
-    ...modelFaults(cases),
-    ...(await contractFaults(cases, contractSubject(root))),
-    ...(await storageFaults(root, cases, storageSubject(storageModule))),
-  ];
-  const missed = faults.filter((f) => !f.caught);
-  if (missed.length > 0) {
-    for (const f of missed)
-      console.error(`fault ${f.fault} (${f.layer}) not caught: ${f.reason}`);
+  const report = await runGate({ writing: true });
+  if (!report.ok) {
+    console.error(formatReport(report));
     return 1;
   }
-  await Bun.write(archiveFile(root), archiveText(buildArchive(cases, faults)));
-  console.log(`wrote ${ARCHIVE_PATH} (${faults.length} fault traces)`);
+  await Bun.write(archiveFile(root), archiveText(report.archive));
+  console.log(`wrote ${ARCHIVE_PATH} (${report.faults.length} fault traces)`);
   return 0;
 }
 
@@ -67,7 +52,6 @@ async function main(args: string[]): Promise<number> {
     {
       args,
       options: {
-        root: { type: "string" },
         json: { type: "boolean" },
         write: { type: "boolean" },
         case: { type: "string" },
@@ -77,7 +61,7 @@ async function main(args: string[]): Promise<number> {
     },
     USAGE,
   );
-  const root = values.root ? resolve(values.root) : rootOf();
+  const root = rootOf();
   if (values.write) return write(root);
   if (values.case) {
     const { text, differs } = await reproduce(
@@ -91,7 +75,7 @@ async function main(args: string[]): Promise<number> {
   }
   if (values.subject || values.fault)
     throw new Error(`--subject and --fault need --case\n${USAGE}`);
-  const report = await runGate({ root });
+  const report = await runGate();
   console.log(
     values.json
       ? JSON.stringify(report, jsonReplacer, 2)
@@ -100,9 +84,9 @@ async function main(args: string[]): Promise<number> {
   return report.ok ? 0 : 1;
 }
 
-/** The report without the bulky runs: coverage, fault locations and stages. */
+/** The report without the bulky runs and the archive. */
 function jsonReplacer(key: string, value: unknown): unknown {
-  return key === "run" || key === "clean" || key === "mutation"
+  return ["run", "clean", "mutation", "archive"].includes(key)
     ? undefined
     : value;
 }

@@ -1,20 +1,17 @@
 // The world one storage replay runs in: a real SQLite file recovered through
-// recoverHubStorage, a controlled clock, ed25519 burn proofs and a controlled
-// peer (host-peer.ts). It turns each event of the model into the storage call
-// that answers it.
+// recoverHubStorage, a controlled clock, ed25519 burn proofs
+// (burn-evidence.ts) and a controlled peer (host-peer.ts). It turns each event
+// of the model into the storage call that answers it. Grants and offers a case
+// takes for granted are set up before the step is measured, and a refused
+// setup call stops the replay.
 
-import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import type { LocalBurnAttestation } from "../../../packages/protocol/src/contract/entry.ts";
 import type {
   AdmissionReceipt,
   KeyedWorkClaim,
   RecoveredHubStorage,
   SourcePosition,
 } from "../../../packages/hub/src/storage/index.ts";
-import {
-  canonicalDigest,
-  journalGenesis,
-} from "../../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../../packages/hub/src/storage/burn.ts";
 import {
   branch,
   grant,
@@ -22,22 +19,24 @@ import {
   trusted,
 } from "../../design/hub-storage-fixture.ts";
 import {
-  chainLink,
   type Fixture,
   initial,
   runner,
   target,
 } from "../../design/hub-storage-recovery-fixture.ts";
-import type { StateSummary } from "../hub-admission-types.ts";
+import type { HubEvent, StateSummary } from "../hub-admission-types.ts";
+import { BurnEvidence, consumePending } from "./burn-evidence.ts";
+import { ReplayCaseError } from "./cases.ts";
 import type { EffectsFacet } from "./compare.ts";
+import { GrantLedger } from "./grant-ledger.ts";
 import {
   type Claim,
   HostPeer,
-  type Link,
   type PeerCounts,
   type Reserved,
 } from "./host-peer.ts";
 import { hex, hostIdOf } from "./identifiers.ts";
+import { RecoveryLogCount } from "./recovery-log-count.ts";
 import { StorageReader } from "./storage-reader.ts";
 
 /** The storage module a world runs against; a mutated build can be passed. */
@@ -47,7 +46,6 @@ export interface StorageModule {
   trackerPartition: typeof import("../../../packages/hub/src/storage/index.ts").trackerPartition;
 }
 
-const BOOT = runner.boot;
 /** Storage numbers an attempt per work order; each claim opens a new work order. */
 const ATTEMPT_NO = 1;
 const CLOCK_START = 200;
@@ -59,11 +57,16 @@ export type Result =
   | { ok: true; value?: unknown }
   | { ok: false; code: string };
 
-interface Grants {
-  counter: number;
-  issued: number;
-  toStorage: Map<number, number>;
-  toModel: Map<number, number>;
+/** What the peer and the recovery log had done when a step began. */
+export interface StepStart {
+  counts: PeerCounts;
+  logEntries: number;
+}
+
+/** A setup call the model takes for granted: a refusal stops the replay. */
+function setUp(call: string, result: Result) {
+  if (!result.ok)
+    throw new ReplayCaseError(`Setup: ${call} refused ${result.code}`);
 }
 
 export class StorageWorld {
@@ -74,22 +77,24 @@ export class StorageWorld {
   readonly reader: StorageReader;
   readonly module: StorageModule;
   readonly fixture: Fixture;
-  private readonly grants = new Map<number, Grants>();
-  private readonly key = generateKeyPairSync("ed25519");
+  readonly grants = new GrantLedger();
+  private readonly burns: BurnEvidence;
+  private readonly log: RecoveryLogCount;
   private position!: SourcePosition;
-  private offered = new Set<string>();
-  private headMoved = false;
+  private readonly offered = new Set<string>();
 
   constructor(module: StorageModule, fixture: Fixture) {
     this.module = module;
     this.fixture = fixture;
+    this.burns = new BurnEvidence(module.burnAttestationBytes);
     this.reader = new StorageReader(
       fixture.db,
       fixture.config.databasePath,
       () => this.nowMs,
-      (host, stored) => this.grants.get(host)?.toModel.get(stored) ?? null,
+      (host, stored) => this.grants.toModel(host, stored),
     );
     this.peer = new HostPeer((id) => this.reader.statusOf(id));
+    this.log = new RecoveryLogCount(fixture);
   }
 
   // -- opening and crashing -------------------------------------------------
@@ -109,17 +114,26 @@ export class StorageWorld {
 
   async start(state: StateSummary) {
     await this.open(initial);
-    await this.hub.recordSourceObservation({
-      ...trusted,
-      kind: "tracker",
-      observation,
-    });
+    setUp(
+      "recordSourceObservation",
+      await this.hub.recordSourceObservation({
+        ...trusted,
+        kind: "tracker",
+        observation,
+      }),
+    );
     const input = this.hub.nextSourceInvalidation(
       this.module.trackerPartition(observation.sourceInstanceId),
     );
     if (!input) throw new Error("Missing source invalidation");
-    await this.hub.applySourceInvalidation(input);
-    await this.hub.confirmSourceInvalidation(input, 110);
+    setUp(
+      "applySourceInvalidation",
+      await this.hub.applySourceInvalidation(input),
+    );
+    setUp(
+      "confirmSourceInvalidation",
+      await this.hub.confirmSourceInvalidation(input, 110),
+    );
     this.position = input;
     for (const h of state.hosts) {
       await this.ensureHost(h.host, h.enabledRevision, h.issuedRevision);
@@ -135,22 +149,71 @@ export class StorageWorld {
   }
 
   close() {
-    this.hub[Symbol.dispose]();
+    this.log.close();
+    this.hub?.[Symbol.dispose]();
+  }
+
+  // -- setup before a step ---------------------------------------------------
+
+  /** Grants and offers the model takes for granted. What they append to the
+      recovery log belongs to no step. */
+  async prepare(event: HubEvent) {
+    if (event.host !== undefined) await this.ensureHost(event.host);
+    if (event.op !== "work.claim") return;
+    const { host, attempt, grantRevision } = event;
+    if (host === undefined || attempt === undefined) return;
+    await this.offer(
+      host,
+      attempt,
+      this.grants.toStorage(host, grantRevision ?? 0),
+    );
+  }
+
+  private async ensureHost(
+    host: number,
+    enabled: number | null = 1,
+    issued = 1,
+  ) {
+    if (this.grants.knows(host)) return;
+    setUp("grant", await this.recordGrant(host, issued, enabled !== null));
+    this.grants.opened(host, issued, enabled !== null);
+  }
+
+  /** Offer an attempt's work to a host. Storage makes no offer under a grant
+      that is not enabled, so a claim that presents one is sent without an
+      offer: the claim is refused on its grant before its offer is read. */
+  private async offer(host: number, attempt: number, grantRevision: number) {
+    const workId = `work-${attempt}`;
+    if (this.offered.has(workId)) return;
+    if (this.grants.enabled(host) !== grantRevision) return;
+    setUp(
+      "recordWorkOffer",
+      await this.hub.recordWorkOffer({
+        ...runner,
+        hostId: hostIdOf(host),
+        grantRevision,
+        workId,
+        offerId: workId,
+        target: "target",
+        evidenceRevision: 1,
+        evaluation: 1,
+        remaining: 1,
+        expiresAtMs: this.nowMs + OFFER_MS,
+        targets: [branch],
+        inputs: [this.position],
+      }),
+    );
+    this.offered.add(workId);
+  }
+
+  beginStep(): StepStart {
+    return {
+      counts: { ...this.peer.counts },
+      logEntries: this.log.entries(),
+    };
   }
 
   // -- grants ----------------------------------------------------------------
-
-  async ensureHost(host: number, enabled: number | null = 1, issued = 1) {
-    if (this.grants.has(host)) return;
-    const record: Grants = {
-      counter: issued,
-      issued,
-      toStorage: new Map([[issued, issued]]),
-      toModel: new Map([[issued, issued]]),
-    };
-    this.grants.set(host, record);
-    await this.recordGrant(host, issued, enabled !== null);
-  }
 
   private async recordGrant(
     host: number,
@@ -164,57 +227,25 @@ export class StorageWorld {
       revision,
       enabled,
     });
-    const applied = await this.hub.applyDirectoryGrant({
+    if (!recorded.ok) return recorded;
+    return this.hub.applyDirectoryGrant({
       subject,
       revision,
       destination: "work",
     });
-    return recorded.ok ? applied : recorded;
-  }
-
-  /** The storage revision a model revision stands for; an unissued one maps to
-      a number no grant carries. */
-  storageRevision(host: number, modelRevision: number) {
-    const mapped = this.grants.get(host)?.toStorage.get(modelRevision);
-    return mapped ?? 1000 + modelRevision;
   }
 
   async issueGrant(host: number) {
-    await this.ensureHost(host);
-    const g = this.grants.get(host) as Grants;
-    g.counter += 1;
-    g.issued += 1;
-    g.toStorage.set(g.issued, g.counter);
-    g.toModel.set(g.counter, g.issued);
-    return this.measured(() => this.recordGrant(host, g.counter, true));
+    const stored = this.grants.next(host);
+    const result = await this.recordGrant(host, stored, true);
+    if (result.ok) this.grants.issued(host, stored);
+    return result;
   }
 
   async revokeGrant(host: number) {
-    await this.ensureHost(host);
-    const g = this.grants.get(host) as Grants;
-    g.counter += 1;
-    return this.measured(() => this.recordGrant(host, g.counter, false));
-  }
-
-  // -- the head of the recovery log ----------------------------------------
-
-  private head() {
-    const row = this.fixture.db
-      .query<{ n: number }, []>(
-        "SELECT coalesce(sum(applied_seq),0) AS n FROM partition_head",
-      )
-      .get();
-    return Number(row?.n ?? 0);
-  }
-
-  beginStep() {
-    this.headMoved = false;
-  }
-
-  async measured(call: () => Promise<Result>): Promise<Result> {
-    const before = this.head();
-    const result = await call();
-    if (this.head() !== before) this.headMoved = true;
+    const stored = this.grants.next(host);
+    const result = await this.recordGrant(host, stored, false);
+    if (result.ok) this.grants.revoked(host, stored);
     return result;
   }
 
@@ -226,27 +257,9 @@ export class StorageWorld {
     attempt: number,
     modelRevision: number,
   ) {
-    await this.ensureHost(host);
     const workId = `work-${attempt}`;
-    const revision = this.storageRevision(host, modelRevision);
+    const revision = this.grants.toStorage(host, modelRevision);
     const hostId = hostIdOf(host);
-    if (!this.offered.has(workId)) {
-      this.offered.add(workId);
-      await this.hub.recordWorkOffer({
-        ...runner,
-        hostId,
-        grantRevision: revision,
-        workId,
-        offerId: workId,
-        target: "target",
-        evidenceRevision: 1,
-        evaluation: 1,
-        remaining: 1,
-        expiresAtMs: this.nowMs + OFFER_MS,
-        targets: [branch],
-        inputs: [this.position],
-      });
-    }
     const leaseId = `lease-${workId}`;
     const request: KeyedWorkClaim = {
       ...runner,
@@ -262,7 +275,7 @@ export class StorageWorld {
       leaseId,
       expiresAtMs: this.nowMs + LEASE_MS,
     };
-    const result = await this.measured(() => this.hub.claimWork(request));
+    const result = await this.hub.claimWork(request);
     if (result.ok)
       this.claims.set(attempt, {
         host,
@@ -283,7 +296,7 @@ export class StorageWorld {
     if (known && known.host === host)
       return {
         ...known,
-        grantRevision: this.storageRevision(host, modelRevision),
+        grantRevision: this.grants.toStorage(host, modelRevision),
       };
     const workId = `work-${attempt}`;
     return {
@@ -291,7 +304,7 @@ export class StorageWorld {
       attempt,
       workId,
       leaseId: `lease-${workId}`,
-      grantRevision: this.storageRevision(host, modelRevision),
+      grantRevision: this.grants.toStorage(host, modelRevision),
     };
   }
 
@@ -317,7 +330,6 @@ export class StorageWorld {
     modelRevision: number,
     effectKind: "launch" | "external-write",
   ) {
-    await this.ensureHost(host);
     const claim = this.claimFor(host, attempt, modelRevision);
     const reservationId = hex(next);
     const shape =
@@ -338,18 +350,16 @@ export class StorageWorld {
       attempt: ATTEMPT_NO,
       ...shape,
     };
-    const result = await this.measured(() =>
-      this.hub.reserveEffect({
-        ...this.base(claim),
-        ...spec,
-        reservationId,
-        id: `reserve-${index}`,
-        idempotencyKey: `reserve-${index}`,
-        effectDigest: canonicalDigest(spec),
-        exclusiveTargets: [branch],
-        evidenceDeadlineAtMs: EVIDENCE_DEADLINE_MS,
-      }),
-    );
+    const result = await this.hub.reserveEffect({
+      ...this.base(claim),
+      ...spec,
+      reservationId,
+      id: `reserve-${index}`,
+      idempotencyKey: `reserve-${index}`,
+      effectDigest: canonicalDigest(spec),
+      exclusiveTargets: [branch],
+      evidenceDeadlineAtMs: EVIDENCE_DEADLINE_MS,
+    });
     if (result.ok)
       this.peer.reservations.set(next, {
         ...claim,
@@ -387,31 +397,16 @@ export class StorageWorld {
 
   async consume(index: number, id: number, invocation: number) {
     const res = this.reservationOf(id);
-    const reservationId = hex(id);
-    const invocationId = hex(invocation);
-    const journal = {
-      instanceId: initial.instanceId,
-      hostId: hostIdOf(res.host),
-      incarnation: BOOT,
-    };
-    const link = chainLink(
-      1,
-      journalGenesis(journal),
-      "consume-pending",
-      reservationId,
-      invocationId,
-    );
-    const result = await this.measured(() =>
-      this.hub.consumeEffect({
-        ...this.base(res),
-        id: `consume-${index}`,
-        reservationId,
-        invocationId,
-        journalTipSeq: link.seq,
-        journalTipDigest: link.entryDigest,
-        anchorExtension: [link],
-      }),
-    );
+    const link = consumePending(res.host, id, invocation);
+    const result = await this.hub.consumeEffect({
+      ...this.base(res),
+      id: `consume-${index}`,
+      reservationId: hex(id),
+      invocationId: hex(invocation),
+      journalTipSeq: link.seq,
+      journalTipDigest: link.entryDigest,
+      anchorExtension: [link],
+    });
     if (result.ok) {
       res.receipt = result.value as AdmissionReceipt;
       res.pending = link;
@@ -434,61 +429,22 @@ export class StorageWorld {
 
   // -- settlement -----------------------------------------------------------
 
-  private attestation(res: Reserved, link: Link): LocalBurnAttestation {
-    const terminal = res.burned;
-    const fields: Omit<LocalBurnAttestation, "signature"> = {
-      instanceId: initial.instanceId,
-      hostId: hostIdOf(res.host),
-      incarnation: BOOT,
-      kind: "local-burn-attestation",
-      reservationId: link.reservationId,
-      invocationId: link.invocationId,
-      baseAnchorSeq: link.seq,
-      baseAnchorDigest: link.entryDigest,
-      anchoredTipSeq: link.seq,
-      anchoredTipDigest: link.entryDigest,
-      journalSeq: terminal?.seq ?? link.seq,
-      journalPrevDigest: link.entryDigest,
-      checkpointKind: "os-monotonic-counter",
-      checkpointSeq: terminal?.seq ?? link.seq,
-      checkpointTipDigest: terminal?.entryDigest ?? link.entryDigest,
-      chainProof: terminal ? [terminal] : [],
-      burnedAtMs: terminal?.recordedAtMs ?? link.recordedAtMs,
-    };
-    const signature = sign(
-      null,
-      this.module.burnAttestationBytes(fields),
-      this.key.privateKey,
-    ).toString("base64url");
-    return { ...fields, signature };
-  }
-
-  private proofFor(res: Reserved, link: Link, evidence: string) {
-    if (evidence === "bare-absence-read")
-      return { kind: "bare-absence-read" } as unknown as LocalBurnAttestation;
-    return this.attestation(res, link);
-  }
-
-  private settlement(res: Reserved, invocation: number, index: number) {
-    const link =
-      res.pending ??
-      chainLink(
-        1,
-        journalGenesis({
-          instanceId: initial.instanceId,
-          hostId: hostIdOf(res.host),
-          incarnation: BOOT,
-        }),
-        "consume-pending",
-        hex(res.id),
-        hex(invocation),
-      );
+  /** What a settlement names. The host presents the grant it holds now, or the
+      one it reserved under when it holds none. An attempt other than the
+      reservation's own is sent as another attempt of the same work order. */
+  private settlement(
+    index: number,
+    res: Reserved,
+    invocation: number,
+    attempt: number,
+  ) {
+    const grantRevision = this.grants.enabled(res.host) ?? res.grantRevision;
     return {
-      ...this.base(res),
+      ...this.base({ ...res, grantRevision }),
+      attempt: attempt === res.attempt ? ATTEMPT_NO : ATTEMPT_NO + 1,
       id: `settle-${index}`,
       reservationId: hex(res.id),
       invocationId: hex(invocation),
-      link,
     };
   }
 
@@ -500,31 +456,27 @@ export class StorageWorld {
     evidence: string,
   ) {
     const res = this.reservationOf(id);
-    const { link, ...request } = this.settlement(res, invocation, index);
-    const publicKey: KeyObject = this.key.publicKey;
-    void attempt;
-    return this.measured(() =>
-      this.hub.reconcileLocalBurn({
-        ...request,
-        proof: this.proofFor(res, link, evidence),
-        publicKey,
-      }),
-    );
+    return this.hub.reconcileLocalBurn({
+      ...this.settlement(index, res, invocation, attempt),
+      proof: this.burns.proofFor(res, invocation, evidence),
+      publicKey: this.burns.publicKey,
+    });
   }
 
   async escalate(index: number, id: number, invocation: number) {
     const res = this.reservationOf(id);
-    const { link: _link, ...request } = this.settlement(res, invocation, index);
-    return this.measured(() => this.hub.escalateEffect(request));
+    return this.hub.escalateEffect(
+      this.settlement(index, res, invocation, res.attempt),
+    );
   }
 
-  effectsSince(before: PeerCounts): EffectsFacet {
+  effectsSince({ counts, logEntries }: StepStart): EffectsFacet {
     const { receipts, handoffs, launches } = this.peer.counts;
     return {
-      logAppended: this.headMoved,
-      receipts: receipts - before.receipts,
-      handoffs: handoffs - before.handoffs,
-      launches: launches - before.launches,
+      logAppended: this.log.entries() > logEntries,
+      receipts: receipts - counts.receipts,
+      handoffs: handoffs - counts.handoffs,
+      launches: launches - counts.launches,
     };
   }
 }

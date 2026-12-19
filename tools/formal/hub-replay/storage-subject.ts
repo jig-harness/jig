@@ -1,216 +1,33 @@
 // The real SQLite storage as a replay layer. Each operation of the model is
 // answered by storage, driven by the harness (host, network and clock
 // actions, with the storage state read back), or owed by the issue that will
-// build it. The storage module is a constructor argument so a mutated build
+// build it (storage-rules.ts). The storage module is a constructor argument so a mutated build
 // can be replayed with the same cases.
 
+import { isRecord } from "../../../lib/record.ts";
 import { recoveryFixture } from "../../design/hub-storage-recovery-fixture.ts";
 import type {
   HubEvent,
   Operation,
   StateSummary,
 } from "../hub-admission-types.ts";
-import { type AliasTable, refusal, unknownReservation } from "./aliases.ts";
-import type { ReplayCase, ReplayStep } from "./cases.ts";
+import { refusal } from "./aliases.ts";
+import type { ReplayCase } from "./cases.ts";
 import type { DecisionFacet, Observed } from "./compare.ts";
-import type {
-  Boundary,
-  OperationTable,
-  Owed,
-  ReplaySubject,
-  Session,
-  StepContext,
-} from "./subject.ts";
+import {
+  STORAGE_ALIASES,
+  STORAGE_GAPS,
+  STORAGE_OPERATIONS,
+  STORAGE_PROJECTIONS,
+  storageBoundary,
+  storageOwed,
+} from "./storage-rules.ts";
+import type { ReplaySubject, Session, StepContext } from "./subject.ts";
 import {
   type Result,
   StorageWorld,
   type StorageModule,
 } from "./storage-world.ts";
-
-const OWED_RESERVATION = 3560;
-const OWED_LEASES = 3559;
-const OWED_SESSIONS = 3532;
-const OWED_RESTORE = 3534;
-
-const owed = (issue: number, reason: string) =>
-  ({ mode: "owed", issue, reason }) as const;
-
-/** How storage handles each operation of the model. */
-export const STORAGE_OPERATIONS = {
-  "grant.revoke": { mode: "answered" },
-  "grant.issue": { mode: "answered" },
-  "host.hello": owed(
-    OWED_SESSIONS,
-    "host sessions and incarnations have no storage operation",
-  ),
-  "restore.fence": owed(
-    OWED_RESTORE,
-    "the restore fence has no storage operation",
-  ),
-  "restore.open": owed(
-    OWED_RESTORE,
-    "opening after a restore has no storage operation",
-  ),
-  "work.claim": { mode: "answered" },
-  "lease.renew": owed(OWED_LEASES, "lease renewal has no storage operation"),
-  "lease.release": owed(OWED_LEASES, "lease release has no storage operation"),
-  "lease.expire": { mode: "driven" },
-  "effect.reserve": { mode: "answered" },
-  "effect.consume": { mode: "answered" },
-  "effect.admitted": { mode: "answered" },
-  "network.lose-reply": { mode: "driven" },
-  "hub.crash": { mode: "driven" },
-  "hub.recover": { mode: "driven" },
-  "host.record-handoff": { mode: "driven" },
-  "host.burn-unused": { mode: "driven" },
-  "host.crash": { mode: "driven" },
-  "host.launch": { mode: "driven" },
-  "host.runtime-fence": owed(
-    OWED_RESERVATION,
-    "runtime-fence evidence has no storage operation",
-  ),
-  "hub.verify-sender-exclusion": owed(
-    OWED_RESERVATION,
-    "external-write exclusion checks have no storage operation",
-  ),
-  "hub.verify-destination-exclusion": owed(
-    OWED_RESERVATION,
-    "external-write exclusion checks have no storage operation",
-  ),
-  "hub.confirm-authoritative-absent": owed(
-    OWED_RESERVATION,
-    "authoritative reads have no storage operation",
-  ),
-  "hub.confirm-authoritative-applied": owed(
-    OWED_RESERVATION,
-    "authoritative reads have no storage operation",
-  ),
-  "effect.reconcile": { mode: "answered" },
-  "effect.escalate": { mode: "answered" },
-  "effect.abandon": owed(
-    OWED_RESERVATION,
-    "abandoning a reservation has no storage operation",
-  ),
-  "admin.effect.resolve": owed(
-    OWED_RESERVATION,
-    "administrator resolution has no storage operation",
-  ),
-} as const satisfies OperationTable;
-
-/** Storage refusal codes read as the model's, one table per operation. */
-export const STORAGE_ALIASES: AliasTable = {
-  "work.claim": [
-    {
-      from: "exclusive-target-conflict",
-      to: "exclusivity-held",
-      reason:
-        "the target is held by an earlier attempt, as the model's exclusivity",
-    },
-  ],
-  "effect.reserve": [
-    {
-      from: "exclusive-target-conflict",
-      to: "exclusivity-held",
-      reason:
-        "the target is already held by a reservation, as the model's exclusivity",
-    },
-    {
-      from: "grant-stale",
-      to: "lease-lost",
-      when: (previous) => previous.lease === null,
-      reason:
-        "the model ends a lease when its grant is revoked; storage keeps the attempt and fences it by grant revision",
-    },
-  ],
-  "effect.consume": [
-    {
-      from: "reservation-expired",
-      to: "lease-lost",
-      reason:
-        "a reservation never outlives its lease, so a lapse past it is the lease ending",
-    },
-    {
-      from: "grant-stale",
-      to: "invalid-request",
-      when: unknownReservation,
-      reason:
-        "storage checks the grant before it looks a reservation up; the model checks that the reservation exists first",
-    },
-    {
-      from: "lease-lost",
-      to: "invalid-request",
-      when: unknownReservation,
-      reason:
-        "storage binds a reservation to its host and attempt, so one it cannot bind reads as a lost lease",
-    },
-  ],
-  "effect.admitted": [
-    {
-      from: "duplicate-operation",
-      to: "no-reply-right",
-      reason:
-        "a receipt is signed once; a spent or lost one has no right to a reply",
-    },
-  ],
-};
-
-const EVIDENCE_SETTLED: Record<string, { state: string; evidence: string }> = {
-  "local-burn-attestation": {
-    state: "confirmed-absent",
-    evidence: "local-burn-attestation",
-  },
-};
-const STORAGE_EVIDENCE = new Set([
-  "local-burn-attestation",
-  "bare-absence-read",
-]);
-
-/** Whether the model's state before a step leaves a receipt that storage
-    would refuse to sign: the grant it was issued under or its lease ended. */
-function withheldReceipt(step: ReplayStep, previous: StateSummary) {
-  if (
-    step.event.op !== "effect.admitted" ||
-    step.decision.kind !== "receipt-issued"
-  )
-    return undefined;
-  const res = previous.reservations[step.event.reservation ?? -1];
-  if (!res) return undefined;
-  const host = previous.hosts.find((h) => h.host === res.host);
-  const grantEnded = host?.enabledRevision !== res.grantRevision;
-  const leaseEnded = previous.lease === null || previous.lease.id !== res.lease;
-  if (!grantEnded && !leaseEnded) return undefined;
-  const code = grantEnded ? "grant-stale" : "invalid-input";
-  return {
-    name: "receipt withheld",
-    expected: { kind: "withheld", code },
-  } satisfies Boundary;
-}
-
-function owedByContext(
-  step: ReplayStep,
-  previous: StateSummary,
-): Owed | undefined {
-  const { event, decision } = step;
-  if (
-    event.op === "work.claim" &&
-    decision.kind === "claimed" &&
-    previous.reservations.length > 0
-  )
-    return {
-      issue: OWED_LEASES,
-      reason:
-        "the model grants a claim after an earlier attempt ended; storage has no operation that ends an attempt",
-    };
-  if (
-    event.op === "effect.reconcile" &&
-    !STORAGE_EVIDENCE.has(event.evidence ?? "")
-  )
-    return {
-      issue: OWED_RESERVATION,
-      reason: `${event.evidence} evidence has no storage operation`,
-    };
-  return undefined;
-}
 
 type Handler = (
   world: StorageWorld,
@@ -222,6 +39,10 @@ const need = (value: number | undefined): number => {
 };
 const answer = (result: Result, accepted: string, ctx: StepContext) =>
   result.ok ? { kind: accepted } : refusal(STORAGE_ALIASES, result.code, ctx);
+
+/** The state storage says it settled an effect in. */
+const settledState = (value: unknown) =>
+  isRecord(value) ? String(value.state) : "unknown";
 
 const HANDLERS: Partial<Record<Operation, Handler>> = {
   "grant.issue": async (w, ctx) =>
@@ -303,10 +124,8 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       need(event.attempt),
       evidence,
     );
-    const settled = EVIDENCE_SETTLED[evidence];
-    if (result.ok && settled) return { kind: "settled", ...settled };
     return result.ok
-      ? { kind: "unexpected-settlement" }
+      ? { kind: "settled", state: settledState(result.value), evidence }
       : refusal(STORAGE_ALIASES, result.code, ctx);
   },
   "effect.escalate": async (w, ctx) => {
@@ -380,15 +199,16 @@ class StorageSession implements Session {
     const handler = HANDLERS[ctx.step.event.op];
     if (!handler)
       throw new Error(`No storage handler for ${ctx.step.event.op}`);
-    const before = { ...world.peer.counts };
-    world.beginStep();
+    await world.prepare(ctx.step.event);
+    const start = world.beginStep();
     const decision = await handler(world, ctx);
-    if (ctx.boundary) return { decision };
+    const effects = world.effectsSince(start);
+    if (ctx.boundary) return { decision, effects };
     return {
       decision,
       state: world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),
       durable: world.reader.readDurable(),
-      effects: world.effectsSince(before),
+      effects,
     };
   }
 
@@ -405,14 +225,18 @@ export function storageSubject(
   return {
     name,
     operations: STORAGE_OPERATIONS,
-    owedByContext,
-    boundaryAt: withheldReceipt,
+    aliases: STORAGE_ALIASES,
+    fieldGaps: STORAGE_GAPS,
+    projections: STORAGE_PROJECTIONS,
+    owedByContext: storageOwed,
+    boundaryAt: storageBoundary,
     async open(replayCase: ReplayCase): Promise<Session> {
       const fixture = recoveryFixture();
       const world = new StorageWorld(module, fixture);
       try {
         await world.start(replayCase.initial);
       } catch (error) {
+        world.close();
         fixture[Symbol.dispose]();
         throw error;
       }

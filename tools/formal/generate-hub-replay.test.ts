@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
   evidenceProblems,
   FIXTURE_PATH,
   type ReplayFixture,
+  verdictOf,
 } from "./generate-hub-replay.ts";
 import {
   canonicalJson,
@@ -13,6 +16,7 @@ import {
 } from "./hub-replay/cases.ts";
 import {
   compareModels,
+  exitFailure,
   firstDifference,
   type QuintStep,
   runQuintReplay,
@@ -83,6 +87,69 @@ describe("the recorded Quint evidence", () => {
     expect(evidenceProblems(root, broken).join("\n")).toContain(
       `Step 1 of ${firstCase(broken).name} differs from Lean's answer`,
     );
+  });
+});
+
+describe("an unreadable fixture", () => {
+  const problemsWith = (text: string | undefined) => {
+    const at = mkdtempSync(join(tmpdir(), "jig-replay-fixture-"));
+    try {
+      const path = join(at, FIXTURE_PATH);
+      mkdirSync(dirname(path), { recursive: true });
+      if (text !== undefined) writeFileSync(path, text);
+      return evidenceProblems(at).join("\n");
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  };
+
+  test("keeps the reason it cannot be read", () => {
+    expect(problemsWith(undefined)).toContain("ENOENT");
+    expect(problemsWith("{ not json")).toMatch(/unreadable \(.*JSON/);
+  });
+
+  test("does not hide a disagreement between Lean and Quint", () => {
+    const answers = leanAsQuint();
+    const step = answers[0]?.[0];
+    if (!step) throw new Error("no step");
+    const quint = { version: "0", elapsedMs: 0, cases: answers };
+    expect(verdictOf(cases, quint, "missing")).toBeUndefined();
+    step.state.quarantine = !step.state.quarantine;
+    expect(verdictOf(cases, quint, "missing")).toMatchObject({
+      against: "lean",
+      first: { case: cases[0]?.name, step: 0, facet: "state" },
+    });
+  });
+
+  test("a stale recorded step is reported against the fixture", () => {
+    const broken = copy();
+    firstCase(broken).steps[1] = "f".repeat(64);
+    const quint = { version: "0", elapsedMs: 0, cases: leanAsQuint() };
+    expect(verdictOf(cases, quint, fixture)).toBeUndefined();
+    expect(verdictOf(cases, quint, broken)).toMatchObject({
+      against: "fixture",
+      first: { step: 1 },
+    });
+  });
+});
+
+describe("a Quint process that gives no answer", () => {
+  test("is a timeout only when its time ran out", () => {
+    const late = exitFailure(
+      { exitCode: null, signalCode: "SIGTERM", exitedDueToTimeout: true },
+      "log",
+    );
+    expect(late).toMatchObject({ code: "quint-timeout" });
+    const killed = exitFailure(
+      { exitCode: null, signalCode: "SIGKILL" },
+      "log",
+    );
+    expect(killed).toMatchObject({ code: "quint-run-failed" });
+    expect(killed?.message).toContain("the signal SIGKILL");
+    expect(exitFailure({ exitCode: 3 }, "log")?.message).toContain(
+      "exited with 3",
+    );
+    expect(exitFailure({ exitCode: 0 }, "log")).toBeUndefined();
   });
 });
 

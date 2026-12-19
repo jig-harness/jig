@@ -938,7 +938,7 @@ areas:
         command: "bun tools/formal/generate-hub-replay.ts --write"
         check: "bun tools/formal/generate-hub-replay.ts --check"
         notes: >-
-          Digests of what the independent Quint decision model answers for
+          Digests of what the Quint restatement of the Lean model answers for
           every recorded Lean case, refusals included. The input check runs
           without Quint and compares each digest with Lean's answer. The
           formal proof job also runs the pinned Quint and fails on any
@@ -953,7 +953,8 @@ areas:
         command: "bun tools/formal/check-hub-replay.ts --write"
         check: "bun tools/formal/check-hub-replay.ts"
         notes: >-
-          Failing traces of each seeded fault beside the passing replay of the
+          How far each layer replays each case and where it stops, and the
+          failing trace of each seeded fault beside the passing replay of the
           same case. The check replays every case through the contract subject
           and the real storage, so it also fails on any disagreement.
 

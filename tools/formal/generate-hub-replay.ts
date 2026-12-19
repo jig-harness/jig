@@ -1,5 +1,5 @@
-// Replays the Lean model's recorded cases through the independent Quint
-// decision model (formal/quint/replay/hubAdmission.qnt) and keeps compact
+// Replays the Lean model's recorded cases through the Quint restatement of its
+// transition (formal/quint/replay/hubAdmission.qnt) and keeps compact
 // digests of the agreed answers in tools/formal/fixtures/hub-replay-quint.json.
 //
 //   --write   run Quint, refuse to write on any disagreement with Lean
@@ -65,8 +65,9 @@ export function buildFixture(
 function readFixture(at: string): ReplayFixture | string {
   try {
     return JSON.parse(readFileSync(join(at, FIXTURE_PATH), "utf8"));
-  } catch {
-    return `${FIXTURE_PATH} is missing or unreadable. Regenerate with --write.`;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return `${FIXTURE_PATH} is missing or unreadable (${reason}). Regenerate with --write.`;
   }
 }
 
@@ -209,30 +210,34 @@ function reportDisagreement(
   return path;
 }
 
+/** What a fresh Quint run disagrees with: Lean first, whatever the state of the
+    fixture, then the recorded fixture. */
+export function verdictOf(
+  cases: readonly ReplayCase[],
+  quint: QuintReplay,
+  fixture: ReplayFixture | string,
+): { against: "lean" | "fixture"; first: Disagreement } | undefined {
+  const [lean] = compareModels(cases, quint.cases);
+  if (lean) return { against: "lean", first: lean };
+  if (typeof fixture === "string") return undefined;
+  const [recorded] = fixtureDisagreements(fixture, cases, quint);
+  return recorded && { against: "fixture", first: recorded };
+}
+
 async function verify(at: string): Promise<boolean> {
   const cases = loadReplayCasesSync(at);
   const quint = await runQuintReplay(at, cases);
-  const lean = compareModels(cases, quint.cases);
   const fixture = readFixture(at);
-  const recorded =
-    typeof fixture === "string"
-      ? []
-      : fixtureDisagreements(fixture, cases, quint);
-  const first = lean[0] ?? recorded[0];
   console.log(
     `quint ${quint.version}: ${counts(cases)}, ${quint.elapsedMs} ms`,
   );
-  if (typeof fixture === "string") console.log(fixture);
-  if (!first || typeof fixture === "string")
-    return !first && typeof fixture !== "string";
-  const path = reportDisagreement(
-    at,
-    cases,
-    quint,
-    lean[0] ? "lean" : "fixture",
-    first,
+  if (typeof fixture === "string") console.error(fixture);
+  const found = verdictOf(cases, quint, fixture);
+  if (!found) return typeof fixture !== "string";
+  const path = reportDisagreement(at, cases, quint, found.against, found.first);
+  console.error(
+    `${describe(found.first)}\nwrote ${path}\nreproduce: ${REPRODUCE}`,
   );
-  console.error(`${describe(first)}\nwrote ${path}\nreproduce: ${REPRODUCE}`);
   return false;
 }
 

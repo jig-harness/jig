@@ -5,12 +5,15 @@
 // happen; this module projects that into what a layer can be asked, and
 // reports each difference with the case, step, event and facet. A facet a
 // layer cannot observe for an operation is left out of its observation and
-// named in the report, never treated as equal.
+// named in the report, never treated as equal; a single field it cannot show is
+// declared the same way (fields.ts).
 
-import type {
-  HubDecision,
-  HubEvent,
-  StateSummary,
+import {
+  type HubDecision,
+  type HubEvent,
+  OPEN_STATES,
+  type ReservationState,
+  type StateSummary,
 } from "../hub-admission-types.ts";
 import { canonicalJson, type ReplayCase, type ReplayStep } from "./cases.ts";
 
@@ -29,18 +32,37 @@ export interface DecisionFacet {
   exclusivityStillHeld?: boolean;
 }
 
+/** A grant revision in the model's numbering. A text value is a stored revision
+    that stands for no model revision, so it never equals the model's. */
+export type Revision = number | string;
+
 /** What the Hub serves now: each host's enabled grant revision, the live
     lease and each reservation's phase. */
 export interface StateFacet {
-  grants: { host: number; enabled: number | null }[];
+  grants: { host: number; enabled: Revision | null }[];
   lease: { attempt: number; host: number } | null;
   reservations: { id: number; phase: string }[];
 }
 
+/** A stored reservation. The optional fields are the ones a layer may declare
+    it cannot show. */
+export interface ReservationRecord {
+  id: number;
+  state: string;
+  invocation: number | null;
+  attempt: number;
+  host: number;
+  effectKind: string;
+  grantRevision?: Revision | null;
+  evidence?: string | null;
+}
+
 /** What survives a crash, read back from stored records. */
 export interface DurableFacet {
-  lease: { attempt: number; host: number } | null;
-  reservations: { id: number; state: string; invocation: number | null }[];
+  lease: { attempt: number; host: number; grantRevision?: Revision } | null;
+  reservations: ReservationRecord[];
+  /** The admitted effect that holds the exclusive target, if any. */
+  targetHeldBy?: number | null;
 }
 
 /** What this one step did outside the served state: whether it appended to
@@ -129,17 +151,29 @@ function stateFacet(state: StateSummary): StateFacet {
   };
 }
 
+const isOpen = (state: ReservationState) => OPEN_STATES.has(state);
+
 function durableFacet(state: StateSummary): DurableFacet {
   return {
     lease:
       state.lease === null
         ? null
-        : { attempt: state.lease.attempt, host: state.lease.host },
+        : {
+            attempt: state.lease.attempt,
+            host: state.lease.host,
+            grantRevision: state.lease.grantRevision,
+          },
     reservations: state.reservations.map((r) => ({
       id: r.id,
       state: r.state,
       invocation: r.invocation,
+      attempt: r.attempt,
+      host: r.host,
+      effectKind: r.effectKind,
+      grantRevision: r.grantRevision,
+      evidence: r.evidence,
     })),
+    targetHeldBy: state.reservations.find((r) => isOpen(r.state))?.id ?? null,
   };
 }
 

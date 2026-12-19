@@ -1,6 +1,756 @@
 {
-  "$comment": "Failing traces of each seeded fault beside the passing replay of the same case, for the model, the contract stand-in and the real storage. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
-  "casesSha256": "2079b7603a8bc02c153cf211d56c8ad77ed257cb45cdc6bbbf5b5c44a733a9ba",
+  "$comment": "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
+  "casesSha256": "7133244140f6cb7f66d079571623bc94c4db9190d154422d109aadd1c3917989",
+  "coverage": {
+    "successful_launch": {
+      "contract": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 10,
+        "stopsAt": {
+          "step": 8,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 10,
+        "stopsAt": {
+          "step": 6,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "lost_reply_crash_recover": {
+      "contract": {
+        "status": "full",
+        "replayed": 12,
+        "total": 12
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 12,
+        "total": 12
+      }
+    },
+    "duplicate_receipt": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "stale_grant_race": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 5,
+        "total": 8,
+        "stopsAt": {
+          "step": 5,
+          "operation": "work.claim",
+          "issue": 3559
+        }
+      }
+    },
+    "revoked_lease_cannot_reserve": {
+      "contract": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      }
+    },
+    "reserve_under_widened_grant": {
+      "contract": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      }
+    },
+    "reclaimed_attempt_number": {
+      "contract": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 7,
+        "stopsAt": {
+          "step": 2,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 7,
+        "stopsAt": {
+          "step": 2,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      }
+    },
+    "widened_grant_live_lease": {
+      "contract": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      }
+    },
+    "incarnation_fence": {
+      "contract": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 6,
+        "stopsAt": {
+          "step": 2,
+          "operation": "host.hello",
+          "issue": 3532
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 6,
+        "stopsAt": {
+          "step": 2,
+          "operation": "host.hello",
+          "issue": 3532
+        }
+      }
+    },
+    "quarantine": {
+      "contract": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 11,
+        "stopsAt": {
+          "step": 2,
+          "operation": "restore.fence",
+          "issue": 3534
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 11,
+        "stopsAt": {
+          "step": 2,
+          "operation": "restore.fence",
+          "issue": 3534
+        }
+      }
+    },
+    "premature_restore_open": {
+      "contract": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 7,
+        "stopsAt": {
+          "step": 2,
+          "operation": "restore.fence",
+          "issue": 3534
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 7,
+        "stopsAt": {
+          "step": 2,
+          "operation": "restore.fence",
+          "issue": 3534
+        }
+      }
+    },
+    "competing_attempts": {
+      "contract": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      }
+    },
+    "two_effects_one_attempt": {
+      "contract": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      }
+    },
+    "reserve_after_consume": {
+      "contract": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 4,
+        "total": 4
+      }
+    },
+    "rival_after_lease_expiry": {
+      "contract": {
+        "status": "partial",
+        "replayed": 7,
+        "total": 8,
+        "stopsAt": {
+          "step": 7,
+          "operation": "work.claim",
+          "issue": 3560
+        }
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "uncertain_bare_read": {
+      "contract": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 9,
+        "stopsAt": {
+          "step": 8,
+          "operation": "work.claim",
+          "issue": 3560
+        }
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 9,
+        "total": 9
+      }
+    },
+    "runtime_fence_after_launch": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 8,
+        "stopsAt": {
+          "step": 6,
+          "operation": "host.runtime-fence",
+          "issue": 3560
+        }
+      }
+    },
+    "runtime_fence_before_launch": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 5,
+        "total": 8,
+        "stopsAt": {
+          "step": 5,
+          "operation": "host.runtime-fence",
+          "issue": 3560
+        }
+      }
+    },
+    "launch_started_evidence": {
+      "contract": {
+        "status": "partial",
+        "replayed": 10,
+        "total": 11,
+        "stopsAt": {
+          "step": 10,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 5,
+        "total": 11,
+        "stopsAt": {
+          "step": 5,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "post_launch_absent_refused": {
+      "contract": {
+        "status": "partial",
+        "replayed": 10,
+        "total": 11,
+        "stopsAt": {
+          "step": 10,
+          "operation": "admin.effect.resolve",
+          "issue": 3560
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 11,
+        "stopsAt": {
+          "step": 6,
+          "operation": "hub.verify-sender-exclusion",
+          "issue": 3560
+        }
+      }
+    },
+    "launch_started_report_lost": {
+      "contract": {
+        "status": "full",
+        "replayed": 9,
+        "total": 9
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 7,
+        "total": 9,
+        "stopsAt": {
+          "step": 7,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "escalate_operator_resolution": {
+      "contract": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 18,
+        "stopsAt": {
+          "step": 8,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 7,
+        "total": 18,
+        "stopsAt": {
+          "step": 7,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "late_result_older_attempt": {
+      "contract": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 16,
+        "stopsAt": {
+          "step": 6,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 16,
+        "stopsAt": {
+          "step": 6,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      }
+    },
+    "external_write_applied": {
+      "contract": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 8,
+        "stopsAt": {
+          "step": 6,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 5,
+        "total": 8,
+        "stopsAt": {
+          "step": 5,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "external_write_destination_fence": {
+      "contract": {
+        "status": "partial",
+        "replayed": 11,
+        "total": 12,
+        "stopsAt": {
+          "step": 11,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 5,
+        "total": 12,
+        "stopsAt": {
+          "step": 5,
+          "operation": "host.runtime-fence",
+          "issue": 3560
+        }
+      }
+    },
+    "third_host_launch": {
+      "contract": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 9,
+        "stopsAt": {
+          "step": 8,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 6,
+        "total": 9,
+        "stopsAt": {
+          "step": 6,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "claim_after_revocation": {
+      "contract": {
+        "status": "full",
+        "replayed": 3,
+        "total": 3
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 3,
+        "stopsAt": {
+          "step": 2,
+          "operation": "work.claim",
+          "issue": 3559
+        }
+      }
+    },
+    "claim_after_expiry": {
+      "contract": {
+        "status": "full",
+        "replayed": 3,
+        "total": 3
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 2,
+        "total": 3,
+        "stopsAt": {
+          "step": 2,
+          "operation": "work.claim",
+          "issue": 3559
+        }
+      }
+    },
+    "settle_after_revocation": {
+      "contract": {
+        "status": "full",
+        "replayed": 6,
+        "total": 6
+      },
+      "storage": {
+        "status": "boundary",
+        "replayed": 6,
+        "total": 6,
+        "boundary": {
+          "step": 5,
+          "name": "settlement refused after revocation"
+        }
+      }
+    },
+    "settle_after_regrant": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "escalate_twice": {
+      "contract": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      }
+    },
+    "reconcile_wrong_attempt": {
+      "contract": {
+        "status": "full",
+        "replayed": 6,
+        "total": 6
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 6,
+        "total": 6
+      }
+    },
+    "interleave_expire_after_reserve": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_expire_after_consume": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "boundary",
+        "replayed": 5,
+        "total": 7,
+        "boundary": {
+          "step": 4,
+          "name": "receipt withheld"
+        }
+      }
+    },
+    "interleave_expire_after_reply": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_expire_after_handoff": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_revoke_after_reserve": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_revoke_after_consume": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "boundary",
+        "replayed": 5,
+        "total": 7,
+        "boundary": {
+          "step": 4,
+          "name": "receipt withheld"
+        }
+      }
+    },
+    "interleave_revoke_after_reply": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_revoke_after_handoff": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_hub_crash_after_reserve": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "interleave_hub_crash_after_consume": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "interleave_hub_crash_after_reply": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "interleave_hub_crash_after_handoff": {
+      "contract": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 8,
+        "total": 8
+      }
+    },
+    "interleave_host_crash_after_reserve": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_host_crash_after_consume": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_host_crash_after_reply": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    },
+    "interleave_host_crash_after_handoff": {
+      "contract": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 7,
+        "total": 7
+      }
+    }
+  },
   "faults": [
     {
       "fault": "anyGrant",
@@ -81,15 +831,22 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "reserved",
-                  "invocation": null
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": null
             },
             "effects": {
               "logAppended": false,
@@ -124,15 +881,22 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": true,
@@ -262,15 +1026,21 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "reserved",
-                  "invocation": null
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": null
             },
             "effects": {
               "logAppended": false,
@@ -305,15 +1075,21 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": true,
@@ -500,9 +1276,15 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -542,9 +1324,15 @@
                 {
                   "id": 0,
                   "state": "confirmed-absent",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": "runtime-fence"
                 }
-              ]
+              ],
+              "targetHeldBy": null
             },
             "effects": {
               "logAppended": true,
@@ -781,9 +1569,14 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -794,7 +1587,9 @@
           },
           "observed": {
             "decision": {
-              "kind": "unexpected-settlement"
+              "kind": "settled",
+              "state": "confirmed-absent",
+              "evidence": "bare-absence-read"
             },
             "state": {
               "grants": [
@@ -821,9 +1616,14 @@
                 {
                   "id": 0,
                   "state": "confirmed-absent",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": null
             },
             "effects": {
               "logAppended": true,
@@ -981,7 +1781,10 @@
                 {
                   "id": 0,
                   "state": "reserved",
-                  "invocation": null
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch"
                 }
               ]
             },
@@ -1024,7 +1827,10 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch"
                 }
               ]
             },
@@ -1165,7 +1971,10 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch"
                 }
               ]
             },
@@ -1212,7 +2021,10 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 8
+                  "invocation": 8,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch"
                 }
               ]
             },
@@ -1416,15 +2228,22 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -1458,15 +2277,22 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -1731,15 +2557,21 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -1773,15 +2605,21 @@
             "durable": {
               "lease": {
                 "attempt": 1,
-                "host": 1
+                "host": 1,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -2029,9 +2867,15 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -2069,15 +2913,22 @@
             "durable": {
               "lease": {
                 "attempt": 2,
-                "host": 2
+                "host": 2,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1,
+                  "evidence": null
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": true,
@@ -2306,9 +3157,14 @@
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": 0
             },
             "effects": {
               "logAppended": false,
@@ -2346,15 +3202,21 @@
             "durable": {
               "lease": {
                 "attempt": 2,
-                "host": 2
+                "host": 2,
+                "grantRevision": 1
               },
               "reservations": [
                 {
                   "id": 0,
                   "state": "possibly-started",
-                  "invocation": 7
+                  "invocation": 7,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
                 }
-              ]
+              ],
+              "targetHeldBy": null
             },
             "effects": {
               "logAppended": true,
