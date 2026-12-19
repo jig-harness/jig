@@ -31,9 +31,12 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { errnoCode, JigError, swallow } from "./errors.ts";
+import { jigHome, nonEmpty } from "./jig-home.ts";
 import { load } from "./yaml.ts";
+
+export { jigHome, nonEmpty } from "./jig-home.ts";
 
 /** The repository layer's file, relative to the repository root. */
 export const OVERLAY_RELPATH = ".config/jig.yaml";
@@ -301,22 +304,6 @@ export function isMapping(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-/**
- * A layer-selection variable's value, or undefined when it is unset or
- * blank: how every such variable (`JIG_HOME`, `JIG_OVERLAY`,
- * `JIG_USER_LAYER`) is read, here and by a reader that selects the layers of
- * another machine from that machine's environment.
- */
-export function nonEmpty(value: string | undefined): string | undefined {
-  return value === undefined || value.trim() === "" ? undefined : value;
-}
-
-/** The Jig home directory: `JIG_HOME`, else `~/.jig`. */
-export function jigHome(env: Env = process.env): string {
-  const explicit = nonEmpty(env.JIG_HOME);
-  return explicit === undefined ? join(homedir(), ".jig") : resolve(explicit);
 }
 
 /** The user layer's file. */

@@ -282,7 +282,11 @@ development and shipped as a version.
   dispatcher's include the ticks of the last day that ran with no tracker
   credential, `dispatch/lib/keyless-doctor.ts`), the
   last receipts and the repository's configuration fit, and names a fix for
-  each failure; it changes nothing.
+  each failure; it changes nothing. The separately installed standalone
+  harness has a launcher of its own, `runtime/standalone-harness.ts`. It
+  checks that program against its installation record before every start and
+  refuses a mismatch with exit 4
+  ([how](README.md#the-standalone-harness)); no skill or job starts it yet.
 - **Reasoned.** None. A person installs and checks, a person or a timer
   upgrades; no session is involved.
 - **If it fails.** A job that cannot find the installed copy stops with a

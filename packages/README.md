@@ -1,29 +1,28 @@
 # Workspace packages
 
-This directory holds the stand-in packages for Jig's hosted hub work. They
-ship nothing. They exist so the build checks (see
-[tools/packages](../tools/packages/README.md)) have real boundaries to
-exercise before any real runtime is built on top of them: a shared contract,
-the packages that consume it, handlers with proofs, and a map of who
-releases what.
+This directory holds the packages of Jig's hosted hub work: the
+[local harness](#the-local-harness), and stand-ins for the programs that are
+not built yet. None of them is published. The stand-ins exist so the build
+checks (see [tools/packages](../tools/packages/README.md)) have real
+boundaries to exercise: a shared contract, the packages that consume it,
+handlers with proofs, and a map of who releases what.
 
-The package entry points are stand-ins that report which protocol they were
-built against. The workspace also contains the hosted hub contract in
-`protocol` (below) and the [independent recovery log](hub/README.md) in
-`hub`. When the real package entry points land (the standalone
-harness, the hub server, the app, the dispatcher and the integration runtime,
-as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+A stand-in's entry point reports which protocol it was built against. The
+workspace also contains the hosted hub contract in `protocol` (below) and the
+[independent recovery log](hub/README.md) in `hub`. When the other real entry
+points land (the hub server, the app, the dispatcher and the integration
+runtime, as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes them), they replace these directories one at a time and keep the
 names, the boundary map and the tasks, so the checks carry over.
 
-| Package | Stand-in for | Release line |
+| Package | What it is, or stands in for | Release line |
 | --- | --- | --- |
 | `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
-| `harness` | The standalone local harness. | `harness-v` |
-| `hub` | The hub server. | `hub-v` |
-| `app` | The dashboard the hub serves. | `hub-v` |
-| `dispatcher` | The dispatcher on each execution host. | `hub-v` |
-| `integration` | The private integration runtime. | `hub-v` |
+| `harness` | The [standalone local harness](#the-local-harness), the real program. | `harness-v` |
+| `hub` | Stand-in: the hub server. | `hub-v` |
+| `app` | Stand-in: the dashboard the hub serves. | `hub-v` |
+| `dispatcher` | Stand-in: the dispatcher on each execution host. | `hub-v` |
+| `integration` | Stand-in: the private integration runtime. | `hub-v` |
 
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 `plugin/` refers to these packages, and the plugin's artifact is built without
@@ -52,6 +51,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   no scripts and no dependencies. The install test copies it to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
+  The harness is the one package whose bundle may import `node:child_process`
+  at all, because it starts the agent tools
+  ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
   proof mapping is the obligation `dispatcher.route-work-order` in
   `boundaries.json`, and its replay is `replay/route-work-order.test.ts`.
@@ -59,6 +61,174 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
 ignored by git. They must stay ignored: an output that is tracked becomes an
 input of the task that made it, and the cache stops matching.
+
+## The local harness
+
+`harness` is the one program behind Jig's local work: `jig`, a single
+executable that a person installs once, apart from any agent plugin. It does
+two things. For a dispatcher it carries out one *work order*: it checks the
+order and its evidence, starts the agent tool, checks what the tool left and
+returns a proposal. For a person without a hub it starts one of the plugin's
+workflows with that person's own credentials, once the repository is proven
+not to be managed by a hub. It publishes nothing itself, needs no dispatcher
+or hub to run, and reads the network only for that proof. No release of it is
+published yet, and no skill starts it yet.
+
+| Command | What it does |
+| --- | --- |
+| `jig stdio` | One session of the worker protocol on standard input and output. |
+| `jig run [--tool <id>] do-item\|drive-pr\|followup <arguments...>` | One workflow in the current checkout, without a hub. |
+| `jig run --request` | The same for a program: one JSON request in, one JSON answer out. |
+| `jig install ...` | Installs a release after checking its signature. |
+| `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
+| `jig version` | Its version and protocol. |
+
+Every command ends with one of these codes, and says why on standard error as
+`jig: <code>: <reason>`:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 1 | Refused, with a reason from the protocol's list. |
+| 2 | The input was malformed. |
+| 4 | The installed set is not the tested one; the message says how to reinstall it. |
+| 10 | Cancelled, superseded or asked to end, with nothing left running. |
+| 11 | A defect in the harness. |
+
+### What it trusts
+
+A release is a directory with the executable for each platform and
+`manifest.json`: the digest of every executable and the
+[lockfile](../GLOSSARY.md#release-manifest) of the agent plugins tested with
+it, signed with an Ed25519 key. `jig install` checks the signature against the
+public key it is given, copies the release into
+`~/.jig/harness/<manifest digest>/` and writes the
+[installation record](../GLOSSARY.md#installation-record) last, so an install
+that stops half way changes nothing. A release with a lower sequence number
+than the installed one is refused, and so is another release with the same
+number, or one signed with another key; installing the same release again
+repairs it. A record that cannot be read is never replaced: a person removes
+it to start over. The last two releases stay on disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
+has the form of both files.
+
+Every start checks the set again, offline: the record and the manifest are
+the user's own regular files (or root's) that nobody else can write to,
+outside every repository checkout and the current directory; the manifest is
+the one the record names and its signature holds; and the running program has
+the digest the manifest gives for this platform. So the harness does not
+start from the home directory itself, because the record is below it. Managed
+work also needs every installed agent plugin to have the digest in the
+lockfile; a local run only warns about a plugin that differs. The harness
+never looks a program up on `PATH`: the record names each agent tool, git and
+gh by absolute path. It refuses to start with `BUN_OPTIONS` or `NODE_OPTIONS`
+set, because both change the program that runs.
+
+### A work order
+
+One session carries one order:
+
+1. The first frame is the handshake. It names the manifest and harness digests
+   the dispatcher expects; another set ends the session with exit code 4.
+2. The session's working directory is the attempt's own directory. The order
+   names the checkout, the output directory and the frozen snapshot below it.
+   They must be apart, go through no link, and the output directory must be
+   empty. The snapshot must be read-only and have the order's digest,
+   revision, generation and commits.
+3. The agent tool that runs the order's model gets the instructions on its
+   standard input, with the snapshot named as untrusted data. Its output never
+   reaches the session.
+4. The agent lists its files in `jig-result.json`. The harness measures each
+   file itself, reads the structured ones against their schemas, and takes
+   every identity from the order, so an agent cannot claim a digest, a commit
+   or a thread. A review must answer exactly the assigned threads and findings
+   at their revisions, whether the order lists them or the snapshot of a
+   review page does.
+5. Before it proposes, it asks the dispatcher whether the evidence still
+   stands. A superseded revision ends the session without a proposal, and
+   evidence that says anything else than before is refused.
+
+A cancel for this attempt, the end of the input, a signal or the deadline ends
+the agent with everything it started, first by asking and then by force; so
+does a dispatcher that is killed, and a defect of the harness itself. What an
+agent starts is marked (`JIG_MANAGED_WORKER`), and under that mark the
+harness takes no order, starts no local run and installs nothing.
+
+The agent's environment is a short list of names: the paths and locale a
+program needs, a proxy, and the model account's own variables. Tokens for a
+forge or a tracker, an SSH agent and variables that load code are not on it,
+and git and gh are pointed away from the person's configuration.
+**Credentials kept in files are the dispatcher's to withhold:** the harness
+does not isolate the file system, so a dispatcher runs it as a user, or in a
+container, whose home holds none.
+
+### Without a hub
+
+`jig run` starts only when every forge remote of the checkout is proven
+unmanaged. There are exactly three proofs:
+
+- the owner's mode registry (`.jig-hub-authority`) has a record for this
+  repository that says `unmanaged`;
+- the registry can be read and holds neither a record for the repository nor
+  a default for the organization;
+- no registry is found, and the credential would have shown it: it is an
+  organization owner's token with the full `repo` scope, or an App
+  installation on all of the owner's repositories.
+
+Everything else is refused as `authority-unverified`: a record that says
+`managed`, a corrupt record, a default without a record, an answer that did
+not come, a redirect, a remote on a host the record does not name. The proof
+is read again at every start and never kept.
+
+Two things are **not** checked, because no operation to read them exists yet:
+
+- **The tracker.** The registry is looked up by the repository's owner. A
+  tracker project that a hub manages for other repositories is not noticed, so
+  a workflow that writes to a shared tracker can still meet a hub there.
+- **The registry's own protection.** The current content of the registry is
+  believed; its history and its branch rules are not read.
+
+The person's token comes from `GH_TOKEN` or `GITHUB_TOKEN`
+(`GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` for another host), else
+from the recorded gh, and goes only to the address the record names for that
+host.
+
+A skill uses `jig run --request`. The request is one line:
+
+```json
+{"schema":"jig-local-request/v1","id":"r1","workflow":"do-item","args":["#12"],"cwd":"/home/a/app"}
+```
+
+`tool` may name the agent tool; without it the first installed one runs. The
+answer is one line, and everything the tool prints goes to standard error:
+
+```json
+{"schema":"jig-local-result/v1","id":"r1","ok":true,"tool":"claude-code","exitCode":0}
+{"schema":"jig-local-result/v1","id":"r1","ok":false,"code":"authority-unverified","reason":"..."}
+```
+
+### Making a release
+
+```sh
+bun tools/packages/harness/release.ts --key <private key file> --sequence <n> \
+  --out <directory> --tool claude-code=<plugin root>
+```
+
+It compiles the harness for this platform, reads no `.env` or `bunfig.toml`
+at run time, writes the signed manifest and the public key, and publishes
+nothing. Where the release key is kept and how a release is published are not
+decided here.
+
+### Its tests
+
+They live in `tools/packages/harness/`. `end-to-end.test.ts` and
+`order-kinds.test.ts` compile the real program, install it in a clean home
+outside the checkout and talk to it as a dispatcher or a person does, against
+a stand-in agent and forge, with a `PATH` whose programs only record that they
+were run. `end-to-end.test.ts` also starts the program through the plugin's
+own launcher. The rest test one module each. The end-to-end suite takes about
+22 seconds, cold or warm: 1.5 to 3 seconds build and compile the program, and
+15 wait on purpose, for the protocol's own time limits. `order-kinds.test.ts`
+takes about 3 seconds.
 
 ## The hosted hub contract
 
@@ -130,7 +300,7 @@ browser build that carried the host's routes could be made to issue them.
 So the contract generates one [audience binding](../GLOSSARY.md#audience-binding)
 per kind of client, from the registry, under `generated/contract/bindings/`:
 
-| Binding | Client | Routes | Built into (stand-in) |
+| Binding | Client | Routes | Built into |
 | --- | --- | --- | --- |
 | `browser` | The dashboard | Viewer and sign-in listeners (`feed`, `auth`) | `app` |
 | `host` | A dispatcher on an enrolled host | The `host` listener, without the integration intake | `dispatcher` |
@@ -180,11 +350,13 @@ writer as the endpoint's direction and to `readRequest` as the directions it
 reads, so the worker cannot send the dispatcher's commands. Replies and deliveries are written and read only when
 they are one of the route's declared messages.
 
-Each stand-in's `src/main.ts` builds in the bindings of the table above
+Each package's `src/main.ts` builds in the bindings of the table above
 (the hub stand-in all the hub answers). Given the path of a file of steps,
 the installed program writes or reads each step's message through its
-bindings and prints the results; without one it prints its report as
-before. `bun tools/design/verify-hub-bindings.ts` builds every stand-in into
+bindings and prints the results (the harness takes the path after the command
+`protocol-steps`, which exists for this check); without any argument it prints
+which protocol it was built against.
+`bun tools/design/verify-hub-bindings.ts` builds every package into
 its own directory, installs each outside the checkout, and passes every
 route's messages between the installed programs: each request from its
 writer to its reader, each reply (the error envelope and alternate replies

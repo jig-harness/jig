@@ -1,0 +1,104 @@
+// Scope: what an order needs before anything is started for it: an operation
+// this release offers, time left, places of its own, evidence that is still
+// what the dispatcher froze, and an installed tool that runs its model.
+import type { Inbox } from "./inbox.ts";
+import { type Installed, programProblem } from "./installed.ts";
+import { operationProblem } from "./manifest.ts";
+import { directoryBelow, emptyDirectoryBelow, overlaps } from "./paths.ts";
+import type { Order } from "./protocol.ts";
+import type { InstalledTool } from "./record.ts";
+import { ok, type Outcome, type Refusal, refuse } from "./refusal.ts";
+import { reviewTargets, type ReviewTargets } from "./review.ts";
+import { readSnapshot, type Snapshot } from "./snapshot.ts";
+import type { WriteFrame } from "./stdout.ts";
+import { now } from "./time.ts";
+import { toolFor } from "./tools.ts";
+
+export interface Session {
+  readonly installed: Installed;
+  readonly inbox: Inbox;
+  readonly write: WriteFrame;
+  /** The attempt's own directory, a real path: the session's working directory. */
+  readonly root: string;
+  readonly say: (line: string) => void;
+}
+
+/** An order whose every precondition holds. */
+export interface Prepared {
+  readonly workspace: string;
+  readonly outputDir: string;
+  readonly snapshot: Snapshot;
+  readonly tool: InstalledTool;
+  readonly targets: ReviewTargets;
+}
+
+/** The installed tool that runs the order's model. */
+function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
+  const { model } = order.payload.execution;
+  const id = toolFor(model);
+  const tool = installed.record.tools.find((entry) => entry.id === id);
+  if (tool === undefined)
+    return refuse("dependency-unavailable", `no installed tool runs ${model}`);
+  return programProblem(tool.program, tool.id) ?? ok(tool);
+}
+
+/** Mounts and connectors are an option of the protocol this harness does not have. */
+function scaffoldingProblem(order: Order): Refusal | undefined {
+  const { requiredConnectors, approvedConnectors, contextMounts } =
+    order.payload;
+  const asked = [requiredConnectors, approvedConnectors, contextMounts];
+  return asked.some((list) => (list?.length ?? 0) > 0)
+    ? refuse(
+        "dependency-unavailable",
+        "this harness provides no connector and no context mount",
+      )
+    : undefined;
+}
+
+export function prepare(order: Order, session: Session): Outcome<Prepared> {
+  const { installed, root } = session;
+  const { execution, snapshot: delivery } = order.payload;
+  const early =
+    operationProblem(installed.manifest, order.kind) ??
+    (execution.deadlineAtMs <= now()
+      ? refuse("deadline-passed", "the order's deadline has passed")
+      : scaffoldingProblem(order));
+  if (early !== undefined) return early;
+  const snapshot = readSnapshot(root, delivery, order);
+  if (!snapshot.ok) return snapshot;
+  const targets =
+    order.kind === "review.respond"
+      ? reviewTargets(order.payload, snapshot.value)
+      : ok({ threads: [], findings: [] });
+  if (!targets.ok) return targets;
+  const tool = toolOf(order, installed);
+  if (!tool.ok) return tool;
+  const workspace = directoryBelow(
+    root,
+    execution.workspaceRef,
+    "the workspace",
+  );
+  if (!workspace.ok) return workspace;
+  const outputDir = emptyDirectoryBelow(
+    root,
+    execution.outputDir,
+    "the output directory",
+  );
+  if (!outputDir.ok) return outputDir;
+  const places = [workspace.value, outputDir.value];
+  if (
+    overlaps(workspace.value, outputDir.value) ||
+    places.some((dir) => overlaps(dir, `${root}/${delivery.snapshotRef}`))
+  )
+    return refuse(
+      "invalid-request",
+      "the workspace, the output directory and the snapshot are not apart",
+    );
+  return ok({
+    workspace: workspace.value,
+    outputDir: outputDir.value,
+    snapshot: snapshot.value,
+    tool: tool.value,
+    targets: targets.value,
+  });
+}

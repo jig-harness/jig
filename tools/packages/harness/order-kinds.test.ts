@@ -1,0 +1,260 @@
+// One round trip of every kind of work order through the installed harness:
+// the files an agent leaves become the reply of its kind, with the identities
+// of the order and nothing the agent claimed; and what does not answer the
+// order is refused before anything is proposed.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { digestOf } from "../../../packages/harness/src/digest.ts";
+import {
+  BASE,
+  Dispatcher,
+  handshake,
+  HEAD,
+  message,
+  newAttempt,
+  planAgent,
+  USAGE_LINE,
+} from "./session.ts";
+import { type Home, installInto, startSuite, type Suite } from "./suite.ts";
+
+type Fields = Record<string, unknown>;
+
+interface Work {
+  readonly kind: string;
+  /** The fields only this kind of order has, and what its evidence adds. */
+  readonly own: Fields;
+  readonly evidence?: Fields;
+  /** The agent's files with their kind, and what its result reports. */
+  readonly files: Readonly<Record<string, readonly [string, unknown]>>;
+  readonly reports?: Fields;
+  /** The reply, with the fields only this kind has. */
+  readonly reply: string;
+  readonly payload: Fields;
+}
+
+const PATCH = "diff --git a/x b/x\n";
+const MERGE = "d".repeat(40);
+const PULL = { prNumber: 7, headSha: HEAD };
+const PAGE = { inventoryDigest: digestOf("inventory"), offset: 0, total: 2 };
+const THREAD = { threadId: "t1", threadRevision: 2 };
+const FINDING = {
+  sourceKind: "review-body",
+  sourceId: "body-1",
+  sourceRevision: 3,
+  findingId: "finding-1",
+};
+
+const WORK = {
+  pickup: {
+    kind: "pickup.execute",
+    own: { itemId: "item-12", baseSha: BASE },
+    files: {
+      "a.patch": ["patch", PATCH],
+      "pr.json": ["pr-draft", { title: "Add it", body: "Why.", draft: true }],
+    },
+    reports: { proposedBranch: "jig/item-12" },
+    reply: "pickup.proposed",
+    payload: { proposedBranch: "jig/item-12", patchDigest: digestOf(PATCH) },
+  },
+  review: {
+    kind: "review.respond",
+    own: { ...PULL, threads: [THREAD] },
+    files: {
+      "replies.json": [
+        "review-reply",
+        { replies: [{ ...THREAD, body: "Done." }] },
+      ],
+    },
+    reports: {
+      threadOutcomes: [{ ...THREAD, disposition: "replied" }],
+      summaryOutcomes: [],
+    },
+    reply: "review.proposed",
+    payload: { threadOutcomes: [{ ...THREAD, disposition: "replied" }] },
+  },
+  reviewPage: {
+    kind: "review.respond",
+    own: { ...PULL, threads: [], threadsInSnapshot: true, reviewPage: PAGE },
+    evidence: {
+      reviewPage: PAGE,
+      threads: [{ ...THREAD, resolved: false }],
+      summaryFindings: [{ ...FINDING, authorId: "r-1", body: "Too late." }],
+    },
+    files: { "a.patch": ["patch", PATCH] },
+    reports: {
+      threadOutcomes: [{ ...THREAD, disposition: "fixed" }],
+      summaryOutcomes: [{ ...FINDING, disposition: "deferred" }],
+    },
+    reply: "review.proposed",
+    payload: {
+      reviewPage: PAGE,
+      threadOutcomes: [{ ...THREAD, disposition: "fixed" }],
+      summaryOutcomes: [{ ...FINDING, disposition: "deferred" }],
+      patchDigest: digestOf(PATCH),
+    },
+  },
+  ci: {
+    kind: "ci.repair",
+    own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
+    files: { "a.patch": ["patch", PATCH] },
+    reports: { checksPassed: false },
+    reply: "ci.proposed",
+    payload: {
+      expectedHeadSha: HEAD,
+      localChecksPassed: false,
+      patchDigest: digestOf(PATCH),
+    },
+  },
+  followup: {
+    kind: "followup.execute",
+    own: { prNumber: 7, mergeSha: MERGE, owedArms: ["tracker", "release"] },
+    files: {
+      "verdict.json": [
+        "followup-verdict",
+        {
+          mergeSha: MERGE,
+          settledArms: [
+            { armId: "tracker", status: "settled" },
+            { armId: "release", status: "blocked" },
+          ],
+          summary: "One arm is left.",
+        },
+      ],
+    },
+    reply: "followup.proposed",
+    payload: { mergeSha: MERGE, settledArms: ["tracker"] },
+  },
+  duty: {
+    kind: "owner.duty",
+    own: { dutyKind: "steward" },
+    files: { "record.json": ["steward-record", { seen: 1 }] },
+    reply: "owner.duty.proposed",
+    payload: { dutyKind: "steward" },
+  },
+} satisfies Record<string, Work>;
+
+/** The plan that leaves the files of `work` and a result that lists them. */
+function planOf({ files, reports = {} }: Work): Fields {
+  const written = Object.entries(files).map(([name, [kind, body]]) => ({
+    name,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    entry: { artifactId: name, kind, relativePath: name },
+  }));
+  const result = {
+    schema: "jig-worker-result/v1",
+    summary: "Done.",
+    artifacts: written.map(({ entry }) => entry),
+    ...reports,
+  };
+  return {
+    files: {
+      ...Object.fromEntries(written.map(({ name, body }) => [name, body])),
+      "jig-result.json": JSON.stringify(result),
+    },
+    stdout: USAGE_LINE,
+  };
+}
+
+describe.skipIf(
+  skipsOnWindows("process-lifecycle", "the agent is started by a shell script"),
+)("every kind of work order", () => {
+  let suite: Suite;
+  let home: Home;
+  beforeAll(async () => {
+    suite = await startSuite();
+    const first = await installInto(suite, "first");
+    expectSpawnExit(first.ran, 0, "jig install");
+    home = first;
+  }, 60_000);
+  afterAll(() => suite?.stop());
+
+  /** Sends the order of `work`, confirms its evidence, and returns the answer and how the session ended. */
+  const roundTrip = async (name: string, work: Work) => {
+    planAgent(suite, planOf(work));
+    const attempt = newAttempt(suite, name);
+    const snapshot = attempt.deliver("evidence.json", work.evidence);
+    const session = new Dispatcher(suite, home, attempt.root);
+    await session.send(handshake(home, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    await session.send(attempt.orderOf(work.kind, { ...work.own, snapshot }));
+    const first = await session.next();
+    if (first?.kind !== "worker.evidence.refresh")
+      return { answer: first, ran: await session.ended() };
+    await session.send({
+      ...message("worker.evidence.updated", {
+        workId: "w7",
+        attempt: 3,
+        snapshot,
+      }),
+      replyTo: first.id,
+    });
+    const answer = await session.next();
+    return { answer, ran: await session.ended() };
+  };
+
+  test.each(Object.entries(WORK) as [string, Work][])(
+    "%s is proposed in its own reply",
+    async (name, work) => {
+      const { answer, ran } = await roundTrip(name, work);
+      expectSpawnExit(ran, 0, work.kind);
+      expect(answer).toMatchObject({ kind: work.reply, replyTo: "ord-1" });
+      const { artifacts, usage, summary, ...own } = answer?.payload ?? {};
+      expect(own).toEqual({
+        workId: "w7",
+        attempt: 3,
+        evidenceRevision: 81,
+        ...work.payload,
+      });
+      expect(artifacts).toHaveLength(Object.keys(work.files).length);
+      expect(usage).toMatchObject({ inputTokens: 120, outputTokens: 30 });
+      expect(summary).toBe("Done.");
+    },
+  );
+
+  const { pickup, review, reviewPage, followup } = WORK;
+  test.each<[string, Work, string]>([
+    [
+      "a review with an outcome for an old revision",
+      {
+        ...review,
+        reports: {
+          threadOutcomes: [
+            { ...THREAD, threadRevision: 1, disposition: "fixed" },
+          ],
+          summaryOutcomes: [],
+        },
+      },
+      "one for one",
+    ],
+    [
+      "a review page that leaves its finding out",
+      {
+        ...reviewPage,
+        reports: { ...reviewPage.reports, summaryOutcomes: [] },
+      },
+      "one for one",
+    ],
+    [
+      "a pickup without a pull request's text",
+      { ...pickup, files: { "a.patch": ["patch", PATCH] } },
+      "takes one pr-draft, not 0",
+    ],
+    [
+      "a follow-up that settles what is not owed",
+      { ...followup, own: { ...followup.own, owedArms: ["release"] } },
+      "one that is not owed",
+    ],
+    [
+      "a follow-up about another merge",
+      { ...followup, own: { ...followup.own, mergeSha: HEAD } },
+      "about another merge",
+    ],
+  ])("%s is not proposed", async (name, work, reason) => {
+    const { answer, ran } = await roundTrip(name.replaceAll(" ", "-"), work);
+    expectSpawnExit(ran, 1, name);
+    expect(answer?.kind).toBe("worker.refused");
+    expect(answer?.payload.code).toBe("internal-defect");
+    expect(answer?.payload.reason).toContain(reason);
+  });
+});

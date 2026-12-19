@@ -11,6 +11,7 @@ const ORCA_GUARD_KEY = /^[0-9a-f]{64}$/;
 const ORCA_GUARD_HEARTBEAT_KEY = /^heartbeat$/;
 const ORCA_GUARD_DIR = "~/.local/state/jig/orca-guard/";
 const ORCA_PLUGIN = "Jig's plugin for Orca";
+const HARNESS_INSTALLER = "the standalone harness's installer (jig install)";
 
 const DRIVE = "skills/drive-pr/scripts/";
 const STATE = `${DRIVE}lib/state/`;
@@ -683,6 +684,26 @@ export const MACHINE: RecordKind[] = [
     version: 1,
     meaning:
       "The fleet-health snapshot the repository's own dashboard publishes, from which a drive's round brief carries an advisory warning for its pull request; it never decides a state or an exit.",
+  },
+  {
+    name: "harness-installation",
+    medium: "machine",
+    owner: "runtime/standalone-harness-release.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.jig/harness/installation.json",
+    version: 1,
+    meaning:
+      "Which standalone harness this machine runs: its program, its release manifest, the key its releases are signed with, and the agent tools it was installed for. The plugin's launcher starts no other harness.",
+  },
+  {
+    name: "harness-release-manifest",
+    medium: "machine",
+    owner: "runtime/standalone-harness-release.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.jig/harness/<digest>/manifest.json",
+    version: 1,
+    meaning:
+      "The signed description of one tested release: the standalone harness's program for each platform, the operations it offers, and the plugin each agent tool is pinned to.",
   },
   {
     name: "review-usage-meta",

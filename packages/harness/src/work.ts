@@ -1,0 +1,115 @@
+// Scope: one work order from its checks to its answer. Nothing is started
+// until the order, its places, its evidence and its tool are checked; what
+// the agent leaves is proposed only when it is exactly what the order asked
+// for and the dispatcher confirms the evidence still stands.
+import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
+import { type Agent, startAgent } from "./agent.ts";
+import { confirm } from "./confirm.ts";
+import { ORDER_KINDS } from "./orders.ts";
+import { prepare, type Prepared, type Session } from "./prepare.ts";
+import { orderPrompt } from "./prompt.ts";
+import { proposalOf } from "./proposal.ts";
+import { type Order, replyBody } from "./protocol.ts";
+import { EXIT, type Refusal, refuse } from "./refusal.ts";
+import { now } from "./time.ts";
+import { TOOLS } from "./tools.ts";
+import { type Broken, type Ending, LATE, watch } from "./watch.ts";
+
+function launch(order: Order, prepared: Prepared, root: string): Agent {
+  const { tool, workspace, outputDir } = prepared;
+  const { model, effort } = order.payload.execution;
+  return startAgent({
+    program: tool.program,
+    args: TOOLS[tool.id].order({
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+    }),
+    cwd: workspace,
+    env: agentEnv(process.env, tool.id),
+    input: orderPrompt(order, {
+      snapshot: `${root}/${order.payload.snapshot.snapshotRef}`,
+      outputDir,
+    }),
+  });
+}
+
+async function sendRefusal(
+  order: Order,
+  refusal: Refusal,
+  session: Session,
+): Promise<number> {
+  session.say(`${refusal.code}: ${refusal.reason}`);
+  const { workId, attempt } = order.payload;
+  const body = replyBody(order.kind, "worker.refused", order.id, {
+    workId,
+    attempt,
+    code: refusal.code,
+    reason: refusal.reason,
+  });
+  if (!body.ok) return EXIT.defect;
+  const sent = await session.write("worker.refused", body.value);
+  return sent.ok ? EXIT.refused : EXIT.defect;
+}
+
+/** Does the work and returns the finished reply, or how the attempt ended without one. */
+async function attemptOrder(
+  order: Order,
+  session: Session,
+): Promise<{ readonly reply: string } | Ending> {
+  const prepared = prepare(order, session);
+  if (!prepared.ok) return prepared;
+  const startedAtMs = now();
+  const agent = launch(order, prepared.value, session.root);
+  const end = await watch(agent, order, session);
+  if (!("stdout" in end)) return end;
+  const payload = proposalOf(order, prepared.value, end, startedAtMs);
+  if (!payload.ok) return payload;
+  const body = replyBody(
+    order.kind,
+    ORDER_KINDS[order.kind].reply,
+    order.id,
+    payload.value,
+  );
+  if (!body.ok) return body;
+  const ending = await confirm(order, prepared.value, session);
+  if (ending !== undefined) return ending;
+  return order.payload.execution.deadlineAtMs <= now()
+    ? LATE
+    : { reply: body.value };
+}
+
+/** Why this session takes no order at all. */
+function sessionProblem(isManaged: boolean): Refusal | undefined {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refuse(
+      "effect-forbidden",
+      "a managed worker takes no work order of its own",
+    );
+  return isManaged
+    ? undefined
+    : refuse(
+        "effect-forbidden",
+        "a work order needs a managed handshake first",
+      );
+}
+
+/** Runs one order and answers it; returns the exit code, or the broken input that ended it. */
+export async function runOrder(
+  order: Order,
+  isManaged: boolean,
+  session: Session,
+): Promise<number | Broken> {
+  const outcome =
+    sessionProblem(isManaged) ?? (await attemptOrder(order, session));
+  if ("exit" in outcome) return outcome.exit;
+  if ("broken" in outcome) return outcome;
+  if ("ok" in outcome) return sendRefusal(order, outcome, session);
+  const sent = await session.write(
+    ORDER_KINDS[order.kind].reply,
+    outcome.reply,
+  );
+  return sent.ok ? EXIT.done : sendRefusal(order, sent, session);
+}

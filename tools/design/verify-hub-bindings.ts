@@ -1,5 +1,5 @@
 // Scope: the installed check of the hosted hub contract's audience bindings
-// (packages/README.md § Audience bindings). It builds each stand-in client and
+// (packages/README.md § Audience bindings). It builds each client and
 // the hub into their own artifacts, installs each outside the checkout, and
 // sends every route's messages, on each of its endpoints, from the program
 // that writes them to the one that reads them: requests (body-less calls
@@ -39,13 +39,17 @@ import {
 
 const GENERATE_TIMEOUT_MS = 180_000;
 
-/** Which installed program holds which bindings (each stand-in's `src/main.ts`). */
+/** Which installed program holds which bindings (each package's `src/main.ts`). */
 export const PROGRAMS: Readonly<Record<string, readonly string[]>> = {
   "packages/app": ["browser"],
   "packages/dispatcher": ["host", "worker"],
   "packages/integration": ["integration"],
   "packages/harness": ["cli", "mcp", "worker"],
   "packages/hub": ["admin", "browser", "cli", "host", "integration", "mcp"],
+};
+/** The arguments with which a program runs a file of steps, where the file alone does not say so. */
+const STEPS_ARGS: Readonly<Record<string, readonly string[]>> = {
+  "packages/harness": ["protocol-steps"],
 };
 const HUB = "packages/hub";
 /** The program that calls the hub on each binding; the admin commands ship with the hub. */
@@ -123,6 +127,7 @@ class Stage {
     const results = new Map<string, Outcome[]>();
     for (const [program, steps] of this.steps) {
       const run = installAndRun(dists.get(program) as string, root, {
+        args: STEPS_ARGS[program] ?? [],
         input: JSON.stringify(steps),
       });
       failures.push(...run.problems.map((p) => `${program}: ${p}`));

@@ -2775,6 +2775,39 @@ make, use the entry's term instead.
 - **Marketplace** — a catalog an agent tool installs plugins from; usually a
   Git repository with a manifest listing its plugins. This repository is its
   own marketplace.
+
+<a id="standalone-harness"></a>
+
+- **Standalone harness** — the `jig` program installed once on a machine,
+  apart from the *plugin* and with its own releases, to do the local work of
+  the skills and the *dispatcher*. It needs no *marketplace*, dispatcher or
+  hub. The plugin's launcher starts it only after checking it against the
+  *installation record*. No release is published yet. Not the *agent harness*,
+  the program that runs the model
+  ([how it is found and checked](plugin/README.md#the-standalone-harness)).
+
+<a id="release-manifest"></a>
+
+- **Release manifest** — the signed file that says what one tested release
+  consists of: the *digest* of the *standalone harness* for each platform, the
+  operations it offers, and the one *plugin* version each agent tool was tested
+  with. The signature proves who released it and that nothing in it changed
+  since. Unrelated to a *workspace manifest* or a plugin's own manifest
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+
+<a id="installation-record"></a>
+
+- **Installation record** — the file the *standalone harness*'s installer
+  leaves in the user's own folder after checking a *release manifest*'s
+  signature. It says where the harness, the manifest, the agent tools and Git
+  are, and which *digests* the harness and the manifest must have. A start
+  that does not match it is refused
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+- **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —
+  the standard binary form of a public key: its algorithm, then the key. The
+  *installation record* keeps the release key in it, written as base64. A PEM
+  file (`-----BEGIN PUBLIC KEY-----`) holds the same bytes between its first
+  and last lines.
 - **Dark factory** — a delivery loop that runs with nobody watching: work is
   picked up, implemented, reviewed and driven to its merge decision by agents,
   and a person is involved only at the decisions the *HITL* registry reserves.
@@ -3204,7 +3237,9 @@ make, use the entry's term instead.
   runs. Jig's assigns the issue to whoever opened it, saves the whole
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
-  It left with the `hub-1.0` cutover and lives on `main`.
+  It left with the `hub-1.0` cutover and lives on `main`. Not the two
+  launchers in the plugin, which start the `jig` command with its scheduled
+  jobs and the *standalone harness*.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also
@@ -3775,7 +3810,7 @@ make, use the entry's term instead.
   deprovisioning from an enterprise directory.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
-  enrollment.
+  enrollment. A *release manifest* is signed with such a key too.
 - **Server-sent events** — a one-way stream of messages from a server to a
   client over one held web request. The hub may offer it as one transport for
   the *change feed*.

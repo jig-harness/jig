@@ -1,0 +1,215 @@
+// Scope: the agent tools the harness starts: for each, the arguments of a
+// work order and of a skill, the variables that carry its own account, which
+// models it runs, and how it reports the tokens it used. A tool is added here
+// and nowhere else.
+import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
+
+/** What one model used, as the tool reported it. */
+interface ModelUsage {
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead?: number | undefined;
+  readonly cacheWrite?: number | undefined;
+}
+
+/** A work order's launch: what the tool runs on and where it may write. */
+interface OrderLaunch {
+  readonly model: string;
+  readonly effort: "low" | "medium" | "high" | "max" | undefined;
+  readonly workspace: string;
+  readonly outputDir: string;
+  readonly pluginRoot: string;
+}
+
+/** A skill's launch, with the person at the terminal or without. */
+interface SkillLaunch {
+  readonly skill: string;
+  readonly args: readonly string[];
+  readonly pluginRoot: string;
+  readonly interactive: boolean;
+}
+
+interface Tool {
+  readonly provider: string;
+  /** The whole name of a model this tool runs. */
+  readonly models: RegExp;
+  /** The variables that carry the tool's own account, and nothing of a forge or tracker. */
+  readonly account: readonly string[];
+  readonly order: (launch: OrderLaunch) => readonly string[];
+  readonly skill: (launch: SkillLaunch) => readonly string[];
+  /** The tokens used, read from the tool's output; undefined when it says none. */
+  readonly usage: (
+    stdout: string,
+    model: string,
+  ) => readonly ModelUsage[] | undefined;
+}
+
+const invocation = ({ skill, args }: SkillLaunch): string =>
+  [`/${skill}`, ...args].join(" ");
+
+const tokens = whole(0);
+const held = <T>(parsed: Parsed<T>): T | undefined =>
+  parsed.ok ? parsed.value : undefined;
+
+/** Token counts under the names one tool gives them. */
+function counts(
+  value: unknown,
+  model: string,
+  names: {
+    input: string;
+    output: string;
+    cacheRead: string;
+    cacheWrite?: string;
+  },
+): ModelUsage | undefined {
+  const usage = held(fields(value, "usage"));
+  const input = held(tokens(usage?.[names.input], "input"));
+  const output = held(tokens(usage?.[names.output], "output"));
+  if (input === undefined || output === undefined) return undefined;
+  const cacheRead = held(tokens(usage?.[names.cacheRead], "cache"));
+  const cacheWrite =
+    names.cacheWrite === undefined
+      ? undefined
+      : held(tokens(usage?.[names.cacheWrite], "cache"));
+  return { model, input, output, cacheRead, cacheWrite };
+}
+
+/** The last JSON object on a line of its own for which `pick` gives a value. */
+function lastLine<T>(
+  stdout: string,
+  pick: (line: Fields) => T | undefined,
+): T | undefined {
+  for (const line of stdout.trimEnd().split("\n").reverse()) {
+    const value = held(parseJson(line, fields, "line"));
+    const picked = value === undefined ? undefined : pick(value);
+    if (picked !== undefined) return picked;
+  }
+  return undefined;
+}
+
+/** Every model of a `modelUsage` table, or undefined when one entry is not readable. */
+function perModel(table: unknown): readonly ModelUsage[] | undefined {
+  const entries = Object.entries(held(fields(table, "models")) ?? {});
+  const read = entries.flatMap(([model, usage]) => {
+    const one = counts(usage, model, {
+      input: "inputTokens",
+      output: "outputTokens",
+      cacheRead: "cacheReadInputTokens",
+      cacheWrite: "cacheCreationInputTokens",
+    });
+    return one === undefined ? [] : [one];
+  });
+  return read.length > 0 && read.length === entries.length ? read : undefined;
+}
+
+const TABLE = {
+  "claude-code": {
+    provider: "anthropic",
+    models: /^claude-[a-z0-9.-]{1,64}$/,
+    account: [
+      "CLAUDE_CONFIG_DIR",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+    ],
+    // No settings file and no MCP server of the host or the checkout applies:
+    // either could bring a hook or a connector that writes.
+    order: (launch) => [
+      "-p",
+      "--output-format",
+      "json",
+      "--model",
+      launch.model,
+      ...(launch.effort === undefined ? [] : ["--effort", launch.effort]),
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "",
+      "--permission-mode",
+      "dontAsk",
+      "--allowed-tools",
+      "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write",
+      "--plugin-dir",
+      launch.pluginRoot,
+      "--add-dir",
+      launch.outputDir,
+    ],
+    skill: (launch) => [
+      ...(launch.interactive ? [] : ["-p"]),
+      "--plugin-dir",
+      launch.pluginRoot,
+      invocation(launch),
+    ],
+    usage: (stdout, model) =>
+      lastLine(stdout, (line) => {
+        if (line.type !== "result") return undefined;
+        const whole = counts(line.usage, model, {
+          input: "input_tokens",
+          output: "output_tokens",
+          cacheRead: "cache_read_input_tokens",
+          cacheWrite: "cache_creation_input_tokens",
+        });
+        return (
+          perModel(line.modelUsage) ??
+          (whole === undefined ? undefined : [whole])
+        );
+      }),
+  },
+  codex: {
+    provider: "openai",
+    models: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+    account: [
+      "CODEX_HOME",
+      "CODEX_API_KEY",
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL",
+    ],
+    order: (launch) => [
+      "exec",
+      "--json",
+      "--ephemeral",
+      "--sandbox",
+      "workspace-write",
+      "--cd",
+      launch.workspace,
+      "--add-dir",
+      launch.outputDir,
+      "-c",
+      "mcp_servers={}",
+      "-m",
+      launch.model,
+      ...(launch.effort === undefined
+        ? []
+        : [
+            "-c",
+            `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
+          ]),
+      "-",
+    ],
+    skill: (launch) => [
+      ...(launch.interactive ? [] : ["exec"]),
+      `Use the ${launch.skill} skill: ${invocation(launch)}`,
+    ],
+    usage: (stdout, model) =>
+      lastLine(stdout, (line) => {
+        if (line.type !== "turn.completed") return undefined;
+        const one = counts(line.usage, model, {
+          input: "input_tokens",
+          output: "output_tokens",
+          cacheRead: "cached_input_tokens",
+        });
+        return one === undefined ? undefined : [one];
+      }),
+  },
+} satisfies Readonly<Record<string, Tool>>;
+
+export type ToolId = keyof typeof TABLE;
+
+export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
+export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
+
+/** The tool that runs `model`. */
+export const toolFor = (model: string): ToolId | undefined =>
+  TOOL_IDS.find((id) => TOOLS[id].models.test(model));

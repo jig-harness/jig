@@ -184,7 +184,9 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
 `node:process`, whose import would hand out a loader under another name; code
-reads the `process` global), a
+reads the `process` global; `EXTRA_MODULES` names the one exception with its
+reason: `@jig/harness` may import `node:child_process`, because it starts the
+agent tools), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
@@ -230,6 +232,8 @@ with a snapshot taken before it starts.
 | `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
+| `harness/release.ts`                                              | Compiles and signs a release of the local harness.            |
+| `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 
 The tests that build copy the workspace to a temporary directory and never

@@ -1,0 +1,196 @@
+// Scope: making a release of the standalone local harness: the package's
+// bundle compiled into one executable for this platform, and the manifest
+// that says which agent plugins were tested with it, signed with the key file
+// it is given. It writes a directory that `jig install` reads, and publishes
+// nothing.
+//
+//   bun tools/packages/harness/release.ts --key <private key file> \
+//     --sequence <n> --out <directory> [--tool <id>=<plugin root>]...
+import {
+  createPrivateKey,
+  createPublicKey,
+  type KeyObject,
+  sign,
+} from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { cli, strictOptions } from "../../../lib/cli.ts";
+import { isRecord } from "../../../lib/record.ts";
+import { digestOf } from "../../../packages/harness/src/digest.ts";
+import {
+  MANIFEST_SCHEMA,
+  OPERATIONS,
+  PROTOCOL,
+  type ReleaseManifest,
+  signedBytes,
+} from "../../../packages/harness/src/manifest.ts";
+import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
+import { TOOL_IDS } from "../../../packages/harness/src/tools.ts";
+import { buildPackage } from "../build-package.ts";
+
+const PACKAGE = "packages/harness";
+const USAGE =
+  "usage: bun tools/packages/harness/release.ts --key <private key file> --sequence <n> --out <directory> [--tool <id>=<plugin root>]...";
+
+/** The operations the plugin's launcher asks the harness for. */
+const PLUGIN_REQUIRES = ["harness.handshake", "local.unmanaged.run"];
+
+/** A release that cannot be made from what was given. */
+export class ReleaseError extends Error {
+  override name = "ReleaseError";
+}
+
+/** How this platform's harness is named in a release directory. */
+export const buildName = (): string => `jig-${hostPlatform()}`;
+export const hostPlatform = (): string => `${process.platform}-${process.arch}`;
+
+/**
+ * Compiles `<dist>/main.js` into one executable at `out`. The executable
+ * reads no `.env` and no `bunfig.toml` from the directory it is started in,
+ * so a checkout cannot change what it runs.
+ */
+export function compileHarness(dist: string, out: string): void {
+  const run = Bun.spawnSync(
+    [
+      process.execPath,
+      "build",
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      join(dist, "main.js"),
+      "--outfile",
+      out,
+    ],
+    { cwd: dist, stdout: "pipe", stderr: "pipe" },
+  );
+  if (run.exitCode !== 0)
+    throw new ReleaseError(
+      `the harness did not compile: ${run.stderr.toString().trim()}`,
+    );
+}
+
+/** The public key's two written forms: its base64 DER text and its identity. */
+function signerOf(key: KeyObject): { text: string; id: string } {
+  const der = createPublicKey(key).export({ format: "der", type: "spki" });
+  return { text: der.toString("base64"), id: digestOf(der) };
+}
+
+/** The release manifest file's text, signed by `key`. */
+export const signedManifest = (
+  manifest: ReleaseManifest,
+  key: KeyObject,
+): string =>
+  `${JSON.stringify(
+    {
+      schema: MANIFEST_SCHEMA,
+      manifest,
+      signature: {
+        algorithm: "ed25519",
+        keyId: signerOf(key).id,
+        value: sign(null, signedBytes(manifest), key).toString("base64"),
+      },
+    },
+    null,
+    2,
+  )}\n`;
+
+/** A field of a JSON file that must be text. */
+function textField(file: string, name: string): string {
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const value = isRecord(parsed) ? parsed[name] : undefined;
+  if (typeof value !== "string")
+    throw new ReleaseError(`${file} has no ${name}`);
+  return value;
+}
+
+type LockedTool = ReleaseManifest["tools"][number];
+
+/** A plugin tree as the signed lockfile names it. */
+export function lockedTool(id: LockedTool["id"], root: string): LockedTool {
+  const digest = pluginTreeDigest(root);
+  if (!digest.ok) throw new ReleaseError(digest.reason);
+  return {
+    id,
+    pluginVersion: textField(
+      join(root, ".claude-plugin", "plugin.json"),
+      "version",
+    ),
+    pluginDigest: digest.value,
+    requires: PLUGIN_REQUIRES,
+  };
+}
+
+export interface ReleaseRequest {
+  /** The repository the harness is built from. */
+  readonly root: string;
+  readonly out: string;
+  readonly key: KeyObject;
+  readonly sequence: number;
+  readonly tools: readonly LockedTool[];
+}
+
+/** Builds, compiles and signs a release into `out`; returns its manifest. */
+export async function makeRelease(
+  request: ReleaseRequest,
+): Promise<ReleaseManifest> {
+  const { root, out, key, sequence, tools } = request;
+  const dist = join(out, "dist");
+  mkdirSync(out, { recursive: true });
+  await buildPackage(root, PACKAGE, dist);
+  const program = join(out, buildName());
+  compileHarness(dist, program);
+  rmSync(dist, { recursive: true });
+  const manifest: ReleaseManifest = {
+    sequence,
+    protocolVersion: PROTOCOL,
+    harness: {
+      version: textField(join(root, PACKAGE, "package.json"), "version"),
+      operations: [...OPERATIONS],
+      builds: [
+        { platform: hostPlatform(), digest: digestOf(readFileSync(program)) },
+      ],
+    },
+    tools,
+  };
+  writeFileSync(join(out, "manifest.json"), signedManifest(manifest, key));
+  writeFileSync(join(out, "release.pub"), `${signerOf(key).text}\n`);
+  return manifest;
+}
+
+function toolFrom(written: string): LockedTool {
+  const [id, root] = written.split("=", 2);
+  const tool = TOOL_IDS.find((known) => known === id);
+  if (tool === undefined || !root)
+    throw new ReleaseError(`--tool ${written} is not <id>=<plugin root>`);
+  return lockedTool(tool, resolve(root));
+}
+
+async function main(): Promise<number> {
+  const { values } = strictOptions(
+    {
+      options: {
+        key: { type: "string" },
+        sequence: { type: "string" },
+        out: { type: "string" },
+        tool: { type: "string", multiple: true },
+      },
+    },
+    USAGE,
+  );
+  const sequence = Number(values.sequence);
+  if (!values.key || !values.out || !Number.isSafeInteger(sequence))
+    throw new ReleaseError(USAGE);
+  const manifest = await makeRelease({
+    root: resolve(import.meta.dir, "..", "..", ".."),
+    out: resolve(values.out),
+    key: createPrivateKey(readFileSync(values.key)),
+    sequence,
+    tools: (values.tool ?? []).map(toolFrom),
+  });
+  console.log(
+    `harness ${manifest.harness.version}, release ${sequence}: ${values.out}`,
+  );
+  return 0;
+}
+
+if (import.meta.main) cli(main);

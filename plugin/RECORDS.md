@@ -296,6 +296,8 @@ directory.
 | `reflection-file-store`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `~/.jig/reflections/<year>-<month>/`                                                                                                                                                                                                                                                                                               | JSONL, `v: 1`                                                                                                                                                                                                                                                                                               | `skills/reflect/scripts/filesystem-store.ts`                                                                                                                                                                                                                                      | linked into place; never replaced or edited                                                                                                                                                                                                                                                                                                          |
 | `reflection-notion-cache`                                                                                                                                                                                                                                                                                                                                                                                                                                | `~/.jig/cache/notion/<database>.json`                                                                                                                                                                                                                                                                                              | JSON                                                                                                                                                                                                                                                                                                        | `skills/reflect/scripts/lib/notion/store.ts`                                                                                                                                                                                                                                      | renamed into place                                                                                                                                                                                                                                                                                                                                   |
 | `fleet-health-snapshot`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `<fleet_health.snapshot_dir>/fleet-health.json`                                                                                                                                                                                                                                                                                    | JSON, `version: 1`                                                                                                                                                                                                                                                                                          | outside Jig: the repository's own dashboard; read by `skills/drive-pr/scripts/lib/fleet-health-advisory.ts`                                                                                                                                                                       | none on Jig's side                                                                                                                                                                                                                                                                                                                                   |
+| `harness-installation` | `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`) | JSON, `jig-harness-installation/v1` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`); read by `runtime/standalone-harness-release.ts` | the installer stages it and renames it into place; a reader refuses one that another user could have written or a checkout could hold |
+| `harness-release-manifest` | `~/.jig/harness/<digest>/manifest.json` | JSON, `jig-release-manifest/v1` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`), as the release signed it; read by `runtime/standalone-harness-release.ts` | the installer renames a release's whole folder into place and never edits it; the record holds the manifest's digest, and the signature is checked again before every start |
 | `review-usage-meta` | `<--ai-review-db path>`, table `jig_review_usage_meta` | SQLite, `version` row `1` | outside Jig: an external AI reviewer; read by `dispatch/lib/review-usage-db.ts` | none on Jig's side: opened read-only |
 | `review-usage` | `<--ai-review-db path>`, table `jig_review_usage` | SQLite, version 1 ([its schema](skills/capacity/references/review-usage-schema.md)) | outside Jig: an external AI reviewer; read by `dispatch/lib/review-usage-db.ts` | none on Jig's side: opened read-only |
 
@@ -306,6 +308,121 @@ The owner host also keeps the steward's records in `<dispatch>/state.sqlite`:
 | `dispatch-steward-run`    | `steward_runs`    | `dispatch/lib/steward.ts` stores a launch-bound digest, semantic hash, the whole digest's SHA-256 and length, and start time before launch; the tick later cuts a superseded digest to its backlog, remit, refused orders and the entries its own records name. The judgment backlog, an explicit request, a host-wide hourly cap, account admission and owner-only scheduling bound runs. A launch token authorizes one submission                                                              |
 | `dispatch-steward-record` | `steward_records` | `dispatch/lib/steward.ts` stores the closed records submitted for a run; [Steward records](protocol/steward-records.md) gives each kind, its fields and their values, and the bounds a submission is held to. The next tick claims each effect before acting, rechecks current stops, holds and budgets, and retains need framing and queue tie order while applicable. A refused queue order keeps why and the facts it was refused on (`refusal`), which the next digest lists while they hold. Settlement effects retain pending moves and audit comments across ticks. Recovery effects identify the launch used for reflection counts; a `cause` becomes the named run's closing report, `by: steward`, only while the run holds none |
 | `dispatch-steward-request` | `steward_requests` | `dispatch/lib/steward-requests.ts` keeps one person's request for a steward pass per repository, with its identity, who sent it and when; an earlier release's `jig send steward@owner/name start` wrote it on the host that owns the repository, refusing it while a pass holds the repository or the hourly budget is spent. The tick persists that identity on the launch reservation, keeps the request through pending acknowledgments, and takes it once wrapper or execution evidence matches that identity or a rule refuses it, in the transaction that writes the outcome-log row naming which |
+
+### The standalone harness installation
+
+The standalone harness is a `jig` program installed once on the machine, apart
+from the plugin and with its own releases (`harness-v<version>`; none is
+published yet). Its installer, `jig install`, keeps these files below
+`~/.jig/harness/` (`JIG_HOME` moves `~/.jig`):
+
+| File | What it is |
+| --- | --- |
+| `<digest>/jig` | The program. Each release has a folder named after its manifest's SHA-256 digest, so one never overwrites another; the one installed before stays beside it |
+| `<digest>/manifest.json` | The **release manifest**: what one tested release consists of, signed by whoever released it |
+| `installation.json` | The **installation record**: which of the installed releases this machine runs, and with which programs |
+
+The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself
+read them before every start, without the network. The trust runs one way: the
+installer checks a release's signature with the key the person gave it, then
+writes the record; from then on the record says what the other two files must
+be, and an install that fails leaves the previous record in place.
+
+A release is a folder with `manifest.json` and the program for each platform,
+`jig-<platform>`, which installs itself:
+
+```sh
+<release>/jig-linux-x64 install --release <release> --trust-key <key file> \
+  --git <git program> --tool claude-code=<plugin folder>,<claude program>
+```
+
+Installing the same release again repairs a damaged program or manifest. An
+install never replaces a record that is itself refused, because that would
+forget the trusted key: a person who knows what happened to it removes
+`installation.json` first.
+
+**The release manifest** (`jig-release-manifest/v1`):
+
+```json
+{
+  "schema": "jig-release-manifest/v1",
+  "manifest": {
+    "sequence": 3,
+    "protocolVersion": 1,
+    "harness": {
+      "version": "0.1.0",
+      "operations": ["harness.handshake", "local.unmanaged.run"],
+      "builds": [{ "platform": "linux-x64", "digest": "sha256:…" }]
+    },
+    "tools": [
+      {
+        "id": "claude-code",
+        "pluginVersion": "0.1.0",
+        "pluginDigest": "sha256:…",
+        "requires": ["harness.handshake", "local.unmanaged.run"]
+      }
+    ]
+  },
+  "signature": { "algorithm": "ed25519", "keyId": "sha256:…", "value": "…" }
+}
+```
+
+| Field | What it says |
+| --- | --- |
+| `sequence` | The release's number. An install takes a higher number than the one in force, or the same release again to repair it, so an older release, though signed, cannot replace a newer one |
+| `protocolVersion` | The version of the messages the harness and its callers exchange |
+| `harness.operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this harness offers |
+| `harness.builds` | The digest of the program for each platform (`linux-x64`: Bun's names for the operating system and the processor) |
+| `tools` | For each agent tool (`claude-code` or `codex`), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
+| `signature` | A signature made with Ed25519, a standard public-key signature scheme, in base64 (`value`), and the digest of the public key that checks it (`keyId`) |
+
+The signature covers the line `jig-release-manifest/v1`, a newline, and
+`manifest` as JSON with every object's keys sorted and no whitespace, in
+UTF-8. A plugin's digest is the SHA-256 of one line for each of its files,
+sorted by path: the path, a zero byte, the SHA-256 of the file in
+hexadecimal and a newline. A plugin that holds a symbolic link, or anything
+else that is neither a file nor a folder, has no digest and never matches.
+The two entries Claude Code writes at the top of a plugin it uses, `.in_use`
+and `.orphaned_at`, are left out.
+
+**The installation record** (`jig-harness-installation/v1`):
+
+```json
+{
+  "schema": "jig-harness-installation/v1",
+  "sequence": 3,
+  "harness": { "path": "/home/me/.jig/harness/…/jig", "digest": "sha256:…", "version": "0.1.0" },
+  "manifest": { "path": "/home/me/.jig/harness/…/manifest.json", "digest": "sha256:…" },
+  "trustedKey": "…",
+  "tools": [{ "id": "claude-code", "pluginRoot": "/…/jig/0.1.0", "program": "/…/claude" }],
+  "programs": { "git": "/usr/bin/git", "gh": "/usr/bin/gh" },
+  "forges": [{ "host": "github.com", "apiBase": "https://api.github.com" }]
+}
+```
+
+| Field | What it says |
+| --- | --- |
+| `harness`, `manifest` | The two files in use, each by absolute path and digest (the manifest's is of its exact bytes) |
+| `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
+| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path |
+| `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
+| `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
+
+Every object in both is closed: a field this page does not name, or a value of
+another type, is refused.
+
+**What a reader checks.** Each of the three files must be a regular file at an
+absolute path, not a symbolic link, owned by this user or the administrator
+and writable by nobody else (Windows keeps both in access-control lists, which
+are not read), outside every checkout (no folder above it holds `.git`) and
+outside the working directory, so a start from the home folder itself is
+refused. The manifest and the program must then have the digests the record
+gives, the signature must hold, and the manifest must name this platform's
+program, the protocol version the caller speaks and every operation the caller
+and its plugin need. Anything else stops with exit `4` and the reinstall step,
+and the program gets no work. Checking a file and then running it leaves a
+moment in which it could be replaced; only someone who can already change files
+in this user's own folders could use it.
 
 ### How long the dispatch state database keeps its rows
 

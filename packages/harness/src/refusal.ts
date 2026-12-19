@@ -1,0 +1,80 @@
+// Scope: what the harness answers when it does not do something: a refusal
+// with the protocol's code, and the exit code a caller reads. A reason names
+// the rule and the thing it was applied to; it never carries a credential or
+// the contents of a private file.
+
+/** Why the harness refused, in the protocol's words. */
+export type RefusalCode =
+  | "invalid-request"
+  | "version-incompatible"
+  | "authority-unverified"
+  | "effect-forbidden"
+  | "stale-revision"
+  | "deadline-passed"
+  | "dependency-unavailable"
+  | "outside-scope"
+  | "internal-defect";
+
+export interface Refusal {
+  readonly ok: false;
+  readonly code: RefusalCode;
+  readonly reason: string;
+}
+
+/** What a step that may refuse returns. */
+export type Outcome<T> = { readonly ok: true; readonly value: T } | Refusal;
+
+export const ok = <T>(value: T): { readonly ok: true; readonly value: T } => ({
+  ok: true,
+  value,
+});
+
+/** The protocol bounds a reason to 512 characters. */
+const REASON_LENGTH = 512;
+
+export const refuse = (code: RefusalCode, reason: string): Refusal => ({
+  ok: false,
+  code,
+  reason: reason.slice(0, REASON_LENGTH),
+});
+
+/** The harness, its manifest, its record or a plugin is not the tested set. */
+export const incompatible = (reason: string): Refusal =>
+  refuse("version-incompatible", reason);
+
+/** The exit codes a caller reads (packages/README.md § The local harness). */
+export const EXIT = {
+  done: 0,
+  refused: 1,
+  malformed: 2,
+  incompatible: 4,
+  ended: 10,
+  defect: 11,
+} as const;
+
+export function exitCodeOf(code: RefusalCode): number {
+  switch (code) {
+    case "invalid-request":
+      return EXIT.malformed;
+    case "version-incompatible":
+      return EXIT.incompatible;
+    case "internal-defect":
+      return EXIT.defect;
+    default:
+      return EXIT.refused;
+  }
+}
+
+const REINSTALL =
+  "jig: install the tested set again: jig install --release <directory> --trust-key <file> --git <program>, with the tools it was installed for";
+
+/** The lines a person reads on standard error. */
+export const guidance = (refusal: Refusal): string =>
+  `jig: ${refusal.code}: ${refusal.reason}\n${refusal.code === "version-incompatible" ? `${REINSTALL}\n` : ""}`;
+
+/** An operating system error's code (`ENOENT`), or its kind; never its message, which may quote a path's contents. */
+export function errorName(error: unknown): string {
+  if (!(error instanceof Error)) return "an unknown error";
+  const { code } = error as NodeJS.ErrnoException;
+  return typeof code === "string" ? code : error.name;
+}

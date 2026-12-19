@@ -103,6 +103,7 @@ record.
 
 Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 [the `jig` command](#the-jig-command) ·
+[the standalone harness](#the-standalone-harness) ·
 [machine resource collection](#machine-resource-collection) ·
 [the dispatcher](#the-dispatcher) ·
 [requirements](#requirements) ·
@@ -268,6 +269,50 @@ refreshes the copies, and a machine with upgrades off or pinned needs
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
 script for that shell.
+
+## The standalone harness
+
+The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+is a `jig` program installed once on the machine, apart from the plugin and
+with releases of its own. It is meant to take over the local work the plugin's
+scripts do today, so that the copy each agent tool keeps of the plugin can stay
+small. No release of it is published yet and no skill starts it, so there is
+nothing to install. The plugin carries the launcher that will start it:
+
+```sh
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
+  <plugin>/runtime/standalone-harness.ts [--require <operation,...>] -- <harness arguments...>
+```
+
+- **How it finds the program.** Through the record the harness's installer
+  writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`), or
+  through four options given together: `--harness` and `--digest`, the
+  absolute path of an installed program and its digest (`sha256:...`);
+  `--manifest`, the absolute path of its release manifest; and `--key`, the
+  public key that signed it, in base64. It never looks on `PATH`, in a checkout
+  or in the plugin cache, and it never downloads anything.
+- **What it checks.** Before every start, and without the network: that only
+  this user or the administrator can change the record, the signed release
+  manifest and the program; that all three lie outside every checkout and
+  outside the folder it is started in; that the signature and the digests
+  match; that the release has this platform and every operation that the
+  plugin and `--require` need. Then it asks the program to confirm the same.
+- **What the program gets.** The arguments after `--`, unchanged and through no
+  shell, and the launcher's environment without the variables that make a
+  program load other code (`BUN_*`, `NODE_OPTIONS`, `NODE_PATH`, `LD_*` and
+  `DYLD_*`). The exit code is the program's.
+- **When something does not match.** The program gets no arguments. The launcher
+  prints `jig: version-incompatible: <reason>` and how to reinstall the tested
+  set, and exits `4`. It exits `2` when its own options are wrong and `11` on a
+  fault of its own.
+
+[The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
+gives the form of the record and the manifest, and each check.
+
+This is not the launcher that the [`jig` command](#the-jig-command) and the
+scheduled jobs run (`runtime/launcher.ts`), which runs the installed plugin's
+own code. That one goes once the `jig` command, `jig gc`, `jig doctor`,
+`jig upgrade` and the dispatcher have moved into the harness.
 
 ## Machine resource collection
 
