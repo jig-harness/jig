@@ -269,12 +269,40 @@ function getOffer(tx: Queries, offerId: string) {
   );
 }
 
-function workBlocked(tx: Queries, workId: string, target: string): boolean {
-  return !!first(
-    tx,
-    sql`SELECT 1 FROM control_request WHERE p='work' AND target IN (${workId},${target})
-    AND action IN ('stop','hold') AND disposition IS NULL LIMIT 1`,
-  );
+/** Matches a hold or stop still in force. A stop stays until a person releases
+ * it. A hold also ends once the Hub clock reaches its deadline; without a
+ * clock it stays until released. */
+export function controlInForce(nowMs?: number) {
+  const deadline = sql`json_extract(arguments,'$.args.holdUntilAtMs')`;
+  const held =
+    nowMs === undefined
+      ? sql`action='hold'`
+      : sql`action='hold' AND (${deadline} IS NULL OR ${deadline}>${nowMs})`;
+  return sql`disposition IS NULL AND (action='stop' OR (${held}))`;
+}
+
+/** The controls that block this work, including those aimed at its target. */
+export function blockingControls(
+  tx: Queries,
+  workId: string,
+  target: string,
+  nowMs?: number,
+): readonly ("hold" | "stop")[] {
+  return tx
+    .all<{ action: "hold" | "stop" }>(
+      sql`SELECT DISTINCT action FROM control_request WHERE p='work' AND target IN (${workId},${target})
+    AND ${controlInForce(nowMs)}`,
+    )
+    .map((row) => row.action);
+}
+
+function workBlocked(
+  tx: Queries,
+  workId: string,
+  target: string,
+  nowMs?: number,
+): boolean {
+  return blockingControls(tx, workId, target, nowMs).length > 0;
 }
 
 function matchingOffer(tx: Queries, input: WorkClaim, expectedPayload: string) {
@@ -292,7 +320,11 @@ function matchingOffer(tx: Queries, input: WorkClaim, expectedPayload: string) {
   return offer;
 }
 
-function eligibleWork(tx: Queries, offer: StoredOffer): boolean {
+function eligibleWork(
+  tx: Queries,
+  offer: StoredOffer,
+  clock?: number,
+): boolean {
   const work = first<{ target: string; evaluation: bigint; remaining: bigint }>(
     tx,
     sql`SELECT target,evaluation,remaining
@@ -302,7 +334,7 @@ function eligibleWork(tx: Queries, offer: StoredOffer): boolean {
     work !== undefined &&
     work.evaluation === offer.evaluation &&
     safeInteger(work.remaining, "work_order.remaining") >= 1 &&
-    !workBlocked(tx, offer.work_id, work.target)
+    !workBlocked(tx, offer.work_id, work.target, clock)
   );
 }
 
@@ -343,6 +375,7 @@ function claim(
   expectedPayload: string,
   body: ReturnType<typeof offerBody>,
   evidence?: ClaimEvidence,
+  clock?: number,
 ) {
   const offer = matchingOffer(tx, input, expectedPayload);
   if (!offer) return refuse("work-unavailable");
@@ -350,7 +383,7 @@ function claim(
     return refuse("grant-unavailable");
   if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
     return refuse("stale-evidence");
-  if (!eligibleWork(tx, offer)) return refuse("work-unavailable");
+  if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
     evidence &&
     (offer.work_id !== evidence.workId ||
@@ -389,7 +422,7 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   const body = decodeOffer(offer.payload);
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
-  return claim(tx, input, offer.payload, body, input);
+  return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 
 /** A settlement advances the work's evaluation while its attempt stays open,
@@ -399,6 +432,7 @@ export function currentAttemptEvidence(
   workId: string,
   attempt: number,
   expectedRevision: number,
+  nowMs?: number,
 ): boolean {
   const record = first<{ payload: string; target: string }>(
     tx,
@@ -411,7 +445,7 @@ export function currentAttemptEvidence(
   );
   return (
     !!record &&
-    !workBlocked(tx, workId, record.target) &&
+    !workBlocked(tx, workId, record.target, nowMs) &&
     decodeOffer(record.payload).inputs.every(
       (position) =>
         readHead(tx, position.partition) !== undefined &&
@@ -505,7 +539,7 @@ export function workOperations<Result>(
         offer.inputs.map((position) => position.partition),
         (tx) => {
           const existing = getOffer(tx, offerId);
-          if (existing || workBlocked(tx, workId, target))
+          if (existing || workBlocked(tx, workId, target, now?.()))
             return refuse("work-unavailable");
           if (
             !offer.inputs.every((position) =>
@@ -542,7 +576,14 @@ export function workOperations<Result>(
       const body = decodeOffer(found.payload);
       const sources = body.inputs.map((position) => position.partition);
       return mutate("work", ["directory", ...sources], (tx) => {
-        const result = claim(tx, input, found.payload, body);
+        const result = claim(
+          tx,
+          input,
+          found.payload,
+          body,
+          undefined,
+          now?.(),
+        );
         return result.ok ? changed : result;
       });
     },

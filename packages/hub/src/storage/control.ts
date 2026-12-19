@@ -1,0 +1,350 @@
+import { isJsonObject } from "@jig/protocol/bindings/cli";
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  type Decision,
+  first,
+  HubStorageError,
+  identifier,
+  isIdentifier,
+  type Queries,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { checkReplay, saveReplay } from "./replay.ts";
+import { blockingControls, controlInForce } from "./work.ts";
+
+export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
+
+const operations = {
+  retry: "OP-VIEW-09",
+  hold: "OP-VIEW-10",
+  release: "OP-VIEW-11",
+  stop: "OP-VIEW-12",
+} as const satisfies Record<ViewerWorkAction, string>;
+
+const actions = new Set<string>(Object.keys(operations));
+const dispositions = new Set(["applied", "superseded", "rejected", "expired"]);
+
+/** What a decision may read of the work a request names. */
+export interface ViewerWorkState {
+  readonly evidenceRevision: number;
+  readonly remaining: number;
+  /** The attempt that has no terminal state yet. */
+  readonly activeAttempt: number | null;
+  readonly held: boolean;
+  readonly stopped: boolean;
+}
+
+export interface ViewerReplayRecord {
+  readonly payloadDigest: string;
+  readonly outcome: unknown;
+}
+
+export interface ViewerWorkRecord {
+  readonly action: ViewerWorkAction;
+  readonly principalId: string;
+  readonly principalKind: "human" | "service";
+  /** The retry key of the request, scoped to its caller and operation. */
+  readonly key: string;
+  readonly payloadDigest: string;
+  readonly requestId: string;
+  readonly requestRevision: number;
+  readonly workId: string;
+  readonly repoId: string;
+  readonly attempt: number | null;
+  /** The request's own arguments without its idempotency key. */
+  readonly arguments: Readonly<Record<string, unknown>>;
+  /** The receipt a repeat of this request returns. */
+  readonly outcome: unknown;
+}
+
+export interface ViewerWorkRows {
+  /** The Hub clock, read after the writer was taken. */
+  readonly nowMs: number;
+  workState(workId: string): ViewerWorkState | undefined;
+  replay(
+    principalId: string,
+    action: ViewerWorkAction,
+    key: string,
+    payloadDigest: string,
+  ): ViewerReplayRecord | undefined;
+  /** Apply the request's rows. Only a person can stop or release. */
+  record(
+    request: ViewerWorkRecord,
+  ): Extract<Decision, { ok: false }> | undefined;
+}
+
+export interface ViewerWorkDecision<T> {
+  readonly value: T;
+  /** Keep the rows the callback recorded. Otherwise they roll back. */
+  readonly keep: boolean;
+}
+
+export interface StoredViewerRequest {
+  readonly requestId: string;
+  readonly action: ViewerWorkAction;
+  readonly workId: string;
+  readonly requestRevision: number;
+  readonly state:
+    | "recorded"
+    | "applied"
+    | "superseded"
+    | "rejected"
+    | "expired";
+  readonly repoId: string;
+  readonly recordedAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+function invalid(message: string): never {
+  throw new HubStorageError("invalid-database", message);
+}
+
+function readState(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): ViewerWorkState | undefined {
+  const order = first<{
+    target: string;
+    evidence_rev: bigint;
+    remaining: bigint;
+  }>(
+    tx,
+    sql`SELECT target,evidence_rev,remaining FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  if (!order) return undefined;
+  const attempt = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
+  );
+  const blocking = blockingControls(tx, workId, order.target, nowMs);
+  return {
+    evidenceRevision: safeInteger(
+      order.evidence_rev,
+      "work_order.evidence_rev",
+      1,
+    ),
+    remaining: safeInteger(order.remaining, "work_order.remaining"),
+    activeAttempt: attempt
+      ? safeInteger(attempt.attempt_no, "attempt.attempt_no", 1)
+      : null,
+    held: blocking.includes("hold"),
+    stopped: blocking.includes("stop"),
+  };
+}
+
+function readReplay(
+  tx: Queries,
+  principalId: string,
+  action: ViewerWorkAction,
+  key: string,
+  payloadDigest: string,
+): ViewerReplayRecord | undefined {
+  const operation = operations[action];
+  const checked = checkReplay(
+    tx,
+    {
+      caller: identifier(principalId),
+      operation,
+      key: identifier(key),
+      messageId: null,
+      payloadDigest,
+      receivedAtMs: 0,
+    },
+    "work",
+  );
+  if (checked.kind === "new") return undefined;
+  if (checked.kind === "prior")
+    return { payloadDigest, outcome: checked.outcome };
+  // Another request holds this key. Its stored digest tells the caller so.
+  const stored = first<{ payload_digest: string; outcome: string }>(
+    tx,
+    sql`SELECT payload_digest,outcome FROM replay
+      WHERE caller=${principalId} AND operation=${operation} AND retry_key=${key}`,
+  );
+  const outcome = parseStoredJson(stored?.outcome);
+  if (!stored || outcome === undefined) invalid("invalid stored viewer replay");
+  return { payloadDigest: stored.payload_digest, outcome };
+}
+
+function recordRequest(
+  tx: Queries,
+  opId: string,
+  nowMs: number,
+  request: ViewerWorkRecord,
+): Extract<Decision, { ok: false }> | undefined {
+  const { action, workId, requestId } = request;
+  if (
+    (action === "stop" || action === "release") &&
+    request.principalKind !== "human"
+  )
+    return refuse("person-required");
+  identifier(requestId);
+  safeInteger(request.requestRevision, "request revision", 1);
+  const order = first<{ target: string }>(
+    tx,
+    sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
+  );
+  if (!order) return refuse("not-found");
+  if (action === "release")
+    // A release clears the controls aimed at this work and nothing wider.
+    // The empty prefix keeps the JSON function's subtype out of the row capture.
+    tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
+      arguments='' || json_set(arguments,'$.updatedAtMs',${nowMs})
+      WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
+  const body = canonicalJson({
+    args: request.arguments,
+    attempt: request.attempt,
+    recordedAtMs: nowMs,
+    repoId: request.repoId,
+    updatedAtMs: nowMs,
+  });
+  tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
+    VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
+  if (action === "retry")
+    tx.run(
+      sql`UPDATE work_order SET remaining=remaining-1 WHERE p='work' AND work_id=${workId}`,
+    );
+  tx.run(
+    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'`,
+  );
+  tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
+    WHERE p='work' AND work_id=${workId}`);
+  saveReplay(
+    tx,
+    {
+      caller: identifier(request.principalId),
+      operation: operations[action],
+      key: identifier(request.key),
+      messageId: null,
+      payloadDigest: request.payloadDigest,
+      receivedAtMs: nowMs,
+    },
+    "work",
+    opId,
+    request.outcome,
+  );
+  return undefined;
+}
+
+function decodeRequest(
+  row: {
+    request_id: string;
+    target: string;
+    action: string;
+    revision: bigint;
+    disposition: string | null;
+    arguments: string;
+  },
+  nowMs: number,
+): StoredViewerRequest | undefined {
+  const body = parseStoredJson(row.arguments);
+  // An administrator's control carries no viewer request body.
+  if (!isJsonObject(body) || !("repoId" in body)) return undefined;
+  const { args, repoId, recordedAtMs, updatedAtMs } = body;
+  if (
+    !actions.has(row.action) ||
+    !isJsonObject(args) ||
+    typeof repoId !== "string" ||
+    !isIdentifier(repoId) ||
+    (row.disposition !== null && !dispositions.has(row.disposition)) ||
+    !Number.isSafeInteger(recordedAtMs) ||
+    !Number.isSafeInteger(updatedAtMs)
+  )
+    invalid("invalid stored viewer request");
+  const deadline = args.holdUntilAtMs;
+  const expired =
+    row.action === "hold" &&
+    row.disposition === null &&
+    typeof deadline === "number" &&
+    Number.isSafeInteger(deadline) &&
+    deadline <= nowMs;
+  return {
+    requestId: row.request_id,
+    action: row.action as ViewerWorkAction,
+    workId: row.target,
+    requestRevision: safeInteger(row.revision, "control_request.revision", 1),
+    state: expired
+      ? "expired"
+      : ((row.disposition ?? "recorded") as StoredViewerRequest["state"]),
+    repoId,
+    recordedAtMs: recordedAtMs as number,
+    updatedAtMs: expired ? (deadline as number) : (updatedAtMs as number),
+  };
+}
+
+export function controlOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  serving: () => boolean,
+  now: () => number,
+) {
+  return {
+    /**
+     * Run a synchronous viewer decision inside the one writer. The caller's
+     * rows commit, with their replay record, only when it keeps them and has
+     * recorded a request. Any other outcome rolls back and appends nothing.
+     */
+    async decideViewerWork<T>(
+      retryKey: string,
+      run: (rows: ViewerWorkRows) => ViewerWorkDecision<T>,
+    ) {
+      identifier(retryKey);
+      const outcome = await mutate(
+        "work",
+        ["directory"],
+        (tx, opId) => {
+          const nowMs = safeInteger(now(), "Hub clock");
+          let recorded = false;
+          const decided = run({
+            nowMs,
+            workState: (workId) => readState(tx, identifier(workId), nowMs),
+            replay: (principalId, action, key, payloadDigest) =>
+              readReplay(tx, principalId, action, key, payloadDigest),
+            record(request) {
+              const refusal = recordRequest(tx, opId, nowMs, request);
+              recorded = refusal === undefined;
+              return refusal;
+            },
+          });
+          return {
+            ...(decided.keep && recorded ? changed : unchanged),
+            value: decided.value,
+          };
+        },
+        { retryKey },
+      );
+      return outcome.ok
+        ? ({ ok: true, value: outcome.value } as const)
+        : outcome;
+    },
+
+    /** A request by ID, or undefined when none is stored under it. */
+    findViewerRequest(requestId: string) {
+      if (!serving()) return refuse("recovery-paused");
+      if (!isIdentifier(requestId))
+        return { ok: true, value: undefined } as const;
+      const row = first<{
+        request_id: string;
+        target: string;
+        action: string;
+        revision: bigint;
+        disposition: string | null;
+        arguments: string;
+      }>(
+        read,
+        sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
+          WHERE p='work' AND request_id=${requestId}`,
+      );
+      return {
+        ok: true,
+        value: row && decodeRequest(row, safeInteger(now(), "Hub clock")),
+      } as const;
+    },
+  };
+}

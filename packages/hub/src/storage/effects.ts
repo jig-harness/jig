@@ -143,6 +143,7 @@ function readyAttempt(db: Queries, input: EffectAttempt) {
       input.workId,
       input.attempt,
       input.expectedEvidenceRevision,
+      input.nowMs,
     )
   )
     return conflict("stale-evidence");

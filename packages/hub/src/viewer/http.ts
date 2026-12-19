@@ -427,7 +427,7 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
   const tokens = createViewerTokens(instanceId, directory, tokenPageKey, nowMs);
   const operate = createViewerOperations(
     projection,
-    createWorkRequests(requests, nowMs),
+    createWorkRequests(requests),
     nowMs,
   );
   const routes = feedRoutes();

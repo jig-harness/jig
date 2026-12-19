@@ -38,7 +38,8 @@ export type StorageRefusal =
   | "stale-evidence"
   | "grant-unavailable"
   | "work-unavailable"
-  | "lease-unavailable";
+  | "lease-unavailable"
+  | "person-required";
 
 export class HubStorageError extends Error {
   readonly code: "invalid-input" | "invalid-database";

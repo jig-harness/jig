@@ -116,9 +116,8 @@ before reopening admissions.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
-decisions written through `openHubStorage` or the viewer work request store.
-It refuses a database that holds any, and a schema migration does not convert
-them.
+decisions written through `openHubStorage`. It refuses a database that holds
+any, and a schema migration does not convert them.
 
 Use the `reconcile` reason after a crash, a lost append reply or a failed
 commit. Such a database misses at most one decision and carries the anchor's
@@ -137,9 +136,7 @@ The writer appends that versioned transition, waits for confirmation and commits
 the changes, replay records and partition head together. A lost append reply
 or failed commit pauses decisions and signatures. Obtain a new confirmed fence
 and recover before serving again. An SQLite adapter opened with `openHubStorage`
-refuses writes once independent authority has been established on its database,
-and so does the viewer work request store, whose log entries this recovery does
-not replay.
+refuses writes once independent authority has been established on its database.
 
 Decisions and signatures in one process take the writer in arrival order. Each
 decision reads the Hub clock from the `now` option after it takes the writer,
@@ -274,16 +271,25 @@ The optional `onDefect` callback receives a trace ID and an exception category
 for failures at the viewer boundary, including late failures from abandoned
 work that settle after the response deadline.
 
-Use `createSqliteViewerWorkStore` with a migrated database that
-`recoverHubStorage` has not opened, because the store refuses one
-that it has. Give it the independent recovery log and the shared
-directory-then-work writer coordinator. Supply the work state lookup and a
-local apply function that updates control state, invalidates affected offers
-and schedules evaluation in the same SQLite transaction. The store appends the accepted decision to
-the independent log before committing that work state and its replay
-receipt. A lost or ambiguous append closes admission until fenced recovery.
-The recovery coordinator can apply verified viewer decisions using
-`applyRecoveredViewerRequest`. The browser's shared viewer operations can
-use the same store to replay the same receipt across clients.
-Use `onDiagnostic` to capture a work transaction phase and safe storage or
-recovery code.
+Use `createRecoveredViewerWorkStore` with the storage that
+`recoverHubStorage` returned. A person's retry, hold, release and stop are
+decisions of that storage, so they share its one writer, its one recovery log
+and its one pause. Supply two synchronous callbacks that run inside the
+decision: `verifyAccess` rechecks the live proof and grant, and `repositoryOf`
+names the repository of a work item. Each request checks the grant, then its
+request key, then the work and its evidence revision. The decision appends to
+the independent log, and then commits the request, its receipt and its effect
+on the work together. A lost or ambiguous append closes the storage in the same
+turn, so the next decision, signature or request lookup is refused until
+fenced recovery. Recovery replays these requests like any other decision, and
+the receipt and `request.show` answer the same before and after.
+
+A hold or stop blocks new claims and offers for the work and invalidates its
+pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
+reaches that time, and `request.show` then answers `expired`. A stop blocks
+the whole work until a person releases it, whether its scope is an attempt, a
+drive or a stage. A release clears the holds and stops recorded for that work.
+A wider control, such as an administrator's stop on the work's target, stays
+in force.
+A retry spends one unit of the budget that claims also spend. Each of the four
+requests makes the work due for a new evaluation.

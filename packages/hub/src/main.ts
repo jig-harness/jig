@@ -11,10 +11,9 @@ import { integration } from "@jig/protocol/bindings/integration";
 import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
 export * from "./server.ts";
 export {
-  applyRecoveredViewerRequest,
-  createSqliteViewerWorkStore,
-  type SqliteViewerWorkOptions,
-} from "./adapters/viewer/sqlite-work-store.ts";
+  createRecoveredViewerWorkStore,
+  type RecoveredViewerWorkOptions,
+} from "./adapters/viewer/recovered-work-store.ts";
 export { createViewerOperations } from "./viewer/operations.ts";
 export type {
   ViewerAccess,
