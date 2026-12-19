@@ -132,7 +132,7 @@ A taxonomy is a closed vocabulary in families:
   A category marked `field_only: true` holds values the tracker keeps in a
   field it reads as labels but never writes, such as a Jira field behind
   `issue_tracker.jira.field_labels` that keeps no issue facet (Fix versions
-  read as `fixversion:2.4`): a person sets its values on that field after
+  read as `fixversion:2.4`): its values are set on that field after
   filing, never filed as labels, so a field-only category is never
   recommended or required and no `requires` names it or its labels.
 
@@ -183,9 +183,8 @@ label, which can satisfy either prerequisite rule; a prerequisite naming
 the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
-known, not rejected: it warns that a person must set the value on the
-tracker field after filing, not as a label, and is left out of the labels
-to write. `--check-tracker` also rejects a label
+known, not rejected: it warns that the value is set on the tracker field
+after filing, and is left out of the labels to write. `--check-tracker` also rejects a label
 the tracker does not have and a name the tracker has more than one label
 of, matching names exactly, case included, as the tracker scripts do when
 they write. Exit `1` means the taxonomy is missing or fails

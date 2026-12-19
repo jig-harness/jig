@@ -92,12 +92,12 @@
 #                filing host before adding this key, as for flags.
 #   field_only   optional, default false; true: the category's values live in
 #                a tracker field the adapter reads as labels but never writes.
-#                The label validator knows its labels, warns that a person
-#                sets each on the field after filing, and leaves them out
-#                of the labels an issue is filed with. A field-only
-#                category is never `recommended` or `required`, and no
-#                `requires` or `requires_one_of` may name its labels, and
-#                no `requires_category` may name the category. See the
+#                The label validator knows its labels, warns that each is set
+#                on the field after filing, and leaves them out of the labels
+#                an issue is filed with. A field-only category is never
+#                `recommended` or `required`, and no `requires` or
+#                `requires_one_of` may name its labels, and no
+#                `requires_category` may name the category. See the
 #                module's mappings.md for tracker-specific examples.
 #
 # Labels carry durable classification only, never mutable operational state.
@@ -190,7 +190,7 @@ categories:
       - id: product
       - id: legal
   # A field-only category: values the tracker keeps in a field it reads as
-  # labels but never writes; a person sets them on that field after filing.
+  # labels but never writes, so a filing sets them on that field afterwards.
   # Which trackers have such a field, and how it is mapped, is in the
   # module's mappings.md.
   # - id: release
