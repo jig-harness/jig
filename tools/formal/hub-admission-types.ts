@@ -1,8 +1,7 @@
 // Types, a runtime guard and independent safety checks for the typed examples
 // the Lean hub-admission model emits into formal/vectors/hub-admission.json
-// (formal/JigFormal/HubAdmission/). The hosted hub has no implementation yet,
-// so nothing here replays against production code: the checks restate the
-// model's rules over each recorded step without trusting Lean. They read the
+// (formal/JigFormal/HubAdmission/). The checks here restate the model's rules
+// over each recorded step independently of the storage replay. They read the
 // events, rebuild the authority facts and reservations from them, and compare
 // every recorded decision and state summary with the transition those facts
 // imply. The model's own audit flag and counters are compared as a cross-check.

@@ -54,13 +54,16 @@ test("on Jig's catalog tools/design, tools/packages and tools/procedures route t
   const designReached = testReach([designFile], tracked, cachedReader)
     .tests.filter((test) => !test.startsWith("tools/design/"))
     .map((test) => `./${test}`);
-  expect(testsOf(design.matrix)).toEqual([
-    {
+  // Every shard of the leg carries the same paths.
+  const designLegs = testsOf(design.matrix);
+  expect(designLegs).toEqual(
+    designLegs.map((_, i) => ({
       part: "tests",
-      shard: "1/1",
+      shard: `${i + 1}/${designLegs.length}`,
       paths: ["./tools/design/", ...designReached].join(" "),
-    },
-  ]);
+    })),
+  );
+  expect(designLegs.length).toBeGreaterThan(0);
   // A path overlaps a directory when either one holds the other.
   const overlaps = (path: string | undefined, dir: string) =>
     path === undefined || path.startsWith(dir) || dir.startsWith(path);

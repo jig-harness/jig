@@ -1,0 +1,385 @@
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { sql } from "drizzle-orm/sql";
+import {
+  digestBytes,
+  entryDigest,
+  failure,
+  matchesFence,
+  success,
+  validDigest,
+  validFence,
+  validPurgeMarker,
+} from "../recovery-log/integrity.ts";
+import {
+  EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
+  type RecoveryCheckpoint,
+  type RecoveryCoordinatorPort,
+  type RecoveryEntry,
+  type RecoveryFence,
+  type RecoveryPurgeMarker,
+  type RecoveryResult,
+  type RecoveryTail,
+} from "../recovery-log/port.ts";
+import {
+  connect,
+  first,
+  type ListenerStorageConfig,
+  orderedPartitions,
+  type Queries,
+  readHead,
+  safeInteger,
+} from "./connection.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { recoveryRows } from "./row-changes.ts";
+
+export interface HubRecoveryOptions {
+  readonly log: HostedRecoveryLog;
+  readonly coordinator: RecoveryCoordinatorPort;
+  readonly expectedFence: RecoveryFence;
+  readonly reason: "reconcile" | "restore";
+  readonly now?: () => number;
+  readonly onFailure?: (error: unknown) => void;
+}
+
+interface SerialPosition {
+  readonly serial: number;
+  readonly opId: string | null;
+}
+
+export function readPosition(db: Queries) {
+  return first<{
+    serial: bigint;
+    op_id: string | null;
+    fence: bigint;
+    epoch: bigint;
+  }>(
+    db,
+    sql`SELECT serial,op_id,fence,epoch FROM recovery_position WHERE singleton=1`,
+  );
+}
+
+export function checkpoint(
+  head: NonNullable<ReturnType<typeof readHead>>,
+): RecoveryCheckpoint {
+  if (
+    head.sequence === 0 &&
+    head.operationId === null &&
+    head.entryDigest === null
+  )
+    return EMPTY_RECOVERY_CHECKPOINT;
+  if (
+    !head.operationId ||
+    !head.entryDigest ||
+    head.sequence === 0 ||
+    !validDigest(head.entryDigest)
+  )
+    throw new RecoveryStopped("checkpoint-mismatch");
+  return { seq: head.sequence, digest: head.entryDigest };
+}
+
+export function advanceHead(
+  db: Queries,
+  partition: string,
+  head: RecoveryCheckpoint,
+  opId: string,
+) {
+  db.run(
+    sql`UPDATE partition_head SET applied_seq=${head.seq},op_id=${opId},entry_digest=${head.digest} WHERE p=${partition}`,
+  );
+}
+
+export function encodeDecision(position: SerialPosition) {
+  return canonicalJson({ ...position, kind: "sqlite-redo-v1" });
+}
+
+function decodeDecision(transition: string) {
+  const body = parseStoredJson(transition);
+  if (
+    typeof body !== "object" ||
+    !body ||
+    !("serial" in body) ||
+    !("opId" in body)
+  )
+    throw new RecoveryStopped("invalid-anchor-evidence");
+  const serial = safeInteger(body.serial, "decision serial", 1);
+  const opId = body.opId;
+  if (
+    (opId !== null && typeof opId !== "string") ||
+    encodeDecision({ serial, opId }) !== transition
+  )
+    throw new RecoveryStopped("invalid-anchor-evidence");
+  return { serial, opId };
+}
+
+class RecoveryStopped extends Error {
+  readonly code: Extract<RecoveryResult<never>, { ok: false }>["code"];
+
+  constructor(code: RecoveryStopped["code"]) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function required<T>(result: RecoveryResult<T>): T {
+  if (!result.ok) throw new RecoveryStopped(result.code);
+  return result.value;
+}
+
+export function applyPurgeMarkers(
+  db: Queries,
+  markers: readonly RecoveryPurgeMarker[],
+) {
+  for (const { objectId, throughRevision } of markers) {
+    if (!validPurgeMarker({ objectId, throughRevision }))
+      throw new RecoveryStopped("invalid-anchor-evidence");
+    db.run(sql`INSERT INTO applied_purge(object_id,through_rev) VALUES (${objectId},${throughRevision})
+      ON CONFLICT(object_id) DO UPDATE SET through_rev=max(through_rev,excluded.through_rev)`);
+  }
+}
+
+async function fencePrevious(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+) {
+  const previous = { ...options.expectedFence };
+  if (
+    !validFence(previous) ||
+    previous.instanceId !== config.instance.instanceId
+  )
+    throw new RecoveryStopped("invalid-input");
+  const fence = required(
+    await options.coordinator.advanceFence(previous, options.reason),
+  );
+  if (
+    !matchesFence(fence, {
+      instanceId: previous.instanceId,
+      coordinatorFenceToken: previous.coordinatorFenceToken + 1,
+      recoveryEpoch:
+        previous.recoveryEpoch + Number(options.reason === "restore"),
+    }) ||
+    !validFence(fence)
+  )
+    throw new RecoveryStopped("invalid-anchor-evidence");
+  return Object.freeze({ ...fence });
+}
+
+function sameCheckpoint(a: RecoveryCheckpoint, b: RecoveryCheckpoint) {
+  return a.seq === b.seq && a.digest === b.digest;
+}
+
+function verifyChain(
+  fence: RecoveryFence,
+  partition: string,
+  start: RecoveryCheckpoint,
+  entries: readonly RecoveryEntry[],
+  head: RecoveryCheckpoint,
+) {
+  let previous = start;
+  for (const entry of entries) {
+    if (
+      entry.partition !== partition ||
+      entry.instanceId !== fence.instanceId ||
+      entry.version !== 1 ||
+      !Number.isSafeInteger(entry.coordinatorFenceToken) ||
+      entry.coordinatorFenceToken < 1 ||
+      entry.coordinatorFenceToken >= fence.coordinatorFenceToken ||
+      entry.seq !== previous.seq + 1 ||
+      entry.expectedPrevSeq !== previous.seq ||
+      entry.expectedPrevDigest !== previous.digest ||
+      entryDigest(entry) !== entry.digest ||
+      digestBytes(entry.payload) !== entry.payloadDigest
+    )
+      throw new RecoveryStopped("invalid-anchor-evidence");
+    previous = entry;
+  }
+  if (!sameCheckpoint(previous, head)) throw new RecoveryStopped("history-gap");
+}
+
+function localPositions(db: Queries, fence: RecoveryFence) {
+  const partitions = orderedPartitions(
+    db.all<{ p: string }>(sql`SELECT p FROM partition_head`).map(({ p }) => p),
+  );
+  const heads = partitions.map((partition) => {
+    const head = readHead(db, partition);
+    if (!head) throw new RecoveryStopped("unknown-head");
+    return { partition, head, checkpoint: checkpoint(head) };
+  });
+  const position = readPosition(db);
+  const serial = position ? safeInteger(position.serial, "recovery serial") : 0;
+  const opId = position?.op_id ?? null;
+  if (
+    heads.reduce((sum, { head }) => sum + head.sequence, 0) !== serial ||
+    (opId !== null && !heads.some(({ head }) => head.operationId === opId)) ||
+    (position &&
+      (Number(position.fence) >= fence.coordinatorFenceToken ||
+        Number(position.epoch) > fence.recoveryEpoch))
+  )
+    throw new RecoveryStopped("checkpoint-mismatch");
+  return { position: { serial, opId }, partitions, heads };
+}
+
+function verifyLocalEntry(
+  local: ReturnType<typeof localPositions>["heads"][number],
+  entry: RecoveryTail["localEntry"],
+  seenSerials: Set<number>,
+): SerialPosition | undefined {
+  if (local.checkpoint.seq === 0) return undefined;
+  if (!entry || entry.opId !== local.head.operationId)
+    throw new RecoveryStopped("checkpoint-mismatch");
+  const { serial } = decodeDecision(entry.decidedTransition);
+  if (seenSerials.has(serial) || serial < local.checkpoint.seq)
+    throw new RecoveryStopped("checkpoint-mismatch");
+  seenSerials.add(serial);
+  return { serial, opId: entry.opId };
+}
+
+async function collectReplay(
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  local: ReturnType<typeof localPositions>,
+) {
+  const { partitions, heads, position: localPosition } = local;
+  const anchored = orderedPartitions(required(await log.readPartitions(fence)));
+  if (canonicalJson(partitions) !== canonicalJson(anchored))
+    throw new RecoveryStopped("unknown-head");
+  const missing = [];
+  let latest: SerialPosition = { serial: 0, opId: null };
+  const seenSerials = new Set<number>();
+  for (const position of heads) {
+    const tail = required(
+      await log.readTail({
+        ...fence,
+        partition: position.partition,
+        localHead: position.checkpoint,
+        includeLocalEntry: true,
+      }),
+    );
+    verifyChain(
+      fence,
+      position.partition,
+      position.checkpoint,
+      tail.entries,
+      tail.head,
+    );
+    const verified = verifyLocalEntry(position, tail.localEntry, seenSerials);
+    if (verified && verified.serial > latest.serial) latest = verified;
+    for (const entry of tail.entries)
+      missing.push({
+        entry,
+        position: decodeDecision(entry.decidedTransition),
+      });
+  }
+  if (
+    latest.serial !== localPosition.serial ||
+    latest.opId !== localPosition.opId
+  )
+    throw new RecoveryStopped("checkpoint-mismatch");
+  return missing;
+}
+
+async function replay(
+  sqlite: Database,
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  reason: HubRecoveryOptions["reason"],
+) {
+  const local = localPositions(db, fence);
+  const missing = await collectReplay(log, fence, local);
+  // A coordinator stops at its first unconfirmed commit, so its own database
+  // misses at most one decision. A longer gap is an older copy, which needs
+  // the epoch advance and quarantine of a restore.
+  if (reason === "reconcile" && missing.length > 1)
+    throw new RecoveryStopped("restore-required");
+  const { position } = local;
+  missing.sort((left, right) => left.position.serial - right.position.serial);
+  const rows = recoveryRows(sqlite);
+  for (const { entry, position: decided } of missing) {
+    if (
+      decided.serial !== position.serial + 1 ||
+      decided.opId !== position.opId
+    )
+      throw new RecoveryStopped("history-gap");
+    rows.apply(entry.partition, entry.payload);
+    advanceHead(db, entry.partition, entry, entry.opId);
+    position.serial = decided.serial;
+    position.opId = entry.opId;
+  }
+  applyPurgeMarkers(db, required(await log.readPurgeMarkers(fence)));
+  db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
+    VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
+    ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
+  return rows;
+}
+
+export function diagnose(
+  report: HubRecoveryOptions["onFailure"],
+  error: unknown,
+) {
+  try {
+    report?.(error);
+  } catch {
+    /* Diagnostics cannot change the outcome. */
+  }
+}
+
+/** Fence the old coordinator before locking or consulting the local store. */
+export async function recoverDatabase(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+) {
+  let sqlite: Database | undefined;
+  let reader: Database | undefined;
+  try {
+    const fence = await fencePrevious(config, options);
+    const connected = connect(config);
+    sqlite = connected.sqlite;
+    const { db } = connected;
+    // Bun SQLite is synchronous. A busy wait could stall an in-process writer
+    // awaiting the anchor. Refuse contention before append and let it finish.
+    sqlite.run("PRAGMA busy_timeout=0");
+    sqlite.run("BEGIN IMMEDIATE");
+    const rows = await replay(sqlite, db, options.log, fence, options.reason);
+    if (options.reason === "restore") {
+      const now = safeInteger((options.now ?? Date.now)(), "restore time");
+      const until = safeInteger(now + 360_000, "minimum quarantine deadline");
+      db.run(
+        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until}) WHERE singleton=1`,
+      );
+    }
+    const writer = sqlite;
+    const capture = rows.capture();
+    required(
+      await options.log.withCurrentFence(fence, () => writer.run("COMMIT")),
+    );
+    reader = new Database(config.databasePath, {
+      readonly: true,
+      safeIntegers: true,
+      strict: true,
+    });
+    return success({
+      sqlite,
+      db,
+      reader,
+      read: drizzle(reader),
+      fence,
+      capture,
+    });
+  } catch (error) {
+    diagnose(options.onFailure, error);
+    if (sqlite?.inTransaction) {
+      try {
+        sqlite.run("ROLLBACK");
+      } catch (rollbackError) {
+        diagnose(options.onFailure, rollbackError);
+      }
+    }
+    reader?.close();
+    sqlite?.close();
+    return failure(
+      error instanceof RecoveryStopped ? error.code : "unavailable",
+    );
+  }
+}

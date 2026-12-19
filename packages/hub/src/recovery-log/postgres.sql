@@ -101,6 +101,87 @@ BEGIN
 END
 $$;
 
+-- A signing boundary holds the same coordinator row until it has produced its
+-- frame. A fence advance must wait for that boundary to finish.
+CREATE FUNCTION public.recovery_hold_fence(
+  for_instance text, fence_token bigint, epoch bigint
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+BEGIN
+  IF pg_is_in_recovery() THEN RETURN 'unavailable'; END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR SHARE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  RETURN 'ok';
+END
+$$;
+
+CREATE FUNCTION public.recovery_store_evidence(
+  for_instance text, fence_token bigint, epoch bigint, object_key text,
+  at_revision bigint, claimed_digest text, body bytea
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+  stored public.recovery_evidence%ROWTYPE;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF coalesce(object_key, '') = '' OR at_revision IS NULL OR at_revision NOT BETWEEN 1 AND 9007199254740991 THEN
+    RETURN 'invalid-input';
+  END IF;
+  IF claimed_digest IS DISTINCT FROM 'sha256:' || encode(sha256(body), 'hex') OR body IS NULL THEN
+    RETURN 'payload-digest-mismatch';
+  END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.purge_marker WHERE instance_id = for_instance AND object_id = object_key
+      AND through_rev >= at_revision) THEN
+    RETURN 'evidence-purged';
+  END IF;
+  INSERT INTO public.recovery_evidence VALUES (for_instance, object_key, at_revision, claimed_digest, body)
+    ON CONFLICT DO NOTHING;
+  SELECT * INTO stored FROM public.recovery_evidence
+    WHERE instance_id = for_instance AND object_id = object_key AND revision = at_revision;
+  IF stored.digest IS DISTINCT FROM claimed_digest OR stored.bytes IS DISTINCT FROM body THEN
+    RETURN 'payload-digest-mismatch';
+  END IF;
+  RETURN 'ok';
+END
+$$;
+
+CREATE FUNCTION public.recovery_purge_evidence(
+  for_instance text, fence_token bigint, epoch bigint, object_key text, through_revision bigint
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF coalesce(object_key, '') = '' OR through_revision IS NULL OR through_revision NOT BETWEEN 1 AND 9007199254740991 THEN
+    RETURN 'invalid-input';
+  END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  INSERT INTO public.purge_marker VALUES (
+    for_instance, object_key, through_revision, floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+  )
+    ON CONFLICT (instance_id, object_id) DO UPDATE SET through_rev=greatest(purge_marker.through_rev, excluded.through_rev);
+  DELETE FROM public.recovery_evidence
+    WHERE instance_id = for_instance AND object_id = object_key AND revision <= through_revision;
+  RETURN 'ok';
+END
+$$;
+
 CREATE FUNCTION public.recovery_advance_fence(
   for_instance text, fence_token bigint, epoch bigint, restoring boolean
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
@@ -128,6 +209,9 @@ $$;
 REVOKE ALL ON FUNCTION public.recovery_write_ready() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_store_payload(text, bigint, bigint, text, bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_hold_fence(text, bigint, bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_purge_evidence(text, bigint, bigint, text, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
 
 COMMIT;
