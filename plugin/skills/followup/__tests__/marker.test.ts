@@ -294,7 +294,12 @@ describe("the command line", () => {
       ["claim"],
       ["claim", "0"],
       ["claim", "7", "8"],
+      ["claim", "9007199254740993"],
+      ["claim", "9".repeat(400)],
       ["check", "7", "--comment", "x"],
+      ["check", "7", "--comment", "0"],
+      ["check", "7", "--comment", "9007199254740993"],
+      ["check", "7", "--comment", "9".repeat(400)],
       ["claim", "7", "--repo", "noslash"],
       ["claim", "7", "--bogus"],
     ])

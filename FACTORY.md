@@ -28,20 +28,21 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and on `main`'s release the [dispatcher](#with-nobody-at-the-keyboard) starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
 | 6 | Merge | A person merges. | a person |
-| 7 | Follow up | After a merge, the dispatcher starts the repository's follow-up, which settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or the [dispatcher](plugin/README.md#the-dispatcher) |
+| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; on `main`'s release, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
 end state, such as converged, waiting on a person, or in conflict. It never
-approves and never merges. With nobody at the keyboard,
-the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7.
+approves and never merges. On `main`'s release, with nobody at the keyboard,
+the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7;
+on this line, start them by hand or from a scheduler of your own.
 
 Every change follows the same pull-request loop, and the stations run it:
 
@@ -75,8 +76,10 @@ away from the desk, nobody does, and the work waits at the next station. The
 [dispatcher](GLOSSARY.md) is a small program on the machine that runs the
 agent sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.
-The plugin released from `main` ships the dispatcher, and this development
-line replaces it with the hosted hub.
+The plugin released from `main` ships the dispatcher, which the rest of this
+section describes; this development line ships neither the dispatcher nor a
+hosted hub, so the stations that should run start by hand or from a
+scheduler of your own.
 
 ### What it starts
 

@@ -41,7 +41,7 @@
  * marker of this pull request; 3 an earlier marker holds the follow-up.
  */
 import { parseArgs } from "node:util";
-import { isDigits, runMain } from "../../../shared/cli.ts";
+import { isSafeDigits, runMain } from "../../../shared/cli.ts";
 import { failureText } from "../../../shared/failure-text.ts";
 import { ok, type Outcome } from "../../../shared/outcome.ts";
 import { localWriter } from "../../../shared/records/writer.ts";
@@ -268,6 +268,13 @@ const parse = (argv: readonly string[]) =>
     strict: true,
   });
 
+/** A positive safe integer the forge can receive exactly, or null when `text` is not one. */
+function positiveId(text: string): number | null {
+  if (!isSafeDigits(text)) return null;
+  const value = Number(text);
+  return value >= 1 ? value : null;
+}
+
 /** The command line as arguments, or why it is not one. */
 export function parseMarkerArguments(
   argv: readonly string[],
@@ -281,17 +288,19 @@ export function parseMarkerArguments(
   const [verb, pr, ...rest] = parsed.positionals;
   if (verb === undefined || !VERBS.includes(verb))
     return `the first argument is one of ${VERBS.join(", ")}`;
-  if (pr === undefined || !isDigits(pr) || Number(pr) < 1 || rest.length > 0)
+  const prNumber = pr === undefined ? null : positiveId(pr);
+  if (prNumber === null || rest.length > 0)
     return `${verb} takes one pull request number`;
   const { comment, repo } = parsed.values;
-  if (comment !== undefined && !isDigits(comment))
-    return "--comment is the marker's comment id, digits only";
+  const commentId = comment === undefined ? null : positiveId(comment);
+  if (comment !== undefined && commentId === null)
+    return "--comment is the marker's comment id, a positive safe integer";
   if (repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(repo))
     return "--repo is owner/name";
   return {
     verb: verb as MarkerVerb,
-    pr: Number(pr),
-    comment: comment === undefined ? null : Number(comment),
+    pr: prNumber,
+    comment: commentId,
     repo: repo ?? null,
   };
 }

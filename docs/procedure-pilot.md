@@ -103,7 +103,8 @@ content digest.
 
 Freeze the validated, sanitized check response first. For example, D uses
 an intentionally altered reference and probes both omission and explicit
-enablement through the reader and the behavior it controls.
+enablement through the reader, which is where the observation ends since
+the setting has no consumer to exercise it.
 
 ```json
 {
@@ -117,7 +118,7 @@ enablement through the reader and the behavior it controls.
       "scope": "receipts",
       "cause": "stale-default",
       "evidence": ["R", "S"],
-      "claim": "The reference says on. Omission leaves old receipts in place.",
+      "claim": "The reference says on. Omission reads receipts as off.",
       "recommendation": "Document the default as off."
     }
   ]

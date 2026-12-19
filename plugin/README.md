@@ -282,6 +282,12 @@ Without the dispatcher you run the delivery loop yourself: `do-item` picks up
 an item, `drive-pr` drives its pull request, and `followup` settles what the
 merge owes.
 
+### The closing report
+
+Released changelog entries link to the closing report here. It belonged to
+the dispatcher, which runs from `main`'s release; see [`main`'s copy of this
+page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-report).
+
 ## Set up from an agent session
 
 An agent can do the setup with you: check what is installed, tell you the
