@@ -57,7 +57,7 @@ test("launch returns once the runner has started the command, so a cancellation 
   expect(actual).not.toBeNull();
   writeFakeProgram(
     join(shim, native),
-    `#!/usr/bin/env bun\nawait Bun.sleep(300); const result=Bun.spawnSync([${JSON.stringify(actual)},...process.argv.slice(2)], {stdout:"pipe",stderr:"inherit"}); process.stdout.write(result.stdout); process.exit(result.exitCode);`,
+    `#!/usr/bin/env bun\nawait Bun.sleep(300); const result=Bun.spawnSync([${JSON.stringify(actual)},...process.argv.slice(2)], {stdout:"pipe",stderr:"inherit"}); process.stdout.write(result.stdout); process.exit(result.exitCode ?? 1);`,
   );
   const launched = Bun.spawnSync(
     [

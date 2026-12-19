@@ -161,7 +161,7 @@ export function createStateDurabilityFixtures(seedLadder = true) {
     env: Record<string, string>,
     args: string[],
     stdin?: string,
-  ): { exitCode: number; stdout: string; stderr: string } {
+  ): { exitCode: number | null; stdout: string; stderr: string } {
     // Cross-tree hold probes also start after the finding's ladder triage.
     if (
       seedLadder &&

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -9,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { unshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
@@ -524,6 +526,54 @@ files:
     });
     expectSpawnExit(unmatched, 1, "without the merge, the event base remains");
   });
+
+  test("an unreadable HEAD on a pull request event exits 2", () => {
+    const root = initRepo("version: 1\nfiles: []\n");
+    const eventBase = gitOutput(root, ["rev-parse", "main"]);
+    const event = join(root, "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({
+        pull_request: { base: { sha: eventBase }, head: { sha: eventBase } },
+      }),
+    );
+    git(root, ["checkout", "--orphan", "unborn"]);
+    const result = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(result, 2);
+    expect(result.stderr.toString()).toContain("could not read HEAD's parents");
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "a git command stopped by a signal is reported by that signal",
+    () => {
+      const root = initRepo("version: 1\nfiles: []\n");
+      const head = gitOutput(root, ["rev-parse", "HEAD"]);
+      const event = join(root, "event.json");
+      writeFileSync(
+        event,
+        JSON.stringify({
+          pull_request: { base: { sha: head }, head: { sha: head } },
+        }),
+      );
+      const bin = join(root, "bin");
+      write(
+        bin,
+        "git",
+        `#!/bin/sh\n[ "$1" = rev-list ] && kill -KILL $$\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
+      );
+      chmodSync(join(bin, "git"), 0o755);
+      const result = runCheck(root, [], {
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_EVENT_PATH: event,
+        PATH: `${bin}:${process.env.PATH}`,
+      });
+      expectSpawnExit(result, 2);
+      expect(result.stderr.toString()).toContain("git was stopped by SIGKILL");
+    },
+  );
 });
 
 const ENTRY_A = `  - path: tests/a.test.ts
