@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./recovery-log": "./src/recovery-log/port.ts",
+    "./recovery-log/postgres": "./src/recovery-log/postgres.ts"
+  },
   "dependencies": {
     "@jig/protocol": "workspace:*"
   },
