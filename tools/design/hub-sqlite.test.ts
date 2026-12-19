@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { migrateHub } from "../../design/hub-storage/sqlite-schema.ts";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 
 function seedV1(db: Database) {
   db.exec(
