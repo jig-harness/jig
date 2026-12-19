@@ -1,3 +1,4 @@
+import { checkHistory } from "./connector-coverage.ts";
 import type { IntakeAcceptedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
@@ -114,10 +115,13 @@ function applyObservations(
   let retainedPage = false;
   for (const member of members) {
     if (retainApprovalPage(tx, member)) retainedPage = true;
-    const decision = source.recordSourceObservation(member.input);
+    const history = checkHistory(tx, partition, member.target, member.input);
+    const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
-    if (decision.changed)
+    if (decision.changed) {
+      history.record();
       assignments.push(recordHistoryAndReadRevision(tx, member));
+    }
   }
   return retainedPage || assignments.length > 0 ? changed : unchanged;
 }

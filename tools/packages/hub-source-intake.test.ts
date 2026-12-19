@@ -811,3 +811,89 @@ test("exhausted storage sequence cannot be reported as a bad connector request",
     expect(db.query("SELECT * FROM observation").all()).toEqual([]);
   });
 });
+
+test("complete tracker history cannot omit retained workflow transitions", async () => {
+  await withIntake(async ({ report, db }) => {
+    const start = {
+      eventId: "start",
+      eventKind: "workflow" as const,
+      revision: 1,
+      occurredAtMs: CLOCK_MS - 1,
+      state: "draft",
+    };
+    const end = {
+      ...start,
+      eventId: "end",
+      occurredAtMs: CLOCK_MS,
+      state: "open",
+    };
+    const send = (sourceRevision: number, events: (typeof start)[]) =>
+      report({
+        kind: "tracker.observed",
+        observations: [
+          {
+            ...tracker,
+            sourceRevision,
+            deliveryHistory: { coverage: "complete", events },
+          },
+        ],
+      });
+    accepted(await send(1, [start, end]));
+    refused(await send(2, [end]), 400, "invalid-request");
+    expect(db.query("SELECT revision FROM observation").values()).toEqual([
+      [1],
+    ]);
+  });
+});
+
+test.each([true, false])(
+  "retains disputed approval history without complete coverage, omitted=%s",
+  async (omitted) => {
+    await withIntake(async ({ report, db }) => {
+      const event: ApprovalReviewEvent = {
+        eventId: "submitted",
+        revision: 2,
+        occurredAtMs: CLOCK_MS,
+        reviewerId: "reader",
+        reviewerKind: "human",
+        actorId: "reader",
+        actorKind: "human",
+        reviewId: "review",
+        reviewedHeadSha: forge.headSha,
+        action: "approved",
+      };
+      const send = (sourceRevision: number, events: ApprovalReviewEvent[]) =>
+        report({
+          kind: "forge.observed",
+          observations: [
+            {
+              ...forge,
+              sourceRevision,
+              approvalEvidence: {
+                baseRef: "main",
+                forgeDecision: "approved",
+                coverage: "complete",
+                events,
+              },
+            },
+          ],
+        });
+      accepted(await send(1, [event]));
+      const disputed = omitted ? [] : [{ ...event, revision: 1 }];
+      accepted(await send(2, disputed));
+      expect(accepted(await send(2, disputed)).acceptedCount).toBe(0);
+      accepted(await send(3, [event]));
+      expect(
+        db
+          .query(
+            "SELECT coverage,json_extract(details,'$.observation.approvalEvidence.coverage') FROM observation ORDER BY revision",
+          )
+          .values(),
+      ).toEqual([
+        ["complete", "complete"],
+        ["unknown", "complete"],
+        ["unknown", "complete"],
+      ]);
+    });
+  },
+);

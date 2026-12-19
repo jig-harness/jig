@@ -410,7 +410,8 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         canonicalJson({
           version: 1,
           decision: approval.evidence.forgeDecision,
-          coverage: approval.evidence.coverage,
+          coverage:
+            trust === "connector" ? coverage : approval.evidence.coverage,
           baseRef: approval.evidence.baseRef,
           headSha: approval.headSha,
           baseSha: approval.baseSha,
