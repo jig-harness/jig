@@ -9,8 +9,10 @@ releases what.
 
 The package entry points are stand-ins that report which protocol they were
 built against. The workspace also contains the hosted hub contract in
-`protocol` (below) and the [independent recovery log](hub/README.md) in
-`hub`. When the real package entry points land (the standalone
+`protocol` (below), the [independent recovery log](hub/README.md), and the
+hub's first real core module,
+[source bindings](hub/src/core/source-bindings/README.md). When the real
+package entry points land (the standalone
 harness, the hub server, the app, the dispatcher and the integration runtime,
 as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes them), they replace these directories one at a time and keep the
