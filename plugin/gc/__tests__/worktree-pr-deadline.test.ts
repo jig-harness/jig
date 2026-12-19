@@ -48,11 +48,15 @@ function runLookup(
         env: {
           ...gitEnvironment(),
           GH_CALL_TIMEOUT: options.ghCallTimeout,
+          // The deadline's grace shortened from its production two seconds,
+          // so a timed-out lookup settles well inside the spawn bound even on
+          // a loaded runner.
+          RRC_DEADLINE_GRACE_MS: "100",
           PATH: `${bin}${delimiter}${process.env.PATH}`,
         },
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 5000,
+        timeout: 10_000,
       },
     );
     expectSpawnExit(result, 0);
