@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 6,
-  "aggregateDigest": "58f00975db0d1471eaf84229a473f295c1fdadd0b18607d7b26be0eeb58adae7",
+  "version": 7,
+  "aggregateDigest": "3f8e9e4570f5f1fccf69dcf1fcff23c60c0cb94c7c0f1d5c33600d25b237e811",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -86,7 +86,7 @@
     {
       "path": "design/hub-storage/README.md",
       "role": "event record families",
-      "sha256": "0deccb139422de96e1ad1d54a083e063785e08b2de62e050b8f886dfbf80f6ce"
+      "sha256": "f5b543fcecf2ca3a9ff26c7ff5e897b886b090a0a222732b50b918de37966c21"
     },
     {
       "path": "design/hub-storage/anchor.sql",

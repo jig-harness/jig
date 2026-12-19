@@ -18,7 +18,9 @@ import {
   HubStorageError,
   identifier,
   type Queries,
+  readQuery,
   safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
@@ -94,7 +96,7 @@ function burnReply(value: unknown, didChange: boolean) {
       "invalid stored burn replay receipt",
     );
   const tip: BurnTip = {
-    seq: safeInteger(value.seq, "replayed burn tip sequence"),
+    seq: storedInteger(value.seq, "replayed burn tip sequence"),
     digest: value.digest,
   };
   switch (value.state) {
@@ -201,14 +203,16 @@ export function settlementOperations(
 ) {
   return {
     burnTip(hostId: string, incarnation: string) {
-      return liveBurnTip(db, {
+      const id = {
         instanceId,
         hostId: identifier(hostId),
         incarnation: identifier(incarnation),
-      });
+      };
+      return readQuery(() => liveBurnTip(db, id));
     },
     effectStatus(reservationId: string) {
-      const effect = storedEffect(db, identifier(reservationId));
+      const id = identifier(reservationId);
+      const effect = readQuery(() => storedEffect(db, id));
       return (
         effect && {
           workId: effect.work_id,
