@@ -131,11 +131,13 @@ binding commits, a checkpoint cannot be trusted merely because it lives on the
 protected branch.
 
 **Checkpoint authority.** Only the registry owner's checkpoint authority may
-sign `checkpoint.json`, identified by one or more Ed25519 public keys supplied
+sign `checkpoint.json`, identified by one or more
+[Ed25519](../../../../../GLOSSARY.md#ed25519) public keys supplied
 out-of-band in `createSourceBindings({ …, checkpointKeys })` alongside the
 trusted registry location—never from the repository checkout or an unsigned
 file in the registry. Each key carries a stable `keyId` and a 32-byte raw
-Ed25519 public key in unpadded base64url. A checkpoint signed by an unknown or
+Ed25519 public key in unpadded URL-safe base64 (`base64url`). A checkpoint
+signed by an unknown or
 retired key, with an invalid signature, bound to a different registry or
 branch, or present when no `checkpointKeys` are configured is refused with
 `403 authority-unverified` (`checkpoint-untrusted`) and never trusted or

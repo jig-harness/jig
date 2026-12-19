@@ -8,6 +8,7 @@ import type { UnmanagedProof, VerifiedBinding } from "./binding.ts";
 import {
   CHECKPOINT_PATH,
   type Checkpoint,
+  type CheckpointSubjectEntry,
   parseCheckpoint,
   verifyCheckpointAuthority,
   verifyCheckpointProgression,
@@ -68,6 +69,8 @@ export interface LoadedCheckpoint {
   text: string;
   digest: string;
   commitOid: string;
+  /** The immediately preceding checkpoint verified by `verifyPriorLink`, or `null` on sequence 1. */
+  prior: Checkpoint | null;
 }
 
 /** The verified branch head and the bounded segment to walk. */
@@ -153,13 +156,13 @@ async function verifyPriorLink(
   pass: Pass,
   checkpoint: Checkpoint,
   prevText: string | null,
-): Promise<void> {
+): Promise<Checkpoint | null> {
   if (prevText === null) {
     if (checkpoint.priorCheckpoint !== null)
       refuse(
         `checkpoint-disputed: checkpoint ${checkpoint.sequence} links a prior checkpoint, yet ${CHECKPOINT_PATH} was absent at ${checkpoint.atCommit}`,
       );
-    return;
+    return null;
   }
   if (checkpoint.priorCheckpoint === null)
     refuse(
@@ -228,6 +231,7 @@ async function verifyPriorLink(
       registry.location,
       registry.checkpointKeys,
     );
+  return prior;
 }
 
 async function verifyNoDeletedCheckpoint(
@@ -413,7 +417,7 @@ export async function loadVerifiedHead(
     walkCommits,
     head,
   );
-  await verifyPriorLink(registry, pass, checkpoint, prevText);
+  const prior = await verifyPriorLink(registry, pass, checkpoint, prevText);
 
   return {
     head,
@@ -424,8 +428,24 @@ export async function loadVerifiedHead(
       text: checkpointText,
       digest: await sha256Hex(checkpointText),
       commitOid: checkpointCommit,
+      prior,
     },
   };
+}
+
+async function verifyPriorSubjectDigest(
+  prior: Checkpoint | null,
+  path: string,
+): Promise<void> {
+  if (prior === null || !Object.hasOwn(prior.subjects, path)) return;
+  const priorEntry = prior.subjects[path] as CheckpointSubjectEntry;
+  if (
+    (await sha256Hex(serializeModeRecord(priorEntry.record))) !==
+    priorEntry.digest
+  )
+    refuse(
+      `checkpoint-corrupt: prior checkpoint ${prior.sequence} has a mismatched digest for ${path}`,
+    );
 }
 
 /** Verifies `path` at `checkpoint.atCommit` matches `checkpoint.subjects[path]` and returns its baseline. */
@@ -435,6 +455,7 @@ export async function baselineForSubject(
   path: string,
 ): Promise<ModeBaseline | null> {
   if (loaded === null) return null;
+  await verifyPriorSubjectDigest(loaded.prior, path);
   const cp = loaded.checkpoint;
   const actual = await read(
     pass,

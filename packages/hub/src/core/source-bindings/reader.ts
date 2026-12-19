@@ -82,10 +82,16 @@ async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
 function failure(error: unknown, what: string, unreadable: string): Refused {
   const detail = `${what} (${messageOf(error)})`;
   if (error instanceof RegistryDeniedError)
-    return new Refused(authorityUnverified(`registry-denied: ${detail}`));
+    return new Refused(authorityUnverified(`registry-denied: ${detail}`), {
+      cause: error,
+    });
   if (error instanceof TransientRegistryError)
-    return new Refused(authorityUnverified(`registry-unavailable: ${detail}`));
-  return new Refused(authorityUnverified(`${unreadable}: ${detail}`));
+    return new Refused(authorityUnverified(`registry-unavailable: ${detail}`), {
+      cause: error,
+    });
+  return new Refused(authorityUnverified(`${unreadable}: ${detail}`), {
+    cause: error,
+  });
 }
 
 /**

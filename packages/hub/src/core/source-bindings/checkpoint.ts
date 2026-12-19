@@ -27,7 +27,7 @@ import {
   isEd25519SignatureText,
   verifyEd25519Signature,
 } from "./signing.ts";
-import { branchProblem, idProblem } from "./subjects.ts";
+import { branchProblem, idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
 
 /** The root path where the latest signed registry checkpoint lives. */
 export const CHECKPOINT_PATH = "checkpoint.json";
@@ -297,6 +297,12 @@ function subjectRecordRulesProblem(
 ): string | null {
   const drainProblem = subjectDrainRulesProblem(path, record, everManaged);
   if (drainProblem !== null) return drainProblem;
+  if (
+    everManaged &&
+    record.mode === "unmanaged" &&
+    record.authorityGeneration < 1
+  )
+    return `subject ${path} was managed and cannot be at authorityGeneration 0`;
   if (record.updatedAtMs > createdAtMs)
     return `subject ${path} updatedAtMs is after checkpoint createdAtMs`;
   return commitHeight === 1 && record.priorDigest !== null
@@ -362,6 +368,8 @@ function sequenceLinksProblem(checkpoint: Checkpoint): string | null {
 }
 
 function commitHeightProblem(checkpoint: Checkpoint): string | null {
+  if (checkpoint.commitHeight < checkpoint.sequence)
+    return "has commitHeight lower than sequence";
   if (checkpoint.commitHeight === 1) {
     if (checkpoint.atCommit !== checkpoint.rootCommit)
       return "has commitHeight 1 but atCommit differs from rootCommit";
@@ -600,13 +608,13 @@ function checkDeclarationProgression(
       next.declaration.record.priorDigest !== null
     )
       refuse(
-        `checkpoint-disputed: checkpoint ${next.sequence} introduces org-default.json with a priorDigest in one commit`,
+        `checkpoint-disputed: checkpoint ${next.sequence} introduces ${ORG_DEFAULT_PATH} with a priorDigest in one commit`,
       );
     return;
   }
   if (next.declaration === null)
     refuse(
-      `checkpoint-disputed: checkpoint ${next.sequence} drops org-default.json, which existed at checkpoint ${prior.sequence}`,
+      `checkpoint-disputed: checkpoint ${next.sequence} drops ${ORG_DEFAULT_PATH}, which existed at checkpoint ${prior.sequence}`,
     );
   if (next.declaration.digest === prior.declaration.digest) {
     if (
@@ -614,26 +622,26 @@ function checkDeclarationProgression(
       serializeOrgDefault(prior.declaration.record)
     )
       refuse(
-        `checkpoint-disputed: checkpoint ${next.sequence} alters org-default.json while keeping the same digest`,
+        `checkpoint-disputed: checkpoint ${next.sequence} alters ${ORG_DEFAULT_PATH} while keeping the same digest`,
       );
     return;
   }
   if (next.declaration.record.priorDigest === null)
     refuse(
-      `checkpoint-disputed: checkpoint ${next.sequence} resets priorDigest on org-default.json`,
+      `checkpoint-disputed: checkpoint ${next.sequence} resets priorDigest on ${ORG_DEFAULT_PATH}`,
     );
   if (
     singleCommitStep &&
     next.declaration.record.priorDigest !== prior.declaration.digest
   )
     refuse(
-      `checkpoint-disputed: checkpoint ${next.sequence} does not link org-default.json to checkpoint ${prior.sequence}'s digest`,
+      `checkpoint-disputed: checkpoint ${next.sequence} does not link ${ORG_DEFAULT_PATH} to checkpoint ${prior.sequence}'s digest`,
     );
   if (
     next.declaration.record.updatedAtMs < prior.declaration.record.updatedAtMs
   )
     refuse(
-      `checkpoint-disputed: checkpoint ${next.sequence} moves org-default.json update time back`,
+      `checkpoint-disputed: checkpoint ${next.sequence} moves ${ORG_DEFAULT_PATH} update time back`,
     );
 }
 

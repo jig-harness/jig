@@ -1,7 +1,8 @@
 // Scope: the source-binding service one entry point (hub, dispatcher or
 // harness) holds for one registry: verification, the three changes to a
-// record, and the publication check, each returning a refusal as a value,
-// and whether the registry holds a subject at all.
+// record, signed checkpoint creation (`checkpoint` / `checkpointKeys`), the
+// publication check (each returning a refusal as a value), and whether the
+// registry holds a subject at all.
 // It remembers only the last head it verified, to see a rewritten branch.
 import type { VerifiedBinding } from "./binding.ts";
 import {

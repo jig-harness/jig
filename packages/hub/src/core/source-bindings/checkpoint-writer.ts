@@ -26,7 +26,7 @@ import {
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
-import { isPathList, type Pass, read } from "./reader.ts";
+import { isPathList, isTextOrNull, type Pass, read } from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import {
   ED25519_SIGNATURE_BYTES,
@@ -247,7 +247,7 @@ async function signAndVerify(
   const bytes = checkpointSigningBytes(payload, signer.keyId, "ed25519");
   let rawSig: Uint8Array;
   try {
-    rawSig = await signer.sign(bytes);
+    rawSig = await signer.sign(bytes.slice());
   } catch (error) {
     refuse(`checkpoint-sign-failed: ${messageOf(error)}`, error);
   }
@@ -312,6 +312,35 @@ async function selfValidateCheckpoint(
     );
 }
 
+async function checkpointLanded(
+  pass: Pass,
+  loadedHead: string,
+  commit: string,
+  checkpoint: Checkpoint,
+  text: string,
+  digest: string,
+  after: LoadedHead,
+): Promise<boolean> {
+  if (commit === loadedHead || after.checkpoint === null) return false;
+  const afterAtCommit = after.checkpoint.checkpoint.atCommit;
+  if (!(await descendsFrom(pass, commit, after.chain, afterAtCommit)))
+    return false;
+  if (
+    after.checkpoint.commitOid === commit &&
+    after.checkpoint.digest === digest
+  )
+    return true;
+  if (after.checkpoint.checkpoint.sequence <= checkpoint.sequence) return false;
+  const committedText = await read(
+    pass,
+    `reading ${CHECKPOINT_PATH} at ${commit}`,
+    () => pass.store.readFile(commit, CHECKPOINT_PATH),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  return committedText === text;
+}
+
 /** Creates, signs, commits, and verifies a registry checkpoint at the current verified head. */
 export async function applyCheckpoint(
   registry: Registry,
@@ -331,19 +360,16 @@ export async function applyCheckpoint(
       `checkpoint-untrusted: signer key ${input.signer.keyId} is not a trusted checkpoint authority`,
     );
 
-  let lastFailure: string | null = null;
+  let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const pass = newPass(registry, input.deadlineMs);
     const continuity = registry.continuity.begin();
     const loaded = await loadVerifiedHead(registry, pass);
-    await continuity.verify(
-      pass,
-      loaded.head,
-      loaded.chain,
-      loaded.checkpoint?.checkpoint.atCommit ?? null,
-    );
+    const loadedAtCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
+    await continuity.verify(pass, loaded.head, loaded.chain, loadedAtCommit);
 
     const payload = await buildPayload(registry, pass, loaded);
+    await continuity.record(pass, loaded.head, loaded.chain, loadedAtCommit);
     const { checkpoint, text, digest } = await signAndVerify(
       payload,
       input.signer,
@@ -356,7 +382,7 @@ export async function applyCheckpoint(
       files: { [CHECKPOINT_PATH]: text },
       message,
     });
-    lastFailure = typeof outcome === "object" ? outcome.failed : null;
+    lastFailure = typeof outcome === "object" ? outcome : null;
 
     const verifyPass = newPass(registry, input.deadlineMs);
     const afterContinuity = registry.continuity.begin();
@@ -368,18 +394,24 @@ export async function applyCheckpoint(
       after.chain,
       afterAtCommit,
     );
-    if (
+    const landed =
       outcome !== "conflict" &&
-      (await descendsFrom(verifyPass, commit, after.chain, afterAtCommit))
-    ) {
-      await afterContinuity.record(
+      (await checkpointLanded(
         verifyPass,
-        after.head,
-        after.chain,
-        afterAtCommit,
-      );
-      return summarizeCheckpoint(checkpoint, commit, digest);
-    }
+        loaded.head,
+        commit,
+        checkpoint,
+        text,
+        digest,
+        after,
+      ));
+    await afterContinuity.record(
+      verifyPass,
+      after.head,
+      after.chain,
+      afterAtCommit,
+    );
+    if (landed) return summarizeCheckpoint(checkpoint, commit, digest);
     if (outcome === "updated")
       refuse(
         "readback-mismatch: the checkpoint update landed but could not be verified on readback",
@@ -388,7 +420,8 @@ export async function applyCheckpoint(
 
   if (lastFailure !== null)
     refuse(
-      `registry-update-failed: ${MAX_SWAPS} checkpoint updates did not land, the last without an answer (last: ${lastFailure})`,
+      `registry-update-failed: ${MAX_SWAPS} checkpoint updates did not land, the last without an answer (last: ${lastFailure.failed})`,
+      lastFailure.cause,
     );
   return refuse(
     `registry-contended: ${MAX_SWAPS} checkpoint updates lost to concurrent registry writes`,

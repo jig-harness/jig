@@ -14,7 +14,6 @@ import {
   START_MS,
   service,
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
-import { CHECKPOINT_PATH } from "../../../core/source-bindings/checkpoint.ts";
 import { RegistryOperationError } from "../../../core/source-bindings/git-ref-store.ts";
 import { isRefusal } from "../../../core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../../core/source-bindings/service.ts";
@@ -276,6 +275,33 @@ describe("local Git registry", () => {
     await expect(store.readFile("HEAD~1", "README.md")).rejects.toBeInstanceOf(
       RegistryOperationError,
     );
+    // A tree OID is not a commit and must be rejected by readFile and listFiles.
+    const treeOid = git([
+      "--git-dir",
+      dir,
+      "rev-parse",
+      `${grandchild}^{tree}`,
+    ]);
+    await expect(store.readFile(treeOid, "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.listFiles(treeOid)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(
+      store.writeCommit({
+        parent: "--all",
+        files: { "README.md": "x\n" },
+        message: "bad parent",
+        timeMs: START_MS,
+      }),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
+    await expect(store.updateRef(BRANCH, "--all", root)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(
+      store.updateRef(BRANCH, grandchild, "HEAD~1"),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
   });
 
   test("listFiles rejects symlinks at root subject paths and under repos/", async () => {
@@ -400,14 +426,6 @@ describe("local Git registry", () => {
 
     // Force-rewriting the bare ref to an alternate checkpointed fork is caught by the reader that remembered the prior head.
     const root = git(["--git-dir", dir, "rev-list", "--max-parents=0", BRANCH]);
-    const altCommit = await store.writeCommit({
-      parent: root,
-      files: { [CHECKPOINT_PATH]: "" },
-      message: "rewritten",
-      timeMs: START_MS + 20_000,
-    });
-    git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, altCommit]);
-    // Re-point to a clean alternate history with a validly signed checkpoint.
     const cleanAlt = await store.writeCommit({
       parent: root,
       files: { "README.md": "Source bindings.\n" },

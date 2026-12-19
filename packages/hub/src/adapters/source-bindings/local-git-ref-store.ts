@@ -108,7 +108,14 @@ export class LocalGitRefStore implements GitRefStore {
   async readFile(commitOid: string, path: string): Promise<string | null> {
     requireOid(commitOid);
     const listing = this.#output(
-      await this.#git(["ls-tree", "-z", "--full-tree", commitOid, "--", path]),
+      await this.#git([
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        `${commitOid}^{commit}`,
+        "--",
+        path,
+      ]),
       "ls-tree",
     );
     if (listing === "") return null;
@@ -144,6 +151,7 @@ export class LocalGitRefStore implements GitRefStore {
         );
       const [, mode, kind, , path] = match;
       const entryPath = path as string;
+      // Mirror the core registry layout paths (`repos/`, `trackers/`, `org-default.json`, `checkpoint.json`) so symlinks or submodules cannot hide managed state.
       const registryManaged =
         entryPath === "repos" ||
         entryPath === "trackers" ||
@@ -217,6 +225,7 @@ export class LocalGitRefStore implements GitRefStore {
   }
 
   async writeCommit(input: CommitInput): Promise<string> {
+    if (input.parent !== null) requireOid(input.parent);
     const index = join(tmpdir(), `jig-registry-index-${randomUUID()}`);
     const env = { GIT_INDEX_FILE: index };
     try {
@@ -269,6 +278,8 @@ export class LocalGitRefStore implements GitRefStore {
     newOid: string,
     expectedOldOid: string | null,
   ): Promise<"updated" | "conflict"> {
+    requireOid(newOid);
+    if (expectedOldOid !== null) requireOid(expectedOldOid);
     const run = await this.#git([
       "update-ref",
       `refs/heads/${branch}`,

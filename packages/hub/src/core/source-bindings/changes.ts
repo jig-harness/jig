@@ -55,7 +55,10 @@ export interface Change {
 export const MAX_SWAPS = 3;
 
 /** A conditional update's answer, or the error of one that failed without an answer. */
-export type SwapAnswer = "updated" | "conflict" | { failed: string };
+export type SwapAnswer =
+  | "updated"
+  | "conflict"
+  | { failed: string; cause?: unknown };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
 function nextRecord(
@@ -201,6 +204,7 @@ export async function swapFiles(
   if (!written.ok || !isOid(written.value))
     refuse(
       `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
+      written.ok ? undefined : written.error,
     );
   const commit = written.value;
   const swapped = await write(pass, () =>
@@ -210,8 +214,12 @@ export async function swapFiles(
     if (swapped.error instanceof RegistryDeniedError)
       refuse(
         `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
+        swapped.error,
       );
-    return { commit, answer: { failed: messageOf(swapped.error) } };
+    return {
+      commit,
+      answer: { failed: messageOf(swapped.error), cause: swapped.error },
+    };
   }
   const answer =
     swapped.value === "updated" || swapped.value === "conflict"
@@ -241,7 +249,7 @@ export async function applyChange(
   change: Change,
 ): Promise<VerifiedBinding> {
   let state = await readSubject(registry, subject);
-  let lastFailure: string | null = null;
+  let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const next = change.plan(state, registry.nowMs());
     const message = `${change.describe}: ${state.path} at generation ${next.authorityGeneration}`;
@@ -251,7 +259,7 @@ export async function applyChange(
       next,
       `${message}\n\nAttempt: ${crypto.randomUUID()}`,
     );
-    lastFailure = typeof outcome === "object" ? outcome.failed : null;
+    lastFailure = typeof outcome === "object" ? outcome : null;
     const after = await readSubject(registry, subject);
     const commitLanded =
       outcome !== "conflict" &&
@@ -275,7 +283,8 @@ export async function applyChange(
   }
   if (lastFailure !== null)
     refuse(
-      `registry-update-failed: ${MAX_SWAPS} conditional updates did not land, the last without an answer (last: ${lastFailure})`,
+      `registry-update-failed: ${MAX_SWAPS} conditional updates did not land, the last without an answer (last: ${lastFailure.failed})`,
+      lastFailure.cause,
     );
   return refuse(
     `registry-contended: ${MAX_SWAPS} conditional updates lost to changes of other subjects`,
