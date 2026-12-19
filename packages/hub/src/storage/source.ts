@@ -15,12 +15,14 @@ import {
   identifier,
   type Mutate,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
   unchanged,
 } from "./connection.ts";
 import {
   canonicalJson,
+  isSourcePartition,
   parseStoredJson,
   repoPartition,
   trackerPartition,
@@ -145,16 +147,27 @@ function addInvalidation(
 }
 
 function checkSourcePartition(partition: string): string {
-  if (!partition.startsWith("repo:") && !partition.startsWith("tracker:"))
+  if (!isSourcePartition(partition))
     throw new HubStorageError(
       "invalid-input",
       "expected a Hub source partition",
     );
-  return identifier(partition);
+  return partition;
 }
 
 function decodeDelivery(body: string) {
-  const value: unknown = JSON.parse(body);
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub delivery event",
+        { cause: error },
+      );
+    throw error;
+  }
   if (
     !value ||
     typeof value !== "object" ||
@@ -345,19 +358,21 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
-      const next = first<{ target: string; watermark: bigint }>(
-        db,
-        sql`
-        SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
-        ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
-      );
-      return (
-        next && {
-          partition: p,
-          target: identifier(next.target),
-          watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
-        }
-      );
+      return readQuery(() => {
+        const next = first<{ target: string; watermark: bigint }>(
+          db,
+          sql`
+          SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
+          ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
+        );
+        return (
+          next && {
+            partition: p,
+            target: identifier(next.target),
+            watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
+          }
+        );
+      });
     },
 
     // A connector hint or webhook delivery keeps work ineligible until the

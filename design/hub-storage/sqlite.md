@@ -36,6 +36,20 @@ the altered schema. The [adapter tests](../../tools/design/hub-storage-adapter.t
 also race independent writers against a provisioned database and force
 a rollback after the decision has written its state and refresh records.
 
+## Adapter failure classes
+
+Every operation on the SQLite storage adapter either returns a typed
+`Decision` (with `{ ok: false, code: "busy" }` for `SQLITE_BUSY` and
+`SQLITE_LOCKED` contention, carrying the native error as a non-enumerable
+`cause`) or throws `HubStorageError` with one of these closed codes and
+the native error as `cause`:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid-input` | Caller arguments outside the storage contract. |
+| `invalid-database` | Failed startup verification, corrupt or invalid stored records (including a stored work offer whose input partition is not a `repo:` or `tracker:` source partition), or SQLite database corruption (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). |
+| `storage-error` | Any other SQLite or driver failure (constraint violation, trigger abort, I/O error, read-only database, full disk, closed connection, or contention on a read method that does not return a `Decision`). |
+
 ## From an operation to its SQL check
 
 Use the exact ID and operation or suboperation in the

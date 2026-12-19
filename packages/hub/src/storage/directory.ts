@@ -7,6 +7,7 @@ import {
   orderedPartitions,
   type Mutate,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
   unchanged,
@@ -155,37 +156,45 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
           "invalid-input",
           "directory cannot propagate to itself",
         );
-      return db
-        .all<{ subject: string; revision: bigint; destination: string }>(
-          sql`SELECT propagation.subject,propagation.revision,propagation.destination
-          FROM propagation
-          WHERE propagation.p='directory' AND propagation.destination=${d}
-            AND propagation.confirmed_ms IS NULL
-            AND propagation.revision=(
-              SELECT max(latest.revision) FROM propagation AS latest
-              WHERE latest.p='directory' AND latest.subject=propagation.subject
-                AND latest.destination=propagation.destination)
-          ORDER BY propagation.subject COLLATE BINARY`,
-        )
-        .map((row) => ({
-          subject: identifier(row.subject),
-          revision: safeInteger(row.revision, "grant propagation revision", 1),
-          destination: identifier(row.destination),
-        }));
+      return readQuery(() =>
+        db
+          .all<{ subject: string; revision: bigint; destination: string }>(
+            sql`SELECT propagation.subject,propagation.revision,propagation.destination
+            FROM propagation
+            WHERE propagation.p='directory' AND propagation.destination=${d}
+              AND propagation.confirmed_ms IS NULL
+              AND propagation.revision=(
+                SELECT max(latest.revision) FROM propagation AS latest
+                WHERE latest.p='directory' AND latest.subject=propagation.subject
+                  AND latest.destination=propagation.destination)
+            ORDER BY propagation.subject COLLATE BINARY`,
+          )
+          .map((row) => ({
+            subject: identifier(row.subject),
+            revision: safeInteger(
+              row.revision,
+              "grant propagation revision",
+              1,
+            ),
+            destination: identifier(row.destination),
+          })),
+      );
     },
 
     /** Destinations that have not confirmed a grant revision yet. */
     outstandingDirectoryGrants(subject: string, revision: number): string[] {
       const s = identifier(subject);
       const r = safeInteger(revision, "grant propagation revision", 1);
-      return db
-        .all<{ destination: string }>(
-          sql`SELECT destination FROM propagation
-          WHERE p='directory' AND subject=${s} AND revision=${r}
-            AND confirmed_ms IS NULL
-          ORDER BY destination COLLATE BINARY`,
-        )
-        .map((row) => identifier(row.destination));
+      return readQuery(() =>
+        db
+          .all<{ destination: string }>(
+            sql`SELECT destination FROM propagation
+            WHERE p='directory' AND subject=${s} AND revision=${r}
+              AND confirmed_ms IS NULL
+            ORDER BY destination COLLATE BINARY`,
+          )
+          .map((row) => identifier(row.destination)),
+      );
     },
     recordDirectoryGrant(input: DirectoryGrant) {
       const subject = identifier(input.subject);

@@ -3,6 +3,7 @@ import {
   first,
   HubStorageError,
   identifier,
+  isIdentifier,
   type Queries,
   safeInteger,
 } from "./connection.ts";
@@ -54,6 +55,14 @@ export function repoPartition(
 
 export function trackerPartition(sourceInstanceId: string): string {
   return `tracker:${identifier(sourceInstanceId)}`;
+}
+
+export function isSourcePartition(value: unknown): value is string {
+  return (
+    isIdentifier(value) &&
+    ((value.startsWith("repo:") && value.length > "repo:".length) ||
+      (value.startsWith("tracker:") && value.length > "tracker:".length))
+  );
 }
 
 export interface CheckedHost {

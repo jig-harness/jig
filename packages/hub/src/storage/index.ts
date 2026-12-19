@@ -12,6 +12,7 @@ import { workOperations } from "./work.ts";
 export {
   type Decision,
   HubStorageError,
+  type HubStorageErrorCode,
   type ListenerStorageConfig,
   type StorageRefusal,
 } from "./connection.ts";
