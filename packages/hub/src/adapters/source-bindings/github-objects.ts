@@ -51,6 +51,12 @@ const partOf = (path: string): FilePart =>
 
 const fileKey = (oid: string, path: string) => `${oid}:${path}`;
 
+/** The directory `path` is in, or null for a path at the root. */
+function directoryOf(path: string): string | null {
+  const slash = path.lastIndexOf("/");
+  return slash === -1 ? null : path.slice(0, slash);
+}
+
 /** A commit of a history page, with its parents, or null for them when GitHub did not list them all. */
 function commitOf(node: unknown): { oid: string; parents: string[] | null } {
   const commit = fieldsOf(node);
@@ -111,6 +117,8 @@ export class RegistryObjects {
   /** Each commit, with one proven to be before it on its chain. */
   readonly #descends = new Held<true>(MOST_COMMITS, () => 1);
   readonly #listings = new RegistryListings((oid) => this.#ahead(oid));
+  /** The paths that are directories. */
+  readonly #directories = new Held<true>(MOST_COMMITS, () => 1);
   /** The files GitHub gave nothing for that are proven to be no submodule, and whether no commit up to that one ever touched the path. */
   readonly #absent = new Held<{ untouched: boolean }>(MOST_COMMITS, () => 1);
   /** For each commit walked to, the one the walk came from: the next on the branch. */
@@ -149,14 +157,19 @@ export class RegistryObjects {
     if ("blob" in read) return this.#text(calls, read.blob);
     if (read.text !== null) return read.text;
     // The files read with this one are asked about next, so each that is
-    // missing too is proven beside it. Only this one's answer counts here.
-    const missing = [path, ...ALWAYS_READ.filter((name) => name !== path)];
-    const [proven] = await Promise.allSettled(
-      missing
-        .filter((name) => this.#files.get(fileKey(oid, name)) === null)
-        .map((name) => this.#proveAbsent(calls, oid, name)),
-    );
-    if (proven?.status === "rejected") throw proven.reason;
+    // missing too is proven beside it. Only this one's answers count here.
+    const beside = ALWAYS_READ.filter(
+      (name) => name !== path && this.#files.get(fileKey(oid, name)) === null,
+    ).map((name) => this.#proveAbsent(calls, oid, name));
+    const directory = directoryOf(path);
+    const [proven] = await Promise.allSettled([
+      Promise.all([
+        this.#proveAbsent(calls, oid, path),
+        directory === null ? null : this.#proveDirectory(calls, oid, directory),
+      ]),
+      ...beside,
+    ]);
+    if (proven.status === "rejected") throw proven.reason;
     return null;
   }
 
@@ -245,6 +258,30 @@ export class RegistryObjects {
     return read.text;
   }
 
+  /** Proves that `directory` is one in commit `oid`, or absent there: no history of a path below it shows a submodule in its place. */
+  async #proveDirectory(
+    calls: RegistryCalls,
+    oid: string,
+    directory: string,
+  ): Promise<void> {
+    const key = fileKey(oid, directory);
+    if (!this.#isHeld(oid, directory))
+      await this.#readFiles(calls, oid, directory);
+    if (this.#directories.get(key) === true) return;
+    if (this.#files.get(key) !== null)
+      throw new RegistryOperationError(
+        `${directory} in commit ${oid} is not a directory`,
+      );
+    await this.#proveAbsent(calls, oid, directory);
+  }
+
+  #isHeld(oid: string, path: string): boolean {
+    return (
+      this.#held(oid, path) !== undefined ||
+      this.#directories.get(fileKey(oid, path)) !== undefined
+    );
+  }
+
   /**
    * Proves that `path`, which GitHub gave nothing for in commit `oid`, is
    * absent there. The last of the commits after it that lack the file too is
@@ -293,8 +330,7 @@ export class RegistryObjects {
     oid: string,
     path: string,
   ): Promise<{ listed: string | null; touched: number }> {
-    const slash = path.lastIndexOf("/");
-    const directory = slash === -1 ? null : path.slice(0, slash);
+    const directory = directoryOf(path);
     const answer = await calls.repository(ABSENCE, {
       oid,
       path,
@@ -312,7 +348,7 @@ export class RegistryObjects {
     const names = namesIn(answer.directory);
     if (names === null) return { listed: directory, touched };
     return {
-      listed: names.includes(path.slice(slash + 1)) ? path : null,
+      listed: names.includes(path.slice(directory.length + 1)) ? path : null,
       touched,
     };
   }
@@ -339,13 +375,17 @@ export class RegistryObjects {
     return commits;
   }
 
-  /** The files still to read from commit `oid` on, `oid`'s first: `path`, and what each verification reads too. */
+  /** The files still to read from commit `oid` on, `oid`'s first: `path`, the directory it is in, and what each verification reads too. */
   #wanted(oid: string, path: string): Wanted[] {
-    const all = [...new Set([path, ...ALWAYS_READ])];
+    const all = [...new Set([path, directoryOf(path) ?? path, ...ALWAYS_READ])];
     return this.#ahead(oid)
       .map((commit) => ({
         oid: commit,
-        paths: all.filter((name) => this.#held(commit, name) === undefined),
+        // The file asked for goes first, whatever is held of it.
+        paths: all.filter(
+          (name) =>
+            (name === path && commit === oid) || !this.#isHeld(commit, name),
+        ),
       }))
       .filter(({ paths }) => paths.length > 0);
   }
@@ -396,6 +436,8 @@ export class RegistryObjects {
     const reads = files.map(({ commit, key, part }, i): FileRead => {
       if (known[commit] !== true)
         return { problem: "is in no commit of the registry" };
+      if (fieldsOf(answer[`f${i}`])?.__typename === "Tree")
+        this.#directories.set(key, true);
       const read = fileOf(answer[`f${i}`], part);
       if ("text" in read) this.#files.set(key, read.text);
       if ("blob" in read) this.#blobs.set(key, read.blob);
