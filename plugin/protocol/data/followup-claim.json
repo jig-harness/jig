@@ -128,7 +128,7 @@
       "carriedBy": null,
       "version": null,
       "key": null,
-      "meaning": "The follow-up's session recorded its result as done (`jig dispatch result`): the follow-up is finished, and nothing starts it again."
+      "meaning": "The follow-up's session recorded its result as done (`jig dispatch result` on `main`'s release): the follow-up is finished, and nothing starts it again."
     },
     {
       "kind": "tick-outcome",

@@ -6,7 +6,6 @@
 // refusal. Nothing is cached: every call reads again.
 import type { UnmanagedProof, VerifiedBinding } from "./binding.ts";
 import {
-  CHECKPOINT_PATH,
   type Checkpoint,
   type CheckpointSubjectEntry,
   parseCheckpoint,
@@ -51,6 +50,7 @@ import {
   registryPath,
   type SourceSubject,
   subjectProblem,
+  CHECKPOINT_PATH,
 } from "./subjects.ts";
 
 /** The registry one service reads, with its clock, deadline, authority keys and memory of the last verified head. */

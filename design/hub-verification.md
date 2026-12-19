@@ -86,7 +86,10 @@ The same holds for tests of the contract itself. The
 by hand from the protocol and workflow documents, not generated. Each
 states the request, caller, expected reply, state change and forbidden
 effects, and the suite shows that a deliberately changed grant, field
-type, refusal or transaction outcome fails its matching case.
+type, refusal or transaction outcome fails its matching case. The
+[test-only controller inventory](hub-controllers/README.md) maps every
+operation to its boundary, owner, batch and evidence, and exercises each Hub
+call signature on a skeleton that refuses fixture handlers in production.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
@@ -250,7 +253,7 @@ check them against fresh model output in CI.
 
 ### Checking storage adapters
 
-Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
+Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage/__tests__/contract.ts)
 with the same inputs, races and failure points on each real engine.
 Replay the same model traces against each adapter and compare allowed
 outcomes, durable records, externally visible effects and refusals.

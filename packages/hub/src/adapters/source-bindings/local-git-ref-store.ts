@@ -6,6 +6,10 @@
 // global configuration, a fixed identity, literal pathspecs, and no
 // replacement objects or grafts, so only the objects the protected branch
 // names are read; a shallow repository is refused.
+//
+// For development and tests only. The `receive.*` settings govern what `git
+// push` may do; they do not stop a program that writes the repository's refs
+// directly, as this adapter does, from rewriting or deleting the branch.
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
@@ -17,6 +21,7 @@ import {
   RegistryOperationError,
   TransientRegistryError,
 } from "../../core/source-bindings/git-ref-store.ts";
+import { isRegistryPath } from "../../core/source-bindings/subjects.ts";
 
 interface Run {
   exitCode: number;
@@ -160,16 +165,8 @@ export class LocalGitRefStore implements GitRefStore {
         );
       const [, mode, kind, , path] = match;
       const entryPath = path as string;
-      // Mirror the core registry layout paths (`repos/`, `trackers/`, `org-default.json`, `checkpoint.json`) so symlinks or submodules cannot hide managed state.
-      const registryManaged =
-        entryPath === "repos" ||
-        entryPath === "trackers" ||
-        entryPath.startsWith("repos/") ||
-        entryPath.startsWith("trackers/") ||
-        entryPath === "org-default.json" ||
-        entryPath === "checkpoint.json";
       if (mode !== "100644" || kind !== "blob") {
-        if (registryManaged)
+        if (isRegistryPath(entryPath))
           throw new RegistryOperationError(
             `${entryPath} is not a regular file`,
           );

@@ -1,5 +1,6 @@
+import { CHECKPOINT_PATH } from "../subjects.ts";
 import { describe, expect, test } from "bun:test";
-import { CHECKPOINT_PATH, type CheckpointPayload } from "../checkpoint.ts";
+import type { CheckpointPayload } from "../checkpoint.ts";
 import { sha256Hex } from "../digest.ts";
 import { type ModeRecord, serializeModeRecord } from "../mode-record.ts";
 import { isRefusal } from "../refusals.ts";

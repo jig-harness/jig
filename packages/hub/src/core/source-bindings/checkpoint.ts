@@ -29,9 +29,6 @@ import {
 } from "./signing.ts";
 import { branchProblem, idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
 
-/** The root path where the latest signed registry checkpoint lives. */
-export const CHECKPOINT_PATH = "checkpoint.json";
-
 const CHECKPOINT_DOMAIN = "jig-source-binding-checkpoint-v1";
 const TRACKER_HASH = /^[0-9a-f]{64}$/;
 

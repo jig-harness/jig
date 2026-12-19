@@ -1,4 +1,5 @@
 import type { KeyObject } from "node:crypto";
+import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { Failure, Outcome } from "./outcome.ts";
 
@@ -214,6 +215,11 @@ export interface HubOptions {
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
   readonly hostScheme?: "http" | "https";
   readonly signingKey: KeyObject;
+  /** Fence host reply signing with the recovered authority for this instance. */
+  readonly authority?: Pick<
+    RecoveredHubStorage,
+    "fence" | "sign" | "signAdmission" | "signReservation"
+  >;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;

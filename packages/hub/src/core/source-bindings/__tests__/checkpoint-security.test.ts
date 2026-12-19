@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  CHECKPOINT_PATH,
   type Checkpoint,
   parseCheckpoint,
   serializeCheckpoint,
@@ -9,7 +8,11 @@ import { sha256Hex } from "../digest.ts";
 import { serializeOrgDefault } from "../mode-record.ts";
 import { isRefusal } from "../refusals.ts";
 import { generateCheckpointKeyPair } from "../signing.ts";
-import { ORG_DEFAULT_PATH, registryPath } from "../subjects.ts";
+import {
+  ORG_DEFAULT_PATH,
+  registryPath,
+  CHECKPOINT_PATH,
+} from "../subjects.ts";
 import {
   appendFillerCommits,
   refusedWith,

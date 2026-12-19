@@ -17,20 +17,23 @@ import {
 import {
   canonicalJson,
   type CheckedHost,
+  decidedNow,
   hostGrantMatches,
   hostPartition,
 } from "./records.ts";
 
-function recordHostObservation(
-  mutate: Mutate,
-  host: CheckedHost,
+function recordHostObservation<Result>(
+  mutate: Mutate<Result>,
+  now: (() => number) | undefined,
+  request: CheckedHost,
   source: "host-status" | "host-ack",
   revision: number,
   payload: HostStatusRequest["payload"] | HostAckRequest["payload"],
 ) {
-  const partition = hostPartition(host.hostId);
+  const partition = hostPartition(request.hostId);
   const body = canonicalJson({ version: 1, payload });
   return mutate(partition, ["directory"], (tx) => {
+    const host = decidedNow(request, now);
     if (!hostGrantMatches(tx, partition, host))
       return refuse("grant-unavailable");
     const prior = first<{ revision: bigint; details: string }>(
@@ -62,13 +65,17 @@ function recordHostObservation(
   });
 }
 
-export function hostOperations(mutate: Mutate) {
+export function hostOperations<Result>(
+  mutate: Mutate<Result>,
+  now?: () => number,
+) {
   return {
     recordHostStatus(host: CheckedHost, request: HostStatusRequest) {
       if (!isHostStatusRequest(request))
         throw new HubStorageError("invalid-input", "invalid host status");
       return recordHostObservation(
         mutate,
+        now,
         host,
         "host-status",
         request.payload.hostSampleSeq,
@@ -81,6 +88,7 @@ export function hostOperations(mutate: Mutate) {
         throw new HubStorageError("invalid-input", "invalid host checkpoint");
       return recordHostObservation(
         mutate,
+        now,
         host,
         "host-ack",
         request.payload.streamSeq,

@@ -275,6 +275,13 @@ describe("package failures", () => {
       ],
       required,
       ranStatus: 1,
+      // The second task wrote no record, but turbo's run summary shows it ran
+      // and failed.
+      executions: [
+        { package: "@jig/hub", task: "replay", failed: true },
+        { package: "@jig/hub-tunnel", task: "replay", failed: true },
+      ],
+      dependencies: {},
     });
     expect(result.packages.map((p) => `${p.package}#${p.task}`)).toEqual([
       "@jig/hub#replay",
@@ -312,6 +319,8 @@ describe("package failures", () => {
     });
     expect(result.packages).toHaveLength(2);
     expect(result.unparsed).toEqual([
+      "@jig/hub#replay has no evidence record and no execution result (turbo exited 1)",
+      "@jig/hub-tunnel#replay has no evidence record and no execution result (turbo exited 1)",
       "task-failed: turbo exited 1: at least one task failed",
     ]);
   });

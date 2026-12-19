@@ -3,7 +3,8 @@
  * handler exists yet, so this small deterministic subject answers the routes
  * the cases call, from the catalog's rules, so the suite can show it catches
  * each deliberate fault before any handler is built. The test-only route
- * skeleton replaces it as the subject; the cases and the judge stay.
+ * skeleton (tools/design/hub-controllers/) mounts these four handlers and is
+ * the subject; the cases and the judge stay.
  *
  * Each fault is one deliberate change to one rule:
  *
@@ -22,6 +23,8 @@ import type { Effect, HubState, Observation } from "./judge.ts";
 /** One request, as a subject receives it: no expectation travels with it. */
 export interface Invocation {
   readonly route: string;
+  /** The listener the case names when it carries an operation audience. */
+  readonly audience?: string;
   readonly clockMs: number;
   readonly state: HubState;
   readonly caller: Caller;
@@ -644,7 +647,15 @@ const ROUTES: Record<string, (s: StandIn, inv: Invocation) => Outcome> = {
   "POST /feed/requests/hold": (s, inv) => s.workHold(inv),
 };
 
-/** The stand-in subject, with the named deliberate faults switched on. */
-export function standIn(faults: Iterable<Fault> = []): ContractSubject {
-  return new StandIn(new Set(faults));
+/** The stand-in's handler for each route it answers, to mount through the skeleton. */
+export function standInHandlers(
+  faults: Iterable<Fault> = [],
+): Readonly<Record<string, (invocation: Invocation) => Observation>> {
+  const subject = new StandIn(new Set(faults));
+  return Object.fromEntries(
+    Object.keys(ROUTES).map((route) => [
+      route,
+      (invocation: Invocation) => subject.invoke({ ...invocation, route }),
+    ]),
+  );
 }

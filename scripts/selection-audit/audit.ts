@@ -42,6 +42,7 @@ import {
 import {
   type FullRunFetcher,
   githubFullRunFetcher,
+  producerJobsAtRevision,
   replayCommits,
   selectReplayCommits,
   type WeeklyReplayResult,
@@ -541,8 +542,9 @@ function resolveFetcher(
       repo,
       ghProcess({ GH_TOKEN: token }),
       token,
-      configuredProducerJob(
-        join(root, ".github/workflows/gates.yml"),
+      producerJobsAtRevision(
+        root,
+        ".github/workflows/gates.yml",
         MAIN_PRODUCER_STEP,
       ),
     );

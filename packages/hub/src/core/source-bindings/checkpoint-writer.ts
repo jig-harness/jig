@@ -6,7 +6,6 @@
 import { MAX_SWAPS, swapFiles } from "./changes.ts";
 import {
   byCodeUnit,
-  CHECKPOINT_PATH,
   type Checkpoint,
   type CheckpointInput,
   type CheckpointPayload,
@@ -33,7 +32,7 @@ import {
   encodeBase64Url,
   verifyEd25519Signature,
 } from "./signing.ts";
-import { idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
+import { idProblem, ORG_DEFAULT_PATH, CHECKPOINT_PATH } from "./subjects.ts";
 import {
   baselineForDeclaration,
   baselineForSubject,

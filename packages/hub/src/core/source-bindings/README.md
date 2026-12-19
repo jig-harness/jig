@@ -90,8 +90,9 @@ layout is corrupt.
 
 ## What a verification proves
 
-Every verification reads the registry again; nothing is cached. When the branch
-head carries a signed `checkpoint.json`, the reader verifies that checkpoint
+Every verification asks for the branch's protection and its head again; the
+core answers nothing from a cache. An adapter may keep the content of a commit,
+which the commit's ID fixes, and nothing else. When the branch head carries a signed `checkpoint.json`, the reader verifies that checkpoint
 and walks only the commits after its `atCommit`; when no checkpoint exists, it
 walks the first-parent chain back to the root. Each uncheckpointed segment is
 bounded at 10,000 distinct commits so a cycle or runaway chain fails closed,
@@ -271,36 +272,176 @@ across checkpoints), commit writes, and conditional ref updates.
   proves linear first-parent ancestry, and `receive.denyNonFastForwards` with
   `receive.denyDeletes` are its protection. It turns off replacement objects
   and grafts, so it reads only the objects the branch names, and it refuses
-  a shallow repository, whose history ends early.
+  a shallow repository, whose history ends early. It is for development and
+  tests only: those two settings govern what `git push` may do, and not a
+  program that writes the repository's refs directly, as this adapter does.
+- `GitHubRefStore` (in the same directory) reaches a registry repository on
+  github.com. The next section describes it.
+
+All three pass one suite of cases, `__tests__/ref-store-contract.ts`. Each
+case starts a branch of its own and only moves it forward, so the suite can
+also run against a live repository. A separate
+[trace recorder](../../../../../tools/packages/README.md#source-bindings-on-github)
+checks activation races and branch protection on a disposable GitHub repository.
+
+## The GitHub registry
+
+`new GitHubRefStore({ api, registry, nowMs })` reads and writes one registry
+repository. `api` is the [governed transport](../../../../../GLOSSARY.md#governed-transport)
+to GitHub (`githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`),
+which the caller hands it because a package imports nothing outside
+`packages/`. `registry` is one entry of the operator's configuration, which
+`parseRegistryConfiguration` reads from JSON. No caller loads such a file yet.
+
+```json
+{
+  "registries": [
+    {
+      "forgeId": "github.com",
+      "owner": "example-owner",
+      "ownerId": "9001",
+      "repository": ".jig-hub-authority",
+      "repositoryId": "4004",
+      "branch": "main",
+      "trackerInstanceIds": ["tracker-1"],
+      "rulesetAttestations": [
+        { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
+      ]
+    }
+  ]
+}
+```
+
+The last two fields may be left out. A configuration with an unknown key, an
+invalid location, or two registries for one namespace or one tracker instance
+is refused whole.
+
+What the adapter proves before it answers:
+
+- **The repository is the registry.** GitHub must give the repository at that
+  name the configured `repositoryId`, and its owner the configured `ownerId`.
+  Every operation that asks GitHub anything checks this again. The adapter
+  does not follow a renamed repository, and a repository the credential may
+  not see proves nothing.
+- **The branch can only grow.** A rule counts only when it comes from an
+  active [ruleset](../../../../../GLOSSARY.md#ruleset), of the repository or
+  of its organization, that nobody may bypass. The adapter reads the
+  ruleset, lists the branch's rules, and reads the ruleset again: a rule
+  counts only when that list holds it and the ruleset was not edited between
+  the two readings, so a bypass added in the meantime is seen. The older kind
+  of branch protection is not read.
+- **Updates are conditional.** GitHub moves the branch only from the commit
+  the update expects, and the adapter never forces a move. Only an explicit
+  success from GitHub counts as `updated`. After an operation error, the
+  adapter reads the branch. It reports a conflict if the branch moved and
+  the adapter cannot find the proposed commit in the history it checks.
+  Otherwise it returns the error, because two callers can propose the same
+  commit. The service gives each attempt a unique ID in the commit message.
+  It can therefore check its own commit and binding by reading them back,
+  even when the answer was lost.
+- **A missing file is missing.** GitHub answers the same for a file that does
+  not exist, for a commit it does not have and for a submodule. So each commit
+  is asked for beside its files, and a file GitHub gives nothing for counts as
+  absent only once the commit's own list of entries shows nothing at its path.
+  Where no commit up to that one ever touched the path, one such answer covers
+  them all. A submodule, a directory, a binary file, or a text that arrives
+  cut short is an error.
+
+### Who may bypass the ruleset
+
+GitHub shows a ruleset's bypass list only to a credential that may also edit
+the ruleset. Readers and writers of the registry should not hold one: they
+could lift the rules they rely on. For their credentials the configuration
+carries a [ruleset attestation](../../../../../GLOSSARY.md#ruleset-attestation).
+A person who administers the registry reads the ruleset:
+
+```sh
+gh api --hostname github.com "repos/<owner>/<repository>/rulesets/<id>" \
+  --jq '{id, enforcement, bypass_actors, updated_at}'
+```
+
+When `enforcement` is `active` and `bypass_actors` is `[]`, they record `id`
+and `updated_at` as the entry's `id` and `updatedAt`. A `bypass_actors` of
+`null` means that this credential may not see the list: record nothing, and
+read it again with one that may. Once the ruleset's `updated_at` differs from
+the recorded one, the attestation no longer counts. Until a person checks the
+list again and records the new time, verification is refused with a reason that
+names the ruleset.
+
+| Who | Repository permissions | Why |
+| --- | --- | --- |
+| Reader: verifies sources and checks publications | Metadata and Contents, read | Reads the rules, the branch, its history and its records. |
+| Writer: activates, transfers and removes | Metadata, read; Contents, write | Also creates commits and moves the branch. |
+| Provisioning operator: a person, not a hub or a host | Administration, write (or the right to manage the organization's rulesets) | Creates the repository with a first commit, since GitHub takes no Git objects into an empty one; creates the ruleset; records its attestation. |
+
+### Reading ahead
+
+The core asks for one commit and one file at a time. The adapter answers from
+what it reads ahead: 100 commits a request, and a file, or the list of files a
+checkpoint needs, in up to 400 commits, 25 to a request and those requests side
+by side. A checkpoint stays the same in every commit after it, so the adapter
+asks each commit only for the ID of its content and reads its text once. It keeps what it read by
+commit ID, up to a bound, because the content of a commit never changes. It
+never keeps the branch's head or its protection. A later verification
+therefore asks only for those and for the commits that are new.
+
+Each operation takes at most 4 s unless the caller sets another `timeoutMs`.
+The pages of a history come one after the other, each in somewhat less than a
+second, so the first verification of more than a few hundred commits since the
+latest checkpoint can pass the core's 5 s deadline and be refused. The next one
+by the same adapter goes on from what the first one read. `checkpoint` takes a
+`deadlineMs` of its own, because it reads every record of the segment.
+
+Whether one commit descends from another takes at most three requests, however
+far apart they are: the newer one's last 100 commits, how many commits each of
+the two has, and the commit that stands as many first parents back as the newer
+one has more. When that commit is the older one, every commit between them is
+on the chain. A merge that brings in a commit the older one lacks is refused; a
+second parent that the older one already has stays unseen, and the checkpoint's
+authority refuses such a merge when it walks the segment.
+
+### Limits
+
+- An administrator of the repository, or an owner of its organization, can
+  still edit or delete the ruleset and then rewrite the branch. Every
+  verification reads the rules again and refuses once they are gone. Rules
+  that were lifted and put back between two verifications show only as an
+  ended attestation, or as a head that does not descend from the last one
+  this service verified.
+- An attestation depends on GitHub changing `updated_at` whenever the bypass
+  list changes. In the [live trace](../../../../../tools/packages/source-bindings/registry-trace.json),
+  adding administrators to the list changed the timestamp and the adapter
+  reported no protection until the ruleset was restored. A bypass added
+  without a timestamp change could still go undetected.
+- GitHub gives the first 512 kB of a file's text. The adapter refuses to write
+  a file of more than 500,000 bytes, so a checkpoint that no reader could read
+  whole never lands. That is room for about 1,400 subjects in one registry.
+- The adapter requires `forgeId` to be `github.com`. It rejects any other
+  forge before sending a request. GitHub Enterprise Server is not supported.
 
 ## Left out
 
 - The third proof of unmanaged status in `OP-ID-11`, from forge installation
   metadata that shows unrestricted visibility of the namespace.
-- A live forge adapter and any forge call: protection would come from the
-  forge's branch rules, and the conditional update from its ref update with
-  an expected old value.
 - The callers: the standalone harness, the dispatcher and the hub call these
   checks before every grant, launch and publication in later steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
-- Batched reads within an uncheckpointed segment. Signed checkpoints bound
-  verification to the tail since the latest checkpoint regardless of total
-  history length; batching reads inside that tail remains a forge-adapter
-  optimization.
 - Aborting a call in flight. The deadline is checked between adapter calls,
-  so each adapter bounds its calls itself.
+  so each adapter bounds its calls itself, and a pass that is out of time
+  still waits for the call it made.
 - A claim per source. The local enrollment and the repository policy each
   carry one generation, so a publication that touches managed sources at
   different generations is refused.
 - Following a repository transferred into another namespace. Its new
   namespace's registry has no record of it, so it reads as verified absence
-  there until a forge adapter checks the repository's transfer history. This
-  is a known fail-open gap, and the forge adapter must close it before any
-  live use.
+  there, and no adapter checks the repository's transfer history. This is a
+  known fail-open gap that must be closed before any live use.
 - One registry per tracker instance across all configuration. Two trusted
   locations that each list the same tracker instance can each record a
   binding for one of its namespaces, and a service given only one of them
-  reads the other's binding as verified absence. This is a known fail-open
-  gap: before any live use, the tracker owner's choice of registry must come
-  from one place every entry point reads, or a tracker namespace must need
-  an explicit record instead of verified absence.
+  reads the other's binding as verified absence. `parseRegistryConfiguration`
+  refuses this within one configuration, but nothing makes every entry point
+  read that same one. This is a known fail-open gap: before any live use, the
+  tracker owner's choice of registry must come from one place every entry
+  point reads, or a tracker namespace must need an explicit record instead of
+  verified absence.

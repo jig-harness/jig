@@ -7,7 +7,8 @@
  *    audience, to inventoried workflows and to an existing source document;
  * 2. each handwritten request passes the operation's request schema (or, for
  *    a case expecting `invalid-request`, fails it);
- * 3. each case passes against the subject: its status, reply, state change
+ * 3. each case passes against the subject (the stand-in's handlers mounted
+ *    through the test-only route skeleton): its status, reply, state change
  *    and effects match, and its reply passes the reply schema;
  * 4. each deliberate fault (grant, field type, refusal, transaction) makes
  *    every case that names it fail, and every fault is named by a case.
@@ -28,7 +29,8 @@ import {
   type Protocol,
 } from "./hub-contract/cases.ts";
 import { judge, type Observation } from "./hub-contract/judge.ts";
-import { type ContractSubject, standIn } from "./hub-contract/stand-in.ts";
+import type { ContractSubject } from "./hub-contract/stand-in.ts";
+import { caseSubject } from "./hub-controllers/subject.ts";
 
 export const CASES_DIR = "design/hub-contract-cases/cases";
 const REFUSED_SCHEMA = "effects.schema.json#/$defs/effectRefusedReply";
@@ -86,6 +88,7 @@ function observe(
 ): Observation {
   return subject.invoke({
     route: routeOf(c, protocol),
+    audience: c.operation.audience,
     clockMs: c.clockMs,
     state: structuredClone(c.given),
     caller: c.caller,
@@ -121,7 +124,7 @@ export function runCase(
 
 export interface Options {
   readonly root: string;
-  /** The subject a fault set makes; the stand-in by default. */
+  /** The subject a fault set makes; the stand-in's handlers on the test-only skeleton by default. */
   readonly subject?: (faults: readonly Fault[]) => ContractSubject;
 }
 
@@ -150,7 +153,7 @@ export function verifyHubContractCases(options: Options): Summary {
       firstFailureMs = performance.now() - started;
     failures.push(...found);
   };
-  const make = options.subject ?? ((faults) => standIn(faults));
+  const make = options.subject ?? caseSubject(options.root);
   const { cases, issues } = loadCases(resolve(options.root, CASES_DIR));
   fail(issues);
   const protocol = loadProtocol(options.root);
