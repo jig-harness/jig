@@ -7,6 +7,8 @@ import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
 export interface PromptPlaces {
   readonly snapshot: string;
   readonly outputDir: string;
+  /** The plugin the installation record names, whose digest was checked. */
+  readonly pluginRoot: string;
 }
 
 const STRUCTURED: Readonly<Record<string, string>> = {
@@ -45,7 +47,8 @@ If you cannot do the work, write only { "schema", "refused": { "code", "reason" 
 export function orderPrompt(order: Order, places: PromptPlaces): string {
   return `You are the worker of one Jig work order. You propose a change; you publish nothing.
 
-Follow the procedure "${order.payload.execution.procedure}" of the installed jig plugin as far as it applies here, within these rules, which come first:
+Follow the procedure "${order.payload.execution.procedure}" of the jig plugin in the directory ${places.pluginRoot} as far as it applies here, within the rules below, which come first. Read the procedure and everything it names from that directory, and from no other copy of the plugin.
+
 ${bullets([
   "Your current directory is the checkout to work in. Change nothing outside it and the output directory.",
   "Do not push, and do not open, change or comment on a pull request or an issue. You hold no credential for it, and another program publishes what you propose after checking it.",

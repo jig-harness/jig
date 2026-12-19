@@ -4,15 +4,18 @@
 // installation record names, and is tried once more only when no answer came.
 import childProcess from "node:child_process";
 import { type Environment, personEnv } from "./agent-env.ts";
-import type { InstallationRecord } from "./record.ts";
-import { errorName } from "./refusal.ts";
+import { type InstallationRecord, LOOPBACK } from "./record.ts";
+import { errorName, ok } from "./refusal.ts";
+import { parseJson } from "./shape.ts";
 
 export type Answer =
   | {
       readonly status: number;
       readonly header: (name: string) => string;
-      /** The answer's JSON; undefined when it is none, or too large. */
+      /** The answer's JSON; undefined when it has none to give. */
       readonly body: unknown;
+      /** Why the answer has no body to read. */
+      readonly unreadable?: "larger than 1 MiB" | "not JSON";
     }
   | { readonly unanswered: string };
 
@@ -34,14 +37,40 @@ async function bounded(response: Response): Promise<Buffer | undefined> {
   return Buffer.concat(chunks);
 }
 
-function jsonIn(bytes: Buffer | undefined): unknown {
-  if (bytes === undefined) return undefined;
+function bodyOf(
+  bytes: Buffer | undefined,
+): Pick<Extract<Answer, { status: number }>, "body" | "unreadable"> {
+  if (bytes === undefined)
+    return { body: undefined, unreadable: "larger than 1 MiB" };
+  const read = parseJson(bytes.toString("utf8"), (value) => ok(value), "-");
+  return read.ok
+    ? { body: read.value }
+    : { body: undefined, unreadable: "not JSON" };
+}
+
+/**
+ * `fetch`, past any proxy for an address on this machine: a proxy has no
+ * business with a credential meant for it. Bun reads the proxy variables while
+ * it is called and has no option to do without, so they are set for the call.
+ */
+function fetchDirectly(
+  url: string,
+  init: BunFetchRequestInit,
+): Promise<Response> {
+  if (!LOOPBACK.test(new URL(url).hostname)) return fetch(url, init);
+  const before = PROXY_EXCEPTIONS.map((name) => process.env[name]);
+  for (const name of PROXY_EXCEPTIONS) process.env[name] = "*";
   try {
-    return JSON.parse(bytes.toString("utf8"));
-  } catch (error) {
-    return error instanceof SyntaxError ? undefined : null;
+    return fetch(url, init);
+  } finally {
+    for (const [index, name] of PROXY_EXCEPTIONS.entries()) {
+      const value = before[index];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
+const PROXY_EXCEPTIONS = ["NO_PROXY", "no_proxy"] as const;
 
 async function readOnce(
   url: string,
@@ -49,7 +78,7 @@ async function readOnce(
   signal: AbortSignal,
 ): Promise<Answer> {
   try {
-    const response = await fetch(url, {
+    const response = await fetchDirectly(url, {
       headers,
       signal,
       redirect: "manual",
@@ -59,7 +88,7 @@ async function readOnce(
     return {
       status: response.status,
       header: (name) => response.headers.get(name) ?? "",
-      body: jsonIn(await bounded(response)),
+      ...bodyOf(await bounded(response)),
     };
   } catch (error) {
     return { unanswered: errorName(error) };
@@ -97,12 +126,20 @@ const tokenNames = (host: string): readonly string[] =>
     ? ["GH_TOKEN", "GITHUB_TOKEN"]
     : ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
 
-/** The person's own token for `host`: from the environment, or from the recorded gh. */
+/** Why gh gave no token; what it printed may hold one, so only how it ended is said. */
+function ghFailure(run: childProcess.SpawnSyncReturns<string>): string {
+  if (run.error !== undefined) return errorName(run.error);
+  if (run.signal !== null) return `ended by ${run.signal}`;
+  return run.status === 0 ? "it printed no token" : `exit status ${run.status}`;
+}
+
+/** The person's own token for `host`: from the environment, or from the recorded gh; a gh that gives none is told to `say`. */
 export function forgeToken(
   host: string,
   programs: InstallationRecord["programs"],
   cwd: string,
   env: Environment,
+  say: (line: string) => void,
 ): string | undefined {
   const named = tokenNames(host)
     .map((name) => env[name] ?? "")
@@ -122,5 +159,9 @@ export function forgeToken(
     },
   );
   const token = run.status === 0 ? run.stdout.trim() : "";
-  return TOKEN.test(token) ? token : undefined;
+  if (TOKEN.test(token)) return token;
+  say(
+    `gh gave no token for ${host} (${ghFailure(run)}); the forge is asked without one`,
+  );
+  return undefined;
 }

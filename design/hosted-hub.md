@@ -97,16 +97,19 @@ The plugin starts the harness through a
 [small launcher of its own](../plugin/runtime/standalone-harness.ts).
 The launcher takes the program's absolute path from the
 [installation record](../GLOSSARY.md#installation-record), which the
-harness's installer writes outside every workspace. A caller can instead
-give the path together with the digest, the manifest and the key to check
-it against. Nothing else finds a harness. The launcher never searches
+harness's installer writes outside every workspace. A caller can also
+name the harness by its path, digest, manifest and key. That pins which
+installed set the caller expects, and the installation record must name
+that same set: the harness reads the record at the handshake and refuses
+when there is none or it names another. Nothing else finds a harness. The launcher never searches
 `PATH`, a checkout or the plugin cache, never uses a shell and never
 downloads code.
 
 Before every start, and without the network, it checks:
 
 - the record, the manifest and the program are real files outside every
-  checkout that only this user or the administrator can change
+  checkout, owned by this user or the administrator and writable by nobody
+  else
 - the manifest's signature, and the digests of the manifest and the
   program
 - the manifest lists this platform, this protocol version and every
@@ -121,8 +124,11 @@ standard input and output. Diagnostics go to standard error.
 A missing or incompatible harness stops the command before the harness
 receives any work. The command ends with exit code 4, the reason and how
 to reinstall the tested set. Checking a file and then running it leaves a
-moment in which the file could be replaced. Only someone who can already
-change this user's own files could use it.
+moment in which the file could be replaced. The files themselves are
+checked, the folders above them are not: a folder that its group or
+everyone can write to lets another user swap the program in that moment.
+The installer keeps the harness's own folder private to the user. Keeping
+the folders above it closed to other users is the person's part.
 [Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest.
 

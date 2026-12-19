@@ -31,7 +31,7 @@ const path = that(
 const digest = text(DIGEST);
 
 /** A loopback address, written as an address: a name could resolve elsewhere. */
-const LOOPBACK = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
+export const LOOPBACK = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
 
 /** Whether `value` is where a forge's API may be reached: over TLS, or on this machine. */
 function isApiBase(value: unknown): value is string {

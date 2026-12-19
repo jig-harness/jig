@@ -1,4 +1,4 @@
-// Scope: making a release of the standalone local harness: the package's
+// Scope: making a release of the standalone harness: the package's
 // bundle compiled into one executable for this platform, and the manifest
 // that says which agent plugins were tested with it, signed with the key file
 // it is given. It writes a directory that `jig install` reads, and publishes
@@ -12,8 +12,14 @@ import {
   type KeyObject,
   sign,
 } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { isRecord } from "../../../lib/record.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -69,6 +75,18 @@ export function compileHarness(dist: string, out: string): void {
     );
 }
 
+/** Writes the protocol's generated code, which the bundle holds and a fresh checkout lacks. */
+function generateProtocol(root: string): void {
+  const run = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "scripts/generate.ts"],
+    { cwd: join(root, "packages/protocol"), stdout: "pipe", stderr: "pipe" },
+  );
+  if (run.exitCode !== 0)
+    throw new ReleaseError(
+      `the protocol was not generated: ${run.stderr.toString().trim()}`,
+    );
+}
+
 /** The public key's two written forms: its base64 DER text and its identity. */
 function signerOf(key: KeyObject): { text: string; id: string } {
   const der = createPublicKey(key).export({ format: "der", type: "spki" });
@@ -105,8 +123,16 @@ function textField(file: string, name: string): string {
 
 type LockedTool = ReleaseManifest["tools"][number];
 
+/** The directory of Jig's own tests, which no built plugin holds. */
+const TESTS = "__tests__";
+
 /** A plugin tree as the signed lockfile names it. */
 export function lockedTool(id: LockedTool["id"], root: string): LockedTool {
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  if (files.some((path) => path.split(sep).includes(TESTS)))
+    throw new ReleaseError(
+      `${root} holds ${TESTS}, so it is a source tree; pass the plugin/ folder of the built plugin artifact (bun tools/plugin/artifact.ts <directory>)`,
+    );
   const digest = pluginTreeDigest(root);
   if (!digest.ok) throw new ReleaseError(digest.reason);
   return {
@@ -136,6 +162,7 @@ export async function makeRelease(
   const { root, out, key, sequence, tools } = request;
   const dist = join(out, "dist");
   mkdirSync(out, { recursive: true });
+  generateProtocol(root);
   await buildPackage(root, PACKAGE, dist);
   const program = join(out, buildName());
   compileHarness(dist, program);
@@ -178,8 +205,9 @@ async function main(): Promise<number> {
     USAGE,
   );
   const sequence = Number(values.sequence);
-  if (!values.key || !values.out || !Number.isSafeInteger(sequence))
-    throw new ReleaseError(USAGE);
+  if (!values.key || !values.out) throw new ReleaseError(USAGE);
+  if (!Number.isSafeInteger(sequence) || sequence < 1)
+    throw new ReleaseError(`--sequence is a whole number from 1; ${USAGE}`);
   const manifest = await makeRelease({
     root: resolve(import.meta.dir, "..", "..", ".."),
     out: resolve(values.out),

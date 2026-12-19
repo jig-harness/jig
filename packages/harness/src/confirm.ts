@@ -33,7 +33,7 @@ function refreshed(
   if (answer.kind === "error")
     return refuse(
       "dependency-unavailable",
-      `the dispatcher could not refresh the evidence (${answer.payload.code})`,
+      `the dispatcher could not refresh the evidence (${answer.payload.code}: ${answer.payload.reason})`,
     );
   const { workId, attempt } = answer.payload;
   if (workId !== order.payload.workId || attempt !== order.payload.attempt)

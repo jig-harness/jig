@@ -232,7 +232,7 @@ with a snapshot taken before it starts.
 | `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
-| `harness/release.ts`                                              | Compiles and signs a release of the local harness.            |
+| `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 

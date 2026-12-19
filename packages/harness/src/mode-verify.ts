@@ -28,7 +28,7 @@ const unverified = (problem: string): Refusal =>
 const told = (answer: Answer): string =>
   "unanswered" in answer
     ? `no answer (${answer.unanswered})`
-    : `status ${answer.status}`;
+    : `status ${answer.status}${answer.unreadable === undefined ? "" : `, ${answer.unreadable}`}`;
 
 const statusOf = (answer: Answer): number =>
   "unanswered" in answer ? 0 : answer.status;
@@ -113,6 +113,13 @@ async function registryProblem(
   const path = recordPathOf(repositoryId);
   if (!path.ok) return path;
   const contents = `/repos/${owner}/${REGISTRY}/contents`;
+  const listing = await forge.get(contents);
+  // A credential that may not read files gets 404 for each of them, as for one
+  // that is not there; the top of a registry that holds anything always exists.
+  if (statusOf(listing) !== 200 || !Array.isArray(bodyOf(listing)))
+    return unverified(
+      `${where}: the files of its owner's registry could not be listed (${told(listing)})`,
+    );
   const record = await forge.get(`${contents}/${path.value}`);
   if (statusOf(record) === 200) {
     const mode = modeOf(fileText(record) ?? "");
@@ -145,12 +152,14 @@ const MEMBERSHIP = closed({
   organization: fields,
 });
 
+/** Whether a credential was shown to see every repository of an owner, and the answer that decided it. */
+interface Sight {
+  readonly isFull: boolean;
+  readonly answer: Answer;
+}
+
 /** Whether an App's installation covers every repository of `owner`. */
-async function isFullInstallation(
-  forge: ForgeReader,
-  owner: string,
-): Promise<boolean> {
-  const answer = await forge.get("/installation/repositories?per_page=1");
+function isFullInstallation(answer: Answer, owner: string): boolean {
   if (statusOf(answer) !== 200) return false;
   const read = INSTALLATION(
     picked(bodyOf(answer), ["repository_selection", "repositories"]),
@@ -162,11 +171,7 @@ async function isFullInstallation(
 }
 
 /** Whether the credential is an organization owner's and carries the whole `repo` scope. */
-async function isOwnerWithFullScope(
-  forge: ForgeReader,
-  owner: string,
-): Promise<boolean> {
-  const answer = await forge.get(`/user/memberships/orgs/${owner}`);
+function isOwnerWithFullScope(answer: Answer, owner: string): boolean {
   if ("unanswered" in answer || answer.status !== 200) return false;
   const read = MEMBERSHIP(
     picked(answer.body, ["state", "role", "organization"]),
@@ -181,6 +186,32 @@ async function isOwnerWithFullScope(
     isName(read.value.organization.login, owner) &&
     scopes.includes("repo")
   );
+}
+
+/** Asks, one after the other, for what can show that the credential sees every repository of `owner`. */
+async function sightsOf(
+  forge: ForgeReader,
+  owner: string,
+  isOrganization: boolean,
+): Promise<readonly Sight[]> {
+  const app = await forge.get("/installation/repositories?per_page=1");
+  const first = { isFull: isFullInstallation(app, owner), answer: app };
+  if (first.isFull || !isOrganization) return [first];
+  const member = await forge.get(`/user/memberships/orgs/${owner}`);
+  return [
+    first,
+    { isFull: isOwnerWithFullScope(member, owner), answer: member },
+  ];
+}
+
+/** The reads among `sights` that failed, which say nothing about the credential. */
+function failedReads(sights: readonly Sight[]): string {
+  const failed = sights
+    .filter(({ answer }) => ![200, 404].includes(statusOf(answer)))
+    .map(({ answer }) => told(answer));
+  return failed.length === 0
+    ? ""
+    : ` (a read that could show it failed: ${failed.join("; ")})`;
 }
 
 /** Why `remote` is not proven unmanaged; nothing when it is. */
@@ -199,13 +230,11 @@ async function remoteProblem(
     return unverified(
       `${where}: its owner's registry could not be read (${told(registry.answer)})`,
     );
-  const isSeen =
-    (await isFullInstallation(forge, owner)) ||
-    (found.isOrganization && (await isOwnerWithFullScope(forge, owner)));
-  return isSeen
+  const sights = await sightsOf(forge, owner, found.isOrganization);
+  return sights.some(({ isFull }) => isFull)
     ? undefined
     : unverified(
-        `${where}: no registry was found, and this credential does not show that it sees every repository of ${owner}`,
+        `${where}: no registry was found, and this credential does not show that it sees every repository of ${owner}${failedReads(sights)}`,
       );
 }
 

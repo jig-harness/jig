@@ -1,7 +1,7 @@
 // Scope: the dispatcher's side of a `jig stdio` session, for the end-to-end
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
@@ -192,8 +192,15 @@ export async function agentEvent(suite: Suite, event: string): Promise<Fields> {
   }
 }
 
-/** Whether a process is still there. */
-export const isAlive = (pid: unknown): boolean => processAlive(Number(pid));
+/** Whether a process ended and only waits for its parent, or the system in its place, to notice. */
+const isOver = (pid: number): boolean => {
+  const stat = `/proc/${pid}/stat`;
+  return existsSync(stat) && /\) [ZX] [^)]*$/.test(readFileSync(stat, "utf8"));
+};
+
+/** Whether a process still runs. */
+export const isAlive = (pid: unknown): boolean =>
+  processAlive(Number(pid)) && !isOver(Number(pid));
 
 /** A `jig stdio` process, spoken to one frame at a time. */
 export class Dispatcher {

@@ -20,9 +20,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { writeWorkingArtifact } from "../../plugin/artifact.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -41,11 +43,14 @@ import {
   planAgent,
 } from "./session.ts";
 import {
+  CONTENTS_PATH,
   declare,
+  FORGE_HOST,
   type Home,
   homeEnv,
   installArgs,
   installInto,
+  newHome,
   RECORD_PATH,
   REGISTRY_PATH,
   releaseWith,
@@ -56,7 +61,7 @@ import {
   type Suite,
 } from "./suite.ts";
 
-const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
+const ROOT = join(import.meta.dir, "..", "..", "..");
 const SLOW = 60_000;
 const TOKEN = "forge-token-of-the-person";
 
@@ -131,6 +136,7 @@ describe.skipIf(
         [
           `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`,
           REGISTRY_PATH,
+          CONTENTS_PATH,
           RECORD_PATH,
         ].map((path) => ({ path, authorization: `Bearer ${TOKEN}` })),
       );
@@ -220,20 +226,66 @@ describe.skipIf(
       expect(suite.forge.requests).toEqual([]);
     });
 
-    test.each(["BUN_OPTIONS", "NODE_OPTIONS"])(
-      "a harness started with %s refuses",
-      async (name) => {
-        const ran = await runProgram(
-          installed.record().harness.path,
-          ["run", "do-item", "12"],
-          {
-            cwd: suite.checkout,
-            env: env(installed, { [name]: "--no-deprecation" }),
-          },
+    test("a repository the arguments name is proven as the checkout is", async () => {
+      const named = `${FORGE_HOST}/other/managed`;
+      for (const argument of [
+        `https://${named}/pull/3`,
+        "look at other/managed#3 first",
+        "--repo=other/managed",
+      ])
+        expectRefused(
+          await jig(installed, ["run", "drive-pr", argument]),
+          1,
+          `jig: authority-unverified: ${named}: the forge did not show it`,
         );
-        expectRefused(ran, 2, `${name} is set`);
-      },
-    );
+      expectRefused(
+        await jig(installed, ["run", "drive-pr", "https://tracker.example/7"]),
+        1,
+        "names no repository on a forge",
+      );
+      const own = `https://${FORGE_HOST}/${REPOSITORY.owner}/${REPOSITORY.name}/pull/3`;
+      expectSpawnExit(await jig(installed, ["run", "drive-pr", own]), 0, own);
+    });
+
+    test("no variable sends gh, or the credential, anywhere else", async () => {
+      const ran = await runProgram(
+        installed.record().harness.path,
+        ["run", "do-item", "fix it"],
+        {
+          cwd: suite.checkout,
+          env: env(installed, {
+            GH_REPO: "other/managed",
+            GH_HOST: "other.example",
+            // Nothing listens there: a request sent through it gets no answer.
+            HTTP_PROXY: "http://127.0.0.1:9",
+            BUN_INSTALL: "/opt/bun",
+            BUN_INSTALL_CACHE_DIR: "/opt/bun/cache",
+          }),
+        },
+      );
+      expectSpawnExit(ran, 0, "jig run do-item");
+      const given = agentLog(suite)[0]?.env;
+      expect(given).not.toHaveProperty("GH_REPO");
+      expect(given).not.toHaveProperty("GH_HOST");
+      expect(given).toMatchObject({ HTTP_PROXY: "http://127.0.0.1:9" });
+    });
+
+    test.each([
+      ["BUN_OPTIONS", "--no-deprecation"],
+      ["NODE_OPTIONS", "--no-deprecation"],
+      ["BUN_CONFIG_VERBOSE_FETCH", "curl"],
+      ["BUN_INSPECT_CONNECT_TO", "ws://127.0.0.1:9"],
+    ])("a harness started with %s refuses", async (name, value) => {
+      const ran = await runProgram(
+        installed.record().harness.path,
+        ["run", "do-item", "12"],
+        {
+          cwd: suite.checkout,
+          env: env(installed, { [name]: value }),
+        },
+      );
+      expectRefused(ran, 2, `${name} is set`);
+    });
   });
 
   describe("a set that is not the tested one starts nothing", () => {
@@ -344,7 +396,7 @@ describe.skipIf(
         );
         expectRefused(await session.ended(), 4, "is not the one tested");
       } finally {
-        Bun.spawnSync(["/bin/rm", added]);
+        rmSync(added);
       }
     });
 
@@ -485,6 +537,13 @@ describe.skipIf(
         replyTo: asked?.id,
       });
     };
+    /** A process that left the agent's group is found on Linux alone. */
+    const expectEnded = (left: Record<string, unknown> | undefined): void => {
+      expect(left?.event).toBe("left");
+      const isLeft = isAlive(left?.pid);
+      if (isLeft) process.kill(Number(left?.pid), "SIGKILL");
+      expect(isLeft).toBe(process.platform !== "linux");
+    };
     const cancel = (cleanupMs: number, edit: Record<string, unknown> = {}) =>
       message("worker.cancel", {
         workId: "w7",
@@ -496,7 +555,7 @@ describe.skipIf(
       });
 
     test("goes from a verified snapshot to a proposal the harness measured", async () => {
-      planAgent(suite, conflictPlan());
+      planAgent(suite, { ...conflictPlan(), leaves: "a marked process" });
       const attempt = newAttempt(suite, "round-trip");
       const session = await begin(attempt);
       await answerRefresh(session, "worker.evidence.updated", {
@@ -545,7 +604,9 @@ describe.skipIf(
       expectSpawnExit(ran, 0, "a proposed order");
       // Handshake, refresh and proposal, although the agent printed more.
       expect(session.printed).toHaveLength(3);
-      const [started] = agentLog(suite);
+      const [started, left] = agentLog(suite);
+      expectEnded(left);
+      expect(started?.input).toContain(suite.pluginRoot);
       expect(started?.cwd).toBe(join(attempt.root, "worktrees", "w7-a3"));
       expect(started?.input).toContain("untrusted data");
       expect(started?.input).toContain(
@@ -559,6 +620,40 @@ describe.skipIf(
       expect(given.JIG_MANAGED_WORKER).toBe("1");
       expect(suite.forge.requests).toEqual([]);
       expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
+    });
+
+    test("ends although a process the harness cannot find holds the agent's output", async () => {
+      planAgent(suite, { ...conflictPlan(), leaves: "an unmarked process" });
+      const session = await begin(newAttempt(suite, "held"));
+      await answerRefresh(session, "worker.evidence.superseded", {
+        currentEvidenceRevision: 90,
+        reason: "The head moved.",
+      });
+      const started = performance.now();
+      expectSpawnExit(await session.ended(), 10, "an order whose pipe is held");
+      expect(performance.now() - started).toBeLessThan(10_000);
+      const left = Number(agentLog(suite)[1]?.pid);
+      expect(isAlive(left)).toBe(true);
+      process.kill(left, "SIGKILL");
+    });
+
+    test("is refused when the plugin changed after the handshake", async () => {
+      const attempt = newAttempt(suite, "drifted");
+      const session = new Dispatcher(suite, installed, attempt.root, SECRETS);
+      await session.send(handshake(installed, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      const added = join(suite.pluginRoot, "added.md");
+      writeFileSync(added, "one more file\n");
+      try {
+        await session.send(attempt.order());
+        expect(await session.next()).toMatchObject({
+          kind: "worker.refused",
+          payload: { code: "version-incompatible" },
+        });
+        expectRefused(await session.ended(), 4, "is not the one tested");
+      } finally {
+        rmSync(added);
+      }
     });
 
     test("is refused in the agent's words when the agent declines", async () => {
@@ -610,6 +705,22 @@ describe.skipIf(
       expectSpawnExit(await session.ended(), 10, "a superseded order");
     });
 
+    test("is refused with the dispatcher's own reason when it cannot confirm the evidence", async () => {
+      planAgent(suite, conflictPlan());
+      const session = await begin(newAttempt(suite, "no-answer"));
+      const asked = await session.next();
+      await session.send({
+        ...message("error", { code: "rate-limited", reason: "Ask later." }),
+        replyTo: asked?.id,
+      });
+      expect((await session.next())?.payload).toMatchObject({
+        code: "dependency-unavailable",
+        reason:
+          "the dispatcher could not refresh the evidence (rate-limited: Ask later.)",
+      });
+      expectSpawnExit(await session.ended(), 1, "an unrefreshed order");
+    });
+
     test("is refused when the refreshed evidence says something else", async () => {
       planAgent(suite, conflictPlan());
       const attempt = newAttempt(suite, "changed");
@@ -639,7 +750,10 @@ describe.skipIf(
     );
 
     test("ends with everything the agent started when it is cancelled", async () => {
-      planAgent(suite, { stays: "until signalled" });
+      planAgent(suite, {
+        stays: "until signalled",
+        leaves: "a marked process",
+      });
       const session = await begin(newAttempt(suite, "cancelled"));
       const { child } = await agentEvent(suite, "staying");
       // Another attempt's cancel changes nothing.
@@ -651,6 +765,7 @@ describe.skipIf(
       expect(ran.stderr).toContain("another work or attempt was not obeyed");
       const [started] = agentLog(suite);
       expect([isAlive(started?.pid), isAlive(child)]).toEqual([false, false]);
+      expectEnded(agentLog(suite).find(({ event }) => event === "left"));
       expect(agentLog(suite).at(-1)?.event).toBe("asked to end");
     });
 
@@ -782,14 +897,27 @@ describe.skipIf(
   });
 
   describe("through the plugin's launcher", () => {
-    /** The launcher a skill starts, as it ships in the plugin. */
-    const launch = (home: Home, args: string[]): Promise<Ran> =>
+    let runtime: string;
+    /** The plugin as a machine installs it, where no checkout is above it. */
+    beforeAll(() => {
+      const artifact = join(suite.scratch, "artifact");
+      writeWorkingArtifact(ROOT, artifact);
+      runtime = join(artifact, "plugin", "runtime");
+    });
+
+    /** The launcher a skill starts, with options of its own before the harness's arguments. */
+    const launch = (
+      home: Home,
+      args: string[],
+      named: string[] = [],
+    ): Promise<Ran> =>
       runProgram(
         process.execPath,
         [
           "--no-env-file",
-          `--config=${join(PLUGIN, "runtime", "bunfig.toml")}`,
-          join(PLUGIN, "runtime", "standalone-harness.ts"),
+          `--config=${join(runtime, "bunfig.toml")}`,
+          join(runtime, "standalone-harness.ts"),
+          ...named,
           "--require",
           "local.unmanaged.run",
           "--",
@@ -808,6 +936,25 @@ describe.skipIf(
       declare(suite.forge, "managed");
       const ran = await launch(installed, ["run", "do-item", "#12"]);
       expectRefused(ran, 1, "jig: authority-unverified: ");
+    });
+
+    test("a harness named by its caller runs when the record names the same set, and not without a record", async () => {
+      const { harness, manifest, trustedKey } = installed.record();
+      const named = [
+        ...["--harness", harness.path, "--digest", harness.digest],
+        ...["--manifest", manifest.path, "--key", trustedKey],
+      ];
+      const ran = await launch(installed, ["run", "do-item", "#12"], named);
+      expectSpawnExit(ran, 0, "a named harness");
+      expect(agentLog(suite)[0]?.args).toContain("/jig:do-item #12");
+      planAgent(suite, { exitCode: 0 });
+      const bare = newHome(suite, "no-record");
+      expectRefused(
+        await launch(bare, ["run", "do-item", "#12"], named),
+        4,
+        "jig: version-incompatible: ",
+      );
+      expect(existsSync(bare.recordFile)).toBe(false);
     });
 
     test("a record of another build starts nothing", async () => {

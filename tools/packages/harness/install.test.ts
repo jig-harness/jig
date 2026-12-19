@@ -13,6 +13,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,9 +179,78 @@ describe.skipIf(
       const installed = home.read();
       expect(installed.ok && installed.value.record.sequence).toBe(sequence);
     }
+    const releases = () =>
+      readdirSync(dirname(home.path)).filter((name) => name.length === 64);
+    expect(releases()).toHaveLength(2);
+    expect(readdirSync(dirname(home.path))).not.toContain("install.lock");
+  });
+
+  test("the release in force installed again keeps the one before it", () => {
+    const home = newHome();
+    const newest = release(4);
+    for (const dir of [release(3), newest, newest])
+      expect(reasonOf(home.install(dir))).toBe("accepted");
     const kept = readdirSync(dirname(home.path));
     expect(kept.filter((name) => name.length === 64)).toHaveLength(2);
-    expect(kept).not.toContain("install.lock");
+  });
+
+  test("a failure after the record changed says that the new release is in force", () => {
+    const home = newHome();
+    const dir = dirname(home.path);
+    for (const sequence of [3, 4])
+      expect(reasonOf(home.install(release(sequence)))).toBe("accepted");
+    // The release that should go cannot: a directory in it refuses deletion.
+    const oldest = readdirSync(dir)
+      .filter((name) => name.length === 64)
+      .map((name) => join(dir, name))
+      .find((at) => !readFileSync(home.path, "utf8").includes(at)) as string;
+    mkdirSync(join(oldest, "stuck"));
+    writeFileSync(join(oldest, "stuck", "file"), "");
+    chmodSync(join(oldest, "stuck"), 0o555);
+    try {
+      const told = reasonOf(home.install(release(5)));
+      expect(told).toContain("the release is in force, but");
+      expect(told).not.toContain("set installed before");
+      expect(JSON.parse(readFileSync(home.path, "utf8")).sequence).toBe(5);
+      expect(readdirSync(dir)).not.toContain("install.lock");
+    } finally {
+      chmodSync(join(oldest, "stuck"), 0o755);
+    }
+  });
+
+  test("a clean-up that fails hides neither the first failure nor the lock's end", () => {
+    const home = newHome();
+    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    const dir = dirname(home.path);
+    const stuck = join(dir, ".staging-stuck");
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, "file"), "");
+    chmodSync(stuck, 0o555);
+    const lost = release(4);
+    rmSync(join(lost, `jig-${PLATFORM}`));
+    try {
+      expect(reasonOf(home.install(lost))).toContain("(ENOENT)");
+      expect(readdirSync(dir)).not.toContain("install.lock");
+    } finally {
+      chmodSync(stuck, 0o755);
+    }
+  });
+
+  test("a record that is a link to nothing is no first install", () => {
+    const home = newHome();
+    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    rmSync(home.path);
+    symlinkSync(join(scratch, "nowhere"), home.path);
+    expect(reasonOf(home.install(release(4)))).toContain("is a symbolic link");
+  });
+
+  test("a directory others could enter is closed to them", () => {
+    const home = newHome();
+    const dir = dirname(home.path);
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o777);
+    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
 
   test.each<[string, (home: TestHome) => Outcome<unknown>, string]>([

@@ -1,8 +1,9 @@
 // Scope: what an order needs before anything is started for it: an operation
 // this release offers, time left, places of its own, evidence that is still
-// what the dispatcher froze, and an installed tool that runs its model.
+// what the dispatcher froze, an installed tool that runs its model, and agent
+// plugins that are still the tested ones.
 import type { Inbox } from "./inbox.ts";
-import { type Installed, programProblem } from "./installed.ts";
+import { type Installed, managedProblem, programProblem } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
 import { directoryBelow, emptyDirectoryBelow, overlaps } from "./paths.ts";
 import type { Order } from "./protocol.ts";
@@ -94,6 +95,10 @@ export function prepare(order: Order, session: Session): Outcome<Prepared> {
       "invalid-request",
       "the workspace, the output directory and the snapshot are not apart",
     );
+  // An order may come long after the handshake, so the plugins are read once
+  // more, last of all: the agent starts next.
+  const drift = managedProblem(installed);
+  if (drift !== undefined) return drift;
   return ok({
     workspace: workspace.value,
     outputDir: outputDir.value,

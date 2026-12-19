@@ -3,6 +3,7 @@
 // nothing with the caller's arguments. The harness is a small shell program
 // that records each start; `starts` names them in order.
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -29,6 +30,11 @@ import {
   signer,
   TRUSTED,
 } from "./standalone-harness-fixture.ts";
+
+/** A public key that can be read and signs nothing. */
+const X25519 = generateKeyPairSync("x25519")
+  .publicKey.export({ format: "der", type: "spki" })
+  .toString("base64");
 
 const RUN: LaunchRequest = {
   required: ["local.unmanaged.run"],
@@ -88,6 +94,8 @@ describe.skipIf(ON_WINDOWS)("an installed harness", () => {
       "BUN_OPTIONS",
       "BUN_BE_BUN",
       "BUN_INSPECT_PRELOAD",
+      "BUN_JSC_useJIT",
+      "BUN_CONFIG_REGISTRY",
       "NODE_OPTIONS",
       "NODE_PATH",
       "LD_PRELOAD",
@@ -146,9 +154,8 @@ describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
     trustedKey: TRUSTED.publicKey,
   });
 
-  test("runs without an installation record", async () => {
+  test("runs when it is the installed one", async () => {
     const home = install();
-    rmSync(home.recordPath);
     const request = { ...RUN, named: named(home) };
     expect(await launch(request, home.place)).toEqual({ ok: true, value: 7 });
     expect(home.starts).toEqual(["stdio", "run"]);
@@ -167,8 +174,18 @@ describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
     ],
     [
       "a key that is none",
-      /does not trust|not base64/,
+      /the trusted key cannot be read as a public key/,
       () => ({ trustedKey: "AAAA" }),
+    ],
+    [
+      "a key that is not base64",
+      /the trusted key is not base64/,
+      () => ({ trustedKey: "not a key" }),
+    ],
+    [
+      "a key of another kind",
+      /the trusted key is not an Ed25519 key/,
+      () => ({ trustedKey: X25519 }),
     ],
     [
       "a relative path",
@@ -334,6 +351,19 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
       /signature does not verify/,
       { signed: (body) => signedManifest(body, stranger, TRUSTED) },
     ],
+    ...["AAAA", "!", "A".repeat(128)].map(
+      (value): [string, RegExp, InstallOptions] => [
+        `whose signature is ${value.length} other characters`,
+        /signature does not verify/,
+        {
+          signed: (body) =>
+            signedManifest(body).replace(
+              /"value":"[^"]*"/,
+              `"value":"${value}"`,
+            ),
+        },
+      ],
+    ),
     [
       "without a build for this platform",
       /does not name one harness build for/,
@@ -378,6 +408,16 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
       "with a field this launcher does not know",
       /manifest .* is not in the form/,
       { manifest: (body) => ({ ...body, extra: true }) },
+    ],
+    [
+      "numbered zero",
+      /manifest .* is not in the form/,
+      { manifest: (body) => ({ ...body, sequence: 0 }) },
+    ],
+    [
+      "that is no JSON",
+      /manifest .* is not JSON/,
+      { signed: () => "sequence: 3" },
     ],
     [
       "without an operation the plugin needs",
@@ -453,6 +493,7 @@ describe.skipIf(ON_WINDOWS)("an installation record", () => {
       "a digest that is none",
       (body) => ({ ...body, harness: { ...body.harness, digest: "sha256:1" } }),
     ],
+    ["the number zero", (body) => ({ ...body, sequence: 0 })],
   ])("with %s is refused", async (_what, record) => {
     await expectRefusal(
       install(record === undefined ? {} : { record }),
@@ -464,7 +505,13 @@ describe.skipIf(ON_WINDOWS)("an installation record", () => {
     const home = install();
     writeFileSync(home.recordPath, "token=s3cret");
     const outcome = await launch(RUN, home.place);
-    expect(outcome).toMatchObject({ ok: false });
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(/record .* is not JSON$/),
+        cause: expect.any(SyntaxError),
+      },
+    });
     expect(JSON.stringify(outcome)).not.toContain("s3cret");
     expect(home.starts).toEqual([]);
   });
@@ -502,6 +549,21 @@ printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;
       `${READY}\nprintf 'hello\\n'`,
     ],
     ["of nothing", /did not answer .* with its reply/, "exit 0"],
+    [
+      "that never came because it failed",
+      /ended the handshake with exit 134$/,
+      "exit 134",
+    ],
+    [
+      "that never came because a signal ended it",
+      /ended the handshake by the signal SIGKILL$/,
+      "kill -KILL $$",
+    ],
+    [
+      "that a signal cut short",
+      /ended the handshake by the signal SIGTERM$/,
+      "printf '{\"kind\":'; kill -TERM $$",
+    ],
     ["one byte past the limit", /more than 16384 bytes/, padded(16 * 1024 + 1)],
     [
       "to another message",
@@ -558,7 +620,16 @@ printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;
   test("with a file that cannot be started is refused", async () => {
     const home = install();
     chmodSync(home.binary, 0o600);
-    await expectRefusal(home, /could not be started/);
+    await expectRefusal(home, /could not be started \(EACCES\)$/);
+  });
+
+  test("with a harness that cannot be started again for the work is refused", async () => {
+    const home = install({ reply: `${READY}\n/bin/chmod 600 "$0"` });
+    expect(await launch(RUN, home.place)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringMatching(/started \(EACCES\)$/) },
+    });
+    expect(home.starts).toEqual(["stdio"]);
   });
 });
 

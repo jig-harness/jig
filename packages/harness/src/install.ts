@@ -8,8 +8,8 @@ import {
   chmodSync,
   closeSync,
   copyFileSync,
-  existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -17,6 +17,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -147,6 +148,10 @@ function successionProblem(
       );
 }
 
+/** Whether `path` names anything, a link that leads nowhere included. */
+const isThere = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
 function syncFile(path: string): void {
   const fd = openSync(path, "r");
   fsyncSync(fd);
@@ -205,7 +210,7 @@ function settle(
     rmSync(staged, { recursive: true, force: true });
     return;
   }
-  if (existsSync(target))
+  if (isThere(target))
     renameSync(
       target,
       join(dirname(target), `${STAGING}replaced-${basename(staged)}`),
@@ -214,13 +219,19 @@ function settle(
   syncFile(dirname(target));
 }
 
-function writeRecord(path: string, record: InstallationRecord): void {
+/** Writes the record in one rename; `replaced` is called as soon as the new one is in force. */
+function writeRecord(
+  path: string,
+  record: InstallationRecord,
+  replaced: () => void,
+): void {
   const next = join(dirname(path), `${STAGING}record-${process.pid}`);
   const fd = openSync(next, "w", 0o600);
   writeFileSync(fd, recordText(record));
   fsyncSync(fd);
   closeSync(fd);
   renameSync(next, path);
+  replaced();
   syncFile(dirname(path));
 }
 
@@ -235,7 +246,7 @@ function recordBefore(
   path: string,
   caller: Caller,
 ): Outcome<InstallationRecord | undefined> {
-  if (!existsSync(path)) return ok(undefined);
+  if (!isThere(path)) return ok(undefined);
   const before = readRecord(path, caller);
   return before.ok
     ? before
@@ -248,6 +259,7 @@ function replaceInstalled(
   request: InstallRequest,
   release: Verified,
   at: InstallPlace,
+  replaced: () => void,
 ): Outcome<InstallationRecord> {
   const dir = harnessDir(at.home);
   const path = recordPath(at.home);
@@ -279,13 +291,17 @@ function replaceInstalled(
   );
   if (!record.ok) return record;
   settle(staged.value, target, release, at.caller);
-  writeRecord(path, record.value);
-  // The version before stays, for a harness that still runs from it.
-  const kept = [target, dirname(before.value?.manifest.path ?? target)];
-  clear(
-    dir,
-    (name) => /^[0-9a-f]{64}$/.test(name) && !kept.includes(join(dir, name)),
-  );
+  writeRecord(path, record.value, replaced);
+  // The version before stays, for a harness that still runs from it; the same
+  // release again replaces nothing, so it removes nothing either.
+  const previous = before.value?.manifest.path;
+  if (previous !== undefined && dirname(previous) !== target)
+    clear(
+      dir,
+      (name) =>
+        /^[0-9a-f]{64}$/.test(name) &&
+        ![target, dirname(previous)].includes(join(dir, name)),
+    );
   return record;
 }
 
@@ -301,11 +317,36 @@ function alone<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
     );
   }
   try {
-    return change();
+    return cleanedAfter(dir, change);
   } finally {
-    clear(dir, (name) => name.startsWith(STAGING));
     rmSync(lock, { force: true });
   }
+}
+
+/** Runs `change` and removes what is unfinished; when both fail, the failure of `change` is the one that counts. */
+function cleanedAfter<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
+  const clean = () => clear(dir, (name) => name.startsWith(STAGING));
+  let outcome: Outcome<T>;
+  try {
+    outcome = change();
+  } catch (error) {
+    try {
+      clean();
+    } catch (second) {
+      process.stderr.write(
+        `jig: unfinished files stay in ${dir} (${errorName(second)})\n`,
+      );
+    }
+    throw error;
+  }
+  clean();
+  return outcome;
+}
+
+/** Closes a directory of this user's to everybody else. */
+function closeToOthers(dir: string, caller: Caller): void {
+  const { uid, mode } = statSync(dir);
+  if (uid === caller.uid && (mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
 export function install(
@@ -317,6 +358,7 @@ export function install(
   const problem = startableProblem(request, release.value.manifest);
   if (problem !== undefined) return problem;
   const dir = harnessDir(at.home);
+  let isReplaced = false;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const place = placeProblem(dir, at.caller);
@@ -325,11 +367,18 @@ export function install(
         "invalid-request",
         `the installation directory ${dir} ${place}`,
       );
-    return alone(dir, () => replaceInstalled(request, release.value, at));
+    closeToOthers(dir, at.caller);
+    return alone(dir, () =>
+      replaceInstalled(request, release.value, at, () => {
+        isReplaced = true;
+      }),
+    );
   } catch (error) {
     return refuse(
       "dependency-unavailable",
-      `the release could not be written to ${dir} (${errorName(error)}); the set installed before is still in force`,
+      isReplaced
+        ? `the release is in force, but installing it in ${dir} was not finished (${errorName(error)})`
+        : `the release could not be written to ${dir} (${errorName(error)}); the set installed before is still in force`,
     );
   }
 }

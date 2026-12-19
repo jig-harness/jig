@@ -73,7 +73,9 @@ async function fail(
   process.stderr.write(guidance(refusal));
   const { code, reason } = refusal;
   const body = replyBody(HANDSHAKE, "error", replyTo, { code, reason });
-  if (body.ok) await write("error", body.value);
+  const sent = body.ok ? await write("error", body.value) : body;
+  if (!sent.ok)
+    process.stderr.write(`jig: the refusal was not sent: ${sent.reason}\n`);
   return exitCodeOf(code);
 }
 
@@ -131,6 +133,7 @@ async function converse(
 ): Promise<number> {
   const shaken = await shakeHands(inbox, write, place);
   if (!shaken.ok) return fail(write, shaken, shaken.replyTo);
+  // No limit of its own: the dispatcher owns the session, and closing the input ends it.
   await inbox.arrived();
   const next = inbox.take();
   if (next === undefined || next.on === "closed") return EXIT.done;

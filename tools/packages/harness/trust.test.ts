@@ -153,10 +153,11 @@ describe("a release manifest", () => {
       },
     ],
   };
-  const read = (text: string) => {
+  const readBytes = (bytes: Uint8Array) => {
     const key = trustedKey(der.toString("base64"));
-    return key.ok ? readManifest(Buffer.from(text), key.value) : key;
+    return key.ok ? readManifest(bytes, key.value) : key;
   };
+  const read = (text: string) => readBytes(Buffer.from(text));
   const signed = (
     edit: Partial<ReleaseManifest> = {},
     key: KeyObject = privateKey,
@@ -190,6 +191,11 @@ describe("a release manifest", () => {
       "not valid at manifest.schema",
     ],
     ["that is not JSON", () => "{", "not valid at manifest (not JSON)"],
+    [
+      "that opens with a byte order mark",
+      () => `\ufeff${signed()}`,
+      "not valid at manifest (not JSON)",
+    ],
     [
       "for another protocol",
       () => signed({ protocolVersion: 2 }),
@@ -228,6 +234,11 @@ describe("a release manifest", () => {
     const told = reasonOf(read(text()));
     expect(told).toStartWith("version-incompatible: ");
     expect(told).toContain(reason);
+  });
+
+  test("bytes that are not UTF-8 are refused, not read as something near", () => {
+    const bytes = Buffer.concat([Buffer.from(signed()), Buffer.from([0xff])]);
+    expect(reasonOf(readBytes(bytes))).toContain("is not UTF-8");
   });
 
   test("a key that is not Ed25519, or is padded with anything, is not trusted", () => {

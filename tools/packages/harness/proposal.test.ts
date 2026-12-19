@@ -203,7 +203,7 @@ describe.skipIf(
     [
       "a reply that is not JSON",
       [patch, listed("not-json.json", "review-reply")],
-      "does not fit its schema",
+      "is not JSON in UTF-8 (SyntaxError)",
     ],
   ])("%s is refused", (_name, files, reason) => {
     const told = reasonOf(collect(...files));
@@ -388,6 +388,22 @@ describe("an agent tool", () => {
       "claude-x\n",
     ])
       expect(toolFor(model)).toBeUndefined();
+  });
+
+  test("does managed work without the host's configuration", () => {
+    const launch = {
+      model: "gpt-6",
+      effort: undefined,
+      workspace: "/w",
+      outputDir: "/o",
+      pluginRoot: "/p",
+    };
+    expect(TOOLS.codex.order(launch)).toEqual(
+      expect.arrayContaining(["--ignore-user-config", "--ignore-rules"]),
+    );
+    // Given on the command line, a table of servers is added to the host's.
+    expect(TOOLS.codex.order(launch).join(" ")).not.toContain("mcp_servers");
+    expect(TOOLS["claude-code"].order(launch)).toContain("--strict-mcp-config");
   });
 
   test("reports its tokens, or none are claimed", () => {

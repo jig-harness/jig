@@ -4,7 +4,7 @@
 // comes, it never ends the harness before what it started has ended.
 import type { Readable } from "node:stream";
 import { type Frame, FrameReader } from "./frames.ts";
-import type { Refusal } from "./refusal.ts";
+import { errorName, type Refusal } from "./refusal.ts";
 import { within } from "./time.ts";
 
 export type Arrival =
@@ -37,7 +37,12 @@ export class Inbox {
       const end = reader.end();
       this.put(end.ok ? { on: "closed" } : { on: "refused", refusal: end });
     });
-    stream.once("error", () => this.put({ on: "closed" }));
+    stream.once("error", (error) => {
+      process.stderr.write(
+        `jig: standard input failed (${errorName(error)})\n`,
+      );
+      this.put({ on: "closed" });
+    });
     for (const stop of STOPS) process.on(stop, this.stopped);
   }
 

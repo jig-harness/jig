@@ -1070,7 +1070,7 @@ lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
 scheduler and launcher code lives in `plugin/runtime/`.
 
-The folder holds two launchers, and neither imports the other:
+The folder holds these launchers, and neither imports the other:
 
 - `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
   copy's `jig.ts`. The `jig` command, `jig gc`, `jig doctor`, `jig upgrade` and

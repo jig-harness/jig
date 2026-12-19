@@ -1,8 +1,10 @@
 // Scope: one agent program, started by absolute path without a shell in a
-// process group of its own, and ended with everything it started. Its output
-// is kept for the token counts it reports and never reaches the harness's
-// standard output; its standard error is passed on.
+// process group of its own, and ended with that group; on Linux also with
+// every process that left the group and still carries the attempt's mark
+// (marked.ts). Its output is kept for the token counts it reports and never
+// reaches the harness's standard output; its standard error is passed on.
 import childProcess, { type ChildProcess } from "node:child_process";
+import { endMarked, killMarked, newMark } from "./marked.ts";
 import { errorName } from "./refusal.ts";
 import { within } from "./time.ts";
 
@@ -25,13 +27,13 @@ export interface AgentEnd {
 
 export interface Agent {
   readonly ended: Promise<AgentEnd>;
-  /** Asks the group to end, and kills what is left of it after `graceMs`. */
+  /** Asks the group to end, and kills what is left after `graceMs`. */
   stop(graceMs: number): Promise<void>;
 }
 
 /** The end of the program's output that is kept. */
 const KEPT_BYTES = 4 << 20;
-/** How long a killed group's pipes may take to close. */
+/** How long a killed agent's pipes may take to close, and its marked processes to go. */
 const CLOSING_MS = 2_000;
 
 /** The harness's own end; this module is the one place that acts on it. */
@@ -65,17 +67,30 @@ function tail(stream: NodeJS.ReadableStream): () => string {
   return () => Buffer.concat(chunks).toString("utf8");
 }
 
+/** How the program itself ended, or why it never started. */
+const ownEnd = (child: ChildProcess): Promise<Omit<AgentEnd, "stdout">> =>
+  new Promise((resolve) => {
+    child.once("error", (error) =>
+      resolve({ code: null, signal: null, failure: errorName(error) }),
+    );
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+
 export function startAgent(launch: AgentLaunch): Agent {
+  const mark = newMark();
   const child = childProcess.spawn(launch.program, [...launch.args], {
     cwd: launch.cwd,
-    env: { ...launch.env },
+    env: { ...launch.env, ...mark },
     shell: false,
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  // However the harness ends, by a defect of its own included, the group ends with it.
-  const atExit = (): void => void signalGroup(child, "SIGKILL");
+  // However the harness ends, by a defect of its own included, what it started ends with it.
+  const atExit = (): void => {
+    signalGroup(child, "SIGKILL");
+    killMarked(mark);
+  };
   process.on(ENDING, atExit);
   const stdout = tail(child.stdout);
   child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
@@ -86,31 +101,30 @@ export function startAgent(launch: AgentLaunch): Agent {
     ),
   );
   child.stdin.end(launch.input);
+  const own = ownEnd(child);
   const closed = new Promise<void>((resolve) =>
     child.once("close", () => resolve()),
   );
-  const ended = new Promise<AgentEnd>((resolve) => {
-    child.once("error", (error) =>
-      resolve({
-        code: null,
-        signal: null,
-        stdout: "",
-        failure: errorName(error),
-      }),
-    );
-    child.once("exit", async (code, signal) => {
-      // Nothing the program left behind may go on writing.
-      signalGroup(child, "SIGKILL");
-      process.off(ENDING, atExit);
-      await within(CLOSING_MS, closed, undefined);
-      resolve({ code, signal, stdout: stdout() });
-    });
-  });
+  /** Ends what the program left behind, which may not go on writing. */
+  const afterOwnEnd = async (): Promise<AgentEnd> => {
+    const end = await own;
+    signalGroup(child, "SIGKILL");
+    await endMarked(mark, CLOSING_MS);
+    process.off(ENDING, atExit);
+    if (child.pid !== undefined) await within(CLOSING_MS, closed, undefined);
+    // A process that could not be ended may still hold a pipe; nobody reads it any more.
+    for (const pipe of child.stdio) pipe?.destroy();
+    return { ...end, stdout: stdout() };
+  };
+  // A throw in there rejects `ended`, so whoever waits for the agent meets it.
+  const ended = afterOwnEnd();
   return {
     ended,
     stop: async (graceMs) => {
-      if (!signalGroup(child, "SIGTERM")) return;
-      if ((await within(graceMs, ended, "late")) === "late")
+      if (
+        signalGroup(child, "SIGTERM") &&
+        (await within(graceMs, ended, "late")) === "late"
+      )
         signalGroup(child, "SIGKILL");
       await within(CLOSING_MS, ended, undefined);
     },

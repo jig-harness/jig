@@ -42,7 +42,7 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
 export const incompatible = (reason: string): Refusal =>
   refuse("version-incompatible", reason);
 
-/** The exit codes a caller reads (packages/README.md § The local harness). */
+/** The exit codes a caller reads (packages/README.md § The standalone harness). */
 export const EXIT = {
   done: 0,
   refused: 1,

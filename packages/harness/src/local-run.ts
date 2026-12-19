@@ -1,8 +1,9 @@
 // Scope: `jig run`: one workflow of the installed plugin, in the current
 // checkout, with the person's own credentials and no hub. It starts only when
-// the installed set is the tested one and every remote of the checkout is
-// proven unmanaged. A skill asks the same thing with one JSON request on
-// standard input and reads one JSON answer.
+// the installed set is the tested one and every remote of the checkout, and
+// every repository the arguments name, is proven unmanaged. A skill asks the
+// same thing with one JSON request on standard input and reads one JSON
+// answer.
 import childProcess from "node:child_process";
 import { isAbsolute } from "node:path";
 import { type Environment, MANAGED_MARK, personEnv } from "./agent-env.ts";
@@ -30,7 +31,7 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
-import { forgeRemotes } from "./remotes.ts";
+import { distinct, forgeRemotes, hostsOf } from "./remotes.ts";
 import {
   closed,
   listOf,
@@ -41,6 +42,7 @@ import {
   that,
 } from "./shape.ts";
 import { takeStdout } from "./stdout.ts";
+import { argumentTargets } from "./targets.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "./tools.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
 
@@ -97,6 +99,10 @@ export function localRun(args: readonly string[]): Outcome<LocalRun> {
   return read.ok ? enough(read.value) : malformed(`${read.at} is not valid`);
 }
 
+const toStderr = (line: string): void => {
+  process.stderr.write(`jig: ${line}\n`);
+};
+
 /** The tool to start, when it is installed and there to start. */
 function toolOf(
   { record }: Installed,
@@ -113,21 +119,33 @@ function toolOf(
   return programProblem(tool.program, tool.id) ?? ok(tool);
 }
 
-/** Why this checkout may not be worked on with the person's own credentials. */
+/** Why this checkout, or a repository the run's arguments name, may not be worked on with the person's own credentials. */
 async function checkoutProblem(
   { record }: Installed,
+  args: readonly string[],
   cwd: string,
   env: Environment,
 ): Promise<Refusal | undefined> {
   const remotes = forgeRemotes(record.programs.git, cwd);
   if (!remotes.ok) return remotes;
+  const named = argumentTargets(
+    args,
+    hostsOf(remotes.value),
+    record.forges.map(({ host }) => host),
+  );
+  if (!named.ok) return named;
   const deadline = AbortSignal.timeout(VERIFY_MS);
-  return unmanagedProblem(remotes.value, (host) => {
-    const forge = record.forges.find((entry) => entry.host === host);
-    if (forge === undefined) return undefined;
-    const token = forgeToken(host, record.programs, cwd, env);
-    return githubReader(forge.apiBase, token, deadline);
-  });
+  const targets = distinct([...remotes.value, ...named.value]);
+  // One reader for each host, so gh is asked for its token once.
+  const readers = new Map(
+    record.forges
+      .filter(({ host }) => hostsOf(targets).includes(host))
+      .map(({ host, apiBase }) => {
+        const token = forgeToken(host, record.programs, cwd, env, toStderr);
+        return [host, githubReader(apiBase, token, deadline)];
+      }),
+  );
+  return unmanagedProblem(targets, (host) => readers.get(host));
 }
 
 /** The tool to start, once nothing stands against the run. */
@@ -151,6 +169,7 @@ async function admitted(
     say(`${drift.reason}; managed work would be refused`);
   const unproven = await checkoutProblem(
     installed.value,
+    run.args,
     place.caller.cwd,
     process.env,
   );
@@ -205,10 +224,6 @@ function runTool(
     );
   });
 }
-
-const toStderr = (line: string): void => {
-  process.stderr.write(`jig: ${line}\n`);
-};
 
 /** What became of a run: the tool and its exit code, or a refusal. */
 async function outcomeOf(

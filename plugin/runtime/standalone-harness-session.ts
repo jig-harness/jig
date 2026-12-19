@@ -7,8 +7,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:os";
-import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
+import { attempt, type Failure, ok } from "../shared/outcome.ts";
 import { type Infer, matches, s } from "../shared/shapes.ts";
+import { errorName } from "./standalone-harness-files.ts";
 import {
   DIGEST,
   PROTOCOL_VERSION,
@@ -30,10 +31,25 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
  */
 const LOADER_VARIABLE = /^(?:BUN_|LD_|DYLD_|NODE_OPTIONS$|NODE_PATH$)/;
 
-type Started<T> = Outcome<T, "version-incompatible">;
+/** Why a checked harness did not run, or did not get its arguments. */
+export interface StartFailure extends Failure<"version-incompatible"> {
+  /** The harness already said on standard error how to reinstall. */
+  isRepairGiven?: boolean;
+}
 
-const refused = (reason: string, cause?: unknown): Started<never> =>
-  failed("version-incompatible", reason, cause);
+type Started<T> = { ok: true; value: T } | { ok: false; failure: StartFailure };
+
+const refused = (
+  reason: string,
+  more: Pick<StartFailure, "cause" | "isRepairGiven"> = {},
+): Started<never> => ({
+  ok: false,
+  failure: { code: "version-incompatible", reason, ...more },
+});
+
+/** The system's code is in the reason: a missing permission needs no reinstall. */
+const unstartable = (cause: unknown): string =>
+  `the harness could not be started (${errorName(cause)})`;
 
 /** Where and how the harness runs. */
 export interface Session {
@@ -117,10 +133,16 @@ const REFUSAL = s.object({
   }),
 });
 
-/** What one handshake session came to: what it printed and its exit code, or why it was cut short. */
+/** What one handshake session came to: what it printed and how it ended, or why it was cut short. */
 type Exchange =
   | { cut: string; cause?: unknown }
-  | { cut: null; stdout: Buffer; code: number | null };
+  | { cut: null; stdout: Buffer; end: End };
+
+/** How the harness's process ended: with an exit code, or by a signal. */
+interface End {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
 
 /**
  * One `jig stdio` session that sends `frame` and collects the answer. Its
@@ -156,11 +178,9 @@ function exchange(
         }),
       session.handshakeMs,
     );
-    child.on("error", (cause) =>
-      end({ cut: "the harness could not be started", cause }),
-    );
-    child.on("close", (code) =>
-      end({ cut: null, stdout: Buffer.concat(chunks), code }),
+    child.on("error", (cause) => end({ cut: unstartable(cause), cause }));
+    child.on("close", (code, signal) =>
+      end({ cut: null, stdout: Buffer.concat(chunks), end: { code, signal } }),
     );
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
@@ -188,6 +208,15 @@ function oneFrame(stdout: Buffer): unknown {
     ),
   );
   return parsed.ok ? parsed.value : undefined;
+}
+
+/** How a harness that did not end its session normally ended it, or `null`. */
+function endProblem({ code, signal }: End): string | null {
+  if (signal !== null)
+    return `the harness ended the handshake by the signal ${signal}`;
+  return code === 0
+    ? null
+    : `the harness ended the handshake with exit ${code}`;
 }
 
 /** Why the harness's answer does not let the invocation start, or `null`. */
@@ -229,18 +258,33 @@ export async function handshake(
     `${JSON.stringify(request)}\n`,
     session,
   );
-  if (result.cut !== null) return refused(result.cut, result.cause);
-  const reply = oneFrame(result.stdout);
-  if (matches(REFUSAL, reply))
-    return refused(
-      `the harness refused the handshake (${reply.payload.code}): ${reply.payload.reason}`,
-    );
+  return result.cut === null
+    ? judged(result.stdout, result.end, id, harness)
+    : refused(result.cut, { cause: result.cause });
+}
+
+/**
+ * What a completed session says: the harness's own refusal first, then a
+ * session that failed, whose answer may be missing or cut off, then the reply.
+ */
+function judged(
+  stdout: Buffer,
+  end: End,
+  id: string,
+  harness: VerifiedHarness,
+): Started<true> {
+  const reply = oneFrame(stdout);
+  if (matches(REFUSAL, reply)) {
+    const { code, reason } = reply.payload;
+    return refused(`the harness refused the handshake (${code}): ${reason}`, {
+      // The only code the harness follows with the reinstall step.
+      isRepairGiven: code === "version-incompatible",
+    });
+  }
+  const ended = endProblem(end);
+  if (ended !== null) return refused(ended);
   if (!matches(REPLY, reply))
     return refused("the harness did not answer the handshake with its reply");
-  if (result.code !== 0)
-    return refused(
-      `the harness ended the handshake with exit ${result.code ?? "by a signal"}`,
-    );
   const problem = replyProblem(reply, id, harness);
   return problem === null ? ok(true) : refused(problem);
 }
@@ -271,9 +315,7 @@ export function invoke(
       settle(result);
     };
     for (const signal of STOP_SIGNALS) process.on(signal, forward);
-    child.on("error", (cause) =>
-      end(refused("the harness could not be started", cause)),
-    );
+    child.on("error", (cause) => end(refused(unstartable(cause), { cause })));
     child.on("exit", (code, signal) =>
       end(ok(code ?? 128 + (signal === null ? 0 : constants.signals[signal]))),
     );

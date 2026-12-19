@@ -1,7 +1,14 @@
 // The standalone harness's launcher as a command: how it reads its line, and
 // what a caller sees on each stream and in the exit code.
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -144,6 +151,66 @@ describe.skipIf(ON_WINDOWS)("the command", () => {
     );
     expect(rest).toEqual([""]);
     expect(home.starts).toEqual([]);
+  });
+
+  test("says why a harness could not be started", () => {
+    const home = install();
+    chmodSync(home.binary, 0o600);
+    const result = command(home, ["--", "run", "say"]);
+    expectSpawnExit(result, 4);
+    expect(result.stderr.toString()).toMatch(
+      /^jig: version-incompatible: the harness could not be started \(EACCES\)\njig: .*reinstall/,
+    );
+  });
+
+  test.each([
+    ["version-incompatible", 1],
+    ["invalid-request", 2],
+  ])(
+    "leaves the repair to a harness that refuses with %s only when it gave one",
+    (code, lines) => {
+      const said =
+        code === "version-incompatible"
+          ? "jig: install the tested set again"
+          : "";
+      const home = install({
+        reply: `printf '%s\\n' 'jig: ${code}: why' '${said}' >&2
+printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why"}}\\n'; exit 4`,
+      });
+      const result = command(home, ["--", "run", "say"]);
+      expectSpawnExit(result, 4);
+      const own = result.stderr.toString().split("\n").slice(2, -1);
+      expect(own[0]).toBe(
+        `jig: version-incompatible: the harness refused the handshake (${code}): why`,
+      );
+      expect(own).toHaveLength(lines);
+      expect(home.starts).toEqual(["stdio"]);
+    },
+  );
+
+  test("exits 11 with where its own fault is and not what it read", () => {
+    const home = install();
+    const faulty = join(home.root, "faulty.ts");
+    writeFileSync(
+      faulty,
+      `process.cwd = function broken() { throw new TypeError("token=s3cret"); };`,
+    );
+    const [bun, ...rest] = commandLine(["--", "run"]);
+    const result = Bun.spawnSync(
+      [bun as string, "--preload", faulty, ...rest],
+      {
+        cwd: home.place.cwd,
+        env: home.place.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 11);
+    const printed = result.stderr.toString();
+    expect(printed).toMatch(
+      /^jig: internal-defect: TypeError\n\s+at broken .*faulty\.ts/,
+    );
+    expect(printed).not.toContain("s3cret");
   });
 
   test("exits 2 with its usage for a malformed command line", () => {

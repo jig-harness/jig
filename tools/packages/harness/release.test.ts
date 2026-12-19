@@ -1,0 +1,44 @@
+// What a release is never made from, as its maker is told on the command line.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { runProgram } from "./suite.ts";
+
+let scratch: string;
+let key: string;
+beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), "jig-release-"));
+  key = join(scratch, "key.pem");
+  const { privateKey } = generateKeyPairSync("ed25519");
+  writeFileSync(key, privateKey.export({ format: "pem", type: "pkcs8" }));
+  mkdirSync(join(scratch, "plugin", "runtime", "__tests__"), {
+    recursive: true,
+  });
+});
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+test.each([
+  ["a sequence below 1", ["--sequence", "0"], "a whole number from 1"],
+  ["a sequence that is none", [], "a whole number from 1"],
+  [
+    "a plugin's source tree",
+    ["--sequence", "1", "--tool", "claude-code=<plugin>"],
+    "pass the plugin/ folder of the built plugin artifact",
+  ],
+])("%s makes no release", async (_name, args, reason) => {
+  const ran = await runProgram(
+    process.execPath,
+    [
+      "--no-env-file",
+      join(import.meta.dir, "release.ts"),
+      ...["--key", key, "--out", join(scratch, "out")],
+      ...args.map((arg) => arg.replace("<plugin>", join(scratch, "plugin"))),
+    ],
+    { cwd: scratch, env: { PATH: process.env.PATH ?? "", HOME: scratch } },
+  );
+  expectSpawnExit(ran, 2, reason);
+  expect(ran.stderr).toContain(reason);
+});

@@ -7,9 +7,10 @@
  * directory, where a branch or a cloned repository could have put it.
  *
  * The checks and the bytes come from one open file, so a file swapped for
- * another during the read is never half checked. What was read can still be
- * replaced on disk before it is used; only someone who can already change
- * files in this user's own directories can do that.
+ * another during the read is never half checked. The directories above it are
+ * not checked: whoever can write to one of them can put another file in its
+ * place after the check. The installer keeps the harness's own directory
+ * private to this user; keeping the ones above it closed is the person's part.
  *
  * Windows keeps ownership in access-control lists, which are not read here:
  * the owner and the mode are not checked there, the other rules are.
@@ -119,12 +120,22 @@ function withTrusted<T>(
   }
 }
 
+/**
+ * An operating system error's code (`ENOENT`), or the error's kind; never its
+ * message, which may quote what was read.
+ */
+export function errorName(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const { code } = error as NodeJS.ErrnoException;
+  return typeof code === "string" ? code : error.name;
+}
+
 /** The refusal of a file the platform would not read. */
 function unreadable(named: string, error: unknown): Trusted<never> {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT"
+  const name = errorName(error);
+  return name === "ENOENT"
     ? refused(`${named} does not exist`, error)
-    : refused(`${named} cannot be read (${code ?? "unknown error"})`, error);
+    : refused(`${named} cannot be read (${name})`, error);
 }
 
 /** A finished hash as the records and the protocol write a digest. */

@@ -166,18 +166,22 @@ const TABLE = {
       "OPENAI_API_KEY",
       "OPENAI_BASE_URL",
     ],
+    // No configuration and no rule of the host applies. Codex reads a
+    // checkout's own configuration only when the host's says it is trusted,
+    // so without the host's the checkout's does not apply either. An MCP
+    // table given with `-c` would be added to theirs and remove nothing.
     order: (launch) => [
       "exec",
       "--json",
       "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
       "--sandbox",
       "workspace-write",
       "--cd",
       launch.workspace,
       "--add-dir",
       launch.outputDir,
-      "-c",
-      "mcp_servers={}",
       "-m",
       launch.model,
       ...(launch.effort === undefined

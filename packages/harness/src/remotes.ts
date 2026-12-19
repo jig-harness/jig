@@ -1,9 +1,9 @@
 // Scope: every place this checkout reads from or publishes to, as git itself
-// resolves them: the fetch and the push addresses of every remote, and the
-// remotes a branch names by address.
+// resolves them: the fetch and the push addresses of every remote, the remotes
+// a branch names by address, and the repository gh was told to use instead.
 import childProcess from "node:child_process";
 import { personEnv } from "./agent-env.ts";
-import { ok, type Outcome, refuse } from "./refusal.ts";
+import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 
 /** A repository on a forge. */
 export interface Remote {
@@ -14,7 +14,15 @@ export interface Remote {
 
 const GIT_MS = 5_000;
 
-/** Runs the recorded git in `cwd`; an exit code in `accepted` is an answer. */
+/** Why a git run gave no answer: the system's error, the signal or the exit status. */
+const failureOf = (run: childProcess.SpawnSyncReturns<string>): string =>
+  run.error !== undefined
+    ? errorName(run.error)
+    : run.signal !== null
+      ? `ended by ${run.signal}`
+      : `exit status ${run.status}`;
+
+/** Runs the recorded git in `cwd`; an exit code in `accepted` is an answer. What git says of a failure goes to standard error. */
 function git(
   program: string,
   cwd: string,
@@ -30,12 +38,36 @@ function git(
     shell: false,
     windowsHide: true,
   });
-  return run.error === undefined && accepted.includes(run.status ?? -1)
-    ? ok(run.stdout)
-    : refuse(
-        "authority-unverified",
-        `git could not list where this checkout publishes (git ${args[0]})`,
-      );
+  if (run.error === undefined && accepted.includes(run.status ?? -1))
+    return ok(run.stdout);
+  if (run.stderr) process.stderr.write(run.stderr);
+  return refuse(
+    "authority-unverified",
+    `git could not list where this checkout publishes (git ${args[0]}: ${failureOf(run)})`,
+  );
+}
+
+/** The settings whose names match, as names and values. */
+function settings(
+  program: string,
+  cwd: string,
+  names: string,
+): Outcome<readonly { readonly name: string; readonly value: string }[]> {
+  // Exit code 1 says that no such setting exists.
+  const listed = git(
+    program,
+    cwd,
+    ["config", "-z", "--get-regexp", names],
+    [0, 1],
+  );
+  if (!listed.ok) return listed;
+  const entries = listed.value.split("\0").filter((entry) => entry !== "");
+  return ok(
+    entries.map((entry) => {
+      const [name = "", ...value] = entry.split("\n");
+      return { name, value: value.join("\n") };
+    }),
+  );
 }
 
 const lines = (output: string): string[] =>
@@ -83,6 +115,37 @@ function addressesOf(
   return push.ok ? ok([...lines(fetch.value), ...lines(push.value)]) : push;
 }
 
+/** The addresses branch settings give in place of a remote's name, after git's rewriting of them. */
+function directAddresses(
+  program: string,
+  cwd: string,
+  remotes: readonly string[],
+): Outcome<readonly string[]> {
+  const named = settings(program, cwd, BRANCH_SETTINGS);
+  if (!named.ok) return named;
+  const direct = new Set(
+    named.value
+      .map(({ value }) => value)
+      .filter((value) => value !== "." && !remotes.includes(value)),
+  );
+  if (direct.size === 0) return ok([]);
+  // Git shows how it rewrites such an address for fetching only.
+  const forPush = settings(program, cwd, "^url[.].*[.]pushinsteadof$");
+  if (!forPush.ok) return forPush;
+  if (forPush.value.length > 0)
+    return refuse(
+      "authority-unverified",
+      "a branch of this checkout names a remote by address while url.<base>.pushInsteadOf is set, so where it publishes cannot be read",
+    );
+  const found: string[] = [];
+  for (const address of direct) {
+    const used = git(program, cwd, ["ls-remote", "--get-url", "--", address]);
+    if (!used.ok) return used;
+    found.push(...lines(used.value));
+  }
+  return ok(found);
+}
+
 /** Every address the checkout in `cwd` uses, each once. */
 function addresses(program: string, cwd: string): Outcome<readonly string[]> {
   const named = git(program, cwd, ["remote"]);
@@ -94,19 +157,52 @@ function addresses(program: string, cwd: string): Outcome<readonly string[]> {
     if (!used.ok) return used;
     found.push(...used.value);
   }
-  // Exit code 1 says that no such setting exists.
-  const settings = git(
-    program,
-    cwd,
-    ["config", "--get-regexp", BRANCH_SETTINGS],
-    [0, 1],
-  );
-  if (!settings.ok) return settings;
-  const direct = lines(settings.value)
-    .map((line) => line.slice(line.indexOf(" ") + 1))
-    .filter((value) => value !== "." && !remotes.includes(value));
-  return ok([...new Set([...found, ...direct])]);
+  const direct = directAddresses(program, cwd, remotes);
+  return direct.ok ? ok([...new Set([...found, ...direct.value])]) : direct;
 }
+
+/** The repositories `gh repo set-default` wrote down, as gh reads them; `base` is the remote itself. */
+function resolvedByGh(
+  program: string,
+  cwd: string,
+  hosts: readonly string[],
+): Outcome<readonly Remote[]> {
+  const set = settings(program, cwd, "^remote[.].*[.]gh-resolved$");
+  if (!set.ok) return set;
+  const found: Remote[] = [];
+  for (const { value } of set.value) {
+    if (value === "base") continue;
+    const parts = value.split("/");
+    const [name = "", owner = "", host] = parts.reverse();
+    const named = (host === undefined ? hosts : [host]).map((on) =>
+      parts.length > 3 ? undefined : remoteOf(`https://${on}/${owner}/${name}`),
+    );
+    for (const remote of named) {
+      if (remote === undefined)
+        return refuse(
+          "authority-unverified",
+          "a gh-resolved setting of this checkout names no repository on a forge",
+        );
+      found.push(remote);
+    }
+  }
+  return ok(found);
+}
+
+/** The forge hosts of `remotes`, each once. */
+export const hostsOf = (remotes: readonly Remote[]): string[] => [
+  ...new Set(remotes.map(({ host }) => host)),
+];
+
+/** `remotes`, each repository once. */
+export const distinct = (remotes: readonly Remote[]): Remote[] => [
+  ...new Map(
+    remotes.map((remote) => [
+      `${remote.host}/${remote.owner}/${remote.name}`.toLowerCase(),
+      remote,
+    ]),
+  ).values(),
+];
 
 /** Every repository the checkout reads from or publishes to; one that is on no forge refuses. */
 export function forgeRemotes(
@@ -115,7 +211,7 @@ export function forgeRemotes(
 ): Outcome<readonly Remote[]> {
   const used = addresses(program, cwd);
   if (!used.ok) return used;
-  const remotes = new Map<string, Remote>();
+  const remotes: Remote[] = [];
   for (const address of used.value) {
     const remote = remoteOf(address);
     if (remote === undefined)
@@ -123,13 +219,13 @@ export function forgeRemotes(
         "authority-unverified",
         "a remote of this checkout is not a repository on a forge, so nothing can say whether it is managed",
       );
-    const key = `${remote.host}/${remote.owner}/${remote.name}`.toLowerCase();
-    remotes.set(key, remote);
+    remotes.push(remote);
   }
-  return remotes.size === 0
-    ? refuse(
-        "authority-unverified",
-        "this directory has no forge remote, so nothing can say whether it is managed",
-      )
-    : ok([...remotes.values()]);
+  if (remotes.length === 0)
+    return refuse(
+      "authority-unverified",
+      "this directory has no forge remote, so nothing can say whether it is managed",
+    );
+  const resolved = resolvedByGh(program, cwd, hostsOf(remotes));
+  return resolved.ok ? ok(distinct([...remotes, ...resolved.value])) : resolved;
 }

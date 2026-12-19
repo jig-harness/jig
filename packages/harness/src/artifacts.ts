@@ -4,7 +4,7 @@
 // schema, and a kind the order has no use for is refused.
 import { digestOf } from "./digest.ts";
 import { fileBelow } from "./paths.ts";
-import { ok, type Outcome, refuse } from "./refusal.ts";
+import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   type ArtifactKind,
   type ListedArtifact,
@@ -66,18 +66,18 @@ function listProblem(
   return undefined;
 }
 
-/** The JSON a structured file holds, when it fits its schema. */
+/** The JSON a structured file holds when it fits its schema, or why it is of no use. */
 function contentOf(
   bytes: Buffer,
   holds: (value: unknown) => boolean,
-): { value: unknown } | undefined {
+): { readonly value: unknown } | { readonly problem: string } {
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {
-    return error instanceof Error ? undefined : { value: undefined };
+    return { problem: `is not JSON in UTF-8 (${errorName(error)})` };
   }
-  return holds(value) ? { value } : undefined;
+  return holds(value) ? { value } : { problem: "does not fit its schema" };
 }
 
 export function collectArtifacts(
@@ -99,8 +99,8 @@ export function collectArtifacts(
     if (!bytes.ok) return unusable(bytes.reason);
     if (holds !== undefined) {
       const content = contentOf(bytes.value, holds);
-      if (content === undefined)
-        return unusable(`the ${kind} file does not fit its schema`);
+      if ("problem" in content)
+        return unusable(`the ${kind} file ${content.problem}`);
       contents.push({ kind, value: content.value });
     }
     refs.push({

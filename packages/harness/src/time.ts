@@ -3,6 +3,9 @@
 
 export const now = (): number => Temporal.Now.instant().epochMilliseconds;
 
+export const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
 /** The longest wait a timer takes; a later deadline is waited for in turns. */
 const LONGEST = 2 ** 31 - 1;
 

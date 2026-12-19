@@ -9,7 +9,12 @@
  * against it, and the manifest's signature against the key it names, again
  * before every start. Nothing here uses the network.
  */
-import { createHash, createPublicKey, verify } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  type KeyObject,
+  verify,
+} from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -38,7 +43,7 @@ const operation = s.string({ pattern: OPERATION.source, maxLength: 64 });
 const label = s.string({ minLength: 1, maxLength: 128 });
 /** A path, or the name or address of a forge. */
 const location = s.string({ minLength: 1, maxLength: 4096 });
-const sequence = s.integer({ minimum: 0 });
+const sequence = s.integer({ minimum: 1 });
 const toolId = s.enum([CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]);
 
 const MANIFEST = s.object(
@@ -145,7 +150,7 @@ function recordPath(env: NodeJS.ProcessEnv): string {
   return join(jigHome(env), "harness", "installation.json");
 }
 
-/** The trusted file's JSON held to a closed shape, with the digest of its bytes. */
+/** The trusted file's JSON held to a closed shape, with the digest of its bytes; no reason quotes what it holds. */
 function readShape<S extends Shape>(
   what: string,
   path: string,
@@ -157,7 +162,9 @@ function readShape<S extends Shape>(
   const parsed = attempt("invalid", what, (): unknown =>
     JSON.parse(read.value.text),
   );
-  return parsed.ok && matches(shape, parsed.value)
+  if (!parsed.ok)
+    return refused(`${what} ${path} is not JSON`, parsed.failure.cause);
+  return matches(shape, parsed.value)
     ? ok({ value: parsed.value as Infer<S>, digest: read.value.digest })
     : refused(`${what} ${path} is not in the form this launcher reads`);
 }
@@ -198,29 +205,52 @@ function fromBase64(text: string): Buffer | null {
   return bytes.toString("base64") === text ? bytes : null;
 }
 
-/** Whether the manifest was signed with the trusted Ed25519 key, or why not. */
-function signatureProblem(signed: Signed, trustedKey: string): string | null {
-  const der = fromBase64(trustedKey);
-  const signature = fromBase64(signed.signature.value);
-  if (der === null) return "the trusted key is not base64";
-  const keyId = `sha256:${createHash("sha256").update(der).digest("hex")}`;
+/** The key releases are checked with, and the digest a signature names it by. */
+interface TrustedKey {
+  key: KeyObject;
+  keyId: string;
+}
+
+/** The Ed25519 public key in its base64 SPKI DER form, or why it is none. */
+function readKey(text: string): Checked<TrustedKey> {
+  const der = fromBase64(text);
+  if (der === null) return refused("the trusted key is not base64");
+  const read = attempt("invalid", "the trusted key", () =>
+    createPublicKey({ key: der, format: "der", type: "spki" }),
+  );
+  if (!read.ok)
+    return refused(
+      "the trusted key cannot be read as a public key",
+      read.failure.cause,
+    );
+  return read.value.asymmetricKeyType === "ed25519"
+    ? ok({
+        key: read.value,
+        keyId: `sha256:${createHash("sha256").update(der).digest("hex")}`,
+      })
+    : refused("the trusted key is not an Ed25519 key");
+}
+
+/** Why the manifest does not count as signed with the trusted key, or `null`. */
+function signatureProblem(
+  signed: Signed,
+  { key, keyId }: TrustedKey,
+): string | null {
   if (signed.signature.keyId !== keyId)
     return "the release manifest is signed with a key this machine does not trust";
-  const checked = attempt("invalid", "the trusted key", () => {
-    const key = createPublicKey({ key: der, format: "der", type: "spki" });
-    const body = `${MANIFEST_SCHEMA}\n${canonicalJson(signed.manifest)}`;
-    return (
-      key.asymmetricKeyType === "ed25519" &&
-      signature !== null &&
-      verify(null, Buffer.from(body, "utf8"), key, signature)
-    );
-  });
-  return checked.ok && checked.value
+  const signature = fromBase64(signed.signature.value);
+  const body = `${MANIFEST_SCHEMA}\n${canonicalJson(signed.manifest)}`;
+  return signature !== null &&
+    verify(null, Buffer.from(body, "utf8"), key, signature)
     ? null
     : "the release manifest's signature does not verify with the trusted key";
 }
 
-/** Why the manifest is not the release the record was written for, or `null`; there is no record to differ from when the caller named the harness. */
+/**
+ * Why the manifest is not the release the record was written for, or `null`.
+ * For a harness the caller named no record was read here; the harness holds
+ * itself to the record at the handshake.
+ */
 function recordProblem(
   manifest: Manifest,
   manifestDigest: string,
@@ -301,8 +331,10 @@ function operationsProblem(
 /**
  * The harness this start may use: the one the caller names, else the one the
  * installation record names, with every file checked. No other place is
- * searched. What the manifest says counts only once its bytes are the
- * recorded ones and its signature holds.
+ * searched. Naming one only pins what the caller expects: the harness itself
+ * refuses the handshake unless the record names the same set. What the
+ * manifest says counts only once its bytes are the recorded ones and its
+ * signature holds.
  */
 export function verifyHarness(
   named: NamedHarness | undefined,
@@ -317,9 +349,11 @@ export function verifyHarness(
   const read = readShape("the release manifest", manifestPath, cwd, MANIFEST);
   if (!read.ok) return read;
   const { value: signed, digest: manifestDigest } = read.value;
+  const key = readKey(trustedKey);
+  if (!key.ok) return key;
   const problem =
     recordProblem(signed.manifest, manifestDigest, record) ??
-    signatureProblem(signed, trustedKey) ??
+    signatureProblem(signed, key.value) ??
     buildProblem(signed.manifest, digest) ??
     operationsProblem(signed.manifest, ownTools(record), required);
   if (problem !== null) return refused(problem);

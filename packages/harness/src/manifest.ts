@@ -137,11 +137,18 @@ export function readManifest(
   bytes: Uint8Array,
   trusted: TrustedKey,
 ): Outcome<ReleaseManifest> {
-  const parsed = parseJson(
-    new TextDecoder().decode(bytes),
-    MANIFEST_FILE,
-    "manifest",
-  );
+  let text: string;
+  try {
+    // A byte order mark stays in the text, where it is no JSON.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch (error) {
+    return incompatible(
+      `the release manifest is not UTF-8 (${errorName(error)})`,
+    );
+  }
+  const parsed = parseJson(text, MANIFEST_FILE, "manifest");
   if (!parsed.ok)
     return incompatible(`the release manifest is not valid at ${parsed.at}`);
   const { manifest, signature } = parsed.value;

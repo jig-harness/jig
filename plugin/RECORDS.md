@@ -325,8 +325,8 @@ published yet). Its installer, `jig install`, keeps these files below
 The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself
 read them before every start, without the network. The trust runs one way: the
 installer checks a release's signature with the key the person gave it, then
-writes the record; from then on the record says what the other two files must
-be, and an install that fails leaves the previous record in place.
+writes the record; from then on the record says what the manifest and the
+program must be, and an install that fails leaves the previous record in place.
 
 A release is a folder with `manifest.json` and the program for each platform,
 `jig-<platform>`, which installs itself:
@@ -369,7 +369,7 @@ forget the trusted key: a person who knows what happened to it removes
 
 | Field | What it says |
 | --- | --- |
-| `sequence` | The release's number. An install takes a higher number than the one in force, or the same release again to repair it, so an older release, though signed, cannot replace a newer one |
+| `sequence` | The release's number, from 1 up. An install takes a higher number than the one in force, or the same release again to repair it, so an older release, though signed, cannot replace a newer one |
 | `protocolVersion` | The version of the messages the harness and its callers exchange |
 | `harness.operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this harness offers |
 | `harness.builds` | The digest of the program for each platform (`linux-x64`: Bun's names for the operating system and the processor) |
@@ -402,7 +402,7 @@ and `.orphaned_at`, are left out.
 
 | Field | What it says |
 | --- | --- |
-| `harness`, `manifest` | The two files in use, each by absolute path and digest (the manifest's is of its exact bytes) |
+| `harness`, `manifest` | The program and the manifest in use, each by absolute path and digest (the manifest's is of its exact bytes) |
 | `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
 | `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
@@ -411,7 +411,7 @@ and `.orphaned_at`, are left out.
 Every object in both is closed: a field this page does not name, or a value of
 another type, is refused.
 
-**What a reader checks.** Each of the three files must be a regular file at an
+**What a reader checks.** Each of these files must be a regular file at an
 absolute path, not a symbolic link, owned by this user or the administrator
 and writable by nobody else (Windows keeps both in access-control lists, which
 are not read), outside every checkout (no folder above it holds `.git`) and
@@ -420,9 +420,16 @@ refused. The manifest and the program must then have the digests the record
 gives, the signature must hold, and the manifest must name this platform's
 program, the protocol version the caller speaks and every operation the caller
 and its plugin need. Anything else stops with exit `4` and the reinstall step,
-and the program gets no work. Checking a file and then running it leaves a
-moment in which it could be replaced; only someone who can already change files
-in this user's own folders could use it.
+and the program gets no work. A caller that names the harness to the launcher
+itself pins which installed set it expects: the launcher then checks the files
+the caller named, and the harness still reads the record and refuses when there
+is none or it names another set.
+
+The files themselves are checked, the folders above them are not. Checking a
+file and then running it leaves a moment in which it could be replaced, and a
+folder that its group or everyone can write to lets another user do that. The
+installer keeps the harness's own folder, `~/.jig/harness/`, private to the
+user; keeping the folders above it closed to other users is the person's part.
 
 ### How long the dispatch state database keeps its rows
 

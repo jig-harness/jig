@@ -1,10 +1,12 @@
 /**
  * The launcher of the standalone harness: the separately installed `jig`
- * program that does local work. It finds that program in one of two ways,
- * the installation record its installer wrote (`~/.jig/harness/installation.json`,
- * `JIG_HOME` moves `~/.jig`) or an absolute path the caller gives with what it
- * must be, and in no other: not on `PATH`, through a shell, in a checkout or
- * the plugin cache, and never by downloading it.
+ * program that does local work. It finds that program through the
+ * installation record its installer wrote (`~/.jig/harness/installation.json`,
+ * `JIG_HOME` moves `~/.jig`), or at an absolute path the caller gives with
+ * what it must be. Naming it pins which installed set the caller expects; the
+ * record must name that same set, or the harness refuses the handshake.
+ * Nothing else finds a harness: not `PATH`, a shell, a checkout or the plugin
+ * cache, and it is never downloaded.
  *
  * Before every start, without the network, it checks the record, the signed
  * release manifest and the program's own bytes (`standalone-harness-release.ts`),
@@ -14,9 +16,11 @@
  * that does not match stops with exit 4, the reason and how to reinstall,
  * and nothing is started with the arguments.
  *
- * Checking a file and then running it leaves a moment in which it could be
- * replaced. Only someone who can already change files in this user's own
- * directories could use it, and they need no launcher to run their program.
+ * The files themselves are checked, the directories above them are not.
+ * Checking a file and then running it leaves a moment in which whoever can
+ * write to one of those directories could replace it. The installer keeps the
+ * harness's own directory private to this user; keeping the ones above it
+ * closed to other users is the person's part.
  *
  * `launcher.ts` beside this file is another program: it runs the installed
  * plugin's own `jig` command and scheduled jobs.
@@ -26,7 +30,7 @@
  *     [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>] \
  *     -- <harness arguments…>
  *
- * The two options before the file keep the working directory's `.env` and
+ * The options before the file keep the working directory's `.env` and
  * `bunfig.toml` from running code in the launcher itself.
  */
 import { parseArgs } from "node:util";
@@ -37,6 +41,7 @@ import {
   ok,
   type Outcome,
 } from "../shared/outcome.ts";
+import { errorName } from "./standalone-harness-files.ts";
 import {
   DIGEST,
   type NamedHarness,
@@ -48,6 +53,7 @@ import {
   handshake,
   harnessEnvironment,
   invoke,
+  type StartFailure,
 } from "./standalone-harness-session.ts";
 
 /** The hub protocol's codes a start can end with, and this command's exit for each. */
@@ -56,7 +62,9 @@ const EXIT = {
   "version-incompatible": 4,
   "internal-defect": 11,
 } as const;
-type Code = keyof typeof EXIT;
+
+/** Why nothing was run: the command line was wrong, or the harness did not start. */
+type LaunchFailure = Failure<"invalid-request"> | StartFailure;
 
 const USAGE =
   "usage: standalone-harness.ts [--require <operation,…>] [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>] -- <harness arguments…>";
@@ -83,7 +91,7 @@ export interface LaunchPlace {
 export async function launch(
   request: LaunchRequest,
   place: LaunchPlace,
-): Promise<Outcome<number, Code>> {
+): Promise<{ ok: true; value: number } | { ok: false; failure: StartFailure }> {
   const { named, required, args } = request;
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
@@ -177,14 +185,25 @@ export function parseLaunch(
   });
 }
 
-/** Says on standard error why nothing was run, without any control character, and gives the exit code. */
-function refuse(failure: Failure<Code>): number {
-  console.error(
-    `jig: ${failure.code}: ${failure.reason.replace(/[\p{Cc}\p{Cf}]/gu, " ")}`,
-  );
+/** One line of text without any control character. */
+const printable = (line: string): string =>
+  line.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+
+/** Says on standard error why nothing was run and what to do, and gives the exit code. */
+function refuse(failure: LaunchFailure): number {
+  console.error(printable(`jig: ${failure.code}: ${failure.reason}`));
   if (failure.code === "invalid-request") console.error(USAGE);
-  if (failure.code === "version-incompatible") console.error(REINSTALL);
+  else if (failure.isRepairGiven !== true) console.error(REINSTALL);
   return EXIT[failure.code];
+}
+
+/** Says where an unexpected error came from; its message may quote what it read, so it is left out. */
+function defect(error: unknown): number {
+  const stack = error instanceof Error ? (error.stack ?? "") : "";
+  const frames = stack.split("\n").filter((line) => /^\s+at /.test(line));
+  for (const line of [`jig: internal-defect: ${errorName(error)}`, ...frames])
+    console.error(printable(line));
+  return EXIT["internal-defect"];
 }
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -203,7 +222,6 @@ if (import.meta.main)
       process.exitCode = code;
     },
     (error: unknown) => {
-      const reason = error instanceof Error ? error.message : String(error);
-      process.exitCode = refuse({ code: "internal-defect", reason });
+      process.exitCode = defect(error);
     },
   );

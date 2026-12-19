@@ -1,4 +1,4 @@
-// Scope: the standalone local harness's command line. `jig stdio` speaks the
+// Scope: the standalone harness's command line. `jig stdio` speaks the
 // hosted hub's worker protocol with a dispatcher or a plugin; `jig run`,
 // `install`, `verify` and `version` are a person's. With no argument it
 // reports which protocol it was built against, and `jig protocol-steps` lets
@@ -35,8 +35,19 @@ import { outliveReaders } from "./stdout.ts";
 
 const USAGE = "usage: jig stdio | run | install | verify [--managed] | version";
 
-/** Variables that make the runtime read other code or options than the tested program's. */
-const ALTERING = ["BUN_OPTIONS", "BUN_BE_BUN", "NODE_OPTIONS"];
+/** Variables that change the runtime: the code or options it reads, or what it prints. */
+const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
+/** Where Bun and its global packages are kept: a shell's settings, which change nothing here. */
+const SHELL_SETTING = /^BUN_INSTALL(?:_.*)?$/;
+
+/** A variable this process was given that changes the program that runs. */
+const alteringName = (): string | undefined =>
+  Object.keys(process.env).find(
+    (name) =>
+      ALTERING.test(name) &&
+      !SHELL_SETTING.test(name) &&
+      process.env[name] !== "",
+  );
 
 const print = (line: string): void => console.log(line);
 
@@ -125,7 +136,7 @@ const COMMANDS: Readonly<
 
 async function main(args: readonly string[]): Promise<number> {
   outliveReaders();
-  const altering = ALTERING.find((name) => (process.env[name] ?? "") !== "");
+  const altering = alteringName();
   if (altering !== undefined)
     return refused(
       refuse(
@@ -153,6 +164,8 @@ function defect(error: unknown): number {
   return EXIT.defect;
 }
 
+// Nothing holds the process here: the agent's pipes and the input are closed
+// by whoever opened them, and output still pending is written first.
 main(process.argv.slice(2)).then(
   (code) => {
     process.exitCode = code;

@@ -19,11 +19,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { git } from "../../plugin/artifact.ts";
+import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
-import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   buildName,
   lockedTool,
@@ -78,7 +77,8 @@ export function startForge() {
 
 const REPOSITORY_PATH = `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`;
 export const REGISTRY_PATH = `/repos/${REPOSITORY.owner}/.jig-hub-authority`;
-export const RECORD_PATH = `${REGISTRY_PATH}/contents/repos/${REPOSITORY.id}.json`;
+export const CONTENTS_PATH = `${REGISTRY_PATH}/contents`;
+export const RECORD_PATH = `${CONTENTS_PATH}/repos/${REPOSITORY.id}.json`;
 
 const owner = { login: REPOSITORY.owner, type: "Organization" };
 
@@ -116,6 +116,10 @@ export function declare(forge: Forge, mode: "managed" | "unmanaged"): void {
   forge.answers.set(REGISTRY_PATH, {
     status: 200,
     body: { id: 9, name: ".jig-hub-authority", owner },
+  });
+  forge.answers.set(CONTENTS_PATH, {
+    status: 200,
+    body: [{ type: "dir", name: "repos" }],
   });
   forge.answers.set(RECORD_PATH, fileAnswer(modeRecord(mode)));
 }
@@ -157,7 +161,7 @@ const PLUGIN_PARTS = [
 function copyPlugin(to: string): void {
   const files = git(ROOT, ["ls-files", "-z", "--", ...PLUGIN_PARTS])
     .split("\0")
-    .filter((path) => path !== "" && existsSync(join(ROOT, path)));
+    .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
   for (const path of files)
     cpSync(join(ROOT, path), join(to, path.slice("plugin/".length)));
 }
@@ -181,7 +185,7 @@ export interface Suite {
   stop(): void;
 }
 
-/** Builds everything once; the protocol's generated code first, as every build needs it. */
+/** Builds everything once. */
 export async function startSuite(): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
@@ -194,12 +198,6 @@ export async function startSuite(): Promise<Suite> {
   const pluginRoot = at("plugin");
   copyPlugin(pluginRoot);
   const started = performance.now();
-  const generated = Bun.spawnSync(
-    [process.execPath, "--no-env-file", "scripts/generate.ts"],
-    { cwd: join(ROOT, "packages/protocol"), stdout: "pipe", stderr: "pipe" },
-  );
-  if (generated.exitCode !== 0)
-    throw new Defect(`the protocol was not generated: ${generated.stderr}`);
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
   const manifest = await makeRelease({

@@ -2,13 +2,15 @@
 // not count as one, against a forge that answers from a table; and where a
 // checkout's remotes come from.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   type Answer,
   type ForgeReader,
+  forgeToken,
   githubReader,
 } from "../../../packages/harness/src/forge.ts";
 import { modeOf } from "../../../packages/harness/src/mode-record.ts";
@@ -28,7 +30,8 @@ type Table = Record<
 
 const owner = { login: "Acme", type: "Organization" };
 const REGISTRY = "/repos/acme/.jig-hub-authority";
-const RECORD = `${REGISTRY}/contents/repos/1001.json`;
+const LISTING = `${REGISTRY}/contents`;
+const RECORD = `${LISTING}/repos/1001.json`;
 const DEFAULT = `${REGISTRY}/contents/org-default.json`;
 const INSTALLATION = "/installation/repositories?per_page=1";
 const MEMBERSHIP = "/user/memberships/orgs/acme";
@@ -42,6 +45,7 @@ const READABLE: Table = {
     status: 200,
     body: { id: 9, name: ".jig-hub-authority", owner },
   },
+  [LISTING]: { status: 200, body: [{ type: "dir", name: "repos" }] },
 };
 const ORG_OWNER: Table = {
   ...SHOWN,
@@ -135,6 +139,11 @@ describe("no proof is", () => {
       { ...READABLE, [RECORD]: { status: 200, body: [] } },
       "is corrupt",
     ],
+    [
+      "a missing record in a registry whose files this credential cannot read, or an empty one",
+      { ...READABLE, [LISTING]: { status: 404 } },
+      "could not be listed (status 404)",
+    ],
     ["a forbidden record", withStatus(READABLE, RECORD, 403), "status 403"],
     [
       "a record that did not answer",
@@ -219,6 +228,16 @@ describe("no proof is", () => {
         repositories: [{ owner: { login: "other" } }],
       }),
       "does not show that it sees",
+    ],
+    [
+      "a membership that could not be read",
+      withStatus(ORG_OWNER, MEMBERSHIP, 503),
+      "sees every repository of acme (a read that could show it failed: status 503)",
+    ],
+    [
+      "an installation that did not answer",
+      { ...SHOWN, [INSTALLATION]: "no answer" },
+      "a read that could show it failed: no answer (TimeoutError)",
     ],
     [
       "a user namespace, where ownership is not shown",
@@ -359,10 +378,75 @@ describe("the forge reader", () => {
       expect(await reader.get("/large")).toMatchObject({
         status: 200,
         body: undefined,
+        unreadable: "larger than 1 MiB",
       });
     } finally {
       forge.stop();
     }
+  });
+});
+
+test("an answer that is not JSON is told apart from a repository that is not there", async () => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("<html>sign in</html>"),
+  });
+  try {
+    const reader = githubReader(
+      `http://127.0.0.1:${server.port}`,
+      undefined,
+      AbortSignal.timeout(5_000),
+    );
+    const problem = await unmanagedProblem([APP_REMOTE], () => reader);
+    expect(problem?.reason).toContain("did not show it (status 200, not JSON)");
+  } finally {
+    server.stop(true);
+  }
+});
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the stand-ins for gh are shell scripts"),
+)("the person's token", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "jig-gh-"));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** What a gh that does `script` gives, and what is said about it. */
+  const ask = (script: string): { token?: string; said: string[] } => {
+    const gh = join(dir, "gh");
+    writeFileSync(gh, `#!/bin/sh\n${script}\n`);
+    chmodSync(gh, 0o755);
+    const said: string[] = [];
+    const token = forgeToken(
+      "github.com",
+      { git: "/usr/bin/git", gh },
+      dir,
+      {},
+      (line) => said.push(line),
+    );
+    return { ...(token === undefined ? {} : { token }), said };
+  };
+
+  test("comes from gh, and a gh that gives none is told without what it printed", () => {
+    expect(ask("echo secret")).toEqual({ token: "secret", said: [] });
+    for (const [script, why] of [
+      ["echo secret; exit 4", "exit status 4"],
+      ["echo secret; kill -KILL $$", "ended by SIGKILL"],
+      ["echo two secret words", "it printed no token"],
+    ] as const) {
+      const { token, said } = ask(script);
+      expect(token).toBeUndefined();
+      expect(said).toEqual([
+        `gh gave no token for github.com (${why}); the forge is asked without one`,
+      ]);
+    }
+    const missing: string[] = [];
+    const programs = { git: "/usr/bin/git", gh: join(dir, "none") };
+    forgeToken("github.com", programs, dir, {}, (line) => missing.push(line));
+    expect(missing[0]).toContain("(ENOENT)");
   });
 });
 
@@ -414,6 +498,41 @@ describe("a checkout's remotes", () => {
     ]);
     git(checkout, ["config", "branch.topic.remote", "origin"]);
     expect(names()).toContain("github.com/third/app");
+  });
+
+  test("an address a branch names is the one git rewrites it to", () => {
+    const setting = "branch.topic.pushRemote";
+    git(checkout, ["config", setting, "https://github.com/third/app"]);
+    const rule = "url.https://forge.example/moved/";
+    git(checkout, ["config", `${rule}.insteadOf`, "https://github.com/third/"]);
+    expect(names()).toContain("forge.example/moved/app");
+    expect(names()).not.toContain("github.com/third/app");
+    git(checkout, ["config", `${rule}.pushInsteadOf`, "https://x.example/"]);
+    expect(names()).toContain("pushInsteadOf is set");
+    git(checkout, ["config", "--remove-section", rule]);
+  });
+
+  test("the repository gh was told to use is one of them", () => {
+    const setting = "remote.origin.gh-resolved";
+    const before = names();
+    git(checkout, ["config", setting, "base"]);
+    expect(names()).toEqual(before);
+    git(checkout, ["config", setting, "parent/app"]);
+    expect(names()).toContain("github.com/parent/app");
+    git(checkout, ["config", setting, "ghe.example/parent/app"]);
+    expect(names()).toContain("ghe.example/parent/app");
+    git(checkout, ["config", setting, "parent"]);
+    expect(names()).toContain("gh-resolved setting");
+    git(checkout, ["config", "--unset", setting]);
+  });
+
+  test("a git that fails refuses, and says how", () => {
+    const failing = (path: string): string => {
+      const remotes = forgeRemotes(path, checkout);
+      return remotes.ok ? "read" : remotes.reason;
+    };
+    expect(failing(join(checkout, "no-git"))).toContain("(git remote: ENOENT)");
+    expect(failing("/bin/false")).toContain("(git remote: exit status 1)");
   });
 
   test("a remote that is on no forge refuses them all", () => {

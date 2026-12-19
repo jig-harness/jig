@@ -32,6 +32,7 @@ function launch(order: Order, prepared: Prepared, root: string): Agent {
     input: orderPrompt(order, {
       snapshot: `${root}/${order.payload.snapshot.snapshotRef}`,
       outputDir,
+      pluginRoot: tool.pluginRoot,
     }),
   });
 }
@@ -49,9 +50,16 @@ async function sendRefusal(
     code: refusal.code,
     reason: refusal.reason,
   });
-  if (!body.ok) return EXIT.defect;
-  const sent = await session.write("worker.refused", body.value);
-  return sent.ok ? EXIT.refused : EXIT.defect;
+  const sent = body.ok
+    ? await session.write("worker.refused", body.value)
+    : body;
+  if (!sent.ok) {
+    session.say(`the refusal was not sent: ${sent.reason}`);
+    return EXIT.defect;
+  }
+  return refusal.code === "version-incompatible"
+    ? EXIT.incompatible
+    : EXIT.refused;
 }
 
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
