@@ -498,7 +498,7 @@ claim, and stop the pass on any nonzero exit:
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" guard <PR> --comment <marker>
 ```
 
-It exits as `marker.ts check` does (`1` the forge could not be
+It exits as the `check` command of `marker.ts` does (`1` the forge could not be
 read, `2` the marker is missing or not trusted, `3` an earlier marker holds
 the follow-up) and `4` in a preview, which writes nothing outside.
 

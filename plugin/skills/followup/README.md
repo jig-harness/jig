@@ -27,7 +27,8 @@ The agent's contract is [SKILL.md](SKILL.md).
 ```
 
 By hand after a merge. A marker comment on the pull request claims the
-follow-up first (`scripts/marker.ts claim`), so one run settles each merge.
+follow-up first (the `claim` command of `scripts/marker.ts`), so one run
+settles each merge.
 
 A release that still owes a tag and needs a person gets one tracker item
 per version. Dispatched follow-ups refer to that item and finish once their
