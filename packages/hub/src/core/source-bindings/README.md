@@ -179,7 +179,9 @@ more than one holds with `registry-ambiguous`, both `403`.
 
 All three pass one suite of cases, `__tests__/ref-store-contract.ts`. Each
 case starts a branch of its own and only moves it forward, so the suite can
-also run against a live repository.
+also run against a live repository. A separate
+[trace recorder](../../../../../tools/packages/README.md#source-bindings-on-github)
+checks activation races and branch protection on a disposable GitHub repository.
 
 ## The GitHub registry
 
@@ -286,21 +288,16 @@ on from what the first one read.
   that were lifted and put back between two verifications show only as an
   ended attestation, or as a head that does not descend from the last one
   this service verified.
-- An attestation is only as good as `updated_at`. The adapter assumes that
-  GitHub changes it whenever the bypass list changes, and this has not been
-  checked on a live ruleset. If it were not so, a bypass actor added after the
-  attestation would go unseen: a fail-open gap. Rely on no attestation before
-  the last step of the trace recorder below has shown it live.
+- An attestation depends on GitHub changing `updated_at` whenever the bypass
+  list changes. In the [live trace](../../../../../tools/packages/source-bindings/registry-trace.json),
+  adding administrators to the list changed the timestamp and the adapter
+  reported no protection until the ruleset was restored. A bypass added
+  without a timestamp change could still go undetected.
 - A submodule entry at a record's path reads as an absent file, because GitHub
   answers the same for both. One that replaces a record is refused as a
   deletion.
 - The adapter reaches github.com whatever `forgeId` the configuration gives
   the forge. GitHub Enterprise Server is not supported.
-- The adapter's writes have run only against the tests' fake GitHub. The
-  [trace recorder](../../../../../tools/packages/README.md#source-bindings-on-github)
-  is there to show them, the conditional update and the rules on a live,
-  disposable repository. It has not been run live, because no such repository
-  exists yet, so there is no recorded trace.
 
 ## Left out
 

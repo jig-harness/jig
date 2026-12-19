@@ -4,8 +4,8 @@
 // may also edit it, which a reader of the registry should not have, so for
 // any other credential the operator's attestation stands in: what a person
 // saw, for the ruleset as it was last edited. That rests on GitHub giving a
-// ruleset another `updated_at` whenever its bypass list changes, which only
-// the fake in the tests has shown.
+// ruleset another `updated_at` whenever its bypass list changes. The live
+// registry trace records one such change.
 import {
   type BranchProtection,
   RegistryOperationError,

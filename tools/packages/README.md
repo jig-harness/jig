@@ -296,5 +296,9 @@ written. The command exits 0 when every step went as expected, 1 when one did
 not, and 2 when it wrote no trace: the last case can follow changes, and the
 command then says why.
 
-It has run only against the fake. No disposable repository exists yet, so there
-is no recorded trace.
+The [live trace](source-bindings/registry-trace.json) shows a first activation
+and a race for another subject. One contender won and the other received
+`409 stale-generation` with the winning binding. GitHub refused an update
+based on a stale commit and an administrator's attempts to force the branch
+back and delete it. The adapter reported no protection while administrators
+could bypass the ruleset and confirmed protection again after restoration.
