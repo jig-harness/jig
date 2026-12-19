@@ -463,7 +463,8 @@ export function ledgerSettlement(
     await beat.stop();
     const driver = ledgerDriverFromEnv();
     if (driver === null || driverRuntime.displaced) return;
-    if (!witnessed || cut.at === "retaining")
+    // Locks given up before the signal stay so, whatever it saw end.
+    if (!witnessed || held.length === 0 || cut.at === "retaining")
       return await leaveRunning(pr, driver);
     const { personStop } = personStopFor(await resolveStateDir(), pr, started);
     if (personStop !== undefined) return;

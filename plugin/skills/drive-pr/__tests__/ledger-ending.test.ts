@@ -59,7 +59,8 @@ const waiting = () => fs.existsSync(forge + "/patch-waiting");
 const { ledgerSettlement } = await import(${module("driver", "ledger-settlement.ts")});
 const { driverRuntime } = await import(${module("driver", "runtime.ts")});
 const { beginShutdown } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))});
-const settlement = ledgerSettlement("999", [{ dir: "held-lock" }]);
+const held = [{ dir: "held-lock" }];
+const settlement = ledgerSettlement("999", held);
 ${body}
 process.exit(0);`;
   const proc = Bun.spawn([process.execPath, "-e", code], {
@@ -123,6 +124,19 @@ describe("a drive a signal ends", () => {
     const r = await asDriver(
       s,
       `beginShutdown(); await driverRuntime.settleOnSignal(false);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(driverOf(s)).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+  }, 60_000);
+
+  it("says so too when the drive had given its locks up before the signal", async () => {
+    const s = driving();
+    const r = await asDriver(
+      s,
+      `held.length = 0; beginShutdown(); await driverRuntime.settleOnSignal(true);`,
     );
     expectSpawnExit(r, 0);
     expect(driverOf(s)).toMatchObject({
@@ -225,7 +239,6 @@ await driverRuntime.settleOnSignal(true);`,
       s,
       `const { installStopControls } = await import(${module("driver", "lifecycle.ts")});
 const { registerCleanup } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))});
-const held = [{ dir: "held-lock" }];
 installStopControls(held);
 registerCleanup(() => console.log("HELD " + held.length));
 process.kill(process.pid, "SIGTERM");
