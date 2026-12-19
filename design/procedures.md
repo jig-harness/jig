@@ -456,7 +456,7 @@ when a declared condition on validated check output holds. An incomplete
 check never satisfies a condition that means no candidates. Keep the
 pilot's paired evaluation unconditional even for an empty baseline.
 
-- **Waking a procedure.** Accept known [hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)
+- **Waking a procedure.** Accept known [hub](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md)
   signals, a due time, a manual request or a qualifying factory event.
   Coalesce bursts. A signal does not prove complete coverage. A scheduled
   sweep recovers missed changes. Use the existing dispatcher after it
