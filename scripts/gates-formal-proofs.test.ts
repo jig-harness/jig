@@ -82,6 +82,8 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
           GATE_SET: "success",
           DRIVE_PR_SELECTED: "false",
           DRIVE_PR: "skipped",
+          PROCEDURES_SELECTED: "false",
+          PROCEDURES: "skipped",
           FORMAL_SELECTED: selected,
           FORMAL: result,
           PACKAGES_SELECTED: "false",
