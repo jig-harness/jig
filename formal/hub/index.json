@@ -1941,9 +1941,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b5cdb0f3924e9f11a5e32bc50584940fd6b35df8db9469c15ffcf2dcf570e776",
+      "specSha256": "2ec5f0c1d324d5c665919ac3d4666a215104f0977630da5cc98d46130bbfaf02",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"]
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "The catalog section only turns its relative link to the existing plugin README into an absolute GitHub URL; the health check contract and the dependency-recovery model are unchanged."
     },
     {
       "id": "OP-ID-13",
