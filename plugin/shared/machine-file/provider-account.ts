@@ -48,12 +48,12 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { harnessNamed } from "../../shared/agent-harness/index.ts";
-import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
-import { isMapping } from "../../shared/config-layers.ts";
-import { maskCredentialShapes } from "../../shared/credentials.ts";
-import { ok } from "../../shared/outcome.ts";
-import { isTimeZone } from "../../shared/time.ts";
+import { harnessNamed } from "../agent-harness/index.ts";
+import { MODEL_TOKEN_PATTERN } from "./routing-tokens.ts";
+import { isMapping } from "../config-layers.ts";
+import { maskCredentialShapes } from "../credentials.ts";
+import { ok } from "../outcome.ts";
+import { isTimeZone } from "../time.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
 import {
   isRelativeCommandPath,
@@ -61,8 +61,8 @@ import {
 } from "./credential-command.ts";
 import { credentialEnvNames } from "./credential-env.ts";
 import { defaultRouteRefusal } from "./provider-default-route.ts";
-import { duration } from "../../shared/duration.ts";
-import type { MachineAccount } from "./machine-config.ts";
+import { duration } from "../duration.ts";
+import type { MachineAccount } from "./config.ts";
 import {
   type Checked,
   each,
@@ -71,7 +71,7 @@ import {
   only,
   path,
   text,
-} from "./machine-values.ts";
+} from "./values.ts";
 import {
   compatibleRoute,
   type Harness,
@@ -81,8 +81,8 @@ import {
   HARNESS_VENDOR,
   unroutedProvider,
 } from "./provider-environment.ts";
-import { hasRedirectGuard } from "./provider-forwarder.ts";
-import { microsOf } from "../../shared/outbound/provider-money.ts";
+import { hasRedirectGuard } from "./redirect-guard.ts";
+import { microsOf } from "../outbound/provider-money.ts";
 
 /**
  * Why every provider account is held back from admission, for pay-per-token

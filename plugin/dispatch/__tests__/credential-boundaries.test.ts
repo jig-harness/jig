@@ -4,8 +4,8 @@ import {
   openSecretScope,
   rememberSecret,
 } from "../../shared/credentials.ts";
+import { TRUNCATED_LINE } from "../../shared/machine-file/sink-markers.ts";
 import {
-  TRUNCATED_LINE,
   createDiagnosticRedactor,
   createRedactor,
 } from "../lib/runtime/process-spool.ts";

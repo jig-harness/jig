@@ -19,11 +19,11 @@
  * refused at load: the wrapper runs with these variables, so they must not
  * change what the wrapper runs or where a pass is routed.
  */
-import { ok } from "../../shared/outcome.ts";
-import type { MachineConfig } from "./machine-config.ts";
-import { type Checked, invalid } from "./machine-values.ts";
+import { ok } from "../outcome.ts";
+import type { MachineFile } from "./config.ts";
+import { type Checked, invalid } from "./values.ts";
 import { isRoutingVariable } from "./provider-environment.ts";
-import { isBlockedVariable } from "./runtime/process-environment.ts";
+import { isBlockedVariable } from "./blocked-variable.ts";
 
 /** The variables every credential command gets from the host, beside the ones `credential_env` names. */
 const BASE = [
@@ -102,7 +102,7 @@ function isUnsafeCredentialName(name: string): boolean {
 
 /** The credential command's variable names of `machine`, which no pass built from it may carry; none without a machine file. */
 export function withheldNames(
-  machine: Pick<MachineConfig, "credentials"> | null | undefined,
+  machine: Pick<MachineFile, "credentials"> | null | undefined,
 ): readonly string[] {
   return machine?.credentials?.credentialEnv ?? [];
 }
@@ -162,7 +162,7 @@ export function credentialEnvironment(
 
 /** The credential command's environment on this host, from `source` (the resolving process's own): the same in the tick and in a launch's wrapper. */
 export function credentialEnvOf(
-  machine: Pick<MachineConfig, "credentials" | "runtime" | "process">,
+  machine: Pick<MachineFile, "credentials" | "runtime" | "process">,
   source: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
   return credentialEnvironment(

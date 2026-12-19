@@ -15,8 +15,11 @@
  * could, it falls back to an escalating account, so the pull request never
  * strands.
  */
-import { escalatesRepairs, isRepairRedrive } from "./account-escalation.ts";
-import { serves } from "./account-stages.ts";
+import {
+  escalatesRepairs,
+  isRepairRedrive,
+} from "../../shared/machine-file/escalation.ts";
+import { serves } from "../../shared/machine-file/stages.ts";
 import {
   accountRefusal,
   dispatchCap,

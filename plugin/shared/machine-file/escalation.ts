@@ -10,9 +10,8 @@
  * whenever one could take them; with none that could, it takes them itself,
  * so a pull request never strands.
  */
-import type { Outcome } from "../../shared/outcome.ts";
-import { failed, ok } from "../../shared/outcome.ts";
-import type { StaleCause } from "./types.ts";
+import type { Outcome } from "../outcome.ts";
+import { failed, ok } from "../outcome.ts";
 
 /** What an account's entry says of repairs, and whether it is a provider account. */
 export interface EscalatingAccount {
@@ -38,10 +37,7 @@ export function escalatesRepairs(account: EscalatingAccount): boolean {
 
 /** Whether a re-drive is a repair: a stop on a conflict, or a spent CI-repair budget. Any other stop and an ordinary review pass are not. */
 export function isRepairRedrive(
-  redrive:
-    | Pick<StaleCause, "conflictStop" | "mechanicalStop">
-    | null
-    | undefined,
+  redrive: { conflictStop?: true; mechanicalStop?: string } | null | undefined,
 ): boolean {
   return (
     redrive?.conflictStop === true || redrive?.mechanicalStop === "ci-repair"

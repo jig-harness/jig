@@ -17,7 +17,7 @@ import {
 } from "./account-reserve.ts";
 import type { LineUsage, LineUsageWindow } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { displayUsageWindow } from "./usage-display.ts";
+import { displayUsageWindow } from "../../shared/machine-file/usage-display.ts";
 
 /** Read live quota windows for a subscription account whose harness supplies them; `null` when unsupported. */
 export function readSubscriptionUsage(

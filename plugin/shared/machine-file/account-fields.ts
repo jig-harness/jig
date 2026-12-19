@@ -1,12 +1,12 @@
 /** The fields every kind of machine-file account has: its name, its slots, the stages and pickup tiers it serves, and whether it escalates repairs. */
-import { ok } from "../../shared/outcome.ts";
-import { ACCOUNT_NAME } from "../../shared/address.ts";
-import { accountStages, type ServedStage } from "./account-stages.ts";
-import { accountEscalation } from "./account-escalation.ts";
-import { accountStageCaps, type StageCaps } from "./account-stage-caps.ts";
-import { accountTiers, type Tier } from "./account-tiers.ts";
-import { duration } from "../../shared/duration.ts";
-import { type Checked, invalid, text } from "./machine-values.ts";
+import { ok } from "../outcome.ts";
+import { ACCOUNT_NAME } from "../address.ts";
+import { accountStages, type ServedStage } from "./stages.ts";
+import { accountEscalation } from "./escalation.ts";
+import { accountStageCaps, type StageCaps } from "./stage-caps.ts";
+import { accountTiers, type Tier } from "./tiers.ts";
+import { duration } from "../duration.ts";
+import { type Checked, invalid, text } from "./values.ts";
 
 /** `accounts[i].name`: letters, digits, dot, dash or underscore. */
 export function accountName(value: unknown, where: string): Checked<string> {

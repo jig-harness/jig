@@ -37,7 +37,7 @@ import { withWorkerSlots } from "./line-worker-slots.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
-import { displayUsageWindow } from "./usage-display.ts";
+import { displayUsageWindow } from "../../shared/machine-file/usage-display.ts";
 import { isoFromMs } from "../../shared/time.ts";
 
 /**

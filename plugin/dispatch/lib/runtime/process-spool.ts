@@ -16,6 +16,7 @@ import {
   exactSecretReserve,
   maskCredentials,
 } from "../../../shared/credentials.ts";
+import { TRUNCATED_LINE } from "../../../shared/machine-file/sink-markers.ts";
 import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
 import {
@@ -45,7 +46,6 @@ const REDACTION_TAIL_BYTES = 32 * 1024;
 // A line longer than this is not held for redaction: it is dropped up to its
 // newline, so pending state and the work per chunk stay bounded.
 const REDACTION_PENDING_LIMIT = 2 * REDACTION_TAIL_BYTES;
-export const TRUNCATED_LINE = "[redacted: oversized line dropped]";
 
 /**
  * The line breaks a cut may end at: outside every credential span the

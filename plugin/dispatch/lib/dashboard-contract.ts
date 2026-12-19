@@ -23,6 +23,7 @@ import type {
   Lane,
   Placement,
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
+import type { UsageWindowDisplay } from "../../shared/machine-file/usage-display.ts";
 import type { NeedAct } from "../../shared/acts.ts";
 import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
 import type {
@@ -288,19 +289,7 @@ export interface LineWall {
 }
 
 /** One usage window of a plan or subscription that reports them, as last read. */
-export interface LineUsageWindow {
-  /** `short` (Codex <=24h), `rolling` (five hours), `weekly` or `monthly`. */
-  name: string;
-  /** `ok`, `reserved` (at or above declared reserve), `rate-limited` once the window is spent, or `reset` after the stored window ends. */
-  status: string;
-  /** Null after the stored window ends. */
-  percent: number | null;
-  resetsAt: string;
-  /** Full length of this window in seconds, when supplied by the usage source. */
-  durationSec?: number;
-  /** Declared free-percent reserve for this window, when configured. */
-  reserve?: number;
-}
+export type LineUsageWindow = UsageWindowDisplay;
 
 /** An account's usage windows as last read (`usage-windows.ts`, `codex-usage.ts`). */
 export interface LineUsage {

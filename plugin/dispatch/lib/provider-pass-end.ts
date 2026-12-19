@@ -31,7 +31,7 @@
  *
  * Best effort: nothing here keeps the exit from being recorded.
  */
-import { listedProviderModel } from "./provider-account.ts";
+import { listedProviderModel } from "../../shared/machine-file/provider-account.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import {
   isPickupDelegation,
@@ -60,7 +60,7 @@ import {
   readMachineConfig,
 } from "./machine-config.ts";
 import { credentialResolved } from "./provider-credential.ts";
-import type { ProviderAccount } from "./provider-account.ts";
+import type { ProviderAccount } from "../../shared/machine-file/provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
 import {

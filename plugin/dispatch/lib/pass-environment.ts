@@ -37,14 +37,14 @@ import {
   withoutRouting,
   withoutVariables,
   withProviderVariables,
-} from "./provider-environment.ts";
+} from "../../shared/machine-file/provider-environment.ts";
 import { isPassVendor } from "../../skills/drive-pr/scripts/lib/pass-command.ts";
 import {
   processEnvironment,
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { providerAllowedHosts } from "./provider-account.ts";
+import { providerAllowedHosts } from "../../shared/machine-file/provider-account.ts";
 
 export type Env = Record<string, string | undefined>;
 

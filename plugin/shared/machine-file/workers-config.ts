@@ -3,12 +3,12 @@
  * `default_timeout`, `ttl`) and named worker roles (`roles.<role>`), each
  * bound to one or more configured accounts in `accounts[]`.
  */
-import { harnessNamed } from "../../shared/agent-harness/index.ts";
-import { isMapping } from "../../shared/config-layers.ts";
-import { ok } from "../../shared/outcome.ts";
-import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
-import { duration, optionalDuration } from "../../shared/duration.ts";
-import type { MachineAccount } from "./machine-config.ts";
+import { harnessNamed } from "../agent-harness/index.ts";
+import { isMapping } from "../config-layers.ts";
+import { ok } from "../outcome.ts";
+import { MODEL_TOKEN_PATTERN } from "./routing-tokens.ts";
+import { duration, optionalDuration } from "../duration.ts";
+import type { MachineAccount } from "./config.ts";
 import {
   type Checked,
   count,
@@ -19,7 +19,7 @@ import {
   only,
   path,
   text,
-} from "./machine-values.ts";
+} from "./values.ts";
 import { listedProviderModel } from "./provider-account.ts";
 
 export interface WorkerRoleConfig {

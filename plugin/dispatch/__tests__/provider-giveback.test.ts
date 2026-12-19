@@ -25,7 +25,7 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { dump } from "../../shared/yaml.ts";
 import { clearMain } from "../clear.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import { parkForRefusal } from "../lib/provider-park.ts";
 import { launchUsage } from "../lib/provider-usage.ts";
 import { closeStateDb } from "../lib/state.ts";

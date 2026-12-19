@@ -21,8 +21,11 @@ import { dirname, join, resolve } from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerHold, providerIdentity } from "../lib/provider-account.ts";
-import { claudeSettingsBaseUrl } from "../lib/provider-default-route.ts";
+import {
+  providerHold,
+  providerIdentity,
+} from "../../shared/machine-file/provider-account.ts";
+import { claudeSettingsBaseUrl } from "../../shared/machine-file/provider-default-route.ts";
 import {
   MANAGED_PLUGIN_STATE,
   provisionClaudeProviderPlugin,

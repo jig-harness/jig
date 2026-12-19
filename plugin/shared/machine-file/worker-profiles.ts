@@ -7,9 +7,9 @@
  * the host points at a path, and a checkout that could change what it holds
  * never supplies guidance to a worker.
  */
-import { readHostLocalFile } from "../../shared/host-local-file.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { MachineAccount, MachineConfig } from "./machine-config.ts";
+import { readHostLocalFile } from "../host-local-file.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
+import type { MachineAccount, MachineFile } from "./config.ts";
 import type { WorkerRoleConfig, WorkersSettings } from "./workers-config.ts";
 
 /**
@@ -73,7 +73,7 @@ function profileFileFor(
  * so an unreadable profile stops both worker commands.
  */
 export function loadBriefProfiles(
-  machine: MachineConfig,
+  machine: MachineFile,
   role: WorkerRoleConfig,
   roleName: string,
   modelProfiles: WorkersSettings["modelProfiles"],
@@ -105,7 +105,7 @@ export function loadBriefProfiles(
  * read, or `null` when all of them read: the host's own diagnostic, so a
  * profile both worker commands would refuse is reported before a brief runs.
  */
-export function briefProfileProblem(machine: MachineConfig): string | null {
+export function briefProfileProblem(machine: MachineFile): string | null {
   const workers = machine.workers;
   if (workers === undefined) return null;
   for (const [roleName, role] of Object.entries(workers.roles)) {
