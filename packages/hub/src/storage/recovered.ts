@@ -115,7 +115,7 @@ function coordinatorWriter(
       Number(position.fence) !== fence.coordinatorFenceToken ||
       Number(position.epoch) !== fence.recoveryEpoch
     ) {
-      paused = true;
+      pause("stale-fence");
       return undefined;
     }
     return position;

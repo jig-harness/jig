@@ -195,9 +195,11 @@ function recordRequest(
   if (!order) return refuse("not-found");
   if (action === "release")
     // A release clears the controls aimed at this work and nothing wider.
-    // The empty prefix keeps the JSON function's subtype out of the row capture.
+    // An administrator's control keeps its empty body. The empty prefix keeps
+    // the JSON function's subtype out of the row capture.
     tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
-      arguments='' || json_set(arguments,'$.updatedAtMs',${nowMs})
+      arguments=CASE arguments WHEN '{}' THEN '{}'
+        ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
       WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
   const body = canonicalJson({
     args: request.arguments,
@@ -234,6 +236,10 @@ function recordRequest(
   return undefined;
 }
 
+function isTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function decodeRequest(
   row: {
     request_id: string;
@@ -247,8 +253,12 @@ function decodeRequest(
 ): StoredViewerRequest | undefined {
   const body = parseStoredJson(row.arguments);
   if (!isJsonObject(body)) invalid("invalid stored viewer request");
-  // An administrator's control carries an empty body, not a viewer request.
-  if (Object.keys(body).length === 0) return undefined;
+  // An administrator's hold or stop carries an empty body, not a viewer request.
+  if (
+    Object.keys(body).length === 0 &&
+    (row.action === "hold" || row.action === "stop")
+  )
+    return undefined;
   const { args, repoId, recordedAtMs, updatedAtMs } = body;
   if (
     !actions.has(row.action) ||
@@ -256,8 +266,8 @@ function decodeRequest(
     typeof repoId !== "string" ||
     !isIdentifier(repoId) ||
     (row.disposition !== null && !dispositions.has(row.disposition)) ||
-    !Number.isSafeInteger(recordedAtMs) ||
-    !Number.isSafeInteger(updatedAtMs)
+    !isTime(recordedAtMs) ||
+    !isTime(updatedAtMs)
   )
     invalid("invalid stored viewer request");
   const deadline = args.holdUntilAtMs;
@@ -276,8 +286,8 @@ function decodeRequest(
       ? "expired"
       : ((row.disposition ?? "recorded") as StoredViewerRequest["state"]),
     repoId,
-    recordedAtMs: recordedAtMs as number,
-    updatedAtMs: expired ? (deadline as number) : (updatedAtMs as number),
+    recordedAtMs,
+    updatedAtMs: expired ? (deadline as number) : updatedAtMs,
   };
 }
 

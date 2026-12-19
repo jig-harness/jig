@@ -833,7 +833,15 @@ test("a damaged stored request is a reported defect, not an absent request", asy
     const recorded = await send(fetch, "retry", retry);
     expect(recorded.status).toBe(200);
     const { requestId } = recorded.body.payload;
-    for (const damaged of ["{", '{"args":{}}']) {
+    const body = fx.db
+      .query<{ arguments: string }, []>("SELECT arguments FROM control_request")
+      .get()?.arguments;
+    for (const damaged of [
+      "{",
+      "{}",
+      '{"args":{}}',
+      JSON.stringify({ ...JSON.parse(body ?? ""), recordedAtMs: -1 }),
+    ]) {
       fx.db.run("UPDATE control_request SET arguments=?", [damaged]);
       const shown = await send(fetch, "show", { requestId });
       expect(shown.body.payload.code).toBe("internal-defect");
@@ -842,14 +850,60 @@ test("a damaged stored request is a reported defect, not an absent request", asy
     const repeated = await send(fetch, "retry", retry);
     expect(repeated.body.payload.code).toBe("internal-defect");
     expect(failures).toEqual(
-      Array(3).fill(expect.objectContaining({ code: "invalid-database" })),
+      Array(5).fill(expect.objectContaining({ code: "invalid-database" })),
     );
-    // An administrator's control is no viewer request, so it stays hidden.
-    expect(await fx.hub().recordWorkControl(adminHold("admin"))).toMatchObject({
-      ok: true,
+  } finally {
+    fx.close();
+  }
+});
+
+test("an administrator's control is no viewer request, also after a release", async () => {
+  const failures: unknown[] = [];
+  const fx = await openFixture({
+    onFailure: (failure) => failures.push(failure),
+  });
+  try {
+    const fetch = fx.handler();
+    expect(
+      await fx
+        .hub()
+        .recordWorkControl({ ...adminHold("admin"), target: "work-7" }),
+    ).toMatchObject({ ok: true });
+    const hidden = async () =>
+      (await send(fetch, "show", { requestId: "admin" })).body.payload.code;
+    expect(await hidden()).toBe("not-found");
+    const released = await send(fetch, "release", {
+      workId: "work-7",
+      expectedEvidenceRevision: 42,
+      idempotencyKey: "release-1",
     });
-    const admin = await send(fetch, "show", { requestId: "admin" });
-    expect(admin.body.payload.code).toBe("not-found");
+    expect(released.status).toBe(200);
+    expect(control(fx)).toContainEqual({
+      action: "hold",
+      target: "work-7",
+      disposition: "superseded",
+    });
+    expect(await hidden()).toBe("not-found");
+    expect(failures).toEqual([]);
+  } finally {
+    fx.close();
+  }
+});
+
+test("a coordinator that lost its fence reports why it refuses requests", async () => {
+  const failures: unknown[] = [];
+  const fx = await openFixture({
+    onFailure: (failure) => failures.push(failure),
+  });
+  try {
+    fx.db.run("UPDATE recovery_position SET fence=fence+1");
+    const fetch = fx.handler();
+    for (const idempotencyKey of ["first", "second"]) {
+      const refused = await send(fetch, "retry", { ...retry, idempotencyKey });
+      expect(refused.body.payload.code).toBe("recovery-paused");
+    }
+    expect(failures).toEqual(["stale-fence"]);
+    expect(fx.entries).toHaveLength(0);
   } finally {
     fx.close();
   }
