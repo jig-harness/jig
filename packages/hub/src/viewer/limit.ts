@@ -30,25 +30,21 @@ function slots() {
   const total: Held = { requests: 0, polls: 0 };
   const viewers = new Map<string, Held>();
 
-  function refusePoll(own: Held | undefined): ViewerFailure | undefined {
-    if (own !== undefined && own.polls >= CONCURRENT_POLLS_PER_VIEWER)
-      return refuseFor(
-        BUSY_RETRY_MS,
-        "rate-limited",
-        "This viewer holds too many change polls.",
-      );
-    return total.polls >= CONCURRENT_POLLS
-      ? refuseFor(
-          BUSY_RETRY_MS,
-          "hub-busy",
-          "The Hub viewer has too many change polls.",
-        )
-      : undefined;
-  }
-
   return {
     refusal(principal: string, isPoll: boolean): ViewerFailure | undefined {
       const own = viewers.get(principal);
+      // A viewer over its own share is refused on that share before shared
+      // saturation decides between rate-limited and hub-busy.
+      if (
+        isPoll &&
+        own !== undefined &&
+        own.polls >= CONCURRENT_POLLS_PER_VIEWER
+      )
+        return refuseFor(
+          BUSY_RETRY_MS,
+          "rate-limited",
+          "This viewer holds too many change polls.",
+        );
       if (own !== undefined && own.requests >= CONCURRENT_PER_VIEWER)
         return refuseFor(
           BUSY_RETRY_MS,
@@ -61,7 +57,13 @@ function slots() {
           "hub-busy",
           "The Hub viewer has too many active requests.",
         );
-      return isPoll ? refusePoll(own) : undefined;
+      if (isPoll && total.polls >= CONCURRENT_POLLS)
+        return refuseFor(
+          BUSY_RETRY_MS,
+          "hub-busy",
+          "The Hub viewer has too many change polls.",
+        );
+      return undefined;
     },
     take(principal: string, isPoll: boolean): () => void {
       const own = viewers.get(principal) ?? { requests: 0, polls: 0 };
@@ -93,7 +95,8 @@ function minuteBudget() {
     if (current === undefined || current.started + WINDOW_MS <= now) {
       if (windows.size >= MAX_ACTIVE_VIEWERS) pruneExpired(windows, now);
       if (windows.size >= MAX_ACTIVE_VIEWERS)
-        return refuse(
+        return refuseFor(
+          BUSY_RETRY_MS,
           "hub-busy",
           "The Hub viewer has too many active callers.",
         );

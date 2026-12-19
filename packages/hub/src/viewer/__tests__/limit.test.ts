@@ -23,6 +23,8 @@ test("polls leave 32 slots for other requests, and the total stays at 128", () =
   for (let index = 0; index < 32; index++)
     admitted(admit(`operator-${index % 2}`));
   expect(admit("operator-2")).toMatchObject(busy);
+  expect(admit("viewer-0", true)).toMatchObject(limited);
+  expect(admit("viewer-0")).toMatchObject(busy);
 
   polls[0]?.();
   admitted(admit("late", true));
@@ -55,5 +57,15 @@ test("a request refused for want of a slot does not spend the minute budget", ()
   expect(admit("viewer")).toMatchObject({
     code: "rate-limited",
     retryMs: 60_000,
+  });
+});
+
+test("the active-caller bound answers hub-busy with a retry delay", () => {
+  const admit = viewerLimiter(() => NOW);
+  for (let viewer = 0; viewer < 4_096; viewer++)
+    admitted(admit(`viewer-${viewer}`))();
+  expect(admit("one-more")).toMatchObject({
+    code: "hub-busy",
+    retryMs: 2_000,
   });
 });
