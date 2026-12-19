@@ -6,10 +6,10 @@
 // audit on, so this is no second trust boundary beside the required check.
 //
 // The base is the pull request's base in CI (`JIG_GATES_BASE`, which
-// gates.yml sets only for a pull request into main whose base commit passed
-// its own push run) and the merge base with origin/main in a manual run. A
-// named base must be on origin/main, whose commits every push run checks in
-// full. A manual run takes the merge base with origin/main on that same
+// gates.yml sets only for a pull request into main or hub-1.0 whose base
+// commit passed its own push run) and the merge base with origin/main in a
+// manual run. A named base must be on origin/main or origin/hub-1.0, whose
+// commits every push run checks in full. A manual run takes the merge base with origin/main on that same
 // footing and does not look for the record of that run. A CI run without a base (a push to main, the nightly run) runs every
 // check. The planner and every file it imports are copied out of the base
 // commit's objects (never a checkout, so a symlink is never followed) into a
@@ -31,8 +31,11 @@ import { git, importClosure, revisionTree, TreeError } from "./scope-inputs.ts";
 export const BASE_ENV = "JIG_GATES_BASE";
 
 const PLANNER = "scripts/gates-scope.ts";
-/** The branch whose every commit a push run checks in full. */
+/** The branch a manual run scopes against. */
 const MAIN = "origin/main";
+
+/** The branches whose every commit a push run checks in full (gates.yml's push branches). */
+export const FULL_RUN_BRANCHES = ["origin/main", "origin/hub-1.0"];
 const TIMEOUT_MS = 120_000;
 
 function isCi(env: Record<string, string | undefined>): boolean {
@@ -52,15 +55,18 @@ export function scopeBase(
         "--verify",
         `${named}^{commit}`,
       ]).trim();
-      const onMain = Bun.spawnSync(
-        ["git", "-C", root, "merge-base", "--is-ancestor", base, MAIN],
-        { stdout: "pipe", stderr: "pipe" },
-      );
-      if (onMain.exitCode !== 0)
-        return {
-          reason: `${BASE_ENV} names ${base.slice(0, 12)}, which is not on ${MAIN}${onMain.exitCode === 1 ? "" : `: ${onMain.stderr.toString().trim()}`}`,
-        };
-      return { base };
+      const misses: string[] = [];
+      for (const branch of FULL_RUN_BRANCHES) {
+        const on = Bun.spawnSync(
+          ["git", "-C", root, "merge-base", "--is-ancestor", base, branch],
+          { stdout: "pipe", stderr: "pipe" },
+        );
+        if (on.exitCode === 0) return { base };
+        if (on.exitCode !== 1) misses.push(on.stderr.toString().trim());
+      }
+      return {
+        reason: `${BASE_ENV} names ${base.slice(0, 12)}, which is not on ${FULL_RUN_BRANCHES.join(" or ")}${misses.length ? `: ${misses.join("; ")}` : ""}`,
+      };
     }
     if (isCi(env))
       return { reason: `a CI run without ${BASE_ENV} runs every check` };

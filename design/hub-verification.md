@@ -47,7 +47,8 @@ coordinator fence token, client recovery epochs, the other restore-open
 conditions and idempotent retries remain outside it; invocation
 identifiers are assumed fresh and each recorded step is a first attempt.
 The [Linux job](../.github/workflows/gates.yml) checks
-proofs and fresh examples when the formal area is selected. The
+proofs and fresh examples when a file it reads changes (the catalog's
+`formal-proofs` area). The
 [Quint](../GLOSSARY.md#quint) check for delegated merge runs through
 [the checker script](../tools/formal/check-quint.sh), a separate step outside
 that job. Contributors can replay the drive lease examples with

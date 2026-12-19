@@ -18,6 +18,7 @@ import {
 } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 import { ALWAYS_RUN, changeSet, type Plan, plan } from "./gates-scope.ts";
 import {
+  FULL_RUN_BRANCHES,
   basePlan,
   GENERATED_STAGE,
   generatedScope,
@@ -330,6 +331,28 @@ describe("the base is one every check passed", () => {
       full: true,
       reason: expect.stringContaining("which is not on origin/main"),
     });
+  });
+
+  test("a named base on origin/hub-1.0, whose push runs check everything, scopes the change", async () => {
+    const { root } = fixture();
+    git(root, "checkout", "-q", "-b", "program");
+    write(root, "docs/readme.md", "program work\n");
+    git(root, "commit", "-qam", "program branch work");
+    git(root, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+    const base = git(root, "rev-parse", "HEAD").trim();
+    write(root, "data/b.txt", "changed\n");
+    expect(
+      await runPlan(root, { JIG_GATES_BASE: "program" }, false),
+    ).toMatchObject({ full: false, base, run: [B, ALWAYS], skip: [A] });
+  });
+
+  test("the branches a named base may sit on are the ones gates.yml runs every check for on push", () => {
+    const workflow = loadYaml(
+      readFileSync(join(jig, ".github/workflows/gates.yml"), "utf8"),
+    ) as { on: { push: { branches: string[] } } };
+    expect(FULL_RUN_BRANCHES).toEqual(
+      workflow.on.push.branches.map((branch) => `origin/${branch}`),
+    );
   });
 
   test("a base planner planted in the working tree never decides", async () => {

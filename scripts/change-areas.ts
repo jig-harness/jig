@@ -8,7 +8,11 @@
 // CI's gate-set matrix (scripts/area-validation.ts), which holds the tests that
 // depend on those files (scripts/test-reach.ts); under GitHub Actions it also
 // writes the `areas` and `matrix` step outputs the CI workflow selects jobs and
-// test legs by. `--all` resolves to every area and every shard.
+// test legs by. `--all` resolves to every area and every shard. Under `--base`
+// in a pull request's run, the files `NARROWED_ON_BASE` lists for its base
+// branch (GITHUB_BASE_REF) do not select the deepest profile: CI runs their
+// other areas' own tests and the tests that depend on them, and leaves the
+// whole suite to the base branch's push run.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -19,7 +23,9 @@ import {
   type Area as SharedArea,
   type Catalog as SharedCatalog,
   catalogProblems as schemaProblems,
+  deepestProfile,
   type FieldExtensions,
+  profileOf,
   readCatalogFile,
 } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
 import {
@@ -31,6 +37,7 @@ import {
 import {
   applyImpliedClosure,
   defaultGitRunner,
+  matchesGlob,
   matchSeedAreas,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import {
@@ -54,6 +61,24 @@ import {
 import { generatedListProblems } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 
 export const CATALOG = ".config/change-areas.yaml";
+
+/**
+ * Per base branch, the files whose deepest-profile areas a pull request into
+ * it does not select: the branch's push run runs the whole suite.
+ */
+export const NARROWED_ON_BASE: Readonly<Record<string, readonly string[]>> = {
+  "hub-1.0": ["bun.lock", CATALOG, "scripts/gates.ts"],
+};
+
+/** The files a run narrows: those listed for the pull request's base branch. */
+export function narrowedFiles(
+  env: Record<string, string | undefined>,
+): Set<string> {
+  const base = env.GITHUB_BASE_REF?.trim() ?? "";
+  return new Set(
+    Object.hasOwn(NARROWED_ON_BASE, base) ? NARROWED_ON_BASE[base] : [],
+  );
+}
 
 /** The fields Jig's catalog adds to the shipped schema. */
 const FIELDS: FieldExtensions = {
@@ -172,29 +197,69 @@ export function validCatalog(root: string): Catalog {
 }
 
 /**
+ * The seed areas and their implied-by closure that CI selects by. A file in
+ * `narrowed` seeds only the areas whose paths hold it outside the deepest
+ * profile, so it runs their own tests instead of the whole suite (a generator
+ * it feeds is still owed, and the checks leg runs that generator's check);
+ * every other file seeds all of its areas.
+ */
+function selectionAreas(
+  files: string[],
+  doc: Document,
+  narrowed: ReadonlySet<string>,
+  resolution: Resolution,
+): { seed: Set<string>; resolved: Set<string> } {
+  if (!files.some((file) => narrowed.has(file)))
+    return {
+      seed: new Set(resolution.seedAreas),
+      resolved: new Set(resolution.areas),
+    };
+  const whole: SharedCatalog = { areas: doc.areas };
+  const deepest = deepestProfile(doc);
+  const seed = new Set<string>();
+  for (const file of files) {
+    if (!narrowed.has(file)) {
+      for (const id of matchSeedAreas([file], whole)) seed.add(id);
+      continue;
+    }
+    for (const [id, area] of Object.entries(doc.areas))
+      if (
+        profileOf(area, doc) !== deepest &&
+        area.paths.some((glob) => matchesGlob(file, glob))
+      )
+        seed.add(id);
+  }
+  return { seed, resolved: applyImpliedClosure(seed, whole) };
+}
+
+/**
  * The resolution of `files` with Jig's validation plan and the gate-set
  * matrix CI runs for it. `tracked` lists the repository's files and `read`
  * returns their text: the tests that depend on the change are derived from
  * them. `areas` also holds the separate suites the change owes a run, since
  * CI selects their jobs by it; `seedAreas` and `unmatched` stay what the
- * files themselves match.
+ * files themselves match. A file in `narrowed` does not select the deepest
+ * profile (`selectionAreas`).
  */
 export function planChange(
   files: string[],
   doc: Document,
   tracked: string[],
   read: ReadFile,
+  narrowed: ReadonlySet<string> = new Set(),
 ): Resolution & {
   validation: ReturnType<typeof jigValidation>;
   matrix: Matrix;
 } {
   const resolution = resolveAreas(files, doc.areas);
-  const ctx = {
-    changedFiles: slashes(files),
-    catalog: doc,
-    seed: new Set(resolution.seedAreas),
-    resolved: new Set(resolution.areas),
-  };
+  const changedFiles = slashes(files);
+  const { seed, resolved } = selectionAreas(
+    changedFiles,
+    doc,
+    narrowed,
+    resolution,
+  );
+  const ctx = { changedFiles, catalog: doc, seed, resolved };
   const validation = jigValidation(ctx);
   const repoPaths = slashes(tracked);
   const testFiles = runnableTests(repoPaths, read);
@@ -209,7 +274,13 @@ export function planChange(
     (dirs) => countTestFiles(testFiles, dirs),
     reach,
   );
-  const areas = ciAreas(resolution.areas, validation, doc, reach, matrix);
+  const areas = ciAreas(
+    Object.keys(doc.areas).filter((id) => resolved.has(id)),
+    validation,
+    doc,
+    reach,
+    matrix,
+  );
   return { ...resolution, areas, validation, matrix };
 }
 
@@ -296,6 +367,7 @@ if (import.meta.main)
         doc,
         repoFiles(root),
         fileReader(root),
+        narrowedFiles(process.env),
       );
     else {
       console.error("usage: change-areas.ts --check | --base <ref> | --all");

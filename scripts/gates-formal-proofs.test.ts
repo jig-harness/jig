@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -12,7 +12,7 @@ type WorkflowStep = {
 };
 
 // The formal proof job and the gate job that waits for it: the workflow's
-// formal area, its CI hold, and the Lean toolchain it must not skip.
+// formal-proofs area, its CI hold, and the Lean toolchain it must not skip.
 async function gatesJobs(): Promise<
   Record<
     string,
@@ -27,10 +27,10 @@ async function gatesJobs(): Promise<
   return (load(workflow) as { jobs: Record<string, never> }).jobs;
 }
 
-test("the formal proof job runs only for the formal area, under the CI hold's exclusions", async () => {
+test("the formal proof job runs only for the formal-proofs area, under the CI hold's exclusions", async () => {
   const formal = (await gatesJobs())["formal-proofs"];
   expect(formal?.needs).toBe("areas");
-  expect(formal?.if).toContain('"formal"');
+  expect(formal?.if).toContain('"formal-proofs"');
   expect(formal?.if).toContain("ci:hold");
 });
 
@@ -52,7 +52,7 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
     (step.run ?? "").includes("required jobs did not pass"),
   );
   expect(status?.run).toContain("formal-proofs($FORMAL)");
-  expect(status?.env?.FORMAL_SELECTED).toContain('"formal"');
+  expect(status?.env?.FORMAL_SELECTED).toContain('"formal-proofs"');
 });
 
 test("a selected formal proof job runs the bounded Hub models and cannot skip their Java requirement", async () => {
@@ -121,4 +121,102 @@ test("a change to a helper the Hub model checker runs on selects the formal area
     "design/hub-protocol/verification-matrix.md",
   ])
     expect(resolveAreas([path], doc.areas).areas, path).toContain("formal");
+});
+
+type Areas = Record<string, { paths: string[]; impliedBy: string[] }>;
+
+async function catalogAreas(): Promise<Areas> {
+  const { load } = await import("js-yaml");
+  return (
+    load(readFileSync(join(root, ".config/change-areas.yaml"), "utf8")) as {
+      areas: Areas;
+    }
+  ).areas;
+}
+
+/** The repository files `entries` import, relative imports followed through. */
+function importClosure(entries: string[]): string[] {
+  const transpiler = new Bun.Transpiler({ loader: "ts" });
+  const seen = new Set<string>();
+  const stack = entries.map((entry) => join(root, entry));
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!/\.(?:[cm]?[jt]s|tsx)$/.test(file)) continue;
+    for (const { path } of transpiler.scanImports(
+      readFileSync(file, "utf8").replace(/^#!.*/, ""),
+    )) {
+      if (!path.startsWith(".")) continue;
+      const target = resolve(dirname(file), path);
+      const found = [target, `${target}.ts`].find((candidate) =>
+        existsSync(candidate),
+      );
+      if (found) stack.push(found);
+    }
+  }
+  return [...seen].map((file) => relative(root, file).replaceAll("\\", "/"));
+}
+
+test("the formal-proofs area holds every file the job's checks import, and nothing implies it", async () => {
+  const { resolveAreas, readCatalog } = await import("./change-areas.ts");
+  const areas = await catalogAreas();
+  expect(areas["formal-proofs"]?.impliedBy).toEqual([]);
+  for (const [id, area] of Object.entries(areas))
+    expect(area.impliedBy, id).not.toContain("formal-proofs");
+  const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
+    areas: Parameters<typeof resolveAreas>[1];
+  };
+  const bunfig = readFileSync(join(root, "bunfig.toml"), "utf8");
+  const preloads = [...bunfig.matchAll(/"\.\/([^"]+\.ts)"/g)].map(
+    ([, path]) => path as string,
+  );
+  expect(preloads.length).toBeGreaterThan(0);
+  const runs = readdirSync(join(root, "tools/formal/hub-models"))
+    .filter((name) => /^run.*\.test\.ts$/.test(name))
+    .map((name) => `tools/formal/hub-models/${name}`);
+  const entries = [
+    "tools/formal/check-formal.ts",
+    "tools/formal/check-formal.test.ts",
+    "tools/formal/check-hub-models.ts",
+    "tools/formal/drive-pr-lease-conformance.test.ts",
+    "scripts/test.ts",
+    ...runs,
+    ...preloads,
+  ];
+  const files = [
+    ...importClosure(entries),
+    "bunfig.toml",
+    "package.json",
+    "bun.lock",
+    "mise.toml",
+    "biome.json",
+    ".github/workflows/gates.yml",
+    "formal/hub/index.json",
+    "formal/lean-toolchain",
+    "design/hub-verification.md",
+    "design/hub-protocol/verification-matrix.md",
+  ];
+  for (const file of files)
+    expect(resolveAreas([file], doc.areas).seedAreas, file).toContain(
+      "formal-proofs",
+    );
+});
+
+test("a change only the formal area's own tests read leaves the formal proof job out", async () => {
+  const { resolveAreas, readCatalog } = await import("./change-areas.ts");
+  const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
+    areas: Parameters<typeof resolveAreas>[1];
+  };
+  // A dispatcher change implies the formal area, whose own tests the gate set
+  // runs, but the proofs read none of the dispatcher.
+  const { areas } = resolveAreas(
+    ["plugin/dispatch/lib/pickup-tier.ts"],
+    doc.areas,
+  );
+  expect(areas).toContain("formal");
+  expect(areas).not.toContain("formal-proofs");
+  expect(resolveAreas(["formal/JigFormal.lean"], doc.areas).areas).toContain(
+    "formal-proofs",
+  );
 });
