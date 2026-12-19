@@ -113,7 +113,9 @@ function isPlan(value: unknown): value is Plan {
     plan.full === false &&
     typeof plan.base === "string" &&
     names(plan.run) &&
-    names(plan.skip)
+    names(plan.skip) &&
+    (plan.skipStages === undefined || names(plan.skipStages)) &&
+    (plan.stagesRun === undefined || typeof plan.stagesRun === "string")
   );
 }
 
@@ -176,6 +178,26 @@ export const GENERATED_STAGE = "bun scripts/check-generated-files.ts";
 
 /** Set to "1" to run the generated-file checks under the read audit. */
 export { TRACE_ENV } from "./trace-reads.ts";
+
+/**
+ * Whether a run's plan leaves out the gate stage `name`, and the note it
+ * prints: why it is left out, or why a scoped run still runs every stage. A
+ * plan that runs everything, or names no stages, leaves out none.
+ */
+export function stageScope(
+  plan: Plan,
+  name: string,
+): { skip: boolean; note?: string } {
+  if (plan.full) return { skip: false };
+  if (!plan.skipStages?.includes(name))
+    return plan.stagesRun === undefined
+      ? { skip: false }
+      : { skip: false, note: `${name}: runs (${plan.stagesRun})` };
+  return {
+    skip: true,
+    note: `${name}: skipped (the change touches none of its inputs since ${plan.base.slice(0, 12)})`,
+  };
+}
 
 /** What a run's plan leaves out of the generated-file checks, and the note it prints. */
 export function generatedScope(plan: Plan): {
