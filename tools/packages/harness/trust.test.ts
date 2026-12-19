@@ -271,7 +271,14 @@ describe("an installation record", () => {
     harness: { path: "/opt/jig", digest: digestOf("a"), version: "0.1.0" },
     manifest: { path: "/opt/manifest.json", digest: digestOf("b") },
     trustedKey: "AAAA",
-    tools: [{ id: "codex", pluginRoot: "/opt/plugin", program: "/opt/codex" }],
+    tools: [
+      {
+        id: "codex",
+        pluginRoot: "/opt/plugin",
+        program: "/opt/codex",
+        programDigest: digestOf("c"),
+      },
+    ],
     programs: { git: "/usr/bin/git" },
     forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
   };

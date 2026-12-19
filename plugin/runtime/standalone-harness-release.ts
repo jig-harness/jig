@@ -103,7 +103,15 @@ const RECORD = s.object(
     manifest: s.object({ path: location, digest }, CLOSED),
     trustedKey: s.string({ minLength: 1, maxLength: 1024 }),
     tools: s.array(
-      s.object({ id: toolId, pluginRoot: location, program: location }, CLOSED),
+      s.object(
+        {
+          id: toolId,
+          pluginRoot: location,
+          program: location,
+          programDigest: digest,
+        },
+        CLOSED,
+      ),
       MOST,
     ),
     programs: s.object({ git: location, gh: s.optional(location) }, CLOSED),

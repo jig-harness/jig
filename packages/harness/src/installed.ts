@@ -14,6 +14,7 @@ import {
   type InstallationRecord,
   type InstalledTool,
   parseRecord,
+  type RequestedTool,
 } from "./record.ts";
 import {
   errorName,
@@ -138,10 +139,10 @@ export function readInstalled(at: Place): Outcome<Installed> {
   return problem ?? ok({ record: record.value, manifest: manifest.value });
 }
 
-/** Why one installed tool is not the plugin the release was tested with. */
+/** Why one tool's plugin is not the plugin the release was tested with. */
 export function toolDrift(
   manifest: ReleaseManifest,
-  tool: InstalledTool,
+  tool: RequestedTool,
 ): Refusal | undefined {
   const locked = manifest.tools.find((entry) => entry.id === tool.id);
   if (locked === undefined)
@@ -155,11 +156,41 @@ export function toolDrift(
       );
 }
 
-/** Every installed tool that drifted from the release's lockfile. */
-export const driftedTools = ({ record, manifest }: Installed): Refusal[] =>
-  record.tools.flatMap((tool) => toolDrift(manifest, tool) ?? []);
+/** The digest of the program at `path` as it is now; a link is followed to its file. */
+export function programDigest(path: string, what: string): Outcome<string> {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    return ok(digestOfOpen(fd));
+  } catch (error) {
+    return incompatible(
+      `${what} at ${path} cannot be read (${errorName(error)})`,
+    );
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
-/** Managed work needs at least one tool, and each installed one exactly as tested. */
+/** Why one installed tool's program is not the one the install pinned. */
+export function programDrift(tool: InstalledTool): Refusal | undefined {
+  const found = programDigest(tool.program, tool.id);
+  if (!found.ok) return found;
+  return found.value === tool.programDigest
+    ? undefined
+    : incompatible(
+        `the ${tool.id} program at ${tool.program} changed after the install`,
+      );
+}
+
+/** Every way the installed tools drifted from the release's lockfile and from the programs the install pinned. */
+export const driftedTools = ({ record, manifest }: Installed): Refusal[] =>
+  record.tools.flatMap((tool) =>
+    [toolDrift(manifest, tool), programDrift(tool)].flatMap(
+      (drift) => drift ?? [],
+    ),
+  );
+
+/** Managed work needs at least one tool, and each installed one exactly as tested and pinned. */
 export function managedProblem(installed: Installed): Refusal | undefined {
   return installed.record.tools.length === 0
     ? incompatible("no agent tool is installed for managed work")

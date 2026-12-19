@@ -151,7 +151,12 @@ function recordBody(binary: string, manifestPath: string, manifest: string) {
     manifest: { path: manifestPath, digest: sha256(manifest) },
     trustedKey: TRUSTED.publicKey,
     tools: [
-      { id: "claude-code", pluginRoot: PLUGIN_ROOT, program: "/usr/bin/true" },
+      {
+        id: "claude-code",
+        pluginRoot: PLUGIN_ROOT,
+        program: "/usr/bin/true",
+        programDigest: sha256("true"),
+      },
     ],
     programs: { git: "/usr/bin/git" },
     forges: [{ host: "github.com", apiBase: "https://api.github.com" }],

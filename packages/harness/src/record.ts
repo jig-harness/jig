@@ -45,10 +45,18 @@ function isApiBase(value: unknown): value is string {
   );
 }
 
+/** A tool as `jig install` is asked for it. */
+export const requestedTool = closed({
+  id: oneOf(TOOL_IDS),
+  pluginRoot: path,
+  program: path,
+});
+/** A tool as the record pins it: its program's bytes too, as they were at the install. */
 export const toolEntry = closed({
   id: oneOf(TOOL_IDS),
   pluginRoot: path,
   program: path,
+  programDigest: digest,
 });
 export const forgeEntry = closed({
   host: text(/^[a-z0-9.-]{1,253}(?::\d{1,5})?$/),
@@ -68,6 +76,7 @@ const RECORD = closed({
 });
 
 export type InstallationRecord = Read<typeof RECORD>;
+export type RequestedTool = Read<typeof requestedTool>;
 export type InstalledTool = Read<typeof toolEntry>;
 export type Forge = Read<typeof forgeEntry>;
 

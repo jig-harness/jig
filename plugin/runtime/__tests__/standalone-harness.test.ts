@@ -474,7 +474,14 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
       manifest: codexToo,
       record: (body) => ({
         ...body,
-        tools: [{ id: "claude-code", pluginRoot: "/gone", program: "/x" }],
+        tools: [
+          {
+            id: "claude-code",
+            pluginRoot: "/gone",
+            program: "/x",
+            programDigest: sha256("x"),
+          },
+        ],
       }),
     });
     await expectRefusal(home, /does not offer owner\.duty/);

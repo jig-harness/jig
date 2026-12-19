@@ -24,6 +24,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { digestOf, digestOfOpen, hexOf } from "./digest.ts";
 import type { InstallRequest } from "./install-args.ts";
 import {
+  programDigest,
   programProblem,
   readRecord,
   type Running,
@@ -39,6 +40,7 @@ import {
 import {
   harnessDir,
   type InstallationRecord,
+  type InstalledTool,
   parseRecord,
   RECORD_SCHEMA,
   recordPath,
@@ -111,22 +113,26 @@ function verifiedRelease(
   });
 }
 
-/** Why the record would name a tool or program that is not there or not the tested one. */
-function startableProblem(
+/** The tools as the record pins them, or why one of them or a program is not there or not the tested one. */
+function pinnedTools(
   request: InstallRequest,
   manifest: ReleaseManifest,
-): Refusal | undefined {
+): Outcome<readonly InstalledTool[]> {
   const { git, gh } = request.programs;
   const missing =
     programProblem(git, "git") ??
     (gh === undefined ? undefined : programProblem(gh, "gh"));
   if (missing !== undefined) return missing;
+  const tools: InstalledTool[] = [];
   for (const tool of request.tools) {
     const problem =
       programProblem(tool.program, tool.id) ?? toolDrift(manifest, tool);
     if (problem !== undefined) return problem;
+    const digest = programDigest(tool.program, tool.id);
+    if (!digest.ok) return digest;
+    tools.push({ ...tool, programDigest: digest.value });
   }
-  return undefined;
+  return ok(tools);
 }
 
 /** Why this release may not replace the installed one. */
@@ -258,6 +264,7 @@ function recordBefore(
 function replaceInstalled(
   request: InstallRequest,
   release: Verified,
+  tools: readonly InstalledTool[],
   at: InstallPlace,
   replaced: () => void,
 ): Outcome<InstallationRecord> {
@@ -284,7 +291,7 @@ function replaceInstalled(
       },
       manifest: { path: join(target, "manifest.json"), digest: release.digest },
       trustedKey: release.key.text,
-      tools: request.tools,
+      tools,
       programs: request.programs,
       forges: request.forges,
     }),
@@ -355,8 +362,8 @@ export function install(
 ): Outcome<InstallationRecord> {
   const release = verifiedRelease(request, at.running);
   if (!release.ok) return release;
-  const problem = startableProblem(request, release.value.manifest);
-  if (problem !== undefined) return problem;
+  const tools = pinnedTools(request, release.value.manifest);
+  if (!tools.ok) return tools;
   const dir = harnessDir(at.home);
   let isReplaced = false;
   try {
@@ -369,7 +376,7 @@ export function install(
       );
     closeToOthers(dir, at.caller);
     return alone(dir, () =>
-      replaceInstalled(request, release.value, at, () => {
+      replaceInstalled(request, release.value, tools.value, at, () => {
         isReplaced = true;
       }),
     );

@@ -429,6 +429,28 @@ describe.skipIf(
       "no agent tool",
     );
   });
+
+  test("an agent program changed after the install refuses managed work", () => {
+    const home = newHome();
+    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    const before = readFileSync(program);
+    const installed = home.read();
+    expect(reasonOf(installed)).toBe("accepted");
+    if (!installed.ok) return;
+    expect(driftedTools(installed.value)).toEqual([]);
+    try {
+      writeFileSync(program, `${before.toString("utf8")}\n# updated\n`);
+      const drift = driftedTools(installed.value);
+      expect(drift.map(({ reason }) => reason)).toEqual([
+        `the claude-code program at ${program} changed after the install`,
+      ]);
+      expect(managedProblem(installed.value)?.code).toBe(
+        "version-incompatible",
+      );
+    } finally {
+      writeFileSync(program, before);
+    }
+  });
 });
 
 describe("the arguments of an install", () => {

@@ -394,7 +394,7 @@ and `.orphaned_at`, are left out.
   "harness": { "path": "/home/me/.jig/harness/…/jig", "digest": "sha256:…", "version": "0.1.0" },
   "manifest": { "path": "/home/me/.jig/harness/…/manifest.json", "digest": "sha256:…" },
   "trustedKey": "…",
-  "tools": [{ "id": "claude-code", "pluginRoot": "/…/jig/0.1.0", "program": "/…/claude" }],
+  "tools": [{ "id": "claude-code", "pluginRoot": "/…/jig/0.1.0", "program": "/…/claude", "programDigest": "sha256:…" }],
   "programs": { "git": "/usr/bin/git", "gh": "/usr/bin/gh" },
   "forges": [{ "host": "github.com", "apiBase": "https://api.github.com" }]
 }
@@ -404,7 +404,7 @@ and `.orphaned_at`, are left out.
 | --- | --- |
 | `harness`, `manifest` | The program and the manifest in use, each by absolute path and digest (the manifest's is of its exact bytes) |
 | `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
-| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path |
+| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
 

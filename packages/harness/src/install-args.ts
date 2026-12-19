@@ -3,9 +3,9 @@ import { parseArgs } from "node:util";
 import {
   type Forge,
   forgeEntry,
-  type InstalledTool,
   programEntries,
-  toolEntry,
+  type RequestedTool,
+  requestedTool,
 } from "./record.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
 
@@ -14,7 +14,7 @@ export interface InstallRequest {
   readonly release: string;
   /** A file holding the release signer's public key. */
   readonly trustKey: string;
-  readonly tools: readonly InstalledTool[];
+  readonly tools: readonly RequestedTool[];
   readonly programs: { readonly git: string; readonly gh?: string };
   readonly forges: readonly Forge[];
 }
@@ -33,10 +33,10 @@ function split(written: string, mark: string): [string, string] {
     : [written.slice(0, at), written.slice(at + mark.length)];
 }
 
-function toolFrom(written: string): Outcome<InstalledTool> {
+function toolFrom(written: string): Outcome<RequestedTool> {
   const [id, places] = split(written, "=");
   const [pluginRoot, program] = split(places, ",");
-  const read = toolEntry({ id, pluginRoot, program }, "--tool");
+  const read = requestedTool({ id, pluginRoot, program }, "--tool");
   return read.ok ? ok(read.value) : malformed(`${read.at} is not valid`);
 }
 
@@ -100,7 +100,7 @@ export function installRequest(
     "-",
   );
   if (!programs.ok) return malformed("git and gh need absolute paths");
-  const tools: InstalledTool[] = [];
+  const tools: RequestedTool[] = [];
   for (const written of tool ?? []) {
     const read = toolFrom(written);
     if (!read.ok) return read;
