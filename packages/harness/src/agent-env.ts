@@ -1,8 +1,10 @@
 // Scope: the environment a managed agent gets: the names listed here and
 // nothing else. No forge or tracker credential, no SSH agent and no variable
 // that loads code into a program is on the list, so a variable nobody thought
-// of stays out. Credentials kept in files are out of this module's reach: the
-// dispatcher runs the harness where there are none.
+// of stays out. Git reaches no other machine at all: a managed agent's change
+// leaves only as the proposal the harness reads from its output, so no key
+// file a push could find is used. Other credentials kept in files are out of
+// this module's reach: the dispatcher runs the harness where there are none.
 import { devNull } from "node:os";
 import { TOOLS, type ToolId } from "./tools.ts";
 
@@ -42,10 +44,11 @@ const KEPT = [
 /** Set on everything a managed worker starts; with it the harness refuses to run or install anything. */
 export const MANAGED_MARK = "JIG_MANAGED_WORKER";
 
-/** What keeps git and gh from finding the person's own credentials or asking for one. */
+/** What keeps git and gh from finding the person's own credentials or asking for one, and git from any remote. */
 const FIXED: Readonly<Record<string, string>> = {
   [MANAGED_MARK]: "1",
   GH_CONFIG_DIR: `${devNull}/jig`,
+  GIT_ALLOW_PROTOCOL: "file",
   GIT_CONFIG_GLOBAL: devNull,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",

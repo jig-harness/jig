@@ -643,6 +643,7 @@ describe.skipIf(
       for (const name of Object.keys(forbidden))
         expect(given).not.toHaveProperty(name);
       expect(given.JIG_MANAGED_WORKER).toBe("1");
+      expect(given.GIT_ALLOW_PROTOCOL).toBe("file");
       expect(suite.forge.requests).toEqual([]);
       expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
     });

@@ -187,8 +187,10 @@ and install nothing.
 The agent's environment is a short list of names: the paths and locale a
 program needs, a proxy, and the model account's own variables. Tokens for a
 forge or a tracker, an SSH agent and variables that load code are not on it,
-and git and gh are pointed away from the person's configuration.
-**Credentials kept in files are the dispatcher's to withhold:** the harness
+and git and gh are pointed away from the person's configuration. Git may use
+no transport but local files (`GIT_ALLOW_PROTOCOL=file`), so a key file in the
+home folder cannot carry a push: the change leaves only as the proposal the
+harness reads. **Other credentials kept in files are the dispatcher's to withhold:** the harness
 does not isolate the file system, so a dispatcher runs it as a user, or in a
 container, whose home holds none.
 
