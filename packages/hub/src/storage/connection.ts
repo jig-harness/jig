@@ -23,6 +23,7 @@ export type StorageRefusal =
   | "lease-expired"
   | "attempt-closed"
   | "already-consumed"
+  | "reservation-expired"
   | "grant-stale"
   | "lease-lost"
   | "reconciliation-proof-invalid"

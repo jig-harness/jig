@@ -448,13 +448,11 @@ test("a competing recovery fences an append waiting on the old SQLite writer", a
     code: "recovery-paused",
   });
   const writing = old.recordDirectoryGrant(grant);
+  let signing: ReturnType<typeof old.sign<string>> | undefined;
   try {
     await arrived.promise;
     expect(old.pendingDirectoryGrants("work")).toEqual([]);
-    expect(await old.sign(() => "must not sign")).toEqual({
-      ok: false,
-      code: "unavailable",
-    });
+    signing = old.sign(() => "must not sign");
     const raced = await storage.recoverHubStorage(f.config, {
       log: f.anchor,
       coordinator: f.anchor,
@@ -466,6 +464,7 @@ test("a competing recovery fences an append waiting on the old SQLite writer", a
     resume.resolve();
   }
   expect(await writing).toEqual({ ok: false, code: "recovery-paused" });
+  expect(await signing).toEqual({ ok: false, code: "unavailable" });
   const fenced = await f.anchor.readCoordinator(initial.instanceId);
   if (!fenced.ok) throw new Error(fenced.code);
   const recovered = await storage.recoverHubStorage(f.config, {
@@ -702,7 +701,8 @@ test("replays interleaved directory, source and work decisions from a genesis ba
       log: f.anchor,
       coordinator: f.anchor,
       expectedFence: hub.fence,
-      reason: "reconcile",
+      reason: "restore",
+      now: () => 200,
     },
   );
   if (!next.ok) throw new Error(next.code);
@@ -712,7 +712,7 @@ test("replays interleaved directory, source and work decisions from a genesis ba
   );
   expect(await recovered.consumeEffect(consume)).toMatchObject({
     ok: false,
-    code: "already-consumed",
+    code: "quarantine-active",
   });
   using restored = new Database(databasePath, { readonly: true });
   for (const statement of [

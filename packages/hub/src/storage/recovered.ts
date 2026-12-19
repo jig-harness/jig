@@ -68,7 +68,8 @@ function coordinatorWriter(
   options: HubRecoveryOptions,
 ) {
   const { db, sqlite, reader, fence, capture } = connection;
-  let busy = false;
+  let turn = Promise.resolve();
+  let pending = 0;
   let paused = false;
   let disposed = false;
 
@@ -84,8 +85,24 @@ function coordinatorWriter(
       paused = true;
       diagnose(options.onFailure, error);
     } finally {
-      busy = false;
-      if (disposed) close();
+      pending -= 1;
+      if (disposed && pending === 0) close();
+    }
+  }
+
+  /** Decisions and signatures take the one writer in arrival order. A caller
+   * that waited sees the outcome of everything ahead of it, including a pause. */
+  async function exclusively<T>(run: () => Promise<T>): Promise<T> {
+    const previous = turn;
+    const next = Promise.withResolvers<void>();
+    turn = next.promise;
+    pending += 1;
+    await previous;
+    try {
+      return await run();
+    } finally {
+      finish();
+      next.resolve();
     }
   }
 
@@ -108,33 +125,31 @@ function coordinatorWriter(
     return refuse("recovery-paused");
   }
 
-  async function write<Result extends Decision>(
+  function write<Result extends Decision>(
     decide: (
       position: NonNullable<ReturnType<typeof readPosition>>,
       beginDurableWrite: () => void,
     ) => Promise<Result>,
   ): Promise<Result | Refused> {
-    if (paused || disposed) return refuse("recovery-paused");
-    if (busy) return { ok: false, code: "busy", sqliteErrno: 5 };
-    busy = true;
-    let writingDurably = false;
-    try {
-      sqlite.run("BEGIN IMMEDIATE");
-      const position = ownsPosition();
-      if (!position) return refuse("recovery-paused");
-      return await decide(position, () => {
-        writingDurably = true;
-      });
-    } catch (error) {
-      // Once the independent store may have changed, close before releasing
-      // the local lock. A new coordinator must verify the outcome.
-      if (writingDurably) return pause(error);
-      const blocked = contention(error);
-      if (blocked && !blocked.ok) return blocked;
-      throw error;
-    } finally {
-      finish();
-    }
+    return exclusively<Result | Refused>(async () => {
+      if (paused || disposed) return refuse("recovery-paused");
+      let writingDurably = false;
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        const position = ownsPosition();
+        if (!position) return refuse("recovery-paused");
+        return await decide(position, () => {
+          writingDurably = true;
+        });
+      } catch (error) {
+        // Once the independent store may have changed, close before releasing
+        // the local lock. A new coordinator must verify the outcome.
+        if (writingDurably) return pause(error);
+        const blocked = contention(error);
+        if (blocked && !blocked.ok) return blocked;
+        throw error;
+      }
+    });
   }
 
   function lockedHead(partition: string, alsoLock: readonly string[]) {
@@ -156,7 +171,7 @@ function coordinatorWriter(
         1,
       );
       const seq = safeInteger(previous.seq + 1, "next partition sequence", 1);
-      const changes = capture();
+      const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
       const payload = changes();
@@ -191,35 +206,34 @@ function coordinatorWriter(
       return outcome;
     });
 
-  async function sign<T>(
+  function sign<T>(
     emit: () => T,
     host?: Omit<CheckedHost, "nowMs">,
   ): Promise<RecoveryResult<T> | typeof grantStale> {
-    if (paused || disposed || busy) return failure("unavailable");
-    busy = true;
-    try {
-      sqlite.run("BEGIN IMMEDIATE");
-      if (!ownsPosition()) return failure("stale-fence");
-      const frame = await options.log.withCurrentFence(fence, () => {
-        if (paused || disposed) return failure("unavailable");
-        if (
-          host &&
-          !hostGrantMatches(db, "work", {
-            ...host,
-            nowMs: (options.now ?? Date.now)(),
-          })
-        )
-          return grantStale;
-        return synchronousValue(emit);
-      });
-      if (!frame.ok && frame.code === "stale-fence") paused = true;
-      return frame.ok ? frame.value : frame;
-    } catch (error) {
-      diagnose(options.onFailure, error);
-      return failure("unavailable");
-    } finally {
-      finish();
-    }
+    return exclusively<RecoveryResult<T> | typeof grantStale>(async () => {
+      if (paused || disposed) return failure("unavailable");
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        if (!ownsPosition()) return failure("stale-fence");
+        const frame = await options.log.withCurrentFence(fence, () => {
+          if (paused || disposed) return failure("unavailable");
+          if (
+            host &&
+            !hostGrantMatches(db, "work", {
+              ...host,
+              nowMs: (options.now ?? Date.now)(),
+            })
+          )
+            return grantStale;
+          return synchronousValue(emit);
+        });
+        if (!frame.ok && frame.code === "stale-fence") paused = true;
+        return frame.ok ? frame.value : frame;
+      } catch (error) {
+        diagnose(options.onFailure, error);
+        return failure("unavailable");
+      }
+    });
   }
 
   function purge(
@@ -248,7 +262,7 @@ function coordinatorWriter(
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
-      if (!busy) close();
+      if (pending === 0) close();
     },
   };
 }

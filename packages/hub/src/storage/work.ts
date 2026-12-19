@@ -391,6 +391,8 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   return claim(tx, input, offer.payload, body, input);
 }
 
+/** A settlement advances the work's evaluation while its attempt stays open,
+ * so an attempt is held to its evidence revision and source inputs. */
 export function currentAttemptEvidence(
   tx: Queries,
   workId: string,
@@ -404,7 +406,7 @@ export function currentAttemptEvidence(
     JOIN work_order ON work_order.p=r.p AND work_order.work_id=r.work_id
     JOIN offer ON offer.p=r.p AND offer.offer_id=r.offer_id
     WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
-      AND work_order.evidence_rev=${expectedRevision} AND offer.evaluation=work_order.evaluation`,
+      AND work_order.evidence_rev=${expectedRevision}`,
   );
   return (
     !!record &&

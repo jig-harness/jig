@@ -236,8 +236,9 @@ function unspentReservation(db: Queries, input: ConsumeEffect) {
   )
     return conflict("lease-lost");
   if (effect.invocation !== null) return conflict("already-consumed");
-  if (effect.status !== "reserved" || Number(effect.expires_ms) <= nowMs)
-    return conflict("lease-lost");
+  if (effect.status !== "reserved") return conflict("lease-lost");
+  if (Number(effect.expires_ms) <= nowMs)
+    return conflict("reservation-expired");
   if (Number(effect.evidence_rev) !== expectedEvidenceRevision)
     return conflict("stale-evidence");
   return { ok: true, effect } as const;

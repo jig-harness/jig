@@ -59,6 +59,7 @@ export type RecoveryFailureCode =
   | "tail-limit-exceeded"
   | "local-ahead"
   | "history-gap"
+  | "restore-required"
   | "entry-digest-mismatch"
   | "payload-missing"
   | "payload-digest-mismatch"

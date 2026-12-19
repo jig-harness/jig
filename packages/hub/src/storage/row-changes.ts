@@ -94,7 +94,8 @@ export function recoveryRows(sqlite: Database) {
     ]),
   );
 
-  function apply(partition: string, change: RowChange) {
+  /** Check a change against the one partition and row its entry may touch. */
+  function decode(partition: string, change: RowChange) {
     const columns = schemas.get(change.table_name);
     if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
     const before = row(change.before_row, columns);
@@ -115,6 +116,11 @@ export function recoveryRows(sqlite: Database) {
         invalidChange();
       return [{ name, value }];
     });
+    return { columns, before, after, key };
+  }
+
+  function apply(partition: string, change: RowChange) {
+    const { columns, before, after, key } = decode(partition, change);
     const table = quote(change.table_name);
     const where = key.map(({ name }) => `${quote(name)}=?`).join(" AND ");
     const args = key.map(({ value }) => value);
@@ -180,19 +186,21 @@ export function recoveryRows(sqlite: Database) {
       function count() {
         return total.get()?.count ?? 0n;
       }
-      return () => {
+      return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
         const before = count();
         return () => {
           const changes = snapshot.all();
           // Each represented write increments total_changes once for the real
           // row and once for its capture trigger. Refuse an uncaptured write
-          // before attempting the append.
+          // before attempting the append, along with any change that replay
+          // would reject.
           if (
             !changes.length ||
             count() - before !== BigInt(changes.length) * 2n
           )
             invalidChange();
+          for (const change of changes) decode(partition, change);
           return new TextEncoder().encode(canonicalJson(changes));
         };
       };

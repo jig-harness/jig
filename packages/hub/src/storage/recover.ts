@@ -284,9 +284,15 @@ async function replay(
   db: Queries,
   log: HostedRecoveryLog,
   fence: RecoveryFence,
+  reason: HubRecoveryOptions["reason"],
 ) {
   const local = localPositions(db, fence);
   const missing = await collectReplay(log, fence, local);
+  // A coordinator stops at its first unconfirmed commit, so its own database
+  // misses at most one decision. A longer gap is an older copy, which needs
+  // the epoch advance and quarantine of a restore.
+  if (reason === "reconcile" && missing.length > 1)
+    throw new RecoveryStopped("restore-required");
   const { position } = local;
   missing.sort((left, right) => left.position.serial - right.position.serial);
   const rows = recoveryRows(sqlite);
@@ -335,7 +341,7 @@ export async function recoverDatabase(
     // awaiting the anchor. Refuse contention before append and let it finish.
     sqlite.run("PRAGMA busy_timeout=0");
     sqlite.run("BEGIN IMMEDIATE");
-    const rows = await replay(sqlite, db, options.log, fence);
+    const rows = await replay(sqlite, db, options.log, fence, options.reason);
     if (options.reason === "restore") {
       const now = safeInteger((options.now ?? Date.now)(), "restore time");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");

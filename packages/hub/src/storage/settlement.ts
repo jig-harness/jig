@@ -57,13 +57,15 @@ function bindingPayload(input: EffectSettlement) {
   };
 }
 
+/** The host's current incarnation owns the effects of its earlier ones. The
+ * grant check fences retired incarnations, and each proof stays bound to the
+ * incarnation that consumed the effect. */
 function matchingEffect(tx: Queries, input: EffectSettlement) {
   const effect = storedEffect(tx, input.reservationId);
   return effect &&
     effect.work_id === input.workId &&
     Number(effect.attempt_no) === input.attempt &&
     effect.host_id === input.hostId &&
-    effect.boot === input.boot &&
     effect.invocation === input.invocationId
     ? effect
     : undefined;
