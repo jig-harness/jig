@@ -453,4 +453,130 @@ describe("the isolation scan", () => {
       "plugin/y/root-wildcard.ts: imports a test-only Hub controller module",
     ]);
   });
+
+  test("selects the most specific pattern and the mode's condition in runtime order", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    for (const path of [
+      "packages/x/src/bridge",
+      "packages/x/src/safe",
+      "plugin/y",
+      "lib/bridge",
+      "lib/safe",
+      "tools/design/hub-controllers",
+    ])
+      mkdirSync(join(dir, path), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(
+      join(dir, "lib/bridge/x.ts"),
+      'import { Skeleton } from "../../tools/design/hub-controllers/skeleton.ts";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "lib/bridge/helper.ts"),
+      'import { Skeleton } from "../../tools/design/hub-controllers/skeleton.ts";\nexport { Skeleton };\n',
+    );
+    writeFileSync(join(dir, "lib/safe/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(join(dir, "lib/safe/helper.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        imports: {
+          "#lib/*": "./lib/safe/*.ts",
+          "#lib/private/*": "./lib/bridge/*.ts",
+          "#pick/*": "./lib/bridge/*.ts",
+          "#pick/safe/*": "./lib/safe/*.ts",
+          "#helper": {
+            import: "./lib/safe/helper.ts",
+            require: "./lib/bridge/helper.ts",
+          },
+          "#default-first": {
+            default: "./lib/safe/helper.ts",
+            import: "./lib/bridge/helper.ts",
+          },
+          "#mode-first": {
+            require: "./lib/bridge/helper.ts",
+            default: "./lib/safe/helper.ts",
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          paths: {
+            "@/*": ["./lib/safe/*.ts"],
+            "@/private/*": ["./lib/bridge/*.ts"],
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/x/package.json"),
+      JSON.stringify({
+        name: "@jig/x",
+        exports: {
+          "./server": "./src/server.ts",
+          "./x/*": "./src/safe/*.ts",
+          "./x/private/*": "./src/bridge/*.ts",
+          "./y/*": "./src/bridge/*.ts",
+          "./y/safe/*": "./src/safe/*.ts",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/bridge/x.ts"),
+      'import { Skeleton } from "../../../../tools/design/hub-controllers/skeleton.ts";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/server.ts"),
+      "export const s = 1;\n",
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/safe/ok.ts"),
+      "export const ok = 1;\n",
+    );
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(dir, "plugin/y/overlap.ts"),
+      'import { Skeleton } from "#lib/private/x";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/overlap-safe.ts"),
+      'import { ok } from "#pick/safe/ok";\nexport { ok };\n',
+    );
+    writeFileSync(join(dir, "plugin/y/required.ts"), 'require("#helper");\n');
+    writeFileSync(join(dir, "plugin/y/imported.ts"), 'import "#helper";\n');
+    writeFileSync(
+      join(dir, "plugin/y/default-first.ts"),
+      'import "#default-first";\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/mode-first.ts"),
+      'require("#mode-first");\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/aliased.ts"),
+      'import { Skeleton } from "@/private/x";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/via-exports-private.ts"),
+      'import { Skeleton } from "@jig/x/x/private/x";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/via-exports-safe.ts"),
+      'import { ok } from "@jig/x/y/safe/ok";\nexport { ok };\n',
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "packages/x/src/bridge/x.ts: imports a test-only Hub controller module",
+      "plugin/y/aliased.ts: imports a test-only Hub controller module",
+      "plugin/y/mode-first.ts: imports a test-only Hub controller module",
+      "plugin/y/overlap.ts: imports a test-only Hub controller module",
+      "plugin/y/required.ts: imports a test-only Hub controller module",
+      "plugin/y/via-exports-private.ts: imports a test-only Hub controller module",
+    ]);
+  });
 });

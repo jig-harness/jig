@@ -7,7 +7,10 @@
  * A specifier is resolved the way the runtime resolves it: relative and
  * absolute paths, file URLs, workspace package names through their exports,
  * configured path aliases and subpath imports from the importing file's
- * nearest package manifest. A local dependency form the
+ * nearest package manifest. Overlapping `*` patterns pick the most specific
+ * match, and a conditional mapping picks the first matching condition for
+ * the load mode (`import` or `require`) in mapping order, inspecting each
+ * runtime's condition set. A local dependency form the
  * gate cannot inspect, a computed runtime import, and a dependency it cannot
  * read or parse, is reported rather than skipped: an import graph with a
  * hole cannot show the boundary. A local dependency in an excluded
@@ -376,47 +379,68 @@ function propertyName(node: unknown): string | null {
   return node.type === "Identifier" ? String(node.name) : literalText(node);
 }
 
-/** Whether a call loads a module: a `require` or `mock.module` no enclosing scope binds. */
-function isLoader(callee: unknown, scope: Scope | undefined): boolean {
-  if (!isNode(callee)) return false;
+/** How a module load resolves conditional mappings: an ESM import or a CommonJS require. */
+type LoadMode = "import" | "require";
+
+/** A module load a node performs: its literal specifier (`null` when computed) and its mode. */
+interface RuntimeLoad {
+  readonly specifier: string | null;
+  readonly mode: LoadMode;
+}
+
+/** The load mode a call loads a module in: a `require` or `mock.module` no enclosing scope binds. */
+function loaderMode(
+  callee: unknown,
+  scope: Scope | undefined,
+): LoadMode | undefined {
+  if (!isNode(callee)) return undefined;
   if (callee.type === "Identifier")
-    return callee.name === "require" && !isBound(scope, "require");
-  return (
-    callee.type === "MemberExpression" &&
+    return callee.name === "require" && !isBound(scope, "require")
+      ? "require"
+      : undefined;
+  return callee.type === "MemberExpression" &&
     isNode(callee.object) &&
     callee.object.type === "Identifier" &&
     callee.object.name === "mock" &&
     !isBound(scope, "mock") &&
     propertyName(callee.property) === "module"
-  );
+    ? "import"
+    : undefined;
 }
 
-/** The specifier a node loads at runtime, `null` when it is computed, or `undefined` when it is not an import. */
-function importOf(
+/** The load a node performs at runtime, or `undefined` when it is not an import. */
+function loadOf(
   node: AstNode,
   scope: Scope | undefined,
-): string | null | undefined {
+): RuntimeLoad | undefined {
   switch (node.type) {
     case "ImportDeclaration":
       if (node.importKind === "type") return undefined;
-      return literalText(node.source);
+      return { specifier: literalText(node.source), mode: "import" };
     case "ExportNamedDeclaration":
     case "ExportAllDeclaration":
       if (node.exportKind === "type" || !isNode(node.source)) return undefined;
-      return literalText(node.source);
+      return { specifier: literalText(node.source), mode: "import" };
     case "ImportExpression":
-      return literalText(node.source);
+      return { specifier: literalText(node.source), mode: "import" };
     case "TSImportEqualsDeclaration": {
       if (node.importKind === "type") return undefined;
       const reference = node.moduleReference;
       return isNode(reference) && reference.type === "TSExternalModuleReference"
-        ? literalText(reference.expression)
+        ? { specifier: literalText(reference.expression), mode: "require" }
         : undefined;
     }
-    case "CallExpression":
-      return isLoader(node.callee, scope)
-        ? literalText((node.arguments as unknown[] | undefined)?.[0])
-        : undefined;
+    case "CallExpression": {
+      const mode = loaderMode(node.callee, scope);
+      return mode === undefined
+        ? undefined
+        : {
+            specifier: literalText(
+              (node.arguments as unknown[] | undefined)?.[0],
+            ),
+            mode,
+          };
+    }
     default:
       return undefined;
   }
@@ -449,8 +473,8 @@ function transpilerFor(file: string): Bun.Transpiler | undefined {
   return transpiler;
 }
 
-/** Every runtime import of `source`: a literal specifier, or `null` for a computed one. */
-function runtimeImportsOf(file: string, source: string): Array<string | null> {
+/** Every runtime import of `source` with its load mode. */
+function runtimeImportsOf(file: string, source: string): RuntimeLoad[] {
   if (/\.d\.[cm]?ts$/u.test(file)) return [];
   const transpiler = transpilerFor(file);
   if (transpiler === undefined) return [];
@@ -462,12 +486,14 @@ function runtimeImportsOf(file: string, source: string): Array<string | null> {
     throw new UnreadableSource("Failed to scan imports");
   }
   if (!LOADER_NAME.test(transformed))
-    return transpiler.scanImports(transformed).map((entry) => entry.path);
+    return transpiler
+      .scanImports(transformed)
+      .map((entry) => ({ specifier: entry.path, mode: "import" }));
   const parsed = parseSync(file, body, { sourceType: "unambiguous" });
   if (parsed.errors.length > 0)
     throw new UnreadableSource("Failed to scan imports");
   const program = parsed.program as unknown as AstNode;
-  const found: Array<string | null> = [];
+  const found: RuntimeLoad[] = [];
   const visit = (node: AstNode, scope: Scope | undefined): void => {
     if (isFunction(node)) {
       const params = parameterScope(node, scope);
@@ -477,8 +503,8 @@ function runtimeImportsOf(file: string, source: string): Array<string | null> {
       return;
     }
     const inner = childScope(node, scope);
-    const specifier = importOf(node, inner);
-    if (specifier !== undefined) found.push(specifier);
+    const load = loadOf(node, inner);
+    if (load !== undefined) found.push(load);
     for (const [, child] of runtimeChildren(node)) visit(child, inner);
   };
   visit(program, undefined);
@@ -694,82 +720,140 @@ function patternMatch(pattern: string, specifier: string): string | undefined {
     : undefined;
 }
 
+/** The runtime's pattern order: the longer base before `*` wins, then the longer key. */
+function patternCompare(a: string, b: string): number {
+  const aStar = a.indexOf("*");
+  const bStar = b.indexOf("*");
+  const aBase = aStar === -1 ? a.length : aStar + 1;
+  const bBase = bStar === -1 ? b.length : bStar + 1;
+  if (aBase !== bBase) return bBase - aBase;
+  if (aStar === -1) return 1;
+  if (bStar === -1) return -1;
+  return b.length - a.length;
+}
+
+interface PatternMatch<T> {
+  readonly key: string;
+  readonly value: T;
+  readonly matched: string;
+}
+
+/** The exact or most specific wildcard key in `records` matching `specifier`. */
+function bestPattern<T>(
+  records: Readonly<Record<string, T>>,
+  specifier: string,
+): PatternMatch<T> | undefined {
+  if (Object.hasOwn(records, specifier))
+    return { key: specifier, value: records[specifier] as T, matched: "" };
+  let best: PatternMatch<T> | undefined;
+  for (const [key, value] of Object.entries(records)) {
+    if (key.indexOf("*") !== key.lastIndexOf("*")) continue;
+    const matched = patternMatch(key, specifier);
+    if (matched === undefined) continue;
+    if (best === undefined || patternCompare(key, best.key) < 0)
+      best = { key, value, matched };
+  }
+  return best;
+}
+
 function aliasResolution(
   specifier: string,
   context: ResolutionContext,
-): Resolution | undefined {
-  for (const [pattern, targets] of Object.entries(context.paths)) {
-    const matched = patternMatch(pattern, specifier);
-    if (matched === undefined) continue;
-    for (const target of targets) {
-      const base = posix.normalize(
-        posix.join(context.baseUrl, target.replaceAll("*", matched)),
-      );
-      const found = targetResolution(base, specifier, context);
-      if (found.kind !== "uninspectable") return found;
-    }
-    return { kind: "uninspectable", specifier };
+): Resolution[] | undefined {
+  const found = bestPattern(context.paths, specifier);
+  if (found === undefined) return undefined;
+  for (const target of found.value) {
+    const base = posix.normalize(
+      posix.join(context.baseUrl, target.replaceAll("*", found.matched)),
+    );
+    const resolution = targetResolution(base, specifier, context);
+    if (resolution.kind !== "uninspectable") return [resolution];
   }
-  return undefined;
+  return [{ kind: "uninspectable", specifier }];
 }
 
-/** The target of an exports or imports entry, following its conditions. */
-function conditionTarget(value: unknown): string | undefined {
+/** The condition sets the runtimes this repository may load under use for a mode. */
+const CONDITION_SETS: Readonly<
+  Record<LoadMode, readonly ReadonlySet<string>[]>
+> = {
+  import: [new Set(["node", "import"]), new Set(["bun", "node", "import"])],
+  require: [new Set(["node", "require"]), new Set(["bun", "node", "require"])],
+};
+
+/** The target a conditional mapping selects for one set of active conditions, in key order. */
+function conditionTarget(
+  value: unknown,
+  conditions: ReadonlySet<string>,
+): string | undefined {
   if (typeof value === "string") return value;
   if (!isRecord(value)) return undefined;
-  for (const condition of ["bun", "import", "default", "node", "require"]) {
-    const found = conditionTarget(value[condition]);
-    if (found !== undefined) return found;
-  }
-  for (const entry of Object.values(value)) {
-    const found = conditionTarget(entry);
+  for (const [key, entry] of Object.entries(value)) {
+    if (key !== "default" && !conditions.has(key)) continue;
+    const found = conditionTarget(entry, conditions);
     if (found !== undefined) return found;
   }
   return undefined;
 }
 
-function exportTarget(
+/** The targets a conditional mapping selects, one per runtime condition set that applies. */
+function conditionTargets(value: unknown, mode: LoadMode): string[] {
+  const found = new Set<string>();
+  for (const conditions of CONDITION_SETS[mode]) {
+    const target = conditionTarget(value, conditions);
+    if (target !== undefined) found.add(target);
+  }
+  return [...found];
+}
+
+function exportTargets(
   exportsField: unknown,
   subpath: string,
-): string | undefined {
+  mode: LoadMode,
+): string[] {
   if (typeof exportsField === "string")
-    return subpath === "." ? exportsField : undefined;
-  if (!isRecord(exportsField)) return undefined;
+    return subpath === "." ? [exportsField] : [];
+  if (!isRecord(exportsField)) return [];
   const keyed = Object.keys(exportsField).some((key) => key.startsWith("."));
   if (!keyed)
-    return subpath === "." ? conditionTarget(exportsField) : undefined;
-  if (subpath in exportsField) return conditionTarget(exportsField[subpath]);
-  for (const [key, value] of Object.entries(exportsField)) {
-    const matched = patternMatch(key, subpath);
-    if (matched === undefined) continue;
-    const target = conditionTarget(value);
-    if (target !== undefined) return target.replaceAll("*", matched);
-  }
-  return undefined;
+    return subpath === "." ? conditionTargets(exportsField, mode) : [];
+  const found = bestPattern(exportsField, subpath);
+  if (found === undefined) return [];
+  const targets = conditionTargets(found.value, mode);
+  return found.key.includes("*")
+    ? targets.map((target) => target.replaceAll("*", found.matched))
+    : targets;
 }
 
 function workspaceResolution(
   workspace: Workspace,
   specifier: string,
   context: ResolutionContext,
-): Resolution {
+  mode: LoadMode,
+): Resolution[] {
   const sub =
     specifier === workspace.name
       ? ""
       : specifier.slice(workspace.name.length + 1);
   const subpath = sub === "" ? "." : `./${sub}`;
   const exportsField = workspace.manifest.exports;
-  const target =
+  const targets =
     exportsField === undefined
-      ? sub === ""
-        ? typeof workspace.manifest.main === "string"
-          ? workspace.manifest.main
-          : "./index.ts"
-        : `./${sub}`
-      : exportTarget(exportsField, subpath);
-  if (target === undefined) return { kind: "uninspectable", specifier };
-  const base = posix.normalize(posix.join(workspace.dir, target));
-  return targetResolution(base, specifier, context);
+      ? [
+          sub === ""
+            ? typeof workspace.manifest.main === "string"
+              ? workspace.manifest.main
+              : "./index.ts"
+            : `./${sub}`,
+        ]
+      : exportTargets(exportsField, subpath, mode);
+  if (targets.length === 0) return [{ kind: "uninspectable", specifier }];
+  return targets.map((target) =>
+    targetResolution(
+      posix.normalize(posix.join(workspace.dir, target)),
+      specifier,
+      context,
+    ),
+  );
 }
 
 /** The package scope `from` sits in: the nearest manifest above it and its `imports`. */
@@ -789,36 +873,38 @@ function packageScopeOf(
   return { dir: "", imports: context.imports };
 }
 
-/** The target of an `imports` map for `specifier`, or `undefined` when none matches. */
-function importsTarget(
+/** The targets an `imports` map resolves for `specifier` in a load mode. */
+function importsTargets(
   imports: Readonly<Record<string, unknown>>,
   specifier: string,
-): string | undefined {
-  if (specifier in imports) return conditionTarget(imports[specifier]);
-  for (const [key, value] of Object.entries(imports)) {
-    const matched = patternMatch(key, specifier);
-    if (matched === undefined) continue;
-    const target = conditionTarget(value);
-    if (target !== undefined) return target.replaceAll("*", matched);
-  }
-  return undefined;
+  mode: LoadMode,
+): string[] {
+  const found = bestPattern(imports, specifier);
+  if (found === undefined) return [];
+  const targets = conditionTargets(found.value, mode);
+  return found.key.includes("*")
+    ? targets.map((target) => target.replaceAll("*", found.matched))
+    : targets;
 }
 
 function subpathImportResolution(
   from: string,
   specifier: string,
   context: ResolutionContext,
-): Resolution {
+  mode: LoadMode,
+): Resolution[] {
   const scope = packageScopeOf(from, context);
-  const target = importsTarget(scope.imports, specifier);
-  if (target === undefined) return { kind: "uninspectable", specifier };
-  if (target.startsWith("./") || target.startsWith("../")) {
-    const base = posix.normalize(posix.join(scope.dir, target));
-    return targetResolution(base, specifier, context);
-  }
+  const targets = importsTargets(scope.imports, specifier, mode);
+  if (targets.length === 0) return [{ kind: "uninspectable", specifier }];
   const manifest =
     scope.dir === "" ? "package.json" : `${scope.dir}/package.json`;
-  return resolveSpecifier(manifest, target, context);
+  return targets.flatMap((target) => {
+    if (target.startsWith("./") || target.startsWith("../")) {
+      const base = posix.normalize(posix.join(scope.dir, target));
+      return [targetResolution(base, specifier, context)];
+    }
+    return resolveSpecifier(manifest, target, context, mode);
+  });
 }
 
 function isBuiltin(specifier: string): boolean {
@@ -834,31 +920,34 @@ function resolveSpecifier(
   from: string,
   specifier: string,
   context: ResolutionContext,
-): Resolution {
+  mode: LoadMode,
+): Resolution[] {
   if (/^\.{1,2}\//u.test(specifier))
-    return relativeResolution(from, specifier, context);
+    return [relativeResolution(from, specifier, context)];
   if (specifier.startsWith("file:")) {
     try {
-      return localPathResolution(fileURLToPath(specifier), specifier, context);
+      return [
+        localPathResolution(fileURLToPath(specifier), specifier, context),
+      ];
     } catch (error) {
       swallow(error, `${specifier} is not a usable file URL`);
-      return { kind: "uninspectable", specifier };
+      return [{ kind: "uninspectable", specifier }];
     }
   }
   if (specifier.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(specifier))
-    return localPathResolution(specifier, specifier, context);
-  if (isBuiltin(specifier)) return { kind: "external" };
+    return [localPathResolution(specifier, specifier, context)];
+  if (isBuiltin(specifier)) return [{ kind: "external" }];
   if (specifier.startsWith("#"))
-    return subpathImportResolution(from, specifier, context);
+    return subpathImportResolution(from, specifier, context, mode);
   const alias = aliasResolution(specifier, context);
   if (alias !== undefined) return alias;
   const workspace = context.workspaces
     .filter((w) => specifier === w.name || specifier.startsWith(`${w.name}/`))
     .sort((a, b) => b.name.length - a.name.length)[0];
   if (workspace !== undefined)
-    return workspaceResolution(workspace, specifier, context);
-  if (context.npm.has(packageName(specifier))) return { kind: "external" };
-  return { kind: "uninspectable", specifier };
+    return workspaceResolution(workspace, specifier, context, mode);
+  if (context.npm.has(packageName(specifier))) return [{ kind: "external" }];
+  return [{ kind: "uninspectable", specifier }];
 }
 
 interface Node {
@@ -869,12 +958,9 @@ interface Node {
 
 /** The imports of one source file, keeping what the gate could not inspect instead of dropping it. */
 function nodeOf(context: ResolutionContext, from: string): Node {
-  let specifiers: Array<string | null>;
+  let loads: RuntimeLoad[];
   try {
-    specifiers = runtimeImportsOf(
-      from,
-      readRegularFile(join(context.root, from)),
-    );
+    loads = runtimeImportsOf(from, readRegularFile(join(context.root, from)));
   } catch (error) {
     return {
       edges: [],
@@ -884,20 +970,22 @@ function nodeOf(context: ResolutionContext, from: string): Node {
   const edges: Edge[] = [];
   let testOnly: string | undefined;
   let problem: string | undefined;
-  for (const specifier of specifiers) {
-    if (specifier === null) {
+  for (const load of loads) {
+    if (load.specifier === null) {
       problem ??=
         "imports a computed module specifier, which the gate cannot inspect";
       continue;
     }
-    const found = resolveSpecifier(from, specifier, context);
-    if (found.kind === "test-only") {
-      testOnly ??= found.to;
-      edges.push({ to: found.to, target: found.to });
-    } else if (found.kind === "local") {
-      edges.push({ to: found.to });
-    } else if (found.kind === "uninspectable") {
-      problem ??= `imports ${specifier}, which the gate cannot inspect`;
+    const found = resolveSpecifier(from, load.specifier, context, load.mode);
+    for (const resolution of found) {
+      if (resolution.kind === "test-only") {
+        testOnly ??= resolution.to;
+        edges.push({ to: resolution.to, target: resolution.to });
+      } else if (resolution.kind === "local") {
+        edges.push({ to: resolution.to });
+      } else if (resolution.kind === "uninspectable") {
+        problem ??= `imports ${load.specifier}, which the gate cannot inspect`;
+      }
     }
   }
   return {

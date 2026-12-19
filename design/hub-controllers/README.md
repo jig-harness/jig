@@ -134,7 +134,9 @@ handler that `productionHandler` did not make, and no shipped file under
 `packages/` or `plugin/` may import these modules, directly or through any
 resolved dependency. The isolation check resolves every local specifier form
 the runtime resolves, including subpath imports declared by the importing
-file's nearest package manifest, follows a dependency into an excluded
+file's nearest package manifest, matching overlapping `*` patterns by runtime
+specificity and resolving a conditional mapping to its first matching
+condition for the load mode (`import` or `require`) in mapping order, and follows a dependency into an excluded
 directory when the repository tracks it or the build wrote it, and reports a
 local form or a computed runtime import it cannot inspect, or a dependency it
 cannot read or parse, that a shipped file reaches: a hole in the graph cannot
