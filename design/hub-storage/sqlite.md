@@ -41,7 +41,7 @@ a rollback after the decision has written its state and refresh records.
 Every operation on the SQLite storage adapter either returns a typed
 `Decision` (with `{ ok: false, code: "busy" }` for `SQLITE_BUSY` and
 `SQLITE_LOCKED` contention, carrying the native error as a non-enumerable
-`cause`) or throws `HubStorageError` with one of three closed codes and
+`cause`) or throws `HubStorageError` with one of these closed codes and
 the native error as `cause`:
 
 | Code | Meaning |

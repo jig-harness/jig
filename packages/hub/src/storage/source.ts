@@ -156,7 +156,18 @@ function checkSourcePartition(partition: string): string {
 }
 
 function decodeDelivery(body: string) {
-  const value = parseStoredJson(body);
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub delivery event",
+        { cause: error },
+      );
+    throw error;
+  }
   if (
     !value ||
     typeof value !== "object" ||

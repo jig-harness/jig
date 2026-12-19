@@ -204,7 +204,8 @@ function nativeDriverError(error: unknown): unknown {
   if (
     error instanceof Error &&
     (error.cause instanceof SQLiteError ||
-      ((error.name === "DrizzleError" || error.name === "DrizzleQueryError") &&
+      ((error.name === "DrizzleError" ||
+        error.constructor?.name === "DrizzleQueryError") &&
         error.cause instanceof Error))
   )
     return error.cause;
@@ -322,25 +323,27 @@ export function connect(config: ListenerStorageConfig) {
   }
 }
 
+function readHeadQuery(db: Queries, key: string) {
+  const row = first<{
+    applied_seq: bigint;
+    op_id: string | null;
+    entry_digest: string | null;
+  }>(
+    db,
+    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
+  );
+  return (
+    row && {
+      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+      operationId: row.op_id,
+      entryDigest: row.entry_digest,
+    }
+  );
+}
+
 export function readHead(db: Queries, partition: string) {
   const key = identifier(partition);
-  return readQuery(() => {
-    const row = first<{
-      applied_seq: bigint;
-      op_id: string | null;
-      entry_digest: string | null;
-    }>(
-      db,
-      sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
-    );
-    return (
-      row && {
-        sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
-        operationId: row.op_id,
-        entryDigest: row.entry_digest,
-      }
-    );
-  });
+  return readQuery(() => readHeadQuery(db, key));
 }
 
 class NoChange extends Error {
@@ -386,7 +389,7 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
         (tx) => {
           let sequence: number | undefined;
           for (const key of ordered) {
-            const head = readHead(tx, key);
+            const head = readHeadQuery(tx, key);
             if (!head) return refuse("missing-partition");
             if (key === partition) sequence = head.sequence;
           }

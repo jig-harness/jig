@@ -143,6 +143,9 @@ test("wraps non-contention SQLite constraint, read-only, corrupt and closed-conn
       code: "invalid-database",
       message: "invalid stored Hub delivery event",
     });
+    expect((deliveryError as HubStorageError).cause).toBeInstanceOf(
+      SyntaxError,
+    );
   }
 
   // Closed connection failures on reads and claim pre-reads also wrap cleanly.
