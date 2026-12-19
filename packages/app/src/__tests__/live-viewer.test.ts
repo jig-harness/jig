@@ -479,3 +479,44 @@ test("a refused capacity read sets when the Hub takes the next one", async () =>
     viewer.dispose();
   }
 });
+
+test("a capacity read survives a feed update split across pages", async () => {
+  const held = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const viewer = new LiveViewer(
+    fixture(async (message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "host.capacity") {
+        first.resolve();
+        await held.promise;
+        return respond(message, "host.capacity", capacity);
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.partIndex !== undefined) return pending(signal);
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      await first.promise;
+      return respond(message, "viewer.batch", firstPart);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const page = viewer.capacity({}, new AbortController().signal);
+    await until(viewer, (state) => state.phase === "catching-up");
+    // Work rows are between two revisions, so only capacity may read here.
+    await expect(
+      viewer.list({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "offline" });
+    held.resolve();
+    expect((await page).items).toEqual([]);
+  } finally {
+    viewer.dispose();
+  }
+});

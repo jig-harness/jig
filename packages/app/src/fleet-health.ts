@@ -180,6 +180,7 @@ export class FleetHealth {
   #needsRefresh = true;
   /** The feed changed in a way the listed page may not show yet. */
   #behind = false;
+  #disconnected = false;
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -250,14 +251,17 @@ export class FleetHealth {
     if (rescoped || hostId !== this.#hostId) this.#select(hostId, rescoped);
     else {
       const covered = this.#covered(prior);
-      if (state.phase === "live" && prior.phase !== "live")
+      if (state.phase === "live" && this.#disconnected)
         this.#needsRefresh ||= !covered;
       if (state.view?.health !== prior.view?.health) {
         this.#behind ||= !covered;
         this.#keepReported(prior);
       }
     }
-    if (state.phase !== "live" && this.#signal) {
+    // A long feed update passes through "catching-up" on a working connection.
+    if (state.phase === "live") this.#disconnected = false;
+    else if (state.phase !== "catching-up") this.#disconnected = true;
+    if (this.#disconnected && this.#signal) {
       this.#signal.abort();
       this.#signal = undefined;
       this.#needsRefresh = true;
@@ -435,12 +439,23 @@ export class FleetHealth {
         items.find(({ hostId }) => hostId === this.#hostId);
       return host && hostFilterable(host, scope) ? [host] : [];
     }
-    const hosts = this.#page
-      ? items.map((host) => feed.get(host.hostId) ?? host)
-      : this.#pages.index === 1
-        ? [...feed.values()]
-        : [];
+    const hosts = items.map((host) => feed.get(host.hostId) ?? host);
+    // With no further page, a host only the feed names belongs on this one.
+    if (this.#pages.index === 1 && !this.#page?.page.hasMore) {
+      const listed = new Set(items.map(({ hostId }) => hostId));
+      for (const host of feed.values())
+        if (!listed.has(host.hostId)) hosts.push(host);
+    }
     return hosts.filter((host) => hostInScope(host, scope));
+  }
+
+  /** Whether the feed or a recent page still describes this host. */
+  #current(hostId: string): boolean {
+    const { now, phase } = this.#state;
+    if (phase !== "live") return false;
+    if (this.#feed().has(hostId)) return true;
+    // A page is read again after `repaintMs`, and kept while that read runs.
+    return !this.#message && now - this.#readAt < 2 * repaintMs;
   }
 
   /** One answer for every host a filter cannot show, whatever the reason. */
@@ -473,9 +488,7 @@ export class FleetHealth {
       if (authority.fleetScope === "all" && !this.#hostId && hosts.length) {
         const complete =
           this.#pages.index === 1 && this.#page?.page.hasMore === false;
-        const feed = this.#feed();
-        const current =
-          live && (!this.#message || hosts.every((h) => feed.has(h.hostId)));
+        const current = hosts.every(({ hostId }) => this.#current(hostId));
         panels.push(...totalsCards(hosts, complete, current));
       }
       panels.push(
@@ -488,16 +501,14 @@ export class FleetHealth {
   }
 
   #renderHosts(hosts: readonly HostCapacityEntry[]): void {
-    const { authority, now, phase } = this.#state;
+    const { authority, now } = this.#state;
     const text = this.#statusText(!hosts.length);
     if (this.#notice.textContent !== text) this.#notice.textContent = text;
     this.#hosts.setAttribute("aria-busy", String(!!this.#signal));
-    const feed = this.#feed();
     const cards = hosts.map((host) =>
       hostCard(host, {
         now,
-        // After a failed read only the feed still vouches for a host.
-        live: phase === "live" && (!this.#message || feed.has(host.hostId)),
+        live: this.#current(host.hostId),
         wholeFleet: authority?.fleetScope === "all",
         filterable: hostFilterable(host, authority?.fleetScope),
         selected: host.hostId === this.#hostId,

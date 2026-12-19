@@ -225,7 +225,11 @@ export class LiveViewer {
   ) {
     const { authority, phase, scopeEpoch, view } = this.state;
     const connection = this.#loop;
-    if (!authority || phase !== "live" || !connection)
+    // Host capacity carries no work rows, so a feed update leaves it usable.
+    const alone = kind === "host.capacity";
+    const readable = (at: Phase) =>
+      at === "live" || (alone && at === "catching-up");
+    if (!authority || !readable(phase) || !connection)
       throw new ViewerError("offline");
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
@@ -240,10 +244,8 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      // Host capacity carries no work rows, so a row change leaves it usable.
-      const rowsMoved =
-        kind !== "host.capacity" && view?.rows !== this.#view?.rows;
-      if (rowsMoved || this.#phase !== "live") {
+      const rowsMoved = !alone && view?.rows !== this.#view?.rows;
+      if (rowsMoved || !readable(this.#phase)) {
         throw new ViewerError("superseded");
       }
       return reply.payload as Exclude<

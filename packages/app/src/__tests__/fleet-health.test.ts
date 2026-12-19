@@ -688,6 +688,69 @@ test("a host the feed only counts still triggers a read", async () => {
   }
 });
 
+test("a long feed update neither drops nor repeats a capacity read", async () => {
+  const view = setup({ reply: () => ({ items: [mine] }) });
+  try {
+    view.change({ phase: "catching-up" });
+    view.change({ phase: "live" });
+    await view.settled();
+    expect(view.text()).toContain(mine.displayName);
+    for (let second = 1; second <= 4; second += 1) {
+      view.change({ phase: "catching-up", now: NOW + second * 1_000 });
+      view.change({ phase: "live" }, { escalatedEffects: second });
+    }
+    expect(view.asked).toHaveLength(1);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a host the feed adds joins the list and totals before the next read", async () => {
+  let wait = false;
+  const view = setup({
+    fleetScope: "all",
+    health: { hosts: [mine] },
+    reply: () => {
+      if (wait) throw new ViewerError("rate-limited", undefined, 300_000);
+      return { items: [mine] };
+    },
+  });
+  try {
+    await view.settled();
+    wait = true;
+    view.change({ now: NOW + 5_000 }, { hosts: [mine, shared] });
+    await until(() => view.text().includes("Host capacity unavailable."));
+    expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(2);
+    expect(view.text()).toContain("13 / 101");
+    expect(view.text()).toContain("Across 2 hosts");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a page kept behind a filter is not current when the filter clears", async () => {
+  const view = setup({
+    health: { hosts: [mine] },
+    reply: () => ({ items: [mine, shared] }),
+  });
+  const tags = () =>
+    [...view.fleet.root.querySelectorAll(".host-card")].map(
+      (card) => card.querySelector(".tag")?.textContent,
+    );
+  try {
+    await view.settled();
+    expect(tags()).toEqual(["Online", "Online"]);
+    view.change({}, undefined, mine.hostId);
+    view.change({ now: NOW + 120 * minute }, undefined, undefined);
+    view.fleet.update(view.state(), undefined);
+    expect(tags()).toEqual(["Online", "Last reported online"]);
+    await view.settled();
+    expect(tags()).toEqual(["Online", "Online"]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a route change reads the Hub clock, not the last update's", async () => {
   const view = setup({
     health: {
@@ -854,6 +917,7 @@ test("fleet totals leave out lost capacity and count who reported tokens", () =>
 test("a fleet-wide view marks totals partial and an offline load unknown", async () => {
   const view = setup({
     fleetScope: "all",
+    health: { hosts: [shared] },
     reply: () => ({
       items: [{ ...mine, status: "offline" }],
       nextCursor: "page-two",
@@ -862,6 +926,7 @@ test("a fleet-wide view marks totals partial and an offline load unknown", async
   try {
     await view.settled();
     expect(view.text()).toContain("Covers only the hosts listed below");
+    expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(1);
     const card = view.fleet.root.querySelector(".host-card");
     if (!card) throw new Error("Missing host card");
     expect(fact(card, "Slots in use")).toBe("Unknown (last report 1)");
