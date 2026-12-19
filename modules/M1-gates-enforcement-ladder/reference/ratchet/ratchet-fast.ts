@@ -90,7 +90,9 @@ export async function runAsync(
     throw new CountsError(`${cmd.join(" ")} ended before its output was read`);
   if (!end.reported)
     throw new CountsError(`${cmd.join(" ")} ended without a status`);
-  return { code: end.code, stdout: stdout.text, stderr: stderr.text };
+  // A signalled command has a numeric code here; report it as statusless.
+  const code = end.signalCode ? null : end.code;
+  return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
 /** Give `tree` the head's configuration and support files. */

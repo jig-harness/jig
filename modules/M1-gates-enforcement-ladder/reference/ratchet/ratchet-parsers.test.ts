@@ -14,7 +14,7 @@ import {
   unranked,
   type Counts,
 } from "./ratchet.ts";
-import { interpretCommandResult } from "./ratchet-fast.ts";
+import { interpretCommandResult, runAsync } from "./ratchet-fast.ts";
 import { scratch, sh } from "./ratchet-test-support.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -88,6 +88,17 @@ describe("a command ended by a signal", () => {
     },
   );
 });
+
+test.skipIf(process.platform === "win32")(
+  "a command stopped by a signal is run with no status",
+  async () => {
+    const result = await runAsync(
+      ["sh", "-c", "echo partial; kill -KILL $$"],
+      import.meta.dir,
+    );
+    expect(result.code).toBeNull();
+  },
+);
 
 describe("strictness and trailers", () => {
   const tree = scratch("ratchet-strict-");
