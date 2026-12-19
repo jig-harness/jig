@@ -29,6 +29,7 @@ import {
   operationQueries,
   postgresMutate,
   toPostgres,
+  undo,
 } from "./postgres.ts";
 import type { Hook } from "./project.ts";
 
@@ -200,8 +201,7 @@ export function openStore(target: Target, layoutName: "copy" | "pin"): Store {
         ctx.raw.run("COMMIT");
         return value;
       } catch (error) {
-        ctx.raw.run("ROLLBACK");
-        throw error;
+        undo(() => ctx.raw.run("ROLLBACK"), error);
       }
     },
     head: () =>

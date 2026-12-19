@@ -71,8 +71,11 @@ export function openBridge(url: string): Bridge {
     exec(text, params = []) {
       Atomics.store(flag, 0, 0);
       port1.postMessage({ text, params });
-      if (Atomics.wait(flag, 0, 0, clientTimeoutMs) === "timed-out")
+      if (Atomics.wait(flag, 0, 0, clientTimeoutMs) === "timed-out") {
+        // A late reply must not answer the next statement.
+        void worker.terminate();
         throw new Error(`PostgreSQL statement timed out: ${text.slice(0, 80)}`);
+      }
       const message = receiveMessageOnPort(port1)?.message as {
         rows?: Row[];
         error?: { message: string; code?: string };
@@ -95,6 +98,19 @@ export function operationQueries(bridge: Bridge): Queries {
     return bridge.exec(dialectRewrite(text), params);
   };
   return { all: run, run } as unknown as Queries;
+}
+
+/** Roll back after `cause`, keeping it when the rollback fails as well. */
+export function undo(rollback: () => void, cause: unknown): never {
+  try {
+    rollback();
+  } catch (failure) {
+    throw new AggregateError(
+      [cause, failure],
+      `${String(cause)}; the rollback failed too: ${String(failure)}`,
+    );
+  }
+  throw cause;
 }
 
 /** The real decisions inside one READ COMMITTED transaction. Partition heads
@@ -124,8 +140,7 @@ export function postgresMutate(bridge: Bridge, q: Queries): Mutate {
       bridge.exec("COMMIT");
       return result;
     } catch (error) {
-      bridge.exec("ROLLBACK");
-      throw error;
+      undo(() => bridge.exec("ROLLBACK"), error);
     }
   };
 }

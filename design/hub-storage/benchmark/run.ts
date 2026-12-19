@@ -173,12 +173,20 @@ function prepare(
   }
   if (!env.pgUrl) throw new Error("PostgreSQL is not running");
   const admin = openBridge(env.pgUrl);
-  admin.exec(`CREATE DATABASE ${name}`);
   const location = env.pgUrl.replace(/\/postgres$/, `/${name}`);
-  const bridge = openBridge(location);
-  bridge.exec(postgresSchema());
-  provisionRows(postgresRaw(bridge));
-  bridge.close();
+  try {
+    admin.exec(`CREATE DATABASE ${name}`);
+    const bridge = openBridge(location);
+    try {
+      bridge.exec(postgresSchema());
+      provisionRows(postgresRaw(bridge));
+    } finally {
+      bridge.close();
+    }
+  } catch (error) {
+    admin.close();
+    throw error;
+  }
   return {
     target: { engine, location },
     drop: () => {
@@ -308,7 +316,7 @@ async function verifyAndMeasure(
     { k: "seed", seq: facts.seeded } as JournalEvent,
   ];
   verifyJournal(events, head);
-  verifyCoverage(events);
+  verifyCoverage(events, facts.seconds);
   store.transaction(false, (r) =>
     store.layout.prune(r, head - 300, Number.MAX_SAFE_INTEGER),
   );

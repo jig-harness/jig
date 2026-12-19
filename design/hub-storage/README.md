@@ -401,7 +401,9 @@ The [comparison](benchmark/README.md#results-on-2026-12-19) ran copies and
 pinned immutable versions through the real storage operations at Team size.
 Both passed every correctness check, including a grant narrowed between reading
 a page and sending it. Pins had to lower the 95th percentile of both page 1 and
-admission in every SQLite pair to replace the simpler baseline. They did not:
+admission in every SQLite pair to replace the simpler baseline. They did not,
+so copies stay as the default. The numbers do not show that copies are faster;
+pins had the lower tail in most pairs:
 
 | SQLite, eight paired runs | Copy | Pin |
 | --- | ---: | ---: |
@@ -424,3 +426,82 @@ Two rules follow for the Work and Merge views:
   remove hidden links when the feed is read.
 - Order publication against a purge. SQLite's single writer already does. On
   PostgreSQL a snapshot that began before a purge must not be sent after it.
+
+## Facts to keep from cutover
+
+Follow the [capture boundaries and replay examples](evidence.md#capture-boundaries)
+for delivery, review, verification and quality.
+Commit observations in the originating partition alongside acceptance,
+including event and observation times, binding, source, revision,
+coverage, external actor (`externalActorId`) and nullable mapped
+`principalId`. Preserve the original forecast, units, scope, routing,
+model, effort, harness, procedure, execution times, parent and child
+runs, outcome and later corrections. Keep the approved connector IDs,
+usage totals and cost basis in typed details. Store every
+`usage.tokenBreakdown[]` line and `appliedContextBundles[]` reference
+in order. Keep `learningSignals[]` as advisory facts, including optional
+artifact references in details. Never infer approval or initiate a write
+from a signal. Missing facts remain unknown.
+
+Fold the latest revision per source event into work via durable
+refresh events. Deduplicate provider charges across reporters and
+parent totals. Without reliable charge identity leave attribution
+incomplete. Keep open-work contributions beyond raw expiry, allocate
+only measured parts and transfer once at verified merge. Preserve
+charge-date spend separately. Compute `metrics24h` from authorized
+attempt completions, failures, aborts, median duration, occupied slot
+time over available slot time and optional token summary. Return null
+for missing inputs. Offline capacity contributes no current slots.
+
+Use [measurement retention](../hub-data.md#storage-and-retention)
+from period end in universal time. Keep individual numeric evidence
+28 days, daily totals, counts, denominators, missing counts and fixed
+histograms 400 days and monthly summaries 24 months. Publish before
+trim or mark a gap. Use one resolution per interval. Recompute affected
+periods on late revisions or deletion. Withdraw dependent summaries,
+caches and exports when reconstruction is impossible.
+
+## Restore and transfer
+
+Fence writers before reading the external tail. Verify instance,
+versions, payloads, sequence continuity and independent checkpoint
+digests. Replay with original preconditions and purge markers through
+each partition head. Missing evidence, unknown latest sequence or a
+local head ahead of its anchor keeps recovery paused. Protect retained
+logs back to the oldest supported backup. Propagate deletion markers
+outside the restore set through the lifetime of every recoverable copy.
+Purge independent payloads and backups when obligations end.
+
+For an engine move, freeze the verified source. Compare sorted,
+canonical typed rows including explicit nulls by table and primary
+key at both ends, with counts and cryptographic digests. Include all
+authority even after its original log expired, including grants,
+locks, budgets, replay outcomes, deletions and pending requests.
+Verify destination checkpoints against the same independent log.
+Rebuild derived streams and invalidate cached cursors. Require the
+same proof before switching back.
+
+On restore advance the independent recovery epoch before any listener
+opens. Cancel old challenges and cursors. Quarantine at least six
+minutes, reconcile outstanding effects to settlement or explicit
+escalation with locks, then advance and verify external authority
+bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
+
+## Other engines
+
+Documentation assessment on 2026-12-17, with no support claim or trial.
+
+- [Embedded Turso](https://docs.turso.tech/tursodb/concurrent-writes)
+  can reject conflicting concurrent writes. Require a serialized writer
+  and reconcile any conflict after append. For [managed Turso](https://turso.tech/what-is-turso)
+  separately prove remote transaction lifetime, lost commit recovery
+  and authoritative readback through the selected driver.
+- [D1 batches](https://developers.cloudflare.com/d1/worker-api/d1-database/)
+  roll back on failure. A guard matching zero rows must also suppress
+  every dependent write. The independent append between decision and
+  commit remains unproven, as does fit within [service limits](https://developers.cloudflare.com/d1/platform/limits/).
+- [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+  could isolate each partition with all work in one object. A local
+  transaction cannot alone fence another object's source changes.
+  Prove the shared ordering point and independent append across
+  restarts before considering deployment.

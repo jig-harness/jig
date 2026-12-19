@@ -218,6 +218,16 @@ describe("the oracle accepts a correct journal and names each fault", () => {
       apply: { from: 3, to: 4 },
     };
     expect(faultOf(verify([good(), narrowed], 102))).toBe("after-narrowing");
+    const feed: JournalEvent = {
+      k: "feed",
+      viewer: 0,
+      from: 100,
+      to: 100,
+      grantRev: 1,
+      window,
+      deltas: [],
+    };
+    expect(faultOf(verify([feed, narrowed], 102))).toBe("after-narrowing");
     const id = good().rows[0]?.id ?? "";
     const purge: JournalEvent = {
       k: "purge",
@@ -266,8 +276,12 @@ describe("the oracle accepts a correct journal and names each fault", () => {
       pageOf(viewer, "work", 2, 100).event,
     ]);
     const covered = (events: JournalEvent[]) =>
-      faultOf(() => verifyCoverage(events));
+      faultOf(() => verifyCoverage(events, 2));
     expect(covered([...pages, ...feeds])).toBeUndefined();
+    // A longer run must also have purged an item and narrowed viewer 1.
+    expect(faultOf(() => verifyCoverage([...pages, ...feeds], 4))).toBe(
+      "no-coverage",
+    );
     expect(covered([...pages.slice(0, -1), ...feeds])).toBe("no-coverage");
     expect(covered([...pages, ...feeds.slice(1)])).toBe("no-coverage");
     expect(

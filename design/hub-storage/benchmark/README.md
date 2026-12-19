@@ -98,7 +98,8 @@ each see 27 repositories. Separate processes run for the whole time:
 - **Two admission processes** call `recordWorkOffer` and `claimWork` for the
   50 hosts. Every few ticks both claim one branch and exactly one may win. A
   claim also updates the item's row. A refusal for stale evidence is retried
-  at most twice with fresh evidence, and the retries are counted.
+  at most twice with fresh evidence, and the retries are counted. Any other
+  refusal, except losing a contested branch, fails the run.
 - **Five reader processes** serve two viewers each. Every second each viewer
   publishes a snapshot (Work and Merge alternate), reads its first page, then
   on the next tick reads the second page (keyset seek, 50 rows) and the
@@ -133,7 +134,9 @@ store's SQL, and checks every page at its pinned sequence for:
 - more than one winner of a contested branch;
 - a gap or a repeat in the work sequence;
 - a viewer who never received a first page, a second page or a feed read,
-  since a run that emits nothing proves nothing.
+  since a run that emits nothing proves nothing;
+- a run of four seconds or more without a purge or a grant narrowed by the
+  maintenance process. Shorter runs end before either happens.
 
 The failure names the fault kind and the run exits non-zero without printing
 a timing. `--inject` proves each check: `stale` points one stored snapshot row
@@ -190,8 +193,14 @@ layout holds enough at Team size to limit the hub.
 Copies stay. Every run passed the correctness checks, so timing decided. In
 runs A to D pins met the rule on SQLite, but their page 1 margin was 0.4 ms in
 one run and 2.6 ms in another, on a busy machine. Four more SQLite pairs, E to
-H, were held to the same rule. Pins then had the slower page 1 in F, G and H
-and the slower admission in G and H.
+H, were then added under the same rule. Pins had the slower page 1 in F, G and
+H and the slower admission in G and H.
+
+Read this as keeping a default, not as a measured win for copies. The extra
+pairs were chosen after seeing A to D, and under a rule that needs every run,
+more runs can only help the baseline. Over all eight pairs pins had the lower
+page 1 tail five times and the lower admission tail six times. What the runs
+show is that the advantage of pins is too small to survive a busy machine.
 
 Runs A, C, E and G started with copies; B, D, F and H started with pins. Each
 row covers 60 seconds: 600 first pages, 581 to 584 second pages, 1,200 source
@@ -236,10 +245,13 @@ milliseconds, except Rebuild, which is one measurement.
 What held across the runs:
 
 - **Pins store and write less.** On SQLite they held about a quarter of the
-  live storage and wrote about a fifth fewer bytes.
+  live storage and wrote about a fifth fewer bytes. The SQLite bytes in this
+  table include each process's journal file, which both layouts write. The
+  runner now leaves the journal out, so a new run prints a smaller number.
 - **Pins do less work per first page on SQLite, but not enough to show.** The
   median after the lock was lower in seven of eight pairs, by 0.9 to 2.1 ms.
-  Waiting for the writer dominated the tail in both layouts.
+  Waiting for the writer dominated the tail in both layouts. The medians are in
+  the table below.
 - **Pins cost more elsewhere on SQLite.** Rebuild took
   1.5 to 4.2 times as long.
   The 95th percentile of page 2 was higher in seven of eight pairs, and that of
@@ -247,8 +259,13 @@ What held across the runs:
 - **PostgreSQL leaned towards pins.** They had the lower page 1 tail in three
   of four pairs. Copies held 103 to 143 MiB of relations, dead rows included,
   against 19 to 23 MiB.
-- **Both layouts met the 300 ms snapshot target** at the 95th percentile in
-  every run.
+- **Both layouts met the [300 ms snapshot target](../../hub-data.md#required-at-cutover)**
+  at the 95th percentile in every run.
+
+| SQLite page 1 after lock, median (ms) | A | B | C | D | E | F | G | H |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copy | 2.59 | 3.45 | 3.68 | 3.46 | 4.45 | 4.38 | 3.58 | 2.97 |
+| Pin | 1.73 | 1.73 | 2.15 | 1.86 | 2.34 | 5.27 | 2.20 | 2.10 |
 
 ## Limits
 

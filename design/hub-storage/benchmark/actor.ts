@@ -166,7 +166,8 @@ function offerWork(c: Claimer, n: number, branch: Branch, watermark: number) {
   return { offer, offerId, host };
 }
 
-/** A refusal for stale evidence is retried; any other refusal ends the claim. */
+/** Stale evidence is retried and a contested branch may be lost. Any other
+ * refusal fails the run: it would thin out the admission load unnoticed. */
 const staleEvidence = (result: Decision) =>
   !result.ok && result.code === "stale-evidence";
 
@@ -180,13 +181,13 @@ function claimIssue(
   const id = issueId(n);
   for (let attempt = 0; attempt <= 2; attempt++) {
     const watermark = watermarkOf(c.store, n);
-    if (watermark === undefined) return "gave-up";
+    if (watermark === undefined) throw new Error(`${id} has no evidence`);
     const { offer, offerId, host } = offerWork(c, n, branch, watermark);
     if (staleEvidence(offer.result)) {
       c.retries++;
       continue;
     }
-    if (!offer.result.ok) return "gave-up";
+    ok("offer", offer.result);
     const claim = c.store.act(maintainClaim(c.store.layout, id), (ops) =>
       ops.claimWork({
         hostId: host,
@@ -208,9 +209,8 @@ function claimIssue(
       c.retries++;
       continue;
     }
-    return claim.result.code === "exclusive-target-conflict"
-      ? "lost"
-      : "gave-up";
+    if (claim.result.code === "exclusive-target-conflict") return "lost";
+    ok("claim", claim.result);
   }
   return "gave-up";
 }
@@ -340,6 +340,8 @@ async function main(cfg: ActorConfig) {
   }
   const before = writtenBytes();
   const done = await roles[cfg.role](store, cfg, start);
+  // Taken before the journal is written, which is no part of the load.
+  const written = writtenBytes() - before;
   const summary = Object.fromEntries(
     Object.entries(done.timed as Timed).map(([k, v]) => [k, { sample: v }]),
   );
@@ -348,7 +350,7 @@ async function main(cfg: ActorConfig) {
     done.journal.map((e) => JSON.stringify(e)).join("\n") + "\n",
   );
   console.log(
-    `RESULT ${JSON.stringify({ timed: summary, extra: done.extra, busy: store.busy, written: writtenBytes() - before })}`,
+    `RESULT ${JSON.stringify({ timed: summary, extra: done.extra, busy: store.busy, written })}`,
   );
   store.close();
   process.exit(0);

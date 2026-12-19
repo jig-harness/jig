@@ -357,20 +357,25 @@ function judgeBody(
 const after = (read: Window, change: Window) => read.from > change.to;
 const before = (read: Window, change: Window) => read.to < change.from;
 
-/** An emission must not use a grant older than one that committed before it
- * began, nor contain an item purged before it began. */
-function judgeEmission(
-  e: PageEvent,
-  label: string,
-  grants: Grants,
-  events: JournalEvent[],
-) {
+/** A page or feed must not use a grant older than one that committed before
+ * its emission began. */
+function judgeGrant(e: PageEvent | FeedEvent, label: string, grants: Grants) {
   for (const g of grants.committedBefore(e.viewer, e.window.from))
     if (e.grantRev < g.rev)
       throw new OracleFault(
         "after-narrowing",
         `${label}: emitted with grant ${e.grantRev} after revision ${g.rev} committed`,
       );
+}
+
+/** An emission must not contain an item purged before it began either. */
+function judgeEmission(
+  e: PageEvent,
+  label: string,
+  grants: Grants,
+  events: JournalEvent[],
+) {
+  judgeGrant(e, label, grants);
   for (const p of events)
     if (
       p.k === "purge" &&
@@ -469,6 +474,7 @@ function judgeFeed(
     purges.some((p) => p.id === id && after(e.window, p.window));
   const maybeGone = (id: string) =>
     purges.some((p) => p.id === id && !before(e.window, p.window));
+  judgeGrant(e, label, grants);
   const want = expectedDeltas(e, grants, events, worldAt, maybeGone);
   const got = new Set<string>();
   for (const d of e.deltas) {
@@ -591,8 +597,17 @@ export function verifyJournal(events: JournalEvent[], head: number) {
 }
 
 /** A run that emitted nothing proves nothing: every viewer needs both pages
- * and a feed read, and the narrowed viewer a page under its new grant. */
-export function verifyCoverage(events: JournalEvent[]) {
+ * and a feed read, and the narrowed viewer a page under its new grant. A run
+ * of four seconds or more also has to purge an item and narrow viewer 1. */
+export function verifyCoverage(events: JournalEvent[], seconds: number) {
+  if (
+    seconds >= 4 &&
+    !(
+      events.some((e) => e.k === "purge") &&
+      events.some((e) => e.k === "grant" && e.viewer === 1)
+    )
+  )
+    throw new OracleFault("no-coverage", "no purge or no concurrent narrowing");
   const seen = new Set<string>();
   for (const e of events) {
     if (e.k === "feed") seen.add(`${e.viewer} feed`);
