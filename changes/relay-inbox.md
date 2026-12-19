@@ -8,3 +8,5 @@
   is on by default on a phone.
 - Relay can ask the Hub to hold, stop, release or evaluate work again, and can
   create and revoke short-lived Hub tokens for the command line.
+- When the Hub asks Relay to wait, Relay holds every read until the wait ends
+  and says so, instead of asking again at once.

@@ -222,9 +222,14 @@ export class LiveViewer {
     );
   }
 
+  /**
+   * The Hub counts a person's reads together, so a wait it asked of one holds
+   * them all. A change is still sent: the Hub decides it.
+   */
   #assertRetryReady(): void {
-    if (this.capacityFrom > this.state.now)
-      throw new ViewerError("rate-limited");
+    const remaining = this.#retryUntilLocal - this.#clock.mark();
+    if (remaining > 0)
+      throw new ViewerRefusal("rate-limited", undefined, remaining);
   }
 
   async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
@@ -278,6 +283,7 @@ export class LiveViewer {
     const scopeEpoch = this.#scopeEpoch;
     let cursor: string | undefined;
     for (let page = 0; page < pageLimit; page += 1) {
+      this.#assertRetryReady();
       const sent = this.#clock.mark();
       const reply = await this.#protocol.read(
         "viewer.snapshot",
@@ -414,6 +420,7 @@ export class LiveViewer {
     const connection = this.#loop;
     if (!authority || !readable(kind, phase) || !connection)
       throw new ViewerRefusal("offline");
+    if (csrfToken === undefined) this.#assertRetryReady();
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {
@@ -525,6 +532,7 @@ export class LiveViewer {
   }
 
   async #hello(signal: AbortSignal): Promise<Authority> {
+    this.#assertRetryReady();
     const sent = this.#clock.mark();
     const reply = await this.#protocol.read(
       "viewer.hello",
@@ -577,6 +585,7 @@ export class LiveViewer {
       waitMs: wait ? 30_000 : 0,
     };
     while (true) {
+      this.#assertRetryReady();
       const sent = this.#clock.mark();
       const reply = await this.#protocol.read(
         "viewer.changes",
