@@ -4,9 +4,7 @@
 
 import { Database } from "bun:sqlite";
 import type { DurableFacet, Revision, StateFacet } from "./compare.ts";
-import { hostIdOf, hex } from "./identifiers.ts";
-
-const unhex = (id: string) => Number.parseInt(id, 16);
+import { hex, hostIdOf, unhex } from "./identifiers.ts";
 
 /** The model's word for a stored effect kind; any other kind keeps its own. */
 const EFFECT_KINDS: Record<string, string> = {
@@ -130,17 +128,23 @@ export class StorageReader {
       .get(hostId, grantRev);
   }
 
-  private enabledStorage(db: Database, host: number): number | null {
+  /** The enabled grant revision: null when both partitions record the same
+      disabled revision, and a text that equals no model revision when a
+      partition is missing or they disagree. */
+  private enabledGrant(db: Database, host: number): Revision | null {
     const rows = db
       .query<{ grant_rev: number; enabled: number }, [string]>(
         "SELECT grant_rev,enabled FROM access_revision WHERE p IN ('directory','work') AND subject=?",
       )
       .all(hostIdOf(host));
     const [a, b] = rows;
-    if (rows.length !== 2 || !a || !b) return null;
-    const live =
-      a.enabled === 1 && b.enabled === 1 && a.grant_rev === b.grant_rev;
-    return live ? Number(a.grant_rev) : null;
+    if (rows.length !== 2 || !a || !b)
+      return `grant recorded in ${rows.length} of 2 partitions`;
+    if (a.grant_rev !== b.grant_rev || a.enabled !== b.enabled)
+      return "the directory and work partitions disagree on the grant";
+    return a.enabled === 1
+      ? this.modelRevision(host, Number(a.grant_rev))
+      : null;
   }
 
   liveLeaseExpiry(): number | undefined {
@@ -163,12 +167,10 @@ export class StorageReader {
     const db = this.db;
     const lease = this.liveLease(db);
     return {
-      grants: hosts.map((host) => {
-        const storage = this.enabledStorage(db, host);
-        const mapped =
-          storage === null ? null : this.modelRevision(host, storage);
-        return { host, enabled: mapped };
-      }),
+      grants: hosts.map((host) => ({
+        host,
+        enabled: this.enabledGrant(db, host),
+      })),
       lease: lease ? { attempt: lease.attempt, host: lease.host } : null,
       reservations: this.effectRows(db).map((row) => ({
         id: unhex(row.reservation),

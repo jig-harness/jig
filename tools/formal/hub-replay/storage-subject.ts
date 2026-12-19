@@ -13,6 +13,7 @@ import type {
 } from "../hub-admission-types.ts";
 import { refusal } from "./aliases.ts";
 import type { ReplayCase } from "./cases.ts";
+import { unhex } from "./identifiers.ts";
 import type { DecisionFacet, Observed } from "./compare.ts";
 import {
   STORAGE_ALIASES,
@@ -40,9 +41,9 @@ const need = (value: number | undefined): number => {
 const answer = (result: Result, accepted: string, ctx: StepContext) =>
   result.ok ? { kind: accepted } : refusal(STORAGE_ALIASES, result.code, ctx);
 
-/** The state storage says it settled an effect in. */
-const settledState = (value: unknown) =>
-  isRecord(value) ? String(value.state) : "unknown";
+/** A field of the reply storage gave, as text. */
+const replied = (value: unknown, field: string) =>
+  String(isRecord(value) ? value[field] : undefined);
 
 const HANDLERS: Partial<Record<Operation, Handler>> = {
   "grant.issue": async (w, ctx) =>
@@ -51,16 +52,15 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
     answer(await w.revokeGrant(need(ctx.step.event.host)), "ack", ctx),
   "work.claim": async (w, ctx) => {
     const { event } = ctx.step;
-    return answer(
-      await w.claim(
-        ctx.index,
-        need(event.host),
-        need(event.attempt),
-        need(event.grantRevision),
-      ),
-      "claimed",
-      ctx,
+    const attempt = need(event.attempt);
+    const result = await w.claim(
+      ctx.index,
+      need(event.host),
+      attempt,
+      need(event.grantRevision),
     );
+    const named = result.ok && w.claimNamed(attempt, result.value);
+    return answer(result, named ? "claimed" : "claimed another attempt", ctx);
   },
   "effect.reserve": async (w, ctx) => {
     const {
@@ -78,7 +78,10 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       event.effectKind ?? "launch",
     );
     return result.ok
-      ? { kind: "reserved", reservation: next }
+      ? {
+          kind: "reserved",
+          reservation: unhex(replied(result.value, "reservationId")),
+        }
       : refusal(STORAGE_ALIASES, result.code, ctx);
   },
   "effect.consume": async (w, ctx) => {
@@ -92,7 +95,10 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       need(event.invocation),
     );
     return result.ok
-      ? { kind: "admitted", invocation: need(event.invocation) }
+      ? {
+          kind: "admitted",
+          invocation: unhex(replied(result.value, "invocationId")),
+        }
       : refusal(STORAGE_ALIASES, result.code, ctx);
   },
   "effect.admitted": async (w, ctx) => {
@@ -116,16 +122,15 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       index,
       step: { event },
     } = ctx;
-    const evidence = event.evidence ?? "";
     const result = await w.reconcile(
       index,
       need(event.reservation),
       need(event.invocation),
       need(event.attempt),
-      evidence,
+      event.evidence ?? "",
     );
     return result.ok
-      ? { kind: "settled", state: settledState(result.value), evidence }
+      ? { kind: "settled", state: replied(result.value, "state") }
       : refusal(STORAGE_ALIASES, result.code, ctx);
   },
   "effect.escalate": async (w, ctx) => {

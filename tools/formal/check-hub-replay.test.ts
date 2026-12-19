@@ -348,6 +348,9 @@ test("an unknown case, layer or fault is refused", async () => {
     await expect(
       reproduce(root, "successful_launch", layer, "nope"),
     ).rejects.toThrow("fault nope");
+  await expect(
+    reproduce(root, "uncertain_bare_read", "model", "bareReadSettles"),
+  ).rejects.toThrow("name a control case");
 });
 
 test("the text report names each owed issue, fault, stage and failure", () => {

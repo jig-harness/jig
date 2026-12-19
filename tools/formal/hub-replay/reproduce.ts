@@ -33,7 +33,11 @@ const decisions = (c: ReplayCase) =>
     ),
   );
 
-const model: Layer = async (_root, control, _fault, all) => {
+const model: Layer = async (_root, control, fault, all) => {
+  if (fault !== undefined || control.fault === "none")
+    throw new Error(
+      "The model shows a fault as its own case: name a control case, without --fault",
+    );
   const safe = safeCaseFor(control, all);
   const at = modelDisagreement(control, safe);
   const where = at

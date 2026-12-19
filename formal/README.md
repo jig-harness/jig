@@ -212,8 +212,9 @@ state the Hub serves, the records that survive a crash (read through a separate
 connection) and the effects of that step (an append to the recovery log, counted
 in the log itself, and receipts, handoffs and launches). A layer that cannot
 observe a facet for an operation, or a single field inside one, declares it. The
-report prints each declaration, and an undeclared gap fails the gate. The report
-also prints each refusal code a layer words differently from the model (an
+report prints each declaration, and an undeclared gap fails the gate. It also
+prints the fields of the model's state that no layer is compared on, each with
+the reason or the issue that will build it. The report also prints each refusal code a layer words differently from the model (an
 alias) and each record it keeps another way (a projection). Operations a layer
 has no route for are seeded from the model's earlier state, driven by the
 harness, or owed by the issue that builds them; a case that reaches an owed
@@ -226,10 +227,10 @@ stops the case there:
 | Boundary | The model | Storage |
 |---|---|---|
 | Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
-| Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked. | Refuses `grant-stale`, since a settlement must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
+| Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
 The second boundary records a disagreement that is still open. The protocol
-catalog does not list `grant-stale` as an answer to a settlement, so the work
+catalog does not list `grant-stale` as an answer to either, so the work
 that builds reconciliation
 ([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
 model or storage changes. Until then the gate pins what storage does now.

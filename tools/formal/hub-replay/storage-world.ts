@@ -11,6 +11,7 @@ import type {
   RecoveredHubStorage,
   SourcePosition,
 } from "../../../packages/hub/src/storage/index.ts";
+import { isRecord } from "../../../lib/record.ts";
 import { canonicalDigest } from "../../../packages/hub/src/storage/burn.ts";
 import {
   branch,
@@ -285,6 +286,17 @@ export class StorageWorld {
         grantRevision: revision,
       });
     return result;
+  }
+
+  /** Whether storage's reply names the claim that was asked for. */
+  claimNamed(attempt: number, reply: unknown): boolean {
+    const claim = this.claims.get(attempt);
+    return (
+      isRecord(reply) &&
+      reply.workId === claim?.workId &&
+      reply.leaseId === claim?.leaseId &&
+      reply.attempt === ATTEMPT_NO
+    );
   }
 
   private claimFor(

@@ -3,7 +3,7 @@
   "quint": "0.35.0",
   "model": "formal/quint/replay/hubAdmission.qnt",
   "modelSha256": "a01eb6efcf9f0cdfb298a1a23671a82664f3901286c93e8628dcc0e9be84b74b",
-  "casesSha256": "7133244140f6cb7f66d079571623bc94c4db9190d154422d109aadd1c3917989",
+  "casesSha256": "18cfdddcd692e62e3fb345534f999336df6ff3680692bef868337e4552998be5",
   "cases": [
     {
       "name": "successful_launch",
@@ -448,6 +448,29 @@
         "a6a344fa3f6d3ae4f4fb8e3011fbded2184d4370850de43706ceb7048ac11bc9",
         "8de76682cf9406a67ded501355d3fd78c446be0f4fca780f4c9d000546cacf77",
         "6894453870202c9a8524e4490984697bcd97c5cf544282208da304123f602664"
+      ]
+    },
+    {
+      "name": "rival_after_settlement_live_lease",
+      "fault": "none",
+      "steps": [
+        "1658587ec0719d6afd3d44c61b7d8b43dee82590d0c5655cabda5a9da6c1a258",
+        "cb9f4f6e5e51602183b067a206e6b98a0a7aeeb567bcee269aa2abdbb772f305",
+        "8fd8cf60653b2119d634fbde5b15283b3e17b0c9eb8a0b0ba059ede50e879036",
+        "934961f5b1761ea78aae22bfd103417eaec3e14229aaeceaf73b0db5ed112b81",
+        "a878630fe51b68b1111b1e8e9490384bf41d2ecefe0098c567e502b898da122f",
+        "8aa313c50bc5eac004ff8a4fabf5c674747dbd04c770877dbbb7868aa7f7aab5"
+      ]
+    },
+    {
+      "name": "escalate_after_revocation",
+      "fault": "none",
+      "steps": [
+        "6b203ad17221a369d7727afe27f6b120bb52c622dd29b0c7d9b955581707cee3",
+        "51b44dd9a864fee610ad7a6df935fd6adf3024cb53f18f676c605bda49065607",
+        "5407dbcc050c4a290ac5e71811dc6368f1c2a418ccd33e5e7f39ca2e23be066c",
+        "0f055027dfde5ffc5ea3cfa8fe411559214423f11472d72d20f47224cc1020db",
+        "4e8d04296aa38007a1f986d5280ad07171fbcf8032ffd5a39b3aa80b84775ced"
       ]
     },
     {

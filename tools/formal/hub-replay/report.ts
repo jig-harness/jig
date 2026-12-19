@@ -50,6 +50,9 @@ function allowanceLines(report: GateReport): string[] {
     ...report.fieldGaps.map(
       (g) => `not compared ${g.subject} ${g.facet} ${g.field}: ${g.reason}`,
     ),
+    ...report.modelOnly.map(
+      (m) => `not compared in any layer ${m.field}: ${m.reason}`,
+    ),
   ];
 }
 

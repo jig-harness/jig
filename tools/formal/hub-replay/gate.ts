@@ -16,8 +16,10 @@ import {
   type FaultResult,
   contractFaults,
   modelFaults,
+  STORAGE_FAULTS,
   storageFaults,
 } from "./faults.ts";
+import { MODEL_ONLY } from "./model-only.ts";
 import { storageSubject } from "./storage-subject.ts";
 import type { StorageModule } from "./storage-world.ts";
 import {
@@ -85,6 +87,8 @@ export interface GateReport {
   fieldGaps: ({ subject: string } & FieldGap)[];
   /** Records a layer keeps another way than the model. */
   projections: ({ subject: string } & Projection)[];
+  /** Fields of the model's state no layer is compared on. */
+  modelOnly: readonly { field: string; reason: string }[];
   /** What formal/hub/replay-archive.json should hold. */
   archive: unknown;
   totalMs: number;
@@ -264,12 +268,17 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
       ...(await contractFaults(all, make)),
       ...(await storageFaults(root, all, storage)),
     ];
-    return faults
-      .filter((f) => !f.caught)
-      .map(
-        (f) =>
-          `fault ${f.fault} (${f.layer}) not caught on ${f.case}: ${f.reason}`,
-      );
+    return [
+      ...Object.keys(STORAGE_FAULTS)
+        .filter((fault) => !all.some((c) => c.fault === fault))
+        .map((fault) => `the cases hold no control that shows ${fault}`),
+      ...faults
+        .filter((f) => !f.caught)
+        .map(
+          (f) =>
+            `fault ${f.fault} (${f.layer}) not caught on ${f.case}: ${f.reason}`,
+        ),
+    ];
   });
   let archive: unknown;
   await stage("archive", () => {
@@ -284,6 +293,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
     aliases: subjects.flatMap(aliasLines),
     fieldGaps: subjects.flatMap((s) => s.fieldGaps.map(named(s))),
     projections: subjects.flatMap((s) => s.projections.map(named(s))),
+    modelOnly: MODEL_ONLY,
     archive,
     totalMs: Math.round(performance.now() - started),
     firstFailureMs: failing.length > 0 ? firstFailureAt(stages) : null,

@@ -1,6 +1,6 @@
 {
   "$comment": "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
-  "casesSha256": "7133244140f6cb7f66d079571623bc94c4db9190d154422d109aadd1c3917989",
+  "casesSha256": "18cfdddcd692e62e3fb345534f999336df6ff3680692bef868337e4552998be5",
   "coverage": {
     "successful_launch": {
       "contract": {
@@ -548,6 +548,34 @@
         "status": "full",
         "replayed": 6,
         "total": 6
+      }
+    },
+    "rival_after_settlement_live_lease": {
+      "contract": {
+        "status": "full",
+        "replayed": 6,
+        "total": 6
+      },
+      "storage": {
+        "status": "full",
+        "replayed": 6,
+        "total": 6
+      }
+    },
+    "escalate_after_revocation": {
+      "contract": {
+        "status": "full",
+        "replayed": 5,
+        "total": 5
+      },
+      "storage": {
+        "status": "boundary",
+        "replayed": 5,
+        "total": 5,
+        "boundary": {
+          "step": 4,
+          "name": "settlement refused after revocation"
+        }
       }
     },
     "interleave_expire_after_reserve": {
@@ -1588,8 +1616,7 @@
           "observed": {
             "decision": {
               "kind": "settled",
-              "state": "confirmed-absent",
-              "evidence": "bare-absence-read"
+              "state": "confirmed-absent"
             },
             "state": {
               "grants": [
@@ -2718,8 +2745,7 @@
           "op": "effect.reconcile",
           "decision": {
             "kind": "settled",
-            "state": "confirmed-absent",
-            "evidence": "local-burn-attestation"
+            "state": "confirmed-absent"
           }
         }
       ]

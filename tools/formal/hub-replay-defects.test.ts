@@ -235,6 +235,91 @@ test.each([
   ).rejects.toThrow(/storage successful_launch .*Setup: .* refused nope/);
 });
 
+/** The real storage with one field of a successful reply replaced. */
+function replying(
+  call: "claimWork" | "reserveEffect" | "consumeEffect",
+  change: Record<string, unknown>,
+): StorageModule {
+  return {
+    ...storage,
+    async recoverHubStorage(...args) {
+      const opened = await storage.recoverHubStorage(...args);
+      if (!opened.ok) return opened;
+      const real: (input: never) => Promise<{ ok: boolean }> = opened.value[
+        call
+      ].bind(opened.value);
+      const changed = async (input: never) => {
+        const reply = await real(input);
+        return reply.ok && "value" in reply
+          ? { ...reply, value: { ...Object(reply.value), ...change } }
+          : reply;
+      };
+      return { ...opened, value: { ...opened.value, [call]: changed } };
+    },
+  };
+}
+
+test.each([
+  { call: "claimWork", change: { attempt: 99 }, step: 0 },
+  { call: "claimWork", change: { leaseId: "another" }, step: 0 },
+  { call: "reserveEffect", change: { reservationId: "63" }, step: 1 },
+  { call: "consumeEffect", change: { invocationId: "63" }, step: 2 },
+] as const)(
+  "a reply to $call naming $change differs on the decision",
+  async ({ call, change, step }) => {
+    const run = await replayCase(
+      storageSubject(replying(call, change)),
+      caseNamed("successful_launch"),
+    );
+    expect(firstDifference(run)).toMatchObject({ step, facet: "decision" });
+  },
+);
+
+test("storage that frees the target on settlement admits a rival and differs", async () => {
+  const name = "rival_after_settlement_live_lease";
+  const real = await replayCase(storageSubject(storage), caseNamed(name));
+  expect(real.status).toBe("full");
+  expect(real.steps.flatMap((s) => s.differences)).toEqual([]);
+  const run = await withMutation(
+    [
+      {
+        file: `${STORAGE}/settlement.ts`,
+        find: "UPDATE exclusive_target SET reservation=NULL WHERE",
+        replace: "DELETE FROM exclusive_target WHERE",
+      },
+    ],
+    (module) => replayCase(storageSubject(module), caseNamed(name)),
+  );
+  expect(firstDifference(run)).toMatchObject({
+    step: 5,
+    facet: "decision",
+    expected: { kind: "refused", code: "exclusivity-held" },
+    observed: { kind: "claimed" },
+  });
+});
+
+test("an escalation after the revocation stops at the declared boundary", async () => {
+  const run = await replayCase(
+    storageSubject(storage),
+    caseNamed("escalate_after_revocation"),
+  );
+  expect(run.boundary?.name).toBe("settlement refused after revocation");
+  expect(run.steps.flatMap((s) => s.differences)).toEqual([]);
+});
+
+test("cases without the faulty controls fail the gate", async () => {
+  const report = await runGate({
+    root,
+    cases: cases.filter((c) => c.fault === "none"),
+    writing: true,
+    skip: ["evidence", "contract-cases"],
+  });
+  expect(report.ok).toBe(false);
+  expect(formatReport(report)).toContain(
+    "the cases hold no control that shows bareReadSettles",
+  );
+});
+
 const throwing = () =>
   answering("consumeEffect", async () => {
     throw new Error("the disk is gone");

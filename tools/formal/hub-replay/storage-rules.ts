@@ -260,6 +260,11 @@ export function storageOwed(step: ReplayStep): Owed | undefined {
 /** Fields of the model storage does not keep. */
 export const STORAGE_GAPS: readonly FieldGap[] = [
   {
+    facet: "decision",
+    field: "evidence",
+    reason: "storage answers a settlement with its state, not its evidence",
+  },
+  {
     facet: "durable",
     field: "reservations.evidence",
     reason:
@@ -269,6 +274,12 @@ export const STORAGE_GAPS: readonly FieldGap[] = [
 
 /** Records storage keeps another way than the model. */
 export const STORAGE_PROJECTIONS: readonly Projection[] = [
+  {
+    facets: ["state", "durable"],
+    field: "attempt",
+    reason:
+      "storage numbers attempts within a work order; the replay opens one work order for each of the model's attempts, so the work order names the attempt",
+  },
   {
     facets: ["state", "durable"],
     field: "lease",

@@ -242,6 +242,17 @@ def reconcileWrongAttempt : List Event :=
   [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7,
    reconcile 0 7 2 .localBurnAttestation, reconcile 0 7 1 .localBurnAttestation]
 
+/-- A burn settles the effect while the holder's lease is still live: the
+    target stays with the holder, so a rival claim is refused. -/
+def rivalAfterSettlementLiveLease : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7,
+   reconcile 0 7 1 .localBurnAttestation, claim 2 2 1]
+
+/-- The holder's grant is revoked while its effect is uncertain. The effect
+    still escalates. -/
+def escalateAfterRevocation : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, grantRevoke 1, escalate 0 7]
+
 /-- The launch history the interleavings build on. -/
 def baseLaunch : List Event :=
   [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0]
@@ -292,7 +303,9 @@ def all : List (String × List Event) :=
   , ("settle_after_revocation", settleAfterRevocation)
   , ("settle_after_regrant", settleAfterRegrant)
   , ("escalate_twice", escalateTwice)
-  , ("reconcile_wrong_attempt", reconcileWrongAttempt) ] ++ interleavings
+  , ("reconcile_wrong_attempt", reconcileWrongAttempt)
+  , ("rival_after_settlement_live_lease", rivalAfterSettlementLiveLease)
+  , ("escalate_after_revocation", escalateAfterRevocation) ] ++ interleavings
 
 /-! ## What the real transition decides -/
 
@@ -441,6 +454,11 @@ example : lastDecision {} (escalateTwice.take 4) = .escalated ∧
 example : lastDecision {} (reconcileWrongAttempt.take 5) =
       .refused .reconciliationProofInvalid ∧
     lastDecision {} reconcileWrongAttempt = .settled .absentByBurn := by decide
+
+example : lastDecision {} (rivalAfterSettlementLiveLease.take 5) = .settled .absentByBurn ∧
+    lastDecision {} rivalAfterSettlementLiveLease = .refused .exclusivityHeld := by decide
+
+example : lastDecision {} escalateAfterRevocation = .escalated := by decide
 
 /-- The lease expires after the reservation: the consume is refused. -/
 example : lastDecision {} ((interleave 2 [expire]).take 4) = .refused .leaseLost := by decide
