@@ -8,7 +8,7 @@ module hubPublication {
     holder: int,         // attempt holding the branch lease, 0 = free
     expired: bool,       // the holder's lease ran out
     proposal: int,       // attempt whose patch digest is recorded, 0 = none
-    permit1: str,        // permission of attempt 1: none, reserved, consumed
+    permit1: str,        // permission of attempt 1: none, reserved, expired, consumed
     permit2: str,        // permission of attempt 2
     inFlight: int,       // admitted sends that neither landed nor were fenced
     landed: int,         // times the bound operation reached the destination
@@ -17,6 +17,7 @@ module hubPublication {
     settled: bool,       // the operation landed and its outcome is confirmed
     doubleConsume: bool, // a permission admitted a second handoff
     noProposalAdmit: bool, // a push was admitted without its recorded proposal
+    expiredAdmit: bool,  // a handoff was admitted from an expired reservation
   }
 
   var s: State
@@ -24,7 +25,7 @@ module hubPublication {
   action init = s' = {
     holder: 0, expired: false, proposal: 0, permit1: "none", permit2: "none",
     inFlight: 0, landed: 0, unresolved: 0, observedAbsent: false, settled: false,
-    doubleConsume: false, noProposalAdmit: false,
+    doubleConsume: false, noProposalAdmit: false, expiredAdmit: false,
   }
 
   def permitOf(a: int): str = if (a == 1) s.permit1 else s.permit2
@@ -47,6 +48,19 @@ module hubPublication {
     s' = { ...s, expired: true },
   }
 
+  // An unconsumed reservation reaches its expiry instant. The safe form
+  // refuses to consume it; the faulty form admits the handoff anyway.
+  action expireReservation = {
+    nondet a = Set(1, 2).oneOf()
+    all {
+      permitOf(a) == "reserved",
+      s' = if (a == 1)
+        { ...s, permit1: "expired" }
+      else
+        { ...s, permit2: "expired" },
+    }
+  }
+
   // A proposal binds the holder's patch before any push is admitted.
   action propose = all {
     s.holder != 0, s.proposal != s.holder,
@@ -60,9 +74,9 @@ module hubPublication {
   }
 
   // Consuming a permission records the possibly-sent mark durably before the
-  // transport handoff. The safe form needs a reserved permission, a live lease
-  // and a matching proposal; the faulty forms deliver the same receipt twice
-  // or admit without the proposal.
+  // transport handoff. The safe form needs a reserved unexpired permission, a
+  // live lease and a matching proposal; the faulty forms consume an expired
+  // reservation, deliver the same receipt twice or admit without the proposal.
   action consume(strictPermit: bool, needProposal: bool): bool = {
     nondet a = Set(1, 2).oneOf()
     all {
@@ -78,6 +92,7 @@ module hubPublication {
         unresolved: a,
         doubleConsume: s.doubleConsume or permitOf(a) == "consumed",
         noProposalAdmit: s.noProposalAdmit or s.proposal != a,
+        expiredAdmit: s.expiredAdmit or permitOf(a) == "expired",
       },
     }
   }
@@ -119,17 +134,19 @@ module hubPublication {
     },
   }
 
-  action rest = any { expire, propose, reserve, land, readAbsent, fence }
+  action rest = any { expire, expireReservation, propose, reserve, land, readAbsent, fence }
   action step = any { rest, acquire(true), consume(true, true), settle(true) }
   action rivalAfterExpiry = any { rest, acquire(false), consume(true, true), settle(true) }
   action duplicateReceipt = any { rest, acquire(true), consume(false, true), settle(true) }
   action blindAbsentRetry = any { rest, acquire(true), consume(true, true), settle(false) }
   action noProposal = any { rest, acquire(true), consume(true, false), settle(true) }
+  action expiredReservation = any { rest, acquire(true), consume(false, true), settle(true) }
 
   val atMostOneLanding = s.landed <= 1
   val oneHandoffPerPermission = not(s.doubleConsume)
   val admittedOnlyWithProposal = not(s.noProposalAdmit)
-  val safe = atMostOneLanding and oneHandoffPerPermission and admittedOnlyWithProposal
+  val admittedOnlyUnexpired = not(s.expiredAdmit)
+  val safe = atMostOneLanding and oneHandoffPerPermission and admittedOnlyWithProposal and admittedOnlyUnexpired
 
   // Useful completion: one attempt's send landed and its outcome settled.
   val completed = s.landed == 1 and s.settled

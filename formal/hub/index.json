@@ -413,12 +413,12 @@
       "model": {
         "path": "formal/quint/hub/publication.qnt",
         "module": "hubPublication",
-        "sha256": "3839dfe2b426db2c565ed3cc7186fe098596b112f4a4ec9e5eb1de694547cfb0"
+        "sha256": "cea17b4c080c12e82168d76339e2a7628602dea64f3e4099d6a4e898296caeaf"
       },
       "bounds": {
         "maxSteps": 12,
         "actors": "two attempts, one shared branch and one destination",
-        "values": "permissions none, reserved or consumed; at most two sends in flight"
+        "values": "permissions none, reserved, expired or consumed; at most two sends in flight"
       },
       "assumptions": [
         {
@@ -430,6 +430,11 @@
           "id": "A-destination",
           "text": "The destination either lands a send or, once fenced, refuses it; a read while a send is in flight proves nothing.",
           "testedAt": "planned: controlled external peer in the replay (#3521)"
+        },
+        {
+          "id": "A-reservation-clock",
+          "text": "An unconsumed reservation expires at its recorded expiry instant on the hub's clock.",
+          "testedAt": "planned: controlled-clock replay (#3521)"
         }
       ],
       "transitions": [
@@ -451,6 +456,13 @@
           "operations": [],
           "assumption": "A-lease-clock",
           "note": "The holder's lease expires."
+        },
+        {
+          "action": "expireReservation",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-reservation-clock",
+          "note": "An unconsumed reservation reaches its expiry instant."
         },
         {
           "action": "propose",
@@ -547,12 +559,19 @@
           "kind": "driver",
           "operations": [],
           "note": "The faulty driver: a push is admitted without its recorded proposal."
+        },
+        {
+          "action": "expiredReservation",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an expired reservation is consumed instead of refused."
         }
       ],
       "safety": [
         "atMostOneLanding",
         "oneHandoffPerPermission",
-        "admittedOnlyWithProposal"
+        "admittedOnlyWithProposal",
+        "admittedOnlyUnexpired"
       ],
       "witness": "notCompleted",
       "faults": [
@@ -579,6 +598,12 @@
           "fault": "Admit a push before its proposal is recorded.",
           "step": "noProposal",
           "invariant": "admittedOnlyWithProposal"
+        },
+        {
+          "id": "expired-reservation",
+          "fault": "Admit a handoff from an expired unconsumed reservation.",
+          "step": "expiredReservation",
+          "invariant": "admittedOnlyUnexpired"
         }
       ],
       "proof": {
@@ -1278,8 +1303,7 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "829054d127b1617d82d8735ed02a8e494ebcbc972d931e18ddaff9dd16635847",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "review-pages"],
-      "unchangedReason": "Recording and returning the reservation expiry instant only narrows when a reservation can be consumed; the access, publication, recovery and review-pages models abstract reservation lifetime and already bound each permission to one handoff."
+      "rules": ["access", "publication", "recovery", "review-pages"]
     },
     {
       "id": "OP-EFF-02",
@@ -1295,8 +1319,7 @@
         "publication",
         "review-pages",
         "source-intake"
-      ],
-      "unchangedReason": "Refusing an expired unconsumed reservation as reservation-expired before the remaining admission checks adds a refusal, not a transition; the models already admit consume only from a live reservation in the safe form, so the handoff, page-order, access and recovery invariants stay unchanged."
+      ]
     },
     {
       "id": "OP-EFF-03",
