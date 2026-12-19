@@ -600,4 +600,62 @@ describe("an ordinary call", () => {
       },
     });
   });
+
+  test("a reservation answered after the bounded turns is refunded instead of stranded", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const gate = Promise.withResolvers<void>();
+    const budget = {
+      ...harness.budget,
+      reserve: async (
+        attempt: Parameters<typeof harness.budget.reserve>[0],
+      ) => {
+        await gate.promise;
+        return harness.budget.reserve(attempt);
+      },
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    expect(result.ok ? null : result.failure.reconciliation).toMatchObject({
+      code: "budget-unavailable",
+      reservationId: null,
+      sent: false,
+      request: { key: TRACKER, kind: "call", cost: 1 },
+    });
+    gate.resolve();
+    await harness.clock.advance(0);
+    expect(harness.budget.charged()).toBe(0);
+    expect(harness.budget.ledger()[0]?.state).toBe("refunded");
+  });
+
+  test("an unacknowledged reserve's request carries its own identity for reconciliation", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const budget = {
+      ...harness.budget,
+      reserve: () => new Promise<never>(() => undefined),
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    const reconciliation = result.ok
+      ? undefined
+      : result.failure.reconciliation;
+    expect(reconciliation?.request?.requestId).toEqual(expect.any(String));
+    if (reconciliation?.request === undefined) return;
+    const settled = await harness.budget.settleRequest(
+      reconciliation.request.requestId,
+      { sent: false },
+    );
+    expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
+  });
 });

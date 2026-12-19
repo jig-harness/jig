@@ -209,4 +209,41 @@ describe("time trust", () => {
     const fractional = createScriptedClock({ wallMs: 1.5 });
     expect(createTimeTrust(fractional, options).check().ok).toBe(false);
   });
+
+  test("an invalid elapsed reading fails closed and settles before trust returns", () => {
+    const time = { wall: 1_000, mono: 1_000 };
+    const clock = {
+      wallMs: () => time.wall,
+      monotonicMs: () => time.mono,
+      sleep: () => new Promise<"elapsed">(() => undefined),
+      sample: () => 0,
+    };
+    const trust = createTimeTrust(clock, options);
+    time.wall += 60_000;
+    time.mono = Number.NaN;
+    expect(trust.check().ok).toBe(false);
+    time.wall = 61_000;
+    time.mono = 7_000;
+    expect(trust.check().ok).toBe(false);
+    time.wall = 61_000 + options.settleMs;
+    time.mono = 7_000 + options.settleMs;
+    expect(trust.check().ok).toBe(true);
+  });
+
+  test("invalid trust options fail closed", () => {
+    const clock = createScriptedClock();
+    expect(
+      createTimeTrust(clock, { ...options, acceptedSkewMs: Number.NaN }).check()
+        .ok,
+    ).toBe(false);
+    expect(
+      createTimeTrust(clock, { ...options, acceptedSkewMs: -1 }).check().ok,
+    ).toBe(false);
+    expect(
+      createTimeTrust(clock, { ...options, settleMs: Number.NaN }).check().ok,
+    ).toBe(false);
+    expect(
+      createTimeTrust(clock, { ...options, settleMs: -1 }).check().ok,
+    ).toBe(false);
+  });
 });

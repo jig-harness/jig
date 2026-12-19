@@ -31,7 +31,6 @@ import {
 } from "./clock.ts";
 import { type Outcome, failed, ok } from "./outcome.ts";
 import type {
-  AttemptKind,
   AttemptRequest,
   BudgetRefusal,
   BudgetRefusalCode,
@@ -89,8 +88,8 @@ type CallFailureCode =
 
 /**
  * A budget operation that did not complete, with what reconciles it: settle
- * the same reservation again, or settle the request whose reserve was never
- * acknowledged.
+ * the same reservation again (`reservationId`), or settle the request by its
+ * own `requestId` with `settleRequest` when no reservation was acknowledged.
  */
 export interface UnsettledBudget {
   readonly code: "budget-unavailable" | "reservation-unknown";
@@ -142,6 +141,8 @@ export interface CallRequest<Value> {
   readonly key: string;
   readonly cost: number;
   readonly deadline: Deadline;
+  /** The caller's own attempt identity; generated when omitted. */
+  readonly requestId?: string;
   readonly send: (input: {
     destination: string;
     deadline: Deadline;
@@ -150,6 +151,13 @@ export interface CallRequest<Value> {
 
 /** Microtask turns a late reservation answer may use to be refunded before the call returns. */
 const LATE_RESERVE_TURNS = 512;
+let nextAttemptId = 1;
+
+function newRequestId(): string {
+  const id = `attempt-${nextAttemptId}`;
+  nextAttemptId += 1;
+  return id;
+}
 
 /**
  * A reserve whose acknowledgement never arrived is reported as bounded
@@ -159,12 +167,11 @@ const LATE_RESERVE_TURNS = 512;
  */
 async function unacknowledgedReserve(
   deps: GovernedDependencies,
-  key: string,
-  kind: AttemptKind,
-  cost: number,
+  request: AttemptRequest,
   late: Promise<Bound<Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>>>,
 ): Promise<UnsettledBudget | null> {
   let answered = false;
+  let waiting = true;
   let answer: Bound<
     Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>
   > | null = null;
@@ -174,16 +181,23 @@ async function unacknowledgedReserve(
     if (answered) return;
     answered = true;
     answer = settled;
+    // The bounded window has ended, so the late answer is refunded here
+    // instead of being left charged with no way back.
+    if (!waiting && settled.kind === "done" && settled.value.ok) {
+      const cleanup = startDeadline(deps.clock, { allowancesMs: [0] });
+      void releaseUnsent(deps, cleanup, settled.value.value);
+    }
   };
   void late.then(settleLate);
   for (let turn = 0; turn < LATE_RESERVE_TURNS && !answered; turn += 1)
     await Promise.resolve();
+  waiting = false;
   if (!answered || answer === null)
     return {
       code: "budget-unavailable",
       reservationId: null,
       sent: false,
-      request: { key, kind, cost },
+      request,
     };
   const settled = answer as Bound<
     Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>
@@ -399,26 +413,18 @@ type ReserveResult =
 
 async function reserveOnBudget(
   deps: GovernedDependencies,
-  key: string,
-  kind: AttemptKind,
-  cost: number,
+  request: AttemptRequest,
   deadline: Deadline,
 ): Promise<ReserveResult> {
   const reserved = await bounded(deps.clock, deadline, (signal) =>
-    deps.budget.reserve({ key, kind, cost }, signal),
+    deps.budget.reserve(request, signal),
   );
   if (reserved.kind === "cancelled" || reserved.kind === "deadline")
     return {
       ok: false,
       code: interrupted(reserved.kind, INTERRUPT),
       resetAtMs: null,
-      reconciliation: await unacknowledgedReserve(
-        deps,
-        key,
-        kind,
-        cost,
-        reserved.late,
-      ),
+      reconciliation: await unacknowledgedReserve(deps, request, reserved.late),
     };
   if (reserved.kind === "threw")
     return {
@@ -443,9 +449,12 @@ async function reserveCall(
 ): Promise<CallOutcome<Reservation>> {
   const reserved = await reserveOnBudget(
     deps,
-    request.key,
-    "call",
-    request.cost,
+    {
+      key: request.key,
+      kind: "call",
+      cost: request.cost,
+      requestId: request.requestId ?? newRequestId(),
+    },
     request.deadline,
   );
   if (reserved.ok) return ok(reserved.reservation);
@@ -563,6 +572,8 @@ export interface ProbeRequest {
   readonly key: string;
   /** The identity of the probe's owner. */
   readonly owner: string;
+  /** The caller's own attempt identity; generated when omitted. */
+  readonly requestId?: string;
   readonly coordinatorFence: number;
   /** The coordinator's current fence, read again just before the send. */
   readonly currentFence: () => number;
@@ -664,9 +675,12 @@ async function reserveProbe(
 ): Promise<ProbeOutcome<Reservation>> {
   const reserved = await reserveOnBudget(
     deps,
-    request.key,
-    "probe",
-    request.cost,
+    {
+      key: request.key,
+      kind: "probe",
+      cost: request.cost,
+      requestId: request.requestId ?? newRequestId(),
+    },
     deadline,
   );
   if (reserved.ok) return ok(reserved.reservation);

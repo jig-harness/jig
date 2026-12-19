@@ -5,11 +5,16 @@
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
 // that wall time, and only a bounded number of settled reservations keep their record.
 import type { HubClock, TimeTrust } from "../core/clock.ts";
-import { failed, ok } from "../core/outcome.ts";
-import type { AttemptKind, OutboundBudget } from "../core/outbound-budget.ts";
+import { type Outcome, failed, ok } from "../core/outcome.ts";
+import type {
+  AttemptKind,
+  OutboundBudget,
+  Settlement,
+} from "../core/outbound-budget.ts";
 
 export interface LedgerEntry {
   readonly id: string;
+  readonly requestId: string;
   readonly key: string;
   readonly kind: AttemptKind;
   readonly cost: number;
@@ -44,6 +49,8 @@ export function createMemoryBudget(options: {
       ? options.maxRetainedReservations
       : DEFAULT_RETAINED;
   const entries = new Map<string, LedgerEntry>();
+  // Each retained request identity to its reservation id.
+  const byRequest = new Map<string, string>();
   // The reservations whose cost sits in the current balance.
   const counted = new Set<string>();
   let chargedUnits = 0;
@@ -67,8 +74,15 @@ export function createMemoryBudget(options: {
     const now = options.clock.wallMs();
     if (!Number.isSafeInteger(now) || now < resetAtMs) return;
     refilled = true;
+    // Settled charges from the old window clear; a reservation still waiting
+    // to settle stays charged against the new window, so its late settlement
+    // cannot spend the window again and the window cannot be spent unseen.
     chargedUnits = 0;
-    counted.clear();
+    for (const id of [...counted]) {
+      const entry = entries.get(id);
+      if (entry?.state === "reserved") chargedUnits += entry.cost;
+      else counted.delete(id);
+    }
     // The next window's reset is unknown, so none is advertised.
     resetAtMs = undefined;
   }
@@ -80,6 +94,7 @@ export function createMemoryBudget(options: {
       if (entries.size <= retained) break;
       if (entry.state === "reserved") continue;
       entries.delete(id);
+      byRequest.delete(entry.requestId);
     }
   }
 
@@ -87,6 +102,22 @@ export function createMemoryBudget(options: {
     return resetAtMs !== undefined && options.clock !== undefined
       ? resetAtMs
       : null;
+  }
+
+  function settleOne(
+    reservationId: string,
+    settlement: Settlement,
+  ): Outcome<{ firstSettlement: boolean }, "reservation-unknown"> {
+    const entry = entries.get(reservationId);
+    if (entry === undefined) return failed("reservation-unknown");
+    if (entry.state !== "reserved") return ok({ firstSettlement: false });
+    const state = settlement.sent ? "sent" : "refunded";
+    entries.set(reservationId, { ...entry, state });
+    if (counted.has(reservationId)) {
+      counted.delete(reservationId);
+      if (state === "refunded") chargedUnits -= entry.cost;
+    }
+    return ok({ firstSettlement: true });
   }
 
   return {
@@ -98,6 +129,14 @@ export function createMemoryBudget(options: {
     reserve(request) {
       refill();
       if (
+        typeof request.requestId !== "string" ||
+        request.requestId.length === 0 ||
+        byRequest.has(request.requestId)
+      )
+        return Promise.resolve(
+          failed("budget-unavailable", { resetAtMs: nextReset() }),
+        );
+      if (
         !Number.isSafeInteger(request.cost) ||
         request.cost < 0 ||
         chargedUnits + request.cost > options.capacity
@@ -107,13 +146,16 @@ export function createMemoryBudget(options: {
         );
       const id = `reservation-${nextId}`;
       nextId += 1;
-      entries.set(id, {
+      const entry: LedgerEntry = {
         id,
+        requestId: request.requestId,
         key: request.key,
         kind: request.kind,
         cost: request.cost,
         state: "reserved",
-      });
+      };
+      entries.set(id, entry);
+      byRequest.set(entry.requestId, id);
       counted.add(id);
       chargedUnits += request.cost;
       trim();
@@ -121,18 +163,14 @@ export function createMemoryBudget(options: {
     },
     settle(reservationId, settlement) {
       refill();
-      const entry = entries.get(reservationId);
-      if (entry === undefined)
+      return Promise.resolve(settleOne(reservationId, settlement));
+    },
+    settleRequest(requestId, settlement) {
+      refill();
+      const reservationId = byRequest.get(requestId);
+      if (reservationId === undefined)
         return Promise.resolve(failed("reservation-unknown"));
-      if (entry.state !== "reserved")
-        return Promise.resolve(ok({ firstSettlement: false }));
-      const state = settlement.sent ? "sent" : "refunded";
-      entries.set(reservationId, { ...entry, state });
-      if (counted.has(reservationId)) {
-        counted.delete(reservationId);
-        if (state === "refunded") chargedUnits -= entry.cost;
-      }
-      return Promise.resolve(ok({ firstSettlement: true }));
+      return Promise.resolve(settleOne(reservationId, settlement));
     },
   };
 }

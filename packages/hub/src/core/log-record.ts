@@ -60,6 +60,7 @@ export interface Projection {
 }
 
 const MAX_FIELDS = 16;
+const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const EVENT = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
 const TRACE_ID = /^[0-9a-f]{32}$/;
 const SPAN_ID = /^[0-9a-f]{16}$/;
@@ -131,6 +132,13 @@ type DeclaredEvent = {
   readonly schema: LogEventSchema;
 };
 
+function validLevel(value: unknown): LogLevel | null {
+  return typeof value === "string" &&
+    (LEVELS as readonly string[]).includes(value)
+    ? (value as LogLevel)
+    : null;
+}
+
 function declaredEvent(
   input: unknown,
   events: LogEventRegistry,
@@ -171,8 +179,10 @@ export function projectLogRecord(
   atMs: number,
   events: LogEventRegistry,
 ): Projection {
+  const level = validLevel(input.level);
   const declared = declaredEvent(input.event, events);
-  if (declared === null) return { entry: null, droppedFields: 0 };
+  if (level === null || declared === null)
+    return { entry: null, droppedFields: 0 };
   const { fields, droppedFields } = projectFields(
     declared.schema,
     input.fields,
@@ -182,7 +192,7 @@ export function projectLogRecord(
   return {
     entry: {
       atMs: Number.isSafeInteger(atMs) ? atMs : 0,
-      level: input.level,
+      level,
       event: declared.event,
       ...(traceId === undefined ? {} : { traceId }),
       ...(spanId === undefined ? {} : { spanId }),

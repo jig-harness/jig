@@ -237,6 +237,20 @@ describe("bounded logger", () => {
     expect(batches[0]?.[0]?.fields).toEqual({ count: 1 });
   });
 
+  test("rejects a level outside the four allowed literals without echoing it", async () => {
+    const clock = createScriptedClock();
+    const { writer, batches } = scriptedWriter();
+    const logger = createBoundedLogger({ clock, writer, events: EVENTS });
+    logger.log({
+      level: "password=hunter2" as unknown as LogInput["level"],
+      event: "hub.x",
+      fields: { count: 1 },
+    });
+    await logger.idle();
+    expect(logger.stats()).toMatchObject({ rejected: 1, written: 0 });
+    expect(batches).toHaveLength(0);
+  });
+
   test("a single record larger than the byte cap is dropped instead of exceeding it", async () => {
     const clock = createScriptedClock();
     const { writer, batches } = scriptedWriter();

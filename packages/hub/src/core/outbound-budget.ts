@@ -12,6 +12,8 @@ export interface AttemptRequest {
   readonly kind: AttemptKind;
   /** The cost in the budget's own whole units. */
   readonly cost: number;
+  /** The caller's own unique identity for this attempt, to reconcile its reserve. */
+  readonly requestId: string;
 }
 
 export interface Reservation {
@@ -43,6 +45,22 @@ export interface OutboundBudget {
    */
   settle(
     reservationId: string,
+    settlement: Settlement,
+    signal?: AbortSignal,
+  ): Promise<
+    Outcome<
+      { firstSettlement: boolean },
+      "reservation-unknown" | "budget-unavailable"
+    >
+  >;
+  /**
+   * Settle the reservation reserved for `requestId`: a reserve whose answer
+   * was lost is reconciled by the caller's own attempt identity, so identical
+   * attempts never settle each other. Unknown when no reservation for that
+   * request is retained.
+   */
+  settleRequest(
+    requestId: string,
     settlement: Settlement,
     signal?: AbortSignal,
   ): Promise<

@@ -132,32 +132,53 @@ export interface TimeTrust {
 
 /**
  * Compare how far wall time and elapsed time moved between two checks. A
- * step beyond the accepted skew, either way, or a wall time that is not a
- * positive whole number marks time untrusted until `settleMs` of elapsed
- * time has passed without another step.
+ * step beyond the accepted skew, either way, a wall time that is not a
+ * positive whole number, or an elapsed reading that is not a finite
+ * non-negative number marks time untrusted until `settleMs` of elapsed
+ * time has passed without another step. Invalid options fail closed.
  */
 export function createTimeTrust(
   clock: HubClock,
   options: TimeTrustOptions,
 ): TimeTrust {
-  let lastWall = clock.wallMs();
-  let lastMono = clock.monotonicMs();
+  const validOptions =
+    Number.isFinite(options.acceptedSkewMs) &&
+    options.acceptedSkewMs >= 0 &&
+    Number.isFinite(options.settleMs) &&
+    options.settleMs >= 0;
+  const validWall = (wall: number) => Number.isSafeInteger(wall) && wall > 0;
+  const validMono = (mono: number) => Number.isFinite(mono) && mono >= 0;
+  let lastWall = validOptions ? clock.wallMs() : 0;
+  let lastMono = validOptions ? clock.monotonicMs() : 0;
+  let haveBaseline = validOptions && validWall(lastWall) && validMono(lastMono);
+  let settleAfterInvalid = false;
   let untrustedUntilMono = Number.NEGATIVE_INFINITY;
   return {
     check() {
+      if (!validOptions) return failed("time-untrusted");
       const wall = clock.wallMs();
       const mono = clock.monotonicMs();
-      const validWall = Number.isSafeInteger(wall) && wall > 0;
+      const wallOk = validWall(wall);
+      if (!validMono(mono)) {
+        // An invalid elapsed reading cannot be measured against a step:
+        // fail closed and settle the anomaly on the next valid reading.
+        settleAfterInvalid = true;
+        return failed("time-untrusted");
+      }
+      if (!haveBaseline || settleAfterInvalid) {
+        haveBaseline = true;
+        settleAfterInvalid = false;
+        lastWall = wall;
+        lastMono = mono;
+        untrustedUntilMono = mono + options.settleMs;
+        return failed("time-untrusted");
+      }
       const skew = Math.abs(wall - lastWall - (mono - lastMono));
-      if (!validWall || skew > options.acceptedSkewMs)
+      if (!wallOk || skew > options.acceptedSkewMs)
         untrustedUntilMono = mono + options.settleMs;
       lastWall = wall;
       lastMono = mono;
-      if (
-        !validWall ||
-        mono < untrustedUntilMono ||
-        skew > options.acceptedSkewMs
-      )
+      if (!wallOk || mono < untrustedUntilMono || skew > options.acceptedSkewMs)
         return failed("time-untrusted");
       return ok(true);
     },
