@@ -430,12 +430,53 @@ jobs:
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
         run: bun run test tools/formal/check-formal.test.ts
+      # The bounded models fetch Quint's Rust evaluator and Apalache from
+      # GitHub releases, whose unauthenticated API is rate-limited. Keep the
+      # fetched tools between runs, keyed by the pinned versions in the index.
+      - name: Restore the pinned Quint and Apalache tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.quint
+          key: quint-${{ runner.os }}-${{ hashFiles('formal/hub/index.json') }}
+      # The bounded models need Java 21 (the runner's preinstalled Temurin) and
+      # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
+      # missing runtime fail the job instead of skipping the checks, and keeps
+      # the real runs to this job rather than the gate set's test legs.
+      - name: Check the hosted Hub's bounded models
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun tools/formal/check-hub-models.ts
+      - name: Test the bounded-model checker against real faults
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          # Each suite runs four checks at once against its own Apalache
+          # server, so two suites at a time keep the job to a few JVMs.
+          bun run test --parallel=2 tools/formal/hub-models/run
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selection-audit-results-formal-proofs
           path: ${{ runner.temp }}/selection-audit-results
+          if-no-files-found: ignore
+          retention-days: 7
+      # The run record, its tool and model digests, bounds and counterexample
+      # traces let another developer reproduce a failing check.
+      - name: Upload the model run record and traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-model-run-record
+          path: .context/hub-models
+          # The record and traces sit under a dot-prefixed directory, which the
+          # uploader skips unless told otherwise.
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 

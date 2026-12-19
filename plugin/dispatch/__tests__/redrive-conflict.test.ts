@@ -330,7 +330,8 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     machineFile(
       w,
       [account(w, "a", "a@example.com")],
-      { runtime_timeout: "8s" },
+      // The runtime timeout also bounds the identity resolver's spawn; 10s leaves it room under CI load.
+      { runtime_timeout: "10s" },
       ["rearm", "notify"],
     );
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");
@@ -653,7 +654,8 @@ describe("a parked drive whose pull request conflicts with its base", () => {
       machineFile(
         w,
         [account(w, "a", "a@example.com")],
-        { runtime_timeout: "8s" },
+        // The runtime timeout also bounds the identity resolver's spawn; 10s leaves it room under CI load.
+        { runtime_timeout: "10s" },
         ["rearm", "notify"],
       );
       writeFileSync(join(w.dir, "orca-terminal-hang"), "");

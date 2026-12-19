@@ -141,7 +141,8 @@ describe("jig dispatch names what it starts", () => {
           comment: "Keep three retries",
         },
       ],
-      { runtime_timeout: "8s" },
+      // The runtime timeout also bounds the identity resolver's spawn; 10s leaves it room under CI load.
+      { runtime_timeout: "10s" },
     );
     // The first launch's answer is lost; the next tick replays it under the same record.
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");

@@ -381,8 +381,17 @@ reviewed schemas and the generated validators, which must agree.
 Review covers what the checks cannot judge: which release line a package
 belongs to, the quality of a replay's assertions and its case counts.
 
+Bounded [Quint](../GLOSSARY.md#quint) models of the required rules exist
+under `formal/quint/hub/`, registered with their operations, transitions,
+assumptions, bounds, seeded faults, owed proofs and owed replays in
+`formal/hub/index.json`. `bun tools/formal/check-hub-models.ts` rejects
+missing mappings, moved or changed models and operations, timeouts and
+inconclusive runs, and records a run with tool versions, model digests,
+bounds and counterexample traces ([how to run it](../formal/README.md)).
+The proofs, replay adapters and the Turborepo `model-check` task remain.
+
 Still to come are the real packages, the workflow inventory, the `prove`
-and `model-check` tasks, release verification, signing and publication,
+task, release verification, signing and publication,
 and the nightly measurements of missed tasks, cold and warm times and
 the slowest chain.
 
