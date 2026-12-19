@@ -1,7 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -10,57 +9,28 @@ import {
   gatedWriter,
   orderedPartitions,
 } from "../../packages/hub/src/storage/connection.ts";
-import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import {
-  type ExclusiveTarget,
-  type HubStorage,
   type ListenerStorageConfig,
   openHubStorage,
   repoPartition,
   type SourcePosition,
-  trackerPartition,
-  type WorkClaim,
 } from "../../packages/hub/src/storage/index.ts";
-
-const instance = {
-  instanceId: "sample",
-  generation: 1,
-  manifestDigest: "manifest",
-};
-
-function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "jig-hub-storage-"));
-  const config = { databasePath: join(dir, "hub.sqlite"), instance };
-  const db = new Database(config.databasePath, { create: true });
-  migrateHub(db);
-  db.exec(`
-    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
-    INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),
-      ('work','work',0,NULL,NULL),
-      ('host:runner','host',0,NULL,NULL),('tracker:tracker','tracker',0,NULL,NULL)`);
-  db.query("INSERT INTO partition_head VALUES (?, 'repo', 0, NULL, NULL)").run(
-    repoPartition("forge", "repository"),
-  );
-  return {
-    config,
-    db,
-    dir,
-    [Symbol.dispose]() {
-      db.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-const observation = {
-  sourceInstanceId: "tracker",
-  itemId: "item",
-  sourceRevision: 1,
-  observedAtMs: 100,
-  state: "open",
-} as const;
-
-const trusted = { trust: "trusted", coverage: "complete" } as const;
+import {
+  accepted,
+  assignment,
+  branch,
+  claimInput,
+  fixture,
+  grant,
+  host,
+  instance,
+  observation,
+  offer,
+  propagate,
+  sourcePosition,
+  trusted,
+  unchanged,
+} from "./hub-storage-fixture.ts";
 
 test("refuses a foreign instance, absent bootstrap heads and unsafe stored integers", () => {
   using f = fixture();
@@ -176,118 +146,6 @@ test("rolls back the source record, fence, refresh obligation and head together"
   expect(store.partitionHead("tracker:tracker")?.sequence).toBe(1);
 });
 
-const accepted = { ok: true, changed: true } as const;
-const unchanged = { ok: true, changed: false } as const;
-const host = { hostId: "runner", boot: "boot", grantRevision: 1, nowMs: 200 };
-const grant = {
-  subject: host.hostId,
-  revision: host.grantRevision,
-  incarnation: host.boot,
-  enabled: true,
-  expiresAtMs: 10_000,
-  scopeDigest: "scope",
-  scope: ["target"],
-  destinations: ["work", "host:runner"],
-  actor: "admin",
-  recordedAtMs: 100,
-};
-const branch = {
-  kind: "branch",
-  sourceInstanceId: "forge",
-  repositoryId: "repository",
-  ref: "refs/heads/topic",
-} as const;
-const assignment = {
-  kind: "tracker-assignment",
-  sourceInstanceId: "tracker",
-  workspaceId: "workspace",
-  itemId: "item",
-} as const;
-
-function propagate(store: HubStorage, destination: string) {
-  const input = {
-    subject: grant.subject,
-    revision: grant.revision,
-    destination,
-  };
-  expect(store.applyDirectoryGrant(input)).toEqual(accepted);
-  expect(store.confirmDirectoryGrant(input, 110)).toEqual(accepted);
-}
-
-function sourcePosition(store: HubStorage): SourcePosition {
-  expect(
-    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
-  ).toEqual(accepted);
-  const position = store.nextSourceInvalidation(
-    trackerPartition(observation.sourceInstanceId),
-  );
-  if (!position)
-    throw new TypeError("expected the recorded source invalidation");
-  expect(store.applySourceInvalidation(position)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(position, 110)).toEqual(accepted);
-  return position;
-}
-
-function offer(
-  store: HubStorage,
-  id: string,
-  position: SourcePosition,
-  target: ExclusiveTarget,
-) {
-  return store.recordWorkOffer({
-    ...host,
-    workId: id,
-    offerId: id,
-    target: id,
-    evaluation: 1,
-    evidenceRevision: 1,
-    remaining: 1,
-    expiresAtMs: 500,
-    targets: [target],
-    inputs: [position],
-  });
-}
-
-function claimInput(id: string): WorkClaim {
-  return { ...host, offerId: id, leaseId: `lease-${id}`, expiresAtMs: 400 };
-}
-
-test("refuses confirmation and admission when the applied source delta is missing", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
-  propagate(store, "work");
-  const position = sourcePosition(store);
-  expect(store.confirmSourceInvalidation(position, 120)).toEqual(unchanged);
-  expect(offer(store, "prepared", position, branch)).toEqual(accepted);
-  f.db
-    .query("UPDATE invalidation SET delta=?")
-    .run(
-      '{"entity":"mismatch","kind":"tracker","sourceRevision":1,"version":1}',
-    );
-  expect(offer(store, "mismatched", position, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(position, 125)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  f.db.exec("DELETE FROM invalidation");
-  expect(store.confirmSourceInvalidation(position, 130)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(offer(store, "new", position, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.claimWork(claimInput("prepared"))).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-});
-
 test("refreshes a stable work order and invalidates prior offers without resetting its budget", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
@@ -394,89 +252,6 @@ test("a contended writer returns the SQLite code as a typed refusal", () => {
       .query("SELECT applied_seq FROM partition_head WHERE p='tracker:tracker'")
       .get(),
   ).toEqual({ applied_seq: 0 });
-});
-
-test("applies source invalidations in order, and webhook hints cannot authorize work", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  const position = sourcePosition(store);
-  const delivery = {
-    partition: position.partition,
-    target: position.target,
-    receivedAtMs: 100,
-    bodyDigest: `sha256:${"a".repeat(64)}`,
-    authenticatedIdentity: "delivery",
-    providerDeliveryId: "hint",
-  };
-  expect(() =>
-    store.recordWebhookDelivery({
-      ...delivery,
-      providerDeliveryId: 7 as never,
-    }),
-  ).toThrow(/invalid Hub identifier/);
-  expect(store.recordWebhookDelivery(delivery)).toEqual(accepted);
-  expect(
-    store.recordWebhookDelivery({
-      ...delivery,
-      providerDeliveryId: "other-hint",
-    }),
-  ).toEqual(unchanged);
-  expect(
-    store.recordWebhookDelivery({
-      ...delivery,
-      bodyDigest: `sha256:${"b".repeat(64)}`,
-    }),
-  ).toEqual({ ok: false, code: "revision-conflict" });
-  const hint = { ...position, watermark: 2 };
-  const confirmation = { ...position, watermark: 3 };
-  expect(store.applySourceInvalidation(confirmation)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(hint, 180)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.applySourceInvalidation(hint)).toEqual(accepted);
-  expect(store.applySourceInvalidation(confirmation)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
-  for (const observedAtMs of [
-    observation.observedAtMs - 50,
-    observation.observedAtMs,
-    Date.now() - 1000,
-    Date.now(),
-    Date.now() + 1,
-  ]) {
-    expect(
-      store.recordSourceObservation({
-        ...trusted,
-        kind: "tracker",
-        observation: { ...observation, observedAtMs },
-      }),
-    ).toEqual(unchanged);
-  }
-  expect(
-    f.db
-      .query("SELECT latest FROM source_fence WHERE p=? AND target=?")
-      .get(position.partition, position.target),
-  ).toEqual({ latest: 2 });
-  expect(store.applySourceInvalidation(confirmation)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(hint, 195)).toEqual(unchanged);
-  expect(offer(store, "pending", hint, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
 
 test("records host status and monotonic checkpoints only under the current propagated grant", () => {
@@ -617,263 +392,6 @@ test("commits owner leases and stops in work, and refuses missing logical locks"
   });
   expect(f.db.query("SELECT generation FROM owner_lease").get()).toEqual({
     generation: 1,
-  });
-});
-
-test("records forge and CI observations in the canonical repository partition", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  const forgeObservation = {
-    sourceInstanceId: "forge",
-    repo: "owner/repository",
-    prNumber: 7,
-    sourceRevision: 1,
-    observedAtMs: 120,
-    headSha: "a".repeat(40),
-    baseSha: "b".repeat(40),
-    mergeableState: "clean",
-    unresolvedThreadCount: 0,
-    approvalEvidence: {
-      baseRef: "main",
-      forgeDecision: "approved",
-      coverage: "partial",
-      decisionChangedAtMs: 110,
-      requirementsDigest: `sha256:${"c".repeat(64)}`,
-      events: [] as never[],
-    },
-  } as const;
-  expect(
-    store.recordSourceObservation({
-      trust: "trusted",
-      coverage: "complete",
-      kind: "forge",
-      repositoryId: "repository",
-      observation: forgeObservation,
-    }),
-  ).toEqual(accepted);
-  const forgePosition = store.nextSourceInvalidation(
-    repoPartition("forge", "repository"),
-  );
-  expect(forgePosition).toEqual({
-    partition: repoPartition("forge", "repository"),
-    target: '["pull",7]',
-    watermark: 1,
-  });
-  const approval = f.db
-    .query<{ body: string }, []>(
-      "SELECT body FROM event_record WHERE family='approval'",
-    )
-    .get();
-  expect(JSON.parse(approval?.body ?? "null")).toEqual({
-    version: 1,
-    decision: "approved",
-    coverage: "partial",
-    baseRef: "main",
-    headSha: "a".repeat(40),
-    baseSha: "b".repeat(40),
-    decisionChangedAtMs: 110,
-    requirementsDigest: `sha256:${"c".repeat(64)}`,
-    events: [],
-  });
-  expect(
-    f.db.query("SELECT coverage FROM observation WHERE source='forge'").get(),
-  ).toEqual({ coverage: "complete" });
-  const ciObservation = {
-    sourceInstanceId: "forge",
-    repo: "owner/repository",
-    provider: "github-actions",
-    runId: "run",
-    runAttempt: 1,
-    headSha: "a".repeat(40),
-    checkName: "gates",
-    sourceRevision: 1,
-    observedAtMs: 130,
-    status: "passed",
-  } as const;
-  const ci = {
-    ...trusted,
-    kind: "ci" as const,
-    repositoryId: "repository",
-    observation: ciObservation,
-  };
-  expect(store.recordSourceObservation(ci)).toEqual(accepted);
-  const position = store.nextSourceInvalidation(
-    repoPartition("forge", "repository"),
-  );
-  expect(position?.target).toBe(`["commit","${"a".repeat(40)}"]`);
-  if (!position) throw new Error("missing CI invalidation");
-  expect(
-    f.db.query("SELECT coverage FROM observation WHERE source='ci'").get(),
-  ).toEqual({ coverage: "complete" });
-  expect(
-    store.recordSourceObservation({
-      ...ci,
-      trust: "connector",
-      observation: { ...ciObservation, checkName: "build" },
-    }),
-  ).toEqual(accepted);
-  expect(
-    store.recordSourceObservation({
-      ...ci,
-      observation: { ...ciObservation, observedAtMs: Date.now() + 1 },
-    }),
-  ).toEqual(unchanged);
-  expect(store.applySourceInvalidation(position)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
-  expect(
-    store.nextSourceInvalidation(repoPartition("forge", "repository")),
-  ).toEqual({ ...position, watermark: 2 });
-  expect(
-    store.recordSourceObservation({
-      ...ci,
-      observation: { ...ciObservation, checkName: "other" },
-    }),
-  ).toEqual(accepted);
-  expect(
-    f.db
-      .query("SELECT latest FROM source_fence WHERE p=? AND target=?")
-      .get(position.partition, position.target),
-  ).toEqual({ latest: 3 });
-});
-
-test("trusted source revisions can confirm equal or newer connector hints", () => {
-  for (const connectorRevision of [1, 2]) {
-    using f = fixture();
-    using store = openHubStorage(f.config);
-    const confirmation = { ...trusted, kind: "tracker" as const, observation };
-    expect(
-      store.recordSourceObservation({
-        ...confirmation,
-        trust: "connector",
-        observation: { ...observation, sourceRevision: connectorRevision },
-      }),
-    ).toEqual(accepted);
-    expect(store.recordSourceObservation(confirmation)).toEqual(accepted);
-    expect(store.recordSourceObservation(confirmation)).toEqual(unchanged);
-    const hint = store.nextSourceInvalidation(
-      trackerPartition(observation.sourceInstanceId),
-    );
-    if (!hint) throw new Error("missing connector invalidation");
-    expect(store.applySourceInvalidation(hint)).toEqual(accepted);
-    expect(store.confirmSourceInvalidation(hint, 110)).toEqual(accepted);
-    const position = { ...hint, watermark: 2 };
-    expect(store.applySourceInvalidation(position)).toEqual(accepted);
-    expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
-    expect(offer(store, "confirmed", position, branch)).toEqual(accepted);
-    expect(
-      store.recordSourceObservation({
-        ...confirmation,
-        trust: "connector",
-        observation: {
-          ...observation,
-          sourceRevision: connectorRevision + 1,
-          observedAtMs: 125,
-        },
-      }),
-    ).toEqual(accepted);
-    for (const observedAtMs of [
-      observation.observedAtMs - 50,
-      observation.observedAtMs,
-      125,
-      Date.now() - 1000,
-      Date.now(),
-      Date.now() + 1,
-    ]) {
-      expect(
-        store.recordSourceObservation({
-          ...confirmation,
-          observation: { ...observation, observedAtMs },
-        }),
-      ).toEqual(unchanged);
-    }
-    const pendingHint = { ...hint, watermark: 3 };
-    expect(
-      store.nextSourceInvalidation(
-        trackerPartition(observation.sourceInstanceId),
-      ),
-    ).toEqual(pendingHint);
-    expect(store.applySourceInvalidation(pendingHint)).toEqual(accepted);
-    expect(store.confirmSourceInvalidation(pendingHint, 130)).toEqual(accepted);
-    expect(offer(store, "hint", pendingHint, branch)).toEqual({
-      ok: false,
-      code: "stale-evidence",
-    });
-    const reread = {
-      ...confirmation,
-      observation: {
-        ...observation,
-        sourceRevision: connectorRevision + 1,
-        observedAtMs: 140,
-      },
-    };
-    expect(store.recordSourceObservation(reread)).toEqual(accepted);
-    const confirmed = { ...hint, watermark: 4 };
-    expect(store.applySourceInvalidation(confirmed)).toEqual(accepted);
-    expect(store.confirmSourceInvalidation(confirmed, 140)).toEqual(accepted);
-    expect(offer(store, "confirmed-hint", confirmed, branch)).toEqual(accepted);
-  }
-});
-
-test("legacy source rows without provenance require a fresh trusted read", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
-  propagate(store, "work");
-  const input = { ...trusted, kind: "tracker" as const, observation };
-  expect(store.recordSourceObservation(input)).toEqual(accepted);
-  f.db.exec(`
-    UPDATE observation SET event_id='[null,"item"]', details=json_remove(details,'$.trust','$.coverage');
-    UPDATE invalidation SET delta=json_remove(delta,'$.trust','$.coverage');
-  `);
-  const legacy = store.nextSourceInvalidation(
-    trackerPartition(observation.sourceInstanceId),
-  );
-  if (!legacy) throw new Error("missing legacy invalidation");
-  expect(store.applySourceInvalidation(legacy)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(legacy, 110)).toEqual(accepted);
-  expect(offer(store, "legacy", legacy, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.recordSourceObservation(input)).toEqual(accepted);
-  const position = { ...legacy, watermark: 2 };
-  expect(store.applySourceInvalidation(position)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
-  expect(offer(store, "refreshed", position, branch)).toEqual(accepted);
-  for (const body of [
-    "{",
-    '{"version":1,"trust":"trusted","coverage":"complete","observation":{}}',
-  ]) {
-    f.db
-      .query("UPDATE observation SET details=? WHERE event_id LIKE 'trusted:%'")
-      .run(body);
-    expect(offer(store, "corrupt", position, branch)).toEqual({
-      ok: false,
-      code: "stale-evidence",
-    });
-  }
-});
-
-test("connector observations are hints and cannot authorize work", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  expect(
-    store.recordSourceObservation({
-      trust: "connector",
-      coverage: "complete",
-      kind: "tracker",
-      observation,
-    }),
-  ).toEqual(accepted);
-  const position = store.nextSourceInvalidation(trackerPartition("tracker"));
-  if (!position) throw new TypeError("expected the connector invalidation");
-  expect(store.applySourceInvalidation(position)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(position, 110)).toEqual(accepted);
-  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
-  propagate(store, "work");
-  expect(offer(store, "connector-hint", position, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
   });
 });
 
