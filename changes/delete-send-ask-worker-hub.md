@@ -9,15 +9,16 @@ release: minor
   plugin's own hub (`plugin/hub/`, `tools/hub/`), which the hosted hub in
   `packages/hub/` replaces. `jig` now refuses the four commands as unknown.
   The dispatcher no longer enrolls in a hub, probes one or reads its copies;
-  drive passes read the forge directly. The dispatch dashboard's act route
-  refuses every command, and taking over a held run through `jig dispatch
-  attach` is refused. Skills that offer an isolated `jig worker` fall back to
+  drive passes read the forge directly. The dispatch dashboard and its browser
+  controls for answering parked decisions are removed. Taking over a held run
+  through `jig dispatch attach` is refused. Skills that offer an isolated `jig worker` fall back to
   a native subagent. The removed commands and their documentation live on
   `main`.
+  Releases from `main` still provide the retired dashboard, commands and skill.
   **Consumer action:** advised at machine, instructions. Before upgrading,
-  remove any installed hub job with `jig uninstall hub --machine --yes`
-  using the old release as the hub's OS user. Follow the
-  [standalone ownership migration](../plugin/CONFIGURATION.md#moving-from-owner-leases-to-standalone-ownership).
-  Machines that rely on the removed commands or skill can stay on a release
-  from `main`. **Detect:** `text:jig send`, `text:jig ask`, `text:jig worker`,
-  `text:jig hub`, `text:/jig:operator`.
+  run `jig uninstall hub --machine --yes` as the hub's OS user on the old release.
+  Follow the [ownership migration](../plugin/CONFIGURATION.md#moving-from-owner-leases-to-standalone-ownership).
+  Use `jig dispatch line --json` and `jig dispatch log` for status and logs.
+  Answer parked drive decisions on the pull request as directed by its ledger.
+  **Detect:** `text:jig send`, `text:jig ask`, `text:jig worker`,
+  `text:jig hub`, `text:/jig:operator`, `text:jig dispatch dashboard`.
