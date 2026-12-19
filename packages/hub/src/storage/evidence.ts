@@ -12,6 +12,7 @@ import {
   HubStorageError,
   identifier,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
   unchanged,
@@ -95,18 +96,21 @@ export function evidenceOperations(
       const objectId = evidenceObject(reservationId);
       safeInteger(revision, "effect evidence revision", 1);
       if (!serving()) return failure("unavailable");
-      if (purgedThrough(db, objectId) >= revision) return success(undefined);
-      const reference = first<{ digest: string }>(
-        db,
-        sql`
+      const purged = () =>
+        readQuery(() => purgedThrough(db, objectId)) >= revision;
+      if (purged()) return success(undefined);
+      const reference = readQuery(() =>
+        first<{ digest: string }>(
+          db,
+          sql`
         SELECT digest FROM effect_evidence WHERE p='work' AND reservation=${reservationId} AND revision=${revision}`,
+        ),
       );
       if (!reference) return success(undefined);
       const read = await log.readEvidence(fence, { objectId, revision });
       if (!read.ok) return read;
       if (!serving()) return failure("unavailable");
-      if (purgedThrough(db, objectId) >= revision || !read.value)
-        return success(undefined);
+      if (purged() || !read.value) return success(undefined);
       if (
         read.value.objectId !== objectId ||
         read.value.revision !== revision ||

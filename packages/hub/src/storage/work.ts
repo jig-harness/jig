@@ -13,6 +13,8 @@ import {
   type Queries,
   refuse,
   safeInteger,
+  storageFailure,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -21,6 +23,7 @@ import {
   type CheckedHost,
   decidedNow,
   hostGrantMatches,
+  isSourcePartition,
   quarantined,
 } from "./records.ts";
 import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
@@ -142,11 +145,18 @@ function offerBody(input: WorkOffer) {
     input.inputs.map((position) => position.partition),
   );
   const inputs = input.inputs
-    .map(({ partition, target, watermark }) => ({
-      partition: identifier(partition),
-      target: identifier(target),
-      watermark: safeInteger(watermark, "source watermark", 1),
-    }))
+    .map(({ partition, target, watermark }) => {
+      if (!isSourcePartition(partition))
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a Hub source partition",
+        );
+      return {
+        partition,
+        target: identifier(target),
+        watermark: safeInteger(watermark, "source watermark", 1),
+      };
+    })
     .sort(
       (a, b) =>
         order.indexOf(a.partition) - order.indexOf(b.partition) ||
@@ -238,16 +248,12 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
     target: string;
     watermark: number;
   }[];
-  try {
-    for (const { partition, target } of inputs) {
-      identifier(partition);
-      identifier(target);
-    }
-  } catch {
-    throw new HubStorageError(
-      "invalid-database",
-      "invalid stored Hub work offer",
-    );
+  for (const { partition, target } of inputs) {
+    if (!isSourcePartition(partition) || !isIdentifier(target))
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub work offer",
+      );
   }
   if (
     new Set(
@@ -312,9 +318,9 @@ function matchingOffer(tx: Queries, input: WorkClaim, expectedPayload: string) {
     offer.payload !== expectedPayload ||
     offer.host_id !== input.hostId ||
     offer.boot !== input.boot ||
-    safeInteger(offer.grant_rev, "offer.grant_rev", 1) !==
+    storedInteger(offer.grant_rev, "offer.grant_rev", 1) !==
       input.grantRevision ||
-    safeInteger(offer.expires_ms, "offer.expires_ms") <= input.nowMs
+    storedInteger(offer.expires_ms, "offer.expires_ms") <= input.nowMs
   )
     return undefined;
   return offer;
@@ -333,7 +339,7 @@ function eligibleWork(
   return (
     work !== undefined &&
     work.evaluation === offer.evaluation &&
-    safeInteger(work.remaining, "work_order.remaining") >= 1 &&
+    storedInteger(work.remaining, "work_order.remaining") >= 1 &&
     !workBlocked(tx, offer.work_id, work.target, clock)
   );
 }
@@ -349,8 +355,9 @@ function recordClaim(
     sql`SELECT attempt_no FROM attempt WHERE p='work'
     AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
   );
-  const attemptNo = safeInteger(
-    (previous ? safeInteger(previous.attempt_no, "attempt.attempt_no") : 0) + 1,
+  const attemptNo = storedInteger(
+    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
+      1,
     "next attempt",
     1,
   );
@@ -475,12 +482,12 @@ function recordEvaluation(
       VALUES ('work',${workId},${target},${evidenceRevision},${evaluation},${remaining},'{}')`);
     return true;
   }
-  const previousEvaluation = safeInteger(
+  const previousEvaluation = storedInteger(
     work.evaluation,
     "work_order.evaluation",
     1,
   );
-  const previousEvidence = safeInteger(
+  const previousEvidence = storedInteger(
     work.evidence_rev,
     "work_order.evidence_rev",
     1,
@@ -567,7 +574,7 @@ export function workOperations<Result>(
       } catch (error) {
         const refusal = contention(error);
         if (refusal) return refusal;
-        throw error;
+        throw storageFailure(error);
       }
       if (!offer) return refuse("work-unavailable");
       const found = offer;
@@ -646,7 +653,7 @@ export function workOperations<Result>(
         if (
           prior &&
           (nowMs -
-            safeInteger(
+            storedInteger(
               prior.released_ms ?? prior.expires_ms,
               "owner lease drain start",
             ) <
@@ -664,9 +671,9 @@ export function workOperations<Result>(
           )
         )
           return refuse("lease-unavailable");
-        const generation = safeInteger(
+        const generation = storedInteger(
           (prior
-            ? safeInteger(prior.generation, "owner_lease.generation", 1)
+            ? storedInteger(prior.generation, "owner_lease.generation", 1)
             : 0) + 1,
           "next owner generation",
           1,

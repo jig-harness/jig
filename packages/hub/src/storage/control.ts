@@ -10,7 +10,9 @@ import {
   isIdentifier,
   type Queries,
   refuse,
+  readQuery,
   safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -125,14 +127,14 @@ function readState(
   );
   const blocking = blockingControls(tx, workId, order.target, nowMs);
   return {
-    evidenceRevision: safeInteger(
+    evidenceRevision: storedInteger(
       order.evidence_rev,
       "work_order.evidence_rev",
       1,
     ),
-    remaining: safeInteger(order.remaining, "work_order.remaining"),
+    remaining: storedInteger(order.remaining, "work_order.remaining"),
     activeAttempt: attempt
-      ? safeInteger(attempt.attempt_no, "attempt.attempt_no", 1)
+      ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1)
       : null,
     held: blocking.includes("hold"),
     stopped: blocking.includes("stop"),
@@ -281,7 +283,7 @@ function decodeRequest(
     requestId: row.request_id,
     action: row.action as ViewerWorkAction,
     workId: row.target,
-    requestRevision: safeInteger(row.revision, "control_request.revision", 1),
+    requestRevision: storedInteger(row.revision, "control_request.revision", 1),
     state: expired
       ? "expired"
       : ((row.disposition ?? "recorded") as StoredViewerRequest["state"]),
@@ -305,17 +307,19 @@ export function controlOperations(
   }
 
   function find(requestId: string) {
-    const row = first<{
-      request_id: string;
-      target: string;
-      action: string;
-      revision: bigint;
-      disposition: string | null;
-      arguments: string;
-    }>(
-      read,
-      sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
+    const row = readQuery(() =>
+      first<{
+        request_id: string;
+        target: string;
+        action: string;
+        revision: bigint;
+        disposition: string | null;
+        arguments: string;
+      }>(
+        read,
+        sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
         WHERE p='work' AND request_id=${requestId}`,
+      ),
     );
     return row && decodeRequest(row, safeInteger(now(), "Hub clock"));
   }

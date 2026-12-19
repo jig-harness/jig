@@ -29,7 +29,9 @@ import {
   identifier,
   type Queries,
   refuse,
+  readQuery,
   safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -201,7 +203,7 @@ function replayReservation(outcome: unknown) {
     );
   const value: ReservationReceipt = {
     reservationId: hexIdentity(outcome.reservationId),
-    expiresAtMs: safeInteger(
+    expiresAtMs: storedInteger(
       outcome.expiresAtMs,
       "replayed reservation expiry",
     ),
@@ -404,7 +406,7 @@ export function effectOperations(
           if (!current.ok) return current;
           const expiresAtMs = Math.min(
             nowMs + 60_000,
-            safeInteger(current.attempt.expires_ms, "lease expiry"),
+            storedInteger(current.attempt.expires_ms, "lease expiry"),
             evidenceDeadlineAtMs,
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
@@ -479,12 +481,12 @@ export function effectOperations(
         if (targetRefusal) return targetRefusal;
         const proof = consumeJournal(tx, journal, input);
         if (!proof.ok) return proof;
-        const evidenceDeadlineAtMs = safeInteger(
+        const evidenceDeadlineAtMs = storedInteger(
           effect.evidence_deadline_ms,
           "effect evidence deadline",
         );
         const receiptExpiresAtMs = Math.min(
-          safeInteger(current.attempt.expires_ms, "lease expiry"),
+          storedInteger(current.attempt.expires_ms, "lease expiry"),
           evidenceDeadlineAtMs,
         );
         if (receiptExpiresAtMs <= nowMs) return conflict("lease-lost");
@@ -522,22 +524,24 @@ export function effectOperations(
     },
     /** Sign a reservation receipt while the grant that reserved it is current. */
     async signReservation<T>(reservationId: string, emit: () => T) {
-      const holder = first<{
-        host_id: string;
-        boot: string;
-        grant_rev: bigint;
-      }>(
-        read,
-        sql`SELECT a.host_id,a.boot,r.grant_rev FROM effect AS e
+      const holder = readQuery(() =>
+        first<{
+          host_id: string;
+          boot: string;
+          grant_rev: bigint;
+        }>(
+          read,
+          sql`SELECT a.host_id,a.boot,r.grant_rev FROM effect AS e
           JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
           JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
           WHERE e.p='work' AND e.reservation=${reservationId}`,
+        ),
       );
       if (!holder) return failure("invalid-input");
       return sign(emit, {
         hostId: holder.host_id,
         boot: holder.boot,
-        grantRevision: safeInteger(holder.grant_rev, "attempt grant", 1),
+        grantRevision: storedInteger(holder.grant_rev, "attempt grant", 1),
       });
     },
     async signAdmission<T>(
