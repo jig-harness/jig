@@ -332,7 +332,7 @@ The wording is "safe to merge from the driver's perspective". Marking a PR ready
 and merging it stay human steps.
 
 On top of those gates it asks the Ready predicate (`scripts/lib/merge-ready.ts`,
-the one the dispatcher's tick and `jig ask` place the pull request with) about
+the one the dispatcher's tick places the pull request with) about
 the live head: the forge must witness a review of it (the reviewer app's check
 run, or a person's approval where no app is named), an outside author's pull
 request needs a person's approval (unless its author is a bot the default

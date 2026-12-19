@@ -406,36 +406,6 @@ with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
 dispatcher then waits for a review of that head or a new head instead of
 re-arming it.
 
-**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed.**
-When the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`,
-the drive reads the moved kinds' detectors where it can reuse the cached
-report, or makes a full read otherwise. These reads respect forge quota,
-including when quota defers a poll past the deadline. After a hub failure,
-the drive falls back to timed polling and waits at least a minute before
-asking the hub again. A rate limit defers the next poll and hub call until
-both the transport's fallback hold and any signed retry delay have elapsed.
-Other signed retry delays can extend the wait before asking the hub again.
-
-**There, each waiting evaluation reads the pull request from the hub's copy first.**
-One hub `read` under the watch credential, confirmed within 10 minutes,
-serves the header, the head's check runs and statuses, the reviews and the
-conversation comments wherever the copy holds them whole; every other read
-goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER` or
-`STALE_REVIEW`: `HEAD_LAG` is GitHub's own to answer, and where the
-evaluation would enumerate the work or re-read the pull request before a
-terminal claim (`stillOnHead`, the closure re-check), the served run stops
-and the whole evaluation is gathered again from GitHub, outside the copy —
-so every verdict that ends the wait rests on the forge alone. A read that
-guards a write (mark-ready, push, thread and ledger checks) never consults
-the copy. A copy that is stale, held at
-the hub's limits, absent or not answered sends the evaluation to GitHub as
-without a hub; a read the hub does not answer or refuses keeps the drive
-off the hub's `read` for a minute. `drive-status.ts` names the reason on
-stderr when it changes, and the outbound ledger counts each evaluation as
-`drive-status hub evaluation served`, `... direct (<why>)`, or
-`... ends-wait` for a served one whose verdict was gathered again from the
-forge.
-
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
 that has not completed. The final-CI loop skips its full status and `ci-hold`

@@ -35,15 +35,6 @@ function durationWords(whole: number): string {
   return parts.join(" ");
 }
 
-/** Words for a positive millisecond duration, retaining a fractional second. */
-function durationWordsMs(milliseconds: number): string {
-  const wholeSeconds = Math.floor(milliseconds / 1000);
-  const remainderMs = milliseconds % 1000;
-  if (remainderMs === 0) return durationWords(wholeSeconds);
-  const seconds = wholeSeconds > 0 ? `${durationWords(wholeSeconds)} ` : "";
-  return `${seconds}${remainderMs} millisecond${remainderMs === 1 ? "" : "s"}`;
-}
-
 /**
  * Who the line speaks to and what it advises: the noun for the thing that is
  * stopped (`session`, `worker`) and the clause after "not a budget to pace
@@ -79,23 +70,4 @@ export function deadlineLine(
   const words = durationWords(seconds);
   const exact = seconds < 60 ? "" : ` (${seconds} seconds)`;
   return `This ${subject.noun} runs under a deadline of ${words}${exact}, until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck ${subject.noun}, not a budget to pace the work against: ${subject.advice}.`;
-}
-
-/**
- * Like `deadlineLine`, but for a timeout enforced in milliseconds. This keeps
- * the displayed end time aligned with sub-second process timers.
- */
-export function deadlineLineMs(
-  deadlineMs: number | null | undefined,
-  nowMs: number = currentMs(),
-  subject: DeadlineSubject = SESSION_DEADLINE,
-): string | null {
-  if (typeof deadlineMs !== "number" || !Number.isFinite(deadlineMs))
-    return null;
-  if (deadlineMs <= 0) return null;
-  if (deadlineMs % 1000 === 0)
-    return deadlineLine(deadlineMs / 1000, nowMs, subject);
-  const end = isoFromMs(nowMs + deadlineMs);
-  const seconds = deadlineMs / 1000;
-  return `This ${subject.noun} runs under a deadline of ${durationWordsMs(deadlineMs)} (${seconds} seconds), until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck ${subject.noun}, not a budget to pace the work against: ${subject.advice}.`;
 }

@@ -16,7 +16,7 @@ import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
-import { workerStateRoot } from "../../worker/types.ts";
+import { defaultWorkerStateRoot } from "../../shared/worker-leases.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
 import {
@@ -456,7 +456,9 @@ export function readLine(
 export function stateAnswer(
   nowMs: number,
   root = stateRoot(),
-  workerRoot: string | null = root === stateRoot() ? workerStateRoot() : null,
+  workerRoot: string | null = root === stateRoot()
+    ? defaultWorkerStateRoot()
+    : null,
 ): Outcome<StateAnswer, "line-unreadable"> {
   const line = readLine(root);
   if (!line.ok) return line;

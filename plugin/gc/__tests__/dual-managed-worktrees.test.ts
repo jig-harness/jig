@@ -212,7 +212,8 @@ function program(root: string, scenario: Scenario): string {
     const { repo, command } = f;
     writeFileSync(join(repo, "README"), "x");
     command(["git", "add", "."]); command(["git", "commit", "-m", "initial"]);
-    command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]); command(["git", "push", "origin", "main"]);
+    command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]);
+    command(["git", "fetch", repo, "refs/heads/main:refs/heads/main"], join(root, "forge", "acme", "app.git"));
     command(["git", "fetch", "origin"]);
     command(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     const tree = join(processWorktreeRoot(repo), "topic");

@@ -207,7 +207,7 @@ The proposed cutover version of `health.status` requires
 [`hubCircuitBreakers`](schemas/common.schema.json). Reuse it in
 `viewer.snapshot` under `health` and in `viewer.batch` under `healthDelta`
 when Health is requested and `health.read` is granted. Do not mix earlier
-drafts or the [existing plugin](../../plugin/hub/README.md) with cutover
+drafts or the [existing plugin](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) with cutover
 readers. Verify [package and message versions](../hub-interfaces.md#one-definition-for-each-message)
 before activation. After release change the message version for any
 incompatible shape, including added fields rejected by closed readers.

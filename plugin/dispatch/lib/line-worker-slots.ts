@@ -1,4 +1,5 @@
-import { readActiveLeases } from "../../worker/leases.ts";
+import { defaultWorkerStateRoot } from "../../shared/worker-leases.ts";
+import { workerSlotsOn } from "./accounts.ts";
 import type { LineAccount } from "./dashboard-contract.ts";
 
 /**
@@ -12,7 +13,7 @@ export function withWorkerSlots(
   workerRoot?: string,
 ): LineAccount[] {
   if (accounts.length === 0) return accounts;
-  const leases = readActiveLeases(workerRoot, false);
+  const leases = workerSlotsOn(workerRoot ?? defaultWorkerStateRoot());
   return accounts.map(
     ({ workerHeld: _held, workerLeasesUnread: _unread, ...account }) => ({
       ...account,

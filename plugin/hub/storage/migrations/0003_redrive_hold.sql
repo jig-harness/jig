@@ -1,1 +1,0 @@
-ALTER TABLE `redrive_marks` ADD `hold_from` integer;

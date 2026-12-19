@@ -742,7 +742,7 @@ async function placeOne(
 }
 
 /** Ready to merge in its order, with one pull request in update next and every other one behind its base in Coming. */
-export function oneUpdateNext(cards: BoardCard[]): BoardCard[] {
+function oneUpdateNext(cards: BoardCard[]): BoardCard[] {
   const ready = readyOrder(
     cards.flatMap((c) => (c.lane === null ? [] : [{ ...c, lane: c.lane }])),
   );

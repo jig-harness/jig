@@ -306,17 +306,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/work-batch/ ./plugin/shared/__tests__/"
 
-  hub:
-    title: "The hub server (jig hub)"
-    category: skill
-    paths: ["plugin/hub/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/hub/"
-
   runtime:
     title: "The jig command lifecycle runtime"
     category: library
@@ -327,28 +316,6 @@ areas:
     validation:
       profile: area
       ownTests: "bun run test ./plugin/runtime/"
-
-  ask:
-    title: "Operator queries (jig ask)"
-    category: skill
-    paths: ["plugin/ask/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/ask/"
-
-  send:
-    title: "Operator commands (jig send)"
-    category: skill
-    paths: ["plugin/send/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/send/"
 
   hooks:
     title: "Plugin lifecycle hooks"
@@ -526,17 +493,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/steward/"
 
-  operator:
-    title: "operator skill"
-    category: skill
-    paths: ["plugin/skills/operator/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/skills/operator/"
-
   modules:
     title: "The practice modules: reference, templates and module pages"
     category: docs
@@ -557,31 +513,6 @@ areas:
     validation:
       profile: area
     generated:
-      - outputs:
-          - "plugin/hub/storage/migrations/0000_hub.sql"
-          - "plugin/hub/storage/migrations/meta/0000_snapshot.json"
-          - "plugin/hub/storage/migrations/meta/_journal.json"
-        source:
-          - "plugin/hub/storage/schema.ts"
-          - "package.json"
-          - "bun.lock"
-          - "tools/hub/migrations.ts"
-        command: "bun tools/hub/migrations.ts"
-        check: "bun tools/hub/migrations.ts --check"
-        parallel: true
-        notes: >-
-          The hub's storage migrations, which drizzle-kit generates from the
-          schema and each adapter applies when the hub starts. The check
-          generates into a copy of the folder under .context/ and fails on
-          any file a fresh generation adds or changes, and on any table or
-          index the checked-in migrations build otherwise than one migration
-          freshly generated from the schema, which finds an SQL file edited by
-          hand (drizzle-kit's snapshot does not). A branch whose schema
-          change meets another branch's migration takes the other's as it
-          is, drops its own and regenerates: migrations are never merged by
-          hand. A migration the command adds is listed here with it.
-          drizzle-kit's JSON is laid out as Biome formats it, so the
-          formatter leaves it as derived.
       - outputs: ["plugin/consumer-actions.json"]
         source:
           - "CHANGELOG.md"
@@ -677,34 +608,6 @@ areas:
           an update of either (mise.toml, package.json) is followed by a run
           of the command. tools/plugin/vendored.test.ts rebuilds and compares
           the three files as well.
-      - outputs:
-          - "plugin/shared/vendor/drizzle.mjs"
-          - "plugin/shared/vendor/drizzle-bun-sqlite.mjs"
-          - "plugin/shared/vendor/drizzle-shared.mjs"
-          - "plugin/shared/vendor/drizzle.d.mts"
-          - "plugin/shared/vendor/drizzle-bun-sqlite.d.mts"
-        source:
-          - "package.json"
-          - "bun.lock"
-          - "mise.toml"
-          - "tools/plugin/drizzle-entry.ts"
-          - "tools/plugin/drizzle-bun-sqlite-entry.ts"
-          - "tools/plugin/vendor-drizzle.ts"
-        command: "bun tools/plugin/vendor-drizzle.ts"
-        check: "bun tools/plugin/vendor-drizzle.ts --check"
-        parallel: true
-        notes: >-
-          Drizzle, the object-relational mapper the hub's storage is written
-          with, ships no single-file build, so the plugin carries Bun's
-          unminified bundle of the parts the hub imports, built in one split
-          build: a portable entry (tools/plugin/drizzle-entry.ts), the
-          bun:sqlite driver's entry (tools/plugin/drizzle-bun-sqlite-entry.ts)
-          and the chunk both import, each entry's declarations naming the
-          package's own types. The package ships no licence file, so
-          drizzle.LICENSE is kept by hand from Drizzle's repository at the
-          pinned tag, and the check fails when the package declares another
-          licence. tools/plugin/vendored.test.ts rebuilds and compares the
-          five files as well.
 
   plugin-manifests:
     title: "The plugin manifests: name, version and description"
@@ -907,6 +810,29 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/"
 
+  proof-obligations:
+    title: "Compiled proof obligations and test retirement evidence"
+    category: tooling
+    paths:
+      - ".config/change-areas.yaml"
+      - ".github/workflows/gates.yml"
+      - ".claude/skills/proof-review/SKILL.md"
+      - "formal/lean-toolchain*"
+      - "plugin/shared/liveness.ts"
+      - "**/*.test.ts"
+      - "**/*.test.tsx"
+      - "formal/**/*.lean"
+      - "tools/formal/CheckObligations.lean"
+      - "tools/formal/check-formal.ts"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    review:
+      skills: [proof-review]
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
@@ -921,7 +847,7 @@ areas:
       - outputs:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
-        source: ["formal/**", "tools/formal/check-formal.ts"]
+        source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
@@ -1056,7 +982,6 @@ areas:
           - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
-          - "plugin/ask/lib/drive.ts"
           - "plugin/shared/orca-tabs.ts"
           - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"

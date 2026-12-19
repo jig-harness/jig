@@ -20,7 +20,7 @@ import type { Station } from "./address.ts";
 export const RESUMABLE_DIRECTIVES = ["hold-push", "pause", "stop"] as const;
 
 /** What `answer` takes after the address, as its usage names it. */
-export const ANSWER_ARGS =
+const ANSWER_ARGS =
   "<key> <text> | <key> --approve|--choose <option> [--note <text>] [--decision <digest>] | --all --approve [--decision-set <token>] | [<key>] --all --choose <option> [--note <text>] [--decision-set <token>]";
 
 /** One verb: the stations that take it, whether it is a person's command, its arguments and its meaning. */
