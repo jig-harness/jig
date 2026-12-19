@@ -359,8 +359,8 @@ Then complete the issue, in both cases:
 - at least one label of every **required category** (an area), except on an
   issue its `not_required_on` exempts;
 - a label of every **recommended category** that fits, within its `max`;
-- a label of a non-recommended category whose `notes` name the issue's
-  work, within its `max` (a label there may choose the PR's base branch), never `field_only: true` (rule 2);
+- a label of a non-recommended category whose `notes` name the issue's work, within its `max` (a
+  label there may choose the PR's base branch); a `field_only: true` value goes in the validation draft only (rule 2);
 - the **flags** whose condition holds, scoped as rule 3 says, with what
   each label in `requires` and at least one label in `requires_one_of`
   beside it, when those rules are set;
