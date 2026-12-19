@@ -41,7 +41,7 @@ import {
 import {
   providerIdentity,
   setProviderAdmissionHold,
-} from "../lib/provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { settleProviderEnd } from "../lib/provider-pass-end.ts";
 import { creditNeeds } from "../lib/provider-park.ts";
 import { spendOf } from "../lib/provider-spend.ts";

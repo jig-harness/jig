@@ -119,13 +119,13 @@ import {
 } from "./account-stage-caps.ts";
 export { holdingRecords } from "./slot-holds.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import {
   launchEligibilityRefusal,
   type Tier,
   tierRefusal,
   unservedReason,
-} from "./account-tiers.ts";
+} from "../../shared/machine-file/tiers.ts";
 import {
   evaluateReserve,
   formatWallBlock,
@@ -138,7 +138,7 @@ import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
   providerHold,
-} from "./provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { isInteractive } from "./launch-kind.ts";
 import {
   capNote,
@@ -150,7 +150,7 @@ import {
   type AllowList,
   PROVIDER_NOT_ALLOWED,
   providerRefusal,
-} from "./provider-allow.ts";
+} from "../../shared/machine-file/provider-allow.ts";
 import type { Env } from "./pass-environment.ts";
 
 // The environment a pass runs in, and the identity it resolves to, live in
@@ -391,7 +391,7 @@ function tallyWorkerLease(
  * that cannot be read, or a lease that cannot be read, is `unreadable`, and
  * the account admits no new launch until it reads.
  */
-function workerSlotsOn(stateDir: string): {
+export function workerSlotsOn(stateDir: string): {
   byAccount: Map<string, number>;
   unreadable?: string;
 } {
@@ -456,7 +456,7 @@ function unrecordedAccounts(
 const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
 
 /** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
-export function effectiveAccountWall(
+function effectiveAccountWall(
   account: MachineAccount,
   nowMs: number,
   root: string | undefined,

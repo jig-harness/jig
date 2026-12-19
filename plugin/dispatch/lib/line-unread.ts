@@ -89,34 +89,6 @@ export function refusedRepos(line: LineSnapshot): RefusedRepo[] {
   });
 }
 
-/** A repository whose tracker part (its item cards and the needs about items) the newest tick kept from an earlier reading, because it had no credential for the tracker. */
-export interface KeptTrackerRepo {
-  /** Its slug, else the slug its path last had, else its path. */
-  repo: string;
-  /** When the tick its tracker part is from started; `null` when no tick has read its tracker with a credential, so the line holds none of it. */
-  readAt: string | null;
-  /** That tick's run id; `null` beside a `null` `readAt`, and on a line that did not record it. */
-  runId: string | null;
-  /** What was missing, verbatim (`no Linear key configured`). */
-  reason: string;
-}
-
-/** The line's repositories whose tracker part is kept from an earlier reading (`trackerKept`), in the machine file's order. */
-export function keptTrackerRepos(line: LineSnapshot): KeptTrackerRepo[] {
-  return line.repos.flatMap((r) => {
-    const kept = r.trackerKept;
-    if (kept === undefined) return [];
-    return [
-      {
-        repo: retainedSlug(r) ?? r.path,
-        readAt: kept.readAt,
-        runId: kept.runId ?? null,
-        reason: kept.reason,
-      },
-    ];
-  });
-}
-
 /** Whether the tick reported on repositories and could read none of them. */
 export function readNothing(
   tick: Pick<LineTick, "repos" | "refused">,

@@ -629,8 +629,8 @@ stops admit it on a mechanical state:
   consumed and when), and hands the answers to every pass as human verdicts
   (`$DRIVE_PR_PASS_NOTICE`) until one exits `0`, across later re-arms too.
   A comment the drive itself writes (one opening
-  with an outcome token, or carrying a hidden marker other than the record
-  of an answer `jig send` wrote) is never an answer.
+  with an outcome token, or carrying a hidden marker other than an answer's
+  record) is never an answer.
   Read [structured answers](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   under the rules below. Each person's latest answer
   replaces their earlier one. Different choices, different notes, or a
@@ -658,7 +658,7 @@ stops admit it on a mechanical state:
 name. A thread reply may contain just `approve` or `choose <option>`. A line
 `note <key>: <text>` may add a condition of at most 500 characters.
 The whole comment must contain only answers and their notes, apart from
-blank lines, the `jig send` record and identifiable notification quotes.
+blank lines, an answer's record and identifiable notification quotes.
 Other prose, code, HTML, duplicate lines or unmatched quotes make the
 answer free. An unknown option or an approval without a recommendation is
 also free. A note alone answers nothing.
@@ -679,7 +679,7 @@ mark `*` (read as `_`), bold marks, backticks and whitespace, and drops one
 final full stop or exclamation mark.
 Every person's latest structured answer must choose the same option with
 the same note. If all latest answers are free, the pass receives them all
-to interpret. `jig ask` labels answers structured, free or disputed. The
+to interpret. The
 forms, the normalization and the limits are listed in the Protocol's
 [needs and structured answers](../../../protocol/needs-and-answers.md) chapter.
 

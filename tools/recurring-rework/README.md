@@ -121,7 +121,7 @@ each field can come from today, and what is missing.
 | `edits` | The pull request's commits, with each changed line hashed. No Jig tool does this. A collector leaves out blank and trivial lines (a lone bracket, for example): an identical line elsewhere in the file would otherwise look reversed |
 | `reverts` | A revert's own commit message (`This reverts commit`); the live conflict record also logs reverts. The reason is a person's |
 | `repairs` | Nothing: a person writes the finding id this change repairs, in the pull request, for a collector to read |
-| `decisions` | `jig send` records and drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |
+| `decisions` | Drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |
 | `pending` | `jig dispatch line --json` |
 
 ## What it cannot see
@@ -138,13 +138,11 @@ each field can come from today, and what is missing.
 ## Stopping and resuming by hand
 
 The report previews what a scoped pause would do and pauses nothing. Jig has
-no scope-wide pause. Today a person holds new pickups one item at a time on
-the dispatching host, with `jig send 'pickup@owner/name#KEY' hold`, and
-withdraws a hold with `release` at the same address
-([plugin README](../../plugin/README.md#telling-a-station-what-to-do)). A
-running drive is held with `jig send drive@owner/name <PR> pause` and
-`resume pause`; drives, conflict repair, merges and follow-ups are not held
-by a pickup hold. Nothing resumes by itself: when a finding recovers while a
+no scope-wide pause. Today a person keeps the dispatcher away from one
+pull request with the repository's dispatch hold label (`dispatch.labels`)
+and removes the label to release it, and stops a running drive with the
+[`drive-pr` skill](../../plugin/skills/drive-pr/README.md)'s
+`drives.ts --stop <PR>`. Nothing resumes by itself: when a finding recovers while a
 stop is in force, the report says a person may resume.
 
 ## Layout

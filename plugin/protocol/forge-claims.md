@@ -41,9 +41,7 @@ This chapter covers these:
 The follow-up claim, which claims a merged pull request's follow-up, is a
 forge claim too, with a chapter of its own:
 [the follow-up claim and its result](followup-claim.md). Besides Jig's own
-scripts, the claims are read by `jig ask`, whose thread for a pull request
-lists its launches, their ends and its announcements, and by any program
-that needs to know which host launched a drive, how that launch ended or
+scripts, the claims are read by any program that needs to know which host launched a drive, how that launch ended or
 whether a head was announced safe to merge.
 
 ## How a claim is written and read

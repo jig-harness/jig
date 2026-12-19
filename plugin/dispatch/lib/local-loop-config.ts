@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { LOCAL_LOOP_DEFAULT_MS, localInterval } from "../../shared/duration.ts";
-import { type Checked, invalid, only } from "./machine-values.ts";
+import {
+  type Checked,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 import { stateRoot } from "../receipts.ts";
 
 export { LOCAL_LOOP_DEFAULT_MS };

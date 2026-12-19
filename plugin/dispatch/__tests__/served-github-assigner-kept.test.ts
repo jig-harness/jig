@@ -10,7 +10,7 @@ import {
   readServedPickups,
   type ServedOptions,
 } from "../lib/sources/served.ts";
-import type { ServedPerson } from "../lib/serve-config.ts";
+import type { ServedPerson } from "../../shared/machine-file/serve-config.ts";
 import { GitHubApiError } from "../../skills/do-item/scripts/lib/tracker/github/transport.ts";
 import {
   conn,

@@ -44,11 +44,8 @@ import {
   maskCredentials,
   redactExact,
 } from "../../shared/credentials.ts";
-import {
-  heldCredential,
-  holdsCredentialOf,
-  OMITTED_LINE_TEXT,
-} from "./provider-held.ts";
+import { OMITTED_LINE_TEXT } from "../../shared/machine-file/sink-markers.ts";
+import { heldCredential, holdsCredentialOf } from "./provider-held.ts";
 import { swallow } from "../../shared/errors.ts";
 import { redact, redactStrings } from "../../shared/redact.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";

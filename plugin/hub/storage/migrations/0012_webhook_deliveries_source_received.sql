@@ -1,1 +1,0 @@
-CREATE INDEX `webhook_deliveries_source_received` ON `webhook_deliveries` (`source`,`received_at`);

@@ -138,7 +138,10 @@ it("reports an unknown name as skipped, with no account closed", async () => {
 
 it("does not replay a lost runtime launch after the account is paused or its weights cannot be read", async () => {
   const w = fixture(true);
-  machineFile(w, [account(w, "a", "a@example.com")], { runtime_timeout: "2s" });
+  // The runtime timeout also bounds the identity resolver's spawn; 10s leaves it room under CI load.
+  machineFile(w, [account(w, "a", "a@example.com")], {
+    runtime_timeout: "10s",
+  });
   const hang = join(w.dir, "orca-terminal-hang");
   writeFileSync(hang, "");
   const first = await tick(w, true);

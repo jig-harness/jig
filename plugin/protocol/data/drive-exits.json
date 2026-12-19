@@ -242,7 +242,7 @@
       "cause": "deadline",
       "nextOwner": "person",
       "nextAct": "Investigate",
-      "nextStep": "Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`jig send drive@<repo> <PR> rearm`, or `--rearm-budget` on the arm command), or take the work over."
+      "nextStep": "Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`--rearm-budget` on the arm command), or take the work over."
     },
     {
       "name": "REVIEWER_FAILED",

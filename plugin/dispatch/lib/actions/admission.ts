@@ -21,8 +21,11 @@ import {
   slotsOf,
 } from "../accounts.ts";
 import { unrecordedDrivers, type HostDrivers } from "../host-drivers.ts";
-import { serves, type ServedStage } from "../account-stages.ts";
-import { escalatesRepairs } from "../account-escalation.ts";
+import {
+  serves,
+  type ServedStage,
+} from "../../../shared/machine-file/stages.ts";
+import { escalatesRepairs } from "../../../shared/machine-file/escalation.ts";
 import {
   escalationWait,
   hasNonEscalatingSeat,
@@ -32,7 +35,7 @@ import {
 import type { ReadRecord } from "../launches.ts";
 import type { MachineAccount } from "../machine-config.ts";
 import type { RotationCursors } from "../account-cursor.ts";
-import type { AllowList } from "../provider-allow.ts";
+import type { AllowList } from "../../../shared/machine-file/provider-allow.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 
 export type AccountAdmission =

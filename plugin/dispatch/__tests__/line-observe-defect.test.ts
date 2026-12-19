@@ -24,7 +24,6 @@ import {
 } from "./launch-fixtures.ts";
 
 const DISPATCH = resolve(import.meta.dir, "..");
-const JIG = resolve(import.meta.dir, "../../jig.ts");
 let current: World | null = null;
 afterEach(() => {
   current?.close();
@@ -161,15 +160,6 @@ for (const [module, name, phase, config] of DEFECTS) {
         readAt: first.receipt.startedAt,
       },
     ]);
-    const waiting = await w.dispatch(["ask", "--waiting", "--json"], JIG);
-    expectSpawnExit(waiting, 0);
-    expect(JSON.parse(waiting.stdout).incomplete).toEqual([
-      {
-        repo: SLUG,
-        refused: expect.stringContaining("injected defect"),
-        readAt: first.receipt.startedAt,
-      },
-    ]);
     expect(second.line.ticks?.at(-1)?.refused).toEqual([SLUG]);
 
     // The recovery criterion: the third tick replaces the retained part with its own reading, not the retained data behind a cleared flag. End the record the retained need is about, so a whole read no longer raises it.
@@ -186,9 +176,6 @@ for (const [module, name, phase, config] of DEFECTS) {
     expect(after?.refused).toBeNull();
     expect(after?.readAt).toBe(third.receipt.startedAt);
     expect(refusedRepos(third.line)).toEqual([]);
-    const answered = await w.dispatch(["ask", "--waiting", "--json"], JIG);
-    expectSpawnExit(answered, 0);
-    expect(JSON.parse(answered.stdout).incomplete).toEqual([]);
   });
 
   it(`leaves the line's first write holding no part of the repository when ${name} throws in the ${phase} phase before the plan is whole, and the next whole read fills it`, async () => {
@@ -212,15 +199,6 @@ for (const [module, name, phase, config] of DEFECTS) {
     expect(first.line.sessions.filter((s) => s.repo === SLUG)).toEqual([]);
     expect((first.line.ready ?? []).filter((r) => r.repo === SLUG)).toEqual([]);
     expect(refusedRepos(first.line)).toEqual([
-      {
-        repo: SLUG,
-        refused: expect.stringContaining("injected defect"),
-        readAt: null,
-      },
-    ]);
-    const waiting = await w.dispatch(["ask", "--waiting", "--json"], JIG);
-    expectSpawnExit(waiting, 0);
-    expect(JSON.parse(waiting.stdout).incomplete).toEqual([
       {
         repo: SLUG,
         refused: expect.stringContaining("injected defect"),

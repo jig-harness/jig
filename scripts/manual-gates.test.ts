@@ -145,10 +145,10 @@ test("manual gates include branch commits, staged deletions, edits and untracked
 
 test("manual gates do not select a deleted test outside the selected areas", () => {
   const root = fixture();
-  put(root, "design/example.test.ts");
+  put(root, "design/example.spec.ts");
   git(root, "add", ".");
   git(root, "commit", "-qm", "design test");
-  git(root, "rm", "-q", "design/example.test.ts");
+  git(root, "rm", "-q", "design/example.spec.ts");
   put(root, "README.md", "changed");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([]);
 });
@@ -159,9 +159,9 @@ test("manual gates retain a staged path hidden by a later worktree edit", () => 
   git(root, "add", "scripts/example.test.ts");
   put(root, "scripts/example.test.ts");
   put(root, "README.md", "changed");
-  expect(testNames(gateRun(false, undefined, root, {}))).toContain(
-    "bun run test ./scripts/",
-  );
+  expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+    "bun run test ./scripts/ ./tools/formal/",
+  ]);
 });
 
 /** An integration branch one change ahead of `main`, and a docs edit on top. */
@@ -239,16 +239,16 @@ test("a test outside the touched areas that depends on the change runs too", () 
 
 test("a changed test under a docs path still runs across discovery forms", () => {
   const root = fixture();
-  for (const file of [
-    "design/new.test.ts",
-    "design/new.spec.ts",
-    "design/new_test.js",
-    "design/new_spec.tsx",
-  ]) {
+  for (const [file, targets] of [
+    ["design/new.test.ts", "./tools/formal/ ./design/new.test.ts"],
+    ["design/new.spec.ts", "./design/new.spec.ts"],
+    ["design/new_test.js", "./design/new_test.js"],
+    ["design/new_spec.tsx", "./design/new_spec.tsx"],
+  ] as const) {
     put(root, file);
-    expect(testNames(gateRun(false, undefined, root, {}))).toContain(
-      `bun run test ./${file}`,
-    );
+    expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+      `bun run test ${targets}`,
+    ]);
     rmSync(join(root, file));
   }
 });

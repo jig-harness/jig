@@ -1,6 +1,6 @@
 ---
 name: steward
-description: "Inspect stopped dispatcher work and queue during an owner-host steward pass and submit guarded recovery or queue records. Dispatcher steward passes only; use operator for commands and drive-pr for reviews."
+description: "Inspect stopped dispatcher work and queue during an owner-host steward pass and submit guarded recovery or queue records. Dispatcher steward passes only; use drive-pr for reviews."
 disable-model-invocation: true
 ---
 

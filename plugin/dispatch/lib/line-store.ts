@@ -16,7 +16,7 @@ import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
-import { workerStateRoot } from "../../worker/types.ts";
+import { defaultWorkerStateRoot } from "../../shared/worker-leases.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
 import {
@@ -37,7 +37,7 @@ import { withWorkerSlots } from "./line-worker-slots.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
-import { displayUsageWindow } from "./usage-display.ts";
+import { displayUsageWindow } from "../../shared/machine-file/usage-display.ts";
 import { isoFromMs } from "../../shared/time.ts";
 
 /**
@@ -456,7 +456,9 @@ export function readLine(
 export function stateAnswer(
   nowMs: number,
   root = stateRoot(),
-  workerRoot: string | null = root === stateRoot() ? workerStateRoot() : null,
+  workerRoot: string | null = root === stateRoot()
+    ? defaultWorkerStateRoot()
+    : null,
 ): Outcome<StateAnswer, "line-unreadable"> {
   const line = readLine(root);
   if (!line.ok) return line;

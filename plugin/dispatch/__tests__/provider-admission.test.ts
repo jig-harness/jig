@@ -23,8 +23,11 @@ import {
   providerAccount,
   providerIdentity,
   setProviderAdmissionHold,
-} from "../lib/provider-account.ts";
-import { type AllowList, providerRefusal } from "../lib/provider-allow.ts";
+} from "../../shared/machine-file/provider-account.ts";
+import {
+  type AllowList,
+  providerRefusal,
+} from "../../shared/machine-file/provider-allow.ts";
 import { waitsForRearmSlot } from "../lib/actions/admission.ts";
 import { dispatchSection } from "../lib/section.ts";
 import type { Action } from "../lib/types.ts";
