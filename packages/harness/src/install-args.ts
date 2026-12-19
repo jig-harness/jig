@@ -1,0 +1,119 @@
+// Scope: what `jig install` is asked to install, read from its arguments.
+import { parseArgs } from "node:util";
+import {
+  type Forge,
+  forgeEntry,
+  programEntries,
+  type RequestedTool,
+  requestedTool,
+} from "./record.ts";
+import { ok, type Outcome, refuse } from "./refusal.ts";
+
+export interface InstallRequest {
+  /** A directory holding `manifest.json` and `jig-<platform>`. */
+  readonly release: string;
+  /** A file holding the release signer's public key. */
+  readonly trustKey: string;
+  readonly tools: readonly RequestedTool[];
+  readonly programs: { readonly git: string; readonly gh?: string };
+  readonly forges: readonly Forge[];
+}
+
+const USAGE =
+  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]...";
+
+const malformed = (problem: string) =>
+  refuse("invalid-request", `${problem}; ${USAGE}`);
+
+/** The two sides of the first `mark`. */
+function split(written: string, mark: string): [string, string] {
+  const at = written.indexOf(mark);
+  return at < 0
+    ? [written, ""]
+    : [written.slice(0, at), written.slice(at + mark.length)];
+}
+
+function toolFrom(written: string): Outcome<RequestedTool> {
+  const [id, places] = split(written, "=");
+  const [pluginRoot, program] = split(places, ",");
+  const read = requestedTool({ id, pluginRoot, program }, "--tool");
+  return read.ok ? ok(read.value) : malformed(`${read.at} is not valid`);
+}
+
+/** The forges named, and GitHub's own when none is. */
+function forgesFrom(written: readonly string[]): Outcome<readonly Forge[]> {
+  const named =
+    written.length === 0 ? ["github.com=https://api.github.com"] : written;
+  const forges: Forge[] = [];
+  for (const entry of named) {
+    const [host, apiBase] = split(entry, "=");
+    const read = forgeEntry({ host, apiBase }, "--forge");
+    if (!read.ok) return malformed(`${read.at} is not valid`);
+    forges.push(read.value);
+  }
+  return ok(forges);
+}
+
+function optionsOf(args: readonly string[]) {
+  return parseArgs({
+    args: [...args],
+    strict: true,
+    allowPositionals: false,
+    options: {
+      release: { type: "string" },
+      "trust-key": { type: "string" },
+      git: { type: "string" },
+      gh: { type: "string" },
+      tool: { type: "string", multiple: true },
+      forge: { type: "string", multiple: true },
+    },
+  }).values;
+}
+
+function parsedOptions(
+  args: readonly string[],
+): Outcome<ReturnType<typeof optionsOf>> {
+  try {
+    return ok(optionsOf(args));
+  } catch (error) {
+    return malformed(error instanceof Error ? error.message : "not readable");
+  }
+}
+
+export function installRequest(
+  args: readonly string[],
+): Outcome<InstallRequest> {
+  const options = parsedOptions(args);
+  if (!options.ok) return options;
+  const {
+    release,
+    "trust-key": trustKey,
+    git,
+    gh,
+    tool,
+    forge,
+  } = options.value;
+  if (!release || !trustKey)
+    return malformed("a release and its key are needed");
+  const programs = programEntries(
+    gh === undefined ? { git } : { git, gh },
+    "-",
+  );
+  if (!programs.ok) return malformed("git and gh need absolute paths");
+  const tools: RequestedTool[] = [];
+  for (const written of tool ?? []) {
+    const read = toolFrom(written);
+    if (!read.ok) return read;
+    tools.push(read.value);
+  }
+  const forges = forgesFrom(forge ?? []);
+  return forges.ok
+    ? ok({
+        release,
+        trustKey,
+        tools,
+        programs: programs.value,
+        forges: forges.value,
+      })
+    : forges;
+}

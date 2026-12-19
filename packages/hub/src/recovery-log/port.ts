@@ -28,18 +28,26 @@ export interface AppendRecoveryEntry extends RecoveryPartition {
   readonly payloadDigest: string;
   readonly payload: Uint8Array;
   readonly decidedTransition: string;
+  /** Optional sensitive bytes are stored apart from immutable replay data. */
+  readonly evidence?: RecoveryEvidence;
 }
 
-export type RecoveryEntry = Omit<AppendRecoveryEntry, "recoveryEpoch"> &
+export type RecoveryEntry = Omit<
+  AppendRecoveryEntry,
+  "recoveryEpoch" | "evidence"
+> &
   RecoveryCheckpoint;
 
 export interface ReadRecoveryTail extends RecoveryPartition {
   readonly localHead: RecoveryCheckpoint;
+  /** Request verified operation metadata for a non-genesis local checkpoint. */
+  readonly includeLocalEntry?: boolean;
 }
 
 export interface RecoveryTail {
   readonly head: RecoveryCheckpoint;
   readonly entries: readonly RecoveryEntry[];
+  readonly localEntry?: Pick<RecoveryEntry, "opId" | "decidedTransition">;
 }
 
 export type RecoveryFailureCode =
@@ -51,9 +59,11 @@ export type RecoveryFailureCode =
   | "tail-limit-exceeded"
   | "local-ahead"
   | "history-gap"
+  | "restore-required"
   | "entry-digest-mismatch"
   | "payload-missing"
   | "payload-digest-mismatch"
+  | "evidence-purged"
   | "unsupported-version"
   | "duplicate-operation"
   | "unavailable";
@@ -68,6 +78,45 @@ export interface RecoveryLogPort {
     request: AppendRecoveryEntry,
   ): Promise<RecoveryResult<RecoveryCheckpoint>>;
   readTail(request: ReadRecoveryTail): Promise<RecoveryResult<RecoveryTail>>;
+}
+
+export interface RecoveryEvidenceKey {
+  readonly objectId: string;
+  readonly revision: number;
+}
+
+export interface RecoveryEvidence extends RecoveryEvidenceKey {
+  readonly digest: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface RecoveryPurgeMarker {
+  readonly objectId: string;
+  readonly throughRevision: number;
+}
+
+/** Serving and erasure in the same independent failure domain as the log. */
+export interface HostedRecoveryLog extends RecoveryLogPort {
+  readPartitions(
+    expected: RecoveryFence,
+  ): Promise<RecoveryResult<readonly string[]>>;
+  /** Runs a synchronous boundary while the anchor prevents a fence advance. */
+  withCurrentFence<T>(
+    expected: RecoveryFence,
+    emit: () => T,
+  ): Promise<RecoveryResult<T>>;
+  readEvidence(
+    expected: RecoveryFence,
+    key: RecoveryEvidenceKey,
+  ): Promise<RecoveryResult<RecoveryEvidence | undefined>>;
+  readPurgeMarkers(
+    expected: RecoveryFence,
+  ): Promise<RecoveryResult<readonly RecoveryPurgeMarker[]>>;
+  /** Commits the marker and removes the covered evidence together. */
+  purgeEvidence(
+    expected: RecoveryFence,
+    marker: RecoveryPurgeMarker,
+  ): Promise<RecoveryResult<void>>;
 }
 
 /** Coordinator changes require credentials separate from the hub writer. */

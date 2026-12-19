@@ -209,10 +209,19 @@ For `OP-HOST-09` keep one `owner_lease` row per stable forge and
 repository identity. Under the work lock verify owner eligibility and
 the host, incarnation and grant. After release or expiry plus the
 60-second drain margin, check outstanding duties and effects before
-reassignment. Advance the retained generation on each new acquisition,
-including by the same host. Renewal and release require the current
-lease ID and generation. Preserve the generation floor on release.
-Check it again before policy sync and duty admission.
+reassignment. Because `attempt` records `(host_id, boot)` without a
+repository or owner-duty column until `OP-HOST-10`–`OP-HOST-16` duty
+offers bind them, `owner.lease.acquire` fails closed across every
+non-terminal attempt of the former owner's `(host_id, boot)`
+incarnation: live work by that incarnation in any repository blocks
+takeover (including reacquisition by the same incarnation) until those
+attempts reach a terminal state. Once duty offers bind attempts to a
+repository and owner lease generation, this check narrows to that
+repository's outstanding duties and unresolved effects. Advance the
+retained generation on each new acquisition, including by the same host.
+Renewal and release require the current lease ID and generation.
+Preserve the generation floor on release. Check it again before policy
+sync and duty admission.
 
 Key `exclusive_target` on canonical source repository identity and
 full branch ref, or tracker workspace and item identity. Acquire the
@@ -392,22 +401,47 @@ from seven-day closed forge evidence.
 
 ### Choosing a snapshot representation
 
-The [paired Team-size experiment](benchmark/README.md) compared copying
-authorized rows into `query_row.body` with pinning ordered IDs and immutable
-versions in a typed Work projection. Pins reduced live storage in both
-engines. Copies had lower 95th-percentile first-page and write latency in
-both run orders. Keep copies as the simple baseline and test pins for
-frequently rebuilt or highly overlapping views. The shipping choice remains
-open.
+**Use [copied snapshot rows](../../GLOSSARY.md#copied-snapshot-rows).** When a
+snapshot is published, join the relational tables scope-first and copy each
+authorized row body into `query_row`. Later pages read only that table. The existing snapshot tables
+need no change. Publication needs an index on
+`source_item(source_kind, repo, item)`.
 
-Pin every contributing version through expiry so later pages never join
-newer facts. Recheck grants and visibility at emission, invalidate snapshots
-on purge or expiry and never share principal-specific output. Under the
-[Team workload](../hub-data.md#benchmark-profiles), compare first and
-subsequent page latency, bytes written and retained, writer waits and
-admission latency in real adapters including Work and Merge, concurrent
-readers, source updates and purge. Reject either design on missing,
-duplicated, stale or unauthorized rows.
+The [comparison](benchmark/README.md#results-on-2026-12-19) ran copies and
+[pinned immutable versions](../../GLOSSARY.md#pinned-immutable-versions)
+through the real storage operations at Team size.
+Both passed every correctness check, including a grant narrowed between reading
+a page and sending it. Pins had to lower the 95th percentile of both page 1 and
+admission in every SQLite pair to replace the simpler baseline. They did in the
+first four pairs, by small margins, but not in four more added to test those
+margins. Copies therefore stay as the default. The numbers do not show that
+copies are faster; pins had the lower tail in most pairs:
+
+| SQLite, eight paired runs | Copy | Pin |
+| --- | ---: | ---: |
+| Page 1, 95th percentile (ms) | 26–102 | 21–121 |
+| Pairs with the lower page 1 tail | 3 | 5 |
+| Admission, 95th percentile (ms) | 30–146 | 29–135 |
+| Pairs with the lower admission tail | 2 | 6 |
+| Live storage (KiB) | 10,956–11,476 | 2,640–2,904 |
+| Rebuild (ms) | 15–26 | 29–62 |
+
+Pins keep one advantage, about a quarter of the live storage, at the cost of
+a version table, a foreign key and a collector. About 11 MiB for ten viewers
+does not justify that. Compare again if snapshots must live much longer than
+the 2.5 seconds measured, or when the production PostgreSQL adapter is built.
+Pins had the lower page 1 tail there in three of four pairs.
+
+Three rules follow for the Work and Merge views:
+
+- Store each feed change once for all viewers. Apply the reader's scope and
+  remove hidden links when the feed is read.
+- Order publication against a purge. SQLite's single writer already does. On
+  PostgreSQL a snapshot that began before a purge must not be sent after it.
+- The recovery coordinator refuses a decision that writes a table missing
+  from its [row changes](../../packages/hub/src/storage/row-changes.ts). List
+  the view tables there before a decision maintains them. The comparison used
+  the plain SQLite writer, which has no such check.
 
 ## Facts to keep from cutover
 
