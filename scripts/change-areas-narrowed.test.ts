@@ -76,3 +76,19 @@ test("only a pull request into hub-1.0 narrows, and only those three files", () 
   for (const base of ["main", "", "constructor", undefined])
     expect(narrowedFiles({ GITHUB_BASE_REF: base }).size, String(base)).toBe(0);
 });
+
+test("narrowing the test matrix keeps the changed files' generators in the plan", () => {
+  const lock = planOf(["bun.lock"], HUB_NARROWED).validation;
+  expect(lock.localChecks).toContain("bun install");
+  expect(lock.verificationChecks).toContain(
+    "bun install --frozen-lockfile --dry-run --silent",
+  );
+  const catalog = planOf(
+    [".config/change-areas.yaml"],
+    HUB_NARROWED,
+  ).validation;
+  expect(catalog.localChecks).toContain("bun scripts/review-risk.ts --write");
+  expect(catalog.verificationChecks).toContain(
+    "bun scripts/review-risk.ts --check",
+  );
+});

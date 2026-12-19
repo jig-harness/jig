@@ -288,9 +288,14 @@ export function withoutSuites(
 export function jigValidation(
   whole: ResolutionContext,
   reach: TestReach | (() => TestReach) = NO_REACH,
+  generatorAreas?: string[],
 ): ValidationPlan {
   const ctx = touchedGenerators(whole);
-  const plan = defaultValidation(ctx);
+  const selected = defaultValidation(ctx);
+  const sources = generatorAreas?.slice().sort() ?? selected.sourceAreas;
+  const plan = generatorAreas
+    ? { ...selected, ...foldGenerated(selected, sources, ctx.catalog) }
+    : selected;
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
   const profiles = new Set(plan.profiles);
@@ -314,7 +319,7 @@ export function jigValidation(
       localChecks: [...(definition?.localChecks ?? [])],
       verificationChecks: [...(definition?.verificationChecks ?? [])],
     },
-    plan.sourceAreas,
+    sources,
     ctx.catalog,
   );
   return {

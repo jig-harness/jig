@@ -349,9 +349,23 @@ describe("the base is one every check passed", () => {
   test("the branches a named base may sit on are the ones gates.yml runs every check for on push", () => {
     const workflow = loadYaml(
       readFileSync(join(jig, ".github/workflows/gates.yml"), "utf8"),
-    ) as { on: { push: { branches: string[] } } };
+    ) as {
+      on: { push: { branches: string[] } };
+      jobs: { areas: { steps: { id?: string; if?: string; run?: string }[] } };
+    };
     expect(FULL_RUN_BRANCHES).toEqual(
       workflow.on.push.branches.map((branch) => `origin/${branch}`),
+    );
+    const steps = workflow.jobs.areas.steps;
+    expect(steps.find((step) => step.id === "scope")?.if).toBe(
+      "github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'hub-1.0')",
+    );
+    expect(steps.find((step) => step.id === "resolve")?.run).toBe(
+      'if [ "$EVENT" = pull_request ]; then\n' +
+        "  bun scripts/change-areas.ts --base HEAD^1\n" +
+        "else\n" +
+        "  bun scripts/change-areas.ts --all\n" +
+        "fi\n",
     );
   });
 

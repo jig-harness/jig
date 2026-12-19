@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { planChange, validDocument } from "./change-areas.ts";
+import { importClosure, workingTree } from "./scope-inputs.ts";
+import { runnableTests, testStartupFiles } from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -16,7 +21,12 @@ type WorkflowStep = {
 async function gatesJobs(): Promise<
   Record<
     string,
-    { if?: string; needs?: string | string[]; steps?: WorkflowStep[] }
+    {
+      if?: string;
+      needs?: string | string[];
+      outputs?: Record<string, string>;
+      steps?: WorkflowStep[];
+    }
   >
 > {
   const { load } = await import("js-yaml");
@@ -28,10 +38,15 @@ async function gatesJobs(): Promise<
 }
 
 test("the formal proof job runs only for the formal-proofs area, under the CI hold's exclusions", async () => {
-  const formal = (await gatesJobs())["formal-proofs"];
+  const jobs = await gatesJobs();
+  const formal = jobs["formal-proofs"];
+  expect(jobs.areas?.outputs?.formal_selected).toBe(
+    "${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '\"formal-proofs\"') }}",
+  );
   expect(formal?.needs).toBe("areas");
-  expect(formal?.if).toContain('"formal-proofs"');
-  expect(formal?.if).toContain("ci:hold");
+  expect(formal?.if).toBe(
+    "${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}",
+  );
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
@@ -51,8 +66,32 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
   const status = (jobs.gates?.steps ?? []).find((step) =>
     (step.run ?? "").includes("required jobs did not pass"),
   );
-  expect(status?.run).toContain("formal-proofs($FORMAL)");
-  expect(status?.env?.FORMAL_SELECTED).toContain('"formal-proofs"');
+  expect(status?.env?.FORMAL_SELECTED).toBe(
+    "${{ needs.areas.outputs.formal_selected == 'true' }}",
+  );
+  expect(status?.run).toBeDefined();
+  for (const [selected, result, exit] of [
+    ["true", "success", 0],
+    ["true", "skipped", 1],
+    ["false", "skipped", 0],
+  ] as const) {
+    expectSpawnExit(
+      Bun.spawnSync(["bash", "-e", "-c", status?.run ?? ""], {
+        env: {
+          AREAS: "success",
+          GATE_SET: "success",
+          DRIVE_PR_SELECTED: "false",
+          DRIVE_PR: "skipped",
+          FORMAL_SELECTED: selected,
+          FORMAL: result,
+          PACKAGES_SELECTED: "false",
+          PACKAGES: "skipped",
+        },
+      }),
+      exit,
+      `formal selected=${selected}, result=${result}`,
+    );
+  }
 });
 
 test("a selected formal proof job runs the bounded Hub models and cannot skip their Java requirement", async () => {
@@ -134,28 +173,38 @@ async function catalogAreas(): Promise<Areas> {
   ).areas;
 }
 
-/** The repository files `entries` import, relative imports followed through. */
-function importClosure(entries: string[]): string[] {
-  const transpiler = new Bun.Transpiler({ loader: "ts" });
-  const seen = new Set<string>();
-  const stack = entries.map((entry) => join(root, entry));
-  while (stack.length > 0) {
-    const file = stack.pop() as string;
-    if (seen.has(file)) continue;
-    seen.add(file);
-    if (!/\.(?:[cm]?[jt]s|tsx)$/.test(file)) continue;
-    for (const { path } of transpiler.scanImports(
-      readFileSync(file, "utf8").replace(/^#!.*/, ""),
-    )) {
-      if (!path.startsWith(".")) continue;
-      const target = resolve(dirname(file), path);
-      const found = [target, `${target}.ts`].find((candidate) =>
-        existsSync(candidate),
-      );
-      if (found) stack.push(found);
-    }
-  }
-  return [...seen].map((file) => relative(root, file).replaceAll("\\", "/"));
+/** Local Bun entry points from every command the proof job runs. */
+function proofEntries(
+  steps: WorkflowStep[],
+  tracked: string[],
+  tests: string[],
+): string[] {
+  const commands = steps.filter((step) => step.run !== undefined);
+  const setup = commands.filter((step) => !/^\s*bun /m.test(step.run ?? ""));
+  expect(setup.map((step) => step.name)).toEqual([
+    "Fetch pinned Lean 4 toolchain",
+  ]);
+  return commands.flatMap((step) =>
+    (step.run ?? "").split("\n").flatMap((line) => {
+      const command = line.trim();
+      if (!command.startsWith("bun ")) return [];
+      const args = command.split(/\s+/).slice(1);
+      if (command === "bun install --frozen-lockfile --ignore-scripts")
+        return [];
+      if (args[0] === "run" && args[1] === "test") {
+        const filters = args.slice(2).filter((arg) => !arg.startsWith("-"));
+        expect(filters.length).toBeGreaterThan(0);
+        return filters.flatMap((filter) => {
+          const matching = tests.filter((file) => file.startsWith(filter));
+          expect(matching.length, command).toBeGreaterThan(0);
+          return matching;
+        });
+      }
+      const entry = args[0] as string;
+      expect(tracked, command).toContain(entry);
+      return [entry];
+    }),
+  );
 }
 
 test("the formal-proofs area holds every file the job's checks import, and nothing implies it", async () => {
@@ -167,26 +216,18 @@ test("the formal-proofs area holds every file the job's checks import, and nothi
   const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
     areas: Parameters<typeof resolveAreas>[1];
   };
-  const bunfig = readFileSync(join(root, "bunfig.toml"), "utf8");
-  const preloads = [...bunfig.matchAll(/"\.\/([^"]+\.ts)"/g)].map(
-    ([, path]) => path as string,
+  const tree = workingTree(root);
+  const tracked = tree.files();
+  const startup = testStartupFiles(tracked, tree.read);
+  expect(startup).toBeDefined();
+  const formal = (await gatesJobs())["formal-proofs"];
+  const entries = proofEntries(
+    formal?.steps ?? [],
+    tracked,
+    runnableTests(tracked, tree.read),
   );
-  expect(preloads.length).toBeGreaterThan(0);
-  const runs = readdirSync(join(root, "tools/formal/hub-models"))
-    .filter((name) => /^run.*\.test\.ts$/.test(name))
-    .map((name) => `tools/formal/hub-models/${name}`);
-  const entries = [
-    "tools/formal/check-formal.ts",
-    "tools/formal/check-formal.test.ts",
-    "tools/formal/check-hub-models.ts",
-    "tools/formal/drive-pr-lease-conformance.test.ts",
-    "scripts/test.ts",
-    ...runs,
-    ...preloads,
-  ];
   const files = [
-    ...importClosure(entries),
-    "bunfig.toml",
+    ...importClosure(tree, [...entries, ...(startup ?? [])]),
     "package.json",
     "bun.lock",
     "mise.toml",
@@ -204,19 +245,22 @@ test("the formal-proofs area holds every file the job's checks import, and nothi
 });
 
 test("a change only the formal area's own tests read leaves the formal proof job out", async () => {
-  const { resolveAreas, readCatalog } = await import("./change-areas.ts");
-  const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
-    areas: Parameters<typeof resolveAreas>[1];
-  };
-  // A dispatcher change implies the formal area, whose own tests the gate set
-  // runs, but the proofs read none of the dispatcher.
-  const { areas } = resolveAreas(
+  const doc = validDocument(root);
+  const tree = workingTree(root);
+  const plan = planChange(
     ["plugin/dispatch/lib/pickup-tier.ts"],
-    doc.areas,
+    doc,
+    tree.files(),
+    tree.read,
   );
-  expect(areas).toContain("formal");
-  expect(areas).not.toContain("formal-proofs");
-  expect(resolveAreas(["formal/JigFormal.lean"], doc.areas).areas).toContain(
-    "formal-proofs",
-  );
+  expect(plan.areas).toContain("formal");
+  expect(plan.areas).not.toContain("formal-proofs");
+  expect(
+    plan.matrix.include.some((leg) =>
+      leg.paths?.split(" ").includes("./tools/formal/"),
+    ),
+  ).toBe(true);
+  expect(
+    planChange(["formal/JigFormal.lean"], doc, tree.files(), tree.read).areas,
+  ).toContain("formal-proofs");
 });

@@ -108,6 +108,7 @@ jobs:
     outputs:
       areas: ${{ steps.resolve.outputs.areas }}
       matrix: ${{ steps.resolve.outputs.matrix }}
+      formal_selected: ${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '"formal-proofs"') }}
       scope_base: ${{ steps.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,6 +136,21 @@ jobs:
           else
             bun scripts/change-areas.ts --all
           fi
+      # Catalog changes require proofs even if the candidate catalog drops
+      # the area or its paths. Every push verifies the whole gate set.
+      - name: Require proofs for catalog changes and pushes
+        id: proof-routing
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          required=true
+          if [ "$EVENT" = pull_request ]; then
+            catalog=$(git diff --name-only HEAD^1 HEAD -- .config/change-areas.yaml)
+            if [ -z "$catalog" ]; then
+              required=false
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
       # A pull request into main or hub-1.0 scopes its generated-file checks
       # against the base branch's tip only once that commit's own push run
       # passed, since that run ran every check (scripts/gates-scope-base.ts).
@@ -389,7 +405,7 @@ jobs:
   formal-proofs:
     name: formal proofs (linux)
     needs: areas
-    if: ${{ contains(needs.areas.outputs.areas, '"formal-proofs"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    if: ${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -731,7 +747,7 @@ jobs:
           DRIVE_PR: ${{ needs.drive-pr-suite.result }}
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
-          FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal-proofs"') }}
+          FORMAL_SELECTED: ${{ needs.areas.outputs.formal_selected == 'true' }}
           PACKAGES: ${{ needs.packages.result }}
           PACKAGES_SELECTED: ${{ contains(needs.areas.outputs.areas, '"packages"') }}
         run: |

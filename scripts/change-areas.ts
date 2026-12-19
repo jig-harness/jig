@@ -260,7 +260,7 @@ export function planChange(
     resolution,
   );
   const ctx = { changedFiles, catalog: doc, seed, resolved };
-  const validation = jigValidation(ctx);
+  const validation = jigValidation(ctx, NO_REACH, resolution.seedAreas);
   const repoPaths = slashes(tracked);
   const testFiles = runnableTests(repoPaths, read);
   // The deepest profile runs everything, so nothing needs walking.

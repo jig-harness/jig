@@ -34,7 +34,10 @@ const PLANNER = "scripts/gates-scope.ts";
 /** The branch a manual run scopes against. */
 const MAIN = "origin/main";
 
-/** The branches whose every commit a push run checks in full (gates.yml's push branches). */
+/**
+ * Remote branches whose push workflows check each pushed tip in full.
+ * CI separately checks for a successful push run on the exact base SHA.
+ */
 export const FULL_RUN_BRANCHES = ["origin/main", "origin/hub-1.0"];
 const TIMEOUT_MS = 120_000;
 
