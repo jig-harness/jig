@@ -519,4 +519,85 @@ describe("an ordinary call", () => {
       },
     });
   });
+
+  test("a reserve that ignores its signal returns bounded uncertainty instead of waiting", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const budget = {
+      ...harness.budget,
+      reserve: () => new Promise<never>(() => undefined),
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "deadline-passed",
+      requests: 0,
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: null,
+        sent: false,
+        request: { key: TRACKER, kind: "call", cost: 1 },
+      },
+    });
+  });
+
+  test("a forward wall step ends a hanging transport on the next bounded wake", async () => {
+    const harness = createHarness();
+    const hanging = new Promise<SendResult<string>>(() => undefined);
+    let sendSignal: AbortSignal | undefined;
+    const running = governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, {
+        allowancesMs: [30_000],
+        wallDeadlineMs: harness.clock.wallMs() + 30_000,
+      }),
+      send: ({ deadline }) => {
+        sendSignal = deadline.signal;
+        return hanging;
+      },
+    });
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    harness.clock.stepWall(60_000);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "deadline-passed",
+      requests: 1,
+    });
+    expect(sendSignal?.aborted).toBe(true);
+    expect(harness.budget.ledger()[0]?.state).toBe("sent");
+  });
+
+  test("a slow settlement cannot stop a timely exhausted failure from opening the hold", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const budget = {
+      ...harness.budget,
+      settle: () => new Promise<never>(() => undefined),
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, fails(unreachableExhausted)), deadline },
+    );
+    await harness.clock.advance(0);
+    expect((await recordOf(harness)).state).toBe("open");
+    await harness.clock.advance(1_000);
+    const result = await running;
+    expect(result.ok ? "" : result.failure).toMatchObject({
+      code: "unreachable",
+      requests: 1,
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: "reservation-1",
+        sent: true,
+      },
+    });
+  });
 });

@@ -260,6 +260,66 @@ describe("a projected record", () => {
     expect(projection.droppedFields).toBe(3);
   });
 
+  test("validates and scrubs declared codes and labels too", () => {
+    const hostile: LogEventRegistry = {
+      "hub.hostile-closed": {
+        code: { codes: ["password=hunter2", "unreachable"] },
+        label: {
+          labels: [
+            "ghp_0123456789abcdefghijklmnopqrstuvwxyz1234",
+            "tracker-read-a",
+          ],
+        },
+      },
+    };
+    const bad = projectLogRecord(
+      {
+        level: "info",
+        event: "hub.hostile-closed",
+        fields: {
+          code: "password=hunter2",
+          label: "ghp_0123456789abcdefghijklmnopqrstuvwxyz1234",
+        },
+      },
+      1,
+      hostile,
+    );
+    expect(bad.entry?.fields).toEqual({});
+    expect(bad.droppedFields).toBe(2);
+    const safe = projectLogRecord(
+      {
+        level: "info",
+        event: "hub.hostile-closed",
+        fields: { code: "unreachable", label: "tracker-read-a" },
+      },
+      1,
+      hostile,
+    );
+    // A schema carrying a credential-shaped entry is rejected as a whole.
+    expect(safe.entry?.fields).toEqual({});
+    expect(safe.droppedFields).toBe(2);
+    const clean: LogEventRegistry = {
+      "hub.clean-closed": {
+        code: { codes: ["unreachable"] },
+        label: { labels: ["tracker-read-a"] },
+      },
+    };
+    const kept = projectLogRecord(
+      {
+        level: "info",
+        event: "hub.clean-closed",
+        fields: { code: "unreachable", label: "tracker-read-a" },
+      },
+      1,
+      clean,
+    );
+    expect(kept.entry?.fields).toEqual({
+      code: "unreachable",
+      label: "tracker-read-a",
+    });
+    expect(kept.droppedFields).toBe(0);
+  });
+
   test("drops fields whose name says they hold a secret, prose or a location", () => {
     const names = [
       "prompt",

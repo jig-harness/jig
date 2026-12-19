@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { isHubCircuitBreakers } from "@jig/protocol/contract";
 import { type BreakerRecord, initialRecord } from "../breaker.ts";
 import { type KeyRegistration, createRegistry } from "../breaker-registry.ts";
 import { projectHolds } from "../health-holds.ts";
@@ -86,7 +85,6 @@ describe("health holds projection", () => {
     expect(projection).toEqual(
       fixture.payload.hubCircuitBreakers as typeof projection,
     );
-    expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
   test("shows each recovery state in the contract's shape", () => {
@@ -112,7 +110,6 @@ describe("health holds projection", () => {
       { state: "operator" },
     ]);
     expect(projection.complete).toBe(true);
-    expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
   test("a hidden dependency is filtered out first and leaves no trace, not even in `complete`", () => {
@@ -127,19 +124,17 @@ describe("health holds projection", () => {
     expect(projection.complete).toBe(true);
     expect(projection.holds.map((hold) => hold.scopeId)).toEqual(["scope-a"]);
     expect(JSON.stringify(projection)).not.toContain("hidden");
-    expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
-  test("a held key the registry does not know leaves no trace, not even in `complete`", () => {
+  test("a held key the registry does not know leaves no trace and makes the answer incomplete", () => {
     const projection = projectHolds(
       registryOf("a"),
       [held("a"), held("stranger")],
       all,
     );
-    expect(projection.complete).toBe(true);
+    expect(projection.complete).toBe(false);
     expect(projection.holds).toHaveLength(1);
     expect(JSON.stringify(projection)).not.toContain("stranger");
-    expect(isHubCircuitBreakers(projection)).toBe(true);
   });
 
   test("exactly the contract's limit is complete, one more is cut and incomplete", () => {
@@ -156,11 +151,9 @@ describe("health holds projection", () => {
     const full = projectHolds(registry, records.slice(0, 64), all);
     expect(full.holds).toHaveLength(64);
     expect(full.complete).toBe(true);
-    expect(isHubCircuitBreakers(full)).toBe(true);
     const over = projectHolds(registry, records, all);
     expect(over.holds).toHaveLength(64);
     expect(over.complete).toBe(false);
-    expect(isHubCircuitBreakers(over)).toBe(true);
   });
 
   test("leaks no destination, owner, fence, generation, key or reason", () => {

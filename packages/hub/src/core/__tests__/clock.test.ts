@@ -113,6 +113,19 @@ describe("bounded wait", () => {
     expect(await waiting).toBe("deadline");
   });
 
+  test("a forward wall step past the deadline ends the wait on the next bounded wake", async () => {
+    const clock = createScriptedClock();
+    const deadline = startDeadline(clock, {
+      allowancesMs: [30_000],
+      wallDeadlineMs: clock.wallMs() + 30_000,
+    });
+    const waiting = waitWithin(clock, deadline, 30_000);
+    await clock.advance(1_000);
+    clock.stepWall(60_000);
+    await clock.advance(1_000);
+    expect(await waiting).toBe("deadline");
+  });
+
   test("a backward wall step does not lengthen the wait", async () => {
     const clock = createScriptedClock();
     const deadline = startDeadline(clock, {

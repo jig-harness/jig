@@ -49,18 +49,23 @@ export function createHarness(
     },
   ]);
   if (!registry.ok) throw new Error("fixture registry is invalid");
+  const trust = createTimeTrust(clock, {
+    acceptedSkewMs: 1_000,
+    settleMs: 30_000,
+  });
   return {
     clock,
     store: options.store ?? createMemoryBreakerStore({ recoveryEpoch: 1 }),
     budget: createMemoryBudget({
       capacity: options.capacity ?? 100,
       clock,
+      trust,
       ...(options.resetAtMs === undefined
         ? {}
         : { resetAtMs: options.resetAtMs }),
     }),
     registry: registry.value,
-    trust: createTimeTrust(clock, { acceptedSkewMs: 1_000, settleMs: 30_000 }),
+    trust,
   };
 }
 

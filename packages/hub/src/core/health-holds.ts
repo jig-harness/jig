@@ -32,10 +32,10 @@ function recoveryOf(record: BreakerRecord): Hold["recovery"] | null {
  * The holds a caller may see (design/hub-protocol/catalog-identity-and-sources.md,
  * Health). `visible` names the scopes the caller's grant covers; holds outside it are
  * filtered out before anything is counted, so they change nothing in the answer. A
- * record for a key the registry does not know names no visible registered breaker,
- * so it is left out before status and completeness too: whether a hold exists on an
- * unknown or removed key must leave no trace. More visible holds than the contract
- * lists or a visible hold that cannot be projected makes `complete` false.
+ * record for a key the registry does not know cannot be placed in any scope, so it
+ * is left out without naming the key and makes `complete` false: missing registration
+ * is incomplete evidence, unlike a known hidden scope. More visible holds than the
+ * contract lists or a visible hold that cannot be projected makes `complete` false.
  */
 export function projectHolds(
   registry: BreakerRegistry,
@@ -47,9 +47,14 @@ export function projectHolds(
   for (const record of records) {
     if (record.state === "closed") continue;
     const registration = registry.get(record.key);
-    // Filtered before status, order, overflow and completeness: a hold on a
-    // hidden or unregistered key leaves no trace.
-    if (registration === undefined || !visible(registration.scopeId)) continue;
+    // An unknown key leaves no trace in the answer, but its scope cannot be
+    // checked, so completeness is no longer established.
+    if (registration === undefined) {
+      complete = false;
+      continue;
+    }
+    // A known hidden scope is filtered before status, order and overflow.
+    if (!visible(registration.scopeId)) continue;
     const recovery = recoveryOf(record);
     if (
       record.cause === null ||

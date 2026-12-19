@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { initialRecord } from "../../core/breaker.ts";
-import type { HubClock } from "../../core/clock.ts";
+import { type HubClock, createTimeTrust } from "../../core/clock.ts";
 import { createMemoryBreakerStore } from "../memory-breaker-store.ts";
 import { createMemoryBudget } from "../memory-budget.ts";
 
-function clockAt(wallMs: { value: number }): HubClock {
+function clockAt(time: { wall: number; mono: number }): HubClock {
   return {
-    wallMs: () => wallMs.value,
-    monotonicMs: () => 0,
+    wallMs: () => time.wall,
+    monotonicMs: () => time.mono,
     sleep: () => new Promise(() => undefined),
     sample: () => 0,
   };
+}
+
+function trustAt(clock: HubClock) {
+  return createTimeTrust(clock, { acceptedSkewMs: 1_000, settleMs: 30_000 });
 }
 
 describe("memory breaker store", () => {
@@ -73,35 +77,40 @@ describe("memory budget", () => {
   });
 
   test("refuses what the capacity cannot hold, naming its reset", async () => {
-    const wall = { value: 0 };
+    const time = { wall: 1_000, mono: 1_000 };
+    const clock = clockAt(time);
     const budget = createMemoryBudget({
       capacity: 3,
-      resetAtMs: 123,
-      clock: clockAt(wall),
+      resetAtMs: 1_123,
+      clock,
+      trust: trustAt(clock),
     });
     await budget.reserve(attempt);
     const refused = await budget.reserve(attempt);
     expect(refused.ok ? "" : refused.failure).toEqual({
       code: "budget-exhausted",
-      resetAtMs: 123,
+      resetAtMs: 1_123,
     });
     expect(budget.charged()).toBe(2);
   });
 
-  test("a reset the budget names refills the balance once its wall time arrives", async () => {
-    const wall = { value: 0 };
+  test("a reset the budget names refills the balance once trusted wall time arrives", async () => {
+    const time = { wall: 1_000, mono: 1_000 };
+    const clock = clockAt(time);
     const budget = createMemoryBudget({
       capacity: 2,
-      resetAtMs: 100,
-      clock: clockAt(wall),
+      resetAtMs: 1_100,
+      clock,
+      trust: trustAt(clock),
     });
     expect((await budget.reserve(attempt)).ok).toBe(true);
     const refused = await budget.reserve(attempt);
     expect(refused.ok ? "" : refused.failure).toEqual({
       code: "budget-exhausted",
-      resetAtMs: 100,
+      resetAtMs: 1_100,
     });
-    wall.value = 100;
+    time.wall = 1_100;
+    time.mono = 1_100;
     expect((await budget.reserve(attempt)).ok).toBe(true);
     expect(budget.charged()).toBe(2);
     // The next window has no known reset, so a later refusal names none.
@@ -112,10 +121,35 @@ describe("memory budget", () => {
     });
   });
 
-  test("does not advertise a reset it has no clock to observe", async () => {
-    const budget = createMemoryBudget({ capacity: 2, resetAtMs: 123 });
+  test("does not clear the balance on an invalid reading or an unexplained forward step", async () => {
+    const time = { wall: 1_000, mono: 1_000 };
+    const clock = clockAt(time);
+    const budget = createMemoryBudget({
+      capacity: 2,
+      resetAtMs: 1_100,
+      clock,
+      trust: trustAt(clock),
+    });
     expect((await budget.reserve(attempt)).ok).toBe(true);
-    const refused = await budget.reserve(attempt);
+    time.wall = Number.NaN;
+    const invalid = await budget.reserve(attempt);
+    expect(invalid.ok ? "" : invalid.failure).toEqual({
+      code: "budget-exhausted",
+      resetAtMs: 1_100,
+    });
+    time.wall = 1_765_900_000_000;
+    const stepped = await budget.reserve(attempt);
+    expect(stepped.ok ? "" : stepped.failure).toEqual({
+      code: "budget-exhausted",
+      resetAtMs: 1_100,
+    });
+    expect(budget.charged()).toBe(2);
+  });
+
+  test("does not advertise a reset it has no clock or trust to observe", async () => {
+    const clockOnly = createMemoryBudget({ capacity: 2, resetAtMs: 123 });
+    expect((await clockOnly.reserve(attempt)).ok).toBe(true);
+    const refused = await clockOnly.reserve(attempt);
     expect(refused.ok ? "" : refused.failure).toEqual({
       code: "budget-exhausted",
       resetAtMs: null,

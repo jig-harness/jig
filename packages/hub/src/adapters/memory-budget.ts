@@ -4,7 +4,7 @@
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
 // that wall time, and only a bounded number of settled reservations keep their record.
-import type { HubClock } from "../core/clock.ts";
+import type { HubClock, TimeTrust } from "../core/clock.ts";
 import { failed, ok } from "../core/outcome.ts";
 import type { AttemptKind, OutboundBudget } from "../core/outbound-budget.ts";
 
@@ -32,6 +32,8 @@ export function createMemoryBudget(options: {
   readonly resetAtMs?: number;
   /** The clock that tells when a named reset has passed; without one no reset is trusted. */
   readonly clock?: HubClock;
+  /** The time trust that must vouch for a reading before a reset clears the balance. */
+  readonly trust?: TimeTrust;
   /** How many settled reservations keep their idempotent record. */
   readonly maxRetainedReservations?: number;
 }): MemoryBudget {
@@ -46,18 +48,24 @@ export function createMemoryBudget(options: {
   const counted = new Set<string>();
   let chargedUnits = 0;
   let nextId = 1;
-  let resetAtMs = options.clock === undefined ? undefined : options.resetAtMs;
+  let resetAtMs =
+    options.clock === undefined || options.trust === undefined
+      ? undefined
+      : options.resetAtMs;
   let refilled = false;
 
-  /** A reset the budget names has passed: the whole window's balance is refilled. */
+  /** A reset the budget names has passed on trusted time: the balance is refilled. */
   function refill(): void {
     if (
       refilled ||
       resetAtMs === undefined ||
       options.clock === undefined ||
-      options.clock.wallMs() < resetAtMs
+      options.trust === undefined ||
+      !options.trust.check().ok
     )
       return;
+    const now = options.clock.wallMs();
+    if (!Number.isSafeInteger(now) || now < resetAtMs) return;
     refilled = true;
     chargedUnits = 0;
     counted.clear();

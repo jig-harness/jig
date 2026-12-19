@@ -721,3 +721,85 @@ describe("restart and recovery", () => {
     ).toBe("key-unregistered");
   });
 });
+
+describe("a probe decision at settlement", () => {
+  test("a success is not applied after the elapsed lease expires during settlement", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const base = harness.budget;
+    const gate = Promise.withResolvers<void>();
+    let intercepted = false;
+    const budget = {
+      ...base,
+      async settle(...args: Parameters<typeof base.settle>) {
+        const answer = await base.settle(...args);
+        if (!intercepted) {
+          intercepted = true;
+          await gate.promise;
+        }
+        return answer;
+      },
+    };
+    const running = runProbe(
+      { ...harness, budget },
+      probeRequest({ send: probeOk }),
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(14_500);
+    harness.clock.stepWall(-900);
+    await harness.clock.advance(500);
+    gate.resolve();
+    const result = await running;
+    expect(result.ok && result.value.state).toBe("open");
+    expect((await recordOf(harness)).state).toBe("open");
+  });
+
+  test("a success is not applied on untrusted time at settlement", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const base = harness.budget;
+    let stepped = false;
+    const budget = {
+      ...base,
+      async settle(...args: Parameters<typeof base.settle>) {
+        const answer = await base.settle(...args);
+        if (!stepped) {
+          stepped = true;
+          harness.clock.stepWall(-3_600_000);
+        }
+        return answer;
+      },
+    };
+    const result = await runProbe(
+      { ...harness, budget },
+      probeRequest({ send: probeOk }),
+    );
+    expect(result.ok && result.value.state).toBe("open");
+    expect((await recordOf(harness)).state).toBe("open");
+  });
+
+  test("a success is not applied when the caller cancels during settlement", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const base = harness.budget;
+    const controller = new AbortController();
+    let cancelled = false;
+    const budget = {
+      ...base,
+      async settle(...args: Parameters<typeof base.settle>) {
+        const answer = await base.settle(...args);
+        if (!cancelled) {
+          cancelled = true;
+          controller.abort();
+        }
+        return answer;
+      },
+    };
+    const result = await runProbe(
+      { ...harness, budget },
+      probeRequest({ signal: controller.signal, send: probeOk }),
+    );
+    expect(result.ok && result.value.state).toBe("open");
+    expect((await recordOf(harness)).state).toBe("open");
+  });
+});

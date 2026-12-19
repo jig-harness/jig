@@ -22,6 +22,7 @@ import {
 } from "./breaker.ts";
 import type { BreakerRegistry, KeyRegistration } from "./breaker-registry.ts";
 import type { BreakerStore } from "./breaker-store.ts";
+import { bounded, type Bound } from "./bounded-wait.ts";
 import {
   type Deadline,
   type HubClock,
@@ -31,6 +32,7 @@ import {
 import { type Outcome, failed, ok } from "./outcome.ts";
 import type {
   AttemptKind,
+  AttemptRequest,
   BudgetRefusal,
   BudgetRefusalCode,
   OutboundBudget,
@@ -85,11 +87,18 @@ type CallFailureCode =
   | "store-unavailable"
   | "defect";
 
-/** A budget settlement that did not complete, with what reconciles it: settle the same reservation again. */
+/**
+ * A budget operation that did not complete, with what reconciles it: settle
+ * the same reservation again, or settle the request whose reserve was never
+ * acknowledged.
+ */
 export interface UnsettledBudget {
   readonly code: "budget-unavailable" | "reservation-unknown";
-  readonly reservationId: string;
+  /** The acknowledged reservation's id, or null when the reserve never answered. */
+  readonly reservationId: string | null;
   readonly sent: boolean;
+  /** The request to reconcile against the budget when no reservation id was acknowledged. */
+  readonly request?: AttemptRequest;
 }
 
 /** What the caller may rely on after a failed call. */
@@ -139,82 +148,46 @@ export interface CallRequest<Value> {
   }) => Promise<SendResult<Value>>;
 }
 
-type Bound<Value> =
-  | { readonly kind: "done"; readonly value: Value }
-  | { readonly kind: "threw" }
-  | {
-      readonly kind: "cancelled";
-      /** The work promise, for a reservation that may still be settling. */
-      readonly late: Promise<Bound<Value>>;
-    }
-  | {
-      readonly kind: "deadline";
-      /** The work promise, for a reservation that may still be settling. */
-      readonly late: Promise<Bound<Value>>;
-    };
+/** Microtask turns a late reservation answer may use to be refunded before the call returns. */
+const LATE_RESERVE_TURNS = 512;
 
 /**
- * Run one awaited operation within the deadline and the caller's cancellation.
- * The operation receives a signal that aborts when either ends, and the race
- * returns when the deadline or cancellation does, so a dependency that ignores
- * its signal still cannot hold the call or a reservation forever. A timed wake
- * is only a reason to check the clocks again.
+ * A reserve whose acknowledgement never arrived is reported as bounded
+ * uncertainty; the request is returned so a reconciler can settle it later.
+ * A reservation that answers promptly is refunded before return, and one that
+ * answers later is refunded in a cleanup turn, never awaited indefinitely.
  */
-async function bounded<Value>(
-  clock: HubClock,
-  deadline: Deadline,
-  work: (signal: AbortSignal) => Promise<Value>,
-): Promise<Bound<Value>> {
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  if (deadline.signal?.aborted === true) controller.abort();
-  else deadline.signal?.addEventListener("abort", onAbort, { once: true });
-  let stopped = false;
-  const interrupt = (async (): Promise<"cancelled" | "deadline"> => {
-    for (;;) {
-      if (stopped) return "cancelled";
-      const end = await clock.sleep(
-        Math.max(0, deadline.remainingMs()),
-        controller.signal,
-      );
-      if (stopped) return "cancelled";
-      if (end === "aborted")
-        return deadline.aborted() ? "cancelled" : "deadline";
-      if (deadline.aborted()) return "cancelled";
-      if (deadline.expired()) return "deadline";
-    }
-  })();
-  const outcome = (async (): Promise<Bound<Value>> => {
-    try {
-      return { kind: "done", value: await work(controller.signal) };
-    } catch {
-      return { kind: "threw" };
-    }
-  })();
-  const result = await Promise.race([
-    outcome,
-    interrupt.then((kind): Bound<Value> => ({ kind, late: outcome })),
-  ]);
-  stopped = true;
-  deadline.signal?.removeEventListener("abort", onAbort);
-  controller.abort();
-  return result;
-}
-
-/**
- * A reserve that returned a reservation after the deadline or cancellation
- * still charged capacity: refund it within a cleanup turn instead of leaving
- * it charged, and surface a refund that did not complete. A reserve that never
- * answered is reported by its caller as uncertain and left to reconciliation.
- */
-async function reconcileReserved(
+async function unacknowledgedReserve(
   deps: GovernedDependencies,
+  key: string,
+  kind: AttemptKind,
+  cost: number,
   late: Promise<Bound<Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>>>,
 ): Promise<UnsettledBudget | null> {
-  // The reservation port settles its wait on the aborted signal, so this
-  // await is bounded by the adapter's contract; a reservation that did come
-  // back is refunded in a cleanup turn.
-  const settled = await late;
+  let answered = false;
+  let answer: Bound<
+    Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>
+  > | null = null;
+  const settleLate = (
+    settled: Bound<Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>>,
+  ): void => {
+    if (answered) return;
+    answered = true;
+    answer = settled;
+  };
+  void late.then(settleLate);
+  for (let turn = 0; turn < LATE_RESERVE_TURNS && !answered; turn += 1)
+    await Promise.resolve();
+  if (!answered || answer === null)
+    return {
+      code: "budget-unavailable",
+      reservationId: null,
+      sent: false,
+      request: { key, kind, cost },
+    };
+  const settled = answer as Bound<
+    Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>
+  >;
   if (settled.kind !== "done" || !settled.value.ok) return null;
   const cleanup = startDeadline(deps.clock, { allowancesMs: [0] });
   return releaseUnsent(deps, cleanup, settled.value.value);
@@ -231,9 +204,28 @@ function boundDeadline(deadline: Deadline, signal: AbortSignal): Deadline {
 }
 
 /**
+ * A settlement still runs after its call's deadline or cancellation has ended,
+ * in one bounded cleanup turn, so a reservation is refunded or recorded sent
+ * rather than left unreserved. Its outcome still reports a failure the caller
+ * can reconcile.
+ */
+function cleanupWait(
+  deps: GovernedDependencies,
+  deadline: Deadline,
+): { readonly deadline: Deadline; readonly invokeExpired: boolean } {
+  if (!deadline.aborted() && !deadline.expired())
+    return { deadline, invokeExpired: false };
+  return {
+    deadline: startDeadline(deps.clock, { allowancesMs: [0] }),
+    invokeExpired: true,
+  };
+}
+
+/**
  * Settle one reservation within the deadline and report a failure to the caller
  * instead of ignoring it. The budget's settlement is idempotent, so a caller
- * that reads `reconciliation` settles the same reservation again.
+ * that reads `reconciliation` settles the same reservation again. A settlement
+ * whose deadline has already ended still runs a cleanup turn.
  */
 async function settleReservation(
   deps: GovernedDependencies,
@@ -241,8 +233,12 @@ async function settleReservation(
   reservationId: string,
   sent: boolean,
 ): Promise<UnsettledBudget | null> {
-  const settled = await bounded(deps.clock, deadline, (signal) =>
-    deps.budget.settle(reservationId, { sent }, signal),
+  const wait = cleanupWait(deps, deadline);
+  const settled = await bounded(
+    deps.clock,
+    wait.deadline,
+    (signal) => deps.budget.settle(reservationId, { sent }, signal),
+    { invokeExpired: wait.invokeExpired },
   );
   if (settled.kind === "done" && settled.value.ok) return null;
   const code =
@@ -416,7 +412,13 @@ async function reserveOnBudget(
       ok: false,
       code: interrupted(reserved.kind, INTERRUPT),
       resetAtMs: null,
-      reconciliation: await reconcileReserved(deps, reserved.late),
+      reconciliation: await unacknowledgedReserve(
+        deps,
+        key,
+        kind,
+        cost,
+        reserved.late,
+      ),
     };
   if (reserved.kind === "threw")
     return {
@@ -461,18 +463,41 @@ async function completeCall<Value>(
   reservation: Reservation,
 ): Promise<CallOutcome<Value>> {
   const sent = await sendOnce(deps, request, registration);
+  // Local interruption is checked when the transport answer arrives, before
+  // any settlement can consume the call's remaining time.
+  if (sent.end !== "done") {
+    const reconciliation = await settleReservation(
+      deps,
+      request.deadline,
+      reservation.id,
+      true,
+    );
+    return failed(
+      interrupted(sent.end, INTERRUPT),
+      withReconciliation(SENT, reconciliation),
+    );
+  }
+  if (request.deadline.aborted() || request.deadline.expired()) {
+    const reconciliation = await settleReservation(
+      deps,
+      request.deadline,
+      reservation.id,
+      true,
+    );
+    return failed(
+      request.deadline.aborted() ? "cancelled" : "deadline-passed",
+      withReconciliation(SENT, reconciliation),
+    );
+  }
+  // The breaker's decision uses the timely transport result; a slow
+  // settlement cannot turn it into a deadline failure.
+  const outcome = await interpret(deps, request, admitted, sent.result);
   const reconciliation = await settleReservation(
     deps,
     request.deadline,
     reservation.id,
     true,
   );
-  if (sent.end !== "done")
-    return failed(
-      interrupted(sent.end, INTERRUPT),
-      withReconciliation(SENT, reconciliation),
-    );
-  const outcome = await interpret(deps, request, admitted, sent.result);
   if (!outcome.ok)
     return failed(
       outcome.failure.code,
@@ -843,31 +868,47 @@ async function settleOnBreaker(
 ): Promise<ProbeOutcome<ProbeReport>> {
   const registration = deps.registry.get(request.key);
   if (registration === undefined) return failed("key-unregistered");
-  const settled = await bounded(deps.clock, deadline, (signal) =>
-    deps.store.transact(
-      request.key,
-      (current: BreakerRecord) => {
-        // Match the current coordinator fence again at settlement: a leader that
-        // lost authority while the probe was in flight cannot change the breaker.
-        if (request.currentFence() !== claim.coordinatorFence)
+  const wait = cleanupWait(deps, deadline);
+  const settled = await bounded(
+    deps.clock,
+    wait.deadline,
+    (signal) =>
+      deps.store.transact(
+        request.key,
+        (current: BreakerRecord) => {
+          // Match the current coordinator fence again at settlement: a leader that
+          // lost authority while the probe was in flight cannot change the breaker.
+          if (request.currentFence() !== claim.coordinatorFence)
+            return {
+              next: null,
+              answer: { applied: false, state: current.state },
+            };
+          // Recheck local interruption, the elapsed lease and time trust in the
+          // serialized decision: a settlement that waited past the lease or a
+          // stepped wall clock keeps the hold rather than closing it on success.
+          const trusted = deps.trust.check().ok;
+          const interruptedNow =
+            !trusted ||
+            deadline.aborted() ||
+            (result.kind === "success" && deadline.expired());
+          const effective: ProbeResult = interruptedNow
+            ? { kind: "cancelled" }
+            : result;
+          const next = settleProbe(
+            current,
+            registration,
+            momentOf(deps.clock),
+            claim,
+            effective,
+          );
           return {
-            next: null,
-            answer: { applied: false, state: current.state },
+            next,
+            answer: { applied: next !== null, state: (next ?? current).state },
           };
-        const next = settleProbe(
-          current,
-          registration,
-          momentOf(deps.clock),
-          claim,
-          result,
-        );
-        return {
-          next,
-          answer: { applied: next !== null, state: (next ?? current).state },
-        };
-      },
-      signal,
-    ),
+        },
+        signal,
+      ),
+    { invokeExpired: wait.invokeExpired },
   );
   if (settled.kind === "cancelled" || settled.kind === "deadline")
     return failed(interrupted(settled.kind, INTERRUPT));

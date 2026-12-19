@@ -94,14 +94,26 @@ function scalarField(
     : undefined;
 }
 
+function closedValue(
+  allowed: readonly string[],
+  value: unknown,
+): LogField | undefined {
+  if (typeof value !== "string") return undefined;
+  // A declared code or label is still a token the scrubber leaves whole, and
+  // every declared entry is validated too, so a schema mistake cannot emit
+  // credentials or prose.
+  if (safeIdentifier(value) !== value) return undefined;
+  if (!allowed.every((entry) => safeIdentifier(entry) === entry))
+    return undefined;
+  return allowed.includes(value) ? value : undefined;
+}
+
 function allowedValue(
   spec: LogFieldSpec,
   value: unknown,
 ): LogField | undefined {
   if (typeof spec === "string") return scalarField(spec, value);
-  if (typeof value !== "string") return undefined;
-  const allowed = "codes" in spec ? spec.codes : spec.labels;
-  return allowed.includes(value) ? value : undefined;
+  return closedValue("codes" in spec ? spec.codes : spec.labels, value);
 }
 
 function projectField(

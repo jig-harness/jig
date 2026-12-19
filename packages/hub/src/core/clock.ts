@@ -84,8 +84,16 @@ export function startDeadline(
 export type WaitEnd = "elapsed" | "aborted" | "deadline";
 
 /**
- * Wait up to `ms`, never past the deadline. Cancellation and the deadline are
- * checked again on wake, since a timed wake is only a reason to check.
+ * The longest one sleep may last without rechecking the deadline: a wall-clock
+ * step must end a bounded wait on the next wake, and no platform timer is
+ * notified of one.
+ */
+export const WALL_RECHECK_MS = 1_000;
+
+/**
+ * Wait up to `ms`, never past the deadline. Each sleep lasts at most
+ * `WALL_RECHECK_MS`, and both clocks are checked again on every wake, since a
+ * timed wake is only a reason to check and a wall step does not wake a timer.
  */
 export async function waitWithin(
   clock: HubClock,
@@ -94,12 +102,18 @@ export async function waitWithin(
 ): Promise<WaitEnd> {
   if (deadline.aborted()) return "aborted";
   const wanted = nonNegative(ms);
-  const allowed = Math.min(wanted, deadline.remainingMs());
-  if (allowed > 0) {
+  let waited = 0;
+  while (waited < wanted) {
+    if (deadline.aborted()) return "aborted";
+    const remaining = deadline.remainingMs();
+    if (remaining <= 0 || deadline.expired()) return "deadline";
+    const allowed = Math.min(wanted - waited, remaining, WALL_RECHECK_MS);
     const woke = await clock.sleep(allowed, deadline.signal);
     if (woke === "aborted" || deadline.aborted()) return "aborted";
+    if (deadline.expired()) return "deadline";
+    waited += allowed;
   }
-  if (allowed < wanted || deadline.expired()) return "deadline";
+  if (deadline.expired()) return "deadline";
   return "elapsed";
 }
 
