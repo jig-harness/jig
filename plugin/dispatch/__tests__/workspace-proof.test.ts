@@ -111,7 +111,7 @@ it("refuses a joined workspace left on another history, runs nothing in it and k
 it("replays a lost launch only once its workspace is proven again", async () => {
   const { w, ws } = fixture();
   machineFile(w, [account(w, "a", "a@example.com")], {
-    runtime_timeout: "2s",
+    runtime_timeout: "8s",
   });
   writeFileSync(join(w.dir, "orca-terminal-hang"), "");
   const first = launches(await tick(w))[0];

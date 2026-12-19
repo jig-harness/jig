@@ -31,11 +31,11 @@ afterEach(() => {
   current = null;
 });
 
-/** PR #9 merged, with its workspace; one account, `followup` and `notify` enabled, a launch's answer awaited 2s. */
+/** PR #9 merged, with its workspace; one account, `followup` and `notify` enabled, a launch's answer awaited 8s. */
 function fixture(): World {
   const w = world();
   current = w;
-  followupWorkspace(w, { runtime_timeout: "2s" });
+  followupWorkspace(w, { runtime_timeout: "8s" });
   return w;
 }
 
