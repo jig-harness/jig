@@ -27,6 +27,8 @@ export interface DriverPresence {
   gone: boolean;
   /** Set when this host shows the driver still running. */
   alive?: true;
+  /** Set when this host shows the driver ended keeping its locks, since a pass may still act. */
+  retained?: true;
   why: string;
 }
 
@@ -75,6 +77,7 @@ export async function driverPresence(
   return {
     gone: said.verdict === "gone",
     ...(said.verdict === "present" ? { alive: true as const } : {}),
+    ...(said.verdict === "retained" ? { retained: true as const } : {}),
     why: said.why,
   };
 }

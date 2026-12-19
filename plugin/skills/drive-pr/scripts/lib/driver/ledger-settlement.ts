@@ -25,7 +25,13 @@ import {
 import { stopKey } from "../../../../../shared/pr-labels/blocked.ts";
 import { currentMs, parseMs } from "../../../../../shared/time.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT } from "./../doctor.ts";
-import { rememberPendingExit, removeDriverRecord } from "./../ledger-stop.ts";
+import {
+  forgetPendingExit,
+  forgetRetained,
+  rememberPendingExit,
+  rememberRetained,
+  removeDriverRecord,
+} from "./../ledger-stop.ts";
 import {
   type StallReasons,
   type StopFinish,
@@ -282,6 +288,8 @@ export function ledgerSettlement(
   done(code: number): Promise<number>;
 } {
   let settled = false;
+  /** Set once a signal takes over settlement, so a write it cut off leaves it be. */
+  let signalled = false;
   /** How far the last write has come, for a signal that cuts it short. */
   let last: LastWrite = { at: "open" };
   const beat = startLedgerBeat(pr, () => mirrorNow(pr, true));
@@ -409,7 +417,10 @@ export function ledgerSettlement(
     await beat.stop();
     const result = await writeStopOnce(code, attempts);
     last = { at: "done" };
-    if (!result.written && result.limit === null) await keepForRecovery(code);
+    // A signal that cut this write off settles the ledger itself, or keeps
+    // the exit for the recovery when its own last write does not land.
+    if (!result.written && result.limit === null && !signalled)
+      await keepForRecovery(code);
     return result;
   };
 
@@ -456,10 +467,11 @@ export function ledgerSettlement(
     const cut = last;
     last = { at: "done" };
     settled = true;
+    signalled = true;
     if (cut.at === "done") return;
-    // A stop being written is the recovery's to publish, with its exit.
+    // A stop being written was cut off by the shutdown: its exit stays on
+    // this host unless the signal's own last write below publishes the stop.
     if (cut.at === "stopping") await keepForRecovery(cut.exit);
-    if (cut.at === "stopping" && witnessed) return;
     await beat.stop();
     const driver = ledgerDriverFromEnv();
     if (driver === null || driverRuntime.displaced) return;
@@ -482,6 +494,10 @@ export function ledgerSettlement(
     // The record stays, so a person's stop that lands now is still published.
     const keepRecord = () => Promise.resolve();
     await afterStopWrite(pr, handoff, null, started, keepRecord, false);
+    // The signal's stop names no exit; an exit kept from the write it cut
+    // off is owed by no recovery once this stop has landed.
+    if (cut.at === "stopping" && afterHandoff(handoff) === "label")
+      forgetPendingExit(await resolveStateDir(), pr, started);
   };
   driverRuntime.settleOnSignal = (witnessed) =>
     withinMs(
@@ -527,15 +543,24 @@ async function leaveRunning(
   pr: string,
   driver: LedgerDriverEnv,
 ): Promise<void> {
+  const stateDir = await resolveStateDir();
+  // Kept on this host before the attempt, so the decision survives a write
+  // that does not land: the next `--stop` or `--doctor` publishes it.
+  if (driver.started !== undefined)
+    rememberRetained(stateDir, pr, driver.started, RETAINED);
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
   if (afterHandoff(code) === "refused") {
+    if (driver.started !== undefined)
+      forgetRetained(stateDir, pr, driver.started);
     console.error(
       `ledger: PR #${pr}'s locks are retained, since its pass may still act; its ledger is not this driver's to write now.`,
     );
     return;
   }
+  if (afterHandoff(code) === "label" && driver.started !== undefined)
+    forgetRetained(stateDir, pr, driver.started);
   console.error(
-    `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${afterHandoff(code) === "unwritten" ? " (the ledger could not be told so)" : ""}.`,
+    `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${afterHandoff(code) === "unwritten" ? " (the ledger could not be told so; its retained decision is kept for the next --stop or --doctor)" : ""}.`,
   );
 }
 

@@ -43,7 +43,8 @@ import { driveDb, driveDbReadiness } from "./state/db.ts";
 import { stateDirOfClone } from "./state/store.ts";
 
 export interface Presence {
-  verdict: "gone" | "present" | "unknown";
+  /** `retained`: its driver ended keeping its locks, since a pass may still act. */
+  verdict: "gone" | "present" | "retained" | "unknown";
   why: string;
 }
 
@@ -89,6 +90,11 @@ export async function driverPresence(
       why: `this host's drive database holds no record of the driver's run started ${run.started} in clone ${run.clone}`,
     };
   if (record.released === true) return releasedPresence(record);
+  if (record.retained !== undefined)
+    return {
+      verdict: "retained",
+      why: `its driver ended and kept its locks: ${record.retained}`,
+    };
   if (await observedDriverGone(stateDir, run.pr, record))
     return {
       verdict: "gone",

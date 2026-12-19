@@ -837,8 +837,12 @@ rebuilt from the state and the claims of the newest read. The driver's last
 write marks it stopped, naming its exit, on a returned exit and on a thrown
 refusal. Once a driver's shutdown begins it starts no new command but those
 of a ledger write already under way and of that last write, which a signal
-gives 10 seconds once the pass tree is witnessed gone. A driver that keeps its locks, since a pass may still act, writes that instead
-and stays `running`. A person's stop is written from outside the driver
+gives 10 seconds once the pass tree is witnessed gone. A signal that cuts
+off a stop's write attempts its own last write once the pass tree is
+witnessed gone, naming no exit. A driver that keeps its locks, since a pass
+may still act, writes that instead and stays `running`; a write of that
+answer that does not land keeps the retained decision in the driver record,
+and the next `--stop` or `--doctor` publishes it. A person's stop is written from outside the driver
 (`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks the ledger stopped once
 the driver and its captured pass tree are witnessed gone. `--stop` or
 `--doctor` against the driver record a driver marks released as it releases

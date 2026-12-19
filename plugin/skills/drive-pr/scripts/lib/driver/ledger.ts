@@ -243,7 +243,7 @@ async function otherDriver(pr: string, ledger: Ledger): Promise<OtherDriver> {
       from: "now",
     };
   const window =
-    presence.alive === true
+    presence.alive === true || presence.retained === true
       ? stallThresholdMs()
       : beatWindowMs(driver.beatSeconds);
   const from = `from ${isoFromMs(parseMs(driver.heartbeat) + window)}`;

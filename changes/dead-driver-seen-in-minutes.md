@@ -22,9 +22,12 @@ that ends always says so.
 
 - A `running` ledger whose driver this host shows gone counts as stopped at
   once, for a re-arm and for a takeover, however fresh its heartbeat.
-- A drive ended by Ctrl-C or another signal marks its own ledger stopped.
+- A drive ended by Ctrl-C or another signal marks its own ledger stopped, even
+  when the signal cuts off a stop whose write was already under way.
 - A drive whose last ledger write fails, because the forge's limit is spent or
   the disk is full, keeps its exit on the host, and the next `drives.ts --stop`
   or `--doctor` publishes it.
 - A drive that ends but keeps its locks, since a pass may still act, says so in
-  its ledger instead of reading as an ordinary running drive.
+  its ledger instead of reading as an ordinary running drive; a write of that
+  answer that does not land keeps the decision on the host, and the next
+  `drives.ts --stop` or `--doctor` publishes it.

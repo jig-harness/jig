@@ -104,6 +104,21 @@ describe("driverPresence", () => {
     expect((await driverPresence(RUN, dir)).verdict).toBe("present");
   });
 
+  it("reads a driver that ended keeping its locks as retained, whatever its pid", async () => {
+    const dir = stateDir();
+    writeDriverRecord(dir, "7", {
+      worktree: dir,
+      started: STARTED,
+      pid: await deadPid(),
+      host: hostname(),
+      retained: "a pass may still act",
+    });
+    expect(await driverPresence(RUN, dir)).toMatchObject({
+      verdict: "retained",
+      why: expect.stringContaining("kept its locks"),
+    });
+  });
+
   it("reads a driver still holding its lock as present, and one with no observation as unknown", async () => {
     const dir = stateDir();
     writeDriverRecord(dir, "7", {

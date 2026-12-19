@@ -440,7 +440,9 @@ outlives the session that spawned it, so its console is not where you look:
   against the driver record the driver marked released with its locks
   publishes a stop whose own write did not land. Each writes only while the
   ledger still names that driver. A driver that keeps its locks says so in
-  its ledger, which stays `running`. Under the dispatcher, the driver
+  its ledger, which stays `running`; a write of that answer that does not
+  land keeps the retained decision on the host, and the next `--stop` or
+  `--doctor` publishes it. Under the dispatcher, the driver
   records Claude Code session ids at spawn and Codex session ids when they
   appear in startup output, for review and repair passes. These passes persist
   acquisition-bound process observations before spawning. After an abrupt

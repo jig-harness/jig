@@ -11,7 +11,10 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { SCRIPTS } from "../../../shared/__tests__/ledger-forge-fixtures.ts";
-import { writeDriverRecord } from "../scripts/lib/ledger-stop.ts";
+import {
+  readDriverRecord,
+  writeDriverRecord,
+} from "../scripts/lib/ledger-stop.ts";
 import { cloneId } from "../scripts/lib/state/ledger-mirror.ts";
 import { recordPersonStop } from "../scripts/lib/state/person-stop.ts";
 import {
@@ -156,6 +159,49 @@ console.log("HANDOFF " + (await runDriveState(["handoff", "999"], { stderr: "inh
     expectSpawnExit(r, 0);
     expect(r.stdout).toContain("HANDOFF 0");
     expect(s.forge.calls().filter((c) => c.includes("PATCH"))).toHaveLength(2);
+    expect(driverOf(s)).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+    expect(driverOf(s)).not.toHaveProperty("beatSeconds");
+  }, 60_000);
+
+  it("publishes its own stop when a signal cuts off a stop being written", async () => {
+    const s = driving();
+    writeFileSync(join(s.forge.dir, "pause-patch"), "");
+    const r = await asDriver(
+      s,
+      `const { cancelTrackedProcesses } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/proc.ts"))});
+void settlement.done(8);
+await until("the stop's write", waiting);
+beginShutdown();
+await cancelTrackedProcesses();
+fs.rmSync(forge + "/pause-patch");
+await driverRuntime.settleOnSignal(true);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr).not.toContain("may still name this driver running");
+    expect(driverOf(s)?.state).toBe("stopped");
+    expect(driverOf(s)?.exit).toBeUndefined();
+  }, 60_000);
+
+  it("keeps its retained decision for the next recovery when its ledger write does not land", async () => {
+    const s = stage({ beatSeconds: 180 });
+    plantLock(s, process.pid);
+    recordDriver(s, process.pid);
+    writeFileSync(join(s.forge.dir, "fail-patch"), "");
+    const r = await asDriver(
+      s,
+      `held.length = 0; beginShutdown(); await driverRuntime.settleOnSignal(true);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain("kept for the next --stop or --doctor");
+    expect(driverOf(s)).toMatchObject({ state: "running", beatSeconds: 180 });
+    expect(readDriverRecord(s.leaf, "999")?.retained).toContain(
+      "may still act",
+    );
+    rmSync(join(s.forge.dir, "fail-patch"));
+    expectSpawnExit(await drives(s, ["--doctor"]), 0);
     expect(driverOf(s)).toMatchObject({
       state: "running",
       retained: expect.stringContaining("may still act"),

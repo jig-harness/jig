@@ -48,7 +48,7 @@ import {
   removeLease,
   removeTreeLease,
 } from "./state/lease.ts";
-import { ledgerOfStoppedDriver } from "./state/ledger.ts";
+import { ledgerOfStoppedDriver, retainedReason } from "./state/ledger.ts";
 import { readLedgerSnapshot, resolveLogin } from "./state/ledger-forge.ts";
 import {
   HANDOFF_TELLS_REFUSED,
@@ -90,6 +90,8 @@ export interface DriverRecord {
   /** Its pass tree was witnessed gone: by the driver, or by `--stop`. */
   released?: true;
   personStop?: { at: string; reason: string };
+  /** It ended keeping its locks, since a pass may still act, and its ledger was not told so: the reason kept for the next recovery to publish. */
+  retained?: string;
 }
 
 /** Write an acquisition, keeping a same-acquisition stop recorded during startup. */
@@ -100,13 +102,15 @@ export function writeDriverRecord(
 ): void {
   const drive = driveDb(stateDir);
   drive.db.run(
-    `INSERT INTO driver_records (clone, pr, worktree, started, pid, host, released, person_stop)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO driver_records (clone, pr, worktree, started, pid, host, released, person_stop, retained)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (clone, pr) DO UPDATE SET
        worktree = excluded.worktree, started = excluded.started,
        pid = excluded.pid, host = excluded.host, released = excluded.released,
        pending_exit = CASE WHEN driver_records.started = excluded.started
          THEN driver_records.pending_exit ELSE NULL END,
+       retained = CASE WHEN driver_records.started = excluded.started
+         THEN COALESCE(excluded.retained, driver_records.retained) ELSE NULL END,
        person_stop = CASE WHEN driver_records.started = excluded.started
          THEN COALESCE(excluded.person_stop, driver_records.person_stop)
          ELSE excluded.person_stop END`,
@@ -121,6 +125,7 @@ export function writeDriverRecord(
       record.personStop === undefined
         ? null
         : JSON.stringify(record.personStop),
+      record.retained ?? null,
     ],
   );
 }
@@ -141,6 +146,49 @@ export function recordPendingExit(
   );
 }
 
+/** Keep a retained decision for the next recovery to publish, on the acquisition that kept its locks. */
+export function recordRetained(
+  stateDir: string,
+  pr: string,
+  started: string,
+  why: string,
+): boolean {
+  const { db, clone } = driveDb(stateDir);
+  return (
+    db.run(
+      "UPDATE driver_records SET retained = ? WHERE clone = ? AND pr = ? AND started = ?",
+      [why, clone, pr, started],
+    ).changes === 1
+  );
+}
+
+/** Keep the retained decision for the next recovery to publish, reporting when this acquisition's record is gone. */
+export function rememberRetained(
+  stateDir: string,
+  pr: string,
+  started: string,
+  why: string,
+): void {
+  if (started !== "" && !recordRetained(stateDir, pr, started, why))
+    console.error(
+      `ledger: PR #${pr}'s retained decision could not be saved because this acquisition's driver record is absent.`,
+    );
+}
+
+/** Drop a retained decision a published ledger has made moot. */
+export function forgetRetained(
+  stateDir: string,
+  pr: string,
+  started: string,
+): void {
+  if (started === "") return;
+  const drive = driveDb(stateDir);
+  drive.db.run(
+    "UPDATE driver_records SET retained = NULL WHERE clone = ? AND pr = ? AND started = ?",
+    [drive.clone, pr, started],
+  );
+}
+
 /** Keep a stop for recovery, reporting when this acquisition's record is gone. */
 export function rememberPendingExit(
   stateDir: string,
@@ -152,6 +200,20 @@ export function rememberPendingExit(
     console.error(
       `ledger: PR #${pr}'s final exit could not be saved because this acquisition's driver record is absent.`,
     );
+}
+
+/** Drop a pending exit a stop's own last write has now published. */
+export function forgetPendingExit(
+  stateDir: string,
+  pr: string,
+  started: string,
+): void {
+  if (started === "") return;
+  const drive = driveDb(stateDir);
+  drive.db.run(
+    "UPDATE driver_records SET pending_exit = NULL WHERE clone = ? AND pr = ? AND started = ?",
+    [drive.clone, pr, started],
+  );
 }
 
 /** Remove this acquisition; normal cleanup retains operator intent that its payload may have missed. */
@@ -225,6 +287,7 @@ interface DriverRecordRow {
   host: string;
   released: number;
   person_stop: string | null;
+  retained: string | null;
 }
 
 function recordOf(row: DriverRecordRow): DriverRecord {
@@ -237,6 +300,7 @@ function recordOf(row: DriverRecordRow): DriverRecord {
     ...(row.person_stop === null
       ? {}
       : { personStop: JSON.parse(row.person_stop) }),
+    ...(row.retained === null ? {} : { retained: row.retained }),
   };
 }
 
@@ -307,6 +371,59 @@ export function askedOnce(): RunLoginAsk {
 }
 
 /**
+ * Publish the retained decision a driver kept on this host when its own write
+ * did not land, while the ledger still names that driver running: `done` when
+ * it landed or nothing is left to write, `retry` when the forge did not
+ * answer.
+ */
+async function publishRetained(
+  stateDir: string,
+  pr: string,
+  record: DriverRecord,
+  ask: LoginAsk,
+): Promise<"done" | "retry"> {
+  if (record.retained === undefined) return "done";
+  const who = {
+    actor: `wt-${worktreePathKey(record.worktree)}`,
+    clone: cloneId(stateDir),
+    started: record.started,
+  };
+  const login = await ask.login();
+  if (login === null && ask.required) return "retry";
+  const snapshot = await readLedgerSnapshot(pr, login);
+  if (typeof snapshot === "string") {
+    console.error(`ledger: PR #${pr}'s ledger did not read: ${snapshot}.`);
+    return "retry";
+  }
+  const found = stoppedDriver(snapshot, who, false, true);
+  if (stoppedLedgerIsClaimed(pr, snapshot, found)) return "done";
+  if (found.ledger.driver.state !== "running") return "done";
+  if (retainedReason(found.ledger.driver) !== null) return "done";
+  const recoverySession = randomUUID();
+  const env = recoveryEnvironment(stateDir, record.worktree, recoverySession);
+  const driver: LedgerDriverEnv = {
+    ...who,
+    login,
+    floor: found.ledger.driver.position ?? null,
+    claim: found.own,
+    started: record.started,
+    retained: record.retained,
+  };
+  try {
+    const result = await publishRetainedLedger(pr, env, driver);
+    if (result !== 0 && result !== LEDGER_REFUSED_EXIT) {
+      console.error(
+        `ledger: PR #${pr}'s retained decision was not published (drive-state.ts handoff exited ${result}).`,
+      );
+      return "retry";
+    }
+    return "done";
+  } finally {
+    releaseRecoveryLeases(stateDir, pr, who, recoverySession);
+  }
+}
+
+/**
  * The recovery from a driver record: when its pass tree was witnessed gone
  * and its driver is gone, mark its ledger stopped, guarded, and drop the
  * record once nothing is left to do. A lock the driver left behind is no
@@ -336,7 +453,14 @@ export async function recoverFromDriverRecord(
       })
     )
       return outcome;
-    if (lock.diag?.started === record.started) return "unsettled";
+    if (lock.diag?.started === record.started) {
+      if (
+        record.retained !== undefined &&
+        (await publishRetained(stateDir, pr, record, ask)) === "done"
+      )
+        forgetRetained(stateDir, pr, record.started);
+      return "unsettled";
+    }
     console.error(
       `ledger: PR #${pr}'s ledger is left running: its driver (started ${record.started}) did not release its locks, so a pass it could not witness gone may still act.`,
     );
@@ -511,6 +635,14 @@ async function publishStoppedLedger(
     env,
   });
   if (event.code !== 0) return event.code;
+  return await publishRetainedLedger(pr, env, driver);
+}
+
+async function publishRetainedLedger(
+  pr: string,
+  env: NodeJS.ProcessEnv,
+  driver: LedgerDriverEnv,
+): Promise<number> {
   return (
     await run(trustedTsArgv(driveState, ["handoff", pr]), {
       stdout: "ignore",

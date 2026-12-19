@@ -228,6 +228,10 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     additive: true,
+    sql: "ALTER TABLE driver_records ADD COLUMN retained TEXT;",
+  },
+  {
+    additive: true,
     sql: `CREATE TABLE backlog_verification (
       clone TEXT NOT NULL,
       pr TEXT NOT NULL,
