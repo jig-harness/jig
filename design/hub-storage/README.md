@@ -422,12 +422,16 @@ does not justify that. Compare again if snapshots must live much longer than
 the 2.5 seconds measured, or when the production PostgreSQL adapter is built.
 Pins had the lower page 1 tail there in three of four pairs.
 
-Two rules follow for the Work and Merge views:
+Three rules follow for the Work and Merge views:
 
 - Store each feed change once for all viewers. Apply the reader's scope and
   remove hidden links when the feed is read.
 - Order publication against a purge. SQLite's single writer already does. On
   PostgreSQL a snapshot that began before a purge must not be sent after it.
+- The recovery coordinator refuses a decision that writes a table missing
+  from its [row changes](../../packages/hub/src/storage/row-changes.ts). List
+  the view tables there before a decision maintains them. The comparison used
+  the plain SQLite writer, which has no such check.
 
 ## Facts to keep from cutover
 

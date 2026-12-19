@@ -99,9 +99,9 @@ function hooked(base: Mutate, ctx: Context): Mutate {
   };
 }
 
-export type Operations = ReturnType<typeof sourceOperations> &
-  ReturnType<typeof workOperations> &
-  ReturnType<typeof directoryOperations>;
+export type Operations = ReturnType<typeof sourceOperations<Decision>> &
+  ReturnType<typeof workOperations<Decision>> &
+  ReturnType<typeof directoryOperations<Decision>>;
 
 export interface Outcome<T> {
   readonly result: T;

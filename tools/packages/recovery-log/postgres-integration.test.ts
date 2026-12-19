@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
+import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import {
   openPostgresRecoveryCoordinator,
@@ -79,10 +80,22 @@ test.skipIf(!address)(
 
       const { payload, ...fixture } = decision("first");
       const input = { ...fixture, payload: new Uint8Array(payload) };
-      const callerInput = { ...input, payload: new Uint8Array(input.payload) };
+      const evidenceBytes = new TextEncoder().encode("private effect evidence");
+      const evidenceKey = { objectId: "effect:sample", revision: 1 };
+      const evidence = {
+        ...evidenceKey,
+        digest: digestBytes(evidenceBytes),
+        bytes: evidenceBytes,
+      };
+      const callerInput = {
+        ...input,
+        payload: new Uint8Array(input.payload),
+        evidence: { ...evidence, bytes: new Uint8Array(evidenceBytes) },
+      };
       const pendingAppend = writer.append(callerInput);
       callerInput.opId = "changed";
       callerInput.payload.fill(0);
+      callerInput.evidence.bytes.fill(0);
       const first = await pendingAppend;
       expect(first.ok).toBe(true);
       if (!first.ok) throw new Error(first.code);
@@ -101,6 +114,34 @@ test.skipIf(!address)(
       expect(await pendingTail).toEqual({
         ok: true,
         value: { head: first.value, entries: [{ ...entry, ...first.value }] },
+      });
+      expect(await writer.readPartitions(initialFence)).toEqual({
+        ok: true,
+        value: ["work"],
+      });
+      expect(
+        await writer.withCurrentFence(initialFence, () => "signed"),
+      ).toEqual({ ok: true, value: "signed" });
+      expect(await writer.readEvidence(initialFence, evidenceKey)).toEqual({
+        ok: true,
+        value: evidence,
+      });
+      const purge = { objectId: evidenceKey.objectId, throughRevision: 1 };
+      expect(await writer.purgeEvidence(initialFence, purge)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(await writer.readPurgeMarkers(initialFence)).toEqual({
+        ok: true,
+        value: [purge],
+      });
+      expect(await writer.readEvidence(initialFence, evidenceKey)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(await writer.append({ ...input, evidence })).toEqual({
+        ok: false,
+        code: "evidence-purged",
       });
       await expect(
         writerDb`UPDATE public.coordinator SET recovery_epoch = 0`,
@@ -163,6 +204,13 @@ test.skipIf(!address)(
         ok: false,
         code: "stale-fence",
       });
+      let signedStale = false;
+      expect(
+        await writer.withCurrentFence(initialFence, () => {
+          signedStale = true;
+        }),
+      ).toEqual({ ok: false, code: "stale-fence" });
+      expect(signedStale).toBe(false);
       expect(
         await writer.readTail({
           ...tailRequest,
