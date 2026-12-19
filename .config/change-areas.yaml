@@ -960,6 +960,48 @@ areas:
           vectors, whose hub has no implementation yet, are checked against
           their safety facts instead.
 
+  # What the formal-proofs CI job reads, so it runs only when one of these
+  # changes: the Lean and Quint models with their toolchain pin, vectors and
+  # index; the tools that compile, compare and run them, and every file they
+  # import; the documents the Hub model checker compares the index against;
+  # the drive lease code its vectors are replayed against; the test runner
+  # with its preloads; the dependencies, runtime pins and formatter
+  # configuration the vectors are written with; and the job itself. No area
+  # implies it: a change that reaches the formal area alone runs that area's
+  # own tests in the gate set (scripts/gates-formal-proofs.test.ts holds the
+  # list to the files the job's entry points import).
+  formal-proofs:
+    title: "What the formal proofs job reads"
+    category: tooling
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
+      - "lib/**"
+      - "plugin/shared/**"
+      - "plugin/skills/drive-pr/scripts/lib/**"
+      - "plugin/skills/resolve-review-comments/__tests__/preload.ts"
+      - "modules/M14-testing-strategy/reference/tests-executed/**"
+      - "scripts/test.ts"
+      - "scripts/test-durations.ts"
+      - "scripts/nightly/**"
+      - "scripts/selection-audit/**"
+      - "tools/packages/child.ts"
+      - "tools/packages/audit-env.ts"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - "mise.toml"
+      - "biome.json"
+      - ".github/workflows/gates.yml"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+
   protocol:
     title: "The Jig Protocol: its chapters and their generator"
     # The chapters ship in the plugin; the generator that writes them from the

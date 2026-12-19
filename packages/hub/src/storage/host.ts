@@ -1,0 +1,91 @@
+import {
+  type HostAckRequest,
+  type HostStatusRequest,
+  isHostAckRequest,
+  isHostStatusRequest,
+} from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  HubStorageError,
+  type Mutate,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  hostGrantMatches,
+  hostPartition,
+} from "./records.ts";
+
+function recordHostObservation(
+  mutate: Mutate,
+  host: CheckedHost,
+  source: "host-status" | "host-ack",
+  revision: number,
+  payload: HostStatusRequest["payload"] | HostAckRequest["payload"],
+) {
+  const partition = hostPartition(host.hostId);
+  const body = canonicalJson({ version: 1, payload });
+  return mutate(partition, ["directory"], (tx) => {
+    if (!hostGrantMatches(tx, partition, host))
+      return refuse("grant-unavailable");
+    const prior = first<{ revision: bigint; details: string }>(
+      tx,
+      sql`SELECT revision,details FROM observation
+      WHERE p=${partition} AND source=${source} AND event_id=${host.boot}
+      ORDER BY revision DESC LIMIT 1`,
+    );
+    if (prior) {
+      const previous = safeInteger(
+        prior.revision,
+        "host observation revision",
+        1,
+      );
+      if (previous > revision)
+        return source === "host-status" ? refuse("stale-revision") : unchanged;
+      if (previous === revision)
+        return prior.details === body ? unchanged : refuse("revision-conflict");
+    }
+    const occurred =
+      "sampledAtMs" in payload ? payload.sampledAtMs : host.nowMs;
+    tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
+      VALUES (${partition},${source},${host.boot},${revision},${host.boot},${occurred},${host.nowMs},'complete',${host.hostId},${body})`);
+    if (source === "host-status")
+      tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
+        SELECT p,'dispatcher',applied_seq+1,0,${revision},${host.hostId},${body}
+        FROM partition_head WHERE p=${partition}`);
+    return changed;
+  });
+}
+
+export function hostOperations(mutate: Mutate) {
+  return {
+    recordHostStatus(host: CheckedHost, request: HostStatusRequest) {
+      if (!isHostStatusRequest(request))
+        throw new HubStorageError("invalid-input", "invalid host status");
+      return recordHostObservation(
+        mutate,
+        host,
+        "host-status",
+        request.payload.hostSampleSeq,
+        request.payload,
+      );
+    },
+
+    acknowledgeHostFeed(host: CheckedHost, request: HostAckRequest) {
+      if (!isHostAckRequest(request))
+        throw new HubStorageError("invalid-input", "invalid host checkpoint");
+      return recordHostObservation(
+        mutate,
+        host,
+        "host-ack",
+        request.payload.streamSeq,
+        request.payload,
+      );
+    },
+  };
+}

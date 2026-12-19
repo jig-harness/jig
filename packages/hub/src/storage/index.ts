@@ -1,0 +1,52 @@
+import {
+  connect,
+  gatedWriter,
+  type ListenerStorageConfig,
+  readHead,
+} from "./connection.ts";
+import { directoryOperations } from "./directory.ts";
+import { hostOperations } from "./host.ts";
+import { sourceOperations } from "./source.ts";
+import { workOperations } from "./work.ts";
+
+export {
+  type Decision,
+  HubStorageError,
+  type ListenerStorageConfig,
+  type StorageRefusal,
+} from "./connection.ts";
+export type { DirectoryGrant, GrantPropagation } from "./directory.ts";
+export {
+  type CheckedHost,
+  hostPartition,
+  repoPartition,
+  trackerPartition,
+} from "./records.ts";
+export type {
+  SourceObservation,
+  SourcePosition,
+  WebhookDelivery,
+} from "./source.ts";
+export type {
+  ExclusiveTarget,
+  OwnerLease,
+  WorkClaim,
+  WorkControl,
+  WorkOffer,
+} from "./work.ts";
+
+/** Open the already-provisioned database pinned by trusted listener configuration. */
+export function openHubStorage(config: ListenerStorageConfig) {
+  const { sqlite, db } = connect(config);
+  const mutate = gatedWriter(db);
+  return {
+    ...directoryOperations(db, mutate),
+    ...sourceOperations(db, mutate),
+    ...hostOperations(mutate),
+    ...workOperations(db, mutate),
+    partitionHead: (partition: string) => readHead(db, partition),
+    [Symbol.dispose]: () => sqlite.close(),
+  };
+}
+
+export type HubStorage = ReturnType<typeof openHubStorage>;
