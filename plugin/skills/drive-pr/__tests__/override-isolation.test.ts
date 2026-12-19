@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { readState } from "./state-rows.ts";
 
@@ -38,7 +38,7 @@ function probe(cwd: string, code: string, extra: Record<string, string> = {}) {
       "-e",
       `const {openStore, resolveStateDir, worktreeLockName} = await import(process.argv[1]); const {runMain} = await import(process.argv[2]); await runMain("probe", async () => { ${code}; return 0; });`,
       store,
-      join(import.meta.dir, "../scripts/lib/cli.ts"),
+      join(import.meta.dir, "../../../shared/drive/cli.ts"),
     ],
     { cwd, env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" },
   );

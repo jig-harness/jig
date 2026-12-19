@@ -1,6 +1,6 @@
 import { mock } from "bun:test";
 import { fileURLToPath } from "node:url";
-import * as proc from "../../scripts/lib/proc.ts";
+import * as proc from "../../../../shared/drive/proc.ts";
 
 const realRun = proc.run;
 const mode = process.env.FINAL_CI_FAILURE_FIXTURE;
@@ -19,7 +19,7 @@ const replacements: Record<string, string> = {
 };
 
 mock.module(
-  fileURLToPath(new URL("../../scripts/lib/proc.ts", import.meta.url)),
+  fileURLToPath(new URL("../../../../shared/drive/proc.ts", import.meta.url)),
   () => ({
     ...proc,
     run(argv: string[], opts?: Parameters<typeof realRun>[1]) {

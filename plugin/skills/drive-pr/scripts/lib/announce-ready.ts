@@ -35,14 +35,14 @@ import {
   defaultReviewerCheckFor,
   readOptionalOverlay,
   reviewerApp,
-} from "./overlay.ts";
-import { ghCallTimeoutSeconds } from "./proc.ts";
+} from "../../../../shared/drive/overlay.ts";
+import { ghCallTimeoutSeconds } from "../../../../shared/drive/proc.ts";
 import { REVIEWER_CHECK } from "./status/evidence.ts";
 import {
   type TrustedList,
   trustedAutomationOf,
   trustedEntryFor,
-} from "./trusted-automation.ts";
+} from "../../../../shared/drive/trusted-automation.ts";
 import {
   type AutomationCache,
   automationFor,

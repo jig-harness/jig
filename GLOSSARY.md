@@ -2404,6 +2404,11 @@ make, use the entry's term instead.
   checklist, a migration workflow). The unit of codified "how we do this
   here." *Avoid*: command, slash command: `/jig:<name>` is how a skill is
   invoked, not what it is.
+- <a id="move-group"></a>**Move group** — a set of *skills* whose execution
+  scripts move together, one group per move: a skill's `scripts/` imports
+  another group's `scripts/` only through shared code, and nothing in
+  `plugin/shared/` imports a skill's `scripts/`. The groups are named in
+  `scripts/check-skill-groups.ts`.
 - **Skill variant** — an optional identifier that distinguishes one version
   of a *skill*'s procedure from another under the same plugin release. It
   lets usage records compare variants without treating a release as the
@@ -3523,6 +3528,12 @@ make, use the entry's term instead.
   number that identifies which coordinator may schedule a repository's
   work in the [hosted hub proposal](design/hosted-hub.md). A handover or
   restore must exclude attempts from earlier generations.
+- <a id="source-binding"></a>**Source binding** — the record of who may
+  publish to a repository or tracker namespace: people working locally with
+  no hub, or one *hub instance* at an *authority generation*. It lives in a
+  protected, append-only registry repository the source's owner controls,
+  outside every checkout. Publication entry points must verify it before
+  publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one

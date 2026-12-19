@@ -3,7 +3,7 @@ import {
   type AdfNode,
   adfToMarkdown,
   markdownToAdf,
-} from "../scripts/lib/tracker/jira/adf.ts";
+} from "../../../shared/tracker/jira/adf.ts";
 
 const CORPUS = [
   "# Fix the login page",

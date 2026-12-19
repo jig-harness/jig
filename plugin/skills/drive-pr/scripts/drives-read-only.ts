@@ -20,7 +20,7 @@
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { join } from "node:path";
-import { fail, runMain } from "./lib/cli.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
 import { readLock, recheckPendingPass } from "./lib/lock-listing.ts";
 import { cloneId } from "./lib/state/ledger-mirror.ts";
 import { driveDbReadiness, READ_ONLY_ENV } from "./lib/state/db.ts";

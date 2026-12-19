@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isAliveSync, lockIdentity } from "../../../../../shared/liveness.ts";
-import { fail } from "./../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import {
   type ClaimDiag,
   claimLive,

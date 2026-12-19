@@ -9,7 +9,7 @@
  * evaluations is `shared/__tests__/observed-pages.test.ts`'s.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import * as proc from "../scripts/lib/proc.ts";
+import * as proc from "../../../shared/drive/proc.ts";
 import {
   ghCacheDir,
   withObservedEvaluation,

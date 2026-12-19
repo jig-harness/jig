@@ -4,7 +4,7 @@ import {
   run,
   type RunResult,
   tsArgv,
-} from "../../skills/drive-pr/scripts/lib/proc.ts";
+} from "../../shared/drive/proc.ts";
 import { LEDGER_NOT_WRITTEN_EXIT } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";

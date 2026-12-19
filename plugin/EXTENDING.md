@@ -119,7 +119,7 @@ named in configuration:
 
 **Interface.** The skills reach the tracker through the
 [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), defined in
-[`do-item/scripts/lib/tracker/port.ts`](skills/do-item/scripts/lib/tracker/port.ts):
+[`shared/tracker/port.ts`](shared/tracker/port.ts):
 check that the tracker answers for the team or repository (the audit's
 reachability probe, which reads no issue), read an issue with its comments and children, move it to a workflow state,
 comment, file an issue, change its fields and labels, search this team's
@@ -156,7 +156,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
 **Implementations.**
 
 - **GitHub Issues** (`github`, the default for `issue_tracker.adapter`;
-  [`github/`](skills/do-item/scripts/lib/tracker/github/tracker.ts)), the
+  [`github/`](shared/tracker/github/tracker.ts)), the
   issues of one repository (`issue_tracker.github.repository`, else the
   git remote's, `repository.remote`). It uses the signed-in `gh` command-line client. Keys
   are `#<n>`; a key of another repository (a sub-issue or a blocker may live
@@ -196,7 +196,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   - GitHub Issues has no API to upload a file to an issue, and the adapter
     publishes nothing outside the issue, so an attachment is a comment that
     opens with a marker line naming the file
-    ([`github/attachments.ts`](skills/do-item/scripts/lib/tracker/github/attachments.ts)):
+    ([`github/attachments.ts`](shared/tracker/github/attachments.ts)):
     a text file whose comment fits GitHub's limit of 65,536 characters is
     carried in it, in a collapsed block a reader saves as the file
     (`form: comment`); given the address of a copy already hosted (`url`),
@@ -208,14 +208,14 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     attachment, and one changed since it was written reads as changed, never
     as the file.
 
-- **Linear** ([`linear.ts`](skills/do-item/scripts/lib/tracker/linear.ts)),
+- **Linear** ([`linear.ts`](shared/tracker/linear.ts)),
   the adapter `issue_tracker.adapter: linear` selects. It reads `LINEAR_API_KEY` or
   `LINEAR_API_TOKEN`, or uses a signed-in `linear` command-line client.
   Keys are `<TEAM>-<n>`, with the team from `issue_tracker.team`. Priority
   is Linear's priority field; type is labels; size is labels, or the
   issue's estimate where `issue_tracker.facets.size` names the native store,
   the sizes mapped onto the team's estimate scale
-  ([`linear-facets.ts`](skills/do-item/scripts/lib/tracker/linear-facets.ts)),
+  ([`linear-facets.ts`](shared/tracker/linear-facets.ts)),
   read once with the first read that needs it and refused where estimates
   are off or the scale has fewer points than the sizes. A file is uploaded
   to Linear's own file store (`fileUpload`, then the bytes, then
@@ -223,9 +223,9 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   kept in the attachment's metadata; reading one back needs the API key,
   since Linear serves its uploads only to a signed-in request. Any other
   attachment (a pull request's, say) is a link
-  ([`linear-attachments.ts`](skills/do-item/scripts/lib/tracker/linear-attachments.ts)).
+  ([`linear-attachments.ts`](shared/tracker/linear-attachments.ts)).
 
-- **Jira Cloud** ([`jira/`](skills/do-item/scripts/lib/tracker/jira/tracker.ts)),
+- **Jira Cloud** ([`jira/`](shared/tracker/jira/tracker.ts)),
   the adapter `issue_tracker.adapter: jira` selects: the issues of one
   project on one site (`issue_tracker.team` is the project key,
   `issue_tracker.jira.site` the site). It uses Jira's REST API version 3,
@@ -234,7 +234,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   scopes (`JIRA_BEARER_TOKEN`, or one `JIRA_TOKEN_COMMAND` prints), or with
   `JIRA_EMAIL` and `JIRA_API_TOKEN`, an Atlassian account's email address
   and an API token made for it
-  ([`credential.ts`](skills/do-item/scripts/lib/tracker/jira/credential.ts)),
+  ([`credential.ts`](shared/tracker/jira/credential.ts)),
   and converts text between Markdown
   and ADF (Atlassian Document Format), the rich-text form Jira stores. Keys
   are `<PROJECT>-<n>`. How the interface's vocabulary maps onto Jira:
@@ -257,7 +257,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     one with another priority reads as none;
   - type is labels, the issue type, or a custom field, and size labels or a
     custom field, as `issue_tracker.facets` names them
-    ([`jira/facets.ts`](skills/do-item/scripts/lib/tracker/jira/facets.ts)):
+    ([`jira/facets.ts`](shared/tracker/jira/facets.ts)):
     a custom field, named by its name or its id, is read in the request that
     reads the issue and written in the one that files or changes it, the
     field's presence on the create or edit screen of the issue's type and an
@@ -298,7 +298,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     account made it, not a guest, that can be assigned issues in the
     project; an app's account, Jira Automation's own included, never is;
   - a file is uploaded to the issue as a Jira attachment
-    ([`jira/attachments.ts`](skills/do-item/scripts/lib/tracker/jira/attachments.ts)).
+    ([`jira/attachments.ts`](shared/tracker/jira/attachments.ts)).
     Jira keeps an attachment's file name and no title or subtitle, so the
     file name stands as its title, and a site with attachments turned off
     refuses the upload.
@@ -306,16 +306,16 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
 **To add one.** Implement the `Tracker` interface in a module beside
 `linear.ts` (the facets an adapter keeps in the tracker's own fields are its
 own to read and write; it passes its tracker through `withFacets` in
-[`facets/tracker.ts`](skills/do-item/scripts/lib/tracker/facets/tracker.ts),
+[`facets/tracker.ts`](shared/tracker/facets/tracker.ts),
 which keeps every other facet in labels, and adds a row for each facet to
 `ADAPTER_FACET_STORES` in
-[`facets/facet-values.ts`](skills/do-item/scripts/lib/tracker/facets/facet-values.ts),
+[`facets/facet-values.ts`](shared/tracker/facets/facet-values.ts),
 saying for each store what it is on that tracker or why it is refused, from
 which the Protocol's [tracker facets chapter](protocol/tracker-facets.md)
 is generated),
 register it in `ADAPTERS` in
-[`index.ts`](skills/do-item/scripts/lib/tracker/index.ts), give its key
-shape an entry in [`keys.ts`](skills/do-item/scripts/lib/tracker/keys.ts),
+[`index.ts`](shared/tracker/index.ts), give its key
+shape an entry in [`keys.ts`](shared/tracker/keys.ts),
 add its name to `issue_tracker.adapter`'s values in the audit's
 [configuration schema](skills/audit/config-schema.yaml) and in
 [CONFIGURATION.md](CONFIGURATION.md#issue_tracker), and test it as
@@ -346,7 +346,7 @@ duplicate B` records A as the duplicate of B (the tracker may close A),
   which; one it can hold in no form is refused with `AttachmentRefused`
   before anything is written, never published elsewhere. Replacing older
   attachments is the interface's own (`attachReplacing` in
-  [`attachment.ts`](skills/do-item/scripts/lib/tracker/attachment.ts)), on
+  [`attachment.ts`](shared/tracker/attachment.ts)), on
   the file name or the title an adapter lists.
 
 **What still assumes Linear.** These bypass the interface today, so a

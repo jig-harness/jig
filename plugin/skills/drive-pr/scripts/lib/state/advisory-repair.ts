@@ -1,6 +1,6 @@
 /** Charge a person's one-pass advisory repair before spawning, under the state lock. */
 import { isRecord } from "../../../../../shared/guards.ts";
-import { fail, printCliErr } from "../cli.ts";
+import { fail, printCliErr } from "../../../../../shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 
 /** Exit 3 is already spent; a missing or changed authorization is refused. */

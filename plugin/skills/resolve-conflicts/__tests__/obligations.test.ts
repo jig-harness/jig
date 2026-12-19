@@ -6,7 +6,7 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   parseObligations,
   runObligations,
-} from "../scripts/lib/obligations.ts";
+} from "../../../shared/conflicts/obligations.ts";
 import { CONFIG_COMBINED, mergeConflict, Scratch } from "./scratch.ts";
 
 /**
@@ -75,8 +75,10 @@ test("runtime reads layered configuration and bounds a command with a deadline",
   const module = join(
     import.meta.dir,
     "..",
-    "scripts",
-    "lib",
+    "..",
+    "..",
+    "shared",
+    "conflicts",
     "obligations.ts",
   );
   scratch.write(
@@ -112,8 +114,10 @@ test("runtime rejects malformed obligations with the configuration source", () =
   const module = join(
     import.meta.dir,
     "..",
-    "scripts",
-    "lib",
+    "..",
+    "..",
+    "shared",
+    "conflicts",
     "obligations.ts",
   );
   scratch.write(
@@ -261,8 +265,10 @@ test("a missing shell is reported as a failed command", () => {
   const module = join(
     import.meta.dir,
     "..",
-    "scripts",
-    "lib",
+    "..",
+    "..",
+    "shared",
+    "conflicts",
     "obligations.ts",
   );
   scratch.write(

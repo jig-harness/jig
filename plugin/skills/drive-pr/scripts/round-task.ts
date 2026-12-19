@@ -21,7 +21,7 @@
  */
 import { isAbsolute } from "node:path";
 import { currentMs } from "../../../shared/time.ts";
-import { ExitError, runMain } from "./lib/cli.ts";
+import { ExitError, runMain } from "../../../shared/drive/cli.ts";
 import { commandAgent } from "./lib/round-tasks/agent.ts";
 import { WORKER_EXIT } from "./lib/round-tasks/orders.ts";
 import { runRoundTask } from "./lib/round-tasks/run.ts";

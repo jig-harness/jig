@@ -11,6 +11,7 @@ import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
 import { readBounded, spawnRooted } from "../lib/tree-root.ts";
+import { withImportGraphCache } from "./import-graph.ts";
 
 export interface StageContext {
   /** Acquire a slot from the runner's shared concurrency budget. */
@@ -395,31 +396,34 @@ async function runConcurrentBatch(
 
 /**
  * Split `stages` around any test or prepare stage, running each concurrent
- * batch under one shared `repoFiles()` snapshot and bounded CPU slot budget,
- * and each test or prepare stage alone with inherited stdio.
+ * batch under one shared `repoFiles()` snapshot and one shared import graph,
+ * and bounded CPU slot budget, and each test or prepare stage alone with
+ * inherited stdio.
  */
 export async function runStagesConcurrent(
   stages: RunnableStage[],
   root: string,
   options: RunStagesOptions = {},
 ): Promise<StageOutcome[]> {
-  return withRepoFilesCache(async () => {
-    const outcomes: StageOutcome[] = [];
-    let batch: RunnableStage[] = [];
-    const flush = async () => {
-      if (batch.length === 0) return;
-      outcomes.push(...(await runConcurrentBatch(batch, root, options)));
-      batch = [];
-    };
-    for (const stage of stages) {
-      if (isTestStage(stage) || isPrepareStage(stage)) {
-        await flush();
-        outcomes.push(...(await runConcurrentBatch([stage], root, options)));
-      } else {
-        batch.push(stage);
+  return withRepoFilesCache(() =>
+    withImportGraphCache(async () => {
+      const outcomes: StageOutcome[] = [];
+      let batch: RunnableStage[] = [];
+      const flush = async () => {
+        if (batch.length === 0) return;
+        outcomes.push(...(await runConcurrentBatch(batch, root, options)));
+        batch = [];
+      };
+      for (const stage of stages) {
+        if (isTestStage(stage) || isPrepareStage(stage)) {
+          await flush();
+          outcomes.push(...(await runConcurrentBatch([stage], root, options)));
+        } else {
+          batch.push(stage);
+        }
       }
-    }
-    await flush();
-    return outcomes;
-  });
+      await flush();
+      return outcomes;
+    }),
+  );
 }

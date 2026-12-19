@@ -1,8 +1,5 @@
 import { expect, it } from "bun:test";
-import type {
-  Tracker,
-  PoolIssue,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker, PoolIssue } from "../../shared/tracker/port.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import { issue } from "./served-fixtures.ts";

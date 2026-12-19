@@ -17,12 +17,12 @@ import { load } from "../../../../shared/yaml.ts";
 import {
   taxonomyAt,
   taxonomySetting,
-} from "../../../file-issue/scripts/lib/config.ts";
+} from "../../../../shared/taxonomy/config.ts";
 import {
   compileOpenPattern,
   lintTaxonomyFile,
-} from "../../../file-issue/scripts/lib/taxonomy.ts";
-import { declaresLabel } from "../../../file-issue/scripts/lib/validate.ts";
+} from "../../../../shared/taxonomy/taxonomy.ts";
+import { declaresLabel } from "../../../../shared/taxonomy/validate.ts";
 import { probedFiles } from "./criteria.ts";
 import { at, type Finding } from "./schema.ts";
 

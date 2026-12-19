@@ -6,7 +6,7 @@
  * when it is already current, and nothing is written. Exit 2 on a usage
  * error.
  */
-import { fail, runMain } from "./lib/cli.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
 import { driverPresence, recordedRun } from "./lib/driver-presence.ts";
 import { READ_ONLY_ENV } from "./lib/state/db.ts";
 

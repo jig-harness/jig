@@ -14,7 +14,12 @@
  * records the facts.
  */
 import { currentIso } from "../../../../../shared/time.ts";
-import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
+import {
+  fail,
+  printCliErr,
+  readStdinAll,
+  writeCliStdout,
+} from "../../../../../shared/drive/cli.ts";
 import {
   parseRoundInput,
   type RecordedRoundEvidence,

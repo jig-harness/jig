@@ -113,7 +113,7 @@ claiming stronger evidence.
 
 ## Implementation and evidence
 
-The drive's [`proc.ts`](../../plugin/skills/drive-pr/scripts/lib/proc.ts)
+The drive's [`proc.ts`](../../plugin/shared/drive/proc.ts)
 delegates Windows stop to
 [`windows-process.ts`](../../plugin/shared/windows-process.ts), which uses
 the shared process tree and registry code.

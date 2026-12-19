@@ -11,7 +11,7 @@ import {
   loadCatalogFile,
   loadCatalogText,
   parseCatalog,
-} from "../scripts/lib/change-areas-catalog.ts";
+} from "../../../shared/change-areas/change-areas-catalog.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 

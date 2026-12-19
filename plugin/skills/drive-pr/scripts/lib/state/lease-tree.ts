@@ -8,7 +8,7 @@
  * they admit, so a takeover cannot land between the check and the act.
  */
 import { hostname } from "node:os";
-import { fail, printCliErr } from "../cli.ts";
+import { fail, printCliErr } from "../../../../../shared/drive/cli.ts";
 import { resolveActor } from "./actor.ts";
 import { driveDb, inTransaction } from "./db.ts";
 import {

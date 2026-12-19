@@ -9,7 +9,7 @@ import {
   windowsCommand,
 } from "../windows-command.ts";
 import { run } from "../proc.ts";
-import { run as driveRun } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { run as driveRun } from "../drive/proc.ts";
 
 /** A Node.js npm shim, with the runtime substituted for this test's executable. */
 function npmShim(runtime: string, target = "entry.js"): string {

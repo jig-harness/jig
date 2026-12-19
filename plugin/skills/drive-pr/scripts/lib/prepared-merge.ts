@@ -15,11 +15,11 @@
  * Restoration stays in the caller: this module classifies the attempt and
  * never leaves a half-merged worktree of its own accord.
  */
-import { convert } from "../../../changelog/scripts/convert.ts";
+import { convert } from "../../../../shared/changelog/convert.ts";
 import { attempt } from "../../../../shared/outcome.ts";
-import { askForge } from "../../../resolve-conflicts/scripts/lib/earlier-base.ts";
-import { startMerge } from "../../../resolve-conflicts/scripts/start-merge.ts";
-import { git } from "./proc.ts";
+import { askForge } from "../../../../shared/conflicts/earlier-base.ts";
+import { startMerge } from "../../../../shared/conflicts/start-merge.ts";
+import { git } from "../../../../shared/drive/proc.ts";
 
 /**
  * `shared/command.ts`'s default deadline is what an unhooked command gets;

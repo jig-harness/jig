@@ -17,9 +17,13 @@ import {
   evaluateFinalCi,
 } from "./convergence-ci.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
-import { shellQuote } from "../cli.ts";
+import { shellQuote } from "../../../../../shared/drive/cli.ts";
 import { readCiState } from "../ci-hold-state.ts";
-import { ciHoldTimeoutSeconds, run, tsArgv } from "../proc.ts";
+import {
+  ciHoldTimeoutSeconds,
+  run,
+  tsArgv,
+} from "../../../../../shared/drive/proc.ts";
 import {
   childFailureDetail,
   logChildStderr,

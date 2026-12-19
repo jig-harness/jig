@@ -9,8 +9,8 @@ import {
   chooseBase,
   parseBaseRules,
   renderCommitPrefix,
-} from "../scripts/lib/pr-conventions.ts";
-import { parsePrPolicy } from "../scripts/lib/pr-policy.ts";
+} from "../../../shared/drive/pr-conventions.ts";
+import { parsePrPolicy } from "../../../shared/drive/pr-policy.ts";
 
 const policy = (section: Record<string, unknown>) =>
   parsePrPolicy({ pull_requests: section });

@@ -31,7 +31,12 @@ import {
 import { readBoundedText } from "../../../shared/driver-report.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
 import { currentIso } from "../../../shared/time.ts";
-import { ExitError, fail, isDigits, runMain } from "./lib/cli.ts";
+import {
+  ExitError,
+  fail,
+  isDigits,
+  runMain,
+} from "../../../shared/drive/cli.ts";
 import {
   ROUND_REPORT_SCHEMA,
   writeRoundReport,

@@ -18,12 +18,12 @@
 //     job of their own, so the gate set leaves those directories out and the
 //     job runs whenever the whole suite does or a test in it depends on the
 //     change.
-import type { Catalog as SharedCatalog } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import type { Catalog as SharedCatalog } from "../plugin/shared/change-areas/catalog.ts";
 import {
   deepestProfile,
   profileOf,
   profileOrder,
-} from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   type CheckLists,
   defaultValidation,
@@ -35,7 +35,7 @@ import {
   applyImpliedClosure,
   matchSeedAreas,
   matchesGlob,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
 import { dirsOverlap } from "./gates-narrow.ts";
 import { NO_REACH, TEST_FILE, type TestReach } from "./test-reach.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";

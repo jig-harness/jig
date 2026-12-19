@@ -9,14 +9,8 @@ import { describe, expect, it } from "bun:test";
 import { answerComment } from "../../shared/decisions/answer-record.ts";
 import { decisionDigest } from "../../shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
-import {
-  adfToMarkdown,
-  markdownToAdf,
-} from "../../skills/do-item/scripts/lib/tracker/jira/adf.ts";
-import type {
-  CommentFact,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { adfToMarkdown, markdownToAdf } from "../../shared/tracker/jira/adf.ts";
+import type { CommentFact, Tracker } from "../../shared/tracker/port.ts";
 import { parseAnswerComment } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
 import { readTrackerAnswers } from "../lib/tracker-answers.ts";

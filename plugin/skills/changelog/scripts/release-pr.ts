@@ -44,18 +44,22 @@ import {
   type ChangelogConfig,
   configAtBase,
   resolve as resolveConfig,
-} from "./config.ts";
-import { type Format, releasedVersions, releaseVersion } from "./formats.ts";
-import { blocks } from "./markdown-blocks.ts";
+} from "../../../shared/changelog/config.ts";
+import {
+  type Format,
+  releasedVersions,
+  releaseVersion,
+} from "../../../shared/changelog/formats.ts";
+import { blocks } from "../../../shared/changelog/markdown-blocks.ts";
 import {
   fileAt,
   gitEnv,
   isNoteFile,
   workingTree,
   MAX_GIT_OUTPUT_BYTES,
-} from "./notes-dir.ts";
+} from "../../../shared/changelog/notes-dir.ts";
 import { isCalendarDay, releaseWithoutAfterVersion } from "./release.ts";
-import type { VersionSource } from "./versions.ts";
+import type { VersionSource } from "../../../shared/changelog/versions.ts";
 import { currentIso } from "../../../shared/time.ts";
 
 type Env = Record<string, string | undefined>;

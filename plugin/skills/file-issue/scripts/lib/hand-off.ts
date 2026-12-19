@@ -3,7 +3,7 @@ import { currentIso } from "../../../../shared/time.ts";
 import {
   type StartResult,
   startWriteDetails,
-} from "../../../do-item/scripts/lib/tracker/start-for-line.ts";
+} from "../../../../shared/tracker/start-for-line.ts";
 
 export type HandOff =
   | {

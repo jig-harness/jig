@@ -16,7 +16,7 @@ import {
 import {
   epicChildDisposition,
   type ReconcileVocabulary,
-} from "../reconcile_parent_status.ts";
+} from "../../../../shared/pickup/epic-child.ts";
 import {
   type AcceptanceRead,
   type AcceptanceSnapshot,
@@ -28,8 +28,11 @@ import {
   readAcceptance,
   scopeDigest,
   verdictConflicts,
-} from "./epic-acceptance.ts";
-import { EpicSweepError, type ScopeAssessment } from "./epic-sweep-plan.ts";
+} from "../../../../shared/pickup/epic-acceptance.ts";
+import {
+  EpicSweepError,
+  type ScopeAssessment,
+} from "../../../../shared/pickup/epic-sweep-plan.ts";
 import {
   closeAcceptedEpic,
   prepareSweepTracker,
@@ -40,7 +43,7 @@ import {
   type CommentFact,
   type Tracker,
   TrackerRequestError,
-} from "./tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 
 export type AcceptedTracker = AcceptanceTracker &
   Pick<

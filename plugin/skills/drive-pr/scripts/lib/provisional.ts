@@ -21,8 +21,11 @@ import {
   threadComments,
 } from "./driver/rearm.ts";
 import { withoutAnswerRecord } from "./answer-comment.ts";
-import { fail } from "./cli.ts";
-import { isProvisionalReply, qualifyingOutcome } from "./outcome.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
+import {
+  isProvisionalReply,
+  qualifyingOutcome,
+} from "../../../../shared/drive/outcome.ts";
 import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";

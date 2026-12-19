@@ -23,7 +23,7 @@ import type {
   CommentFact,
   Tracker,
   TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import type { CommentLike } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import {
   answerRecordStart,

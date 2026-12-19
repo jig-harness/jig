@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import type { Catalog as SharedCatalog } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import type { Catalog as SharedCatalog } from "../plugin/shared/change-areas/catalog.ts";
 import {
   ciAreas,
   ciMatrix,

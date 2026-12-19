@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Git, ReplayError } from "../scripts/lib/replay.ts";
+import { Git, ReplayError } from "../../../shared/conflicts/replay.ts";
 import {
   ancestryOf,
   commitFiles,

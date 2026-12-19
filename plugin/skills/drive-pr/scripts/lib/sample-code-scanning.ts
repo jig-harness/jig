@@ -2,9 +2,9 @@
 import {
   alertNumberOf,
   summarizeAlert,
-} from "../../../resolve-review-comments/scripts/lib/code-scanning.ts";
+} from "../../../../shared/review-threads/code-scanning.ts";
 import { swallow } from "../../../../shared/errors.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 
 async function readRule(
   owner: string,

@@ -1,5 +1,5 @@
 /** Evidence shared by the drive doctor and operator status; diagnostics never mutate a hold. */
-import { shellQuote } from "./cli.ts";
+import { shellQuote } from "../../../../shared/drive/cli.ts";
 
 export interface CiHoldDiagnosis {
   driver: "alive" | "dead" | "unknown";

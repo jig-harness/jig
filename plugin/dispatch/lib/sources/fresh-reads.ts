@@ -8,13 +8,13 @@ import { failureOf } from "../../../shared/outbound/failure.ts";
 import {
   readSignal,
   refuseStopped,
-} from "../../../skills/do-item/scripts/lib/tracker/facets/bounds.ts";
+} from "../../../shared/tracker/facets/bounds.ts";
 import type {
   DispatchRawIssue,
   FacetReadOptions,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { ParentReads } from "./served-parents.ts";
 
 /** One key's answer: the issue, and its native row where the batch carried one. */

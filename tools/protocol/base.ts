@@ -18,14 +18,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { isRecord } from "../../lib/record.ts";
-import { checkBase } from "../../plugin/skills/changelog/scripts/branches.ts";
-import { entries } from "../../plugin/skills/changelog/scripts/change-notes.ts";
-import { isBreakingEntry } from "../../plugin/skills/changelog/scripts/consumer-actions.ts";
+import { checkBase } from "../../plugin/shared/changelog/branches.ts";
+import { entries } from "../../plugin/shared/changelog/change-notes.ts";
+import { isBreakingEntry } from "../../plugin/shared/changelog/consumer-actions.ts";
 import {
   gitEnv,
   isNoteFile,
   tryGit,
-} from "../../plugin/skills/changelog/scripts/notes-dir.ts";
+} from "../../plugin/shared/changelog/notes-dir.ts";
 import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
 import {
   carriedMap,

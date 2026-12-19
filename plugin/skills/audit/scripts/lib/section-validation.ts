@@ -1,10 +1,10 @@
-import { parseFollowupSettings } from "../../../followup/scripts/lib/settings.ts";
+import { parseFollowupSettings } from "../../../../shared/followup/settings.ts";
 import { parseDeclaration } from "../../../../gc/config.ts";
 import { manualOpsLabel } from "../../../../shared/owed-steps.ts";
 import {
   LOCAL_SECTION_KEYS,
   localSection,
-} from "../../../do-item/scripts/lib/dispatch-section.ts";
+} from "../../../../shared/pickup/dispatch-section.ts";
 import { parkClasses, resolveAutonomy } from "../../../../shared/autonomy.ts";
 import { ExitError } from "../../../../shared/cli.ts";
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
@@ -18,9 +18,9 @@ import { adrConfig } from "../../../adr/scripts/locate.ts";
 import {
   parseChangelogSection,
   resolve as resolveChangelog,
-} from "../../../changelog/scripts/config.ts";
-import { workingTree } from "../../../changelog/scripts/notes-dir.ts";
-import { releasableVersion } from "../../../changelog/scripts/versions.ts";
+} from "../../../../shared/changelog/config.ts";
+import { workingTree } from "../../../../shared/changelog/notes-dir.ts";
+import { releasableVersion } from "../../../../shared/changelog/versions.ts";
 import { parseCodeStatsConfig } from "../../../code-stats/scripts/lib/config.ts";
 import { sheetRepositories } from "../../../decide/scripts/lib/overlay.ts";
 import {
@@ -28,13 +28,13 @@ import {
   validSettings,
 } from "../../../design-brief-builder/scripts/contracts.ts";
 import { parseDocsSettings } from "../../../docs/scripts/lib/settings.ts";
-import { checkGitHubFacets } from "../../../do-item/scripts/lib/tracker/github/facets.ts";
-import { checkJiraFacets } from "../../../do-item/scripts/lib/tracker/jira/facets.ts";
-import { checkLinearFacets } from "../../../do-item/scripts/lib/tracker/linear-facets.ts";
-import { parseRouting } from "../../../do-item/scripts/lib/routing.ts";
-import { parseGates } from "../../../do-item/scripts/lib/gates.ts";
-import { claimSettingsOf } from "../../../do-item/scripts/lib/claim-settings.ts";
-import { preflightCommandOf } from "../../../do-item/scripts/lib/preflight.ts";
+import { checkGitHubFacets } from "../../../../shared/tracker/github/facets.ts";
+import { checkJiraFacets } from "../../../../shared/tracker/jira/facets.ts";
+import { checkLinearFacets } from "../../../../shared/tracker/linear-facets.ts";
+import { parseRouting } from "../../../../shared/pickup/routing.ts";
+import { parseGates } from "../../../../shared/pickup/gates.ts";
+import { claimSettingsOf } from "../../../../shared/pickup/claim-settings.ts";
+import { preflightCommandOf } from "../../../../shared/pickup/preflight-command.ts";
 import {
   claimFromFindings,
   poolClaimFindings,
@@ -43,18 +43,18 @@ import {
 import {
   facetsOf,
   parseTrackerConfig,
-} from "../../../do-item/scripts/lib/tracker/config.ts";
-import { checkFacetValue } from "../../../do-item/scripts/lib/tracker/facets/tracker.ts";
-import { parsePostMerge } from "../../../do-item/scripts/lib/post-merge.ts";
-import { parseWorkTypes } from "../../../do-item/scripts/lib/work-types.ts";
-import { parsePrPolicy } from "../../../drive-pr/scripts/lib/pr-policy.ts";
-import { parseCodeScanningSeverities } from "../../../resolve-review-comments/scripts/lib/code-scanning-severity.ts";
-import { parseSeverityFormats } from "../../../drive-pr/scripts/lib/severity-formats.ts";
-import { journalPath } from "../../../reflect/scripts/lib/context.ts";
-import { checkLensConfig } from "../../../review/scripts/select-lenses.ts";
-import { parseReflection } from "../../../reflect/scripts/lib/settings.ts";
-import { parseObligations } from "../../../resolve-conflicts/scripts/lib/obligations.ts";
-import { readMigrationGroups } from "../../../resolve-conflicts/scripts/lib/migration-config.ts";
+} from "../../../../shared/tracker/config.ts";
+import { checkFacetValue } from "../../../../shared/tracker/facets/tracker.ts";
+import { parsePostMerge } from "../../../../shared/pickup/post-merge.ts";
+import { parseWorkTypes } from "../../../../shared/pickup/work-types.ts";
+import { parsePrPolicy } from "../../../../shared/drive/pr-policy.ts";
+import { parseCodeScanningSeverities } from "../../../../shared/review-threads/code-scanning-severity.ts";
+import { parseSeverityFormats } from "../../../../shared/drive/severity-formats.ts";
+import { journalPath } from "../../../../shared/reflection/context.ts";
+import { checkLensConfig } from "../../../../shared/review-lenses/lens-config-check.ts";
+import { parseReflection } from "../../../../shared/reflection/settings.ts";
+import { parseObligations } from "../../../../shared/conflicts/obligations.ts";
+import { readMigrationGroups } from "../../../../shared/conflicts/migration-config.ts";
 import {
   parseWorkBatchSection,
   sizePointsMismatch,

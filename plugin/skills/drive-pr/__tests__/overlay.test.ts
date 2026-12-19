@@ -26,7 +26,7 @@ import {
   skipNoticeMarker,
   stickyMarker,
   validationPlanCommand,
-} from "../scripts/lib/overlay.ts";
+} from "../../../shared/drive/overlay.ts";
 import {
   ciRepairPolicyOverlay,
   ciRepairSkillSetting,
@@ -367,7 +367,7 @@ describe("reviewer protocol", () => {
         process.execPath,
         "-e",
         `import { renameSync } from "node:fs";
-import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../../../shared/drive/overlay.ts"))};
 try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { lintTaxonomyText, type Taxonomy } from "../scripts/lib/taxonomy.ts";
-import { missingRequired, validateLabels } from "../scripts/lib/validate.ts";
+import {
+  lintTaxonomyText,
+  type Taxonomy,
+} from "../../../shared/taxonomy/taxonomy.ts";
+import {
+  missingRequired,
+  validateLabels,
+} from "../../../shared/taxonomy/validate.ts";
 import { placementMayChangeInvalidity } from "../scripts/validate-labels.ts";
 
 describe("a required category", () => {

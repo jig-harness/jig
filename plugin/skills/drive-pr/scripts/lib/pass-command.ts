@@ -69,9 +69,6 @@ export const NO_BACKGROUND_TASKS: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
 };
 
-/** The words Codex's command line runs without a sandbox and without asking. */
-export { CODEX_BYPASS } from "../../../../shared/agent-harness/codex.ts";
-
 /**
  * A skill's invocation as `vendor` takes it in a prompt: Claude Code's
  * slash command as written; for Codex, the skill named, then the same

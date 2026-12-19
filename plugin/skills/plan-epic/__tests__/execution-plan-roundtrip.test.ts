@@ -1,6 +1,6 @@
 /**
  * What the planner writes, the pickup's reader accepts: the format module
- * (`do-item/scripts/lib/execution-plan.ts`) holds the reader and the writer,
+ * (`shared/pickup/execution-plan.ts`) holds the reader and the writer,
  * and the writer refuses a plan the reader would refuse before anything
  * reaches a tracker.
  */
@@ -11,7 +11,7 @@ import {
   readExecutionPlan,
   renderExecutionPlan,
   writeExecutionPlan,
-} from "../../do-item/scripts/lib/execution-plan.ts";
+} from "../../../shared/pickup/execution-plan.ts";
 import {
   executionPlan,
   renderPlanBlock,

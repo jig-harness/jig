@@ -21,7 +21,7 @@ import {
   catalogProblems as schemaProblems,
   type FieldExtensions,
   readCatalogFile,
-} from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   generatedProblems,
   graphProblems,
@@ -32,7 +32,7 @@ import {
   applyImpliedClosure,
   defaultGitRunner,
   matchSeedAreas,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
 import {
   ciAreas,
   ciMatrix,

@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
-import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import { moveProblem } from "../scripts/lib/move-safety.ts";
 
 const TAXONOMY = {

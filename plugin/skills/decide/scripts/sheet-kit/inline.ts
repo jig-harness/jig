@@ -12,7 +12,7 @@ import {
   type IssueKeys,
   numberKeys,
   teamKeys,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/tracker/keys.ts";
 import { esc, reEscape, slug } from "./html.ts";
 
 export interface GlossaryEntry {

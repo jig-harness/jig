@@ -9,12 +9,12 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * occasionally to keep the branch fresh" sounds cheap and is not: every base
  * merge pushes a new head, which triggers a fresh reviewer round against the
  * reviewer's own wind-down ceiling, and it re-arms the expensive validation
- * tier (see lib/base-drift.ts for the Testbox-decay mechanics). A merge that
+ * tier (see shared/drive/base-drift.ts for the Testbox-decay mechanics). A merge that
  * rides a round which was pushing a commit anyway costs neither. So every
  * precondition below applies to ordinary rounds:
  *
  *   1. the base has actually advanced;
- *   2. it advanced over a file THIS PR also touches (`lib/base-drift.ts`
+ *   2. it advanced over a file THIS PR also touches (`shared/drive/base-drift.ts`
  *      argues why overlap, not commits-behind, is the predicate);
  *   3. this round is already going to push — an uncommitted change in the
  *      worktree, or a local commit GitHub's own record of the PR does not
@@ -120,11 +120,11 @@ import {
   probeBaseDrift,
   refuseOpenOperation,
   verifyRemoteIsPrRepo,
-} from "./lib/base-drift.ts";
+} from "../../../shared/drive/base-drift.ts";
 import { prepareAndMergeBase } from "./lib/prepared-merge.ts";
 import { shellQuote } from "../../../shared/cli.ts";
-import { fail, runMain } from "./lib/cli.ts";
-import { drivenBranchName } from "./lib/driven-branch.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
+import { drivenBranchName } from "../../../shared/drive/driven-branch.ts";
 import { ignoreDriveContext } from "./lib/context-ignore.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
@@ -134,7 +134,7 @@ import {
   gitIdentityEnv,
   resolvePr,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   assertTreeMutationAllowed,
   resolveFenceContext,
@@ -465,7 +465,7 @@ async function main(): Promise<number> {
    * discovery regardless of `-C`, so every operation below — not only the one
    * that talks to the network — needs it.
    *
-   * The derivation is `lib/proc.ts`'s, imported rather than restated. The old
+   * The derivation is `shared/drive/proc.ts`'s, imported rather than restated. The old
    * convention here was one private copy per script "to keep its dependency on
    * git plumbing self-contained", and the cost of it was measured: four copies
    * existed, two of them missing `GIT_NAMESPACE` AND the Windows case-folding
@@ -473,7 +473,7 @@ async function main(): Promise<number> {
    * reach the siblings of the file it landed on is the defect.
    *
    * What the scrub buys HERE specifically, beyond the shared rationale in
-   * `lib/proc.ts`: `GIT_DIR` alone — no `GIT_WORK_TREE` — makes git treat the
+   * `shared/drive/proc.ts`: `GIT_DIR` alone — no `GIT_WORK_TREE` — makes git treat the
    * CURRENT DIRECTORY as the work tree while still resolving refs from the
    * leaked dir, so `-C root` keeps pointing at the right FILES while every git
    * OPERATION below silently answers for a different repository. The

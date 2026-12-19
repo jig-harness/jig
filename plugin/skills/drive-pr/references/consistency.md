@@ -27,7 +27,7 @@ recurring defect. When touching this skill, check:
   If a change touches a state or timeout, verify its actual consumers and
   documentation.
 - **New subprocess calls register for group cancellation.** A new `run()`
-  call under `scripts/**` (`scripts/lib/proc.ts`) either passes `timeoutSec`
+  call under `scripts/**` (`shared/drive/proc.ts`) either passes `timeoutSec`
   for a bounded deadline, or `detached` + `onSpawn` for a process the caller
   intentionally runs long and cancels itself (for example the driver's pass
   command). A call using neither can outlive the driver. A raw
@@ -46,7 +46,7 @@ recurring defect. When touching this skill, check:
   restatement, the emitters and the dispatcher's reads stay in sync. When a
   script's behaviour changes, search `SKILL.md` and `references/` for sentences
   that state the old behaviour in the same edit.
-- **A drive's outbound calls get their deadline from `scripts/lib/proc.ts`**
+- **A drive's outbound calls get their deadline from `shared/drive/proc.ts`**
   (`ghCall`, or `run` with a `timeoutSec`): an unbounded call is a silent
   stall, not an error, and nothing upstream can end it.
 - **A once-per-pass step is skipped only under a predicate that makes the

@@ -1,18 +1,12 @@
 /** The repository owner files releases carried by another host's follow-up marker. */
 import { valueAt } from "../../shared/config-layers.ts";
-import {
-  facetsOf,
-  type TrackerConfig,
-} from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { usable } from "../../skills/do-item/scripts/lib/tracker/facets/config.ts";
-import { canonical } from "../../skills/do-item/scripts/lib/tracker/facets/values.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import type {
-  NewIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { Level } from "../../skills/followup/scripts/lib/authority.ts";
-import { parseFollowupSettings } from "../../skills/followup/scripts/lib/settings.ts";
+import { facetsOf, type TrackerConfig } from "../../shared/tracker/config.ts";
+import { usable } from "../../shared/tracker/facets/config.ts";
+import { canonical } from "../../shared/tracker/facets/values.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
+import type { NewIssue, Tracker } from "../../shared/tracker/port.ts";
+import type { Level } from "../../shared/followup/authority.ts";
+import { parseFollowupSettings } from "../../shared/followup/settings.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { taggedReleases } from "./release-gates.ts";
@@ -25,7 +19,7 @@ import {
   releaseNeeds,
   reserveRelease,
 } from "./release-needs.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import { ended, type TickBound } from "./sources/bounded.ts";
 import { failureText } from "../../shared/failure-text.ts";
 import type { RepoReport, RepoTarget } from "./types.ts";

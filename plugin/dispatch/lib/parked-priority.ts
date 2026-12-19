@@ -1,9 +1,6 @@
 /** Apply the repository's priorities policy to an automatic conflict re-drive of a parked PR. */
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import type {
-  Issue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
+import type { Issue, Tracker } from "../../shared/tracker/port.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { classify, type Classified } from "../../shared/priorities/classify.ts";
@@ -14,7 +11,7 @@ import { heldTo } from "./sources/bounded.ts";
 import {
   branchPattern,
   trackerConfigOf,
-} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+} from "../../shared/pickup/dispatch-section.ts";
 import { rerunBound, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { PreparedPriorities } from "./tick-priorities.ts";

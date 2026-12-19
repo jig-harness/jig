@@ -20,7 +20,7 @@ import {
   type CanonicalState,
   type IssueState,
   type PoolIssue,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import { matchOne } from "../../../../shared/rule-matcher.ts";
 import { areaNamedBy, type BatchPolicy, labelPrefix } from "./policy.ts";
 

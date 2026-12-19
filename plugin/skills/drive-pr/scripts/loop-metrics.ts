@@ -64,7 +64,7 @@ import {
   printCliErr,
   runMain,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   type EscapeBaseline,
   readRecordedEscapeBaseline,
@@ -78,7 +78,11 @@ import {
   renderSeverityOutageWarnings,
 } from "./lib/metrics.ts";
 import type { DurableAutonomy } from "./lib/metrics-autonomy.ts";
-import { git, helperTimeoutSeconds, resolvePr } from "./lib/proc.ts";
+import {
+  git,
+  helperTimeoutSeconds,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { prComments } from "./lib/driver/rearm.ts";
 import { reversalInConversation } from "./lib/provisional.ts";

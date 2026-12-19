@@ -24,7 +24,7 @@ import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { graphqlAnswer } from "../../../../shared/outbound/github.ts";
 import { readShrinking } from "../../../../shared/outbound/paging.ts";
 import { isoFromMs, parseMs } from "../../../../shared/time.ts";
-import { ghCall, ghRepoEnv } from "../../../drive-pr/scripts/lib/proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../shared/drive/proc.ts";
 
 export const COHORT_SCHEMA = "merged-pr-cohort/v1";
 

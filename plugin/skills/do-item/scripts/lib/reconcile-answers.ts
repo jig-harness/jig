@@ -34,9 +34,12 @@ import type {
   LabelLike,
   ReconcileChildInput,
   ReconcileInput,
-} from "../reconcile_parent_status.ts";
-import { LINKED_PR_STATES, type LinkedPrState } from "./linked-pr.ts";
-import type { CommentFact } from "./tracker/port.ts";
+} from "../../../../shared/pickup/epic-child.ts";
+import {
+  LINKED_PR_STATES,
+  type LinkedPrState,
+} from "../../../../shared/pickup/linked-pr.ts";
+import type { CommentFact } from "../../../../shared/tracker/port.ts";
 
 /** One issue as the tracker port answers it; only these fields are read. */
 export interface IssueAnswer {

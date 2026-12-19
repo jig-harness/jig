@@ -11,7 +11,7 @@ import type {
   FacetStores,
   PoolIssue,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import { FACET_READ_MS, facetBound } from "../lib/sources/tracker-facets.ts";
 import type { DispatchSection } from "../lib/types.ts";

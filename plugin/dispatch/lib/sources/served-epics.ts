@@ -5,9 +5,9 @@ import type {
   CanonicalState,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { CANONICAL_STATES } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { isUnavailable } from "../../../skills/do-item/scripts/lib/tracker/unavailable.ts";
+} from "../../../shared/tracker/port.ts";
+import { CANONICAL_STATES } from "../../../shared/tracker/port.ts";
+import { isUnavailable } from "../../../shared/tracker/unavailable.ts";
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 
 /** Report an unreadable child's relations. A tracker wall still stops the read. */

@@ -9,7 +9,7 @@ import {
   type InProcessScriptOptions,
   runScriptInProcess,
 } from "./in-process-runner.ts";
-import type { RunResult } from "./proc.ts";
+import type { RunResult } from "../../../../shared/drive/proc.ts";
 
 const SCRIPTS_DIR = resolve(join(import.meta.dir, ".."));
 const RRC_SCRIPTS_DIR = resolve(
@@ -23,11 +23,8 @@ export function runResolveThread(
   return runScriptInProcess(
     join(RRC_SCRIPTS_DIR, "resolve-thread.ts"),
     async () =>
-      (
-        await import(
-          "../../../resolve-review-comments/scripts/resolve-thread.ts"
-        )
-      ).executeResolveThread,
+      (await import("../../../../shared/review-threads/resolve-thread.ts"))
+        .executeResolveThread,
     args,
     opts,
   );
@@ -40,11 +37,8 @@ export function runUnresolveThread(
   return runScriptInProcess(
     join(RRC_SCRIPTS_DIR, "unresolve-thread.ts"),
     async () =>
-      (
-        await import(
-          "../../../resolve-review-comments/scripts/unresolve-thread.ts"
-        )
-      ).executeUnresolveThread,
+      (await import("../../../../shared/review-threads/unresolve-thread.ts"))
+        .executeUnresolveThread,
     args,
     opts,
   );
@@ -59,7 +53,7 @@ export function runListUnresolvedThreads(
     async () =>
       (
         await import(
-          "../../../resolve-review-comments/scripts/list-unresolved-threads.ts"
+          "../../../../shared/review-threads/list-unresolved-threads.ts"
         )
       ).executeListUnresolvedThreads,
     args,

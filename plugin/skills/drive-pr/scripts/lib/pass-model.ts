@@ -66,7 +66,7 @@ import {
   type Stage,
   STAGES,
   tierNamed,
-} from "../../../do-item/scripts/lib/routing.ts";
+} from "../../../../shared/pickup/routing.ts";
 import { codex } from "../../../../shared/agent-harness/codex.ts";
 import {
   defaultHarness,
@@ -87,7 +87,7 @@ import {
   PASS_MODEL_PATTERN,
   passModelSetting,
   readOptionalOverlay,
-} from "./overlay.ts";
+} from "../../../../shared/drive/overlay.ts";
 
 /** The runtime whose row of `routing.models` a pass's tier resolves through. */
 export const PASS_RUNTIME = "claude-code";

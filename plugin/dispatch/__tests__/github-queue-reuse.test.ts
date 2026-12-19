@@ -5,7 +5,7 @@ import {
   gitHub,
   issueNode,
 } from "../../skills/do-item/__tests__/github-fixtures.ts";
-import { GitHubApiError } from "../../skills/do-item/scripts/lib/tracker/github/transport.ts";
+import { GitHubApiError } from "../../shared/tracker/github/transport.ts";
 import { sharedView } from "../lib/sources/served-reads.ts";
 import { freshServedPickup } from "../lib/sources/served.ts";
 import { metadata } from "../lib/sources/served-metadata.ts";

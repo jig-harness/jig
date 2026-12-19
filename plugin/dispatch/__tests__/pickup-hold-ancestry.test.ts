@@ -8,10 +8,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { applyPickups, servedEvidence } from "../lib/actions/pickup.ts";
 import {
   isLaunchRecord,

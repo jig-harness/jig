@@ -20,7 +20,7 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { trailers } from "../modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet-common.ts";
-import { checkBase } from "../plugin/skills/changelog/scripts/branches.ts";
+import { checkBase } from "../plugin/shared/changelog/branches.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import {
   readSlowTestsBaseline,

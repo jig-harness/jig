@@ -15,11 +15,11 @@ import {
   withdrawLabelRerun,
 } from "../cancelled-recovery-state.ts";
 import { parsePrSnapshot } from "../ci-hold.ts";
-import { holdLabelPolicy } from "../ci-policy.ts";
-import { sleep, testPacing } from "../cli.ts";
+import { holdLabelPolicy } from "../../../../../shared/drive/ci-policy.ts";
+import { sleep, testPacing } from "../../../../../shared/drive/cli.ts";
 import { LABEL_SETTLE_MS, labelWriteTimes } from "../label-cancelled-runs.ts";
 import { readTimeline } from "../pr-timeline.ts";
-import { ghCall } from "../proc.ts";
+import { ghCall } from "../../../../../shared/drive/proc.ts";
 import { checkRunListing, ciReportFor } from "../status/evidence.ts";
 import { workflowRunsFor } from "../status/workflow-runs.ts";
 import {

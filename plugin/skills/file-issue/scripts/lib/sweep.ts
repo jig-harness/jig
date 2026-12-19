@@ -38,7 +38,7 @@ import type {
   IncompletePage,
   IncompleteQuery,
   Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import { failureLine, type Writer, WriteRefused } from "./pace.ts";
 import { currentMs } from "../../../../shared/time.ts";
 

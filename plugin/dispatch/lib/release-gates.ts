@@ -1,9 +1,5 @@
 /** The release station observes tags and, on counted authorization, retries failed jobs on the releasing commit. */
-import {
-  ghCall,
-  ghRepoEnv,
-  run,
-} from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghCall, ghRepoEnv, run } from "../../shared/drive/proc.ts";
 import { isRecord, isString, isStringArray } from "../../shared/guards.ts";
 import {
   attempt,
@@ -43,10 +39,7 @@ import { runWord, type WorkflowRun } from "../../shared/pickup-wait-for.ts";
 import { resolve } from "node:path";
 
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
-const BRANCHES = resolve(
-  import.meta.dir,
-  "../../skills/changelog/scripts/branches.ts",
-);
+const BRANCHES = resolve(import.meta.dir, "../../shared/changelog/branches.ts");
 const INTEGRATION_BRANCH_INSPECTION = `import { integrationBranch } from ${JSON.stringify(BRANCHES)};
 const root = process.env.JIG_RELEASE_INSPECTION_ROOT;
 process.stdout.write(JSON.stringify(root === undefined ? null : integrationBranch(root)) + "\\n");`;

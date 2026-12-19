@@ -4,7 +4,7 @@ import {
   endedClaim,
   LAUNCH_CLAIM,
 } from "../../shared/records/launch-claims.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 /** Accidental stop recovery is durable across ticks and bounded across accounts. */
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

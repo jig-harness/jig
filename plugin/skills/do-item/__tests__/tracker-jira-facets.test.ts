@@ -2,15 +2,15 @@ import { describe, expect, it } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
+} from "../../../shared/tracker/config.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
 import {
   resolveFacets,
   type ResolvedFacet,
-} from "../scripts/lib/tracker/facets/config.ts";
-import { checkJiraFacets } from "../scripts/lib/tracker/jira/facets.ts";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
-import { httpFailure } from "../scripts/lib/tracker/jira/transport.ts";
+} from "../../../shared/tracker/facets/config.ts";
+import { checkJiraFacets } from "../../../shared/tracker/jira/facets.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
+import { httpFailure } from "../../../shared/tracker/jira/transport.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 import {
   PRIORITIES,

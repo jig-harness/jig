@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { renamesSince } from "./check-slow-tests-baseline.ts";
+import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
 
 const SCRIPT = join(import.meta.dir, "check-slow-tests-baseline.ts");
@@ -74,13 +74,31 @@ function initRepo(
   return root;
 }
 
+/**
+ * The test process's environment without the enclosing repository's CI
+ * comparison settings. Each test supplies the settings for its fixture.
+ */
+function withoutComparisonEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const {
+    GITHUB_BASE_REF: _baseRef,
+    GITHUB_EVENT_NAME: _name,
+    GITHUB_EVENT_PATH: _path,
+    [BASE_ENV]: _base,
+    ...rest
+  } = env;
+  return rest;
+}
+
 function runCheck(
   root: string,
   extraArgs: string[] = ["--base", "main"],
   env: Record<string, string | undefined> = {},
+  parentEnv = process.env,
 ) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...extraArgs, root], {
-    env: { ...withoutLeakyGitEnv(process.env), ...env },
+    env: { ...withoutComparisonEnv(withoutLeakyGitEnv(parentEnv)), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -811,11 +829,41 @@ describe("check-slow-tests-baseline loosening", () => {
     const message =
       "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
     const root = addedEntryRepo(message);
-    expectSpawnExit(
-      runCheck(root),
-      1,
-      "outside a push event the last paragraph decides",
+    git(root, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(root, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    const event = join(root, "event.json");
+    // A leaked push name selects the event parser. A leaked path alone
+    // selects the event's default branch instead of origin/HEAD. A leaked
+    // pull request base takes precedence over either default.
+    writeFileSync(
+      event,
+      JSON.stringify({
+        before: "0".repeat(40),
+        repository: { default_branch: "feature" },
+      }),
     );
+    const inherited = runCheck(
+      root,
+      [],
+      {},
+      {
+        ...process.env,
+        GITHUB_BASE_REF: "outer-base",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_EVENT_PATH: event,
+        [BASE_ENV]: "origin/outer-base",
+      },
+    );
+    expectSpawnExit(
+      inherited,
+      1,
+      "inherited CI settings cannot change the comparison",
+    );
+    expect(inherited.stderr.toString()).toContain("tests/b.test.ts");
     expectSpawnExit(
       runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
       0,

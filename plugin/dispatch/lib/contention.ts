@@ -30,7 +30,7 @@
  * area: what is serialized is the catalog's to say, through a person.
  */
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
 import { matchesGlob } from "../../shared/glob.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { catalogMissing } from "./configuration-refusals.ts";

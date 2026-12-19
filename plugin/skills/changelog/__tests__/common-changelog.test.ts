@@ -5,11 +5,14 @@ import {
   applyCommonChangelog,
   credited,
   isBreaking,
-} from "../scripts/common-changelog.ts";
-import { type ChangeNote, parseNote } from "../scripts/change-notes.ts";
-import { COMMON_CHANGELOG as COMMON } from "../scripts/formats.ts";
-import { hostLinks, parseRemote } from "../scripts/remote.ts";
-import { pullRequestOf } from "../scripts/history.ts";
+} from "../../../shared/changelog/common-changelog.ts";
+import {
+  type ChangeNote,
+  parseNote,
+} from "../../../shared/changelog/change-notes.ts";
+import { COMMON_CHANGELOG as COMMON } from "../../../shared/changelog/formats.ts";
+import { hostLinks, parseRemote } from "../../../shared/changelog/remote.ts";
+import { pullRequestOf } from "../../../shared/changelog/history.ts";
 import { release } from "../scripts/release.ts";
 import {
   COMMON_CHANGELOG,

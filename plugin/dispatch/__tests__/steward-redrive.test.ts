@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReflection } from "../../skills/reflect/scripts/lib/settings.ts";
+import { parseReflection } from "../../shared/reflection/settings.ts";
 import { routeRecurrences } from "../lib/reflection-route.ts";
 import {
   passedFailingCheck,

@@ -47,11 +47,11 @@ import {
   last,
   type OperationShape,
   type ParsedArgs,
-} from "../../reflect/scripts/lib/args.ts";
+} from "../../../shared/reflection/args.ts";
 import {
   repositoryId,
   sessionBlock,
-} from "../../reflect/scripts/lib/context.ts";
+} from "../../../shared/reflection/context.ts";
 import {
   configuredTracker,
   escalationDecisions,
@@ -71,11 +71,11 @@ import {
   type Session,
   SEVERITIES,
   targetLabel,
-} from "../../reflect/scripts/lib/events.ts";
+} from "../../../shared/reflection/events.ts";
 import {
   type ReflectionSettings,
   whenReflectionOn,
-} from "../../reflect/scripts/lib/settings.ts";
+} from "../../../shared/reflection/settings.ts";
 import {
   EXIT,
   failureOf,

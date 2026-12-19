@@ -1,6 +1,10 @@
 /** Repository labels for a listing of one clone's state, without network calls. */
 import { consumerRoot, readRemoteName } from "../../../../shared/consumer.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "./proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../shared/drive/proc.ts";
 import { resolveCommonDir } from "./state/store.ts";
 
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;

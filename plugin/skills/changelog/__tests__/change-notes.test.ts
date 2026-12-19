@@ -6,8 +6,11 @@ import {
   nextVersion,
   parseNote,
   rebaseLinks,
-} from "../scripts/change-notes.ts";
-import { COMMON_CHANGELOG, KEEP_A_CHANGELOG } from "../scripts/formats.ts";
+} from "../../../shared/changelog/change-notes.ts";
+import {
+  COMMON_CHANGELOG,
+  KEEP_A_CHANGELOG,
+} from "../../../shared/changelog/formats.ts";
 
 const note = (file: string, text: string): ChangeNote => {
   const { note: parsed, errors } = parseNote(file, text, KEEP_A_CHANGELOG);

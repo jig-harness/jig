@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { statePath } from "../lib/state.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
