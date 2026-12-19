@@ -29,7 +29,12 @@ import { stampPath, upgradeStateRoot } from "../runtime/upgrade-stamp.ts";
 import { withFileLock } from "../shared/file-lock.ts";
 import { ownIdentity } from "../shared/liveness.ts";
 import { dump, load } from "../shared/yaml.ts";
-import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
+import {
+  jigTestTimeout,
+  type Machine,
+  machine,
+  SCHEDULERS,
+} from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
@@ -530,7 +535,7 @@ test.skipIf(onWindows)(
     expectSpawnExit(loose, 2);
     expect(loose.stderr.toString()).toContain("go with --scheduled");
   },
-  TIMEOUT,
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows || SCHEDULERS[0] !== "launchd")(
