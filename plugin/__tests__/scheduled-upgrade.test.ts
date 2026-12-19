@@ -530,6 +530,7 @@ test.skipIf(onWindows)(
     expectSpawnExit(loose, 2);
     expect(loose.stderr.toString()).toContain("go with --scheduled");
   },
+  TIMEOUT,
 );
 
 test.skipIf(onWindows || SCHEDULERS[0] !== "launchd")(

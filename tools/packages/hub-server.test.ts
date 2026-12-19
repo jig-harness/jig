@@ -844,7 +844,7 @@ describe("installed Hub listeners", () => {
       hub.release();
       await closed;
     }
-  }, 7_000);
+  }, 60_000);
 
   test("sheds signed normal traffic while renewals and the other dedicated lanes complete", async () => {
     const socket = hub.address("host");

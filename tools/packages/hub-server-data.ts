@@ -65,3 +65,9 @@ export type FixtureMessage =
       readonly deadlineAtMs: number;
     }
   | { readonly type: "statistics"; readonly statistics: Statistics };
+
+/** A message as the Hub's process sent it, with that process's own clock. */
+export interface SentMessage {
+  readonly sentAtMs: number;
+  readonly message: FixtureMessage;
+}
