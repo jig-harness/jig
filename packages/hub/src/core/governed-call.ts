@@ -125,8 +125,7 @@ export async function governedCall<Value>(
 
   const read = await deps.store.read(request.key);
   if (!read.ok) return failed("store-unavailable", UNSENT);
-  const admitted = read.value;
-  const refusal = heldRefusal(admitted, deps.clock.wallMs());
+  const refusal = heldRefusal(read.value, deps.clock.wallMs());
   if (refusal !== null)
     return failed(refusal.cause, {
       requests: 0,
@@ -150,6 +149,24 @@ export async function governedCall<Value>(
     );
   }
 
+  // The hold is read again just before the send: another call may have opened it
+  // while this one waited for its reservation.
+  const recheck = await deps.store.read(request.key);
+  if (!recheck.ok) {
+    await releaseUnsent(deps.budget, reservation);
+    return failed("store-unavailable", UNSENT);
+  }
+  const admitted = recheck.value;
+  const lateRefusal = heldRefusal(admitted, deps.clock.wallMs());
+  if (lateRefusal !== null) {
+    await releaseUnsent(deps.budget, reservation);
+    return failed(lateRefusal.cause, {
+      requests: 0,
+      held: true,
+      waitMs: lateRefusal.waitMs,
+    });
+  }
+
   let result: SendResult<Value>;
   try {
     result = await request.send({
@@ -163,6 +180,9 @@ export async function governedCall<Value>(
   await deps.budget.settle(reservation.id, { sent: true });
 
   if (result.kind === "success") return ok(result.value);
+  // Local interruption is checked before the transport's code is read: an aborted
+  // read the transport reports as unreachable never trips the breaker.
+  if (request.deadline.aborted()) return failed("cancelled", SENT);
   if (result.kind === "refused") return failed(result.code, SENT);
   if (result.exhausted) {
     const opened = await deps.store.transact(request.key, (current) => {
@@ -335,8 +355,10 @@ async function sendProbe(
   } catch {
     result = { kind: "stopped" };
   }
-  // A success is current only when it arrived whole and in time on elapsed time too.
-  if (result.kind === "success" && deadline.expired())
+  // Local interruption comes before the check's own answer, so a cancelled probe
+  // never raises the backoff; and a success is current only when it arrived whole
+  // and in time on elapsed time too.
+  if (deadline.aborted() || (result.kind === "success" && deadline.expired()))
     result = { kind: "cancelled" };
   return { sent: true, result };
 }

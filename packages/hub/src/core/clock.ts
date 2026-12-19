@@ -68,11 +68,14 @@ export function startDeadline(
   const aborted = () => signal?.aborted === true;
   const remainingMs = () => {
     if (aborted()) return 0;
-    const elapsed = clock.monotonicMs() - startedAt;
-    return Math.max(
-      0,
-      Math.min(allowanceMs - elapsed, wallDeadlineMs - clock.wallMs()),
-    );
+    const elapsedLeft = allowanceMs - (clock.monotonicMs() - startedAt);
+    const wallLeft =
+      wallDeadlineMs === Number.POSITIVE_INFINITY
+        ? wallDeadlineMs
+        : wallDeadlineMs - clock.wallMs();
+    // A reading that is not a number ends the call rather than lifting its bound.
+    if (Number.isNaN(elapsedLeft) || Number.isNaN(wallLeft)) return 0;
+    return Math.max(0, Math.min(elapsedLeft, wallLeft));
   };
   return { remainingMs, expired: () => remainingMs() <= 0, aborted, signal };
 }

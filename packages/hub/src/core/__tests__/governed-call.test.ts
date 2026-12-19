@@ -160,6 +160,61 @@ describe("an ordinary call", () => {
     expect(harness.clock.samplesTaken()).toBe(0);
   });
 
+  test("a call cancelled in flight never trips it, even when the transport reports the aborted read as unreachable", async () => {
+    const harness = createHarness();
+    const controller = new AbortController();
+    const result = await governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, {
+        allowancesMs: [30_000],
+        signal: controller.signal,
+      }),
+      send: () => {
+        controller.abort();
+        return Promise.resolve(unreachableExhausted);
+      },
+    });
+    expect(result.ok ? "" : result.failure.code).toBe("cancelled");
+    expect(result.ok ? null : result.failure.requests).toBe(1);
+    expect((await recordOf(harness)).state).toBe("closed");
+    expect(harness.clock.samplesTaken()).toBe(0);
+    expect(harness.budget.charged()).toBe(1);
+  });
+
+  test("a hold opened while the call reserved its budget refuses it unsent and refunds it", async () => {
+    const harness = createHarness();
+    // Another call fails and opens the hold while this one is reserving.
+    const racing = {
+      ...harness,
+      budget: {
+        ...harness.budget,
+        reserve: async (
+          attempt: Parameters<typeof harness.budget.reserve>[0],
+        ) => {
+          const reserved = await harness.budget.reserve(attempt);
+          await governedCall(
+            harness,
+            request(harness, fails(unreachableExhausted)),
+          );
+          return reserved;
+        },
+      },
+    };
+    let sends = 0;
+    const result = await governedCall(
+      racing,
+      request(harness, () => {
+        sends += 1;
+        return succeeds();
+      }),
+    );
+    expect(result.ok ? "" : result.failure.code).toBe("unreachable");
+    expect(result.ok ? null : result.failure.held).toBe(true);
+    expect(sends).toBe(0);
+    expect(harness.budget.charged()).toBe(1);
+  });
+
   test("a failure whose retries are not spent leaves the key closed", async () => {
     const harness = createHarness();
     await governedCall(
@@ -278,7 +333,7 @@ describe("an ordinary call", () => {
       request(harness, () =>
         Promise.reject(
           new Error(
-            "ghp_0123456789abcdefghijklmnopqrstuvwxyz in /home/ophir/key",
+            "ghp_0123456789abcdefghijklmnopqrstuvwxyz in /home/someone/key",
           ),
         ),
       ),

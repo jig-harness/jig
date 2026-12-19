@@ -29,7 +29,7 @@ function scriptedWriter(mode: "ok" | "throw" | "reject" | "hang" = "ok") {
       if (mode === "throw")
         throw new Error("private ghp_0123456789abcdefghijklmnopqrstuvwxyz1234");
       if (mode === "reject")
-        return Promise.reject(new Error("/home/ophir/secret"));
+        return Promise.reject(new Error("/home/someone/secret"));
       if (mode === "hang") return new Promise<void>(() => undefined);
       return Promise.resolve();
     },

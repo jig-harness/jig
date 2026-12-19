@@ -22,7 +22,7 @@ function countingSignal() {
 describe("system clock", () => {
   test("wall time is the current epoch in whole milliseconds", () => {
     const clock = createSystemClock();
-    const before = Date.now();
+    const before = Temporal.Now.instant().epochMilliseconds;
     const wall = clock.wallMs();
     expect(Number.isSafeInteger(wall)).toBe(true);
     expect(Math.abs(wall - before)).toBeLessThan(5_000);

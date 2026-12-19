@@ -109,8 +109,8 @@ const SECRETS: readonly { name: string; text: string; secret: string }[] = [
   },
   {
     name: "Linux home path",
-    text: "read /home/ophir/.ssh/id_ed25519 failed",
-    secret: "/home/ophir",
+    text: "read /home/someone/.ssh/id_ed25519 failed",
+    secret: "/home/someone",
   },
   {
     name: "macOS home path",
@@ -187,7 +187,7 @@ describe("a projected record", () => {
       [TRACE.toUpperCase(), "A".repeat(16)],
       ["0".repeat(32), "0".repeat(16)],
       [TRACE.slice(1), SPAN.slice(1)],
-      ["ghp_0123456789abcdefghijklmnopqrstuvwxyz1234", "/home/ophir"],
+      ["ghp_0123456789abcdefghijklmnopqrstuvwxyz1234", "/home/someone"],
     ] as const) {
       const entry = projectLogRecord({ ...base, traceId, spanId }, 1).entry;
       expect(entry).not.toBeNull();
@@ -203,7 +203,7 @@ describe("a projected record", () => {
       "has space",
       "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
       "x".repeat(65),
-      "/home/ophir/file",
+      "/home/someone/file",
       "{template}",
     ])
       expect(projectLogRecord({ ...base, event }, 1).entry).toBeNull();
@@ -236,6 +236,13 @@ describe("a projected record", () => {
       "message",
       "title",
       "env",
+      "auth",
+      "bearer",
+      "nonce",
+      "signature",
+      "key",
+      "pw",
+      "sig",
     ];
     const fields = Object.fromEntries(
       names.map((name) => [name, "safe-token"]),
@@ -252,7 +259,7 @@ describe("a projected record", () => {
         fields: {
           note: "the reviewer wrote: please rename the secret function",
           lines: "diff --git a/x b/x",
-          where: "/home/ophir/work",
+          where: "/home/someone/work",
           cookieLike: "session=abc; csrf=def",
           nested: { a: 1 } as unknown as string,
           nothing: null as unknown as string,

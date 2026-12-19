@@ -48,7 +48,7 @@ const FIELD_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
  * anywhere in the lowercased name, so `csrfValue` and `userPrompt` are dropped.
  */
 const DENIED_NAME =
-  /token|secret|password|passwd|cookie|csrf|xsrf|credential|authorization|apikey|signing|privatekey|prompt|diff|patch|comment|body|header|text|message|reason|cause|stack|path|url|cwd|env|argv|args|title|content|session/;
+  /token|secret|password|passwd|cookie|csrf|xsrf|credential|auth|bearer|nonce|signature|apikey|signing|privatekey|prompt|diff|patch|comment|body|header|text|message|reason|cause|stack|path|url|cwd|env|argv|args|title|content|session|^(?:key|pw|sig)$/;
 
 function validId(
   value: string | undefined,

@@ -428,6 +428,29 @@ describe("a stale probe", () => {
     expect(result.ok && result.value.state).toBe("open");
   });
 
+  test("a probe cancelled in flight reopens without increasing the backoff, whatever the check reports", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const controller = new AbortController();
+    await runProbe(
+      harness,
+      probeRequest({
+        signal: controller.signal,
+        send: () => {
+          controller.abort();
+          return Promise.resolve({
+            kind: "remote-failure",
+            cause: "unreachable",
+          });
+        },
+      }),
+    );
+    expect(await recordOf(harness)).toMatchObject({
+      state: "open",
+      failures: 1,
+    });
+  });
+
   test("cancelling the probe reopens the hold", async () => {
     const harness = createHarness();
     await dueProbe(harness);

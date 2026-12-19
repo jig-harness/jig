@@ -120,7 +120,7 @@ describe("LogTape writer", () => {
       calls += 1;
       if (calls === 1)
         throw new Error(
-          "private ghp_0123456789abcdefghijklmnopqrstuvwxyz1234 /home/ophir/secret",
+          "private ghp_0123456789abcdefghijklmnopqrstuvwxyz1234 /home/someone/secret",
         );
       lines.push(text);
       return Promise.resolve();
@@ -129,7 +129,7 @@ describe("LogTape writer", () => {
     expect(writer.libraryWarnings()).toBe(1);
     const joined = lines.join("");
     expect(joined).not.toContain("ghp_");
-    expect(joined).not.toContain("/home/ophir");
+    expect(joined).not.toContain("/home/someone");
     expect(lines.filter((line) => line.includes("logging-failed"))).toEqual([
       '{"event":"logging-failed"}\n',
     ]);
@@ -174,7 +174,8 @@ describe("LogTape writer", () => {
       fields: {
         code: "unreachable",
         prompt: "summarize the private diff",
-        detail: "/home/ophir/work ghp_0123456789abcdefghijklmnopqrstuvwxyz1234",
+        detail:
+          "/home/someone/work ghp_0123456789abcdefghijklmnopqrstuvwxyz1234",
       },
     });
     await logger.idle();

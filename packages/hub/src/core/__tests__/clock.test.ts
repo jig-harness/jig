@@ -35,6 +35,17 @@ describe("deadline", () => {
     expect(deadline.expired()).toBe(true);
   });
 
+  test("a wall reading that is not a number ends the call instead of lifting its bound", () => {
+    const clock = createScriptedClock();
+    const deadline = startDeadline(clock, {
+      allowancesMs: [10_000],
+      wallDeadlineMs: clock.wallMs() + 10_000,
+    });
+    clock.stepWall(Number.NaN);
+    expect(deadline.remainingMs()).toBe(0);
+    expect(deadline.expired()).toBe(true);
+  });
+
   test("a wall clock stepped forwards shortens it", async () => {
     const clock = createScriptedClock();
     const deadline = startDeadline(clock, {
