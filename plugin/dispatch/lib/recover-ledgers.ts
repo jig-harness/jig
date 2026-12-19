@@ -1,10 +1,6 @@
 /** Apply-only reconciliation of silent local acquisitions whose pass termination is witnessed or observed. */
 import { resolve } from "node:path";
-import {
-  helperTimeoutSeconds,
-  run,
-  tsArgv,
-} from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { helperTimeoutSeconds, run, tsArgv } from "../../shared/drive/proc.ts";
 import { adoptionOf } from "./adopt.ts";
 import { canReconcileDriveLedgers } from "./reconcile-drive-ledgers.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";

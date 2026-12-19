@@ -23,10 +23,7 @@ import {
   type LedgerContext,
   type LinearSide,
 } from "./fractal.ts";
-import type {
-  LedgerIssue,
-  Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { LedgerIssue, Tracker } from "../../../../shared/tracker/port.ts";
 import { parseMs } from "../../../../shared/time.ts";
 
 export interface LinearWindow {

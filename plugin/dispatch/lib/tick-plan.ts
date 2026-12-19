@@ -41,12 +41,12 @@ import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { Action, RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
+import { bodyLinker } from "../../shared/pickup/linked-pr.ts";
 import type { StalledPrInput } from "./stalled-pr.ts";
 import { readPickupTree, type TreeReader } from "./pickup-tree.ts";
 import { type CarrierInput, carrierInput } from "./carried-pr.ts";
-import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { branchPattern } from "../../shared/pickup/dispatch-section.ts";
 import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import {
   holdInvalidPolicyPickups,

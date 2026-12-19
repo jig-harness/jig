@@ -5,7 +5,7 @@ import {
   protectionContexts,
   type RequiredCheck,
   rulesetContexts,
-} from "../../skills/drive-pr/scripts/lib/ci-policy.ts";
+} from "../../shared/drive/ci-policy.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 

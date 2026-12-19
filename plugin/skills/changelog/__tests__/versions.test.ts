@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { KEEP_A_CHANGELOG } from "../scripts/formats.ts";
+import { KEEP_A_CHANGELOG } from "../../../shared/changelog/formats.ts";
 import {
   currentVersion,
   derivedFiles,
@@ -11,7 +11,7 @@ import {
   type VersionSource,
   versionSpan,
   withVersion,
-} from "../scripts/versions.ts";
+} from "../../../shared/changelog/versions.ts";
 
 const file = (path: string, key = "version"): VersionFile => ({ path, key });
 

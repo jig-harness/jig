@@ -18,13 +18,15 @@ import {
   withEpicFact,
 } from "../scripts/lib/reconcile-answers.ts";
 import {
-  DEFAULT_VOCABULARY,
-  type EpicAcceptanceFact,
   isReconcileInputShape,
-  type ReconcileChildInput,
-  type ReconcileInput,
   reconcileParentStatus,
 } from "../scripts/reconcile_parent_status.ts";
+import {
+  DEFAULT_VOCABULARY,
+  type EpicAcceptanceFact,
+  type ReconcileChildInput,
+  type ReconcileInput,
+} from "../../../shared/pickup/epic-child.ts";
 import {
   comment,
   verdictComment,

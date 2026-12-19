@@ -11,7 +11,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { withDeferredEntry } from "../../resolve-review-comments/scripts/lib/deferred-section.ts";
+import { withDeferredEntry } from "../../../shared/review-threads/deferred-section.ts";
 import { putLease } from "./state-rows.ts";
 import { cloneId } from "../scripts/lib/state/ledger-mirror.ts";
 import { REPORT_MEMORY } from "../scripts/lib/morning-report.ts";

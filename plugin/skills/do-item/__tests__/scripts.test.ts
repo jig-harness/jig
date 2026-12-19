@@ -13,12 +13,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { load as loadYaml } from "../../../shared/yaml.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import {
-  determineAgents as determine,
-  parseAgentRouting,
-} from "../scripts/determine_agent.ts";
-import { parseArgs } from "../scripts/lib/cli.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
+import { determineAgents as determine } from "../scripts/determine_agent.ts";
+import { parseAgentRouting } from "../../../shared/pickup/agent-routing.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
 import { parseNewIssue, parsePatch, UsageError } from "../scripts/tracker.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Gh, github } from "../scripts/hosting.ts";
+import { type Gh, github } from "../../../shared/changelog/hosting.ts";
 import { runStatus } from "../scripts/status.ts";
 import { commit, repository } from "./scratch.ts";
 import { captured, changelog, config, env, head, plan } from "./tag-fixture.ts";

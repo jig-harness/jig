@@ -8,11 +8,11 @@
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   type Facets,
   resolveFacets,
-} from "../../do-item/scripts/lib/tracker/facets/config.ts";
+} from "../../../shared/tracker/facets/config.ts";
 import {
   CLOSED_STATE_TYPES,
   type CanonicalState,
@@ -20,11 +20,11 @@ import {
   type PoolIssue,
   type PoolQuery,
   type Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import {
   type ChangeAreaCatalog,
   parseCatalog,
-} from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../shared/change-areas/change-areas-catalog.ts";
 import { type BatchPolicy, batchPolicy } from "../scripts/lib/policy.ts";
 
 /** A repository that names its labels the way the defaults do, with every check on. */

@@ -9,14 +9,15 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reconcileParentStatus } from "../scripts/reconcile_parent_status.ts";
 import {
   DEFAULT_VOCABULARY,
   epicChildDisposition,
   type ReconcileChildInput,
-  reconcileParentStatus,
-} from "../scripts/reconcile_parent_status.ts";
+} from "../../../shared/pickup/epic-child.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
-import { classifyChildState, issueResult } from "../scripts/get_issue.ts";
+import { issueResult } from "../scripts/get_issue.ts";
+import { classifyChildState } from "../../../shared/pickup/child-state.ts";
 
 function child(
   name: string,

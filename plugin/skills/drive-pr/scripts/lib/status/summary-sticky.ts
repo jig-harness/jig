@@ -10,7 +10,7 @@ import {
   reviewedShaMarker,
   skipNoticeMarker,
   stickyMarker,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 import {
   differentReviewedHead,
   hasInvalidReviewedSha,

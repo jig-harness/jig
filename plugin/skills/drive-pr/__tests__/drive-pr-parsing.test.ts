@@ -144,7 +144,7 @@ import {
 import {
   BUILTIN_FORMATS,
   jigFormats,
-} from "../scripts/lib/severity-formats.ts";
+} from "../../../shared/drive/severity-formats.ts";
 
 import {
   HEAD,

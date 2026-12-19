@@ -7,24 +7,24 @@ import {
   jiraAppIdentity,
   jiraAuthorization,
   resolveJiraCredential,
-} from "../../skills/do-item/scripts/lib/tracker/jira/credential.ts";
-import { KEY } from "../../skills/do-item/scripts/lib/tracker/jira/jql.ts";
+} from "../../shared/tracker/jira/credential.ts";
+import { KEY } from "../../shared/tracker/jira/jql.ts";
 import {
   jiraBudgetKey,
   jiraQuotaOwner,
-} from "../../skills/do-item/scripts/lib/tracker/jira/quota.ts";
+} from "../../shared/tracker/jira/quota.ts";
 import {
   parseJiraSettings,
   requestBase,
   requireSite,
-} from "../../skills/do-item/scripts/lib/tracker/jira/settings.ts";
+} from "../../shared/tracker/jira/settings.ts";
 import {
   type JiraTransport,
   jiraTransportWithCredential,
-} from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
+} from "../../shared/tracker/jira/transport.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { pickupReads, type PickupReads } from "./pickup-reads.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import { cachedNativeProbeKeysResult } from "./sources/served-reads.ts";
 import { readOnlyStateDb } from "./state.ts";
 import type { OpenedRepo } from "./tick-observe.ts";

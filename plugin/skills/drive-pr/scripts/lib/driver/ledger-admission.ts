@@ -1,5 +1,5 @@
 /** Guards for admission through the pull request's drive ledger. */
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import type { Ledger, LedgerSnapshot } from "../state/ledger.ts";
 import { LIVENESS_READ_FAILED } from "../status/probe-stop.ts";
 import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";

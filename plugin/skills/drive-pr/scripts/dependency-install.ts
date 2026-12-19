@@ -20,10 +20,15 @@ import { consumerRoot, layeredConfig } from "../../../shared/consumer.ts";
 import { detectPackageManager } from "../../../shared/detect/package-manager.ts";
 import { JigError } from "../../../shared/errors.ts";
 import { DEPENDENCY_INSTALL_TIMEOUT_SECONDS } from "../../../shared/repo-commands.ts";
-import { LOCKFILES } from "../../resolve-conflicts/scripts/lib/classify.ts";
-import { shellArgv } from "./lib/overlay.ts";
+import { LOCKFILES } from "../../../shared/conflicts/lockfiles.ts";
+import { shellArgv } from "../../../shared/drive/overlay.ts";
 import { workspaceOwner } from "./lib/dependency-workspace.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv, run } from "./lib/proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+  run,
+} from "../../../shared/drive/proc.ts";
 
 const JS_MANIFESTS = ["package.json", "pnpm-workspace.yaml"];
 

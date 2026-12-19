@@ -10,7 +10,7 @@ import {
   DEFAULT_REVIEWED_SHA_MARKER,
   DEFAULT_STICKY_MARKER,
   defaultReviewerCheckFor,
-} from "../../skills/drive-pr/scripts/lib/overlay.ts";
+} from "../../shared/drive/overlay.ts";
 import { lastStopEvent } from "../../skills/drive-pr/scripts/lib/state/events.ts";
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { checkPattern } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";

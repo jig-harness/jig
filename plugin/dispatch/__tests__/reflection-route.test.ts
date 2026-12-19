@@ -10,12 +10,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReflection } from "../../skills/reflect/scripts/lib/settings.ts";
+import { parseReflection } from "../../shared/reflection/settings.ts";
 import {
   computeState,
   idConflicts,
   recurrence,
-} from "../../skills/reflect/scripts/lib/events.ts";
+} from "../../shared/reflection/events.ts";
 import { Store } from "../../skills/reflect/scripts/lib/store-client.ts";
 import { writeRow } from "../lib/log.ts";
 import {

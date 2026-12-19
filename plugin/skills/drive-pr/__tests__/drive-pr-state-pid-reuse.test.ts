@@ -11,9 +11,9 @@ import { hostname } from "node:os";
 
 import { join } from "node:path";
 
-import { ExitError } from "../scripts/lib/cli";
+import { ExitError } from "../../../shared/drive/cli";
 
-import { pidCheckCommand } from "../scripts/lib/proc";
+import { pidCheckCommand } from "../../../shared/drive/proc";
 
 import { driveDb, nextCount } from "../scripts/lib/state/db";
 

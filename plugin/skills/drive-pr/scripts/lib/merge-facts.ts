@@ -28,9 +28,9 @@ import {
 } from "../../../../shared/outcome.ts";
 import type { ForgeFacts, HeadCheck, HeadReview } from "./merge-ready.ts";
 import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { DIFF_FIELDS, diffOf } from "./pull-diff.ts";
-import { authorLogin } from "./trusted-automation.ts";
+import { authorLogin } from "../../../../shared/drive/trusted-automation.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 /** The query's name, which a fake forge recognises. */

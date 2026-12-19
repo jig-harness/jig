@@ -19,7 +19,11 @@ import { captureRegisteredProcessTrees } from "../../../../shared/process-tree.t
 import { partitionProcessTree } from "../../../../shared/process-uncertainty.ts";
 import { inspectLock, prLockName } from "./driver/locks.ts";
 import { reserveDeadDriver } from "./driver-recovery.ts";
-import { run, type RunOptions, type RunResult } from "./proc.ts";
+import {
+  run,
+  type RunOptions,
+  type RunResult,
+} from "../../../../shared/drive/proc.ts";
 
 interface Observation {
   version: 1;

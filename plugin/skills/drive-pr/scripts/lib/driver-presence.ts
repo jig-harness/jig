@@ -38,7 +38,7 @@ import {
 } from "./driver/pending-pass-record.ts";
 import { type DriverRecord, readDriverRecord } from "./ledger-stop.ts";
 import { readLockRow } from "./state/lock.ts";
-import { pidAlive } from "./proc.ts";
+import { pidAlive } from "../../../../shared/drive/proc.ts";
 import { driveDb, driveDbReadiness } from "./state/db.ts";
 import { stateDirOfClone } from "./state/store.ts";
 

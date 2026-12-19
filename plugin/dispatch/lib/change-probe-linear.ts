@@ -54,8 +54,8 @@ import {
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { releaseHolder, takeHolder } from "../../shared/wake.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { ScopeChangeAnswer } from "../../skills/do-item/scripts/lib/tracker/scope-probe.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
+import type { ScopeChangeAnswer } from "../../shared/tracker/scope-probe.ts";
 import { FIRST_WINDOW_MS, FLOOR_SLACK } from "./change-probe.ts";
 import {
   linearProbeRoot,

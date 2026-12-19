@@ -33,7 +33,7 @@
  *   the kept reading alone, any read it would send fails the same way, and
  *   the walk reports the limit once (`served.ts`).
  */
-import { SERVED_OPEN_STATES } from "../../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { SERVED_OPEN_STATES } from "../../../shared/pickup/dispatch-section.ts";
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
@@ -61,7 +61,7 @@ import {
   workingStates,
   isWorkingIssue,
   trackerStateMaps,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
 
@@ -102,10 +102,7 @@ export interface ServedView {
   pool(key: string): Promise<PoolIssue | null>;
   raw?(
     key: string,
-  ): Promise<
-    | import("../../../skills/do-item/scripts/lib/tracker/port.ts").DispatchRawIssue
-    | null
-  >;
+  ): Promise<import("../../../shared/tracker/port.ts").DispatchRawIssue | null>;
   /** What the queue read carried of an issue: its relations and parent. */
   held(key: string): HeldIssue | undefined;
   /** The parent the queue read carried with its description, by the parent's key. */

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseNote } from "../scripts/change-notes.ts";
+import { parseNote } from "../../../shared/changelog/change-notes.ts";
 import { checkBranch, checkNotes } from "../scripts/check.ts";
 import {
   branchRules,
@@ -9,8 +9,8 @@ import {
   isBreakingEntry,
   readDeclaration,
   twinDeclarations,
-} from "../scripts/consumer-actions.ts";
-import { KEEP_A_CHANGELOG } from "../scripts/formats.ts";
+} from "../../../shared/changelog/consumer-actions.ts";
+import { KEEP_A_CHANGELOG } from "../../../shared/changelog/formats.ts";
 import {
   commit,
   git,

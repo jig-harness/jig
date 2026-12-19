@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { jiraFacetStores } from "../scripts/lib/tracker/jira/facets.ts";
-import { parseIssue } from "../scripts/lib/tracker/jira/read.ts";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
+import { jiraFacetStores } from "../../../shared/tracker/jira/facets.ts";
+import { parseIssue } from "../../../shared/tracker/jira/read.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
 import { SITE, STORES } from "./jira-facet-fixtures.ts";
 import {
   issue,

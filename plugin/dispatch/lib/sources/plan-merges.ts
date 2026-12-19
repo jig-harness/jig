@@ -1,28 +1,28 @@
 /** Conflict edges require current associations and directly verified immutable merge facts. */
 import { consumerRoot, readConfig } from "../../../shared/consumer.ts";
 import { swallow } from "../../../shared/errors.ts";
-import { baseBranch } from "../../../skills/drive-pr/scripts/lib/overlay.ts";
-import { ghCall } from "../../../skills/drive-pr/scripts/lib/proc.ts";
+import { baseBranch } from "../../../shared/drive/overlay.ts";
+import { ghCall } from "../../../shared/drive/proc.ts";
 import { ghRunFailure } from "../../../shared/outbound/github.ts";
 import { OutboundError, outboundOf } from "../../../shared/outbound/failure.ts";
-import { forgeReads } from "../../../skills/do-item/scripts/linked-pr.ts";
+import { forgeReads } from "../../../shared/pickup/forge-reads.ts";
 import {
   readLinkedPr,
   pullNumbersIn,
   type LinkedPrReads,
-} from "../../../skills/do-item/scripts/lib/linked-pr.ts";
+} from "../../../shared/pickup/linked-pr.ts";
 import {
   readExecutionPlan,
   type PlanEdge,
-} from "../../../skills/do-item/scripts/lib/execution-plan.ts";
-import { trackerConfigFrom } from "../../../skills/do-item/scripts/lib/tracker/config.ts";
-import { issueKeysOf } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/pickup/execution-plan.ts";
+import { trackerConfigFrom } from "../../../shared/tracker/config.ts";
+import { issueKeysOf } from "../../../shared/tracker/keys.ts";
 import {
   remoteUrl,
   repoFromRemote,
   slug,
-} from "../../../skills/do-item/scripts/lib/tracker/github/refs.ts";
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/github/refs.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import { pullRequestFiles } from "../forge-files.ts";
 import type { Pool } from "../pool.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";

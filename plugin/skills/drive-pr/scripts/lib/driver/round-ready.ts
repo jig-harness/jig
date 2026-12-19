@@ -1,7 +1,10 @@
 /** Record existing Ready state before a pass and settle a completed pass’s Ready obligation. */
 import type { DriveRoundContext } from "./round-context.ts";
 
-import { markReadyTimeoutSeconds, type RunResult } from "./../proc.ts";
+import {
+  markReadyTimeoutSeconds,
+  type RunResult,
+} from "../../../../../shared/drive/proc.ts";
 
 import { runMarkReady } from "../in-process-scripts.ts";
 

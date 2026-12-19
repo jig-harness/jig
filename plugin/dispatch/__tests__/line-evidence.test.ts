@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import {
   type HeadCheck,
   type MergeFacts,

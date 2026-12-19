@@ -32,12 +32,12 @@ import { coalesce } from "../../../shared/outbound/coalesce.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { failureText } from "../../../shared/failure-text.ts";
-import { AssignerUnknown } from "../../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
+import { AssignerUnknown } from "../../../shared/tracker/assigner-unknown.ts";
 import type {
   Assigner,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { trackerScope } from "./served-reads.ts";
 

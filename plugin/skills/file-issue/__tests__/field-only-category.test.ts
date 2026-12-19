@@ -3,8 +3,14 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { lintTaxonomyText, type Taxonomy } from "../scripts/lib/taxonomy.ts";
-import { declaresLabel, validateLabels } from "../scripts/lib/validate.ts";
+import {
+  lintTaxonomyText,
+  type Taxonomy,
+} from "../../../shared/taxonomy/taxonomy.ts";
+import {
+  declaresLabel,
+  validateLabels,
+} from "../../../shared/taxonomy/validate.ts";
 import { type Deps, main } from "../scripts/validate-labels.ts";
 
 const lintScript = join(

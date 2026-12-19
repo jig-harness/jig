@@ -39,23 +39,23 @@ import type {
   Facets,
   FacetSlot,
   ResolvedFacet,
-} from "../../../do-item/scripts/lib/tracker/facets/config.ts";
-import { usable } from "../../../do-item/scripts/lib/tracker/facets/config.ts";
+} from "../../../../shared/tracker/facets/config.ts";
+import { usable } from "../../../../shared/tracker/facets/config.ts";
 import {
   carriedLabels,
   facetValue,
   sourceValues,
   setting,
 } from "./move-values.ts";
-import { labelCodec } from "../../../do-item/scripts/lib/tracker/facets/label.ts";
-import { fold } from "../../../do-item/scripts/lib/tracker/facets/values.ts";
+import { labelCodec } from "../../../../shared/tracker/facets/label.ts";
+import { fold } from "../../../../shared/tracker/facets/values.ts";
 import {
   FACETS,
   type Facet,
   type IssuePatch,
   type PoolIssue,
   type Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import type {
   FacetValue,
   MoveChange,

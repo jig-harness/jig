@@ -1,11 +1,15 @@
 /** Read held-head sentinels without treating a held failure as passing CI. */
-import { ExitError } from "./cli.ts";
+import { ExitError } from "../../../../shared/drive/cli.ts";
 import { consumerRoot } from "../../../../shared/consumer.ts";
 import { readPolicySnapshot } from "../../../../shared/autonomy.ts";
 import { load } from "../../../../shared/yaml.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { ghCall, git, gitCallTimeoutSeconds } from "./proc.ts";
-import { holdLabelPolicy } from "./ci-policy.ts";
+import {
+  ghCall,
+  git,
+  gitCallTimeoutSeconds,
+} from "../../../../shared/drive/proc.ts";
+import { holdLabelPolicy } from "../../../../shared/drive/ci-policy.ts";
 import {
   sentinelNames,
   reviewedSpecialCiSettings,

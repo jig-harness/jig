@@ -18,7 +18,7 @@ import {
   FOLLOWUP_CLAIM,
   tickClaim,
 } from "../../shared/records/launch-claims.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { MARKER } from "../lib/followup-marker.ts";
 import { readOutcomes } from "../lib/followup-outcomes.ts";
 import { ROUTINE_QUESTIONS } from "../lib/routine-questions.ts";

@@ -8,16 +8,16 @@ import {
   blockedLine,
   type BlockedPr,
   projectBlocked,
-} from "../scripts/lib/blocked-move.ts";
+} from "../../../shared/pickup/blocked-move.ts";
 import type {
   BlockedFields,
   CanonicalState,
   CommentFact,
   Issue,
-} from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { DEFAULT_LABELS } from "../../../shared/pr-labels/projection.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
 
 const LABELS = { ...DEFAULT_LABELS, enabled: true };
 const KEYS = {

@@ -134,7 +134,7 @@ instance beneath one that is listed; `bun.lock` is part of the cache key. An
 import of a registry package that nobody lists fails, including a nested
 instance not resolved from its importer. Digests list a package's files as git
 does (tracked and untracked, not ignored), as Turborepo's key does. The
-typecheck reads tsc's file listing: its own standard libraries and the
+typecheck reads `bun check`'s file listing: its own standard libraries and the
 ambient type packages of `packages/tsconfig.base.json` are exempt, and every
 other `node_modules` file must be a declared registry dependency or its
 closure. The replay reads the metafile of each test entry point, binding
@@ -161,7 +161,7 @@ the replay, live checks, release verification, signing and publication are
 `cache: false`. The key holds the lockfile, the tool versions (`mise.toml`),
 the shared configuration, the build scripts and the platform with the Bun version
 that runs the tasks (`JIG_PACKAGES_PLATFORM`, for example
-`linux-x64-bun1.4.4`). The cache is local, in `node_modules/.cache/turbo`
+`linux-x64-bun<version>`). The cache is local, in `node_modules/.cache/turbo`
 (a worktree never shares the main checkout's), with no remote cache, no
 telemetry, no update notice and no daemon. `cache-policy.ts` fails a never-cached
 task that is cacheable, a package script with no declared task, and a cached

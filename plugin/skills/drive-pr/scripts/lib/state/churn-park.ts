@@ -10,7 +10,7 @@
  * counted: a park for any other round would consume evidence nobody judged.
  */
 import { isDigits } from "../../../../../shared/cli.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { CHURN_CLASS, churnKey } from "./churn.ts";
 import { framedPark } from "./framed-park.ts";
 import type { StateStore } from "./store.ts";

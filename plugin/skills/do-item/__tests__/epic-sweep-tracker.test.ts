@@ -10,7 +10,7 @@ import type {
   CanonicalState,
   Issue,
   IssueRelation,
-} from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 
 const repo = "https://github.com/example/project";
 const replyUrl = `${repo}/issues/1#issuecomment-2`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 
 const tracker = (linear: unknown) =>
   parseTrackerConfig({

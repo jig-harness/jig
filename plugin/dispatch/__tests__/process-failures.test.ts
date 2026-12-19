@@ -113,7 +113,11 @@ it.skipIf(process.platform === "win32")(
     expect(offered.failure.reason).toStartWith(
       "socket binding: could not listen for the process runtime bootstrap: ",
     );
-    expect(offered.failure.reason).toMatch(/ENOENT|no such file/i);
+    // Bun 1.5 reports a net.Unix socket that cannot bind in a missing
+    // directory as either ENOENT or a permission error, so both are accepted.
+    expect(offered.failure.reason).toMatch(
+      /ENOENT|EACCES|no such file|permission denied/i,
+    );
     expect(offered.failure.reason).not.toContain(SECRET);
   },
 );

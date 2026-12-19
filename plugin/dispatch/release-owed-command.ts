@@ -1,4 +1,4 @@
-import { shapeOfKey } from "../skills/do-item/scripts/lib/tracker/keys.ts";
+import { shapeOfKey } from "../shared/tracker/keys.ts";
 import { layeredConfig } from "../shared/consumer.ts";
 import { attempt } from "../shared/outcome.ts";
 import { isRecordId, readRecord } from "./lib/launches.ts";

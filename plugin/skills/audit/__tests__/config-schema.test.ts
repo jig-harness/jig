@@ -22,22 +22,22 @@ import {
   parsePrPolicy,
   STACKING_MODES,
   TITLE_FORMATS,
-} from "../../drive-pr/scripts/lib/pr-policy.ts";
+} from "../../../shared/drive/pr-policy.ts";
 import {
   DEFAULT_ADAPTER,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   DEFAULT_ISSUE_TYPE,
   LINKED_RELATIONS,
   RESOLVED_STATES,
-} from "../../do-item/scripts/lib/tracker/jira/settings.ts";
+} from "../../../shared/tracker/jira/settings.ts";
 import {
   DEFAULT_STATES_FROM,
   DEFAULT_STATUS_FIELD,
   GITHUB_STATE_SOURCES,
   PRIORITY_NAMES,
-} from "../../do-item/scripts/lib/tracker/github/settings.ts";
+} from "../../../shared/tracker/github/settings.ts";
 import { REVIEWER_EVIDENCE } from "../../../shared/reviewer-profiles.ts";
 import { specialCiSettings } from "../../drive-pr/scripts/lib/ci-special-checks.ts";
 import {
@@ -53,8 +53,8 @@ import {
   passArgsProblem,
   refusedPassArgs,
   PASS_MODEL_PATTERN,
-} from "../../drive-pr/scripts/lib/overlay.ts";
-import { DEFAULT_REVIEWER_POLL_MAX_SECONDS } from "../../drive-pr/scripts/lib/status/reviewer-poll.ts";
+} from "../../../shared/drive/overlay.ts";
+import { DEFAULT_REVIEWER_POLL_MAX_SECONDS } from "../../../shared/drive/status/reviewer-poll.ts";
 import {
   DEFAULT_MAX_TOTAL_ROUNDS,
   MAX_TOTAL_ROUNDS_BOUND,
@@ -64,7 +64,7 @@ import {
   CODEX_PASS_ARG_PATTERN,
   codexPassArgsProblem,
   DEFAULT_CODEX_PASS_ARGS,
-} from "../../drive-pr/scripts/lib/codex-pass-args.ts";
+} from "../../../shared/drive/codex-pass-args.ts";
 import { readStatusPolling } from "../../drive-pr/scripts/lib/status/poll-pacing.ts";
 import { CI_REPAIR_ROUNDS_DEFAULT } from "../../drive-pr/scripts/lib/driver/settings.ts";
 import {
@@ -72,7 +72,7 @@ import {
   MAX_CHURN_ROUNDS,
   MIN_CHURN_ROUNDS,
 } from "../../drive-pr/scripts/lib/state/churn.ts";
-import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
+import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../shared/conflicts/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
 import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
@@ -85,25 +85,25 @@ import { DEFAULT_LABELS } from "../../../shared/pr-labels/projection.ts";
 import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts";
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
-import { DEFAULT_BLOCK } from "../../do-item/scripts/lib/execution-plan.ts";
+import { DEFAULT_BLOCK } from "../../../shared/pickup/execution-plan.ts";
 import {
   DEFAULT_MAX_PLAN_AGE_DAYS,
   DEFAULT_SCOPE,
 } from "../../plan-epic/scripts/lib/settings.ts";
-import { parseWorkTypes } from "../../do-item/scripts/lib/work-types.ts";
+import { parseWorkTypes } from "../../../shared/pickup/work-types.ts";
 import {
   DEFAULT_POST_MERGE,
   POST_MERGE_STATES,
-} from "../../do-item/scripts/lib/post-merge.ts";
+} from "../../../shared/pickup/post-merge.ts";
 import {
   parseRouting,
   RAISE_FIELDS,
   ROUTING_FIELDS,
-} from "../../do-item/scripts/lib/routing.ts";
+} from "../../../shared/pickup/routing.ts";
 import {
   CANONICAL_STATES,
   knownAdapters,
-} from "../../do-item/scripts/lib/tracker/index.ts";
+} from "../../../shared/tracker/index.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 import { skillValidation } from "../scripts/lib/section-validation.ts";
 import {
@@ -117,22 +117,22 @@ import {
   MODES,
   parseReflection,
   STORE_KINDS,
-} from "../../reflect/scripts/lib/settings.ts";
+} from "../../../shared/reflection/settings.ts";
 import {
   DEFAULTS as CHANGELOG_DEFAULTS,
   FIELDS as CHANGELOG_FIELDS,
   parseChangelogSection,
-} from "../../changelog/scripts/config.ts";
-import { FORMAT_IDS } from "../../changelog/scripts/formats.ts";
-import { ARM_IDS } from "../../followup/scripts/lib/arms.ts";
-import { ACT_IDS, LEVELS } from "../../followup/scripts/lib/authority.ts";
+} from "../../../shared/changelog/config.ts";
+import { FORMAT_IDS } from "../../../shared/changelog/formats.ts";
+import { ARM_IDS } from "../../../shared/followup/arms.ts";
+import { ACT_IDS, LEVELS } from "../../../shared/followup/authority.ts";
 import {
   REPO_ARM_FORMS,
   REPO_ARM_ID_PATTERN,
   REPO_ARM_SKILL_PATTERN,
-} from "../../followup/scripts/lib/repo-arms.ts";
-import { parseFollowupSettings } from "../../followup/scripts/lib/settings.ts";
-import { DEFAULT_TAXONOMY } from "../../file-issue/scripts/lib/config.ts";
+} from "../../../shared/followup/repo-arm-parse.ts";
+import { parseFollowupSettings } from "../../../shared/followup/settings.ts";
+import { DEFAULT_TAXONOMY } from "../../../shared/taxonomy/config.ts";
 import { SAFE_KEY_COMPONENT_PATTERN } from "../../resolve-review-comments/scripts/lib/batch-description.ts";
 import {
   DEFAULT_AREA as CODE_STATS_DEFAULT_AREA,

@@ -5,10 +5,7 @@
  * forge's closing references, each key once, and both ways.
  */
 import { describe, expect, it } from "bun:test";
-import {
-  numberKeys,
-  teamKeys,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import {
   closingKeys,
   mergeItemKeys,

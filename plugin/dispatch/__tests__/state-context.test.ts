@@ -1,16 +1,16 @@
 import { expect, it } from "bun:test";
-import { defaultStateNames } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { defaultStateNames } from "../../shared/tracker/config.ts";
 import {
   workingStates,
   type StateContext,
   type Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { freshServedPickup, readServedPickups } from "../lib/sources/served.ts";
 import { issue } from "./served-fixtures.ts";
 import {
   startForLine,
   type StartTracker,
-} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
+} from "../../shared/tracker/start-for-line.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 

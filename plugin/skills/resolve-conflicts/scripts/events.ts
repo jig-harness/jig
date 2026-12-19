@@ -23,9 +23,16 @@
  */
 import { fail, runMain } from "../../../shared/cli.ts";
 import { flushPending, recordConcluded } from "./lib/events.ts";
-import { topLevel } from "./lib/git.ts";
-import { NoOperation, detectOperation } from "./lib/operation.ts";
-import { type Snapshot, loadSnapshot, sameOperation } from "./lib/snapshot.ts";
+import { topLevel } from "../../../shared/conflicts/git.ts";
+import {
+  NoOperation,
+  detectOperation,
+} from "../../../shared/conflicts/operation.ts";
+import {
+  type Snapshot,
+  loadSnapshot,
+  sameOperation,
+} from "../../../shared/conflicts/snapshot.ts";
 
 const USAGE = "usage: events.ts [--json]";
 

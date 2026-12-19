@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
-import { writePickup } from "../../do-item/scripts/lib/intent-chain-pickup.ts";
+import { writePickup } from "../../../shared/pickup/intent-chain-pickup.ts";
 import {
   type CaptureInput,
   captureIntentChain,

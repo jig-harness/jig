@@ -1,12 +1,12 @@
 /**
  * Mechanical predicates shared by the CI-hold transition and its tests. The
  * hold label and the required check names are the repository's
- * (`lib/ci-policy.ts`); every predicate takes them as arguments.
+ * (`shared/drive/ci-policy.ts`); every predicate takes them as arguments.
  */
 
 import type { CommitStatus } from "../../../../shared/ci-status.ts";
 import { swallow } from "../../../../shared/errors.ts";
-import { isGitSha } from "./cli.ts";
+import { isGitSha } from "../../../../shared/drive/cli.ts";
 import { parseMs } from "../../../../shared/time.ts";
 
 export interface LabelTransition {

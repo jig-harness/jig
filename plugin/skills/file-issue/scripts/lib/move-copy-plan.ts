@@ -1,6 +1,6 @@
 /** Plan a copy from live representations and its durable copy snapshot. */
-import type { Facet } from "../../../do-item/scripts/lib/tracker/port.ts";
-import type { ResolvedFacet } from "../../../do-item/scripts/lib/tracker/facets/config.ts";
+import type { Facet } from "../../../../shared/tracker/port.ts";
+import type { ResolvedFacet } from "../../../../shared/tracker/facets/config.ts";
 import type { MoveSides, Pair } from "./move.ts";
 import type { FacetValue } from "./move-record.ts";
 import { sourceValues, facetValue } from "./move-values.ts";

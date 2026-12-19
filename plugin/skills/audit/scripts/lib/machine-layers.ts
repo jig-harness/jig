@@ -17,8 +17,8 @@ import {
   userConfigPath,
   userLayerEnabled,
 } from "../../../../shared/config-layers.ts";
-import { codexPassArgsProblem } from "../../../drive-pr/scripts/lib/codex-pass-args.ts";
-import { passArgsProblem } from "../../../drive-pr/scripts/lib/overlay.ts";
+import { codexPassArgsProblem } from "../../../../shared/drive/codex-pass-args.ts";
+import { passArgsProblem } from "../../../../shared/drive/overlay.ts";
 import { at, type Finding, type Schema } from "./schema.ts";
 
 type Config = Record<string, unknown>;

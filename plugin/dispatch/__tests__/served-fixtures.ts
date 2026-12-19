@@ -1,5 +1,5 @@
 /** The served-pickup tests' shared pool issue: an unstarted task for Alex. */
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 
 export const issue = (
   key: string,

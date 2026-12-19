@@ -60,7 +60,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { ExitError, fail, isDigits, runMain } from "./lib/cli.ts";
+import {
+  ExitError,
+  fail,
+  isDigits,
+  runMain,
+} from "../../../shared/drive/cli.ts";
 import {
   leaseHolderLabel,
   releaseSessionlessLease,

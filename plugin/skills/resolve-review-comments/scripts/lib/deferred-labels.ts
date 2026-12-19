@@ -30,24 +30,24 @@
  * two labels of one group: the conflict is reported as the filing check
  * reports it, never filed or left for a batch to fail on.
  */
-import { listed } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
+import { listed } from "../../../../shared/tracker/facets/complete.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import { changeAreasCatalogPath } from "../../../drive-pr/scripts/lib/overlay.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
+import { changeAreasCatalogPath } from "../../../../shared/drive/overlay.ts";
 import type {
   LabelCategory,
   LabelGroup,
   Taxonomy,
-} from "../../../file-issue/scripts/lib/taxonomy.ts";
+} from "../../../../shared/taxonomy/taxonomy.ts";
 import {
   inCategory,
   missingRequired,
   SIZE_GROUP,
   labelPrerequisiteErrors,
-} from "../../../file-issue/scripts/lib/validate.ts";
+} from "../../../../shared/taxonomy/validate.ts";
 
 /** What a group's label is derived from: the catalog, or why there is none. */
 export type CatalogSource =

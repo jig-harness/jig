@@ -24,7 +24,11 @@ import {
   type Section,
   uncovered,
 } from "./lint-structure.ts";
-import { type Block, type Inline, plain } from "./markdown-tree.ts";
+import {
+  type Block,
+  type Inline,
+  plain,
+} from "../../../shared/changelog/markdown-tree.ts";
 
 const SPEC = "https://common-changelog.org/";
 

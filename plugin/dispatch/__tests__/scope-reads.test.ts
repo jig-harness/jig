@@ -1,9 +1,6 @@
-import { sharedDispatchRead } from "../../skills/do-item/scripts/lib/tracker/dispatch-shared.ts";
+import { sharedDispatchRead } from "../../shared/tracker/dispatch-shared.ts";
 import { expect, it } from "bun:test";
-import type {
-  Tracker,
-  PoolIssue,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker, PoolIssue } from "../../shared/tracker/port.ts";
 import { sharedView, type ServedViews } from "../lib/sources/served-reads.ts";
 import { readServedPickups } from "../lib/sources/served.ts";
 import { issue } from "./served-fixtures.ts";
@@ -237,14 +234,13 @@ it("probes one scope once for every served person and all saved dependencies", a
       saved.set(key, value);
     },
   };
-  const probes: import("../../skills/do-item/scripts/lib/tracker/port.ts").ChangeQuery[] =
-    [];
+  const probes: import("../../shared/tracker/port.ts").ChangeQuery[] = [];
   const tracker = {
     adapter: "linear",
     team: "TEAM",
     stateName: (state: string) => (state === "todo" ? "Todo" : null),
     changedSince: async (
-      query: import("../../skills/do-item/scripts/lib/tracker/port.ts").ChangeQuery,
+      query: import("../../shared/tracker/port.ts").ChangeQuery,
     ) => {
       probes.push(query);
       return { keys: [], complete: true, latest: null };

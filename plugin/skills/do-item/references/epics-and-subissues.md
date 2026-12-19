@@ -204,9 +204,10 @@ An epic closes by one of two sweep modes, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
 a clean `ACCEPT` through the sweep's `--close-accepted`, a recorded waiver
 through its `--accept`. Never move an epic to `done` with the tracker's
-`transition`. An `ACCEPT-WITH-FOLLOWUPS` is settled with the sweep's
-`--settle-followups`, the status-page entries are removed, and a
-fresh `/jig:accept-epic` supplies the clean `ACCEPT` that closes it. A target
+`transition`. An `ACCEPT-WITH-FOLLOWUPS` epic's status-page entries are
+removed in a pull request and merged before the tails are settled with the
+sweep's `--settle-followups`, and a fresh `/jig:accept-epic` supplies the
+clean `ACCEPT` that closes it. A target
 the reconciler caps at `ops_pending` or `in_review` still uses the tracker's
 transition with `--post-merge`. The reconciler does not compare an `ACCEPT`
 with the epic's current children and description; `--close-accepted` does, and
@@ -369,7 +370,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    | `keep_in_progress` | Go to Step 4b |
    | `extract_and_close_eligible` | For an epic, report eligibility and use the on-demand sweep procedure. |
    | `acceptance_required` | Leave the epic open and report `decision.reason`: run `/jig:accept-epic`. A newest `REJECT` or invalid verdict is not overridden by a waiver. |
-   | `followups_required` | Leave the epic open and report `decision.reason`: settle the follow-ups with the sweep's `--settle-followups`, remove the status-page entries, and run a fresh `/jig:accept-epic`. |
+   | `followups_required` | Leave the epic open and report `decision.reason`: remove the status-page entries in a pull request and merge it, then settle the follow-ups with the sweep's `--settle-followups`, and run a fresh `/jig:accept-epic`. |
    | `set_status` | For an epic whose proposed state is `done`, do not transition it: close it through the sweep's `--close-accepted` (a recorded waiver through its `--accept`) on a person's confirmation, as the epic closure rule above says. For any other target, including an epic capped at `ops_pending` or `in_review`, transition the parent through the tracker script's transition operation with `--post-merge`. On the native Linear transport, verify the cap through the post-merge operation first. Include the configured closing sentence when the cap applies. |
 
    **Operator checklist.** When the parent carries `manual-ops` and the

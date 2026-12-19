@@ -12,7 +12,7 @@ import {
   type ServedOptions,
 } from "../lib/sources/served.ts";
 import type { ServedPerson } from "../../shared/machine-file/serve-config.ts";
-import { JiraApiError } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
+import { JiraApiError } from "../../shared/tracker/jira/transport.ts";
 import {
   FACTORY,
   MEMBER,

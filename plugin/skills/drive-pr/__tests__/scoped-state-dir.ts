@@ -2,7 +2,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { cloneKey } from "../scripts/lib/state/clone-key.ts";
 
 const fixtureTrees = new Map<string, string>();

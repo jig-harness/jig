@@ -9,23 +9,23 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
 import {
   jiraAuthorization,
   resolveJiraCredential,
   SHARED_COMMANDS_MAX,
   type TokenRun,
   type TokenRunner,
-} from "../scripts/lib/tracker/jira/credential.ts";
+} from "../../../shared/tracker/jira/credential.ts";
 import {
   parseJiraSettings,
   requestBase,
-} from "../scripts/lib/tracker/jira/settings.ts";
+} from "../../../shared/tracker/jira/settings.ts";
 import {
   defaultTransport,
   httpTransport,
   type JiraApiError,
-} from "../scripts/lib/tracker/jira/transport.ts";
+} from "../../../shared/tracker/jira/transport.ts";
 import { GATEWAY, SITE, tokenRun } from "./jira-fixtures.ts";
 
 const fieldOf = (f: () => unknown): string | null => {
@@ -90,8 +90,8 @@ describe("issue_tracker.jira.api_base", () => {
   });
 
   it("opens the adapter on the gateway, and keeps the site for links", () => {
-    const index = join(import.meta.dir, "../scripts/lib/tracker/index.ts");
-    const config = join(import.meta.dir, "../scripts/lib/tracker/config.ts");
+    const index = join(import.meta.dir, "../../../shared/tracker/index.ts");
+    const config = join(import.meta.dir, "../../../shared/tracker/config.ts");
     const script = `
       const { openTracker } = await import(${JSON.stringify(index)});
       const { parseTrackerConfig } = await import(${JSON.stringify(config)});
@@ -121,7 +121,7 @@ describe("issue_tracker.jira.api_base", () => {
   it("is not widened by JIRA_ALLOWED_HOSTS", () => {
     const settings = join(
       import.meta.dir,
-      "../scripts/lib/tracker/jira/settings.ts",
+      "../../../shared/tracker/jira/settings.ts",
     );
     const script = `
       const { parseJiraSettings } = await import(${JSON.stringify(settings)});
@@ -377,11 +377,11 @@ describe("JIRA_TOKEN_COMMAND", () => {
   it("reports a pending command as unavailable when the transport deadline expires", async () => {
     const module = join(
       import.meta.dir,
-      "../scripts/lib/tracker/jira/transport.ts",
+      "../../../shared/tracker/jira/transport.ts",
     );
     const credential = join(
       import.meta.dir,
-      "../scripts/lib/tracker/jira/credential.ts",
+      "../../../shared/tracker/jira/credential.ts",
     );
     const script = `
       const original = AbortSignal.timeout.bind(AbortSignal);

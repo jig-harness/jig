@@ -37,9 +37,23 @@ import {
   ownsHeldTransition,
 } from "./lib/ci-hold.ts";
 import { finalReady } from "./lib/ci-hold-final-ready.ts";
-import { type CiPolicy, ciPolicy, holdLabelPolicy } from "./lib/ci-policy.ts";
-import { fail, isDigits, isGitSha, runMain } from "./lib/cli.ts";
-import { ghCall, git, gitCallTimeoutSeconds, resolvePr } from "./lib/proc.ts";
+import {
+  type CiPolicy,
+  ciPolicy,
+  holdLabelPolicy,
+} from "../../../shared/drive/ci-policy.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  runMain,
+} from "../../../shared/drive/cli.ts";
+import {
+  ghCall,
+  git,
+  gitCallTimeoutSeconds,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import {
   assertRemoteMutationAllowed,
   resolveFenceContext,
