@@ -668,7 +668,7 @@ export function scopeRun(
     let found = plans.get(r);
     if (found === undefined) {
       found =
-        run.manualFull && hasInheritedPreload(env)
+        !full && hasInheritedPreload(env)
           ? Promise.resolve({
               full: true,
               reason: "test startup has an inherited preload",

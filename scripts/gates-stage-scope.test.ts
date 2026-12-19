@@ -352,14 +352,23 @@ test("an inherited preload keeps both the build and generated checks", async () 
     CATALOG.replace('check: "true"', 'check: "false"'),
   );
   write(root, "docs/guide.md", "changed\n");
-  const env = { JIG_GATES_BASE: "HEAD", BUN_OPTIONS: "--preload=setup.ts" };
-  const run = gateRun(false, undefined, root, env);
-  expect(run.notes.join("\n")).toContain("inherited preload");
-  scopeRun(run, false, env);
-  for (const name of [BUILD, GENERATED_STAGE]) {
-    const stage = run.stages.find((candidate) => candidate.name === name);
-    if (!stage || !("check" in stage)) throw new Error(`expected ${name}`);
-    expect(await stage.check(root)).toBe(1);
+  const scoped = { JIG_GATES_BASE: "HEAD" };
+  const preload = { ...scoped, BUN_OPTIONS: "--preload=setup.ts" };
+  const manual = gateRun(false, undefined, root, preload);
+  expect(manual.notes.join("\n")).toContain("inherited preload");
+  const checks = gateRun(false, "checks", root, scoped);
+  const checksWithPreload = gateRun(false, "checks", root, preload);
+  for (const [run, env, status] of [
+    [checks, scoped, 0],
+    [manual, preload, 1],
+    [checksWithPreload, preload, 1],
+  ] as const) {
+    scopeRun(run, false, env);
+    for (const name of [BUILD, GENERATED_STAGE]) {
+      const stage = run.stages.find((candidate) => candidate.name === name);
+      if (!stage || !("check" in stage)) throw new Error(`expected ${name}`);
+      expect(await stage.check(root)).toBe(status);
+    }
   }
 });
 
