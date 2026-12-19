@@ -1,5 +1,6 @@
 import type {
   HostCapacityEntry,
+  ViewerHelloReply,
   ViewerRowUpdate,
   WorkListFilter,
   WorkListSortSpec,
@@ -103,16 +104,33 @@ export function withTieBreak(
   return terms;
 }
 
+type FleetScope = ViewerHelloReply["payload"]["fleetScope"];
+
+/** Whether the viewer's fleet scope covers this host at all. */
+export function hostInScope(
+  host: HostCapacityEntry,
+  fleetScope: FleetScope | undefined,
+): boolean {
+  if (fleetScope === undefined || fleetScope === "none") return false;
+  return (
+    fleetScope === "all" ||
+    host.hostKind === "shared" ||
+    host.ownership === "mine" ||
+    (fleetScope === "team-scoped" && host.ownership === "team")
+  );
+}
+
+/** Whether a host filter may name this host. A filter never names a peer. */
+export function hostFilterable(
+  host: HostCapacityEntry,
+  fleetScope: FleetScope | undefined,
+): boolean {
+  return host.ownership !== "peer" && hostInScope(host, fleetScope);
+}
+
 export function visibleHosts(state: LiveState): HostCapacityEntry[] {
-  if (!state.authority || state.authority.fleetScope === "none") return [];
-  return (state.view?.health.hosts ?? []).filter(
-    (host) =>
-      host.ownership !== "peer" &&
-      (state.authority?.fleetScope === "all" ||
-        host.hostKind === "shared" ||
-        host.ownership === "mine" ||
-        (state.authority?.fleetScope === "team-scoped" &&
-          host.ownership === "team")),
+  return (state.view?.health.hosts ?? []).filter((host) =>
+    hostFilterable(host, state.authority?.fleetScope),
   );
 }
 

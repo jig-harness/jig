@@ -1,10 +1,11 @@
 import { browser } from "@jig/protocol/bindings/browser";
 import { button, choice, h, link } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
+import { FleetHealth } from "./fleet-health.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { SearchPalette } from "./palette.ts";
 import { ViewerProtocol } from "./protocol.ts";
-import { relayHref, relayRoute } from "./routes.ts";
+import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
 
@@ -65,6 +66,25 @@ const phaseText: Record<LiveState["phase"], string> = {
   unavailable: "Access unavailable",
 };
 
+const views: Record<Section, { title: string; summary: string }> = {
+  work: {
+    title: "Work",
+    summary: "Issues and pull requests across your repositories.",
+  },
+  epic: {
+    title: "Epic progress",
+    summary: "See progress and dependencies for an epic.",
+  },
+  merge: {
+    title: "Merge",
+    summary: "Pull requests with current or pending merge evidence.",
+  },
+  health: {
+    title: "Fleet Health",
+    summary: "Capacity, usage and holds on the hosts you can see.",
+  },
+};
+
 function current(linkNode: HTMLAnchorElement, selected: boolean): void {
   if (selected) linkNode.setAttribute("aria-current", "page");
   else linkNode.removeAttribute("aria-current");
@@ -84,7 +104,8 @@ function mountRelay(
   brand.append(mark, h("span", "", "Jig"));
   const work = link("Work", "#work");
   const merge = link("Merge", "#merge");
-  const nav = h("nav", "relay-nav", work, merge);
+  const health = link("Health", "#health");
+  const nav = h("nav", "relay-nav", work, merge, health);
   nav.setAttribute("aria-label", "Relay");
   const find = button("Search", "button search-button");
   const platform = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -106,7 +127,7 @@ function mountRelay(
       h("div", "app-controls", phase, find, themeControl(signal)),
     ),
   );
-  const skip = link("Skip to work", "#relay-main", "skip-link");
+  const skip = link("Skip to main content", "#relay-main", "skip-link");
   const title = h("h1");
   title.tabIndex = -1;
   const guidance = h("p", "view-hint");
@@ -139,7 +160,7 @@ function mountRelay(
   root.replaceChildren(skip, header, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
-  let content: WorkList | EpicView | undefined;
+  let content: WorkList | EpicView | FleetHealth | undefined;
   let refresh: () => void;
   let defaultSelection: string | undefined;
   let autoSelect = route.section === "merge" && !route.workId;
@@ -159,6 +180,10 @@ function mountRelay(
       const graph = new EpicView(viewer, route.epicId);
       refresh = () => graph.updateEpic(state);
       content = graph;
+    } else if (route.section === "health") {
+      const fleet = new FleetHealth(viewer, route.hostId);
+      refresh = () => fleet.update(state, route.hostId);
+      content = fleet;
     } else {
       const list = new WorkList(viewer, route.section, (id) => {
         if (defaultSelection === id) return;
@@ -172,27 +197,20 @@ function mountRelay(
   }
 
   function paintNavigation() {
-    current(work, route.section !== "merge");
-    current(merge, route.section === "merge");
-    current(queue, route.section === "work");
-    current(epic, route.section === "epic");
+    const { section } = route;
+    const workView = section === "work" || section === "epic";
+    current(work, workView);
+    current(merge, section === "merge");
+    current(health, section === "health");
+    current(queue, section === "work");
+    current(epic, section === "epic");
     work.href = relayHref("work", route.workId);
     merge.href = relayHref("merge", route.workId);
-    const name =
-      route.section === "epic"
-        ? "Epic progress"
-        : route.section === "work"
-          ? "Work"
-          : "Merge";
-    if (title.textContent !== name) title.textContent = name;
-    sub.hidden = route.section === "merge";
-    const summary =
-      route.section === "work"
-        ? "Issues and pull requests across your repositories."
-        : route.section === "merge"
-          ? "Pull requests with current or pending merge evidence."
-          : "See progress and dependencies for an epic.";
-    if (guidance.textContent !== summary) guidance.textContent = summary;
+    const view = views[section];
+    if (title.textContent !== view.title) title.textContent = view.title;
+    sub.hidden = !workView;
+    if (guidance.textContent !== view.summary)
+      guidance.textContent = view.summary;
   }
 
   function paint() {
@@ -201,16 +219,16 @@ function mountRelay(
     if (phase.textContent !== nextPhase) phase.textContent = nextPhase;
     phase.dataset.phase = state.phase;
     const sourceCount = state.view?.health.degradedSources.length ?? 0;
-    const health =
+    const activeHosts =
       state.authority?.fleetScope === "all"
         ? state.view?.health.activeHosts
         : undefined;
     const message = [
       state.problem,
       sourceCount ? "Source coverage is partial." : undefined,
-      health === undefined
+      activeHosts === undefined
         ? undefined
-        : `${health} ${health === 1 ? "host" : "hosts"} online.`,
+        : `${activeHosts} ${activeHosts === 1 ? "host" : "hosts"} online.`,
     ]
       .filter(Boolean)
       .join(" ");
@@ -251,7 +269,11 @@ function mountRelay(
       if (route.workId) {
         detail.root.focus({ preventScroll: true });
         if (narrow.matches) detail.root.scrollIntoView({ block: "start" });
-      } else {
+      } else if (
+        route.section !== "health" ||
+        !content?.root.contains(document.activeElement)
+      ) {
+        // Choosing a host keeps focus on the filter or card that chose it.
         title.focus({ preventScroll: true });
       }
     },
