@@ -7,6 +7,7 @@ import {
   type Registry,
   SCHEMA_DIALECT,
 } from "../../src/contract/index.ts";
+import { bindingModule, bindingPlan } from "./bindings.ts";
 import { chapter } from "./chapters.ts";
 import { contractProblems } from "./checks.ts";
 import {
@@ -93,6 +94,8 @@ export function contractOutputs(
   registry: Registry,
 ): Map<string, string> {
   const problems = contractProblems(documents, registry);
+  const plan = bindingPlan(documents, registry);
+  problems.push(...plan.problems);
   if (problems.length > 0) throw new ContractError(problems.join("\n"));
   const docs = compiled(documents);
   const outputs = new Map<string, string>();
@@ -129,6 +132,11 @@ export function contractOutputs(
     outputs.set(`contract/validators/${path}`, text);
   outputs.set("contract/validators.ts", validatorsIndex(docs));
   outputs.set("contract/types.ts", typesModule(docs));
+  for (const binding of plan.bindings)
+    outputs.set(
+      `contract/bindings/${binding.declaration.name}.ts`,
+      bindingModule(binding),
+    );
   outputs.set(
     "contract/index.ts",
     `${HEADER}export * from "./types.ts";\nexport * from "./validators.ts";\n`,
