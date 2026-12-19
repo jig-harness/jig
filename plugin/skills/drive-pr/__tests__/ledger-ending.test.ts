@@ -149,6 +149,45 @@ console.log("HANDOFF " + (await runDriveState(["handoff", "999"], { stderr: "inh
     expect(driverOf(s)).not.toHaveProperty("beatSeconds");
   }, 60_000);
 
+  it("keeps its stop over a running ledger written beside it or after it", async () => {
+    const s = driving();
+    const r = await asDriver(
+      s,
+      `const { runDriveState } = await import(${module("state", "client.ts")});
+const handoff = () => runDriveState(["handoff", "999"], { stderr: "inherit" });
+await handoff();
+const beside = handoff();
+beginShutdown();
+await driverRuntime.settleOnSignal(true);
+await beside;
+await (await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))})).duringShutdown(handoff);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(driverOf(s)?.state).toBe("stopped");
+    expect(r.stderr).toContain("the ledger says this driver stopped");
+    expect(r.stderr).not.toContain("may still name this driver running");
+  }, 60_000);
+
+  it("says its locks are kept when the signal also cancelled the write of a stop", async () => {
+    const s = driving();
+    writeFileSync(join(s.forge.dir, "pause-patch"), "");
+    const r = await asDriver(
+      s,
+      `const { cancelTrackedProcesses } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/proc.ts"))});
+void settlement.done(8);
+await until("the stop's write", waiting);
+beginShutdown();
+await cancelTrackedProcesses();
+fs.rmSync(forge + "/pause-patch");
+await driverRuntime.settleOnSignal(false);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(driverOf(s)).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+  }, 60_000);
+
   it("publishes its stop while a converged drive is still settling", async () => {
     const s = driving();
     writeFileSync(join(s.forge.dir, "pause-patch"), "");

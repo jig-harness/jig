@@ -835,9 +835,9 @@ write is made only for the driver acquisition that still holds the PR's
 lock, so a child that outlived its driver writes nothing, and each write is
 rebuilt from the state and the claims of the newest read. The driver's last
 write marks it stopped, naming its exit, on a returned exit and on a thrown
-refusal. Once a driver's shutdown begins it starts no new command but that last
-write, which a signal gives 10 seconds once the pass tree is witnessed gone. A
-driver that keeps its locks, since a pass may still act, writes that instead
+refusal. Once a driver's shutdown begins it starts no new command but those
+of a ledger write already under way and of that last write, which a signal
+gives 10 seconds once the pass tree is witnessed gone. A driver that keeps its locks, since a pass may still act, writes that instead
 and stays `running`. A person's stop is written from outside the driver
 (`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks the ledger stopped once
 the driver and its captured pass tree are witnessed gone. `--stop` or

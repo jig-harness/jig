@@ -246,7 +246,8 @@ async function settleConvergedStop(
  * `TAKEN_OVER`, when the ledger is the successor's. The beat runs from here
  * until that write starts.
  *
- * A signal that finds a person's stop on the driver's record writes nothing:
+ * A signal that finds a person's stop on the driver's record, its pass tree
+ * seen to end, writes nothing:
  * `drives.ts --stop` sent it, and publishes that stop with its reason once
  * the driver is gone (`lib/ledger-stop.ts`).
  *
@@ -446,7 +447,8 @@ export function ledgerSettlement(
     settled = true;
     if (cut.at === "done") return;
     // A stop being written is the recovery's to publish, with its exit.
-    if (cut.at === "stopping") return await keepForRecovery(cut.exit);
+    if (cut.at === "stopping") await keepForRecovery(cut.exit);
+    if (cut.at === "stopping" && witnessed) return;
     await beat.stop();
     const driver = ledgerDriverFromEnv();
     if (driver === null || driverRuntime.displaced) return;

@@ -269,6 +269,34 @@ await beat.stop();`,
     expectSpawnExit(r, 0);
   }, 60_000);
 
+  it("says when publishing that ledger does not land either", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    const r = await probe(
+      forge,
+      `let published = 0;
+const beat = startLedgerBeat("999", async () => { published++; return 75; }, { beatMs: 20, tickMs: 5, retryMs: 20 });
+await until("two publications", () => published > 1);
+await beat.stop();`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr.match(/publishing it did not land/g)).toHaveLength(1);
+  }, 60_000);
+
+  it("leaves a write that waited too long for the beat's ledger lock unwritten, not failed outright", async () => {
+    const forge = onForge(running());
+    const r = await probe(
+      forge,
+      `const { withLedgerWriteLock } = await import(${module("state", "ledger-write-lock.ts")});
+const { runDriveState } = await import(${module("state", "client.ts")});
+await withLedgerWriteLock(await resolveStateDir(), "999", async () => {
+  console.log("HANDOFF " + (await runDriveState(["handoff", "999"], { stderr: "inherit" })).code);
+});`,
+      { DRIVE_PR_LOCK_TIMEOUT: "0" },
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain("HANDOFF 75");
+  }, 60_000);
+
   it("ends the drive when another clone has claimed it", async () => {
     const forge = onForge(
       running(),

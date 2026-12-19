@@ -16,6 +16,7 @@ import { ledgerDriverRecord } from "./ledger-render-context.ts";
 import { withLedgerWriteLock } from "./ledger-write-lock.ts";
 import { LockAcquireTimeoutError } from "./lock.ts";
 import { personStopFor } from "./person-stop.ts";
+import { duringShutdown } from "../../../../../shared/cleanup.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { failureText } from "../../../../../shared/failure-text.ts";
 import { LEDGER_BEAT_SECONDS } from "../../../../../shared/liveness.ts";
@@ -255,10 +256,14 @@ export async function handoff(
   store: StateStore,
   env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
-  await store.locked(async () => {
-    const out = await renderHandoff(pr, store.read().state);
-    if (env[HANDOFF_REPORT_LIMIT] !== "1") writeCliStdout(`${out}\n`);
-  });
+  // To its end even once shutdown begins: cut off, it would hold the state
+  // lock the driver's stop is recorded under.
+  await duringShutdown(() =>
+    store.locked(async () => {
+      const out = await renderHandoff(pr, store.read().state);
+      if (env[HANDOFF_REPORT_LIMIT] !== "1") writeCliStdout(`${out}\n`);
+    }),
+  );
   return handoffExit(await mirrorLedger(pr, store, env), env);
 }
 
@@ -279,10 +284,19 @@ function acquisitionLost(
     : prLockLost(stateDir, pr, driver.started);
 }
 
+/** Why a driver's running ledger may not replace its own stopped one, `''` when it does not: a write queued behind the stop would undo it. */
+function endedRun(snapshot: LedgerSnapshot, driver: LedgerDriverEnv): string {
+  return driver.stopped === undefined &&
+    driver.started !== undefined &&
+    ownLedger(snapshot, driver)?.driver.state === "stopped"
+    ? "the ledger says this driver stopped"
+    : "";
+}
+
 /**
  * Why a build from `snapshot` may not be written, `''` when it may: the
- * acquisition, checked again on every build, then the claims and the stop
- * guard. Reports the untrusted markers the snapshot ignored.
+ * acquisition, checked again on every build, then this run's own stop, the
+ * claims and the stop guard. Reports the untrusted markers the snapshot ignored.
  */
 function buildRefused(
   snapshot: LedgerSnapshot,
@@ -296,6 +310,7 @@ function buildRefused(
     );
   return (
     acquisitionLost(stateDir, pr, driver).why ||
+    endedRun(snapshot, driver) ||
     writeRefused(
       snapshot,
       driver,
