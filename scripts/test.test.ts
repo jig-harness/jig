@@ -76,6 +76,12 @@ test("the wait defaults to an hour and yields to the caller's LOCK_TIMEOUT", () 
   expect(lockEnv({ LOCK_TIMEOUT: "" }).LOCK_TIMEOUT).toBe(DEFAULT_LOCK_TIMEOUT);
 });
 
+test("lockEnv defaults NO_COLOR=1 so parallel workers stay plain on a TTY, while keeping caller values", () => {
+  expect(lockEnv({}).NO_COLOR).toBe("1");
+  expect(lockEnv({ NO_COLOR: "" }).NO_COLOR).toBe("");
+  expect(lockEnv({ NO_COLOR: "0" }).NO_COLOR).toBe("0");
+});
+
 test("one run's cost is the suite's worker count unless the caller sets it", () => {
   expect(lockEnv({}, "linux").LOCK_RUN_COST).toBe("4");
   expect(lockEnv({}, "win32").LOCK_RUN_COST).toBe("1");
@@ -100,6 +106,11 @@ test("the run cost ignores passthrough arguments and option values", () => {
   expect(cost(["--bail=2", "--parallel=16"])).toBe("16");
   expect(cost(["--parallel=2", "-t", "x"])).toBe("2");
   expect(cost(["--timings", "--parallel=2"])).toBe("4");
+  expect(cost(["--files-from", "--parallel=2"])).toBe("4");
+  expect(cost(["--environment", "--parallel=2"])).toBe("4");
+  expect(cost(["--globals", "--parallel=2"])).toBe("4");
+  expect(cost(["--parallel-delay", "--parallel=2"])).toBe("4");
+  expect(cost(["--reporter-junit-suites", "--parallel=2"])).toBe("4");
 });
 
 test("a short run takes a smaller lock share that grows with its file count, while a full suite keeps its full share", () => {

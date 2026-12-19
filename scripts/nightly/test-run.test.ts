@@ -121,7 +121,10 @@ describe("bun run test on the nightly run", () => {
       "broken.test.ts": 'throw new Error("cannot load");\n',
     });
     expectSpawnExit(child, 1);
-    expect(result).toMatchObject({ verdict: "unexplained", newFailures: [] });
+    expect(result).toMatchObject({
+      verdict: "new",
+      newFailures: [{ file: "broken.test.ts", name: "(unhandled error)" }],
+    });
     expect(result.detail).toMatch(/failed to load/);
   });
 

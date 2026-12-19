@@ -554,9 +554,12 @@ export function filesIn(dir: string): string[] {
     .sort(byCodeUnit);
 }
 
-/** A digest of a directory's files, their paths and executable bits: independent of archive format and timestamps. */
-export function treeDigest(dir: string): { digest: string; files: number } {
-  const files = filesIn(dir);
+/** A digest of a directory's files (those `keep` admits), their paths and executable bits: independent of archive format and timestamps. */
+export function treeDigest(
+  dir: string,
+  keep: (path: string) => boolean = () => true,
+): { digest: string; files: number } {
+  const files = filesIn(dir).filter(keep);
   const lines = files.map((path) => {
     const full = join(dir, path);
     const executable = (statSync(full).mode & 0o111) !== 0 ? "x" : "-";

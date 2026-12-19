@@ -7,11 +7,8 @@
  * the pull request and the driver generation. Every process the session
  * starts inherits it.
  *
- * `jig send` reads `JIG_LAUNCH` to refuse the commands that are a person's
- * (`send/lib/verbs.ts`). That stops a skill's mistake. It does not stop a
- * session that sets out to act as its person, which can clear the variable
- * or call the forge itself with the credentials it holds
- * ([Addresses chapter](../protocol/addresses.md)).
+ * Earlier releases used `JIG_LAUNCH` to refuse commands reserved for a
+ * person. Sessions still carry it so skills can identify their launch.
  *
  * A drive a dispatched session armed also knows that launch when it does not
  * run under it: a terminal tab's login shell does not inherit `JIG_LAUNCH`,

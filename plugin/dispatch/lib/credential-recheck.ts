@@ -18,7 +18,7 @@ import {
   providerSignInNeeded,
   recordAccountSignInSuccess,
 } from "./account-startup.ts";
-import { credentialEnvOf } from "./credential-env.ts";
+import { credentialEnvOf } from "../../shared/machine-file/credential-env.ts";
 import {
   type CredentialCheck,
   FIRST_RECHECK_MS,

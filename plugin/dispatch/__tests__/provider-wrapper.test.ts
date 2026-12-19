@@ -20,7 +20,7 @@ import {
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { dump } from "../../shared/yaml.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import { OWNED_MARKER } from "../lib/provider-transcripts.ts";
 import { type World, world } from "./fixtures.ts";
 import {

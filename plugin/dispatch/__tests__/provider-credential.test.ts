@@ -9,12 +9,12 @@ import type { ApplyState } from "../lib/actions/launch.ts";
 import { allowListOf } from "../lib/actions/provider-check.ts";
 import { identityOf } from "../lib/actions/account-identity.ts";
 import type { Slots } from "../lib/accounts.ts";
-import { providerRefusal } from "../lib/provider-allow.ts";
+import { providerRefusal } from "../../shared/machine-file/provider-allow.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
   type CredentialSettings,
   providerIdentity,
-} from "../lib/provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { maskCredentials, redactExact } from "../../shared/credentials.ts";
 import {
   credentialResolved,

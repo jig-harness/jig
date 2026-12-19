@@ -27,7 +27,7 @@ import {
   passUsageRow,
   recordPassUsage,
 } from "../lib/pass-usage.ts";
-import { setProviderAdmissionHold } from "../lib/provider-account.ts";
+import { setProviderAdmissionHold } from "../../shared/machine-file/provider-account.ts";
 import { settleProviderEnd } from "../lib/provider-pass-end.ts";
 import { releaseOf } from "../lib/release.ts";
 import {

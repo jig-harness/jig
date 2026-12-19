@@ -11,7 +11,7 @@ import {
   state,
 } from "./account-fixtures.ts";
 import { slotTable } from "../lib/accounts.ts";
-import { serves, stageAccounts } from "../lib/account-stages.ts";
+import { serves, stageAccounts } from "../../shared/machine-file/stages.ts";
 import { admitAccount, type ApplyState } from "../lib/actions/launch.ts";
 import { takesPickup } from "../lib/tick-trackers.ts";
 import type { ReadRecord } from "../lib/launches.ts";

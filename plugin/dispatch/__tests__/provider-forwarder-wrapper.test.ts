@@ -19,7 +19,7 @@ import {
   codexResponsesConfig,
 } from "../../shared/agent-harness/codex.ts";
 import { dump } from "../../shared/yaml.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import { type World, world } from "./fixtures.ts";
 import { existingStateDb } from "../lib/state.ts";
 import {

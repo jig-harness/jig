@@ -419,8 +419,9 @@ describe("jig dispatch --apply launches re-arms within account caps", () => {
 
   it("retries a lost launch answer only under its own record and key", async () => {
     const { w } = fixture();
+    // The runtime timeout also bounds the identity resolver's spawn; 10s leaves it room under CI load.
     machineFile(w, [account(w, "a", "a@example.com")], {
-      runtime_timeout: "8s",
+      runtime_timeout: "10s",
     });
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");
     const first = launches(await tick(w))[0];

@@ -11,8 +11,10 @@
 .agents/skills/
 node_modules/
 dist/
-# Bun may place transient compiled-module artifacts beside configuration files.
+# Bun may place transient compiled-module artifacts beside configuration files,
+# and `bun check -i` writes incremental type-check caches beside tsconfig files.
 .*.bun-build
+*.tsbuildinfo
 
 # The design-handback landing check's verification images (design-brief-builder).
 design/prototypes/*/.handback-render/
