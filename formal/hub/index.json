@@ -1941,10 +1941,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2ec5f0c1d324d5c665919ac3d4666a215104f0977630da5cc98d46130bbfaf02",
+      "specSha256": "d9c15992113b5c2df1b860a50b8ff5e75837853b67bb8f7c3d17f358947208c7",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The catalog section only turns its relative link to the existing plugin README into an absolute GitHub URL; the health check contract and the dependency-recovery model are unchanged."
+      "unchangedReason": "Repointed documentation link from blob/main/plugin/hub/README.md to frozen release v0.442.5; protocol behavior unchanged"
     },
     {
       "id": "OP-ID-13",

@@ -138,7 +138,7 @@ export function parkAsk(
     : { question: decision.call.question, decision };
 }
 
-/** The report checked as `jig dispatch report` checks one, or `null` when the check refuses it. */
+/** The report checked as `main`'s release `jig dispatch report` checks one, or `null` when the check refuses it. */
 function checked(report: ClosingReport): ClosingReport | null {
   const done = closingReportOf(JSON.stringify(report));
   return done.ok ? done.value : null;

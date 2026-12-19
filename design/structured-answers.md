@@ -44,7 +44,7 @@ what the next pass does. For bulk approval, the decision set token binds
 the send to the keys and digests listed in the dry run. A changed set
 requires a fresh dry run. See the
 [answer forms](../plugin/protocol/needs-and-answers.md#answering-a-decision)
-and the [operator commands](https://github.com/jig-harness/jig/blob/main/plugin/skills/operator/SKILL.md).
+and the [operator commands](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/operator/SKILL.md).
 
 ## Picking an answer
 

@@ -75,7 +75,7 @@ exclude subscription clients. Pooling alone cannot make them safe.
 
 ### Settings and activation
 
-The [hub settings](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/settings.ts) gain an optional
+The [hub settings](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/settings.ts) gain an optional
 top-level mapping. Keys under `hosts` are enrolled host IDs, shown as A and B
 in the examples that follow.
 
@@ -94,7 +94,7 @@ slot_pools:
   metadata goes to the hub. Reject duplicate or unknown keys and nulls.
 - Require integer `capacity` from 1 to 500, integer `reserve_for_workers`
   from 0 to capacity (default 0), and a nonempty `hosts` mapping keyed by
-  the [host protocol's ID](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/host-wire.ts). Each value
+  the [host protocol's ID](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/host-wire.ts). Each value
   is a mapping with optional integer `max_share` from 1 to capacity
   (default capacity). For the first release bound renewal work to four
   pool partitions and 500 combined places per host. Validate encoded
@@ -140,13 +140,13 @@ both account key lists. No repository may supply these fields.
   `accounts: {local-blue: {max_per_account: 3}}` caps both modes at 3,
   even with free hub capacity. A positive override can only narrow the
   online share and base fallback. Removing it restores the base rules.
-  No local rebinding. Retain the [overlay](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/machine-local.ts)
+  No local rebinding. Retain the [overlay](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/machine-local.ts)
   rules for replacing stage maps and clamping inherited caps. For pooled
   accounts a local settings problem closes starts even if a saved overlay
   exists. Read again before committing each start. A zero base or local
   maximum stops **all** new starts, including workers, takeovers and
   pending replays. Keep accounting, renewing and settling running work.
-- **Stages.** Keep [stage caps](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/account-stage-caps.ts)
+- **Stages.** Keep [stage caps](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/account-stage-caps.ts)
   absolute per host, validated against the base fallback as today. A
   missing stage cap allows bursting. Zero bars even a shared-slot replay
   of that stage. Use `pickup`, `rearm`, `followup`, `steward` and normalize
@@ -211,17 +211,17 @@ acquire two dispatch slots, without ever exceeding `C` or, for dispatches,
 
 ### One transaction per pool
 
-Extend [partition parsing](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/partitions.ts) with
+Extend [partition parsing](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/partitions.ts) with
 `pool:<name>`. One account spans repositories, hosts and workers. A single
 writer per pool serializes only competing admissions. The process adapter
 uses the shared SQLite database. A future adapter can give each pool its
-own Durable Object. Keep all decisions behind named [storage operations](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts)
+own Durable Object. Keep all decisions behind named [storage operations](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts)
 in the portable core.
 
-Declare these tables in [the Drizzle SQLite schema](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/schema.ts).
+Declare these tables in [the Drizzle SQLite schema](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage/schema.ts).
 Every key and index starts with `partition`. Times are integer milliseconds
 from the hub clock. Use generated, checked-in migrations and register
-each table in [the records registry](https://github.com/jig-harness/jig/blob/main/plugin/shared/records/registry-hub.ts).
+each table in [the records registry](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/shared/records/registry-hub.ts).
 
 | Table | Primary key after partition | Fields and constraints |
 | --- | --- | --- |
@@ -238,7 +238,7 @@ gets a new ID. Keep ended and expired unused rows for one day for diagnosis,
 then trim them. Preserve command numbers across trimming. Never age out
 uncertain starts. Keep disabled memberships until safely retired.
 
-Read authentication and the common [quarantine](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/claims.ts)
+Read authentication and the common [quarantine](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/claims.ts)
 before granting. No cross-partition join, remote call inside a transaction
 or read-count-then-write across an await. Use a conditional insert with
 indexed counts in its predicate, or a prepared atomic batch whose changes
@@ -294,7 +294,7 @@ number. Never substitute a second acquire for an uncertain one. The
 read-only form of `slot-sync` has no sequence. Fail closed on a reset
 counter or lost host state.
 
-Use [the host client](https://github.com/jig-harness/jig/blob/main/plugin/hub/host/client.ts) exclusively under
+Use [the host client](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/host/client.ts) exclusively under
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md). Coalesce
 identical reads per turn, batch renewals and releases, never cache a
 permission for another use. Apply the shared budget, one MiB body limit
@@ -313,7 +313,7 @@ poll's deadline separate.
 
 ### From reservation to exit
 
-Reuse [the claim constants](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/claim-operations.ts),
+Reuse [the claim constants](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/claim-operations.ts),
 clock, quarantine row, batched renewal path and silent-host notice.
 Derive state on every read and grant. No cleanup timer decides capacity.
 
@@ -337,10 +337,10 @@ independently of lease expiry. Report unresolved occupancy to the operator.
 
 ### One local decision for both callers
 
-Today [dispatch](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/accounts.ts) counts
-[holds and live drivers](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/slot-holds.ts).
-[Worker policy](https://github.com/jig-harness/jig/blob/main/plugin/worker/policy.ts) reads dispatcher state and
-[worker leases](https://github.com/jig-harness/jig/blob/main/plugin/worker/leases.ts) serialize worker acquisition.
+Today [dispatch](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/accounts.ts) counts
+[holds and live drivers](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/slot-holds.ts).
+[Worker policy](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/worker/policy.ts) reads dispatcher state and
+[worker leases](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/worker/leases.ts) serialize worker acquisition.
 The dispatch snapshot precedes the worker lock. Even counting workers
 in both directions leaves a race for the last slot. Local worker
 headroom is proposed in [#3266](https://github.com/jig-harness/jig/pull/3266).
@@ -373,7 +373,7 @@ dispatcher state read-only.
    subsequent checks. Failure between local writes leaves a counted
    intent until reconciled.
 3. Acquire before the workspace opens. Integrate with
-   [holdRecord, openWithinBudget and launchHeld](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/actions/launch.ts)
+   [holdRecord, openWithinBudget and launchHeld](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/actions/launch.ts)
    so no pending record can replay without its slot check. Obtain
    applicable hub target claim, then the existing forge or tracker fence
    at its usual point. A refusal unwinds in reverse order. A lost slot
@@ -410,7 +410,7 @@ An unrecorded driver without a known lease must be reconciled first.
 
 A session may itself invoke `jig worker`. A private file owned by the
 same user as the session is insufficient isolation. The current
-[credential file](https://github.com/jig-harness/jig/blob/main/plugin/hub/host/credentials.ts) contains both host
+[credential file](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/host/credentials.ts) contains both host
 and watch secrets. Neither a filtered environment nor a role name proves
 a caller is trusted.
 
@@ -420,7 +420,7 @@ allow only a fixed, host-installed entry point under a separate identity.
 It accepts a bounded worker request, authenticates the local caller,
 resolves the registered checkout and role from trusted settings and
 applies the usual repository, mode, tool, profile and spend restrictions.
-It owns the [brief pool](https://github.com/jig-harness/jig/blob/main/plugin/worker/pool.ts), slot calls, liveness
+It owns the [brief pool](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/worker/pool.ts), slot calls, liveness
 and cancellation. It hands execution to the isolated session identity.
 No arbitrary command, module, environment, state root, credential path,
 hub address, claimed exit or lease ID from the caller is trusted.
@@ -484,7 +484,7 @@ supported host platform before enabling it.
   outside quarantine. Clear dirty state only on matching acknowledgement. If
   facts exceed a bound, retain them, block growth and raise a need until
   reconciled. Renewal alone cannot clear dirty state.
-- **Restart and restore.** Reuse [startup quarantine](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#claims-and-leases)
+- **Restart and restore.** Reuse [startup quarantine](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#claims-and-leases)
   exactly. An intact database keeps its recorded window. A fresh or
   restored database waits six minutes. Accept inventory and ends during
   the wait. Grant nothing. Fence the old instance before restore. Use
@@ -534,7 +534,7 @@ No gateway dependency or hub access to prompts in this proposal.
 
 ### What operators see
 
-- `jig dispatch line` extends [the worker counts](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/line-worker-slots.ts).
+- On `main`'s release, `jig dispatch line` extends [the worker counts](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/line-worker-slots.ts).
   Show mode, effective online share and its source, held by kind and stage,
   uncertain count, last sync age, paused-since timestamp and exact wait code.
   For example, `blue  leased  8 dispatch + 2 worker / 10` becomes

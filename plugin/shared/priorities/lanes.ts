@@ -1,20 +1,9 @@
 /**
  * The priority lanes ([design](../../../design/priorities-and-overview.md#lanes-and-their-weights)):
- * every item the ranker sees falls in at most one. `urgent` comes first and
- * `bug-high` next; the four weighted lanes share the remaining starts by
- * weight. A weight is 0 to 100 and 0 takes a lane out of rotation.
+ * the four weighted lanes share remaining starts by weight (0 to 100; 0 takes
+ * a lane out of rotation), and each objective class names the lane its work
+ * falls in.
  */
-
-/** Every lane, in the order the shortlist places them. */
-const LANES = [
-  "urgent",
-  "bug-high",
-  "core",
-  "tactical",
-  "peripheral",
-  "bug-other",
-] as const;
-export type Lane = (typeof LANES)[number];
 
 /** The lanes that share starts by weight, in tie order: an objective lane wins a tie over `bug-other`. */
 export const WEIGHTED_LANES = [
