@@ -15,10 +15,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { isShipped } from "../../plugin/artifact.ts";
-import { loadReleases, readInventory } from "./baseline.ts";
+import { loadReleases, type ReleaseRecord, readInventory } from "./baseline.ts";
 import { treeDigest } from "./release.ts";
 import {
   type AreaRun,
+  type Deletion,
   deletionRows,
   type ReplayRecord,
   readDeletions,
@@ -35,6 +36,7 @@ const FAILURES_KEPT = 20;
 /** Environment a dispatched or driven session sets that must not reach the release's tests. */
 const SESSION_ENV =
   /^((?!JIG_CHROMIUM$|JIG_TEST_CHROMIUM$)JIG_|DRIVE_PR_|CLAUDE_CODE_|CLAUDECODE$|CI$)/;
+const FAILED_LINE = /^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/;
 
 /** A replay that cannot proceed: no captured release, a missing tag or a tree that is not the captured bytes. */
 export class ReplayError extends Error {
@@ -50,66 +52,63 @@ export interface ReplayOptions {
   log: (line: string) => void;
 }
 
-function spawnOk(cmd: string[], cwd: string, what: string): void {
+function spawnOk(cmd: string[], cwd: string, what: string): string {
   const result = Bun.spawnSync(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0)
     throw new ReplayError(`${what}: ${result.stderr.toString().trim()}`);
+  return result.stdout.toString().trim();
+}
+
+/** A fresh directory outside the checkout. */
+function outsideDir(repo: string, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  if (relative(repo, dir).startsWith("..")) return dir;
+  rmSync(dir, { recursive: true, force: true });
+  throw new ReplayError(`the install directory ${dir} is inside the checkout`);
 }
 
 /**
- * The release's whole tree, outside the checkout, with its dependencies
- * installed. It is a shallow checkout of the release tag, not an exported
- * archive: the release's own checks run in a checkout, as its CI ran them,
- * and some refuse or read what a checkout holds.
+ * Check out the release tag shallowly, not as an exported archive: the
+ * release's own checks run in a checkout, as its CI ran them, and some refuse
+ * or read what a checkout holds.
  */
+function checkoutTag(root: string, repo: string, record: ReleaseRecord): void {
+  spawnOk(["git", "init", "-q"], root, "git init");
+  const ref = `refs/tags/${record.tag}`;
+  const fetch = ["git", "fetch", "-q", "--depth", "1", "--no-tags"];
+  spawnOk([...fetch, `file://${repo}`, ref], root, `git fetch ${record.tag}`);
+  spawnOk(
+    ["git", "checkout", "-q", "--detach", "FETCH_HEAD"],
+    root,
+    "git checkout",
+  );
+  const head = spawnOk(["git", "rev-parse", "HEAD"], root, "git rev-parse");
+  if (head !== record.commit)
+    throw new ReplayError(
+      `${record.tag}: the checked-out commit is not the captured ${record.commit}`,
+    );
+}
+
+function verifyShipped(root: string, record: ReleaseRecord): void {
+  const shipped = treeDigest(root, isShipped);
+  if (shipped.digest !== record.digest || shipped.files !== record.files)
+    throw new ReplayError(
+      `${record.tag}: the installed tree's shipped files are not the captured release's bytes`,
+    );
+}
+
+/** The release's whole tree, outside the checkout, with its dependencies installed. */
 function install(
   repo: string,
-  record: { tag: string; commit: string; digest: string; files: number },
+  record: ReleaseRecord,
 ): { root: string; installMs: number } {
-  const root = mkdtempSync(join(tmpdir(), "jig-hub-replay-"));
-  if (!relative(repo, root).startsWith("..")) {
-    rmSync(root, { recursive: true, force: true });
-    throw new ReplayError(
-      `the install directory ${root} is inside the checkout`,
-    );
-  }
+  const root = outsideDir(repo, "jig-hub-replay-");
   try {
-    spawnOk(["git", "init", "-q"], root, "git init");
-    spawnOk(
-      [
-        "git",
-        "fetch",
-        "-q",
-        "--depth",
-        "1",
-        "--no-tags",
-        `file://${repo}`,
-        `refs/tags/${record.tag}`,
-      ],
-      root,
-      `git fetch ${record.tag}`,
-    );
-    spawnOk(
-      ["git", "checkout", "-q", "--detach", "FETCH_HEAD"],
-      root,
-      "git checkout",
-    );
-    const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root });
-    if (head.stdout.toString().trim() !== record.commit)
-      throw new ReplayError(
-        `${record.tag}: the checked-out commit is not the captured ${record.commit}`,
-      );
-    const shipped = treeDigest(root, isShipped);
-    if (shipped.digest !== record.digest || shipped.files !== record.files)
-      throw new ReplayError(
-        `${record.tag}: the installed tree's shipped files are not the captured release's bytes`,
-      );
+    checkoutTag(root, repo, record);
+    verifyShipped(root, record);
     const started = performance.now();
-    spawnOk(
-      ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
-      root,
-      "bun install",
-    );
+    const args = ["bun", "install", "--frozen-lockfile", "--ignore-scripts"];
+    spawnOk(args, root, "bun install");
     return { root, installMs: Math.round(performance.now() - started) };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
@@ -118,28 +117,72 @@ function install(
 }
 
 function sessionFreeEnv(cache: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined && !SESSION_ENV.test(key)) env[key] = value;
-  env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = cache;
-  return env;
+  const kept = Object.entries(process.env).filter(
+    (entry): entry is [string, string] =>
+      entry[1] !== undefined && !SESSION_ENV.test(entry[0]),
+  );
+  return {
+    ...Object.fromEntries(kept),
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
+  };
 }
 
 const count = (text: string, label: string): number =>
   Number(new RegExp(`^\\s*(\\d+) ${label}$`, "m").exec(text)?.[1] ?? 0);
 
-/** What one run of an area's checks printed, timed from the moment it held the host's test lock. */
+/** What one run printed, as it printed it: when it held the test lock and when a test first failed. */
+class RunWatch {
+  readonly spawned = performance.now();
+  started = this.spawned;
+  firstFailure: number | null = null;
+  readonly failures: string[] = [];
+  output = "";
+
+  line(line: string): void {
+    this.output += `${line}\n`;
+    if (line.startsWith("resource lock: took"))
+      this.started = performance.now();
+    const failed = FAILED_LINE.exec(line.trim());
+    if (failed === null) return;
+    this.firstFailure ??= performance.now();
+    if (this.failures.length < FAILURES_KEPT)
+      this.failures.push(failed[1] ?? "");
+  }
+
+  async read(stream: ReadableStream<Uint8Array>): Promise<void> {
+    const decoder = new TextDecoder();
+    let pending = "";
+    for await (const chunk of stream) {
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split(
+        "\n",
+      );
+      pending = lines.pop() ?? "";
+      for (const line of lines) this.line(line);
+    }
+    this.line(pending + decoder.decode());
+  }
+
+  timing(ended: number): RunTiming {
+    const since = (at: number) => Math.round(at - this.started);
+    return {
+      wallMs: since(ended),
+      firstFailureMs:
+        this.firstFailure === null ? null : since(this.firstFailure),
+      lockWaitMs: Math.round(this.started - this.spawned),
+    };
+  }
+}
+
+type TimedRun = Omit<AreaRun, "cold" | "warm"> & { timing: RunTiming };
+
+/** One run of an area's checks, timed from the moment it held the host's test lock. */
 async function runArea(
   root: string,
   area: string,
   env: Record<string, string>,
   timeoutMs: number,
-): Promise<Omit<AreaRun, "cold" | "warm"> & { timing: RunTiming }> {
-  const spawned = performance.now();
-  let started = spawned;
-  let firstFailure: number | null = null;
-  const failures: string[] = [];
-  let output = "";
+): Promise<TimedRun> {
+  const watch = new RunWatch();
   const child = Bun.spawn([...RUNNER, `./${area}/`], {
     cwd: root,
     env,
@@ -148,45 +191,89 @@ async function runArea(
     stdin: "ignore",
   });
   const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-  const read = async (stream: ReadableStream<Uint8Array>) => {
-    let pending = "";
-    const decoder = new TextDecoder();
-    for await (const chunk of stream) {
-      pending += decoder.decode(chunk, { stream: true });
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) {
-        output += `${line}\n`;
-        if (line.startsWith("resource lock: took")) started = performance.now();
-        const failed = /^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line.trim());
-        if (failed) {
-          firstFailure ??= performance.now();
-          if (failures.length < FAILURES_KEPT) failures.push(failed[1] ?? "");
-        }
-      }
-    }
-    output += pending + decoder.decode();
-  };
-  await Promise.all([read(child.stdout), read(child.stderr)]);
+  await Promise.all([watch.read(child.stdout), watch.read(child.stderr)]);
   const exit = await child.exited;
   clearTimeout(timer);
-  const ended = performance.now();
-  const ran = /Ran (\d+) tests? across (\d+) files?/.exec(output);
+  const ran = /Ran (\d+) tests? across (\d+) files?/.exec(watch.output);
   return {
     area,
     testFiles: Number(ran?.[2] ?? 0),
     tests: Number(ran?.[1] ?? 0),
-    failed: count(output, "fail"),
-    skipped: count(output, "skip"),
+    failed: count(watch.output, "fail"),
+    skipped: count(watch.output, "skip"),
     exit,
-    failures,
-    timing: {
-      wallMs: Math.round(ended - started),
-      firstFailureMs:
-        firstFailure === null ? null : Math.round(firstFailure - started),
-      lockWaitMs: Math.round(started - spawned),
-    },
+    failures: watch.failures,
+    timing: watch.timing(performance.now()),
   };
+}
+
+/** The deletion list and the last captured release it replays against. */
+function target(parityDir: string): {
+  deletions: Deletion[];
+  captured: ReleaseRecord;
+} {
+  const deletions = readDeletions(parityDir);
+  if (typeof deletions === "string") throw new ReplayError(deletions);
+  if (deletions.length === 0)
+    throw new ReplayError("the deletion list names no deletion to replay");
+  const { index, records } = loadReleases(parityDir);
+  const tag = index?.releases.at(-1);
+  const captured = records.find((r) => r.tag === tag);
+  if (captured === undefined)
+    throw new ReplayError("no captured release to replay against");
+  return { deletions, captured };
+}
+
+/** Fold a warm run into its cold one: its timing, and any failure it adds. */
+function withWarm(run: AreaRun, again: TimedRun): AreaRun {
+  return {
+    ...run,
+    exit: run.exit || again.exit,
+    failed: Math.max(run.failed, again.failed),
+    failures: [...new Set([...run.failures, ...again.failures])],
+    warm: again.timing,
+  };
+}
+
+async function runAll(
+  root: string,
+  areas: string[],
+  env: Record<string, string>,
+  options: ReplayOptions,
+): Promise<AreaRun[]> {
+  const runs: AreaRun[] = [];
+  for (const area of areas) {
+    options.log(`replaying ${area} (cold)`);
+    const { timing, ...run } = await runArea(
+      root,
+      area,
+      env,
+      options.timeoutMs,
+    );
+    options.log(
+      `${area}: ${run.tests} tests, ${run.failed} failed, exit ${run.exit}, ${timing.wallMs} ms`,
+    );
+    runs.push({ ...run, cold: timing, warm: null });
+  }
+  if (!options.warm) return runs;
+  const warmed: AreaRun[] = [];
+  for (const run of runs) {
+    options.log(`replaying ${run.area} (warm)`);
+    warmed.push(
+      withWarm(run, await runArea(root, run.area, env, options.timeoutMs)),
+    );
+  }
+  return warmed;
+}
+
+function writeRecord(parityDir: string, record: ReplayRecord): void {
+  mkdirSync(join(parityDir, REPLAYS_DIR), { recursive: true });
+  const $comment =
+    "tools/design/replay-hub-release.ts writes this record; do not edit it by hand.";
+  writeFileSync(
+    replayPath(parityDir, record.tag),
+    `${JSON.stringify({ $comment, ...record }, null, 2)}\n`,
+  );
 }
 
 /** Replay every area a deletion removes against the last captured release and write its record. */
@@ -195,50 +282,19 @@ export async function replayRelease(
   parityDir: string,
   options: ReplayOptions,
 ): Promise<ReplayRecord> {
-  const deletions = readDeletions(parityDir);
-  if (typeof deletions === "string") throw new ReplayError(deletions);
-  if (deletions.length === 0)
-    throw new ReplayError("the deletion list names no deletion to replay");
-  const { index, records } = loadReleases(parityDir);
-  const tag = index?.releases.at(-1);
-  const captured = records.find((r) => r.tag === tag);
-  if (tag === undefined || captured === undefined)
-    throw new ReplayError("no captured release to replay against");
+  const { deletions, captured } = target(parityDir);
+  const areas = runAreas(deletions);
   const { root, installMs } = install(repo, captured);
-  const cache = mkdtempSync(join(tmpdir(), "jig-hub-replay-cache-"));
+  const cache = outsideDir(repo, "jig-hub-replay-cache-");
   try {
-    const env = sessionFreeEnv(cache);
-    const areas = runAreas(deletions);
-    for (const area of areas)
-      if (!existsSync(join(root, area)))
-        throw new ReplayError(`${tag} has no ${area} to replay`);
-    const runs: AreaRun[] = [];
-    for (const area of areas) {
-      options.log(`${tag}: replaying ${area} (cold)`);
-      const { timing, ...run } = await runArea(
-        root,
-        area,
-        env,
-        options.timeoutMs,
+    const missing = areas.filter((area) => !existsSync(join(root, area)));
+    if (missing.length > 0)
+      throw new ReplayError(
+        `${captured.tag} has no ${missing.join(", ")} to replay`,
       );
-      options.log(
-        `${tag}: ${area}: ${run.tests} tests, ${run.failed} failed, exit ${run.exit}, ${timing.wallMs} ms`,
-      );
-      runs.push({ ...run, cold: timing, warm: null });
-    }
-    if (options.warm)
-      for (const run of runs) {
-        options.log(`${tag}: replaying ${run.area} (warm)`);
-        const again = await runArea(root, run.area, env, options.timeoutMs);
-        run.warm = again.timing;
-        if (again.exit !== 0 || again.failed > 0) {
-          run.exit = run.exit || again.exit;
-          run.failed = Math.max(run.failed, again.failed);
-          run.failures = [...new Set([...run.failures, ...again.failures])];
-        }
-      }
+    const runs = await runAll(root, areas, sessionFreeEnv(cache), options);
     const record: ReplayRecord = {
-      tag,
+      tag: captured.tag,
       commit: captured.commit,
       digest: captured.digest,
       files: captured.files,
@@ -248,19 +304,7 @@ export async function replayRelease(
       runs,
       workflows: deletionRows(deletions, readInventory(parityDir)),
     };
-    mkdirSync(join(parityDir, REPLAYS_DIR), { recursive: true });
-    writeFileSync(
-      replayPath(parityDir, tag),
-      `${JSON.stringify(
-        {
-          $comment:
-            "tools/design/replay-hub-release.ts writes this record; do not edit it by hand.",
-          ...record,
-        },
-        null,
-        2,
-      )}\n`,
-    );
+    writeRecord(parityDir, record);
     return record;
   } finally {
     rmSync(root, { recursive: true, force: true });

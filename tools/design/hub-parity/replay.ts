@@ -227,48 +227,62 @@ function listProblems(
   );
 }
 
+/** The last captured release's replay record, or the reason it cannot be used. */
+function lastReplay(
+  parityDir: string,
+): { record: ReplayRecord; tag: string } | string {
+  const { index, records } = loadReleases(parityDir);
+  const tag = index?.releases.at(-1);
+  const captured = records.find((r) => r.tag === tag);
+  if (tag === undefined || captured === undefined)
+    return `${DELETIONS_FILE}: no captured release to replay against`;
+  const record = readJson(replayPath(parityDir, tag));
+  if (record === undefined)
+    return `${tag}: no replay record at ${REPLAYS_DIR}/${tag}.json; run tools/design/replay-hub-release.ts --run`;
+  if (!isReplayRecord(record) || record.tag !== tag)
+    return `${REPLAYS_DIR}/${tag}.json is not a replay record of ${tag}`;
+  if (record.commit !== captured.commit || record.digest !== captured.digest)
+    return `${tag}: the replayed tree is not the captured release's bytes (commit or digest differs)`;
+  return { record, tag };
+}
+
+const rowKey = (r: ReplayRow) => `${r.id}\0${r.deletion}\0${r.disposition}`;
+
+/** A derived row the record does not archive, or a kept one no passing run covers. */
+function rowProblems(record: ReplayRecord, row: ReplayRow): string[] {
+  const archived = record.workflows.some((r) => rowKey(r) === rowKey(row));
+  const uncovered =
+    row.disposition === "replayed"
+      ? (row.areas ?? []).filter((area) => !covered(record.runs, area))
+      : [];
+  return [
+    ...(archived
+      ? []
+      : [
+          `${record.tag}: the replay record does not list ${row.id} as ${row.disposition} for ${row.deletion}; run the replay again`,
+        ]),
+    ...uncovered.map(
+      (area) =>
+        `${row.id}: ${row.deletion} removes the checks of ${area}, and no passing replay against ${record.tag} covers it`,
+    ),
+  ];
+}
+
 function recordProblems(
   parityDir: string,
   rows: ReplayRow[],
   deletions: Deletion[],
 ): string[] {
-  const { index, records } = loadReleases(parityDir);
-  const tag = index?.releases.at(-1);
-  const captured = records.find((r) => r.tag === tag);
-  if (tag === undefined || captured === undefined)
-    return [`${DELETIONS_FILE}: no captured release to replay against`];
-  const record = readJson(replayPath(parityDir, tag));
-  if (record === undefined)
-    return [
-      `${tag}: no replay record at ${REPLAYS_DIR}/${tag}.json; run tools/design/replay-hub-release.ts --run`,
-    ];
-  if (!isReplayRecord(record) || record.tag !== tag)
-    return [`${REPLAYS_DIR}/${tag}.json is not a replay record of ${tag}`];
-  const found: string[] = [];
-  if (record.commit !== captured.commit || record.digest !== captured.digest)
-    found.push(
-      `${tag}: the replayed tree is not the captured release's bytes (commit or digest differs)`,
-    );
+  const last = lastReplay(parityDir);
+  if (typeof last === "string") return [last];
+  const { record, tag } = last;
   const ran = new Set(record.runs.map((r) => r.area));
-  for (const area of runAreas(deletions))
-    if (!ran.has(area))
-      found.push(`${tag}: the replay record has no run of ${area}`);
-  const archived = new Set(
-    record.workflows.map((r) => `${r.id}\0${r.deletion}\0${r.disposition}`),
-  );
-  for (const row of rows) {
-    if (!archived.has(`${row.id}\0${row.deletion}\0${row.disposition}`))
-      found.push(
-        `${tag}: the replay record does not list ${row.id} as ${row.disposition} for ${row.deletion}; run the replay again`,
-      );
-    if (row.disposition !== "replayed") continue;
-    for (const area of row.areas ?? [])
-      if (!covered(record.runs, area))
-        found.push(
-          `${row.id}: ${row.deletion} removes the checks of ${area}, and no passing replay against ${tag} covers it`,
-        );
-  }
-  return found;
+  return [
+    ...runAreas(deletions)
+      .filter((area) => !ran.has(area))
+      .map((area) => `${tag}: the replay record has no run of ${area}`),
+    ...rows.flatMap((row) => rowProblems(record, row)),
+  ];
 }
 
 /**

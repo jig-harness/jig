@@ -38,38 +38,37 @@ function report(problems: string[], started: number): number {
   return 1;
 }
 
+const OPTIONS = {
+  run: { type: "boolean" },
+  check: { type: "boolean" },
+  "no-warm": { type: "boolean" },
+  "timeout-seconds": { type: "string" },
+  repo: { type: "string" },
+  parity: { type: "string" },
+} as const;
+
+/** The per-area run limit in milliseconds, refused unless a positive whole number of seconds. */
+function timeoutMs(value: string | undefined): number {
+  const seconds = Number(value ?? DEFAULT_TIMEOUT_SECONDS);
+  if (!Number.isInteger(seconds) || seconds <= 0) throw new ReplayError(USAGE);
+  return seconds * 1000;
+}
+
 async function main(): Promise<number> {
   const started = performance.now();
   const { values } = strictOptions(
-    {
-      args: process.argv.slice(2),
-      options: {
-        run: { type: "boolean" },
-        check: { type: "boolean" },
-        "no-warm": { type: "boolean" },
-        "timeout-seconds": { type: "string" },
-        repo: { type: "string" },
-        parity: { type: "string" },
-      },
-    },
+    { args: process.argv.slice(2), options: OPTIONS },
     USAGE,
   );
   if (Boolean(values.run) === Boolean(values.check))
     throw new ReplayError(USAGE);
-  const repo = resolve(values.repo ?? ROOT);
   const parity = resolve(values.parity ?? join(ROOT, "design", "hub-parity"));
-  if (values.run) {
-    const seconds = Number(
-      values["timeout-seconds"] ?? DEFAULT_TIMEOUT_SECONDS,
-    );
-    if (!Number.isInteger(seconds) || seconds <= 0)
-      throw new ReplayError(USAGE);
-    await replayRelease(repo, parity, {
+  if (values.run)
+    await replayRelease(resolve(values.repo ?? ROOT), parity, {
       warm: !values["no-warm"],
-      timeoutMs: seconds * 1000,
+      timeoutMs: timeoutMs(values["timeout-seconds"]),
       log: (line) => console.log(line),
     });
-  }
   return report(replayProblems(parity, readInventory(parity)), started);
 }
 
