@@ -25,7 +25,7 @@ import {
   helperTimeoutSeconds,
   run,
   tsArgv,
-} from "../../../skills/drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { hostLabel } from "../../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { isRecord } from "../../../shared/guards.ts";

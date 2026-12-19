@@ -4,17 +4,17 @@
  * the fields it writes.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
 import {
   blockedFieldValue,
   resolveBlockedFields,
-} from "../scripts/lib/tracker/jira/blocked-fields.ts";
-import { openClause } from "../scripts/lib/tracker/jira/jql.ts";
-import { parseJiraSettings } from "../scripts/lib/tracker/jira/settings.ts";
+} from "../../../shared/tracker/jira/blocked-fields.ts";
+import { openClause } from "../../../shared/tracker/jira/jql.ts";
+import { parseJiraSettings } from "../../../shared/tracker/jira/settings.ts";
 import { blockedClaimRefusal } from "../scripts/lib/blocked-claim.ts";
-import type { PoolIssue } from "../scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../shared/tracker/port.ts";
 import { jira, routes, SITE } from "./jira-fixtures.ts";
 
 describe("the blocked state's name", () => {

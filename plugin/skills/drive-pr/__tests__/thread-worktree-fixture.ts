@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copyEmptyRepo } from "./scratch-repo-templates.ts";
+import { copyEmptyRepo } from "../../../shared/__tests__/scratch-repo-templates.ts";
 
 /** Give forge integration tests an isolated Git identity and executable directory. */
 export function createThreadWorktree(

@@ -28,7 +28,7 @@ import {
   type OutOfTreeSection,
   outOfTreeSteps,
 } from "../../../../shared/owed-steps.ts";
-import { branchPattern } from "../../../do-item/scripts/lib/dispatch-section.ts";
+import { branchPattern } from "../../../../shared/pickup/dispatch-section.ts";
 import {
   closingKeys,
   mentionedKeys,
@@ -38,14 +38,14 @@ import {
   referencingKeys,
 } from "./work-links.ts";
 import { markdownVisibleTextLines } from "../../../../shared/owed-steps.ts";
-import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
+import { trackerConfigFrom } from "../../../../shared/tracker/config.ts";
 import {
   type IssueKeys,
   issueKeysOf,
   keyFromBranch,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/tracker/keys.ts";
 import { classifyLinks, type ItemLink } from "./links.ts";
-import type { ConfigOrigin } from "./settings.ts";
+import type { ConfigOrigin } from "../../../../shared/followup/settings.ts";
 import { type ScaffoldingHit, scanAddedLines } from "./scaffolding.ts";
 
 export type Mode = "post-merge" | "preview";

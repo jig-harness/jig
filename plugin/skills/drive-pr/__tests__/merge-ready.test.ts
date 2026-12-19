@@ -13,7 +13,7 @@ import {
   readiness,
   readyOrder,
 } from "../scripts/lib/merge-ready.ts";
-import { trustedAutomationOf } from "../scripts/lib/trusted-automation.ts";
+import { trustedAutomationOf } from "../../../shared/drive/trusted-automation.ts";
 import { ok } from "../../../shared/outcome.ts";
 
 const HEAD = "a".repeat(40);

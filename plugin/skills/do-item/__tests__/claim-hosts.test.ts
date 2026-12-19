@@ -12,27 +12,27 @@ import {
   type ClaimResult,
   type ClaimTracker,
   claimIssue,
-} from "../scripts/lib/claim.ts";
+} from "../../../shared/pickup/claim.ts";
 import {
   type ClaimOutcome,
   claimMarkerBody,
   claimOutcomeBody,
   readClaimMarker,
   readClaimOutcome,
-} from "../scripts/lib/claim-marker.ts";
+} from "../../../shared/pickup/claim-marker.ts";
 import {
   CLAIM_LAPSE_MS,
   claimWithMarker,
   RECOVERY_DEADLINE_MS,
   RECOVERY_READS,
   type TokenTracker,
-} from "../scripts/lib/claim-token.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/pickup/claim-token.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { CommentFact, Tracker } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { CommentFact, Tracker } from "../../../shared/tracker/port.ts";
 import {
   githubClaimStore,
   jiraClaimStore,

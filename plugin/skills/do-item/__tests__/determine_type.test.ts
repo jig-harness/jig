@@ -17,16 +17,16 @@ import {
   type TitleConvention,
 } from "../scripts/determine_type.ts";
 import { getIssue } from "../scripts/get_issue.ts";
-import { numberKeys, teamKeys } from "../scripts/lib/tracker/keys.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
 import {
   DEFAULT_ROWS,
   DEFAULT_TYPES,
   depthOf,
   parseWorkTypes,
   unknownRow,
-} from "../scripts/lib/work-types.ts";
+} from "../../../shared/pickup/work-types.ts";
 import { conn, gitHub, issueNode, oneIssue } from "./github-fixtures.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "determine_type.ts");

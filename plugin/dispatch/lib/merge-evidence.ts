@@ -4,7 +4,7 @@ import { isRecord } from "../../shared/guards.ts";
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
-import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { branchPattern } from "../../shared/pickup/dispatch-section.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { Tracked } from "./tick-tracker.ts";
 import { mergeItemKeys } from "../../skills/followup/scripts/lib/work-links.ts";

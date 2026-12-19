@@ -6,10 +6,10 @@
  * the person alone.
  */
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { AssignerUnknown } from "../scripts/lib/tracker/assigner-unknown.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import { LinearApiError } from "../scripts/lib/tracker/linear-transport.ts";
+import { AssignerUnknown } from "../../../shared/tracker/assigner-unknown.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { LinearApiError } from "../../../shared/tracker/linear-transport.ts";
 
 const ASSIGNEE = {
   id: "u-factory",

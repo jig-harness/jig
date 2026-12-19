@@ -10,7 +10,7 @@ import {
   personStopFor,
   restoreIdlePersonStop,
 } from "../scripts/lib/state/person-stop.ts";
-import { fakeForge } from "./ledger-forge-fixtures.ts";
+import { fakeForge } from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 
 function stage() {

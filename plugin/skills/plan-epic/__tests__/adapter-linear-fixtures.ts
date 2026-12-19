@@ -5,7 +5,7 @@
  * the planner's read-backs and its final re-read see what it wrote.
  */
 
-import type { LinearTransport } from "../../do-item/scripts/lib/tracker/linear.ts";
+import type { LinearTransport } from "../../../shared/tracker/linear.ts";
 
 interface FakeState {
   id: string;

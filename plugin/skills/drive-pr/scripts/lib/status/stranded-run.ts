@@ -4,7 +4,7 @@
  * is derived from.
  */
 import { runDriveState } from "../state/client.ts";
-import { reviewerLabel } from "../overlay.ts";
+import { reviewerLabel } from "../../../../../shared/drive/overlay.ts";
 import type { EvaluateContext, StatusReport } from "./evaluate.ts";
 import {
   type CheckRun,

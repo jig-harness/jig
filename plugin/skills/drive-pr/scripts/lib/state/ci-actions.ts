@@ -2,7 +2,7 @@
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redact } from "../../../../../shared/redact.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 
 export interface CiAction {

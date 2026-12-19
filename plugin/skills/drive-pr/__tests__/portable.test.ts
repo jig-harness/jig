@@ -53,6 +53,12 @@ test("collection forwards scope to producer and passes records as data to filter
   expect(result.stdout).toBe("labelled");
 });
 
+test("enumeration runs the real listing command, whose refusal it passes on", async () => {
+  const result = await collectFindings("threads", ["not-a-number"]);
+  expect(result).toMatchObject({ code: 2, stdout: "" });
+  expect(result.stderr).toContain("PR must be a number");
+});
+
 test("the log probe refuses directories and does not create absent logs", () => {
   const root = temp();
   const absent = join(root, "missing.log");

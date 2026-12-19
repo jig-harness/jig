@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { eventProblems } from "../../../plugin/skills/reflect/scripts/lib/events.ts";
+import { eventProblems } from "../../../plugin/shared/reflection/events.ts";
 import { type Answer, fail, ok } from "../../herdr/__tests__/fake.ts";
 import type { RunResult } from "../../herdr/runner.ts";
 import {

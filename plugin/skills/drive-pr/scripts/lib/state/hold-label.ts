@@ -1,5 +1,5 @@
 import { ciHoldTransitions } from "../ci-hold.ts";
-import { ciHoldLabelSetting } from "../overlay.ts";
+import { ciHoldLabelSetting } from "../../../../../shared/drive/overlay.ts";
 import { timelineEvents } from "../pr-timeline.ts";
 
 /** The repository's CI-hold label (`ci.hold_label`), or `null` when it has none. */

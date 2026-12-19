@@ -8,7 +8,7 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { putLock, writeState } from "./state-rows.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 
 for (const args of [[], ["--json"]]) {
   it(`plain listing ${JSON.stringify(args)} does not query the forge for a live held drive`, () => {

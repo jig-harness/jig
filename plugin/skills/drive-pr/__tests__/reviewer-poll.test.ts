@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import {
   DEFAULT_REVIEWER_POLL_MAX_SECONDS,
   reviewerPollSeconds,
-} from "../scripts/lib/status/reviewer-poll.ts";
+} from "../../../shared/drive/status/reviewer-poll.ts";
 
 it("bounds the forge evaluations during the default 1800-second reviewer wait", () => {
   const interval = 30;

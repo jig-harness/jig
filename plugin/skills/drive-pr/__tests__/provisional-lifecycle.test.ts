@@ -15,7 +15,7 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { ExitError } from "../scripts/lib/cli.ts";
+import { ExitError } from "../../../shared/drive/cli.ts";
 import { quotaRearmCause } from "../scripts/lib/driver/rearm.ts";
 import { refuseProvisional } from "../scripts/lib/provisional.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";

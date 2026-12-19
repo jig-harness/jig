@@ -32,7 +32,7 @@ import {
   linkPickupConditions,
 } from "../lib/tick-pickup-conditions.ts";
 import type { TickReceipt } from "../receipts.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 
 let current: World | null = null;
 afterEach(() => {

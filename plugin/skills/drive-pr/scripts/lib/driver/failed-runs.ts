@@ -4,7 +4,7 @@ import {
   createdUnderHold,
   type LabelTransition,
 } from "../ci-hold.ts";
-import { holdLabelPolicy } from "../ci-policy.ts";
+import { holdLabelPolicy } from "../../../../../shared/drive/ci-policy.ts";
 import { timelineEvents } from "../pr-timeline.ts";
 import type { FailedRun } from "../status/workflow-runs.ts";
 import type { FailingStatus } from "../../../../../shared/ci-status.ts";

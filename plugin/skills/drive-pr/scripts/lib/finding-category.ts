@@ -1,4 +1,7 @@
-import { headerOf, SEVERITY_FIELD } from "./severity-formats.ts";
+import {
+  headerOf,
+  SEVERITY_FIELD,
+} from "../../../../shared/drive/severity-formats.ts";
 
 /**
  * Read only the header's first line. Its first `·`-separated field must be a

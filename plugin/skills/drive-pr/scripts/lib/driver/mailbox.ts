@@ -5,7 +5,7 @@ import { foldGateState } from "./../state/mailbox.ts";
 
 import { ackDirective, stopFor } from "./../state/mailbox-stop.ts";
 
-import { isDigits, sleep } from "./../cli.ts";
+import { isDigits, sleep } from "../../../../../shared/drive/cli.ts";
 
 import {
   MAILBOX_POLL_SECONDS,

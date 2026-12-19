@@ -19,7 +19,7 @@ import type { TickReceipt } from "../receipts.ts";
 import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
 import { hostname } from "node:os";
 import { bootId } from "../../shared/liveness.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { tickMarker } from "../lib/followup-marker.ts";
 import {
   account,

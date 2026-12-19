@@ -18,7 +18,7 @@ import {
 } from "./lib/announce.ts";
 import { APPROVAL_WARNING } from "./lib/announce-wording.ts";
 import { basePreservesReview, witnessedReview } from "./lib/carried-review.ts";
-import { isGitSha, runMain } from "./lib/cli.ts";
+import { isGitSha, runMain } from "../../../shared/drive/cli.ts";
 import {
   acquireObservedLock,
   prLockName,
@@ -34,7 +34,7 @@ import {
   gitIdentityEnv,
   run,
   tsArgv,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   claimFloor,
   type Ledger,

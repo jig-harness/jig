@@ -7,7 +7,7 @@
  * Without a bound the child starts and runs plainly.
  */
 import { describe, expect, it } from "bun:test";
-import { run } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { run } from "../../shared/drive/proc.ts";
 import { boundAt, heldChild, type TickBound } from "../lib/sources/bounded.ts";
 
 /** A child that, left alone, outlives every bound this file makes. */

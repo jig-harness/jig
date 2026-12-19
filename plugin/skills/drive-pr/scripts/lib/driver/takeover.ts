@@ -37,9 +37,19 @@
  * stop (the attach, the PR lock) says the holder was stopped and prints the
  * plain re-arm command.
  */
-import { ExitError, fail, isDigits, sleep } from "./../cli.ts";
+import {
+  ExitError,
+  fail,
+  isDigits,
+  sleep,
+} from "../../../../../shared/drive/cli.ts";
 
-import { git, helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import {
+  git,
+  helperTimeoutSeconds,
+  run,
+  tsArgv,
+} from "../../../../../shared/drive/proc.ts";
 
 import type { ClaimDiag } from "./../claim.ts";
 

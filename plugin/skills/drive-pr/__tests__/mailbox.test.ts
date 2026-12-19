@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ExitError } from "../scripts/lib/cli.ts";
+import { ExitError } from "../../../shared/drive/cli.ts";
 import {
   appendDirective,
   appendedSince,

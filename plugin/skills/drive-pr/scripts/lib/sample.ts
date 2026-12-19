@@ -26,11 +26,14 @@ import {
   repositoryAuthorTrust,
   verifyGitHubComments,
 } from "../../../../shared/trusted-authors.ts";
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
 import { sampleCodeScanningSeverity } from "./sample-code-scanning.ts";
-import { type Outcome, qualifyingOutcome } from "./outcome.ts";
-import { ghCall } from "./proc.ts";
+import {
+  type Outcome,
+  qualifyingOutcome,
+} from "../../../../shared/drive/outcome.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { type ThreadAutonomy, threadAutonomy } from "./metrics-autonomy.ts";
 import { parseMs } from "../../../../shared/time.ts";
 

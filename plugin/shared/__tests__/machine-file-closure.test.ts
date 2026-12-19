@@ -125,10 +125,7 @@ test("the closure check names a retiring file reached through a kept one, in eve
 });
 
 test("the do-item start command imports no retiring file itself and reads the machine file through the shared reader", () => {
-  const start = join(
-    REPO,
-    "plugin/skills/do-item/scripts/lib/start-command.ts",
-  );
+  const start = join(REPO, "plugin/shared/pickup/start-command.ts");
   // Its claim path still reaches the dispatcher through other kept files, so
   // the check covers the file's own imports, not its whole closure.
   const direct = [...readFileSync(start, "utf8").matchAll(SPECIFIER)]

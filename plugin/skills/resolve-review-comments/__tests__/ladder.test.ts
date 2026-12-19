@@ -30,7 +30,7 @@ import {
   loadLadder,
   resolveStance,
   validateLadder,
-} from "../scripts/lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 import { interpretRoundResult } from "../scripts/triage-ladder.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "triage-ladder.ts");

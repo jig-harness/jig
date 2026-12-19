@@ -8,18 +8,21 @@
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../scripts/lib/tracker/facets/config.ts";
-import { markdownToAdf } from "../scripts/lib/tracker/jira/adf.ts";
-import type { TokenRun } from "../scripts/lib/tracker/jira/credential.ts";
-import { type Client, jiraClient } from "../scripts/lib/tracker/jira/client.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
-import { jiraTracker } from "../scripts/lib/tracker/jira/tracker.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import { markdownToAdf } from "../../../shared/tracker/jira/adf.ts";
+import type { TokenRun } from "../../../shared/tracker/jira/credential.ts";
+import {
+  type Client,
+  jiraClient,
+} from "../../../shared/tracker/jira/client.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
+import { jiraTracker } from "../../../shared/tracker/jira/tracker.ts";
 import type {
   JiraRequest,
   JiraTransport,
-} from "../scripts/lib/tracker/jira/transport.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/jira/transport.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 
 export const SITE = "https://example.atlassian.net";
 

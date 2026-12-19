@@ -27,7 +27,7 @@ import { byCode } from "./order.ts";
 import { DriftError } from "./drift.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
-import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../../shared/tracker/port.ts";
 import {
   computeChangeset,
   liveEdges,

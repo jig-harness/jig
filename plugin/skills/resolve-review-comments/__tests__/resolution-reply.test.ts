@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -99,20 +105,67 @@ describe.skipIf(process.platform === "win32")(
       const r = runScript("resolve-thread.ts", ["PRRT_x"], fix);
       expectSpawnExit({ ...r, exitCode: r.code }, 0);
     });
-    for (const brokenSibling of [false, true]) {
-      it(`keeps standalone strict and refuses a broken sibling: ${brokenSibling}`, () => {
+    it("keeps standalone strict with no sibling drive", () => {
+      const fix = writeFixture({});
+      const skills = join(fix.dir, "plugin", "skills");
+      const scripts = copySkillScripts(skills);
+      writeThread(fix.dir, true, confirmation);
+      const r = runScript("resolve-thread.ts", ["PRRT_x"], fix, {
+        scriptsRoot: scripts,
+      });
+      expectSpawnExit({ ...r, exitCode: r.code }, 6);
+    });
+    const incompleteDrives: ReadonlyArray<
+      readonly [string, (drive: string) => void]
+    > = [
+      ["root only", (drive) => mkdirSync(drive, { recursive: true })],
+      [
+        "empty scripts directory",
+        (drive) => mkdirSync(join(drive, "scripts"), { recursive: true }),
+      ],
+      [
+        "scripts as a file",
+        (drive) => {
+          mkdirSync(drive, { recursive: true });
+          writeFileSync(join(drive, "scripts"), "not a directory\n");
+        },
+      ],
+      [
+        "dangling scripts link",
+        (drive) => {
+          mkdirSync(drive, { recursive: true });
+          symlinkSync(join(drive, "missing"), join(drive, "scripts"));
+        },
+      ],
+    ];
+    for (const [name, breakDrive] of incompleteDrives) {
+      it(`keeps standalone strict and refuses a broken sibling: ${name}`, () => {
         const fix = writeFixture({});
         const skills = join(fix.dir, "plugin", "skills");
         const scripts = copySkillScripts(skills);
-        if (brokenSibling)
-          mkdirSync(join(skills, "drive-pr"), { recursive: true });
+        breakDrive(join(skills, "drive-pr"));
         writeThread(fix.dir, true, confirmation);
         const r = runScript("resolve-thread.ts", ["PRRT_x"], fix, {
           scriptsRoot: scripts,
         });
-        expectSpawnExit({ ...r, exitCode: r.code }, brokenSibling ? 1 : 6);
+        expectSpawnExit({ ...r, exitCode: r.code }, 1);
       });
     }
+    it("enables the exception for a complete sibling drive", () => {
+      const fix = writeFixture({});
+      const skills = join(fix.dir, "plugin", "skills");
+      const scripts = copySkillScripts(skills);
+      mkdirSync(join(skills, "drive-pr", "scripts"), { recursive: true });
+      writeFileSync(
+        join(skills, "drive-pr", "scripts", "drive.ts"),
+        "export {};\n",
+      );
+      writeThread(fix.dir, true, confirmation);
+      const r = runScript("resolve-thread.ts", ["PRRT_x"], fix, {
+        scriptsRoot: scripts,
+      });
+      expectSpawnExit({ ...r, exitCode: r.code }, 0);
+    });
     for (const newFinding of [false, true]) {
       it(`uses the canonical chat acknowledgement rule: finding=${newFinding}`, () => {
         const fix = writeFixture({});

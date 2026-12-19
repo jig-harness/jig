@@ -1,5 +1,5 @@
 import { type LabelTransition, mutationProven } from "./ci-hold.ts";
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import {
   type HoldReadFailure,
   readPrSnapshot,

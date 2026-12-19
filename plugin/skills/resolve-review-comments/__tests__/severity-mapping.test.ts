@@ -33,7 +33,7 @@ import {
   SEVERITY_UNKNOWN,
   type SeverityMapping,
   validateLadder,
-} from "../scripts/lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 
 async function shippedMapping(): Promise<SeverityMapping> {
   const loaded = await loadLadder(defaultConfigPath());

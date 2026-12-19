@@ -1,8 +1,5 @@
 /** Shared tracker world for epic admission and blocker tests. */
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { readServedPickups } from "../lib/sources/served.ts";

@@ -5,7 +5,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dump as pinnedDump } from "js-yaml";
-import { type Catalog, validateCatalog } from "../scripts/lib/catalog.ts";
+import {
+  type Catalog,
+  validateCatalog,
+} from "../../../shared/change-areas/catalog.ts";
 import {
   defaultValidation,
   foldGenerated,

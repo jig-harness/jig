@@ -45,7 +45,7 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redactReportText } from "../../../../../shared/closing-report.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 import { probeStopOf } from "../status/probe-stop.ts";

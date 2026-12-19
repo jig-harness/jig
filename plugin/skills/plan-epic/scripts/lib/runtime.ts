@@ -6,13 +6,13 @@
  */
 
 import { currentMs } from "../../../../shared/time.ts";
-import { trackerConfig } from "../../../do-item/scripts/lib/tracker/config.ts";
-import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
+import { trackerConfig } from "../../../../shared/tracker/config.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
 import {
   ANY_KEY_SOURCE,
   issueKeysOrNull,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
-import { executionPlanBlock } from "../../../do-item/scripts/select_execution_issue.ts";
+} from "../../../../shared/tracker/keys.ts";
+import { executionPlanBlock } from "../../../../shared/pickup/execution-plan-block.ts";
 import { runOpsCheck, type OpsRunner } from "./ops-check.ts";
 import type { OpsCheck } from "./model.ts";
 import { defaultStartEvidence, type StartEvidence } from "./start-evidence.ts";

@@ -29,7 +29,7 @@ import {
   loadCatalog,
   readCatalogFile,
   validateCatalog,
-} from "./catalog.ts";
+} from "../../../../shared/change-areas/catalog.ts";
 import {
   type CheckContext,
   checkCatalog,
@@ -60,7 +60,7 @@ import {
   type GitEvent,
   type GitRunner,
   matchSeedAreas,
-} from "./resolve.ts";
+} from "../../../../shared/change-areas/resolve.ts";
 
 /** What a composer supplies to `runCli`. */
 export interface CliOptions {

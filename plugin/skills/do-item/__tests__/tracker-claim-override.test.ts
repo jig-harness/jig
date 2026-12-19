@@ -15,11 +15,11 @@ import {
   OVERRIDE_CONSEQUENCE,
   overrideAttemptsIn,
   overrideMarkerLine,
-} from "../scripts/lib/blocker-override.ts";
+} from "../../../shared/pickup/blocker-override.ts";
 import {
   claimMarkerBody,
   readClaimMarker,
-} from "../scripts/lib/claim-marker.ts";
+} from "../../../shared/pickup/claim-marker.ts";
 import { type Blocker, cli } from "./claim-cli.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "preflight-fixture.ts");

@@ -13,7 +13,11 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { errnoCode } from "../../../../shared/errors.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "./proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../shared/drive/proc.ts";
 
 /** The drive's working directory, as the path git is asked about. */
 export const CONTEXT_PATH = ".context/";

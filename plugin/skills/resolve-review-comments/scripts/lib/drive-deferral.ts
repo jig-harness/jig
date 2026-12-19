@@ -1,7 +1,7 @@
 import { filedByLine } from "../../../../shared/issue-provenance.ts";
 import { JigError } from "../../../../shared/outcome.ts";
-import { TrackerRequestError } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { TrackerConfigError } from "../../../do-item/scripts/lib/tracker/config-error.ts";
+import { TrackerRequestError } from "../../../../shared/tracker/port.ts";
+import { TrackerConfigError } from "../../../../shared/tracker/config-error.ts";
 import { deferInPr, type DeferInPrArgs } from "../defer-in-pr.ts";
 import type { PrBodyForge } from "./pr-body.ts";
 

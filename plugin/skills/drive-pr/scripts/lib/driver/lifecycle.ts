@@ -20,7 +20,7 @@ import {
   type WindowsTreeState,
 } from "./../../../../../shared/process-tree.ts";
 
-import { fail } from "./../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 
 import { mkdirSync } from "node:fs";
 

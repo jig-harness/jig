@@ -17,7 +17,7 @@
  */
 import { dirname, join } from "node:path";
 import { currentIso, currentMs } from "../../../../../shared/time.ts";
-import { fail, shellQuote } from "../cli.ts";
+import { fail, shellQuote } from "../../../../../shared/drive/cli.ts";
 import {
   maxTotalRoundsSetting,
   maxWallClockHoursSetting,

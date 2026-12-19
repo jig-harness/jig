@@ -101,7 +101,7 @@ implementer routing derives its tier from item facts instead.
 ### Complexity tiers
 
 The tier comes from the item's type and size and the repository's complex
-flags, by one table kept as data in `plugin/skills/do-item/scripts/lib/routing.ts`:
+flags, by one table kept as data in `plugin/shared/pickup/routing.ts`:
 
 | The item | Tier |
 | --- | --- |

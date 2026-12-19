@@ -51,8 +51,8 @@ import {
   readyOrder,
   type WaitsOn,
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
-import { defaultReviewerCheckFor } from "../../skills/drive-pr/scripts/lib/overlay.ts";
-import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+import { defaultReviewerCheckFor } from "../../shared/drive/overlay.ts";
+import { trustedAutomationOf } from "../../shared/drive/trusted-automation.ts";
 import type { PullDiff } from "../../skills/drive-pr/scripts/lib/pull-diff.ts";
 import { isNeed } from "./line.ts";
 import {

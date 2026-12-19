@@ -2,9 +2,9 @@
  * Whether config-fit can ask the configured tracker anything.
  */
 
-import type { TrackerConfig } from "../../../do-item/scripts/lib/tracker/config.ts";
-import { knownAdapters } from "../../../do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOf } from "../../../do-item/scripts/lib/tracker/keys.ts";
+import type { TrackerConfig } from "../../../../shared/tracker/config.ts";
+import { knownAdapters } from "../../../../shared/tracker/index.ts";
+import { issueKeysOf } from "../../../../shared/tracker/keys.ts";
 
 /**
  * `false` only when a known adapter's key shape is unknown (a Linear tracker

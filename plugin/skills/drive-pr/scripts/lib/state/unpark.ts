@@ -14,7 +14,7 @@
  * mutation. A review thread already resolved on GitHub is removed without a
  * human verdict.
  */
-import { fail, readStdinAll } from "../cli.ts";
+import { fail, readStdinAll } from "../../../../../shared/drive/cli.ts";
 import type { DriveState, ParkedItem } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 import {

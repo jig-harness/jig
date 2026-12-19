@@ -12,7 +12,7 @@
 
 import { swallow } from "../../../../shared/errors.ts";
 import { isTrustedTrackerAssociation } from "../../../../shared/trusted-authors.ts";
-import type { IssueComment } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { IssueComment } from "../../../../shared/tracker/port.ts";
 
 /** What a marker says. `issue` marks the record, `destination` the filed follow-up epic, `retracted` a refused move. */
 export interface MoveMarker {

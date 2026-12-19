@@ -1,4 +1,8 @@
-import { git, gitCallTimeoutSeconds, unconcludedGitOpMarker } from "./proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  unconcludedGitOpMarker,
+} from "../../../../shared/drive/proc.ts";
 
 /**
  * Is the worktree clean, right now? Called at the up-front pass and again at

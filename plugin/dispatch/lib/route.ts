@@ -14,7 +14,7 @@ import { resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { run } from "../../shared/proc.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import {
   type HarnessName,
   harnessOrDefault,

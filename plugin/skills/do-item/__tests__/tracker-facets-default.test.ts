@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
 import {
   candidateFor,
   DETECTION_TTL_MS,
@@ -11,9 +11,9 @@ import {
   type Evidence,
   fileDetectionCache,
   select,
-} from "../scripts/lib/tracker/facets/detect.ts";
-import type { Facet } from "../scripts/lib/tracker/port.ts";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/facets/detect.ts";
+import type { Facet } from "../../../shared/tracker/port.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
 import {
   type Call,
   conn,

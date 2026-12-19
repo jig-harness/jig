@@ -50,7 +50,7 @@ import {
   type TrustVerdict,
   trustedEntryFor,
   trustVerdict,
-} from "./trusted-automation.ts";
+} from "../../../../shared/drive/trusted-automation.ts";
 
 export const LANES = ["merge-now", "approve-first", "update-next"] as const;
 export type Lane = (typeof LANES)[number];

@@ -3,7 +3,7 @@ import type {
   Assigner,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { ServedView } from "./served-reads.ts";
 import type { FacetBound } from "./tracker-facets.ts";
 import { ended, within } from "./bounded.ts";

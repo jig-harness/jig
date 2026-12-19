@@ -9,7 +9,7 @@ import {
   ghRunFailure,
 } from "../../shared/outbound/github.ts";
 import { currentMs } from "../../shared/time.ts";
-import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghCall } from "../../shared/drive/proc.ts";
 import { asUnread, refused, unreadable } from "./merge-transport-app.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";

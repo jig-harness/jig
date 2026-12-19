@@ -23,7 +23,7 @@ import {
 import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { failureText } from "../../shared/failure-text.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { byCodeUnit } from "../../shared/code-unit-order.ts";
 import type { EpicsReading } from "./progress-review-digest.ts";
 

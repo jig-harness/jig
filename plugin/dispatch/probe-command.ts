@@ -60,8 +60,8 @@ import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
 import { jiraProbeMs } from "./lib/probe-config.ts";
 import { failureText } from "../shared/failure-text.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
-import { trackerConfigOf } from "../skills/do-item/scripts/lib/dispatch-section.ts";
-import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
+import { trackerConfigOf } from "../shared/pickup/dispatch-section.ts";
+import { openTracker } from "../shared/tracker/index.ts";
 import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */

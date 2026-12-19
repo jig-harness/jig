@@ -17,26 +17,26 @@ import {
   failingAsError,
   parseArgs,
   runEntry,
-} from "../../do-item/scripts/lib/cli.ts";
+} from "../../../shared/pickup/cli.ts";
 import type { EpicVerdict } from "../../../shared/epic-closure.ts";
 import {
   epicKeyOf,
   type IntegrationReader,
   readAcceptance,
   type SnapshotOptions,
-} from "../../do-item/scripts/lib/epic-acceptance.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
 import {
   entriesAt,
   fetchIntegrationHead,
-} from "../../do-item/scripts/lib/epic-sweep-branch.ts";
+} from "../../../shared/pickup/epic-sweep-branch.ts";
 import {
   EpicSweepError,
   readScopes,
   type ScopeAssessment,
-} from "../../do-item/scripts/lib/epic-sweep-plan.ts";
-import { ownTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/pickup/epic-sweep-plan.ts";
+import { ownTrackerConfig } from "../../../shared/tracker/config.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { issueKeysOf } from "../../../shared/tracker/keys.ts";
 import { type PostTracker, parseVerdict, postVerdict } from "./lib/post.ts";
 
 const USAGE =

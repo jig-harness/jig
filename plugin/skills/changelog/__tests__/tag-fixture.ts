@@ -2,7 +2,7 @@ import type {
   CommitCheck,
   Hosting,
   RequiredCheck,
-} from "../scripts/hosting.ts";
+} from "../../../shared/changelog/hosting.ts";
 import { type PlanSources, planTags, type TagPlan } from "../scripts/tag.ts";
 import { git, jigYaml, repository, temporary } from "./scratch.ts";
 

@@ -6,9 +6,9 @@
  * time, since a new comment changes that time: an unchanged item is not read
  * again.
  */
-import { readClaimMarker } from "../../../skills/do-item/scripts/lib/claim-marker.ts";
+import { readClaimMarker } from "../../../shared/pickup/claim-marker.ts";
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { failureText } from "../../../shared/failure-text.ts";
 import {

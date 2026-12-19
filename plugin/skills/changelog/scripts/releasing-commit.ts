@@ -1,7 +1,10 @@
 /** Read the original releasing commit of a single tag without planning any other release. */
-import { integrationBranch, remoteRef } from "./branches.ts";
-import { configAtBase, resolve } from "./config.ts";
-import { fileAt } from "./notes-dir.ts";
+import {
+  integrationBranch,
+  remoteRef,
+} from "../../../shared/changelog/branches.ts";
+import { configAtBase, resolve } from "../../../shared/changelog/config.ts";
+import { fileAt } from "../../../shared/changelog/notes-dir.ts";
 import { configuredChecks, refuseShallow, releasingCommits } from "./tag.ts";
 
 export interface ReleasingCommit {

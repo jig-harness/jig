@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   assignVerified,
   type AssigneeChange,
-} from "../scripts/lib/tracker/assign-verified.ts";
+} from "../../../shared/tracker/assign-verified.ts";
 
 function world(visibleAfter: number, race = false) {
   let now = 0;

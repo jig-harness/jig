@@ -21,7 +21,7 @@
  *   no marker of this pull request was put there by a person and is left.
  *
  * This module is pure: what to do with one item, the comment, the marker.
- * The writers read and write the tracker (`do-item/scripts/lib/blocked-move.ts`).
+ * The writers read and write the tracker (`shared/pickup/blocked-move.ts`).
  */
 import type { Projected } from "./projection.ts";
 

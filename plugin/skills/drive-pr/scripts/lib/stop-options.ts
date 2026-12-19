@@ -1,5 +1,5 @@
 /** Operator-stop options and the acquisition-bound intent persisted before shutdown. */
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import type { ClaimDiag } from "./claim.ts";
 import { withLedgerWriteLock } from "./state/ledger-write-lock.ts";
 import {

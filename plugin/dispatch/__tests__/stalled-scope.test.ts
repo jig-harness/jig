@@ -6,11 +6,8 @@
 import { describe, expect, it } from "bun:test";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
-import { claimMarkerBody } from "../../skills/do-item/scripts/lib/claim-marker.ts";
-import type {
-  CommentFact,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { claimMarkerBody } from "../../shared/pickup/claim-marker.ts";
+import type { CommentFact, Tracker } from "../../shared/tracker/port.ts";
 import type { LaunchRecord, ReadRecord } from "../lib/launches.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { type PickupInput, planPickups } from "../lib/plan-pickups.ts";

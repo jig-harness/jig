@@ -4,7 +4,10 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { dbPathFor } from "../scripts/lib/state/db.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import { SCRIPTS, fakeForge } from "./ledger-forge-fixtures.ts";
+import {
+  SCRIPTS,
+  fakeForge,
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { retainedCiHold, writeState } from "./state-rows.ts";
 

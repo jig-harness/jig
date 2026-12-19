@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   readExecutionPlan,
   renderExecutionPlan,
-} from "../../do-item/scripts/lib/execution-plan.ts";
+} from "../../../shared/pickup/execution-plan.ts";
 import { executionPlan } from "../scripts/lib/execution-plan.ts";
 import type { Child, OpsCheck, Plan, Snapshot } from "../scripts/lib/model.ts";
 import { checkPlan, parsePlan } from "../scripts/lib/plan.ts";

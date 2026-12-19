@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { matches, toJsonSchema } from "../../../shared/shapes.ts";
-import { REFLECTION_EVENT_SHAPE } from "../scripts/lib/event-shapes.ts";
-import { eventText, newId, parseEvent } from "../scripts/lib/events.ts";
+import { REFLECTION_EVENT_SHAPE } from "../../../shared/reflection/event-shapes.ts";
+import {
+  eventText,
+  newId,
+  parseEvent,
+} from "../../../shared/reflection/events.ts";
 import { sampleFinding } from "../scripts/store-contract.ts";
 
 describe("reflection event output shape", () => {

@@ -7,7 +7,10 @@ import {
   removeDriverRecord,
   writeDriverRecord,
 } from "../scripts/lib/ledger-stop.ts";
-import { unconcludedGitOpMarker, gitIdentityEnv } from "../scripts/lib/proc.ts";
+import {
+  unconcludedGitOpMarker,
+  gitIdentityEnv,
+} from "../../../shared/drive/proc.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { writeState } from "./state-rows.ts";

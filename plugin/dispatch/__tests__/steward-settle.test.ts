@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok } from "../../shared/outcome.ts";
-import { numberKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys } from "../../shared/tracker/keys.ts";
 import type {
   CanonicalState,
   Issue,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { stationDecision } from "../lib/line-station.ts";

@@ -17,8 +17,9 @@ import {
   type FakeForge,
   fakeForge,
   forgeComment,
-  ledgerBody,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
+
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { putLock } from "./state-rows.ts";
 
