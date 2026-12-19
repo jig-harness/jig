@@ -1,0 +1,153 @@
+import type { ErrorEnvelope } from "@jig/protocol/contract";
+import {
+  type BrowserCalls,
+  browser,
+  createClient,
+  type Wire,
+} from "@jig/protocol/bindings/browser";
+
+type Route =
+  | "viewer.hello"
+  | "viewer.snapshot"
+  | "viewer.changes"
+  | "work.list"
+  | "work.show"
+  | "receipt.get"
+  | "thread.get";
+
+type Reply<N extends Route> = Exclude<BrowserCalls[N]["reply"], ErrorEnvelope>;
+
+const limits: Record<
+  Route,
+  readonly [timeoutMs: number, responseBytes: number]
+> = {
+  "viewer.hello": [2_000, 16_384],
+  "viewer.snapshot": [5_000, 4_194_304],
+  "viewer.changes": [40_000, 4_194_304],
+  "work.list": [5_000, 1_048_576],
+  "work.show": [5_000, 1_048_576],
+  "receipt.get": [2_000, 524_288],
+  "thread.get": [5_000, 1_048_576],
+};
+
+export class ViewerError extends Error {
+  readonly code: string;
+  readonly traceId: string | undefined;
+  readonly retryMs: number | undefined;
+
+  constructor(code: string, traceId?: string, retryMs?: number) {
+    super(code);
+    this.code = code;
+    this.traceId = traceId;
+    this.retryMs = retryMs;
+  }
+}
+
+export type ViewerTransport = (
+  wire: Wire,
+  headers: Headers,
+  signal: AbortSignal,
+) => Promise<Response>;
+
+function send(
+  wire: Wire,
+  headers: Headers,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(wire.path, {
+    method: wire.method,
+    body: wire.body,
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    headers,
+    signal,
+  });
+}
+
+async function boundedBody(response: Response, limit: number): Promise<string> {
+  if (!response.body) return "";
+  let bytes = 0;
+  let body = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    if (bytes > limit) throw new ViewerError("payload-too-large");
+    body += decoder.decode(chunk, { stream: true });
+  }
+  return body + decoder.decode();
+}
+
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export class ViewerProtocol {
+  readonly #transport: ViewerTransport;
+
+  constructor(transport: ViewerTransport = send) {
+    this.#transport = transport;
+  }
+
+  async read<N extends Route>(
+    kind: N,
+    payload: BrowserCalls[N]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Reply<N>> {
+    const [timeoutMs, responseBytes] = limits[kind];
+    const id = `r-${randomHex(16)}`;
+    const headers = new Headers({
+      "content-type": "application/json",
+      traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
+    });
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    let status: number | undefined;
+    const client = createClient(
+      browser,
+      { versions: [1], capabilities },
+      async (wire) => {
+        const response = await this.#transport(wire, headers, deadline);
+        status = response.status;
+        return boundedBody(response, responseBytes);
+      },
+      { listener: "auth" },
+    );
+    const request = { kind, v: 1, id, payload } as BrowserCalls[N]["request"];
+    const result = await client.call(kind, request);
+    deadline.throwIfAborted();
+    if (!result.ok) {
+      const code =
+        status === 401 || status === 403 ? "unauthorized" : result.code;
+      throw new ViewerError(code);
+    }
+    const answer = result.message;
+    if (
+      answer.replyTo !== id &&
+      !(answer.kind === "error" && !answer.replyTo)
+    ) {
+      throw new ViewerError("invalid-reply");
+    }
+    if (answer.kind === "error") {
+      throw new ViewerError(
+        answer.payload.code,
+        answer.meta?.traceId ?? answer.payload.traceId,
+        answer.payload.retryMs ?? answer.meta?.retryMs ?? undefined,
+      );
+    }
+    if (status === undefined || status < 200 || status >= 300) {
+      throw new ViewerError(
+        status === 401 || status === 403 ? "unauthorized" : "invalid-reply",
+      );
+    }
+    return answer as Reply<N>;
+  }
+}
+
+export function diagnostic(error: unknown, fallback: string): string {
+  return error instanceof ViewerError && error.traceId
+    ? `${fallback} Trace ${error.traceId}.`
+    : fallback;
+}

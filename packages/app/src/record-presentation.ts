@@ -1,0 +1,250 @@
+import type {
+  ApprovalEvidence,
+  ViewerApproval,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import { h, link, sourceLink, timestamp, words } from "./dom.ts";
+import type { LiveState } from "./live-viewer.ts";
+import { currentApproval, mergeStatus } from "./merge-evidence.ts";
+
+export function recordId(row: ViewerRowUpdate): string {
+  return (
+    [
+      row.issueKey,
+      row.prNumber === undefined ? undefined : `PR #${row.prNumber}`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || row.workId
+  );
+}
+
+export function statusBadges(row: ViewerRowUpdate, now: number): HTMLElement {
+  const merge = mergeStatus(row, now);
+  const tags = h(
+    "div",
+    "badges",
+    row.workflowState && h("span", "tag", words(row.workflowState)),
+    row.driveState && h("span", "tag execution", words(row.driveState)),
+    merge &&
+      h(
+        "span",
+        `tag ${merge}`,
+        merge === "ready"
+          ? "Ready to merge"
+          : merge === "blocked"
+            ? "Merge blocked"
+            : "Checking",
+      ),
+  );
+  if (!row.workflowState && !row.driveState && !merge) {
+    tags.append(h("span", "tag", words(row.state)));
+  }
+  for (const kind of row.blockerKinds ?? [])
+    tags.append(h("span", "tag blocked", words(kind)));
+  return tags;
+}
+
+type PullFacts = Pick<
+  ViewerRowUpdate,
+  | "author"
+  | "requestedReviewers"
+  | "isDraft"
+  | "mergeableState"
+  | "ciStatus"
+  | "commentCount"
+  | "unresolvedThreadCount"
+  | "additions"
+  | "deletions"
+  | "changedFiles"
+>;
+
+export function pullFacts(row: PullFacts): HTMLElement {
+  const list = h("ul", "inline-facts");
+  function fact(text: string, style = "") {
+    list.append(h("li", style, text));
+  }
+  if (row.isDraft) fact("Draft");
+  if (row.author) fact(`By ${row.author}`);
+  if (row.requestedReviewers?.length)
+    fact(`Review requested from ${row.requestedReviewers.join(", ")}`);
+  if (row.mergeableState) fact(`Mergeability ${row.mergeableState}`);
+  if (row.ciStatus)
+    fact(`Checks ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
+  if (row.commentCount !== undefined) fact(`${row.commentCount} comments`);
+  if (row.unresolvedThreadCount !== undefined)
+    fact(`${row.unresolvedThreadCount} unresolved`);
+  if (row.additions !== undefined) fact(`+${row.additions}`, "good mono");
+  if (row.deletions !== undefined) fact(`−${row.deletions}`, "bad mono");
+  if (row.changedFiles !== undefined) fact(`${row.changedFiles} files`);
+  list.hidden = list.childElementCount === 0;
+  return list;
+}
+
+function approvalFresh(
+  approval: ViewerApproval,
+  row: ViewerRowUpdate,
+  state: LiveState,
+  committed: boolean,
+): boolean {
+  return (
+    committed &&
+    state.phase === "live" &&
+    row.checking !== true &&
+    row.mergeReadiness !== "checking" &&
+    approval.observedAtMs <= state.now &&
+    approval.expiresAtMs != null &&
+    approval.expiresAtMs > state.now
+  );
+}
+
+const jigReasons: Record<ViewerApproval["jigReason"], string> = {
+  "review-witness": "Jig needs a human review of this commit",
+  author: "Jig needs author approval",
+  both: "Jig needs a human review and author approval",
+  none: "Jig approval pending",
+  unknown: "Jig approval pending",
+};
+
+export function approvalSummary(
+  row: ViewerRowUpdate,
+  state: LiveState,
+  committed: boolean,
+): HTMLElement | undefined {
+  const approval = currentApproval(row);
+  if (!approval) return undefined;
+  if (!approvalFresh(approval, row, state, committed)) {
+    return h(
+      "p",
+      "approval muted",
+      "Approval evidence stale · observed ",
+      timestamp(approval.observedAtMs),
+    );
+  }
+  const forge =
+    approval.forgeDecision === "approved"
+      ? "Forge approved"
+      : `Forge review ${approval.forgeDecision.replaceAll("-", " ")}`;
+  const summary = h("p", "approval", forge);
+  if (approval.jigRequirement === "pending")
+    summary.append(" · ", jigReasons[approval.jigReason]);
+  if (
+    approval.approvalWait === "only-blocker" &&
+    approval.blockersComplete &&
+    approval.coverage === "complete"
+  )
+    summary.append(" · Only approval remains");
+  else if (approval.approvalWait === "concurrent")
+    summary.append(" · Other checks pending");
+  if (approval.coverage !== "complete") summary.append(" · Partial evidence");
+  return summary;
+}
+
+function approvalEvent(
+  event: ApprovalEvidence["events"][number],
+  head: string,
+): HTMLLIElement {
+  const sha =
+    "reviewedHeadSha" in event
+      ? event.reviewedHeadSha
+      : "requestedHeadSha" in event
+        ? event.requestedHeadSha
+        : null;
+  return h(
+    "li",
+    "",
+    h("strong", "", words(event.action)),
+    "reviewerId" in event ? ` · ${event.reviewerId}` : "",
+    "actorId" in event ? ` · ${event.actorId}` : "",
+    " · ",
+    timestamp(event.occurredAtMs),
+    sha && h("code", "", ` ${sha.slice(0, 12)}`),
+    sha && sha !== head ? " · Earlier commit" : "",
+  );
+}
+
+export function approvalTimeline(
+  row: ViewerRowUpdate,
+  evidence: ApprovalEvidence,
+): HTMLElement {
+  const approval = currentApproval(row);
+  const base = approval?.target ?? row.mergeTarget;
+  const panel = h("section", "detail-section", h("h3", "", "Approval history"));
+  if (
+    !base ||
+    base.baseRef !== evidence.baseRef ||
+    (approval && approval.forgeDecision !== evidence.forgeDecision)
+  ) {
+    panel.append(h("p", "muted", "Approval history unavailable."));
+    return panel;
+  }
+  if (
+    evidence.coverage !== "complete" ||
+    evidence.historySnapshot?.complete === false
+  ) {
+    panel.append(h("p", "notice", "Approval history is incomplete."));
+  }
+  panel.append(
+    evidence.events.length
+      ? h(
+          "ol",
+          "activity",
+          ...evidence.events.map((event) => approvalEvent(event, base.headSha)),
+        )
+      : h("p", "muted", "No recorded approval events."),
+  );
+  return panel;
+}
+
+export function linkedRecords(row: ViewerRowUpdate): HTMLElement {
+  const portion = h("section", "detail-section linked-records");
+  if (row.linkedIssues?.length) {
+    const list = h("ul", "link-list");
+    for (const issue of row.linkedIssues) {
+      list.append(
+        h(
+          "li",
+          "",
+          sourceLink(issue.issueKey, issue.url),
+          issue.title && h("span", "", issue.title),
+          h("span", "tag", words(issue.linkSource)),
+          issue.workflowState && h("span", "muted", words(issue.workflowState)),
+          issue.labels?.length
+            ? h("p", "labels", issue.labels.join(" · "))
+            : undefined,
+        ),
+      );
+    }
+    portion.append(h("h3", "", "Linked issues"), list);
+  }
+  if (row.linkedPulls?.length) {
+    const list = h("ul", "link-list");
+    for (const pull of row.linkedPulls) {
+      list.append(
+        h(
+          "li",
+          "",
+          sourceLink(`${pull.repoId} #${pull.prNumber}`, pull.url),
+          pull.title && h("span", "", pull.title),
+          h("span", "tag", words(pull.linkSource)),
+          h("span", "muted", words(pull.state)),
+          pullFacts(pull),
+          pull.labels?.length
+            ? h("p", "labels", pull.labels.join(" · "))
+            : undefined,
+        ),
+      );
+    }
+    portion.append(h("h3", "", "Linked pull requests"), list);
+  }
+  portion.hidden = portion.childElementCount === 0;
+  return portion;
+}
+
+export function recordTitle(
+  row: ViewerRowUpdate,
+  href: string,
+): HTMLAnchorElement {
+  const anchor = link(row.title ?? recordId(row), href, "record-title");
+  anchor.dataset.focus = row.workId;
+  return anchor;
+}

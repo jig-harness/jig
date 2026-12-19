@@ -177,8 +177,9 @@ release.
 
 ## The install test
 
-`artifact-check.ts` holds a built artifact to an explicit file list (`main.js`,
-`package.json`) of regular files and no directories, rejects a manifest with
+`artifact-check.ts` holds a built artifact to an explicit file list of regular files
+and no directories. The app adds `relay.html`, `relay.js` and `styles.css` to
+the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;

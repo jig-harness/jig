@@ -30,7 +30,7 @@ import {
 } from "../../packages/protocol/src/contract/index.ts";
 import { isRecord } from "../../lib/record.ts";
 import { artifactProblems, installAndRun } from "../packages/artifact-check.ts";
-import { buildPackage } from "../packages/build-package.ts";
+import { artifactFiles, buildPackage } from "../packages/build-package.ts";
 import {
   definitionSamples,
   reportResult,
@@ -123,6 +123,7 @@ class Stage {
     const results = new Map<string, Outcome[]>();
     for (const [program, steps] of this.steps) {
       const run = installAndRun(dists.get(program) as string, root, {
+        expected: artifactFiles(program),
         input: JSON.stringify(steps),
       });
       failures.push(...run.problems.map((p) => `${program}: ${p}`));
@@ -641,13 +642,19 @@ function inspect(
   failures: string[],
 ): void {
   const texts = new Map(
-    [...dists].map(([p, d]) => [p, readFileSync(join(d, "main.js"), "utf8")]),
+    [...dists].map(([p, d]) => [
+      p,
+      artifactFiles(p)
+        .map((file) => readFileSync(join(d, file), "utf8"))
+        .join("\n"),
+    ]),
   );
   for (const [program, dist] of dists) {
     failures.push(
-      ...artifactProblems(dist, { forbiddenPaths: [root] }).map(
-        (p) => `${program}: ${p}`,
-      ),
+      ...artifactProblems(dist, {
+        expected: artifactFiles(program),
+        forbiddenPaths: [root],
+      }).map((p) => `${program}: ${p}`),
     );
     if (program !== HUB)
       failures.push(...foreignProblems(plan, program, texts));
