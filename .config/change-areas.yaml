@@ -847,6 +847,7 @@ areas:
       - outputs:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
+          - "formal/vectors/hub-admission.json"
         source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
@@ -856,7 +857,9 @@ areas:
           implementation (by tools/formal/); the delegated-merge vectors are
           checked for freshness alone. Skips
           with a warning locally when lake is absent; CI enforces freshness
-          with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+          with JIG_REQUIRE_LEAN=1 in the formal-proofs job. The hub-admission
+          vectors, whose hub has no implementation yet, are checked against
+          their safety facts instead.
 
   protocol:
     title: "The Jig Protocol: its chapters and their generator"

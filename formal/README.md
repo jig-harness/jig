@@ -9,8 +9,12 @@ deleted on the `hub-1.0` branch, where that code leaves the tree (`main` holds
 the code and the harness as released); the
 park-settlement models are design-level proofs of
 [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line)
-with no runtime replay of their own. Working rules for sessions editing this
-tree live in [AGENTS.md](AGENTS.md).
+with no runtime replay of their own. The hosted-hub admission model emits
+typed examples that Bun checks by rebuilding the authority facts and
+reservations from the recorded events, comparing each decision and state
+summary with the transition they imply and checking the same safety rules,
+until the hub has an implementation to replay them against. Working rules
+for sessions editing this tree live in [AGENTS.md](AGENTS.md).
 
 ## Why these models live here
 
@@ -35,6 +39,7 @@ the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 | [ParkSettlement/ExpiryFence.lean](JigFormal/ParkSettlement/ExpiryFence.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Pending expiry activates only after the compatibility fence is on and in-flight legacy writers drain; at most one terminal outcome per occurrence; immutable atomic fence winner; occurrence-bound answer isolation; crash recovery preserves authoritative shared state |
 | [ParkSettlement/GrantRevocation.lean](JigFormal/ParkSettlement/GrantRevocation.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Stale revision confirmations, superseded handshake generations, and retired authority instances are always rejected; expired laptop grants hide all rows (including offline); expired hub grants hide all hub-backed rows; every visible row satisfies live dual-authority scope and expiry |
 | [ParkSettlement/AuthorityEpoch.lean](JigFormal/ParkSettlement/AuthorityEpoch.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line), [design/dispatch-dashboard.md](../design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard) | An attestation recording an older epoch than the current one (`att.epoch ≤ s.currentEpoch`) is rejected after a handoff, and the replay check binds its host to that epoch's authority record; delayed replay of accepted settlements survives arbitrary later handoffs; accepted settlements are unique and never replaced; incomplete reads, scope invalidations, `history-pending`, and `history-exhausted` never settle an occurrence |
+| [HubAdmission/Model.lean](JigFormal/HubAdmission/Model.lean) | [design/hub-verification.md](../design/hub-verification.md#which-rules-to-prove), [verification matrix](../design/hub-protocol/verification-matrix.md#2-explicit-cross-operation-lean-4--quint-obligations) (parts of theorems 1, 3 and 4, within one work partition), operations `OP-EFF-01`, `OP-EFF-02`, `OP-EFF-04`, `OP-EFF-07`, `OP-EFF-08`, `OP-EFF-09`, `OP-HOST-04`, `OP-HOST-05`, `OP-HOST-06` and `OP-ID-06` | For every finite history: `effect.consume` admits each reservation at most once and only when its checked grant revision equals its host's enabled one, its creating incarnation is live, no restore quarantine is active and the live lease is the very lease the reservation was made under (lease identifiers are never reused, and a revocation drops the host's lease) under an enabled revision, so a consume checked before a revocation and regrant is refused; replay returns `already-consumed`; a hub crash and recovery never restore the right to answer; at most one receipt, handoff and launch per reservation, however often the receipt is duplicated; a launch is admitted as `possibly-started`, stays uncertain through its runtime or transport call, moves to `running` only when `effect.reconcile` accepts `launch-started` evidence, and settles as applied only with `launch-exited` evidence; at most one attempt holds the shared branch and work-item exclusivity (including a reservation under the live lease) and at most one admitted effect is unsettled, and lease release or expiry never frees an admitted effect's exclusivity; `work.claim` is refused while a lease is live or any reservation holds exclusivity, `lease.renew` and `lease.release` bind to the lease, host and live incarnation, `effect.reserve` checks the lease's own enabled revision and acquires provisional exclusivity, and a crashed host's invocations never hand off; evidence facts (runtime fence, sender and destination exclusions, burn, authoritative absence or application) are bound to the admitted invocation, and a runtime fence is accepted only for a launch; only `effect.reconcile` with typed evidence or `admin.effect.resolve` settles an effect, a bare absence read never does, an external write settles as applied from `possibly-sent`, a host-route absent outcome means the invocation never made its runtime or transport call and never can (a burn before any handoff, or a runtime fence placed before the launch), authoritative absence applies only to an external write and is refused once a launch is recorded, an operator absent outcome needs a verified sender exclusion, a verified destination exclusion and authoritative absence for an external write that never launched, a destination-fenced absent external write needs both a verified destination exclusion and authoritative absence, and a settled outcome never changes; a result bound to an older invocation or attempt cannot settle a later one; reopening the restore fence requires every allocated reservation to be settled, abandoned or escalated; every refusal leaves the state unchanged. [Scenarios.lean](JigFormal/HubAdmission/Scenarios.lean) holds the named histories and negative controls, each reaching a state that breaks `ResInv` or the one-holder rule under a faulty transition |
 
 ## Protocol preconditions surfaced by the proofs
 
@@ -52,6 +57,41 @@ Formalizing these models surfaced concrete constraints that prose alone hid:
   exceeds the hub's clock (or whose `coverageRev` exceeds the current coverage
   revision) at acceptance time, and must never move its epoch-closing clock
   backward across a handoff.
+- **Hub admission assumptions (`HubAdmission/Model.lean`)**: the proofs
+  hold only if each hub step is one atomic, serialized work-partition
+  transaction whose recovery-log append and signing are fenced, so a crash
+  loses only the volatile right to answer and never a committed decision
+  (the separate append and commit steps are collapsed into one atomic
+  consume);
+  receipts are signed and bound to their reservation and invocation; the
+  host's admission journal and rollback guard never roll back, and a host
+  crash ends its invocations; requests are authenticated, naming the host,
+  incarnation, lease and reservation they were issued for; invocation
+  identifiers are fresh and each event is a first-attempt transition
+  (idempotency keys are not modeled); and every typed settlement proof the
+  hub accepts is authentic (the model reads the fact a proof attests from
+  the host's journal, fence, exclusions or authoritative outcome instead of
+  checking a signature). Hosts, attempts, reservations and invocations
+  range over all natural numbers; lease identifiers are allocated at claim
+  and never reused; one partition holds one shared lease and at most one
+  unsettled admitted effect; clocks are reduced
+  to a lease-expiry event; each reservation records its effect kind at
+  reserve (`launch` or external write), and launch and external-write
+  evidence are distinct. Progress, exactly-once execution, source
+  invalidation, idempotent retry, invocation reuse and implementation
+  conformance are outside the model. The exclusivity proof
+  rests on guards together: `work.claim` refuses while any lease is live or
+  any reservation still holds exclusivity, `effect.reserve` refuses while
+  any admitted effect is unsettled or a reservation is held under the live
+  lease, and `effect.consume` admits only under the live lease
+  the reservation was made under. A revocation drops the lease held under
+  the revoked host. A runtime fence settles an absent launch only before
+  its call; a handed-off external write reaches absence only through a
+  verified destination exclusion and authoritative invocation outcome
+  evidence, and an administrator's absent decision needs that evidence as
+  well as a verified sender exclusion for an external write that never
+  launched. Reopening the restore fence is refused until every allocated
+  reservation is settled, abandoned or escalated.
 - **Render-time expiry enforcement (`ParkSettlement/GrantRevocation.lean`)**:
   enforcing `clock < expiry` at render/read time (not only on grant-change
   callbacks) guarantees bounded revocation even when an offline client resumes
@@ -91,8 +131,9 @@ bun test ./tools/formal/
 ```
 
 With [elan](https://lean-lang.org/install/) installed, compile all proofs and
-verify that [vectors/delegated-merge.json](vectors/delegated-merge.json) and
-[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json) are fresh:
+verify that [vectors/delegated-merge.json](vectors/delegated-merge.json),
+[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json) and
+[vectors/hub-admission.json](vectors/hub-admission.json) are fresh:
 
 ```sh
 JIG_REQUIRE_LEAN=1 bun tools/formal/check-formal.ts --check
