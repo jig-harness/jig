@@ -26,7 +26,7 @@ dispatch hosts without ever running cross-host mutations.
 
 This is the design of [plan.md](plan.md) item 62. Nothing in its build order is
 built yet. It rides on the hub's first wave
-([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)) and second wave of claims,
+([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md)) and second wave of claims,
 owner leases, and silent-host detection
 ([control-plane.md](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice),
 [ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),

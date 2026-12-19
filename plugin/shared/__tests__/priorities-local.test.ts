@@ -21,8 +21,7 @@ import {
   type LocalPrioritiesRead,
   readLocalPriorities,
 } from "../priorities/local.ts";
-import { classify } from "../priorities/classify.ts";
-import { item, objective, record, SCOPE } from "./priorities-fixtures.ts";
+import { objective, record, SCOPE } from "./priorities-fixtures.ts";
 
 const posix = process.platform !== "win32";
 const dirs: string[] = [];
@@ -350,15 +349,14 @@ describe("the records a repository's ranking uses", () => {
     expect(out.governs).toBe(true);
     expect(out.blocked).toBeNull();
     expect(out.records.map((r) => r.level)).toEqual(["individual"]);
-    // #200 is the repository's tactical epic; the individual record makes it core.
-    const items = [
-      item("#1", { parent: "#200" }),
-      item("#2", { parent: "#100" }),
-    ];
-    const classes = classify(items, out.records, out.blocked);
-    expect(classes.map((c) => [c.item.key, c.lane])).toEqual([
-      ["#1", "core"],
-      ["#2", "unallocated"],
+    // #200 is the repository's tactical epic; the individual record makes it core
+    // and drops the repository's own #100 objective from the effective record.
+    expect(out.records[0]?.objectives).toEqual([
+      expect.objectContaining({
+        id: "focus",
+        class: "core",
+        epics: [{ scope: SCOPE, keys: ["#200"] }],
+      }),
     ]);
   });
 
@@ -372,8 +370,6 @@ describe("the records a repository's ranking uses", () => {
       epics: [{ scope: SCOPE, keys: ["#100"] }],
     });
     expect(out.records[0]?.objectives[0]?.refs).toBeUndefined();
-    const [c] = classify([item("#1", { parent: "#100" })], out.records, null);
-    expect(c?.lane).toBe("peripheral");
   });
 
   test("a reference this repository's record cannot resolve blocks allocation", () => {

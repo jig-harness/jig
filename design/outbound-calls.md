@@ -398,7 +398,7 @@ install prints each probe's configured interval, its floor and the
 interval it installed, with why it was raised, and, where the forge's probe
 reads with more than one credential, each quota owner's floor beneath it; the tick's report prints
 the same line for every raise, saying the probe runs at most that often,
-since a host keeps the timer an earlier install wrote until it runs
+since a host on `main`'s release keeps the timer an earlier install wrote until it runs
 `jig dispatch install --yes` again. The dashboard shows a host need
 (`probe-floor`, Probe interval raised to its floor, act Investigate) only
 where the machine file names that service's interval (the map form) and

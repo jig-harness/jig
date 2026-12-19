@@ -1,6 +1,6 @@
 /**
  * The check a decision a pass frames for a person passes, wherever the pass
- * records it (`jig dispatch result … failed --decision`, a closing report's
+ * records it (`jig dispatch result … failed --decision` on `main`'s release, a closing report's
  * `decision`): a `parked-decision/v1` record under a registry class it
  * names, never a class the dispatcher keeps for its own framings, checked by
  * the park's own checker.
