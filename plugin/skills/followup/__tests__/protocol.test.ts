@@ -4,6 +4,8 @@
  * tighten.
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { CORE_ARMS, planArms } from "../../../shared/followup/arms.ts";
 import { ACTS, authorityTable } from "../../../shared/followup/authority.ts";
 import { planItem } from "../scripts/lib/item-status.ts";
@@ -171,7 +173,19 @@ describe("settling a run", () => {
     );
     const text = renderSettled(answer.value);
     expect(text).toContain("Nothing is owed.");
-    expect(text).toContain("jig dispatch marker done 7 --comment 42");
+    expect(text).toContain('marker.ts" done 7 --comment 42');
+  });
+
+  test("names the marker command by a path that exists, with no placeholder left", () => {
+    const answer = settle(settled(runOf()));
+    if (!answer.ok) throw new Error(answer.failure.reason);
+    const text = renderSettled(answer.value);
+    const script =
+      /bun --no-env-file --config="[^"]+" "([^"]+)" done 7/.exec(text)?.[1] ??
+      "";
+    expect(isAbsolute(script)).toBe(true);
+    expect(existsSync(script)).toBe(true);
+    expect(text).not.toContain("${");
   });
 
   test("escapes backslashes before table delimiters in report evidence", () => {
@@ -217,7 +231,7 @@ describe("settling a run", () => {
     expect(text).toContain(pendingArm(wait.value));
     expect(text).toContain("leave the marker open");
     expect(text).toContain("this marker (42)");
-    expect(text).not.toContain("jig dispatch marker done 7 --comment 42");
+    expect(text).not.toContain('marker.ts" done 7 --comment 42');
     expect(text).not.toContain("record done");
   });
 

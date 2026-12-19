@@ -487,29 +487,6 @@ export function readHttp<T>(
   );
 }
 
-/** An operator-configured service origin. TLS protects every non-loopback request. */
-export function serviceOrigin(raw: string): Outcome<URL, "invalid"> {
-  if (!URL.canParse(raw)) return failed("invalid", "use an absolute URL");
-  const url = new URL(raw);
-  if (
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== "/"
-  )
-    return failed(
-      "invalid",
-      "use an origin with no credentials, path, query or fragment",
-    );
-  if (
-    url.protocol === "https:" ||
-    (url.protocol === "http:" && LOOPBACK.has(url.hostname))
-  )
-    return ok(url);
-  return failed("invalid", "use HTTPS or HTTP on loopback");
-}
-
 async function exchangeHttp<T>(
   request: HttpRequest,
   exchange: HttpExchange<T>,

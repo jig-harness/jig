@@ -42,9 +42,9 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 | Which version is installed                                            | `jig doctor`, which reports the plugin in each tool and the channel it follows; or `version` in `<plugin>/.claude-plugin/plugin.json` (or `.codex-plugin/plugin.json`) |
 | What a version changed                                                | `CHANGELOG.md` at the version's tag                                                                                                                                    |
 | What a practice module says (M0, M7, …) or what a term means          | `modules/` and `GLOSSARY.md` at the version's tag                                                                                                                      |
-| The `jig` command, and the machine tools (`jig gc`, `jig dispatch`)   | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor, status), then the sections named after each tool                                                  |
+| The `jig` command, and the machine tools (`jig gc`, `jig budget`)     | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor, status), then the sections named after each tool                                                  |
 | A skill missing, a configuration error, old behaviour after an update | `jig doctor`, which names the command that fixes each failure, then `<plugin>/README.md`, section "Troubleshooting"                                                    |
-| Where a piece of work stands, and what waits on a person              | The dispatch dashboard (`jig dispatch dashboard`) or `jig dispatch`'s report; `<plugin>/README.md`, "The dispatcher"                                                   |
+| Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/skills/drive-pr/scripts/drives.ts` for the drives of this clone                                        |
 
 ## Which skill
 
@@ -60,17 +60,15 @@ merges.
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
   which settles what a merge still owes, `accept-epic`, which records
   whether a finished epic delivered its designed scope.
-  `steward` is the dispatcher-launched pass that proposes guarded recovery
-  records and frames the needs that remain a person's.
 - **Review a change:** `change-areas`, `review`, `github-actions`.
 - **Understand, decide and record:** `explain`, `orchestrate`, `priorities`,
-  which declares what the dispatcher's shortlist ranks first, `decide`,
+  which declares what the dispatcher's shortlist ranks first (the dispatcher
+  runs from `main`'s release until the hosted hub's cutover), `decide`,
   `adr`, `red-team`, `design-brief-builder`.
 - **Learn from the work:** `reflect`, `review-reflections`,
   `promote-memory`, `descar`.
 - **Inspect and analyse:** `audit`, `code-stats`, `docs`, `changelog`,
-  `programmatic-execution`, and `capacity`, which measures what a dispatch
-  host's accounts spend and simulates other plan mixes.
+  `programmatic-execution`.
 
 A skill is run as `/jig:<name>` in Claude Code, or by name in Codex ("use
 the jig:<name> skill"); reading its `SKILL.md` works in any tool.

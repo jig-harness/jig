@@ -250,7 +250,7 @@ test("a change only the formal area's own tests read leaves the formal proof job
   const doc = validDocument(root);
   const tree = workingTree(root);
   const plan = planChange(
-    ["plugin/dispatch/lib/pickup-tier.ts"],
+    ["plugin/skills/drive-pr/scripts/drive-status.ts"],
     doc,
     tree.files(),
     tree.read,

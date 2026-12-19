@@ -13,5 +13,5 @@ release: minor
   "open in coding agent" button runs the launcher (set in
   `~/.linear/coding-tools.json` or `~/.linear/launcher.yaml` on the machine),
   keep the checkout the button points at on `main`, or retire the button and
-  start sessions through the dispatcher or `do-item`. **Detect:**
+  start sessions through `do-item`. **Detect:**
   `text:launcher.yaml`, `text:open in coding agent`.

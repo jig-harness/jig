@@ -32,7 +32,7 @@ export const CREATE_HOOK_MARK = "jig-orca-create-hook";
  */
 export const CREATE_HOOK_CLAIM = `${CREATE_HOOK_MARK}.claim`;
 /** The file whose modification time bounds the current create hook run. */
-export const CREATE_HOOK_STARTED = "started";
+const CREATE_HOOK_STARTED = "started";
 
 /** What is at a path on the host, or that nothing is. */
 export type PathKind = "file" | "directory" | "other" | "absent";

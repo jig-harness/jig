@@ -45,8 +45,6 @@ import {
   trackedTree,
 } from "./drive-pr-pickup-fixtures.ts";
 
-import { classifyEnded } from "../../../dispatch/lib/log.ts";
-import type { ReadRecord } from "../../../dispatch/lib/launches.ts";
 import { readProbeStop } from "../scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 
@@ -276,7 +274,7 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
     return writeFixture({ prState: "MERGED" }, scratchClean.dir);
   }
 
-  it("reports an unanswered doctor read as a read failure to dispatch", async () => {
+  it("reports an unanswered doctor read as a read failure", async () => {
     const { dir, stateDir } = await merged();
     const preload = join(dir, "slow-doctor.ts");
     writeFileSync(
@@ -311,20 +309,6 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
     expect(probe).toMatchObject({
       state: "TAKEOVER_DOCTOR_READ_FAILED",
       failure: "read",
-    });
-    const at = new Date().toISOString();
-    const launch = {
-      record: { action: "takeover" },
-      state: {
-        kind: "ended",
-        exit: { at, code: run.exitCode, signal: null, context: run.stderr },
-      },
-    } as ReadRecord;
-    expect(
-      classifyEnded(launch, at, { merged: null, takenOver: false }),
-    ).toMatchObject({
-      class: "read failed",
-      reason: expect.stringContaining("drives.ts --doctor"),
     });
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { compareProbes, type SettingFacts } from "./probes.ts";
 
-const NAME = "progress_review.enabled";
+const NAME = "receipts";
 const off = {
   accepted: true,
   effective: { enabled: false },
@@ -58,9 +58,7 @@ describe("the original probes at the corrected commit", () => {
   });
 
   test("ignore what the check says of another setting", () => {
-    expect(
-      results(CORRECTED, [finding("stale-default", "steward.every")]),
-    ).toEqual([
+    expect(results(CORRECTED, [finding("stale-default", "hour")])).toEqual([
       ["omission", "pass"],
       ["explicit", "pass"],
     ]);

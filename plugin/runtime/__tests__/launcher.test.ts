@@ -107,10 +107,9 @@ test("the launcher takes the recorded programs, then the collector's arguments",
   );
 });
 
-test("only collection's and the dispatcher's ticks upgrade the plugin first", () => {
+test("only collection's scheduled run upgrades the plugin first", () => {
   expect(upgradesFirst(["gc", "--scheduled"])).toBe(true);
-  expect(upgradesFirst(["dispatch", "--apply"])).toBe(true);
-  expect(upgradesFirst(["dispatch", "probe", "--apply"])).toBe(false);
+  expect(upgradesFirst(["dispatch", "--apply"])).toBe(false);
   expect(upgradesFirst(["gc", "--collect"])).toBe(false);
   expect(upgradesFirst([])).toBe(false);
 });
@@ -715,79 +714,6 @@ test.skipIf(
     expectSpawnExit(start("command"), 0);
     expect(runs().slice(2)).toEqual([
       { argv: ["gc", "--scheduled"], upgrade: null },
-    ]);
-  },
-);
-
-test.skipIf(
-  skipsOnWindows(
-    "powershell",
-    "GC scheduler installation supports launchd, systemd and cron on macOS/Linux",
-  ),
-)(
-  "the job is told what started it: the timer, the jig command, a woken tick, or what a caller named itself",
-  () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "gc-launcher-")));
-    const log = join(root, "started.log");
-    const directory = join(root, "copy");
-    mkdirSync(join(directory, "gc"), { recursive: true });
-    writeFileSync(join(directory, "gc", "bunfig.toml"), "");
-    writeFileSync(
-      join(directory, "jig.ts"),
-      `if (process.argv[2] === "upgrade") console.log(JSON.stringify({ outcome: "unchanged", detail: "current", at: "x" }));
-else require("node:fs").appendFileSync(${JSON.stringify(log)}, (process.env.JIG_STARTED_BY ?? "-") + "\\n");
-`,
-    );
-    const { launcher, config } = installedLauncher(root);
-    const claude = join(root, "claude");
-    writeManifest(directory);
-    recordRelease(join(root, "clone"), directory);
-    writeClaudeFake(claude, {
-      install: JSON.stringify(realpathSync(directory)),
-      clone: join(root, "clone"),
-    });
-    const start = (
-      env: Record<string, string | undefined>,
-      job: string[] = ["dispatch", "--apply"],
-    ) =>
-      expectSpawnExit(
-        Bun.spawnSync(
-          [
-            process.execPath,
-            "--no-env-file",
-            `--config=${config}`,
-            launcher,
-            `--claude=${claude}`,
-            "--",
-            ...job,
-          ],
-          {
-            env: isolatedEnv(root, {
-              JIG_LAUNCHER_ROLE: undefined,
-              JIG_STARTED_BY: undefined,
-              ...env,
-            }),
-            stdout: "pipe",
-            stderr: "pipe",
-            timeout: 30000,
-          },
-        ),
-        0,
-      );
-    start({});
-    start({ JIG_LAUNCHER_ROLE: "command" });
-    start({ JIG_LAUNCHER_ROLE: "wake" });
-    start({ JIG_LAUNCHER_ROLE: "command", JIG_STARTED_BY: "orca-plugin" });
-    // No other job reads it, so none carries it.
-    start({}, ["gc", "--scheduled"]);
-    start({ JIG_LAUNCHER_ROLE: "command" }, ["gc"]);
-    expect(readFileSync(log, "utf8").split("\n").filter(Boolean)).toEqual([
-      "timer",
-      "command",
-      "wake",
-      "orca-plugin",
-      "-",
-      "-",
     ]);
   },
 );

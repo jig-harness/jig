@@ -10,8 +10,7 @@
  * required identifiers reject rows that disappear from extraction.
  *
  * The engine also checks driver and lease constants' provenance, bare
- * literal exits, drive-status.ts's out-of-band name/branch pairings, and
- * dispatcher modules' registry reads. It holds structural values and code
+ * literal exits and drive-status.ts's out-of-band name/branch pairings. It holds structural values and code
  * bindings; the chapter's prose and the surrounding operational wording
  * still need semantic review.
  *
@@ -55,10 +54,6 @@ import {
   type CorpusRole,
 } from "./terminal-states-corpus.ts";
 import {
-  checkDispatchFiles,
-  dispatchFileCount,
-} from "./terminal-states-dispatch.ts";
-import {
   closeTypeScriptService,
   createSingleFileProgram,
   type FileChecker,
@@ -76,7 +71,7 @@ import {
   TERMINAL_STATES,
 } from "../scripts/lib/status/terminal-states.ts";
 
-export { closeTypeScriptService, createSingleFileProgram, type FileChecker };
+export { closeTypeScriptService };
 
 const SKILL_ROOT = resolve(import.meta.dir, "..");
 
@@ -1289,7 +1284,7 @@ function resolvesToLocalReporter(
  * (`return <expr>`, `<expr> === code`, `emit(<expr>)`) — each one asks the
  * identical question of a different expression position.
  */
-export function resolveLiteral(
+function resolveLiteral(
   expr: ts.Expression,
   checker: FileChecker,
 ): ts.NumericLiteral | undefined {
@@ -3943,11 +3938,6 @@ export async function runCheck(): Promise<number> {
   if (typeof leaseBindings === "number") return leaseBindings;
   const statusProblem = await checkDriveStatusBindings();
   if (statusProblem !== 0) return statusProblem;
-  const dispatchProblem = await checkDispatchFiles({
-    program: createSingleFileProgram,
-    resolveLiteral,
-  });
-  if (dispatchProblem !== 0) return dispatchProblem;
   const { checked, scanned } = corpus;
   console.log(
     `✅ drive-pr terminal states: ${checked} documented (exit, state) pair(s) across ${scanned} file(s) all match TERMINAL_STATES,`,
@@ -3959,10 +3949,7 @@ export async function runCheck(): Promise<number> {
     `   and lease.ts's own ${leaseBindings.length} out-of-band exit constant(s) — plus drive-status.ts's`,
   );
   console.log(
-    "   own call sites and outOfBand() name pairings — still read from it too,",
-  );
-  console.log(
-    `   as do the ${dispatchFileCount()} dispatcher file(s) that classify a drive's exit.`,
+    "   own call sites and outOfBand() name pairings — still read from it too.",
   );
   console.log(
     "   This derives PAIRING CONSISTENCY, not prose accuracy: it proves every",

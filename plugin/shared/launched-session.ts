@@ -1,7 +1,7 @@
 /**
  * Whether this process runs in a session the line started: a dispatched
- * launch, or a drive's pass. The dispatcher's wrapper (`dispatch/run.ts`)
- * sets `JIG_LAUNCH` to the launch record it runs, and a driver
+ * launch, or a drive's pass. The dispatcher (`main`'s release) sets
+ * `JIG_LAUNCH` to the launch record it runs, and a driver
  * (`skills/drive-pr/scripts/lib/driver/main.ts`) hands every pass it starts
  * the launch it inherited or, for a drive nobody dispatched, its own name:
  * the pull request and the driver generation. Every process the session
@@ -19,15 +19,14 @@
  * before its drive does.
  */
 
-import { LAUNCH_RECORD_ID_PATTERN } from "./records/forge-claim-shapes.ts";
-
 /** The variable a session the line started carries. */
-export const LAUNCH_VARIABLE = "JIG_LAUNCH";
+const LAUNCH_VARIABLE = "JIG_LAUNCH";
 
 /** The variable naming the dispatched launch a drive was armed from. */
 export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
 
-const dispatchLaunchId = new RegExp(LAUNCH_RECORD_ID_PATTERN);
+/** A launch record's id: `<yyyymmdd>T<hhmmss>Z-<8 hex>`. */
+const dispatchLaunchId = /^\d{8}T\d{6}Z-[a-f\d]{8}$/;
 
 /** The variable naming the session this process runs in. */
 export const SESSION_VARIABLE = "JIG_SESSION_ID";

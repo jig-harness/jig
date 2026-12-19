@@ -104,7 +104,6 @@ export function portableRoots(root: string): string[] {
 export const PORTABLE_SHARED: readonly string[] = [
   "plugin/shared/acts.ts",
   "plugin/shared/author-association.ts",
-  "plugin/shared/closed-work.ts",
   "plugin/shared/line-health.ts",
   "plugin/shared/linear-queue-selection.ts",
   "plugin/shared/outcome.ts",

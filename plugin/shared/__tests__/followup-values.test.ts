@@ -1,11 +1,12 @@
 /**
  * The follow-up marker's tables (`records/followup-values.ts`) hold what its
- * writers write and its reader reads: each run's markers carry the fields
- * the table says they carry and no other, and the reader takes every outcome
- * the table lists for a run and no outcome it does not.
+ * writer writes and its reader reads: a person's run's markers carry the
+ * fields the table says they carry and no other, a tick's marker as the
+ * frozen dispatcher wrote it reads with every field the table lists for it,
+ * and the reader takes every outcome the table lists for a run and no
+ * outcome it does not.
  */
 import { describe, expect, it } from "bun:test";
-import { claimBody, readClaim } from "../records/forge-claims.ts";
 import {
   type Carried,
   FOLLOWUP_FIELDS,
@@ -14,13 +15,17 @@ import {
   type FollowupRun,
 } from "../records/followup-values.ts";
 import {
-  endedClaim,
   FOLLOWUP_CLAIM,
   manualClaim,
   saysOf,
-  tickClaim,
-} from "../records/launch-claims.ts";
-import type { ClaimDraft, ClaimRecord } from "../records/forge-claims.ts";
+} from "../records/followup-claims.ts";
+import {
+  type ClaimDraft,
+  type ClaimRecord,
+  claimBody,
+  readClaim,
+} from "../records/forge-claims.ts";
+import { tickClaim } from "./followup-marker-fixtures.ts";
 
 const WRITER = { host: "sha256:0123456789abcdef" };
 const RECORD = "20261101T120000Z-0123abcd";
@@ -51,130 +56,79 @@ function asRecord(draft: ClaimDraft): ClaimRecord {
 
 const keys = (draft: ClaimDraft) => Object.keys(draft.payload).sort();
 
-/** Every marker a tick's writers write: posted bare or in full, then ended done, failed (with its report's writer and cause) or by a death. */
-function tickMarkers(): ClaimDraft[] {
-  const bare = tickClaim(RECORD, { pr: PR, writer: WRITER });
-  const full = tickClaim(
-    RECORD,
-    { pr: PR, writer: WRITER, host: "sha256:feedfacecafe0001", owner: true },
-    "done",
-  );
-  const ended = (end: Parameters<typeof endedClaim>[3]) =>
-    endedClaim("followup", asRecord(bare), PR, end, WRITER, "sha256:host");
-  return [
-    bare,
-    full,
-    ended({
-      state: "ended",
-      at: AT,
-      exit: 0,
-      outcome: "done",
-      releaseTags: ["v1.2.3"],
-    }),
-    ended({ state: "ended", at: AT, exit: 1, outcome: "failed" }),
-    ended({
-      state: "ended",
-      at: AT,
-      exit: 1,
-      outcome: "failed",
-      by: "agent",
-      cause: "needs-person",
-    }),
-    ended({ state: "died", at: AT, reason: "the session died" }),
-  ];
-}
-
-/** Every marker a manual run's writers write: running, done, and ended. */
-function manualMarkers(): ClaimDraft[] {
-  const running = manualClaim(false, { pr: PR, writer: WRITER });
-  return [
-    running,
-    manualClaim(true, { pr: PR, writer: WRITER }),
-    endedClaim(
-      "followup",
-      asRecord(running),
-      PR,
-      { state: "ended", at: AT, exit: null, outcome: "done" },
-      WRITER,
-    ),
-  ];
-}
-
-const MARKERS: Readonly<Record<FollowupRun, () => ClaimDraft[]>> = {
-  tick: tickMarkers,
-  manual: manualMarkers,
+const reads = (draft: ClaimDraft, pr = PR) => {
+  const read = readClaim(FOLLOWUP_CLAIM, claimBody(FOLLOWUP_CLAIM, draft), {
+    repo: "o/r",
+    number: pr,
+  });
+  return read?.ok === true;
 };
 
 describe("the follow-up marker's fields", () => {
-  it("lists a writer of markers for every run", () => {
-    expect(Object.keys(MARKERS).sort()).toEqual(
-      Object.keys(FOLLOWUP_RUNS).sort(),
-    );
+  it("are those a person's run's markers carry, and no other", () => {
+    const markers = [manualClaim(PR, WRITER), manualClaim(PR, WRITER, true)];
+    const written = [...new Set(markers.flatMap(keys))].sort();
+    expect(written).toEqual(carried("manual"));
+    for (const marker of markers) {
+      expect(
+        carried("manual", "always").filter((k) => !keys(marker).includes(k)),
+      ).toEqual([]);
+      expect(marker.payload.run).toBe("manual");
+    }
   });
 
-  for (const run of Object.keys(FOLLOWUP_RUNS) as FollowupRun[]) {
-    it(`are those a ${run} marker carries, and no other`, () => {
-      const markers = MARKERS[run]();
-      const written = [...new Set(markers.flatMap(keys))].sort();
-      expect(written).toEqual(carried(run));
-      for (const marker of markers) {
-        expect(keys(marker).filter((k) => !carried(run).includes(k))).toEqual(
-          [],
-        );
-        expect(
-          carried(run, "always").filter((k) => !keys(marker).includes(k)),
-        ).toEqual([]);
-        expect(marker.payload.run).toBe(run);
-      }
-    });
-  }
+  it("are those a tick's marker carries, each of them read from a marker that carries them all", () => {
+    const full = {
+      ...tickClaim(RECORD, { pr: PR, writer: WRITER }, "done"),
+    };
+    const payload = {
+      ...full.payload,
+      host: "sha256:feedfacecafe0001",
+      owner: true,
+      endedAt: AT,
+      releaseTags: ["v1.2.3"],
+      by: "agent",
+      cause: "needs-person",
+    };
+    expect(Object.keys(payload).sort()).toEqual(carried("tick"));
+    expect(reads({ ...full, payload })).toBe(true);
+    const bare = tickClaim(RECORD, { pr: PR, writer: WRITER });
+    expect(
+      carried("tick", "always").filter((k) => !keys(bare).includes(k)),
+    ).toEqual([]);
+    expect(reads(bare)).toBe(true);
+  });
 
-  it("hold, on every marker a writer writes, a value of the type the table declares", () => {
+  it("hold, on every marker the skill writes, a value of the type the table declares", () => {
     const typeOf = (value: unknown) =>
       Array.isArray(value)
         ? "array"
         : typeof value === "number" && Number.isInteger(value)
           ? "integer"
           : typeof value;
-    for (const run of Object.keys(FOLLOWUP_RUNS) as FollowupRun[])
-      for (const marker of MARKERS[run]())
-        for (const [field, value] of Object.entries(marker.payload))
-          expect(typeOf(value)).toBe(
-            FOLLOWUP_FIELDS[field as keyof typeof FOLLOWUP_FIELDS].type,
-          );
-  });
-
-  it("carry a field the table says a run carries sometimes on some of its markers only", () => {
-    for (const run of Object.keys(FOLLOWUP_RUNS) as FollowupRun[]) {
-      const markers = MARKERS[run]();
-      for (const field of carried(run, "sometimes"))
-        expect({
-          run,
-          field,
-          missing: markers.some((m) => !(field in m.payload)),
-        }).toEqual({ run, field, missing: true });
-    }
+    for (const marker of [
+      manualClaim(PR, WRITER),
+      manualClaim(PR, WRITER, true),
+    ])
+      for (const [field, value] of Object.entries(marker.payload))
+        expect(typeOf(value)).toBe(
+          FOLLOWUP_FIELDS[field as keyof typeof FOLLOWUP_FIELDS].type,
+        );
   });
 });
 
 describe("the follow-up marker's outcomes", () => {
+  const bases: Record<FollowupRun, ClaimDraft> = {
+    tick: tickClaim(RECORD, { pr: PR, writer: WRITER }),
+    manual: manualClaim(PR, WRITER),
+  };
   for (const run of Object.keys(FOLLOWUP_RUNS) as FollowupRun[]) {
     it(`are the only outcomes a ${run} marker's reader takes`, () => {
-      const base = MARKERS[run]()[0];
-      if (base === undefined) throw new Error(`no ${run} marker`);
-      const reads = (outcome: string) => {
-        const body = claimBody(FOLLOWUP_CLAIM, {
-          ...base,
-          payload: { ...base.payload, outcome },
-        });
-        const read = readClaim(FOLLOWUP_CLAIM, body, {
-          repo: "o/r",
-          number: PR,
-        });
-        return read?.ok === true;
-      };
+      const base = bases[run];
+      const takes = (outcome: string) =>
+        reads({ ...base, payload: { ...base.payload, outcome } });
       for (const outcome of Object.keys(FOLLOWUP_OUTCOMES[run]))
-        expect({ outcome, reads: reads(outcome) }).toEqual({
+        expect({ outcome, reads: takes(outcome) }).toEqual({
           outcome,
           reads: true,
         });
@@ -182,25 +136,21 @@ describe("the follow-up marker's outcomes", () => {
         .flatMap((o) => Object.keys(o))
         .filter((o) => !Object.hasOwn(FOLLOWUP_OUTCOMES[run], o));
       for (const outcome of [...others, "unknown"])
-        expect({ outcome, reads: reads(outcome) }).toEqual({
+        expect({ outcome, reads: takes(outcome) }).toEqual({
           outcome,
           reads: false,
         });
     });
   }
 
-  it("read as the follow-up's answer for every tick outcome, and for a manual run's done alone", () => {
-    const answer = (draft: ClaimDraft) => {
-      const says = saysOf("followup", asRecord(draft), PR);
-      return says.end?.state === "ended" ? says.end.outcome : null;
-    };
+  it("read as ended for every tick outcome, and for a manual run's done alone", () => {
+    const ended = (draft: ClaimDraft) => saysOf(asRecord(draft), PR).ended;
     for (const outcome of Object.keys(FOLLOWUP_OUTCOMES.tick))
       expect(
-        answer(
-          tickClaim(RECORD, { pr: PR, writer: WRITER }, outcome as "done"),
-        ),
-      ).toBe(outcome as "done");
-    expect(answer(manualClaim(true, { pr: PR, writer: WRITER }))).toBe("done");
-    expect(answer(manualClaim(false, { pr: PR, writer: WRITER }))).toBeNull();
+        ended(tickClaim(RECORD, { pr: PR, writer: WRITER }, outcome as "done")),
+      ).toBe(true);
+    expect(ended(tickClaim(RECORD, { pr: PR, writer: WRITER }))).toBe(false);
+    expect(ended(manualClaim(PR, WRITER, true))).toBe(true);
+    expect(ended(manualClaim(PR, WRITER))).toBe(false);
   });
 });

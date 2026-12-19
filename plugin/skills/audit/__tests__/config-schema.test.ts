@@ -74,7 +74,6 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../shared/conflicts/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
-import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -82,8 +81,6 @@ import {
   COLUMN_ID,
 } from "../../../shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../shared/pr-labels/projection.ts";
-import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts";
-import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../../shared/pickup/execution-plan.ts";
 import {
@@ -167,16 +164,12 @@ import { runScript } from "./helpers.ts";
 
 const plugin = join(import.meta.dir, "..", "..", "..");
 const repoRoot = join(plugin, "..");
-import {
-  LOAD_DEFAULTS,
-  loadSettings,
-} from "../../../dispatch/lib/load-config.ts";
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
 const priorityDefaults = {
-  "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
-  "priorities.start_policy.hold_bug_other": DEFAULT_START_POLICY.holdOtherBugs,
-  "priorities.start_policy.objective_bugs": DEFAULT_START_POLICY.objectiveBugs,
+  "priorities.start_policy.unallocated": "start",
+  "priorities.start_policy.hold_bug_other": false,
+  "priorities.start_policy.objective_bugs": false,
 };
 const under = (prefix: string) =>
   schema.fields
@@ -242,12 +235,9 @@ test("documents the dispatch machine file's validation share in the audit schema
     type: "number",
     min: Number.MIN_VALUE,
     max: 1,
-    default: LOAD_DEFAULTS.validation,
+    default: 1,
     read_by: ["dispatch"],
   });
-  expect(loadSettings({ validation: validation?.min }).ok).toBe(true);
-  expect(loadSettings({ validation: validation?.max }).ok).toBe(true);
-  expect(loadSettings({ validation: 0 }).ok).toBe(false);
 });
 
 describe("CONFIGURATION.md", () => {
@@ -299,7 +289,6 @@ describe("CONFIGURATION.md", () => {
     expect(findings.filter((f) => !f.id.startsWith("deprecated:"))).toEqual([]);
     expect(() => parsePrPolicy(example)).not.toThrow();
     expect(() => parseTrackerConfig(example)).not.toThrow();
-    expect(dispatchSection(example).ok).toBe(true);
     expect(() => readStatusPolling(example)).not.toThrow();
     expect(() => parseWorkTypes(example)).not.toThrow();
     expect(() => parseRouting(example, parseWorkTypes(example))).not.toThrow();
@@ -595,13 +584,6 @@ describe("the reading skills", () => {
   test("use the defaults the schema lists", () => {
     const policy = parsePrPolicy({}),
       statusPolling = readStatusPolling({});
-    const dispatch = dispatchSection({});
-    if (!dispatch.ok) throw new Error(dispatch.failure.reason);
-    const withPool = dispatchSection({
-      do_item: { claim_marker: true },
-      dispatch: { identity: "factory", pool: { states: ["backlog"] } },
-    });
-    if (!withPool.ok) throw new Error(withPool.failure.reason);
     const defaults = Object.fromEntries(
       schema.fields
         .filter((f) => f.default !== undefined)
@@ -611,7 +593,7 @@ describe("the reading skills", () => {
       ...priorityDefaults,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
-      "pull_requests.merge.mode": DEFAULT_MERGE_MODE,
+      "pull_requests.merge.mode": "merge",
       "pull_requests.branch_name": policy.branchName,
       "pull_requests.issue_link": policy.issueLink,
       "drive.max_rounds": DEFAULT_MAX_ROUNDS,
@@ -679,18 +661,15 @@ describe("the reading skills", () => {
       "dispatch.labels.enabled": DEFAULT_LABELS.enabled,
       "dispatch.labels.prefix": DEFAULT_LABELS.prefix,
       "dispatch.labels.only_labeled": DEFAULT_LABELS.onlyLabeled,
-      "dispatch.adopt.enabled": dispatch.value.adopt.enabled,
-      "dispatch.adopt.trusted_automation":
-        dispatch.value.adopt.excludeTrusted !== true,
-      "dispatch.overlap.max_per_file": dispatch.value.overlap?.maxPerFile,
-      "dispatch.overlap.file_rate": dispatch.value.overlap?.fileRate,
-      "dispatch.overlap.area_rate": dispatch.value.overlap?.areaRate,
-      "dispatch.overlap.unknown_cost": dispatch.value.overlap?.unknownCost,
-      "dispatch.overlap.expedite": dispatch.value.overlap?.expedite,
-      "dispatch.pool.allow_implicit_todo":
-        withPool.value.pool?.allowImplicitTodo ?? false,
-      "dispatch.reviewer_failures_before_escalation":
-        dispatch.value.reviewerFailures?.threshold,
+      "dispatch.adopt.enabled": false,
+      "dispatch.adopt.trusted_automation": true,
+      "dispatch.overlap.max_per_file": 4,
+      "dispatch.overlap.file_rate": 0.5,
+      "dispatch.overlap.area_rate": 0.2,
+      "dispatch.overlap.unknown_cost": 0.5,
+      "dispatch.overlap.expedite": ["urgent"],
+      "dispatch.pool.allow_implicit_todo": false,
+      "dispatch.reviewer_failures_before_escalation": 3,
     });
   });
 

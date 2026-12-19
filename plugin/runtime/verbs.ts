@@ -8,13 +8,10 @@
  * `--scheduled` is the launcher's, before each job: `scheduled-upgrade.ts`),
  * and `doctor` checks the machine before the components it names
  * (`doctor.ts`).
- * A component's own work stays under its name (`jig gc --collect`,
- * `jig dispatch --apply`).
+ * A component's own work stays under its name (`jig gc --collect`).
  *
- * `install` and `run` with no component named leave out a component whose
- * opt-in is missing, and say why; named, it is the component's own install or
- * run that refuses. A verb over several components stops at the first that
- * fails, with its exit code, so what follows it is left as it was.
+ * A verb over several components stops at the first that fails, with its
+ * exit code, so what follows it is left as it was.
  */
 import { ExitError, failureExit, USAGE_EXIT } from "../shared/cli.ts";
 import { userConfigPath } from "../shared/config-layers.ts";
@@ -49,24 +46,14 @@ function selection(
 
 /**
  * Runs `step` for each component `names` selects, in turn, stopping at the
- * first that does not exit 0. Given `skip`, a component whose opt-in is
- * missing is left out when none is named, and `skip` says why in its place.
+ * first that does not exit 0.
  */
 async function each(
   names: readonly string[],
   components: readonly Component[],
   step: (component: Component) => Promise<number>,
-  skip?: (line: string) => void,
 ): Promise<number> {
   for (const component of selection(names, components)) {
-    const missing =
-      skip !== undefined && names.length === 0
-        ? component.missingOptIn()
-        : null;
-    if (missing !== null) {
-      skip?.(`${component.name}: skipped: ${missing}`);
-      continue;
-    }
     const code = await step(component);
     if (code !== 0) return code;
   }
@@ -185,31 +172,12 @@ async function upgradeOf(args: Upgrade, context: VerbContext): Promise<number> {
   });
 }
 
-/**
- * `--env` captures credentials the dispatcher's runs need, so it is refused
- * (exit 2) unless `dispatch` is the only component named: no other job gets them.
- */
-function refuseEnvBeyondDispatch(
-  args: Extract<VerbArguments, { verb: "install" }>,
-): void {
-  if (args.env.length === 0) return;
-  if (
-    args.components.length === 0 ||
-    args.components.some((name) => name !== "dispatch")
-  )
-    throw new ExitError(
-      USAGE_EXIT,
-      "--env captures a variable for the dispatcher's jobs only: name it alone, jig install dispatch --env NAME",
-    );
-}
-
 /** `jig install`: the opt-out when asked, each component's job, then the `jig` command. */
 async function installVerb(
   args: Extract<VerbArguments, { verb: "install" }>,
   context: VerbContext,
 ): Promise<number> {
   const { components, script } = context;
-  refuseEnvBeyondDispatch(args);
   const { checkCommandPath, installCommand } = await import(
     "./path-command.ts"
   );
@@ -226,20 +194,14 @@ async function installVerb(
   }
   const code = jobless
     ? 0
-    : await each(
-        args.components,
-        components,
-        (component) => {
-          heading(component);
-          return component.install({
-            repository: args.repository,
-            confirm: args.confirm,
-            script,
-            ...(args.env.length === 0 ? {} : { env: args.env }),
-          });
-        },
-        console.log,
-      );
+    : await each(args.components, components, (component) => {
+        heading(component);
+        return component.install({
+          repository: args.repository,
+          confirm: args.confirm,
+          script,
+        });
+      });
   if (code !== 0) return code;
   // Do not persist the opt-out until the selected install preflights and jobs
   // have succeeded: a refused component install must leave user settings alone.
@@ -305,15 +267,10 @@ export async function runVerb(
         ) as Component
       ).receipts(args.query);
     case "run":
-      return each(
-        args.components,
-        components,
-        (component) => {
-          const argv = component.job().args;
-          console.error(`${component.name}: running jig ${argv.join(" ")}`);
-          return context.run(argv);
-        },
-        console.error,
-      );
+      return each(args.components, components, (component) => {
+        const argv = component.job().args;
+        console.error(`${component.name}: running jig ${argv.join(" ")}`);
+        return context.run(argv);
+      });
   }
 }

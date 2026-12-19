@@ -1,6 +1,6 @@
 /**
  * `driveExitName`: the registry's name for each exit `drive.ts` ends with,
- * which a reader of another component (`jig ask`) prints as a drive's state,
+ * which a reader of another component prints as a drive's state,
  * and `null` for a code `drive.ts` never exits with.
  */
 import { describe, expect, it } from "bun:test";

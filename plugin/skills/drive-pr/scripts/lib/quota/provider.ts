@@ -1,8 +1,8 @@
 /**
  * A provider's refusal of the pass's account, read from the same transcript
  * records the Claude adapter reads walls from (`claude.ts`), on a provider
- * account only: the dispatcher marks such a pass by the account's identity
- * in `JIG_PROVIDER_IDENTITY`. A subscription account's pass never reaches
+ * account only: such a pass is marked by the account's identity in
+ * `JIG_PROVIDER_IDENTITY`. A subscription account's pass never reaches
  * this reading, so its walls classify as they always have.
  *
  * On a provider account there is no subscription notice to read: an API
@@ -13,12 +13,10 @@
  *
  * - `rate-limited` (429) carries the reset the answer named, so `planFor`
  *   sleeps through it and the drive resumes without a person, as it does
- *   through a short window; with no named reset the drive stops, and the
- *   dispatcher holds the account for the wait its billing takes
- *   (`dispatch/lib/provider-park.ts`) before it re-arms the drive;
+ *   through a short window; with no named reset the drive stops and a person
+ *   re-arms it once the wait its billing takes has passed;
  * - `too-costly` (402: the credit is spent) and `unauthorized` (401) carry no
- *   reset: the drive stops and records the class in its park, which the
- *   dispatcher reads to park the account by class. A refused credential
+ *   reset: the drive stops and records the class in its park. A refused credential
  *   counts only before the pass's first model turn, exactly as a
  *   subscription account's refused sign-in does; a later one is an ordinary
  *   failed pass.
@@ -29,7 +27,7 @@ import { textOf } from "./record-text.ts";
 import { isSignInRecord, mayHoldSignIn } from "./sign-in.ts";
 import type { QuotaBlock } from "./types.ts";
 
-/** Whether the pass runs on a provider account: the dispatcher declared its identity. */
+/** Whether the pass runs on a provider account: its identity is declared. */
 export function onProviderAccount(
   env: Record<string, string | undefined> = process.env,
 ): boolean {

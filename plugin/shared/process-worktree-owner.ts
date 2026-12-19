@@ -1,18 +1,9 @@
 /** Durable ownership of a checkout opened under shared collection admission. */
-import { createHash, randomUUID } from "node:crypto";
-import {
-  lstatSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { jigHome, isMapping } from "./config-layers.ts";
 import { decodeIdentity, type ProcessIdentity } from "./liveness.ts";
-import { withFileLock } from "./file-lock.ts";
-import { repoIdentity } from "./orca-workspace/git.ts";
-import type { Context } from "./orca-workspace/runner.ts";
 import { errnoCode } from "./errors.ts";
 import { attempt, failed, ok, type Outcome } from "./outcome.ts";
 
@@ -43,24 +34,6 @@ export function processWorktreeRoot(
   const digest = createHash("sha256").update(path).digest("hex").slice(0, 12);
   const name = basename(path).replace(/[^a-zA-Z0-9._-]/g, "-");
   return join(home, "worktrees", `${name}-${digest}`);
-}
-
-/** A path collision may be a checkout of any branch in this clone. */
-export function withProcessOwnerLock<T>(
-  host: Context,
-  repository: string,
-  body: () => Promise<T>,
-  waitMs?: number,
-): Promise<{ value: T } | null> {
-  // `fileLockPath` normalizes keys relative to the process cwd.  A clone-wide
-  // publication lock must instead identify this clone regardless of where an
-  // opener was launched from.
-  const identity = repoIdentity(host, repository);
-  return withFileLock(identity, body, {
-    root: identity,
-    name: "jig-owner-publication",
-    ...(waitMs === undefined ? {} : { waitMs }),
-  });
 }
 
 export function decodeWorktreeOwner(text: string): ProcessWorktreeOwner | null {
@@ -134,25 +107,4 @@ export function worktreeOwnerWrittenMs(admin: string): Outcome<number> {
     "cannot stat the owner record",
     () => statSync(join(admin, PROCESS_WORKTREE_OWNER)).mtimeMs,
   );
-}
-
-/** Caller holds both shared admission and the checkout's owner publication lock. */
-export function writeWorktreeOwner(
-  admin: string,
-  owner: ProcessWorktreeOwner,
-): Outcome<void> {
-  if (decodeWorktreeOwner(JSON.stringify(owner)) === null)
-    return failed(
-      "owner-invalid",
-      "the owner must name a repository, branch and valid launches and process identities",
-    );
-  return attempt("owner-write", "cannot publish the worktree's owner", () => {
-    const path = join(admin, PROCESS_WORKTREE_OWNER);
-    const staged = `${path}.${randomUUID()}.tmp`;
-    writeFileSync(staged, `${JSON.stringify(owner)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    renameSync(staged, path);
-  });
 }

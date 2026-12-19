@@ -14,12 +14,10 @@
  * misconfigured repository fails the claim rather than claiming unchecked.
  */
 import { isRecord } from "../guards.ts";
-import { JigError, ok, type Outcome } from "../outcome.ts";
+import { JigError, type Outcome } from "../outcome.ts";
 import { defaultBranchSettings } from "../repo-command.ts";
 import { doItemSection } from "./overlay.ts";
 import { CANONICAL_STATES, type CanonicalState } from "../tracker/port.ts";
-import { executionPlanBlock } from "./execution-plan-block.ts";
-import type { ClaimOptions } from "./claim-options.ts";
 
 /** The `do_item` section holds a claim setting the claim cannot use. */
 class ClaimSettingsError extends JigError<"invalid-claim-setting"> {
@@ -133,88 +131,4 @@ export async function claimSettingsFromDefaultBranch(
       reason: `do_item.claim_from, do_item.claim_marker and do_item.override_label are read from the default branch, which could not be read: ${read.failure.reason}`,
     },
   };
-}
-
-function namedBlock(overlay: Record<string, unknown> | null): string {
-  try {
-    return executionPlanBlock(overlay);
-  } catch (err) {
-    throw new ClaimSettingsError(
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-}
-
-/**
- * The execution-plan block name a claim authorizes against: the default
- * branch's, so a branch cannot select a different fenced block than the one
- * that holds the human gates. When the default branch cannot be read, the
- * claim is refused whatever the working tree sets: the trusted selector is
- * unknown, and the working tree's choice cannot stand in for it.
- */
-export async function claimPlanBlockFromDefaultBranch(
-  root: string,
-): Promise<Outcome<string, "unreadable">> {
-  const read = await defaultBranchSettings(root, "do_item", [
-    "execution_plan_block",
-  ]);
-  if (read.ok)
-    return {
-      ok: true,
-      value: namedBlock({
-        do_item: { execution_plan_block: read.value.execution_plan_block },
-      }),
-    };
-  return {
-    ok: false,
-    failure: {
-      code: "unreadable",
-      reason: `do_item.execution_plan_block is read from the default branch, which could not be read: ${read.failure.reason}`,
-    },
-  };
-}
-
-/** Factory inheritance trusts only the repository's default-branch identity. */
-export async function claimFactoryIdentityFromDefaultBranch(
-  root: string,
-): Promise<Outcome<string, "unreadable">> {
-  const read = await defaultBranchSettings(root, "dispatch", ["identity"]);
-  if (!read.ok) return read;
-  const identity = read.value.identity;
-  return typeof identity === "string" && identity.trim() !== ""
-    ? { ok: true, value: identity.trim() }
-    : {
-        ok: false,
-        failure: {
-          code: "unreadable",
-          reason:
-            "factory inheritance requires dispatch.identity on the default branch",
-        },
-      };
-}
-
-/** Pulled blockers and inherited factory claims take their authority from the default branch. */
-export async function claimAuthorityFromDefaultBranch(
-  root: string,
-  {
-    person,
-    blocking,
-    factoryAncestor,
-  }: Pick<ClaimOptions, "person" | "blocking" | "factoryAncestor">,
-): Promise<
-  Outcome<
-    { planBlock: string | undefined; factoryIdentity: string | undefined },
-    "unreadable"
-  >
-> {
-  const plan =
-    (person && blocking) || factoryAncestor
-      ? await claimPlanBlockFromDefaultBranch(root)
-      : ok(undefined);
-  if (!plan.ok) return plan;
-  const factory = factoryAncestor
-    ? await claimFactoryIdentityFromDefaultBranch(root)
-    : ok(undefined);
-  if (!factory.ok) return factory;
-  return ok({ planBlock: plan.value, factoryIdentity: factory.value });
 }

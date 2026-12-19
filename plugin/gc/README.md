@@ -45,7 +45,7 @@ and confirm `jig install gc --repo <repository> --yes`, even without changing
 its repository configuration: older installed bounds deliberately grant no
 authority for that new default. A confirmed `worktrees` kind
 covers the agent tool's directory in the clone's primary checkout
-([below](#worktrees-an-agent-tool-makes)) and the process opener's derived runs root ([below](#worktrees-the-process-opener-makes)), as well as the confirmed roots. Git hooks and the file-system
+([below](#worktrees-an-agent-tool-makes)) and the process runtime's derived runs root ([below](#worktrees-the-process-runtime-makes)), as well as the confirmed roots. Git hooks and the file-system
 monitor are disabled for these calls; transport and credential settings the
 user configured (an SSH command, a credential helper) apply as they do to the
 user's own fetches. See
@@ -74,9 +74,8 @@ collection: one that is alive, one with no record, one written before records
 named a host, one from another host, and one whose host's process table
 cannot be read. The refusal names the creator and why it counts as gone.
 Such a token that is known gone, or that has stood for thirty minutes with its
-holder unknown, is reported by `jig doctor gc` (the `gc:admission-tokens` check) and raises one
-host need in the dispatch dashboard naming the token; a person inspects its
-holder and removes the file only once no process of that holder can still run.
+holder unknown, is reported by `jig doctor gc` (the `gc:admission-tokens` check), which names the
+token; a person inspects its holder and removes the file only once no process of that holder can still run.
 The process worktree opener uses the same protocol. Other worktree openers
 remain report-only, except those a workspace runtime manages and those an
 agent tool makes.
@@ -124,7 +123,7 @@ writer left, or a repository declaration:
 - **`jig-scratch`**: `.context/scratch/`, where Jig's procedures write the
   files they never need again.
 - **`process-context`**: ignored content under `.context/` in a checkout
-  owned by the dispatched process runtime, which no other rule accounts
+  owned by a dispatched session, which no other rule accounts
   for: the loose working files and directories its agents write there
   (gate output, message drafts, thread lists, closing reports), with no
   mark needed. Retained paths are `.context/unfiled/` for failed tracker
@@ -383,12 +382,13 @@ process in it) is never changed. When it is on a branch, the reason names
 the branch and the command that releases it while keeping every file and
 commit: `git -C <tree> switch --detach`.
 
-### Worktrees the process opener makes
+### Worktrees the process runtime makes
 
-The shared opener (`shared/workspace-open.ts`) gives Orca and the process
-opener the same branch selection, upstream repair, expected-head check and
-once-per-checkout create hook. The process opener (`shared/process-worktree.ts`)
-creates plain git worktrees under `$JIG_HOME/worktrees/<repository>/`, where
+This line opens no such worktree: the process opener ships with the
+dispatcher, in the release on `main`. The collector still recognizes the
+worktrees it left, through the owner record that
+`shared/process-worktree-owner.ts` reads. The opener creates plain git
+worktrees under `$JIG_HOME/worktrees/<repository>/`, where
 `JIG_HOME` defaults to `~/.jig` and the repository directory name includes a
 digest of the clone's absolute path. Git's primary checkout is never removed.
 
@@ -458,14 +458,14 @@ it is judged as a tree without a pull request.
 
 A run Jig starts in an Orca terminal tab records the tab under
 `~/.local/state/jig/orca-tabs/` while it runs (`shared/orca-tabs.ts`), and
-closes it when it ends: a run the dispatcher launched on every exit, and a
-drive armed in a tab when it ends with nothing left for a person. A
-dispatched run whose wrapper died has its tab closed by a later dispatcher
-tick with `--apply`, while nothing runs in it. A run killed before
+closes it when it ends: a run the dispatcher (`main`'s release) launched on
+every exit, and a drive armed in a tab when it ends with nothing left for a
+person. A dispatched run whose wrapper died has its tab closed by a later
+dispatcher tick, while nothing runs in it. A run killed before
 its end that nothing closed leaves the tab and its record behind, and a
 tab a drive parked for a person stays until someone closes it, or until
 its pull request merges: before the merge's follow-up starts, a
-dispatcher tick with `--apply` closes, while it is idle, each run tab
+dispatcher tick (`main`'s release) closes, while it is idle, each run tab
 recorded for the pull request or its item in the workspace joined to it
 ([how the dispatcher reads a workspace](https://github.com/jig-harness/jig/blob/main/design/dark-factory-dispatch.md#the-records-it-reads)). The
 `orca-terminals` kind joins those records to `orca terminal list --json`,
