@@ -382,11 +382,14 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
-const gitOut = (root: string, args: string[]): string | undefined => {
-  const run = Bun.spawnSync(["git", "-C", root, ...args], {
+const runGit = (root: string, args: string[]) =>
+  Bun.spawnSync(["git", "-C", root, ...args], {
     stdout: "pipe",
     stderr: "pipe",
   });
+
+const gitOut = (root: string, args: string[]): string | undefined => {
+  const run = runGit(root, args);
   return run.exitCode === 0 ? run.stdout.toString().trim() : undefined;
 };
 
@@ -430,11 +433,19 @@ type Snapshot = { sha: string; source: string } | { error: string };
 
 /** A push checkout can already point at the new tip. Only the event records the old one. */
 function pushSnapshot(root: string, env: Environment): Snapshot {
+  let contents: string;
+  try {
+    contents = readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const detail = code && /^[A-Z0-9_]{1,32}$/.test(code) ? ` (${code})` : "";
+    return { error: `cannot read push event from GITHUB_EVENT_PATH${detail}` };
+  }
   let event: unknown;
   try {
-    event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"));
+    event = JSON.parse(contents);
   } catch {
-    return { error: "cannot read push event before from GITHUB_EVENT_PATH" };
+    return { error: "invalid push event JSON in GITHUB_EVENT_PATH" };
   }
   const before = isRecord(event) ? event.before : undefined;
   const source = `push event before (${JSON.stringify(before)})`;
@@ -449,24 +460,46 @@ function pushSnapshot(root: string, env: Environment): Snapshot {
   return { sha: before, source };
 }
 
+function requiredGitLookup(
+  root: string,
+  source: string,
+  args: string[],
+): Snapshot {
+  const run = runGit(root, args);
+  if (run.exitCode === 0) return { sha: run.stdout.toString().trim(), source };
+  const diagnostic = run.stderr
+    .toString()
+    .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+    .trim()
+    .slice(0, 240);
+  return {
+    error: `cannot establish the trusted base snapshot for ${source}: git ${args[0]} exited ${run.exitCode}${diagnostic ? `: ${diagnostic}` : ""}`,
+  };
+}
+
 /** A named target is mandatory. Only local runs without a target infer the
  * nearest program branch, preferring the default branch on a tie. */
 function baseSnapshot(root: string, env: Environment): Snapshot {
   if (env.GITHUB_EVENT_NAME === "push") return pushSnapshot(root, env);
-  const target =
-    env.BASE_BRANCH || env.DRIVE_PR_BASE_BRANCH || env.GITHUB_BASE_REF;
+  const isPullRequest =
+    env.GITHUB_EVENT_NAME === "pull_request" ||
+    env.GITHUB_EVENT_NAME === "pull_request_target";
+  const target = isPullRequest
+    ? env.GITHUB_BASE_REF
+    : env.GITHUB_BASE_REF || env.BASE_BRANCH || env.DRIVE_PR_BASE_BRANCH;
   if (target) {
     const source = `refs/remotes/origin/${target}`;
-    const tip = gitOut(root, ["show-ref", "--verify", "--hash", source]);
-    const sha = tip && gitOut(root, ["merge-base", "HEAD", tip]);
-    return sha
-      ? { sha, source }
-      : { error: `cannot establish the trusted base snapshot for ${source}` };
+    const tip = requiredGitLookup(root, source, [
+      "show-ref",
+      "--verify",
+      "--hash",
+      source,
+    ]);
+    return "error" in tip
+      ? tip
+      : requiredGitLookup(root, source, ["merge-base", "HEAD", tip.sha]);
   }
-  if (
-    env.GITHUB_EVENT_NAME === "pull_request" ||
-    env.GITHUB_EVENT_NAME === "pull_request_target"
-  )
+  if (isPullRequest)
     return {
       error:
         "cannot establish the trusted base snapshot without GITHUB_BASE_REF",

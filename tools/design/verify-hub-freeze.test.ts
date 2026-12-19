@@ -865,7 +865,7 @@ describe("the trusted base of the input set", () => {
       git(dir, "commit", "--quiet", "--allow-empty", "-m", "default branch");
       git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
       editJson<InputSet>(dir, INPUT_SET, (set) => {
-        set.version = 1;
+        set.version = 2;
       });
       git(dir, "add", "--force", INPUT_SET);
       git(dir, "commit", "--quiet", "-m", "program branch");
@@ -878,8 +878,10 @@ describe("the trusted base of the input set", () => {
       git(dir, "commit", "--quiet", "-am", "change");
       const env = {
         ...fixtureEnv,
-        BASE_BRANCH: "hub-1.0",
-        GITHUB_BASE_REF: event === "push" ? "hub-1.0" : "main",
+        BASE_BRANCH: "main",
+        DRIVE_PR_BASE_BRANCH: "main",
+        GITHUB_BASE_REF: "hub-1.0",
+        GITHUB_EVENT_NAME: "pull_request",
       };
       if (event === "push") {
         git(dir, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
@@ -899,7 +901,7 @@ describe("the trusted base of the input set", () => {
           { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" },
         );
       expectSpawnExit(run("--write"), 0);
-      expect(readInputSet(dir).version).toBe(changed ? 2 : 1);
+      expect(readInputSet(dir).version).toBe(changed ? 3 : 2);
       expectSpawnExit(run("--check"), 0);
     },
   );
