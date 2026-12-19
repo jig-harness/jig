@@ -10,8 +10,6 @@
     "dashboard/serve-fixture.ts",
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
-    // The hub build runs this entry separately from the package exports.
-    "packages/hub/src/main.ts",
     "plugin/skills/*/scripts/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],
