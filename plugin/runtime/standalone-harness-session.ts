@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:os";
 import { attempt, type Failure, ok } from "../shared/outcome.ts";
 import { type Infer, matches, s } from "../shared/shapes.ts";
-import { errorName } from "./standalone-harness-files.ts";
+import { errorName, trustedDigest } from "./standalone-harness-files.ts";
 import {
   DIGEST,
   PROTOCOL_VERSION,
@@ -300,6 +300,16 @@ export function invoke(
   args: readonly string[],
   session: Session,
 ): Promise<Started<number>> {
+  // The program is checked once more right before it gets the work: its
+  // bytes and every folder above it still belong to this user or root.
+  const again = trustedDigest("the harness", harness.path, session.cwd);
+  if (!again.ok) return Promise.resolve(refused(again.failure.reason));
+  if (again.value !== harness.digest)
+    return Promise.resolve(
+      refused(
+        `the harness ${harness.path} has the digest ${again.value}, and ${harness.digest} is the one that was installed`,
+      ),
+    );
   return new Promise((settle) => {
     const child = spawn(harness.path, [...args], {
       cwd: session.cwd,

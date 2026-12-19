@@ -81,12 +81,9 @@ export const ORDER_KINDS: Readonly<Record<OrderName, OrderKind>> = {
   "owner.duty": {
     workflow: "owner.duty",
     reply: "owner.duty.proposed",
-    artifacts: {
-      ...NOTES,
-      "steward-record": "any",
-      "tracker-update": "at most one",
-      "followup-verdict": "at most one",
-    },
+    // No duty has a complete typed output contract yet, so no artifact is
+    // advertised or accepted; an owner duty order is refused before this.
+    artifacts: {},
     fields: {},
   },
 };

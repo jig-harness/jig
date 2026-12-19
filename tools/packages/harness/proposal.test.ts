@@ -15,10 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import {
-  agentEnv,
-  personEnv,
-} from "../../../packages/harness/src/agent-env.ts";
+import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { collectArtifacts } from "../../../packages/harness/src/artifacts.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
@@ -467,8 +464,5 @@ describe("an agent tool", () => {
       "LC_ALL",
     ]);
     expect(given.GIT_CONFIG_GLOBAL).not.toBe(from.GIT_CONFIG_GLOBAL);
-    // A person's own run keeps their credentials, but loads no code.
-    expect(Object.keys(personEnv(from))).not.toContain("LD_PRELOAD");
-    expect(personEnv(from).GH_TOKEN).toBe("x");
   });
 });

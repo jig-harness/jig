@@ -346,7 +346,8 @@ bun --no-env-file --config=<plugin folder>/runtime/bunfig.toml \
 
 Run it from another folder than the release's: the launcher, like the
 harness, uses no file below the working directory or in a checkout, and none
-that its group or everyone can write to.
+that its group or everyone can write to, nor one in a folder that another
+user can enter and its group or everyone can write to.
 
 Installing the same release again repairs a damaged program or manifest in a
 separate folder with the digest and a unique suffix. The record switches to it
@@ -365,7 +366,7 @@ forget the trusted key: a person who knows what happened to it removes
     "protocolVersion": 1,
     "harness": {
       "version": "0.1.0",
-      "operations": ["harness.handshake", "local.unmanaged.run"],
+      "operations": ["harness.handshake", "pickup.execute", "conflict.resolve"],
       "builds": [{ "platform": "linux-x64", "digest": "sha256:…" }]
     },
     "tools": [
@@ -373,7 +374,7 @@ forget the trusted key: a person who knows what happened to it removes
         "id": "claude-code",
         "pluginVersion": "0.1.0",
         "pluginDigest": "sha256:…",
-        "requires": ["harness.handshake", "local.unmanaged.run"]
+        "requires": ["harness.handshake"]
       }
     ]
   },
@@ -428,23 +429,27 @@ another type, is refused.
 **What a reader checks.** Each of these files must be a regular file at an
 absolute path, not a symbolic link, owned by this user or the administrator
 and writable by nobody else, outside every checkout (no folder above it holds
-`.git`) and
-outside the working directory, so a start from the home folder itself is
-refused. Windows starts refuse because this reader cannot verify its access-control
-lists. The manifest and the program must then have the digests the record
-gives, the signature must hold, and the manifest must name this platform's
-program, the protocol version the caller speaks and every operation the caller
-and its plugin need. Anything else stops with exit `4` and the reinstall step,
-and the program gets no work. A caller that names the harness to the launcher
-itself pins which installed set it expects: the launcher then checks the files
-the caller named, and the harness still reads the record and refuses when there
-is none or it names another set.
+`.git`) and outside the working directory, so a start from the home folder
+itself is refused. Every folder above them must belong to this user or the
+administrator, and cannot be written by its group or everyone, unless an
+ancestor above it cannot be entered by group or everyone at all (a sticky
+folder protects the entries inside it). Windows starts refuse because this
+reader cannot verify its access-control lists. The manifest and the program
+must then have the digests the record gives, the signature must hold, and the
+manifest must name this platform's program, the protocol version the caller
+speaks and every operation the caller and its plugin need. Anything else
+stops with exit `4` and the reinstall step, and the program gets no work. A
+caller that names the harness to the launcher itself pins which installed
+set it expects: the launcher then checks the files the caller named, and the
+harness still reads the record and refuses when there is none or it names
+another set.
 
-The files themselves are checked, the folders above them are not. Checking a
-file and then running it leaves a moment in which it could be replaced, and a
-folder that its group or everyone can write to lets another user do that. The
-installer keeps the harness's own folder, `~/.jig/harness/`, private to the
-user; keeping the folders above it closed to other users is the person's part.
+The folders above the files are checked with them, so another user cannot
+replace a parent folder between the check and the start. The program's digest
+and the folders above it are checked again right before the launcher starts
+it. The installer keeps the harness's own folder, `~/.jig/harness/`, private
+to the user; a folder above it that its group or everyone can write to
+refuses the start until the person closes it.
 
 ### How long the dispatch state database keeps its rows
 

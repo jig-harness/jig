@@ -105,7 +105,7 @@ function manifestBody(digest: string) {
     protocolVersion: 1,
     harness: {
       version: "0.1.0",
-      operations: ["harness.handshake", "local.unmanaged.run"],
+      operations: ["harness.handshake"],
       builds: [{ platform: PLATFORM, digest }],
     },
     tools: [
@@ -113,7 +113,7 @@ function manifestBody(digest: string) {
         id: "claude-code",
         pluginVersion: "0.1.0",
         pluginDigest: sha256("a plugin"),
-        requires: ["harness.handshake", "local.unmanaged.run"],
+        requires: ["harness.handshake"],
       },
     ],
   };
@@ -165,6 +165,8 @@ function recordBody(binary: string, manifestPath: string, manifest: string) {
 type RecordBody = ReturnType<typeof recordBody>;
 
 export interface InstallOptions {
+  /** The folder the installation's root is made in. */
+  parent?: string;
   /** The shell lines that answer the handshake. */
   reply?: string;
   /** The whole program, in place of the shell one. */
@@ -203,7 +205,7 @@ export class Installation {
 
   constructor(options: InstallOptions = {}) {
     this.root = realpathSync(
-      mkdtempSync(join(tmpdir(), "jig-standalone-harness-")),
+      mkdtempSync(join(options.parent ?? tmpdir(), "jig-standalone-harness-")),
     );
     const state = join(this.root, "home", ".jig", "harness");
     this.directory = join(state, "release");

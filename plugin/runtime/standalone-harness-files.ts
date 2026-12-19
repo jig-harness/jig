@@ -3,14 +3,16 @@
  * its release manifest and its binary), read failing closed. Each is used
  * only when its path is absolute, its last component is no symbolic link, it
  * is a regular file of this user's or the administrator's that nobody else
- * may write, and it lies outside every checkout and outside the working
- * directory, where a branch or a cloned repository could have put it.
+ * may write, every directory above it belongs to this user or the
+ * administrator and cannot be written by its group or others, and it lies
+ * outside every checkout and outside the working directory, where a branch
+ * or a cloned repository could have put it.
  *
  * The checks and the bytes come from one open file, so a file swapped for
- * another during the read is never half checked. The directories above it are
- * not checked: whoever can write to one of them can put another file in its
- * place after the check. The installer keeps the harness's own directory
- * private to this user; keeping the ones above it closed is the person's part.
+ * another during the read is never half checked. The directories above it
+ * are checked too, so another user cannot put another file in its place
+ * between the check and the execution. The installer keeps the harness's
+ * own directory private to this user; the ones above it are checked here.
  *
  * Windows keeps ownership in access-control lists, which are not read here:
  * the owner and the mode are not checked there, the other rules are.
@@ -72,6 +74,45 @@ function placeProblem(path: string, cwd: string): string | null {
   return null;
 }
 
+interface Folder {
+  readonly at: string;
+  readonly mode: number;
+}
+
+/** Why `at` is not a folder this user or the administrator keeps, or its facts. */
+function folderOf(at: string, uid: number): Folder | string {
+  const stat = lstatSync(at);
+  if (stat.isSymbolicLink())
+    return `has a folder that is a symbolic link: ${at}`;
+  if (!stat.isDirectory()) return `has a folder that is not a directory: ${at}`;
+  return stat.uid !== uid && stat.uid !== ROOT_UID
+    ? `has a folder that belongs to another user: ${at}`
+    : { at, mode: stat.mode };
+}
+
+/** Why a directory above the file may not be used for where it lies, or `null`. */
+function aboveProblem(path: string, uid: number | undefined): string | null {
+  if (uid === undefined) return null;
+  const folders: Folder[] = [];
+  let at = dirname(realpathSync(path));
+  for (;;) {
+    const folder = folderOf(at, uid);
+    if (typeof folder === "string") return folder;
+    // No other user can enter this folder, so nothing below it can be changed.
+    if ((folder.mode & 0o011) === 0) return null;
+    folders.push(folder);
+    const parent = dirname(at);
+    if (parent === at) break;
+    at = parent;
+  }
+  const open = folders.find(
+    ({ mode }) => (mode & 0o022) !== 0 && (mode & 0o1000) === 0,
+  );
+  return open === undefined
+    ? null
+    : `has a folder that can be written by its group or by everyone (mode ${(open.mode & 0o7777).toString(8)}): ${open.at}`;
+}
+
 /** Why the open file itself may not be used, or `null`. */
 function fileProblem(stats: Stats): string | null {
   if (!stats.isFile()) return "is not a regular file";
@@ -111,6 +152,8 @@ function withTrusted<T>(
       return refused(`${named} is a symbolic link`);
     const misplaced = placeProblem(path, cwd);
     if (misplaced !== null) return refused(`${named} ${misplaced}`);
+    const above = aboveProblem(path, process.getuid?.());
+    if (above !== null) return refused(`${named} ${above}`);
     fd = openFile(path);
     const problem = fileProblem(fstatSync(fd));
     return problem === null ? use(fd) : refused(`${named} ${problem}`);

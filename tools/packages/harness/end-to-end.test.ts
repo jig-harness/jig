@@ -1,9 +1,9 @@
 // The real harness program, compiled once and installed outside this
-// repository with a clean home: an unmanaged run starts with no request but
-// the forge reads; a set that is not the tested one, or a repository that is
-// managed, starts nothing; and a dispatcher's order goes through to a
-// proposal, a refusal, a cancel or a supersede, with nothing but frames on
-// standard output. PATH leads only to programs that record being run.
+// repository with a clean home: a set that is not the tested one starts
+// nothing, and a dispatcher's order goes through to a proposal, a refusal, a
+// cancel or a supersede, with nothing but frames on standard output. A
+// prepared checkout, a snapshot or a plugin that is not the order's starts
+// nothing. PATH leads only to programs that record being run.
 import {
   afterAll,
   beforeAll,
@@ -33,6 +33,9 @@ import {
   agentEvent,
   agentLog,
   type Attempt,
+  BASE,
+  bindCheckout,
+  HEAD,
   conflictPlan,
   Dispatcher,
   type Frame,
@@ -43,19 +46,14 @@ import {
   planAgent,
 } from "./session.ts";
 import {
-  CONTENTS_PATH,
   declare,
-  FORGE_HOST,
   type Home,
   homeEnv,
   installArgs,
   installInto,
   newHome,
-  RECORD_PATH,
-  REGISTRY_PATH,
   releaseWith,
   type Ran,
-  REPOSITORY,
   runProgram,
   startSuite,
   type Suite,
@@ -119,183 +117,8 @@ describe.skipIf(
   ): void =>
     writeFileSync(home.recordFile, JSON.stringify(edit(home.record())));
 
-  describe("run without a hub", () => {
-    test("a skill starts with the person's own credentials and no request but the forge reads", async () => {
-      const ran = await jig(installed, ["run", "do-item", "#12"]);
-      expectSpawnExit(ran, 0, "jig run do-item");
-      const [started] = agentLog(suite);
-      expect(started?.args).toEqual([
-        "-p",
-        "--plugin-dir",
-        suite.pluginRoot,
-        "/jig:do-item #12",
-      ]);
-      expect(started?.cwd).toBe(suite.checkout);
-      expect(started?.env).toMatchObject({ GH_ENTERPRISE_TOKEN: TOKEN });
-      expect(suite.forge.requests).toEqual(
-        [
-          `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`,
-          REGISTRY_PATH,
-          CONTENTS_PATH,
-          RECORD_PATH,
-        ].map((path) => ({ path, authorization: `Bearer ${TOKEN}` })),
-      );
-      expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
-    });
-
-    test("a skill's request gets one JSON answer, and the tool's output stays off standard output", async () => {
-      planAgent(suite, { exitCode: 3, stdout: "words for a person\n" });
-      const request = {
-        schema: "jig-local-request/v1",
-        id: "r1",
-        workflow: "followup",
-        args: ["7"],
-        cwd: suite.checkout,
-      };
-      const ran = await jig(
-        installed,
-        ["run", "--request"],
-        `${JSON.stringify(request)}\n`,
-      );
-      expectSpawnExit(ran, 1, "jig run --request");
-      expect(ran.stdout).toBe(
-        `${JSON.stringify({ schema: "jig-local-result/v1", id: "r1", ok: true, tool: "claude-code", exitCode: 3 })}\n`,
-      );
-      expect(ran.stderr).toContain("words for a person");
-      expect(agentLog(suite)[0]?.args).toContain("/jig:followup 7");
-    });
-
-    test("a skill's request that cannot be done is answered with the refusal", async () => {
-      declare(suite.forge, "managed");
-      const request = {
-        schema: "jig-local-request/v1",
-        id: "r2",
-        workflow: "do-item",
-        args: ["#12"],
-        cwd: suite.checkout,
-      };
-      for (const [input, id, code, exitCode] of [
-        [JSON.stringify(request), "r2", "authority-unverified", 1],
-        [
-          JSON.stringify({ ...request, force: true }),
-          null,
-          "invalid-request",
-          2,
-        ],
-        ["", null, "invalid-request", 2],
-        [
-          `${JSON.stringify(request)}\n${JSON.stringify(request)}`,
-          null,
-          "invalid-request",
-          2,
-        ],
-      ] as const) {
-        const ran = await jig(installed, ["run", "--request"], `${input}\n`);
-        expectRefused(ran, exitCode, `jig: ${code}: `);
-        expect(JSON.parse(ran.stdout)).toMatchObject({
-          schema: "jig-local-result/v1",
-          id,
-          ok: false,
-          code,
-        });
-      }
-    });
-
-    test("a managed repository is refused before the tool starts", async () => {
-      declare(suite.forge, "managed");
-      expectRefused(
-        await jig(installed, ["run", "drive-pr", "7"]),
-        1,
-        "jig: authority-unverified: forge.example/acme/app is managed by a hub",
-      );
-    });
-
-    test("a forge that cannot be asked refuses", async () => {
-      suite.forge.answers.set(REGISTRY_PATH, { status: 503 });
-      expectRefused(
-        await jig(installed, ["run", "drive-pr", "7"]),
-        1,
-        "its owner's registry could not be read (status 503)",
-      );
-    });
-
-    test("a run inside a managed worker is refused", async () => {
-      const ran = await runProgram(
-        installed.record().harness.path,
-        ["run", "do-item", "12"],
-        {
-          cwd: suite.checkout,
-          env: env(installed, { JIG_MANAGED_WORKER: "1" }),
-        },
-      );
-      expectRefused(ran, 1, "jig: effect-forbidden: ");
-      expect(suite.forge.requests).toEqual([]);
-    });
-
-    test("a repository the arguments name is proven as the checkout is", async () => {
-      const named = `${FORGE_HOST}/other/managed`;
-      for (const argument of [
-        `https://${named}/pull/3`,
-        "look at other/managed#3 first",
-        "--repo=other/managed",
-      ])
-        expectRefused(
-          await jig(installed, ["run", "drive-pr", argument]),
-          1,
-          `jig: authority-unverified: ${named}: the forge did not show it`,
-        );
-      expectRefused(
-        await jig(installed, ["run", "drive-pr", "https://tracker.example/7"]),
-        1,
-        "names no repository on a forge",
-      );
-      const own = `https://${FORGE_HOST}/${REPOSITORY.owner}/${REPOSITORY.name}/pull/3`;
-      expectSpawnExit(await jig(installed, ["run", "drive-pr", own]), 0, own);
-    });
-
-    test("no variable sends gh, or the credential, anywhere else", async () => {
-      const ran = await runProgram(
-        installed.record().harness.path,
-        ["run", "do-item", "fix it"],
-        {
-          cwd: suite.checkout,
-          env: env(installed, {
-            GH_REPO: "other/managed",
-            GH_HOST: "other.example",
-            // Nothing listens there: a request sent through it gets no answer.
-            HTTP_PROXY: "http://127.0.0.1:9",
-            BUN_INSTALL: "/opt/bun",
-            BUN_INSTALL_CACHE_DIR: "/opt/bun/cache",
-          }),
-        },
-      );
-      expectSpawnExit(ran, 0, "jig run do-item");
-      const given = agentLog(suite)[0]?.env;
-      expect(given).not.toHaveProperty("GH_REPO");
-      expect(given).not.toHaveProperty("GH_HOST");
-      expect(given).toMatchObject({ HTTP_PROXY: "http://127.0.0.1:9" });
-    });
-
-    test.each([
-      ["BUN_OPTIONS", "--no-deprecation"],
-      ["NODE_OPTIONS", "--no-deprecation"],
-      ["BUN_CONFIG_VERBOSE_FETCH", "curl"],
-      ["BUN_INSPECT_CONNECT_TO", "ws://127.0.0.1:9"],
-    ])("a harness started with %s refuses", async (name, value) => {
-      const ran = await runProgram(
-        installed.record().harness.path,
-        ["run", "do-item", "12"],
-        {
-          cwd: suite.checkout,
-          env: env(installed, { [name]: value }),
-        },
-      );
-      expectRefused(ran, 2, `${name} is set`);
-    });
-  });
-
   describe("a set that is not the tested one starts nothing", () => {
-    const run = (home: Home) => jig(home, ["run", "do-item", "12"]);
+    const verify = (home: Home) => jig(home, ["verify"]);
     /** A home of its own, to be damaged. */
     const spare = async (name: string, release?: string): Promise<Home> => {
       const home = await installInto(suite, name, release);
@@ -313,7 +136,7 @@ describe.skipIf(
       chmodSync(path, 0o755);
       writeFileSync(path, bytes);
       chmodSync(path, 0o555);
-      const ran = await run(home);
+      const ran = await verify(home);
       expectRefused(ran, 4, "the running harness is not the installed one");
       expect(ran.stderr).toContain(
         "jig: install the tested set again: use the plugin launcher with --release <directory> --trust-key <file> -- install",
@@ -337,13 +160,13 @@ describe.skipIf(
       );
       chmodSync(path, 0o644);
       writeFileSync(path, altered);
-      expectRefused(await run(home), 4, "the release manifest was changed");
+      expectRefused(await verify(home), 4, "the release manifest was changed");
       editRecord(home, (record) => ({
         ...record,
         manifest: { path, digest: digestOf(altered) },
       }));
       expectRefused(
-        await run(home),
+        await verify(home),
         4,
         "the release manifest's signature is wrong",
       );
@@ -375,14 +198,27 @@ describe.skipIf(
     test("a release without the operation", async () => {
       const release = releaseWith(suite, "narrow", (m) => ({
         ...m,
-        harness: { ...m.harness, operations: ["harness.handshake"] },
-        tools: m.tools.map((t) => ({ ...t, requires: ["harness.handshake"] })),
+        harness: {
+          ...m.harness,
+          operations: m.harness.operations.filter(
+            (operation) => operation !== "conflict.resolve",
+          ),
+        },
       }));
-      expectRefused(
-        await run(await spare("narrow", release)),
+      const home = await spare("narrow", release);
+      planAgent(suite, conflictPlan());
+      const attempt = newAttempt(suite, "narrow");
+      const session = new Dispatcher(suite, home, attempt.root);
+      await session.send(handshake(home, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      await session.send(attempt.order());
+      expect((await session.next())?.kind).toBe("worker.refused");
+      expectSpawnExit(
+        await session.ended(),
         4,
-        "the installed release does not have local.unmanaged.run",
+        "does not have conflict.resolve",
       );
+      expect(agentLog(suite)).toEqual([]);
     });
 
     test("a plugin that drifted, for managed work", async () => {
@@ -441,7 +277,6 @@ describe.skipIf(
             "review.respond",
             "ci.repair",
             "followup.execute",
-            "owner.duty",
           ],
           ready: true,
         },
@@ -533,7 +368,8 @@ describe.skipIf(
       SSH_AUTH_SOCK: "/run/agent.sock",
       NODE_PATH: "/tmp/loaded",
       BUN_INSTALL: "/tmp/bun",
-      ANTHROPIC_API_KEY: "the model's own key",
+      ANTHROPIC_API_KEY: "not for codex",
+      OPENAI_API_KEY: "the model's own key",
     };
 
     /** A managed session with its order sent. */
@@ -615,11 +451,10 @@ describe.skipIf(
             outputTokens: 30,
             tokenBreakdown: [
               {
-                provider: "anthropic",
-                model: "claude-sonnet-5-5",
+                provider: "openai",
+                model: "gpt-6-codex",
                 stage: "conflict.resolve",
                 cacheReadTokens: 7,
-                cacheWriteTokens: 5,
               },
             ],
           },
@@ -638,8 +473,8 @@ describe.skipIf(
         join(attempt.root, "snapshots/first.json"),
       );
       const given = started?.env as Record<string, string>;
-      const { ANTHROPIC_API_KEY: model, ...forbidden } = SECRETS;
-      expect(given.ANTHROPIC_API_KEY).toBe(model);
+      const { OPENAI_API_KEY: model, ...forbidden } = SECRETS;
+      expect(given.OPENAI_API_KEY).toBe(model);
       for (const name of Object.keys(forbidden))
         expect(given).not.toHaveProperty(name);
       expect(given.JIG_MANAGED_WORKER).toBe("1");
@@ -890,7 +725,12 @@ describe.skipIf(
       [
         "a model no installed tool runs",
         "dependency-unavailable",
-        (attempt) => attempt.order({}, { model: "gpt-6" }),
+        (attempt) => attempt.order({}, { model: "llama-3" }),
+      ],
+      [
+        "managed Claude Code",
+        "dependency-unavailable",
+        (attempt) => attempt.order({}, { model: "claude-sonnet-5-5" }),
       ],
       [
         "a workspace above the attempt",
@@ -910,6 +750,50 @@ describe.skipIf(
         "an output directory inside the workspace",
         "invalid-request",
         (attempt) => attempt.order({}, { outputDir: "worktrees/w7-a3/out" }),
+      ],
+      [
+        "a workspace at another commit",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          bindCheckout(attempt.root, BASE);
+          return order;
+        },
+      ],
+      [
+        "a workspace of another repository",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          bindCheckout(attempt.root, HEAD, "other/repo");
+          return order;
+        },
+      ],
+      [
+        "a workspace that is not a git checkout",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          rmSync(join(attempt.root, "worktrees", "w7-a3", ".git"));
+          return order;
+        },
+      ],
+      [
+        "a workspace without the order's base commit",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          rmSync(
+            join(
+              attempt.root,
+              "git",
+              "objects",
+              BASE.slice(0, 2),
+              BASE.slice(2),
+            ),
+          );
+          return order;
+        },
       ],
     ])("%s starts nothing", async (name, code, make) => {
       const attempt = newAttempt(suite, `refused-${name.replaceAll(" ", "-")}`);
@@ -949,24 +833,12 @@ describe.skipIf(
           join(runtime, "standalone-harness.ts"),
           ...named,
           "--require",
-          "local.unmanaged.run",
+          "harness.handshake",
           "--",
           ...args,
         ],
         { cwd: suite.checkout, env: env(home) },
       );
-
-    test("a skill's run reaches the installed harness, which starts the tool", async () => {
-      const ran = await launch(installed, ["run", "do-item", "#12"]);
-      expectSpawnExit(ran, 0, "the launcher");
-      expect(agentLog(suite)[0]?.args).toContain("/jig:do-item #12");
-    });
-
-    test("a refusal and its exit code are the harness's", async () => {
-      declare(suite.forge, "managed");
-      const ran = await launch(installed, ["run", "do-item", "#12"]);
-      expectRefused(ran, 1, "jig: authority-unverified: ");
-    });
 
     test("a harness named by its caller runs when the record names the same set, and not without a record", async () => {
       const { harness, manifest, trustedKey } = installed.record();
@@ -974,13 +846,11 @@ describe.skipIf(
         ...["--harness", harness.path, "--digest", harness.digest],
         ...["--manifest", manifest.path, "--key", trustedKey],
       ];
-      const ran = await launch(installed, ["run", "do-item", "#12"], named);
+      const ran = await launch(installed, ["verify"], named);
       expectSpawnExit(ran, 0, "a named harness");
-      expect(agentLog(suite)[0]?.args).toContain("/jig:do-item #12");
-      planAgent(suite, { exitCode: 0 });
       const bare = newHome(suite, "no-record");
       expectRefused(
-        await launch(bare, ["run", "do-item", "#12"], named),
+        await launch(bare, ["verify"], named),
         4,
         "jig: version-incompatible: ",
       );
@@ -1029,7 +899,7 @@ describe.skipIf(
         ...record,
         harness: { ...record.harness, digest: digestOf("another") },
       }));
-      const ran = await launch(home, ["run", "do-item", "#12"]);
+      const ran = await launch(home, ["verify"]);
       expectRefused(ran, 4, "jig: version-incompatible: ");
     });
   });

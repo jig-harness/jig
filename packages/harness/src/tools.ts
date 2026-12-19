@@ -1,7 +1,7 @@
 // Scope: the agent tools the harness starts: for each, the arguments of a
-// work order and of a skill, the variables that carry its own account, which
-// models it runs, and how it reports the tokens it used. A tool is added here
-// and nowhere else.
+// work order, the variables that carry its own account, which models it runs,
+// whether managed work may start it, and how it reports the tokens it used.
+// A tool is added here and nowhere else.
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -22,31 +22,21 @@ interface OrderLaunch {
   readonly pluginRoot: string;
 }
 
-/** A skill's launch, with the person at the terminal or without. */
-interface SkillLaunch {
-  readonly skill: string;
-  readonly args: readonly string[];
-  readonly pluginRoot: string;
-  readonly interactive: boolean;
-}
-
 interface Tool {
   readonly provider: string;
   /** The whole name of a model this tool runs. */
   readonly models: RegExp;
   /** The variables that carry the tool's own account, and nothing of a forge or tracker. */
   readonly account: readonly string[];
+  /** Whether managed work may be started on this tool in this release. */
+  readonly managed: boolean;
   readonly order: (launch: OrderLaunch) => readonly string[];
-  readonly skill: (launch: SkillLaunch) => readonly string[];
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
     model: string,
   ) => readonly ModelUsage[] | undefined;
 }
-
-const invocation = ({ skill, args }: SkillLaunch): string =>
-  [`/${skill}`, ...args].join(" ");
 
 const tokens = whole(0);
 const held = <T>(parsed: Parsed<T>): T | undefined =>
@@ -114,6 +104,9 @@ const TABLE = {
       "ANTHROPIC_AUTH_TOKEN",
       "ANTHROPIC_BASE_URL",
     ],
+    // Managed Claude Code orders stay unavailable until the real CLI's
+    // settings and hook boundary is verified in isolation.
+    managed: false,
     // No settings file and no MCP server of the host or the checkout applies:
     // either could bring a hook or a connector that writes.
     order: (launch) => [
@@ -135,12 +128,6 @@ const TABLE = {
       launch.pluginRoot,
       "--add-dir",
       launch.outputDir,
-    ],
-    skill: (launch) => [
-      ...(launch.interactive ? [] : ["-p"]),
-      "--plugin-dir",
-      launch.pluginRoot,
-      invocation(launch),
     ],
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
@@ -166,6 +153,7 @@ const TABLE = {
       "OPENAI_API_KEY",
       "OPENAI_BASE_URL",
     ],
+    managed: true,
     // No configuration and no rule of the host applies. Codex reads a
     // checkout's own configuration only when the host's says it is trusted,
     // so without the host's the checkout's does not apply either. An MCP
@@ -191,10 +179,6 @@ const TABLE = {
             `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
           ]),
       "-",
-    ],
-    skill: (launch) => [
-      ...(launch.interactive ? [] : ["exec"]),
-      `Use the ${launch.skill} skill: ${invocation(launch)}`,
     ],
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {

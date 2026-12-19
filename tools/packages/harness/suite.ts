@@ -205,7 +205,7 @@ export async function startSuite(): Promise<Suite> {
     out: release,
     key,
     sequence: 3,
-    tools: [lockedTool("claude-code", pluginRoot)],
+    tools: [lockedTool("codex", pluginRoot)],
   });
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
@@ -310,7 +310,7 @@ export const installArgs = (suite: Suite, release: string): string[] => [
   "--git",
   suite.git,
   "--tool",
-  `claude-code=${suite.pluginRoot},${suite.agent}`,
+  `codex=${suite.pluginRoot},${suite.agent}`,
   "--forge",
   `${FORGE_HOST}=${suite.forge.apiBase}`,
 ];

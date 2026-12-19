@@ -296,16 +296,18 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   to confirm itself, and refuses when there is none or it names another set.
 - **What it checks.** Before every start, and without the network: that the
   record, the signed release manifest and the program belong to this user or
-  the administrator and nobody else can write to those files; that they lie
-  outside every checkout and outside the folder it is started in; that the
-  signature and the digests match; that the release has this platform and every
-  operation that the plugin and `--require` need. Then it asks the program to
-  confirm the same.
-- **What stays the person's part.** The files themselves are checked, the
-  folders above them are not. A folder that its group or everyone can write to
-  lets another user swap the program between the check and the start. The
-  installer keeps the harness's own folder private to the user; keep the
-  folders above it closed to other users.
+  the administrator and nobody else can write to those files; that every
+  folder above them belongs to this user or the administrator and cannot be
+  written by its group or everyone, unless an ancestor above it cannot be
+  entered by them at all (a sticky folder protects the entries inside it);
+  that they lie outside every checkout and outside the folder it is started
+  in; that the signature and the digests match; that the release has this
+  platform and every operation that the plugin and `--require` need. Then it
+  asks the program to confirm the same. The program's digest and the folders
+  above it are checked again right before it is started.
+- **What the folders above it need.** The installer keeps the harness's own
+  folder private to the user. A folder above it that its group or everyone
+  can write to refuses the start until the person closes it.
 - **What the program gets.** The arguments after `--`, unchanged and through no
   shell, and the launcher's environment without the variables that make a
   program load other code (`BUN_*`, `NODE_OPTIONS`, `NODE_PATH`, `LD_*` and

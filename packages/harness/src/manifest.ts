@@ -28,7 +28,11 @@ export const MANIFEST_SCHEMA = "jig-release-manifest/v1";
 /** The version of the hosted hub protocol this harness speaks. */
 export const PROTOCOL = 1;
 
-/** The operations this harness implements, by their protocol names. */
+/**
+ * The operations this harness implements, by their protocol names:
+ * `owner.duty` has no duty with a complete typed output contract yet, and
+ * local admission is not part of this release.
+ */
 export const OPERATIONS = [
   "harness.handshake",
   "pickup.execute",
@@ -36,9 +40,7 @@ export const OPERATIONS = [
   "review.respond",
   "ci.repair",
   "followup.execute",
-  "owner.duty",
   "worker.evidence.refresh",
-  "local.unmanaged.run",
   "worker.cancel",
 ] as const;
 

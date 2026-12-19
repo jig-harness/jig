@@ -1,8 +1,9 @@
 // Scope: the standalone harness's command line. `jig stdio` speaks the
-// hosted hub's worker protocol with a dispatcher or a plugin; `jig run`,
-// `install`, `verify` and `version` are a person's. With no argument it
-// reports which protocol it was built against, and `jig protocol-steps` lets
-// the build's checks drive the bindings it holds (packages/README.md).
+// hosted hub's worker protocol with a dispatcher or a plugin; `install`,
+// `verify` and `version` are a person's. With no argument it reports which
+// protocol it was built against, and `jig protocol-steps` lets the build's
+// checks drive the bindings it holds (packages/README.md). Local runs are
+// not available in this release.
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { cli } from "@jig/protocol/bindings/cli";
@@ -19,7 +20,6 @@ import {
   readInstalled,
   runningHere,
 } from "./installed.ts";
-import { runLocal } from "./local-run.ts";
 import { PROTOCOL } from "./manifest.ts";
 import { jigHome, recordPath } from "./record.ts";
 import {
@@ -33,7 +33,7 @@ import {
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
-const USAGE = "usage: jig stdio | run | install | verify [--managed] | version";
+const USAGE = "usage: jig stdio | install | verify [--managed] | version";
 
 /** Variables that change the runtime: the code or options it reads, or what it prints. */
 const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
@@ -124,7 +124,6 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
-  run: (args) => runLocal(args, place()),
   install: installCommand,
   verify: verifyCommand,
   version: () => {

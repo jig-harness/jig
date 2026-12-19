@@ -124,7 +124,7 @@ describe.skipIf(ON_WINDOWS)("the command", () => {
     const home = install();
     const result = command(home, [
       "--require",
-      "local.unmanaged.run",
+      "harness.handshake",
       "--",
       "run",
       "say",
@@ -214,7 +214,7 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
 
   test("exits 2 with its usage for a malformed command line", () => {
     const home = install();
-    const result = command(home, ["--require", "local.unmanaged.run"]);
+    const result = command(home, ["--require", "harness.handshake"]);
     expectSpawnExit(result, 2);
     expect(result.stdout.toString()).toBe("");
     expect(result.stderr.toString()).toMatch(

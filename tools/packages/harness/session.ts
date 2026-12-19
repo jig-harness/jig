@@ -64,11 +64,43 @@ export interface Attempt {
   order(edit?: Fields, execution?: Fields): Frame;
 }
 
+const MERGE = "d".repeat(40);
+
+/** Binds an attempt's worktree to its source repository and one checked-out commit. */
+export function bindCheckout(
+  root: string,
+  commit: string,
+  repo = "acme/app",
+  branch = "jig/feat-7",
+): void {
+  const common = join(root, "git");
+  const gitDir = join(common, "worktrees", "w7-a3");
+  const workspace = join(root, "worktrees", "w7-a3");
+  mkdirSync(gitDir, { recursive: true });
+  mkdirSync(join(common, "refs", "heads", "jig"), { recursive: true });
+  for (const sha of [HEAD, BASE, MERGE, "c".repeat(40), commit]) {
+    mkdirSync(join(common, "objects", sha.slice(0, 2)), { recursive: true });
+    writeFileSync(
+      join(common, "objects", sha.slice(0, 2), sha.slice(2)),
+      "commit\n",
+    );
+  }
+  writeFileSync(join(gitDir, "commondir"), "../..\n");
+  writeFileSync(
+    join(common, "config"),
+    `[remote "origin"]\n\turl = https://forge.example/${repo}.git\n`,
+  );
+  writeFileSync(join(common, "refs", "heads", "jig", "feat-7"), `${commit}\n`);
+  writeFileSync(join(gitDir, "HEAD"), `ref: refs/heads/${branch}\n`);
+  writeFileSync(join(workspace, ".git"), `gitdir: ${gitDir}\n`);
+}
+
 export function newAttempt(suite: Suite, name: string): Attempt {
   const root = join(suite.scratch, "attempts", name);
   const outputDir = join(root, "artifacts", "w7-a3");
   mkdirSync(join(root, "snapshots"), { recursive: true });
   mkdirSync(join(root, "worktrees", "w7-a3"), { recursive: true });
+  bindCheckout(root, HEAD);
   const deliver = (file: string, edit: Fields = {}): Fields => {
     const body = JSON.stringify({
       snapshotId: "1".repeat(32),
@@ -106,44 +138,60 @@ export function newAttempt(suite: Suite, name: string): Attempt {
       workspaceRef: "worktrees/w7-a3",
       outputDir: "artifacts/w7-a3",
       procedure: "resolve-conflicts",
-      model: "claude-sonnet-5-5",
+      model: "gpt-6-codex",
       effort: "high",
       deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 60_000,
       ...execution,
     },
     publicationMode: "proposal-only",
   });
+  const bind = (kind: string, payload: Fields): void => {
+    const commit =
+      kind === "pickup.execute"
+        ? payload.baseSha
+        : kind === "followup.execute"
+          ? payload.mergeSha
+          : typeof payload.headSha === "string"
+            ? payload.headSha
+            : HEAD;
+    if (typeof commit === "string")
+      bindCheckout(
+        root,
+        commit,
+        typeof payload.repo === "string" ? payload.repo : "acme/app",
+      );
+  };
   return {
     root,
     outputDir,
     deliver,
-    orderOf: (kind, own) => message(kind, { ...common({}), ...own }, "ord-1"),
-    order: (edit = {}, execution = {}) =>
-      message(
-        "conflict.resolve",
-        {
-          ...common(execution),
-          prNumber: 7,
-          branch: "jig/feat-7",
-          headSha: HEAD,
-          baseSha: BASE,
-          ...edit,
-        },
-        "ord-1",
-      ),
+    orderOf: (kind, own) => {
+      const payload = { ...common({}), ...own };
+      bind(kind, payload);
+      return message(kind, payload, "ord-1");
+    },
+    order: (edit = {}, execution = {}) => {
+      const payload = {
+        ...common(execution),
+        prNumber: 7,
+        branch: "jig/feat-7",
+        headSha: HEAD,
+        baseSha: BASE,
+        ...edit,
+      };
+      bind("conflict.resolve", payload);
+      return message("conflict.resolve", payload, "ord-1");
+    },
   };
 }
 
-/** Claude Code's closing line, with the tokens of one model. */
+/** Codex's closing line, with the tokens of one model. */
 export const USAGE_LINE = `${JSON.stringify({
-  type: "result",
-  subtype: "success",
-  result: "done",
+  type: "turn.completed",
   usage: {
     input_tokens: 120,
     output_tokens: 30,
-    cache_read_input_tokens: 7,
-    cache_creation_input_tokens: 5,
+    cached_input_tokens: 7,
   },
 })}\n`;
 

@@ -2,6 +2,7 @@
 // this release offers, time left, places of its own, evidence that is still
 // what the dispatcher froze, an installed tool that runs its model, and agent
 // plugins that are still the tested ones.
+import { checkoutProblem } from "./checkout.ts";
 import type { Inbox } from "./inbox.ts";
 import { type Installed, managedProblem, programProblem } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
@@ -13,7 +14,7 @@ import { reviewTargets, type ReviewTargets } from "./review.ts";
 import { readSnapshot, type Snapshot } from "./snapshot.ts";
 import type { WriteFrame } from "./stdout.ts";
 import { now } from "./time.ts";
-import { toolFor } from "./tools.ts";
+import { TOOLS, toolFor } from "./tools.ts";
 
 export interface Session {
   readonly installed: Installed;
@@ -40,6 +41,11 @@ function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
   const tool = installed.record.tools.find((entry) => entry.id === id);
   if (tool === undefined)
     return refuse("dependency-unavailable", `no installed tool runs ${model}`);
+  if (!TOOLS[tool.id].managed)
+    return refuse(
+      "dependency-unavailable",
+      `managed ${tool.id} orders are refused until its isolation is verified`,
+    );
   return programProblem(tool.program, tool.id) ?? ok(tool);
 }
 
@@ -99,6 +105,8 @@ export function prepare(order: Order, session: Session): Outcome<Prepared> {
   // more, last of all: the agent starts next.
   const drift = managedProblem(installed);
   if (drift !== undefined) return drift;
+  const checkout = checkoutProblem(workspace.value, order, snapshot.value);
+  if (checkout !== undefined) return checkout;
   return ok({
     workspace: workspace.value,
     outputDir: outputDir.value,

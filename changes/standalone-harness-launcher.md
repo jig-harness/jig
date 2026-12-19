@@ -12,12 +12,19 @@ release: minor
   names. A caller that names the program by absolute path, digest, signed
   release manifest and key pins which installed set it expects, and the record
   must name that same set. Before every start, and without the network, it
-  checks who can change those files themselves, their digests, the signature
-  and the operations the release offers. When anything does not match it gives the program no work,
-  says why and how to reinstall, and exits `4`. Windows starts are refused
-  until the launcher can verify access-control lists. A downloaded release is
-  installed through the launcher too (`--release <folder> --trust-key <key file>`):
-  it checks the signed manifest and the folder's program before that program's
-  own installer runs. No release of the harness is
-  published yet and no skill starts it, so Jig runs as before.
+  checks who can change those files themselves and the folders above them,
+  their digests, the signature and the operations the release offers, and
+  checks the program's digest and folders again right before it starts. When
+  anything does not match it gives the program no work, says why and how to
+  reinstall, and exits `4`. Windows starts are refused until the launcher can
+  verify access-control lists. A downloaded release is installed through the
+  launcher too (`--release <folder> --trust-key <key file>`): it checks the
+  signed manifest and the folder's program before that program's own installer
+  runs. The harness in this release carries out work orders only: it checks
+  the prepared worktree against the order's repository and exact commits
+  before the agent starts, reads files through a directory-relative walk on
+  Linux, refuses managed Claude Code orders, advertises no owner duty without
+  a typed output contract, and offers no local run; Windows and other
+  platforms without that walk refuse managed reads. No release of the harness
+  is published yet and no skill starts it, so Jig runs as before.
   **Consumer action:** none.

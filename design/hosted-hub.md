@@ -109,7 +109,9 @@ Before every start, and without the network, it checks:
 
 - the record, the manifest and the program are real files outside every
   checkout, owned by this user or the administrator and writable by nobody
-  else
+  else, and every folder above them belongs to this user or the administrator
+  and cannot be written by its group or everyone unless an ancestor above it
+  cannot be entered by them at all
 - the manifest's signature, and the digests of the manifest and the
   program
 - the manifest lists this platform, this protocol version and every
@@ -124,11 +126,11 @@ standard input and output. Diagnostics go to standard error.
 A missing or incompatible harness stops the command before the harness
 receives any work. The command ends with exit code 4, the reason and how
 to reinstall the tested set. Checking a file and then running it leaves a
-moment in which the file could be replaced. The files themselves are
-checked, the folders above them are not: a folder that its group or
-everyone can write to lets another user swap the program in that moment.
-The installer keeps the harness's own folder private to the user. Keeping
-the folders above it closed to other users is the person's part.
+moment in which the file could be replaced, so the folders above it are
+checked with it and the program's digest and folders are checked again
+right before it starts. The installer keeps the harness's own folder
+private to the user; a folder above it that its group or everyone can
+write to refuses the start until the person closes it.
 [Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest.
 

@@ -141,7 +141,7 @@ describe("a release manifest", () => {
     protocolVersion: 1,
     harness: {
       version: "0.1.0",
-      operations: ["harness.handshake", "local.unmanaged.run"],
+      operations: ["harness.handshake"],
       builds: [{ platform: "linux-x64", digest: build }],
     },
     tools: [

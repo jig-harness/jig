@@ -7,6 +7,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
+  agentLog,
   BASE,
   Dispatcher,
   handshake,
@@ -135,13 +136,6 @@ const WORK = {
     reply: "followup.proposed",
     payload: { mergeSha: MERGE, settledArms: ["tracker"] },
   },
-  duty: {
-    kind: "owner.duty",
-    own: { dutyKind: "steward" },
-    files: { "record.json": ["steward-record", { seen: 1 }] },
-    reply: "owner.duty.proposed",
-    payload: { dutyKind: "steward" },
-  },
 } satisfies Record<string, Work>;
 
 /** The plan that leaves the files of `work` and a result that lists them. */
@@ -221,6 +215,22 @@ describe.skipIf(
       expect(summary).toBe("Done.");
     },
   );
+
+  test("an owner duty has no typed output contract yet, so it is refused", async () => {
+    planAgent(suite, planOf(WORK.review));
+    const attempt = newAttempt(suite, "owner-duty");
+    const session = new Dispatcher(suite, home, attempt.root);
+    await session.send(handshake(home, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    await session.send(attempt.orderOf("owner.duty", { dutyKind: "steward" }));
+    expect(await session.next()).toMatchObject({
+      kind: "worker.refused",
+      replyTo: "ord-1",
+      payload: { workId: "w7", attempt: 3, code: "version-incompatible" },
+    });
+    expectSpawnExit(await session.ended(), 4, "owner.duty");
+    expect(agentLog(suite)).toEqual([]);
+  });
 
   test.each(["partial", "unexpected", "cancel"] as const)(
     "validates the %s input at the proposal boundary",

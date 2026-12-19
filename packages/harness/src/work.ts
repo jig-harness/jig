@@ -4,6 +4,7 @@
 // for and the dispatcher confirms the evidence still stands.
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import { type Agent, startAgent } from "./agent.ts";
+import { checkoutProblem } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
@@ -67,6 +68,13 @@ async function attemptOrder(
 ): Promise<{ readonly reply: string } | Ending> {
   const prepared = prepare(order, session);
   if (!prepared.ok) return prepared;
+  // The worktree is checked once more right before the worker starts.
+  const checkout = checkoutProblem(
+    prepared.value.workspace,
+    order,
+    prepared.value.snapshot,
+  );
+  if (checkout !== undefined) return checkout;
   const startedAtMs = now();
   const agent = launch(order, prepared.value, session.root);
   const end = await watch(agent, order, session);

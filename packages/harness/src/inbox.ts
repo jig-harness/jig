@@ -13,7 +13,7 @@ export type Arrival =
   | { readonly on: "stopped" };
 
 /** The signals that ask a program to stop. */
-export const STOPS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+const STOPS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 
 // Every frame has its own byte cap, so this also bounds the queued bytes.
 const QUEUE_LIMIT = 32;

@@ -7,7 +7,9 @@ import {
   appendFileSync,
   chmodSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -31,7 +33,7 @@ import {
 } from "./standalone-harness-fixture.ts";
 
 const RUN: LaunchRequest = {
-  required: ["local.unmanaged.run"],
+  required: ["harness.handshake"],
   args: ["run", "do-item", "12"],
 };
 
@@ -248,6 +250,21 @@ describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
     await expectRefusal(home, /record .* lies in the checkout/);
   });
 
+  test("a folder above that its group can write is refused", async () => {
+    const exposed = mkdtempSync(join(realpathSync("/tmp"), "jig-exposed-"));
+    chmodSync(exposed, 0o775);
+    try {
+      const home = install({ parent: exposed });
+      chmodSync(home.root, 0o775);
+      await expectRefusal(
+        home,
+        /record .* has a folder that can be written by its group/,
+      );
+    } finally {
+      rmSync(exposed, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["that stands in a checkout", "clone/linked", "home/.jig", "clone"],
     ["into a checkout", "linked", "home/.jig", "home"],
@@ -420,7 +437,7 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
   });
 
   test("without an operation the caller needs is refused", async () => {
-    const request = { ...RUN, required: ["local.unmanaged.run", "ci.repair"] };
+    const request = { ...RUN, required: ["harness.handshake", "ci.repair"] };
     await expectRefusal(install(), /does not offer ci\.repair/, [], request);
   });
 

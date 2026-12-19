@@ -44,7 +44,7 @@ const USAGE =
   "usage: bun tools/packages/harness/release.ts --key <private key file> --sequence <n> --out <directory> [--tool <id>=<plugin root>]...";
 
 /** The operations the plugin's launcher asks the harness for. */
-const PLUGIN_REQUIRES = ["harness.handshake", "local.unmanaged.run"];
+const PLUGIN_REQUIRES = ["harness.handshake"];
 
 /** A release that cannot be made from what was given. */
 export class ReleaseError extends Error {

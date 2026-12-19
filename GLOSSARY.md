@@ -3148,11 +3148,11 @@ make, use the entry's term instead.
 <a id="standalone-harness"></a>
 
 - **Standalone harness** — the `jig` program installed once on a machine,
-  apart from the *plugin* and with its own releases, to do the local work of
-  the skills and the *dispatcher*. It needs no *marketplace*, dispatcher or
-  hub. The plugin's launcher starts it only after checking it against the
-  *installation record*. No release is published yet. Not the *agent harness*,
-  which runs the model
+  apart from the *plugin* and with its own releases, to carry out work orders
+  for the *dispatcher* and, in later releases, the local work of the skills.
+  It needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
+  it only after checking it against the *installation record*. No release is
+  published yet. Not the *agent harness*, which runs the model
   ([how it is found and checked](plugin/README.md#the-standalone-harness)).
 
 <a id="release-manifest"></a>
