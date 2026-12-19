@@ -42,6 +42,26 @@ verify the restored records and signatures. The [admission tests](../../tools/de
 cover decisions that wait for each other, a restarted host and burn proofs
 that are forged, too long or overtaken twice.
 
+## Adapter failure classes
+
+The adapter's mutating operations return a typed `Decision` (with
+`{ ok: false, code: "busy" }` for `SQLITE_BUSY` and `SQLITE_LOCKED`
+contention, carrying the original caught error as a non-enumerable
+`cause`, which may be a wrapper around the native SQLite error). Its read
+operations return their result directly: a partition head, arrays or an
+optional source position. Once a decision may have reached the
+recovery log, a failure pauses the coordinator and returns
+`recovery-paused`. Any other failure throws `HubStorageError` with one
+of these closed codes; when it wraps a driver error the native error is
+`cause`, while caller validation and invalid stored records may have no
+`cause`:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid-input` | Caller arguments outside the storage contract. |
+| `invalid-database` | Failed startup verification, corrupt or invalid stored records (including a stored work offer whose input partition is not a `repo:` or `tracker:` source partition), or SQLite database corruption (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). |
+| `storage-error` | Any other SQLite or driver failure (constraint violation, trigger abort, I/O error, read-only database, full disk, closed connection, or contention on a read method that does not return a `Decision`). |
+
 ## From an operation to its SQL check
 
 Use the exact ID and operation or suboperation in the

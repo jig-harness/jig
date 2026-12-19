@@ -8,8 +8,11 @@ import {
   type Mutate,
   type Queries,
   readHead,
+  readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import { parseStoredJson, canonicalJson } from "./records.ts";
@@ -109,9 +112,9 @@ function validatePropagation(input: GrantPropagation) {
 
 function accessSnapshot(access: Access): string {
   return canonicalJson({
-    revision: safeInteger(access.grant_rev, "grant revision", 1),
+    revision: storedInteger(access.grant_rev, "grant revision", 1),
     incarnation: access.incarnation,
-    expiresAtMs: safeInteger(access.expires_ms, "grant expiry"),
+    expiresAtMs: storedInteger(access.expires_ms, "grant expiry"),
     scopeDigest: access.scope_digest,
     scopeBody: access.scope_body,
     enabled: access.enabled === 1n,
@@ -186,37 +189,45 @@ export function directoryOperations<Result>(
           "invalid-input",
           "directory cannot propagate to itself",
         );
-      return db
-        .all<{ subject: string; revision: bigint; destination: string }>(
-          sql`SELECT propagation.subject,propagation.revision,propagation.destination
-          FROM propagation
-          WHERE propagation.p='directory' AND propagation.destination=${d}
-            AND propagation.confirmed_ms IS NULL
-            AND propagation.revision=(
-              SELECT max(latest.revision) FROM propagation AS latest
-              WHERE latest.p='directory' AND latest.subject=propagation.subject
-                AND latest.destination=propagation.destination)
-          ORDER BY propagation.subject COLLATE BINARY`,
-        )
-        .map((row) => ({
-          subject: identifier(row.subject),
-          revision: safeInteger(row.revision, "grant propagation revision", 1),
-          destination: identifier(row.destination),
-        }));
+      return readQuery(() =>
+        db
+          .all<{ subject: string; revision: bigint; destination: string }>(
+            sql`SELECT propagation.subject,propagation.revision,propagation.destination
+            FROM propagation
+            WHERE propagation.p='directory' AND propagation.destination=${d}
+              AND propagation.confirmed_ms IS NULL
+              AND propagation.revision=(
+                SELECT max(latest.revision) FROM propagation AS latest
+                WHERE latest.p='directory' AND latest.subject=propagation.subject
+                  AND latest.destination=propagation.destination)
+            ORDER BY propagation.subject COLLATE BINARY`,
+          )
+          .map((row) => ({
+            subject: storedIdentifier(row.subject),
+            revision: storedInteger(
+              row.revision,
+              "grant propagation revision",
+              1,
+            ),
+            destination: storedIdentifier(row.destination),
+          })),
+      );
     },
 
     /** Destinations that have not confirmed a grant revision yet. */
     outstandingDirectoryGrants(subject: string, revision: number): string[] {
       const s = identifier(subject);
       const r = safeInteger(revision, "grant propagation revision", 1);
-      return db
-        .all<{ destination: string }>(
-          sql`SELECT destination FROM propagation
-          WHERE p='directory' AND subject=${s} AND revision=${r}
-            AND confirmed_ms IS NULL
-          ORDER BY destination COLLATE BINARY`,
-        )
-        .map((row) => identifier(row.destination));
+      return readQuery(() =>
+        db
+          .all<{ destination: string }>(
+            sql`SELECT destination FROM propagation
+            WHERE p='directory' AND subject=${s} AND revision=${r}
+              AND confirmed_ms IS NULL
+            ORDER BY destination COLLATE BINARY`,
+          )
+          .map((row) => storedIdentifier(row.destination)),
+      );
     },
     recordDirectoryGrant(input: DirectoryGrant) {
       const subject = identifier(input.subject);
@@ -245,7 +256,7 @@ export function directoryOperations<Result>(
           : [];
         const affected = orderedPartitions([
           ...destinations,
-          ...old.map((row) => row.destination),
+          ...old.map((row) => storedIdentifier(row.destination)),
         ]);
         setAccess(tx, "directory", subject, access);
         for (const p of affected) {

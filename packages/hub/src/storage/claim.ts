@@ -8,6 +8,7 @@ import {
   type Queries,
   refuse,
   safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -55,22 +56,22 @@ function decodeReceipt(value: unknown): WorkClaimReceipt {
   return {
     workId: record.workId,
     leaseId: record.leaseId,
-    attempt: safeInteger(record.attempt, "replayed attempt", 1),
-    leaseExpiresAtMs: safeInteger(
+    attempt: storedInteger(record.attempt, "replayed attempt", 1),
+    leaseExpiresAtMs: storedInteger(
       record.leaseExpiresAtMs,
       "replayed lease expiry",
     ),
-    evidenceRevision: safeInteger(
+    evidenceRevision: storedInteger(
       record.evidenceRevision,
       "replayed evidence revision",
       1,
     ),
-    evaluationGeneration: safeInteger(
+    evaluationGeneration: storedInteger(
       record.evaluationGeneration,
       "replayed evaluation",
       1,
     ),
-    grantedAtMs: safeInteger(record.grantedAtMs, "replayed grant time"),
+    grantedAtMs: storedInteger(record.grantedAtMs, "replayed grant time"),
   };
 }
 
@@ -93,7 +94,7 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   if (
     Math.min(
       value.leaseExpiresAtMs,
-      safeInteger(attempt.expires_ms, "stored lease expiry"),
+      storedInteger(attempt.expires_ms, "stored lease expiry"),
     ) <= input.nowMs
   )
     return conflict("lease-expired");
