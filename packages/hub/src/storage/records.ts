@@ -1,0 +1,98 @@
+import { sql } from "drizzle-orm/sql";
+import {
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  safeInteger,
+} from "./connection.ts";
+
+/** Encode only JSON data, sorting object keys by code unit for a stable body. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value === "boolean")
+    return JSON.stringify(value);
+  if (typeof value === "string" && value.isWellFormed())
+    return JSON.stringify(value);
+  if (typeof value === "number" && Number.isSafeInteger(value))
+    return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${Array.from(value, canonicalJson).join(",")}]`;
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${canonicalJson(key)}:${canonicalJson(record[key])}`)
+      .join(",")}}`;
+  }
+  throw new HubStorageError("invalid-input", "invalid Hub JSON value");
+}
+
+export function hostPartition(hostId: string): string {
+  return `host:${identifier(hostId)}`;
+}
+
+export function repoPartition(
+  sourceInstanceId: string,
+  repository: string,
+): string {
+  return `repo:${canonicalJson([identifier(sourceInstanceId), identifier(repository)])}`;
+}
+
+export function trackerPartition(sourceInstanceId: string): string {
+  return `tracker:${identifier(sourceInstanceId)}`;
+}
+
+export interface CheckedHost {
+  readonly hostId: string;
+  readonly boot: string;
+  readonly grantRevision: number;
+  readonly nowMs: number;
+}
+
+export function hostGrantMatches(
+  db: Queries,
+  partition: string,
+  host: CheckedHost,
+): boolean {
+  const { hostId, boot, grantRevision, nowMs } = host;
+  const rows = db.all<{
+    grant_rev: bigint;
+    expires_ms: bigint;
+    incarnation: string | null;
+    scope_digest: string;
+    enabled: bigint;
+  }>(
+    sql`SELECT grant_rev,expires_ms,incarnation,scope_digest,enabled FROM access_revision
+      WHERE p IN ('directory',${partition}) AND subject=${identifier(hostId)}`,
+  );
+  identifier(boot);
+  safeInteger(grantRevision, "grant revision", 1);
+  safeInteger(nowMs, "nowMs");
+  return (
+    rows.length === 2 &&
+    rows[0]?.scope_digest === rows[1]?.scope_digest &&
+    rows.every(
+      (row) =>
+        row.enabled === 1n &&
+        row.incarnation === boot &&
+        safeInteger(row.grant_rev, "access_revision.grant_rev", 1) ===
+          grantRevision &&
+        safeInteger(row.expires_ms, "access_revision.expires_ms") > nowMs,
+    )
+  );
+}
+
+export function quarantined(db: Queries, nowMs: number): boolean {
+  const root = first<{ quarantine_until: bigint }>(
+    db,
+    sql`SELECT quarantine_until FROM instance_root WHERE singleton=1`,
+  );
+  return (
+    !root ||
+    safeInteger(root.quarantine_until, "instance_root.quarantine_until") > nowMs
+  );
+}

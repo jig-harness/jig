@@ -1,0 +1,484 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { orderedPartitions } from "../../packages/hub/src/storage/connection.ts";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
+import {
+  type ExclusiveTarget,
+  type HubStorage,
+  type ListenerStorageConfig,
+  openHubStorage,
+  type SourcePosition,
+  trackerPartition,
+  type WorkClaim,
+} from "../../packages/hub/src/storage/index.ts";
+
+const instance = {
+  instanceId: "sample",
+  generation: 1,
+  manifestDigest: "manifest",
+};
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-storage-"));
+  const config = { databasePath: join(dir, "hub.sqlite"), instance };
+  const db = new Database(config.databasePath, { create: true });
+  migrateHub(db);
+  db.exec(`
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),
+      ('work','work',0,NULL,NULL),('repo:repository','repo',0,NULL,NULL),
+      ('host:runner','host',0,NULL,NULL),('tracker:tracker','tracker',0,NULL,NULL)`);
+  return {
+    config,
+    db,
+    dir,
+    [Symbol.dispose]() {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const observation = {
+  sourceInstanceId: "tracker",
+  itemId: "item",
+  sourceRevision: 1,
+  observedAtMs: 100,
+  state: "open",
+} as const;
+
+test("refuses a foreign instance, absent bootstrap heads and unsafe stored integers", () => {
+  using f = fixture();
+  expect(() =>
+    openHubStorage({
+      ...f.config,
+      instance: { ...instance, instanceId: "other" },
+    }),
+  ).toThrow(/instance identity/);
+  f.db.exec("DELETE FROM partition_head WHERE p='work'");
+  expect(() => openHubStorage(f.config)).toThrow(/work partition/);
+  f.db.exec(`INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL);
+    DELETE FROM partition_head WHERE p='directory'`);
+  expect(() => openHubStorage(f.config)).toThrow(/directory partition/);
+  f.db.exec(`INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL);
+    INSERT INTO source_fence VALUES ('repo:repository','target',9007199254740993)`);
+  expect(() => openHubStorage(f.config)).toThrow(/source_fence.*latest/);
+  f.db.exec("UPDATE source_fence SET latest=1.5");
+  expect(() => openHubStorage(f.config)).toThrow(/source_fence.*latest/);
+  f.db.exec("UPDATE source_fence SET latest=9007199254740991");
+  using store = openHubStorage(f.config);
+  expect(store.partitionHead("directory")?.sequence).toBe(0);
+  using verified = new Database(f.config.databasePath, { readonly: true });
+  expect(verified.query("PRAGMA journal_mode").values()[0]).toEqual(["wal"]);
+});
+
+test("rolls back the source record, fence, refresh obligation and head together", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  f.db.exec(`CREATE TRIGGER stop_head BEFORE UPDATE ON partition_head
+    WHEN NEW.p='tracker:tracker' BEGIN SELECT RAISE(ABORT,'forced rollback'); END`);
+  let failure: unknown;
+  try {
+    store.recordSourceObservation({ kind: "tracker", observation });
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toHaveProperty("cause.message", "forced rollback");
+  expect(f.db.query("SELECT * FROM observation").all()).toEqual([]);
+  expect(f.db.query("SELECT * FROM source_fence").all()).toEqual([]);
+  expect(f.db.query("SELECT * FROM invalidation").all()).toEqual([]);
+  expect(store.partitionHead("tracker:tracker")?.sequence).toBe(0);
+  f.db.exec("DROP TRIGGER stop_head");
+  expect(
+    store.recordSourceObservation({ kind: "tracker", observation }),
+  ).toEqual({ ok: true, changed: true });
+  expect(store.partitionHead("tracker:tracker")?.sequence).toBe(1);
+  expect(
+    f.db.query("SELECT watermark, applied_ms FROM invalidation").get(),
+  ).toEqual({
+    watermark: 1,
+    applied_ms: null,
+  });
+  expect(
+    store.recordSourceObservation({ kind: "tracker", observation }),
+  ).toEqual({ ok: true, changed: false });
+  expect(
+    store.recordSourceObservation({
+      kind: "tracker",
+      observation: { ...observation, title: "different" },
+    }),
+  ).toEqual({ ok: false, code: "revision-conflict" });
+  expect(store.partitionHead("tracker:tracker")?.sequence).toBe(1);
+});
+
+const accepted = { ok: true, changed: true } as const;
+const unchanged = { ok: true, changed: false } as const;
+const host = { hostId: "runner", boot: "boot", grantRevision: 1, nowMs: 200 };
+const grant = {
+  subject: host.hostId,
+  revision: host.grantRevision,
+  incarnation: host.boot,
+  enabled: true,
+  expiresAtMs: 10_000,
+  scopeDigest: "scope",
+  scope: ["target"],
+  destinations: ["work", "host:runner"],
+  actor: "admin",
+  recordedAtMs: 100,
+};
+const branch = {
+  kind: "branch",
+  sourceInstanceId: "forge",
+  repositoryId: "repository",
+  ref: "refs/heads/topic",
+} as const;
+const assignment = {
+  kind: "tracker-assignment",
+  sourceInstanceId: "tracker",
+  workspaceId: "workspace",
+  itemId: "item",
+} as const;
+
+function propagate(store: HubStorage, destination: string) {
+  const input = {
+    subject: grant.subject,
+    revision: grant.revision,
+    destination,
+  };
+  expect(store.applyDirectoryGrant(input)).toEqual(accepted);
+  expect(store.confirmDirectoryGrant(input, 110)).toEqual(accepted);
+}
+
+function sourcePosition(store: HubStorage): SourcePosition {
+  expect(
+    store.recordSourceObservation({ kind: "tracker", observation }),
+  ).toEqual(accepted);
+  const position = store.nextSourceInvalidation(
+    trackerPartition(observation.sourceInstanceId),
+  );
+  if (!position)
+    throw new TypeError("expected the recorded source invalidation");
+  expect(store.applySourceInvalidation(position)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(position, 110)).toEqual(accepted);
+  return position;
+}
+
+function offer(
+  store: HubStorage,
+  id: string,
+  position: SourcePosition,
+  target: ExclusiveTarget,
+) {
+  return store.recordWorkOffer({
+    ...host,
+    workId: id,
+    offerId: id,
+    target: id,
+    evaluation: 1,
+    evidenceRevision: 1,
+    remaining: 1,
+    expiresAtMs: 500,
+    targets: [target],
+    inputs: [position],
+  });
+}
+
+function claimInput(id: string): WorkClaim {
+  return { ...host, offerId: id, leaseId: `lease-${id}`, expiresAtMs: 400 };
+}
+
+test("applies source invalidations in order, and webhook hints cannot authorize work", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const position = sourcePosition(store);
+  const delivery = {
+    partition: position.partition,
+    target: position.target,
+    receivedAtMs: 160,
+    bodyDigest: `sha256:${"a".repeat(64)}`,
+    authenticatedIdentity: "delivery",
+    providerDeliveryId: "hint",
+  };
+  expect(store.recordWebhookDelivery(delivery)).toEqual(accepted);
+  expect(
+    store.recordWebhookDelivery({
+      ...delivery,
+      providerDeliveryId: "other-hint",
+    }),
+  ).toEqual(unchanged);
+  expect(
+    store.recordWebhookDelivery({
+      ...delivery,
+      bodyDigest: `sha256:${"b".repeat(64)}`,
+    }),
+  ).toEqual({ ok: false, code: "revision-conflict" });
+  const hint = { ...position, watermark: 2 };
+  const confirmation = { ...position, watermark: 3 };
+  expect(store.applySourceInvalidation(confirmation)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.confirmSourceInvalidation(hint, 180)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.applySourceInvalidation(hint)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
+  expect(offer(store, "hint", hint, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(
+    store.recordSourceObservation({
+      kind: "tracker",
+      observation: { ...observation, sourceRevision: 2 },
+    }),
+  ).toEqual(accepted);
+  expect(store.applySourceInvalidation(confirmation)).toEqual(accepted);
+  expect(offer(store, "pending", confirmation, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(confirmation, 190)).toEqual(unchanged);
+  expect(offer(store, "confirmed", confirmation, branch)).toEqual(accepted);
+  expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
+});
+
+test("records host status and monotonic checkpoints only under the current propagated grant", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const status = {
+    kind: "host.status",
+    v: 1,
+    id: "status",
+    payload: {
+      hostSampleSeq: 2,
+      sampledAtMs: 190,
+      availableSlots: 1,
+      activeAttempts: 0,
+      degraded: false,
+    },
+  } as const;
+  const ack = {
+    kind: "host.ack",
+    v: 1,
+    id: "ack",
+    payload: { streamSeq: 3, cursor: "c".repeat(32) },
+  } as const;
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  expect(store.recordDirectoryGrant(grant)).toEqual(unchanged);
+  expect(store.recordHostStatus(host, status)).toEqual({
+    ok: false,
+    code: "grant-unavailable",
+  });
+  propagate(store, "host:runner");
+  expect(store.recordHostStatus(host, status)).toEqual(accepted);
+  expect(store.recordHostStatus(host, status)).toEqual(unchanged);
+  expect(
+    store.recordHostStatus(host, {
+      ...status,
+      payload: { ...status.payload, hostSampleSeq: 1 },
+    }),
+  ).toEqual(unchanged);
+  expect(store.acknowledgeHostFeed(host, ack)).toEqual(accepted);
+  expect(
+    store.acknowledgeHostFeed(host, {
+      ...ack,
+      payload: { ...ack.payload, streamSeq: 1 },
+    }),
+  ).toEqual(unchanged);
+  expect(f.db.query("SELECT count(*) AS count FROM observation").get()).toEqual(
+    { count: 2 },
+  );
+  expect(f.db.query("SELECT stream_seq FROM stream_delta").values()).toEqual([
+    [2],
+  ]);
+  expect(
+    store.recordDirectoryGrant({
+      ...grant,
+      revision: 2,
+      destinations: [],
+      enabled: false,
+    }),
+  ).toEqual(accepted);
+  expect(store.recordHostStatus(host, status)).toEqual({
+    ok: false,
+    code: "grant-unavailable",
+  });
+  const closure = {
+    subject: host.hostId,
+    revision: 2,
+    destination: "host:runner",
+  };
+  expect(store.confirmDirectoryGrant(closure, 240)).toEqual({
+    ok: false,
+    code: "grant-unavailable",
+  });
+  expect(store.applyDirectoryGrant(closure)).toEqual(accepted);
+  expect(store.confirmDirectoryGrant(closure, 240)).toEqual(accepted);
+});
+
+test("commits owner leases and stops in work, and refuses missing logical locks", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(
+    orderedPartitions([
+      "tracker:t",
+      "repo:\u{10000}",
+      "work",
+      "repo:\uE000",
+      "directory",
+      "work",
+    ]),
+  ).toEqual([
+    "directory",
+    "work",
+    "repo:\uE000",
+    "repo:\u{10000}",
+    "tracker:t",
+  ]);
+  expect(
+    store.recordDirectoryGrant({
+      ...grant,
+      destinations: ["host:absent", ...grant.destinations],
+    }),
+  ).toEqual({ ok: false, code: "missing-partition" });
+  expect(store.partitionHead("directory")?.sequence).toBe(0);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const owner = {
+    ...host,
+    repository: "repository",
+    leaseId: "owner",
+    expiresAtMs: 300,
+  };
+  expect(store.acquireOwnerLease(owner)).toEqual(accepted);
+  expect(
+    store.acquireOwnerLease({ ...owner, leaseId: "rival", nowMs: 290 }),
+  ).toEqual({ ok: false, code: "lease-unavailable" });
+  const position = sourcePosition(store);
+  expect(offer(store, "stopped", position, branch)).toEqual(accepted);
+  const stop = {
+    requestId: "stop",
+    target: "stopped",
+    action: "stop",
+    actor: "admin",
+    revision: 1,
+  } as const;
+  expect(store.recordWorkControl(stop)).toEqual(accepted);
+  expect(store.recordWorkControl(stop)).toEqual(unchanged);
+  expect(store.claimWork(claimInput("stopped"))).toEqual({
+    ok: false,
+    code: "work-unavailable",
+  });
+  expect(f.db.query("SELECT status FROM offer").get()).toEqual({
+    status: "invalidated",
+  });
+  expect(f.db.query("SELECT generation FROM owner_lease").get()).toEqual({
+    generation: 1,
+  });
+});
+
+function competingClaim(
+  config: ListenerStorageConfig,
+  configPath: string,
+  id: string,
+) {
+  const modulePath = fileURLToPath(
+    new URL("../../packages/hub/src/storage/index.ts", import.meta.url),
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      `--config=${configPath}`,
+      "-e",
+      `import { openHubStorage } from ${JSON.stringify(modulePath)};
+      using store = openHubStorage(${JSON.stringify(config)});
+      console.log("ready");
+      for await (const chunk of Bun.stdin.stream()) { if (chunk.length) break; }
+      console.log("claiming");
+      console.log(JSON.stringify(store.claimWork(${JSON.stringify(claimInput(id))})));
+    `,
+    ],
+    { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 8000 },
+  );
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  return {
+    child,
+    async line() {
+      while (!buffer.includes("\n")) {
+        const part = await reader.read();
+        if (part.done) return buffer;
+        buffer += decoder.decode(part.value, { stream: true });
+      }
+      const end = buffer.indexOf("\n");
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      return line;
+    },
+    [Symbol.dispose]() {
+      reader.releaseLock();
+      if (child.exitCode === null) child.kill();
+    },
+  };
+}
+
+for (const target of [branch, assignment]) {
+  test(`one of two independent writers wins the ${target.kind} claim`, async () => {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+    propagate(store, "work");
+    const position = sourcePosition(store);
+    expect(offer(store, "a", position, target)).toEqual(accepted);
+    expect(offer(store, "b", position, target)).toEqual(accepted);
+    const before = store.partitionHead("work")?.sequence ?? -1;
+    const configPath = join(f.dir, "bunfig.toml");
+    writeFileSync(configPath, "");
+    using a = competingClaim(f.config, configPath, "a");
+    using b = competingClaim(f.config, configPath, "b");
+    expect(await Promise.all([a.line(), b.line()])).toEqual(["ready", "ready"]);
+    // Keep the SQLite writer lock until both contenders are entering their
+    // decision. Each has opened and verified its own connection.
+    f.db.exec("BEGIN IMMEDIATE");
+    try {
+      a.child.stdin.end();
+      b.child.stdin.end();
+      expect(await Promise.all([a.line(), b.line()])).toEqual([
+        "claiming",
+        "claiming",
+      ]);
+    } finally {
+      f.db.exec("COMMIT");
+    }
+    await Promise.all([
+      expectSpawnExited(a.child, 0),
+      expectSpawnExited(b.child, 0),
+    ]);
+    const outcomes = (await Promise.all([a.line(), b.line()])).map((line) =>
+      JSON.parse(line),
+    );
+    expect(outcomes).toContainEqual(accepted);
+    expect(outcomes).toContainEqual({
+      ok: false,
+      code: "exclusive-target-conflict",
+    });
+    expect(store.partitionHead("work")?.sequence).toBe(before + 1);
+    expect(
+      f.db.query("SELECT resource_kind FROM exclusive_target").values(),
+    ).toEqual([[target.kind]]);
+    expect(f.db.query("SELECT count(*) FROM attempt").values()).toEqual([[1]]);
+    expect(
+      f.db.query("SELECT sum(remaining) FROM work_order").values(),
+    ).toEqual([[1]]);
+  }, 10_000);
+}

@@ -1,0 +1,485 @@
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  compareBytes,
+  first,
+  HubStorageError,
+  identifier,
+  orderedPartitions,
+  type Mutate,
+  type Queries,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  hostGrantMatches,
+  quarantined,
+} from "./records.ts";
+import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
+
+export type ExclusiveTarget =
+  | {
+      readonly kind: "branch";
+      readonly sourceInstanceId: string;
+      readonly repositoryId: string;
+      readonly ref: string;
+    }
+  | {
+      readonly kind: "tracker-assignment";
+      readonly sourceInstanceId: string;
+      readonly workspaceId: string;
+      readonly itemId: string;
+    };
+
+export interface WorkOffer {
+  readonly workId: string;
+  readonly target: string;
+  readonly evidenceRevision: number;
+  readonly evaluation: number;
+  readonly remaining: number;
+  readonly offerId: string;
+  readonly hostId: string;
+  readonly boot: string;
+  readonly grantRevision: number;
+  readonly expiresAtMs: number;
+  readonly targets: readonly ExclusiveTarget[];
+  readonly inputs: readonly SourcePosition[];
+}
+
+export interface WorkClaim extends CheckedHost {
+  readonly offerId: string;
+  readonly leaseId: string;
+  readonly expiresAtMs: number;
+}
+
+export interface WorkControl {
+  readonly requestId: string;
+  readonly target: string;
+  readonly action: "hold" | "stop";
+  readonly actor: string;
+  readonly revision: number;
+}
+
+export interface OwnerLease extends CheckedHost {
+  readonly repository: string;
+  readonly leaseId: string;
+  readonly expiresAtMs: number;
+}
+
+interface StoredOffer {
+  host_id: string;
+  boot: string;
+  work_id: string;
+  grant_rev: bigint;
+  evaluation: bigint;
+  status: string;
+  expires_ms: bigint;
+  payload: string;
+}
+
+interface TargetKey {
+  readonly kind: ExclusiveTarget["kind"];
+  readonly id: string;
+}
+
+function targetKey(target: ExclusiveTarget): TargetKey {
+  const instance = identifier(target.sourceInstanceId);
+  switch (target.kind) {
+    case "branch":
+      if (!target.ref.startsWith("refs/heads/") || target.ref === "refs/heads/")
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a full source branch ref",
+        );
+      return {
+        kind: target.kind,
+        id: canonicalJson([
+          instance,
+          identifier(target.repositoryId),
+          identifier(target.ref),
+        ]),
+      };
+    case "tracker-assignment":
+      return {
+        kind: target.kind,
+        id: canonicalJson([
+          instance,
+          identifier(target.workspaceId),
+          identifier(target.itemId),
+        ]),
+      };
+  }
+}
+
+function offerBody(input: WorkOffer) {
+  if (!input.targets.length || !input.inputs.length)
+    throw new HubStorageError(
+      "invalid-input",
+      "a work offer requires exclusive targets and source evidence",
+    );
+  const targets = input.targets
+    .map(targetKey)
+    .sort((a, b) => compareBytes(a.kind, b.kind) || compareBytes(a.id, b.id));
+  const order = orderedPartitions(
+    input.inputs.map((position) => position.partition),
+  );
+  const inputs = input.inputs
+    .map(({ partition, target, watermark }) => ({
+      partition: identifier(partition),
+      target: identifier(target),
+      watermark: safeInteger(watermark, "source watermark", 1),
+    }))
+    .sort(
+      (a, b) =>
+        order.indexOf(a.partition) - order.indexOf(b.partition) ||
+        compareBytes(a.target, b.target),
+    );
+  if (
+    new Set(targets.map(({ kind, id }) => canonicalJson([kind, id]))).size !==
+      targets.length ||
+    new Set(
+      inputs.map(({ partition, target }) => canonicalJson([partition, target])),
+    ).size !== inputs.length
+  )
+    throw new HubStorageError(
+      "invalid-input",
+      "a work offer cannot repeat a target or source input",
+    );
+  return { version: 1, targets, inputs } as const;
+}
+
+function decodeOffer(body: string): ReturnType<typeof offerBody> {
+  const value: unknown = JSON.parse(body);
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("version" in value) ||
+    !("targets" in value) ||
+    !("inputs" in value) ||
+    value.version !== 1 ||
+    Object.keys(value).length !== 3 ||
+    !Array.isArray(value.targets) ||
+    !value.targets.length ||
+    !value.targets.every(
+      (item: unknown) =>
+        typeof item === "object" &&
+        item !== null &&
+        "kind" in item &&
+        "id" in item &&
+        Object.keys(item).length === 2 &&
+        (item.kind === "branch" || item.kind === "tracker-assignment") &&
+        typeof item.id === "string",
+    ) ||
+    !Array.isArray(value.inputs) ||
+    !value.inputs.length ||
+    !value.inputs.every(
+      (item: unknown) =>
+        typeof item === "object" &&
+        item !== null &&
+        "partition" in item &&
+        "target" in item &&
+        "watermark" in item &&
+        Object.keys(item).length === 3 &&
+        typeof item.partition === "string" &&
+        typeof item.target === "string" &&
+        typeof item.watermark === "number" &&
+        Number.isSafeInteger(item.watermark) &&
+        item.watermark > 0,
+    )
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub work offer",
+    );
+  return { version: 1, targets: value.targets, inputs: value.inputs };
+}
+
+function getOffer(tx: Queries, offerId: string) {
+  return first<StoredOffer>(
+    tx,
+    sql`SELECT host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload
+    FROM offer WHERE p='work' AND offer_id=${identifier(offerId)}`,
+  );
+}
+
+function blocked(tx: Queries, workId: string, target: string): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM control_request WHERE p='work' AND target IN (${workId},${target})
+    AND action IN ('stop','hold') AND disposition IS NULL LIMIT 1`,
+  );
+}
+
+function matchingOffer(tx: Queries, input: WorkClaim, expectedPayload: string) {
+  const offer = getOffer(tx, input.offerId);
+  if (
+    offer?.status !== "pending" ||
+    offer.payload !== expectedPayload ||
+    offer.host_id !== input.hostId ||
+    offer.boot !== input.boot ||
+    safeInteger(offer.grant_rev, "offer.grant_rev", 1) !==
+      input.grantRevision ||
+    safeInteger(offer.expires_ms, "offer.expires_ms") <= input.nowMs
+  )
+    return undefined;
+  return offer;
+}
+
+function eligibleWork(tx: Queries, offer: StoredOffer): boolean {
+  const work = first<{ target: string; evaluation: bigint; remaining: bigint }>(
+    tx,
+    sql`SELECT target,evaluation,remaining
+    FROM work_order WHERE p='work' AND work_id=${offer.work_id}`,
+  );
+  return (
+    work !== undefined &&
+    work.evaluation === offer.evaluation &&
+    safeInteger(work.remaining, "work_order.remaining") >= 1 &&
+    !blocked(tx, offer.work_id, work.target)
+  );
+}
+
+function recordClaim(
+  tx: Queries,
+  input: WorkClaim,
+  workId: string,
+  targets: readonly TargetKey[],
+) {
+  const previous = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work'
+    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  const attemptNo = safeInteger(
+    (previous ? safeInteger(previous.attempt_no, "attempt.attempt_no") : 0) + 1,
+    "next attempt",
+    1,
+  );
+  tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
+    SELECT 'work',${workId},${attemptNo},${input.hostId},${input.boot},generation,
+      ${input.leaseId},${input.expiresAtMs},${input.nowMs} FROM instance_root WHERE singleton=1`);
+  for (const { kind, id } of targets)
+    tx.run(sql`INSERT INTO exclusive_target(p,resource_kind,resource_id,work_id,attempt_no)
+      VALUES ('work',${kind},${id},${workId},${attemptNo})`);
+  tx.run(
+    sql`UPDATE offer SET status='claimed' WHERE p='work' AND offer_id=${input.offerId}`,
+  );
+  tx.run(
+    sql`UPDATE work_order SET remaining=remaining-1 WHERE p='work' AND work_id=${workId}`,
+  );
+}
+
+function claim(
+  tx: Queries,
+  input: WorkClaim,
+  expectedPayload: string,
+  body: ReturnType<typeof offerBody>,
+) {
+  const offer = matchingOffer(tx, input, expectedPayload);
+  if (!offer) return refuse("work-unavailable");
+  if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
+    return refuse("grant-unavailable");
+  if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
+    return refuse("stale-evidence");
+  if (!eligibleWork(tx, offer)) return refuse("work-unavailable");
+  if (
+    body.targets.some(({ kind, id }) =>
+      first(
+        tx,
+        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
+      ),
+    )
+  )
+    return refuse("exclusive-target-conflict");
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM attempt WHERE p='work' AND
+    ((work_id=${offer.work_id} AND terminal IS NULL) OR lease_id=${input.leaseId}) LIMIT 1`,
+    )
+  )
+    return refuse("work-unavailable");
+  recordClaim(tx, input, offer.work_id, body.targets);
+  return changed;
+}
+
+const ownerDrainMs = 60_000;
+
+export function workOperations(db: Queries, mutate: Mutate) {
+  return {
+    recordWorkOffer(input: WorkOffer) {
+      const offer = offerBody(input);
+      const payload = canonicalJson(offer);
+      const {
+        workId,
+        target,
+        offerId,
+        hostId,
+        boot,
+        evidenceRevision,
+        evaluation,
+        grantRevision,
+        expiresAtMs,
+        remaining,
+      } = input;
+      [workId, target, offerId, hostId, boot].forEach(identifier);
+      safeInteger(evidenceRevision, "work evidence revision", 1);
+      safeInteger(evaluation, "work evaluation", 1);
+      safeInteger(grantRevision, "grant revision", 1);
+      safeInteger(remaining, "work budget");
+      safeInteger(expiresAtMs, "offer expiry");
+      return mutate(
+        "work",
+        offer.inputs.map((position) => position.partition),
+        (tx) => {
+          const existing = getOffer(tx, offerId);
+          if (existing || blocked(tx, workId, target))
+            return refuse("work-unavailable");
+          if (
+            !offer.inputs.every((position) =>
+              sourceEvidenceMatches(tx, position),
+            )
+          )
+            return refuse("stale-evidence");
+          const work = first<{
+            target: string;
+            evidence_rev: bigint;
+            evaluation: bigint;
+          }>(
+            tx,
+            sql`
+          SELECT target,evidence_rev,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
+          );
+          if (!work) {
+            tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+            VALUES ('work',${workId},${target},${evidenceRevision},${evaluation},${remaining},'{}')`);
+          } else if (
+            work.target !== target ||
+            work.evidence_rev !== BigInt(evidenceRevision) ||
+            work.evaluation !== BigInt(evaluation)
+          ) {
+            return refuse("stale-evidence");
+          }
+          tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+          VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
+          return changed;
+        },
+      );
+    },
+
+    claimWork(input: WorkClaim) {
+      identifier(input.leaseId);
+      safeInteger(input.nowMs, "claim time");
+      if (safeInteger(input.expiresAtMs, "claim lease expiry") <= input.nowMs)
+        return refuse("lease-unavailable");
+      const offer = getOffer(db, input.offerId);
+      if (!offer) return refuse("work-unavailable");
+      // The first read identifies which heads to lock. Re-read and compare
+      // the immutable offer body under the writer lock before deciding.
+      const body = decodeOffer(offer.payload);
+      const sources = body.inputs.map((position) => position.partition);
+      return mutate("work", ["directory", ...sources], (tx) =>
+        claim(tx, input, offer.payload, body),
+      );
+    },
+
+    recordWorkControl(input: WorkControl) {
+      const { requestId, revision, target, action, actor } = input;
+      [requestId, target, actor].forEach(identifier);
+      safeInteger(revision, "work control revision", 1);
+      if (action !== "hold" && action !== "stop")
+        throw new HubStorageError("invalid-input", "invalid work control");
+      return mutate("work", ["directory"], (tx) => {
+        const prior = first<{
+          action: string;
+          actor: string;
+          revision: bigint;
+          target: string;
+        }>(
+          tx,
+          sql`
+          SELECT action,actor,revision,target FROM control_request WHERE p='work' AND request_id=${requestId}`,
+        );
+        if (prior)
+          return prior.action === action &&
+            prior.actor === actor &&
+            prior.target === target &&
+            prior.revision === BigInt(revision)
+            ? unchanged
+            : refuse("revision-conflict");
+        tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+          VALUES ('work',${requestId},${target},${action},${actor},${revision},'{}')`);
+        tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending' AND work_id IN
+          (SELECT work_id FROM work_order WHERE p='work' AND (work_id=${target} OR target=${target}))`);
+        return changed;
+      });
+    },
+
+    acquireOwnerLease(input: OwnerLease) {
+      const {
+        repository,
+        leaseId,
+        hostId,
+        boot,
+        grantRevision,
+        expiresAtMs,
+        nowMs,
+      } = input;
+      identifier(repository);
+      identifier(leaseId);
+      safeInteger(nowMs, "owner lease time");
+      safeInteger(expiresAtMs, "owner lease expiry");
+      if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
+      return mutate("work", ["directory"], (tx) => {
+        if (quarantined(tx, nowMs) || !hostGrantMatches(tx, "work", input))
+          return refuse("grant-unavailable");
+        const prior = first<{
+          generation: bigint;
+          expires_ms: bigint;
+          released_ms: bigint | null;
+          host_id: string;
+          boot: string;
+        }>(
+          tx,
+          sql`SELECT generation,expires_ms,released_ms,host_id,boot FROM owner_lease WHERE p='work' AND repo=${repository}`,
+        );
+        if (
+          prior &&
+          (nowMs -
+            safeInteger(
+              prior.released_ms ?? prior.expires_ms,
+              "owner lease drain start",
+            ) <
+            ownerDrainMs ||
+            first(
+              tx,
+              sql`SELECT 1 FROM attempt WHERE p='work' AND host_id=${prior.host_id} AND boot=${prior.boot} AND terminal IS NULL LIMIT 1`,
+            ))
+        )
+          return refuse("lease-unavailable");
+        if (
+          first(
+            tx,
+            sql`SELECT 1 FROM owner_lease WHERE p='work' AND lease_id=${leaseId}`,
+          )
+        )
+          return refuse("lease-unavailable");
+        const generation = safeInteger(
+          (prior
+            ? safeInteger(prior.generation, "owner_lease.generation", 1)
+            : 0) + 1,
+          "next owner generation",
+          1,
+        );
+        tx.run(sql`INSERT INTO owner_lease(p,repo,generation,lease_id,host_id,boot,grant_rev,expires_ms)
+          VALUES ('work',${repository},${generation},${leaseId},${hostId},${boot},${grantRevision},${expiresAtMs})
+          ON CONFLICT(p,repo) DO UPDATE SET generation=excluded.generation,lease_id=excluded.lease_id,
+            host_id=excluded.host_id,boot=excluded.boot,grant_rev=excluded.grant_rev,expires_ms=excluded.expires_ms,released_ms=NULL`);
+        return changed;
+      });
+    },
+  };
+}

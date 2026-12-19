@@ -1,0 +1,358 @@
+import {
+  type CiObservation,
+  type ForgeObservation,
+  isCiObservation,
+  isForgeObservation,
+  isSha256Digest,
+  isTrackerObservation,
+  type TrackerObservation,
+} from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Mutate,
+  type Queries,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import { canonicalJson, repoPartition, trackerPartition } from "./records.ts";
+
+export type SourceObservation =
+  | { readonly kind: "tracker"; readonly observation: TrackerObservation }
+  | {
+      readonly kind: "forge";
+      readonly repositoryId: string;
+      readonly observation: ForgeObservation;
+    }
+  | {
+      readonly kind: "ci";
+      readonly repositoryId: string;
+      readonly observation: CiObservation;
+    };
+
+export interface SourcePosition {
+  readonly partition: string;
+  readonly target: string;
+  readonly watermark: number;
+}
+
+export interface WebhookDelivery {
+  readonly partition: string;
+  readonly target: string;
+  readonly authenticatedIdentity: string;
+  readonly bodyDigest: string;
+  readonly providerDeliveryId?: string;
+  readonly receivedAtMs: number;
+}
+
+function sourceKeys(input: SourceObservation) {
+  switch (input.kind) {
+    case "tracker": {
+      const o = input.observation;
+      if (!isTrackerObservation(o))
+        throw new HubStorageError(
+          "invalid-input",
+          "invalid tracker observation",
+        );
+      return {
+        partition: trackerPartition(o.sourceInstanceId),
+        target: canonicalJson([o.namespace ?? null, o.itemId]),
+        entity: canonicalJson([o.namespace ?? null, o.itemId]),
+      };
+    }
+    case "forge": {
+      const o = input.observation;
+      if (!isForgeObservation(o))
+        throw new HubStorageError("invalid-input", "invalid forge observation");
+      return {
+        partition: repoPartition(o.sourceInstanceId, input.repositoryId),
+        target: canonicalJson(["pull", o.prNumber]),
+        entity: canonicalJson(["pull", o.prNumber]),
+      };
+    }
+    case "ci": {
+      const o = input.observation;
+      if (!isCiObservation(o))
+        throw new HubStorageError("invalid-input", "invalid CI observation");
+      return {
+        partition: repoPartition(o.sourceInstanceId, input.repositoryId),
+        target: canonicalJson(["commit", o.headSha]),
+        entity: canonicalJson([o.provider, o.runId, o.runAttempt, o.checkName]),
+      };
+    }
+  }
+}
+
+function addInvalidation(
+  tx: Queries,
+  partition: string,
+  target: string,
+  delta: string,
+) {
+  const prior = first<{ latest: bigint }>(
+    tx,
+    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
+  );
+  const previous = prior ? safeInteger(prior.latest, "source_fence.latest") : 0;
+  const watermark = safeInteger(previous + 1, "next source watermark", 1);
+  tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
+    ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
+  tx.run(
+    sql`INSERT INTO invalidation (p,target,watermark,delta) VALUES (${partition},${target},${watermark},${delta})`,
+  );
+}
+
+function checkSourcePartition(partition: string): string {
+  if (!partition.startsWith("repo:") && !partition.startsWith("tracker:"))
+    throw new HubStorageError(
+      "invalid-input",
+      "expected a Hub source partition",
+    );
+  return identifier(partition);
+}
+
+function decodeDelivery(body: string) {
+  const value: unknown = JSON.parse(body);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("version" in value) ||
+    value.version !== 1 ||
+    !("authenticatedIdentity" in value) ||
+    typeof value.authenticatedIdentity !== "string" ||
+    !("bodyDigest" in value) ||
+    !isSha256Digest(value.bodyDigest) ||
+    !("pendingRefresh" in value) ||
+    value.pendingRefresh !== true ||
+    ("providerDeliveryId" in value &&
+      typeof value.providerDeliveryId !== "string") ||
+    Object.keys(value).some(
+      (key) =>
+        ![
+          "version",
+          "authenticatedIdentity",
+          "bodyDigest",
+          "pendingRefresh",
+          "providerDeliveryId",
+        ].includes(key),
+    )
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub delivery event",
+    );
+  return value;
+}
+
+function currentPosition(tx: Queries, p: string, target: string): number {
+  const work = first<{ applied: bigint }>(
+    tx,
+    sql`SELECT applied FROM work_input
+    WHERE p='work' AND source_p=${p} AND target=${target}`,
+  );
+  return work ? safeInteger(work.applied, "work_input.applied") : 0;
+}
+
+export function sourceEvidenceMatches(
+  tx: Queries,
+  input: SourcePosition,
+): boolean {
+  const p = checkSourcePartition(input.partition);
+  const target = identifier(input.target);
+  const watermark = safeInteger(input.watermark, "source watermark", 1);
+  const fence = first<{ latest: bigint }>(
+    tx,
+    sql`SELECT latest FROM source_fence WHERE p=${p} AND target=${target}`,
+  );
+  const work = first<{ applied: bigint; value_body: string }>(
+    tx,
+    sql`SELECT applied,value_body FROM work_input
+    WHERE p='work' AND source_p=${p} AND target=${target}`,
+  );
+  const body: unknown = work && JSON.parse(work.value_body);
+  return (
+    !!fence &&
+    safeInteger(fence.latest, "source_fence.latest") === watermark &&
+    !!work &&
+    safeInteger(work.applied, "work_input.applied") === watermark &&
+    typeof body === "object" &&
+    body !== null &&
+    "version" in body &&
+    body.version === 1 &&
+    "kind" in body &&
+    (body.kind === "tracker" || body.kind === "forge" || body.kind === "ci") &&
+    !first(
+      tx,
+      sql`SELECT 1 FROM invalidation WHERE p=${p} AND target=${target} AND applied_ms IS NULL LIMIT 1`,
+    )
+  );
+}
+
+export function sourceOperations(db: Queries, mutate: Mutate) {
+  return {
+    nextSourceInvalidation(partition: string): SourcePosition | undefined {
+      const p = checkSourcePartition(partition);
+      const next = first<{ target: string; watermark: bigint }>(
+        db,
+        sql`
+        SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
+        ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
+      );
+      return (
+        next && {
+          partition: p,
+          target: identifier(next.target),
+          watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
+        }
+      );
+    },
+
+    recordSourceObservation(input: SourceObservation) {
+      const { partition, target, entity } = sourceKeys(input);
+      const { sourceRevision, observedAtMs } = input.observation;
+      const body = canonicalJson({
+        version: 1,
+        observation: input.observation,
+      });
+      const approval =
+        input.kind === "forge" ? input.observation.approvalEvidence : undefined;
+      const approvalBody =
+        approval &&
+        canonicalJson({
+          version: 1,
+          decision: approval.forgeDecision,
+          events: approval.events,
+          ...(approval.requirementsDigest === undefined
+            ? {}
+            : { requirementsDigest: approval.requirementsDigest }),
+        });
+      return mutate(partition, [], (tx) => {
+        const prior = first<{ revision: bigint; details: string }>(
+          tx,
+          sql`SELECT revision,details FROM observation
+          WHERE p=${partition} AND source=${input.kind} AND event_id=${entity}
+            AND revision>=${sourceRevision}
+          ORDER BY revision LIMIT 1`,
+        );
+        if (prior) {
+          const revision = safeInteger(
+            prior.revision,
+            "observation.revision",
+            1,
+          );
+          return revision === sourceRevision && prior.details !== body
+            ? refuse("revision-conflict")
+            : unchanged;
+        }
+        tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
+          VALUES (${partition},${input.kind},${entity},${sourceRevision},${target},${observedAtMs},'partial',${body})`);
+        if (approvalBody)
+          tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+            VALUES (${partition},'approval',${entity},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
+        addInvalidation(
+          tx,
+          partition,
+          target,
+          canonicalJson({
+            version: 1,
+            kind: input.kind,
+            entity,
+            sourceRevision,
+          }),
+        );
+        return changed;
+      });
+    },
+
+    recordWebhookDelivery(input: WebhookDelivery) {
+      const partition = checkSourcePartition(input.partition);
+      const target = identifier(input.target);
+      const identity = identifier(input.authenticatedIdentity);
+      if (!isSha256Digest(input.bodyDigest))
+        throw new HubStorageError("invalid-input", "invalid delivery digest");
+      safeInteger(input.receivedAtMs, "delivery receipt time");
+      const body = canonicalJson({
+        version: 1,
+        authenticatedIdentity: identity,
+        bodyDigest: input.bodyDigest,
+        pendingRefresh: true,
+        ...(input.providerDeliveryId === undefined
+          ? {}
+          : { providerDeliveryId: input.providerDeliveryId }),
+      });
+      return mutate(partition, [], (tx) => {
+        const prior = first<{ binding: string; body: string }>(
+          tx,
+          sql`SELECT binding,body FROM event_record
+          WHERE p=${partition} AND family='delivery' AND entity=${identity} AND revision=1`,
+        );
+        if (prior) {
+          const event = decodeDelivery(prior.body);
+          return prior.binding === target &&
+            event.authenticatedIdentity === identity &&
+            event.bodyDigest === input.bodyDigest
+            ? unchanged
+            : refuse("revision-conflict");
+        }
+        tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+          VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
+        addInvalidation(
+          tx,
+          partition,
+          target,
+          canonicalJson({ version: 1, kind: "delivery", entity: identity }),
+        );
+        return changed;
+      });
+    },
+
+    applySourceInvalidation(input: SourcePosition) {
+      const p = checkSourcePartition(input.partition);
+      const target = identifier(input.target);
+      const watermark = safeInteger(input.watermark, "source watermark", 1);
+      return mutate("work", [p], (tx) => {
+        const applied = currentPosition(tx, p, target);
+        if (applied >= watermark) return unchanged;
+        const next = first<{ watermark: bigint; delta: string }>(
+          tx,
+          sql`SELECT watermark,delta FROM invalidation
+          WHERE p=${p} AND target=${target} AND applied_ms IS NULL AND watermark>${applied}
+          ORDER BY watermark LIMIT 1`,
+        );
+        if (
+          !next ||
+          safeInteger(next.watermark, "invalidation.watermark", 1) !==
+            watermark ||
+          watermark !== applied + 1
+        )
+          return refuse("stale-evidence");
+        tx.run(sql`INSERT INTO work_input (p,source_p,target,applied,evidence_rev,value_body)
+          VALUES ('work',${p},${target},${watermark},${watermark},${next.delta})
+          ON CONFLICT(p,source_p,target) DO UPDATE SET applied=excluded.applied,evidence_rev=excluded.evidence_rev,value_body=excluded.value_body`);
+        return changed;
+      });
+    },
+
+    confirmSourceInvalidation(input: SourcePosition, appliedAtMs: number) {
+      const p = checkSourcePartition(input.partition);
+      const target = identifier(input.target);
+      const watermark = safeInteger(input.watermark, "source watermark", 1);
+      safeInteger(appliedAtMs, "invalidation applied time");
+      return mutate(p, ["work"], (tx) => {
+        if (currentPosition(tx, p, target) < watermark)
+          return refuse("stale-evidence");
+        const result = first(
+          tx,
+          sql`UPDATE invalidation SET applied_ms=${appliedAtMs}
+          WHERE p=${p} AND target=${target} AND watermark=${watermark} AND applied_ms IS NULL
+          RETURNING watermark`,
+        );
+        return result ? changed : unchanged;
+      });
+    },
+  };
+}

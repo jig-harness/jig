@@ -3,8 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./storage": "./src/storage/index.ts"
+  },
   "dependencies": {
-    "@jig/protocol": "workspace:*"
+    "@jig/protocol": "workspace:*",
+    "drizzle-orm": "0.45.4"
   },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

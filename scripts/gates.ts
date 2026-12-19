@@ -311,8 +311,8 @@ const changedRatchetStage = command("run", "quality", "--changed-only");
 const packagesStage = command("run", "packages");
 
 /**
- * The protocol's derived file, which its ignored entry imports: prepared
- * before the scanners (Fallow deadcode and audit) read it.
+ * The protocol's generated files are inputs to tests, type checking and
+ * the scanners (Fallow deadcode and audit).
  */
 const protocolGenerate = command(
   "run",
@@ -367,11 +367,12 @@ export function partOf(
  * What a run executes, in order: the stages that take seconds (the context
  * budget first, as in CI, where it runs before dependencies are installed;
  * then format, lint, types and the repository checks), and in a full run the
- * heavy stages after them. A part leaves out the other half: `tests` runs the
- * test stage alone, `checks` everything else.
+ * heavy stages after them. Each part prepares the shared protocol.
+ * The `tests` part then runs the test stage and `checks` runs the other stages.
  */
 export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   const quick: Stage[] = [
+    protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
     command("run", "lint"),
@@ -380,10 +381,9 @@ export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
     ...CHECKS,
   ];
   if (fast) return quick;
-  if (part === "tests") return [test];
+  if (part === "tests") return [protocolGenerate, test];
   const heavy = heavyStages(test);
   return [
-    protocolGenerate,
     ...quick,
     ...(part === "checks" ? heavy.filter((s) => s !== test) : heavy),
   ];
@@ -476,7 +476,6 @@ export function dispatchPlan(
     env: dispatchTestEnv(env, workers),
   };
   return [
-    protocolGenerate,
     ...plan(true, targeted),
     auditStage,
     changedRatchetStage,
