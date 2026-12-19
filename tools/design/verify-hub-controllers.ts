@@ -74,6 +74,8 @@ export interface Options {
 export interface Report {
   readonly failures: string[];
   readonly counts: Record<string, number>;
+  /** The endpoint identity of each unit the exercise completed, once. */
+  readonly exercised: readonly string[];
   /** What each batch still owes, by batch id. */
   readonly owed: Record<
     string,
@@ -99,26 +101,34 @@ function legacyRoutes(
   );
 }
 
-/** The recorded samples, read once per process: they come from this checkout, whatever `--root` says. */
-let sampled: Promise<{ samples: Samples; found: string[] }> | undefined;
+/** The recorded samples, read once per definition set from this checkout, whatever `--root` says. */
+const sampled = new Map<
+  string,
+  Promise<{ samples: Samples; found: string[] }>
+>();
 
 async function recordedSamples(
   signatures: readonly Signature[],
   tally: Tally,
 ): Promise<Samples> {
-  sampled ??= (async () => {
-    const found: string[] = [];
-    const samples = await definitionSamples(
-      CHECKOUT,
-      definitionsOf(signatures),
-      found,
-    );
-    return { samples, found };
-  })();
-  const { samples, found } = await sampled;
+  const names = definitionsOf(signatures);
+  const key = [...names].sort().join("\0");
+  let promise = sampled.get(key);
+  if (promise === undefined) {
+    promise = (async () => {
+      const found: string[] = [];
+      const samples = await definitionSamples(CHECKOUT, names, found);
+      return { samples, found };
+    })();
+    sampled.set(key, promise);
+  }
+  const { samples, found } = await promise;
   tally.fail(...found);
   return samples;
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 export async function buildRig(
   options: Options,
@@ -126,30 +136,64 @@ export async function buildRig(
   tally: Tally,
   timings: Record<string, number>,
 ): Promise<Rig | undefined> {
-  const generated = await timed(timings, "generate", () =>
-    ensureGenerated(CHECKOUT),
-  );
+  let generated: string | undefined;
+  try {
+    generated = await timed(timings, "generate", () =>
+      ensureGenerated(CHECKOUT),
+    );
+  } catch (error) {
+    tally.fail(`generate: ${messageOf(error)}`);
+    return undefined;
+  }
   if (generated) {
     tally.fail(generated);
     return undefined;
   }
-  const bindings = await timed(timings, "load bindings", () =>
-    loadBindings(CHECKOUT),
-  );
-  const samples = await timed(timings, "samples", () =>
-    recordedSamples(inventory.signatures, tally),
-  );
-  const failures = failureCatalog(options.root);
-  const wrong = refusalIssues(failures);
+  let bindings: Awaited<ReturnType<typeof loadBindings>>;
+  try {
+    bindings = await timed(timings, "load bindings", () =>
+      loadBindings(CHECKOUT),
+    );
+  } catch (error) {
+    tally.fail(`load bindings: ${messageOf(error)}`);
+    return undefined;
+  }
+  let samples: Samples;
+  try {
+    samples = await timed(timings, "samples", () =>
+      recordedSamples(inventory.signatures, tally),
+    );
+  } catch (error) {
+    tally.fail(`samples: ${messageOf(error)}`);
+    return undefined;
+  }
+  let failures: ReturnType<typeof failureCatalog>;
+  let wrong: string[];
+  try {
+    failures = failureCatalog(options.root);
+    wrong = refusalIssues(failures);
+  } catch (error) {
+    tally.fail(`failure catalog: ${messageOf(error)}`);
+    return undefined;
+  }
   tally.fail(...wrong);
   if (wrong.length > 0) return undefined;
+  let codec: ReturnType<typeof bindingCodec>;
+  let legacy: Rig["legacyRoutes"];
+  try {
+    codec = bindingCodec(bindings);
+    legacy = legacyRoutes(options.root, inventory.signatures);
+  } catch (error) {
+    tally.fail(`load bindings: ${messageOf(error)}`);
+    return undefined;
+  }
   return {
     signatures: inventory.signatures,
     bindings,
     samples,
-    codec: bindingCodec(bindings),
+    codec,
     failures,
-    legacyRoutes: legacyRoutes(options.root, inventory.signatures),
+    legacyRoutes: legacy,
   };
 }
 
@@ -205,6 +249,7 @@ export async function verifyHubControllers(options: Options): Promise<Report> {
   return {
     failures: tally.failures,
     counts: tally.counts,
+    exercised: tally.exercised,
     owed: Object.fromEntries(owedByBatch(inventory.coverage)),
     timings,
     firstFailureMs: tally.firstFailureMs,
@@ -223,7 +268,7 @@ function summary(report: Report): (phases: string, total: number) => string {
       )
       .join("; ");
     return [
-      `hub controllers: OK — ${c.signatures} signatures; ${c.endpoints} Hub endpoints: ${c.requests} requests and ${c.replies} replies, ${c.deliveries} deliveries and ${c.webhooks} webhooks exercised, ${c.delegated} checked through the call that carries them; ${c.unservedRefused} unserved, ${c.codedRefused} coded, ${c.productionRefused} production and ${c.absentRefused} absent routes refused, ${c.mountRefused} mounts refused; ${c.filesScanned} files scanned for imports`,
+      `hub controllers: OK — ${c.signatures} signatures; ${c.endpoints} Hub endpoints: ${c.requests} requests and ${c.replies} replies, ${c.deliveries} deliveries and ${c.webhooks} webhooks exercised, ${c.eventCodecs ?? 0} event codec round trips, ${c.delegatedLocators} delegated checked by shared locator only; ${c.unservedRefused} unserved, ${c.codedRefused} coded, ${c.productionRefused} production and ${c.absentRefused} absent routes refused, ${c.mountRefused} mounts refused; ${c.filesScanned} files scanned for imports`,
       `rows and evidence owed per batch (batch: rows, cases, proof, replay): ${owed}`,
       `(${phases}; total ${total} ms)`,
     ].join("\n");

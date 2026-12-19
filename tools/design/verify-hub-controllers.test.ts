@@ -33,7 +33,60 @@ import { buildRig, verifyHubControllers } from "./verify-hub-controllers.ts";
 const ROOT = resolve(import.meta.dir, "..", "..");
 const SCRIPT = join(ROOT, "tools/design/verify-hub-controllers.ts");
 const COVERAGE = "design/hub-controllers/coverage.md";
+const LISTENERS = new Set(["webhooks", "host", "feed", "auth"]);
+const HTTP_ROUTE = /^(?:GET|POST|PUT|PATCH|DELETE) \//u;
 const temps: string[] = [];
+
+type Raw = Record<string, unknown>;
+
+/**
+ * Every cutover Hub endpoint as the engine names it, read straight from the
+ * registry rather than through the controller modules under test.
+ */
+function registryHubUnits(): string[] {
+  const registry = JSON.parse(
+    readFileSync(
+      join(ROOT, "design/hub-protocol/schemas/registry.json"),
+      "utf8",
+    ),
+  ) as Raw;
+  const operations = Array.isArray(registry.operations)
+    ? (registry.operations as Raw[])
+    : [];
+  const units: string[] = [];
+  const endpointText = (b: Raw): string =>
+    `${String(b.audience)} ${String(b.direction)} ${String(b.route)}${
+      typeof b.mcpTool === "string" ? ` (tool ${b.mcpTool})` : ""
+    }`;
+  for (const op of operations) {
+    if (String(op.scope) !== "cutover") continue;
+    const opId = String(op.opId);
+    const entries: [Raw, string][] = [[op, opId]];
+    const subs = Array.isArray(op.subOperations)
+      ? (op.subOperations as Raw[])
+      : [];
+    for (const sub of subs) {
+      const route = String(sub.route);
+      const name =
+        sub.requestKind === undefined
+          ? route
+          : `${String(sub.requestKind)} @ ${route}`;
+      entries.push([sub, `${opId} ${name}`]);
+    }
+    for (const [entry, label] of entries) {
+      const bindings = Array.isArray(entry.bindings)
+        ? (entry.bindings as Raw[])
+        : [entry];
+      for (const b of bindings) {
+        const listener = String(b.audience);
+        if (!LISTENERS.has(listener) || !HTTP_ROUTE.test(String(b.route)))
+          continue;
+        units.push(`${label} at ${endpointText(b)}`);
+      }
+    }
+  }
+  return units.sort();
+}
 
 afterEach(() => {
   for (const dir of temps.splice(0))
@@ -301,11 +354,17 @@ describe("the skeleton", () => {
     );
   });
 
-  test("sends an effect refusal only with the statuses the catalog gives it", () => {
+  test("sends an effect refusal only with the catalog status for its code", () => {
     const consume = signature("OP-EFF-02");
     const refused = consume.alternates.find((a) => a.kind === "effect.refused");
-    const reply = sampleOf(rig.samples, refused?.schemaRef);
-    const statusFor = (status: number) => {
+    const sample = sampleOf(rig.samples, refused?.schemaRef) as {
+      payload: Record<string, unknown>;
+    };
+    const withCode = (code: string): unknown => ({
+      ...sample,
+      payload: { ...sample.payload, code },
+    });
+    const statusFor = (reply: unknown, status: number) => {
       const skeleton = buildSkeleton(rig, "test");
       skeleton.mount(
         consume.key,
@@ -313,7 +372,14 @@ describe("the skeleton", () => {
       );
       return send(skeleton, consume).status;
     };
-    expect([403, 409, 200].map(statusFor)).toEqual([403, 409, 500]);
+    const grantStale = withCode("grant-stale");
+    expect([403, 409, 200].map((s) => statusFor(grantStale, s))).toEqual([
+      403, 500, 500,
+    ]);
+    const expired = withCode("reservation-expired");
+    expect([403, 409, 200].map((s) => statusFor(expired, s))).toEqual([
+      500, 409, 500,
+    ]);
   });
 
   test("writes no delivery for a handler that answers a failing status", () => {
@@ -323,6 +389,10 @@ describe("the skeleton", () => {
         hubEndpoints(s).some((e) => e.direction === "hub-to-client"),
     );
     if (!feed) throw new Error("no host delivery in the registry");
+    const endpoint = hubEndpoints(feed).find(
+      (e) => e.direction === "hub-to-client",
+    );
+    if (!endpoint) throw new Error("no host delivery endpoint");
     const reply = sampleOf(rig.samples, feed.requestSchemaRef);
     const sent = (status: number) => {
       const skeleton = buildSkeleton(rig, "test");
@@ -330,7 +400,7 @@ describe("the skeleton", () => {
         feed.key,
         fixtureHandler(() => ({ status, reply })),
       );
-      return skeleton.deliver(feed.key, "host");
+      return skeleton.deliver(feed.key, endpoint);
     };
     expect(sent(200).ok).toBe(true);
     expect(sent(500)).toMatchObject({ ok: false, code: "internal-defect" });
@@ -445,6 +515,9 @@ describe("the check", () => {
     expect(report.failures).toEqual([]);
     expect(report.firstFailureMs).toBeNull();
     expect(report.counts.productionRefused).toBe(report.counts.endpoints);
+    const expected = registryHubUnits();
+    expect([...report.exercised].sort()).toEqual(expected);
+    expect(new Set(report.exercised).size).toBe(report.exercised.length);
     expect(report.counts.requests).toBeGreaterThan(0);
   });
 
@@ -483,15 +556,18 @@ describe("the check", () => {
     expect(() => caseSubject(dir)).toThrow("internal-defect no status");
   });
 
-  test("stops the contract cases when a stand-in route cannot be mounted", () => {
+  test("stops the contract cases when a stand-in route's signature is deferred", () => {
     const dir = copyRoot();
     const path = join(dir, "design/hub-protocol/schemas/registry.json");
-    writeFileSync(
-      path,
-      readFileSync(path, "utf8").replaceAll("POST /v1/epoch", "POST /v1/era"),
-    );
+    const registry = JSON.parse(readFileSync(path, "utf8")) as {
+      operations: { opId: string; scope: string }[];
+    };
+    const op = registry.operations.find((o) => o.opId === "OP-ID-01");
+    if (!op) throw new Error("no OP-ID-01 in the registry");
+    op.scope = "later";
+    writeFileSync(path, `${JSON.stringify(registry, null, 2)}\n`);
     expect(() => caseSubject(dir)([])).toThrow(
-      "no registry signature serves POST /v1/epoch",
+      "the stand-in's POST /v1/epoch was refused: OP-ID-01: deferred (scope later), never mounted",
     );
   });
 

@@ -11,18 +11,21 @@ import { EVENT_SHAPES } from "../../formal/hub-admission-types.ts";
 import { tableRows } from "../hub-freeze-checks.ts";
 import { loadCases } from "../hub-contract/cases.ts";
 import { parseSubCatalogSections } from "../hub-protocol-anchors.ts";
+import { isRecord } from "../../../lib/record.ts";
 import { plain, rowKey, ticks } from "./coverage.ts";
+import type { Signature } from "./signatures.ts";
 
 const CASES_DIR = "design/hub-contract-cases/cases";
 const OPERATIONS = "design/hub-storage/operations.md";
 const MATRIX = "design/hub-protocol/verification-matrix.md";
+const RISK_CLASSES = new Set(["A", "B", "C", "D"]);
 
 export interface Evidence {
   /** Catalog owner by operation. */
   readonly owners: ReadonlyMap<string, string>;
   /** Storage retry class by row key. */
   readonly storage: ReadonlyMap<string, string>;
-  /** Independent contract case ids by operation. */
+  /** Independent contract case ids by resolved signature key. */
   readonly cases: ReadonlyMap<string, readonly string[]>;
   /** Verification matrix risk class by operation. */
   readonly riskClass: ReadonlyMap<string, string>;
@@ -53,29 +56,165 @@ function storage(root: string): Map<string, string> {
   );
 }
 
-function riskClasses(root: string): Map<string, string> {
+function riskClasses(root: string): {
+  map: Map<string, string>;
+  issues: string[];
+} {
   const text = readFileSync(join(root, MATRIX), "utf8");
   const rows = tableRows(text, "Operation ID and kind");
-  return new Map(
-    rows.flatMap((cells) => {
-      const id = ticks(cells[0] ?? "")[0];
-      return id === undefined ? [] : [[id, plain(cells[1] ?? "")] as const];
-    }),
+  const map = new Map<string, string>();
+  const issues: string[] = [];
+  rows.forEach((cells, index) => {
+    const id = ticks(cells[0] ?? "")[0];
+    if (id === undefined) {
+      issues.push(
+        `verification matrix row ${index + 1}: names no operation id`,
+      );
+      return;
+    }
+    const risk = plain(cells[1] ?? "");
+    if (!RISK_CLASSES.has(risk)) {
+      issues.push(
+        `${id}: verification matrix risk class ${risk === "" ? "(blank)" : risk} is not A, B, C or D`,
+      );
+      return;
+    }
+    if (map.has(id)) {
+      issues.push(`${id}: verification matrix lists it twice`);
+      return;
+    }
+    map.set(id, risk);
+  });
+  return { map, issues };
+}
+
+type ResolvedCase =
+  | { readonly signature: Signature; readonly issue?: undefined }
+  | { readonly signature?: undefined; readonly issue: string };
+
+interface CaseIdentity {
+  readonly id: string;
+  readonly operation: {
+    readonly opId: string;
+    readonly kind: string;
+    readonly version: number;
+    readonly audience: string;
+  };
+  readonly request: { readonly route?: string; readonly body: unknown };
+}
+
+const oneSignature = (list: readonly Signature[]): Signature | undefined =>
+  list.length === 1 ? list[0] : undefined;
+
+function matchesKind(
+  s: Signature,
+  kind: string,
+  route: string | undefined,
+): boolean {
+  if (s.name === kind) return true;
+  if (!s.suboperation) return false;
+  return (
+    s.routeName === kind ||
+    (route !== undefined && s.name === `${kind} @ ${route}`)
   );
 }
 
-function caseIds(root: string): {
-  byOperation: Map<string, string[]>;
+function servesRoute(
+  s: Signature,
+  route: string | undefined,
+  audience: string,
+): boolean {
+  return s.endpoints.some(
+    (e) =>
+      e.listener === audience && (route === undefined || e.route === route),
+  );
+}
+
+function chooseByDetail(
+  candidates: readonly Signature[],
+  c: CaseIdentity,
+): Signature | undefined {
+  const { route, body } = c.request;
+  if (route !== undefined) {
+    const atRoute = oneSignature(
+      candidates.filter((s) => servesRoute(s, route, c.operation.audience)),
+    );
+    if (atRoute !== undefined) return atRoute;
+  }
+  const bodyKind = isRecord(body) ? body.kind : undefined;
+  if (typeof bodyKind !== "string") return undefined;
+  return oneSignature(candidates.filter((s) => s.routeName === bodyKind));
+}
+
+function chooseOrAmbiguous(
+  candidates: readonly Signature[],
+  c: CaseIdentity,
+  kind: string,
+): ResolvedCase {
+  const chosen = chooseByDetail(candidates, c);
+  if (chosen !== undefined) return { signature: chosen };
+  return {
+    issue: `${c.id}: ${c.operation.opId} ${kind}: matches more than one registry signature`,
+  };
+}
+
+/** The registry signature a contract case names, or why it names none. */
+function signatureOfCase(
+  signatures: readonly Signature[],
+  c: CaseIdentity,
+): ResolvedCase {
+  const inOperation = signatures.filter(
+    (s) => s.opId === c.operation.opId && s.version === c.operation.version,
+  );
+  if (inOperation.length === 0)
+    return { issue: `${c.id}: ${c.operation.opId}: no registry signature` };
+  const kind = c.operation.kind;
+  const byKind = inOperation.filter((s) =>
+    matchesKind(s, kind, c.request.route),
+  );
+  const chosenKind = oneSignature(byKind);
+  if (chosenKind !== undefined) return { signature: chosenKind };
+  if (byKind.length > 1) return chooseOrAmbiguous(byKind, c, kind);
+  const byName = inOperation.filter(
+    (s) => s.name === kind || s.routeName === kind,
+  );
+  const atRoute =
+    c.request.route === undefined
+      ? undefined
+      : oneSignature(
+          inOperation.filter((s) =>
+            servesRoute(s, c.request.route, c.operation.audience),
+          ),
+        );
+  const chosen = atRoute ?? oneSignature(byName);
+  if (chosen !== undefined) return { signature: chosen };
+  if (byName.length === 0)
+    return {
+      issue: `${c.id}: ${c.operation.opId} ${kind}: no registry signature matches`,
+    };
+  return chooseOrAmbiguous(byName, c, kind);
+}
+
+function caseIds(
+  root: string,
+  signatures: readonly Signature[],
+): {
+  bySignature: Map<string, string[]>;
   issues: string[];
 } {
-  const { cases, issues } = loadCases(join(root, CASES_DIR));
-  const byOperation = new Map<string, string[]>();
-  for (const c of cases)
-    byOperation.set(c.operation.opId, [
-      ...(byOperation.get(c.operation.opId) ?? []),
-      c.id,
-    ]);
-  return { byOperation, issues };
+  const { cases, issues: loadIssues } = loadCases(join(root, CASES_DIR));
+  const issues = [...loadIssues];
+  const bySignature = new Map<string, string[]>();
+  for (const c of cases) {
+    const resolved = signatureOfCase(signatures, c);
+    if (resolved.signature === undefined) {
+      issues.push(resolved.issue);
+      continue;
+    }
+    const key = resolved.signature.key;
+    bySignature.set(key, [...(bySignature.get(key) ?? []), c.id]);
+  }
+  return { bySignature, issues };
 }
 
 /** The catalog ids the Lean admission model names in its events. */
@@ -87,15 +226,19 @@ export function leanCatalogIds(): Set<string> {
   );
 }
 
-export function readEvidence(root: string): Evidence {
-  const { byOperation, issues } = caseIds(root);
+export function readEvidence(
+  root: string,
+  signatures: readonly Signature[],
+): Evidence {
+  const { bySignature, issues } = caseIds(root, signatures);
+  const risk = riskClasses(root);
   return {
     owners: owners(root),
     storage: storage(root),
-    cases: byOperation,
-    riskClass: riskClasses(root),
+    cases: bySignature,
+    riskClass: risk.map,
     lean: leanCatalogIds(),
     replayed: new Set(),
-    issues,
+    issues: [...issues, ...risk.issues],
   };
 }

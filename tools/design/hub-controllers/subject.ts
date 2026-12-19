@@ -27,9 +27,29 @@ import {
 /** Where the retired legacy routes were served, and where a route the registry does not list is asked. */
 const LEGACY_LISTENER = "host";
 
-const listenerOf = (signatures: readonly Signature[], route: string): string =>
-  signatures.flatMap(hubEndpoints).find((e) => e.route === route)?.listener ??
-  LEGACY_LISTENER;
+/**
+ * The listener a case calls and whether its route is a registered Hub
+ * endpoint on that listener. A route the registry serves on another listener
+ * only is rejected rather than silently moved; a legacy route no signature
+ * serves is asked on the legacy listener.
+ */
+function destinationOf(
+  signatures: readonly Signature[],
+  route: string,
+  audience: string | undefined,
+): string {
+  const endpoints = signatures
+    .flatMap(hubEndpoints)
+    .filter((e) => e.route === route && e.direction === "client-to-hub");
+  if (audience !== undefined) {
+    if (endpoints.length > 0 && !endpoints.some((e) => e.listener === audience))
+      throw new SkeletonDefect(
+        `${route}: no Hub endpoint on the ${audience} listener`,
+      );
+    return audience;
+  }
+  return endpoints[0]?.listener ?? LEGACY_LISTENER;
+}
 
 function mountStandIn(
   skeleton: Skeleton,
@@ -77,12 +97,17 @@ export function caseSubject(
     return {
       name: `skeleton(${faults.join(",")})`,
       invoke(invocation) {
+        const listener = destinationOf(
+          signatures,
+          invocation.route,
+          invocation.audience,
+        );
         const { method, path } = methodAndPath(invocation.route);
         const response = skeleton.handle(
           {
             method,
             path,
-            listener: listenerOf(signatures, invocation.route),
+            listener,
             direction: "client-to-hub",
             body: JSON.stringify(invocation.body),
           },

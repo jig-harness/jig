@@ -87,8 +87,10 @@ handler, in a mode, `test` or `production`.
   becomes `internal-defect`.
 - An unimplemented route stays unregistered. The skeleton invents no wire
   outcome: a fixture answers a recorded sample, a webhook is acknowledged
-  with the `202` and no body the catalog names, and a call with no message
-  of its own (`feed.watch`) is checked against the calls that carry it.
+  with the `202` and no body the catalog names, and a call with no wire
+  message of its own (`feed.watch`) is checked only by its shared locator.
+  Its `watchRecord` is a local `jig hub watch` output, not a wire message,
+  so the check does not claim its message was round-tripped.
 
 The [contract cases](../hub-contract-cases/README.md#the-subject) mount the
 stand-in's handlers on the same skeleton. They route by the registry and
@@ -104,6 +106,17 @@ same signature key, and deletes the fixture's use for that signature. The
 route table does not change. Then the batch fills its rows: it writes the
 missing contract cases, moves `Proof` and `Replay` from `owed` to what now
 exists, and the check fails until the row says so.
+
+The evidence readers are code, not discovery over the tree: the check
+reads contract cases under `design/hub-contract-cases/cases` (each resolved
+to a registry signature) and Lean-covered operations from
+`EVENT_SHAPES` in `formal/hub-admission-types.ts`, and has no replay
+reader yet. A batch that records replay evidence, or adds a proof, a case
+shape, an owner or a storage entry the readers do not yet see, extends
+`tools/design/hub-controllers/evidence.ts` (and `expectedFor`,
+`proofFor`, `casesCell` or `replayIssues` in `inventory.ts` when the rule
+changes) in the same pull request; until then a row that claims evidence
+the readers cannot see fails.
 
 Two checks keep a fixture out of production: production mode mounts no
 handler that `productionHandler` did not make, and nothing under `packages/`

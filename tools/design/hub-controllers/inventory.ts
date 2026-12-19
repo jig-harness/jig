@@ -28,6 +28,7 @@ export const PROOF = {
   owed: "owed",
   notRequired: "not required",
   deferred: "deferred",
+  replayed: "replayed",
 } as const;
 
 /** What a row must say, from the registry and the evidence. */
@@ -42,14 +43,19 @@ export interface Expected {
 
 export function expectedFor(s: Signature, ev: Evidence): Expected {
   const risk = ev.riskClass.get(s.opId);
-  const cases = s.suboperation ? [] : (ev.cases.get(s.opId) ?? []);
+  const cases = ev.cases.get(s.key) ?? [];
   return {
     owner: ev.owners.get(s.opId) ?? "",
     storage: ev.storage.get(s.key) ?? "",
     cases,
     casesCell: casesCell(s, cases),
     proof: proofFor(s, risk, ev),
-    replay: risk === "D" ? PROOF.deferred : PROOF.owed,
+    replay:
+      risk === "D"
+        ? PROOF.deferred
+        : ev.replayed.has(s.key)
+          ? PROOF.replayed
+          : PROOF.owed,
   };
 }
 
@@ -84,19 +90,30 @@ export function endpointIssues(
     .filter((p) => p.endpoint === undefined)
     .map((p) => `${label}: unreadable endpoint "${p.text}"`);
   const actual = parsed.flatMap((p) => (p.endpoint ? [p.endpoint] : []));
-  const lacking = expected.filter(
-    (e) => !actual.some((a) => sameEndpoint(a, e)),
-  );
-  const extra = actual.filter((a) => !expected.some((e) => sameEndpoint(a, e)));
-  const issues = [...unreadable];
-  for (const e of lacking) {
-    const twin = extra.find((a) => sameRoute(a, e));
-    if (twin) {
-      extra.splice(extra.indexOf(twin), 1);
-      issues.push(...departures(label, e, twin));
+  const expectedLeft = [...expected];
+  const remaining: Endpoint[] = [];
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const a of actual) {
+    const key = formatEndpoint(a);
+    if (seen.has(key)) {
+      duplicates.push(`${label}: endpoint listed twice: ${key}`);
+      continue;
+    }
+    seen.add(key);
+    const at = expectedLeft.findIndex((e) => sameEndpoint(a, e));
+    if (at >= 0) expectedLeft.splice(at, 1);
+    else remaining.push(a);
+  }
+  const issues = [...unreadable, ...duplicates];
+  for (const e of expectedLeft) {
+    const twin = remaining.findIndex((a) => sameRoute(a, e));
+    if (twin >= 0) {
+      const [a] = remaining.splice(twin, 1);
+      if (a !== undefined) issues.push(...departures(label, e, a));
     } else issues.push(`${label}: endpoint missing: ${formatEndpoint(e)}`);
   }
-  for (const a of extra)
+  for (const a of remaining)
     issues.push(
       `${label}: endpoint the registry does not give: ${formatEndpoint(a)}`,
     );
@@ -136,6 +153,7 @@ function rowFacts(s: Signature, row: CoverageRow, ex: Expected): string[] {
     ...mismatch(s.label, "status", s.status, row.status),
     ...mismatch(s.label, "owner", ex.owner, row.owner),
     ...mismatch(s.label, "storage class", ex.storage, row.storage),
+    ...row.endpointIssues.map((issue) => `${s.label}: ${issue}`),
     ...endpointIssues(s.label, s.endpoints, row.endpoints),
   ];
 }
@@ -189,7 +207,15 @@ function proofIssues(s: Signature, row: CoverageRow, ex: Expected): string[] {
 
 function replayIssues(s: Signature, row: CoverageRow, ex: Expected): string[] {
   if (row.replay === ex.replay) return [];
-  if (row.replay !== PROOF.owed && row.replay !== PROOF.deferred)
+  if (
+    row.replay !== PROOF.owed &&
+    row.replay !== PROOF.deferred &&
+    row.replay !== PROOF.replayed
+  )
+    return [
+      `${s.label}: claims replay "${row.replay}", but no replay evidence exists`,
+    ];
+  if (row.replay === PROOF.replayed && ex.replay !== PROOF.replayed)
     return [
       `${s.label}: claims replay "${row.replay}", but no replay evidence exists`,
     ];
@@ -237,10 +263,7 @@ function batchTableIssues(coverage: Coverage): string[] {
   const unused = ids
     .filter((id) => !used.has(id))
     .map((id) => `batch ${id}: no row uses it`);
-  const unlinked = coverage.batches
-    .filter((b) => !/#\d+/u.test(b.issue))
-    .map((b) => `batch ${b.id}: no issue number`);
-  return [...twice, ...unused, ...unlinked];
+  return [...twice, ...unused];
 }
 
 export interface Inventory {
@@ -254,11 +277,12 @@ export interface Inventory {
 export function readInventory(root: string): Inventory {
   const { signatures, issues: placing } = readSignatures(root);
   const coverage = readCoverage(root);
-  const evidence = readEvidence(root);
+  const evidence = readEvidence(root, signatures);
   const { byKey, duplicates } = indexRows(coverage.rows);
   const batches = new Set(coverage.batches.map((b) => b.id));
   const issues = [
     ...placing,
+    ...coverage.issues,
     ...evidence.issues,
     ...agreementIssues(root, signatures, evidence),
   ];

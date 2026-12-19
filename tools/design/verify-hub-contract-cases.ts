@@ -88,6 +88,7 @@ function observe(
 ): Observation {
   return subject.invoke({
     route: routeOf(c, protocol),
+    audience: c.operation.audience,
     clockMs: c.clockMs,
     state: structuredClone(c.given),
     caller: c.caller,

@@ -19,7 +19,7 @@ import {
   unitWire,
   writeWire,
 } from "./exercise.ts";
-import { cutoverHub, fixtureFor, mountFixtures } from "./fixtures.ts";
+import { cutoverHub, fixtureFor, mountFixtures, sampleOf } from "./fixtures.ts";
 import type { Response, Skeleton } from "./skeleton.ts";
 import {
   type Endpoint,
@@ -46,59 +46,91 @@ function expectRefusal(
     : `answered ${r.status} ${codeOf(r) || r.body.slice(0, 60)}, expected ${status} ${code}`;
 }
 
+/** The locators a signature serves on a Hub listener. */
+function servedBy(s: Signature): Set<string> {
+  return new Set(
+    hubEndpoints(s)
+      .filter((e) => e.direction !== "hub-to-client")
+      .map((e) =>
+        wireLocator({
+          listener: e.listener,
+          ...methodAndPath(e.route),
+          ...(e.mcpTool ? { mcpTool: e.mcpTool } : {}),
+        }),
+      ),
+  );
+}
+
 /** The locators any signature serves on a Hub listener. */
 function served(signatures: readonly Signature[]): Set<string> {
-  return new Set(
-    signatures.flatMap((s) =>
-      hubEndpoints(s)
-        .filter((e) => e.direction !== "hub-to-client")
-        .map((e) =>
-          wireLocator({
-            listener: e.listener,
-            ...methodAndPath(e.route),
-            ...(e.mcpTool ? { mcpTool: e.mcpTool } : {}),
-          }),
-        ),
-    ),
-  );
+  const out = new Set<string>();
+  for (const s of signatures)
+    for (const locator of servedBy(s)) out.add(locator);
+  return out;
 }
 
 const probe = (e: Endpoint, listener: string): Wire => ({
   ...methodAndPath(e.route),
   listener,
   direction: e.direction,
-  body: "{}",
+  body: "",
   ...(e.mcpTool ? { mcpTool: e.mcpTool } : {}),
 });
 
-/** A request of each signature, paired with every Hub listener that does not serve it. */
-function unservedProbes(
-  signatures: readonly Signature[],
-): { label: string; listener: string; wire: Wire }[] {
-  const here = served(signatures);
-  return signatures.flatMap((s) =>
-    s.endpoints
-      .filter((e) => e.direction !== "hub-to-client")
-      .flatMap((e) =>
-        LISTENERS.filter((listener) => listener !== e.listener).flatMap(
-          (listener) => {
-            const wire = probe(e, listener);
-            return here.has(wireLocator(wire))
-              ? []
-              : [{ label: s.label, listener, wire }];
-          },
-        ),
-      ),
-  );
+/** A valid request for `s` on endpoint `e`, addressed to another listener. */
+function probeWire(
+  rig: Rig,
+  s: Signature,
+  e: Endpoint,
+  listener: string,
+): Wire | string {
+  const prepared = writeWire(rig, s, e);
+  if (typeof prepared !== "string") return { ...prepared.wire, listener };
+  if (s.requestKind === undefined) return probe(e, listener);
+  const message = sampleOf(rig.samples, s.requestSchemaRef);
+  if (message === undefined)
+    return `no sample of ${s.requestSchemaRef ?? "its request"}`;
+  return { ...probe(e, listener), body: JSON.stringify(message) };
 }
 
-/** Every signature's request sent to each Hub listener that does not serve it is refused `not-found`. */
+/** A request of each signature, paired with every Hub listener that does not serve it. */
+function unservedProbes(
+  rig: Rig,
+): { label: string; listener: string; wire?: Wire; issue?: string }[] {
+  const probes: {
+    label: string;
+    listener: string;
+    wire?: Wire;
+    issue?: string;
+  }[] = [];
+  for (const s of rig.signatures) {
+    const mine = servedBy(s);
+    for (const e of s.endpoints.filter((x) => x.direction !== "hub-to-client"))
+      for (const listener of LISTENERS.filter((l) => l !== e.listener)) {
+        const probeSet = probe(e, listener);
+        if (mine.has(wireLocator(probeSet))) continue;
+        const wire = probeWire(rig, s, e, listener);
+        probes.push(
+          typeof wire === "string"
+            ? { label: s.label, listener, issue: wire }
+            : { label: s.label, listener, wire },
+        );
+      }
+  }
+  return probes;
+}
+
+/** Every signature's valid request sent to each Hub listener that does not serve it is refused `not-found`. */
 export function exerciseUnserved(
   rig: Rig,
   skeleton: Skeleton,
   tally: Tally,
 ): void {
-  for (const { label, listener, wire } of unservedProbes(rig.signatures)) {
+  for (const { label, listener, wire, issue: why } of unservedProbes(rig)) {
+    if (wire === undefined) {
+      tally.fail(`${label}: cannot prepare a request for ${listener}: ${why}`);
+      continue;
+    }
     const issue = expectRefusal(
       skeleton.handle(wire, CONTEXT),
       404,
@@ -211,7 +243,7 @@ function refusedInProduction(
 }
 
 function deliveryIssue(skeleton: Skeleton, u: Unit): string | undefined {
-  const sent = skeleton.deliver(u.signature.key, u.endpoint.listener, CONTEXT);
+  const sent = skeleton.deliver(u.signature.key, u.endpoint, CONTEXT);
   if (sent.ok) return "a delivery was written";
   return sent.code === "not-found"
     ? undefined
@@ -248,6 +280,44 @@ function notFound(skeleton: Skeleton, wire: Wire): string | undefined {
   return expectRefusal(skeleton.handle(wire, CONTEXT), 404, "not-found");
 }
 
+function absentDelivery(
+  skeleton: Skeleton,
+  s: Signature,
+  e: Endpoint,
+  mode: string,
+  tally: Tally,
+): void {
+  const sent = skeleton.deliver(s.key, e, CONTEXT);
+  if (sent.ok) {
+    tally.fail(
+      `${s.label}: ${mode} mode: a delivery was written on ${e.listener}`,
+    );
+    return;
+  }
+  if (sent.code !== "not-found") {
+    tally.fail(
+      `${s.label}: ${mode} mode: the delivery was refused ${sent.code}: ${sent.reason}`,
+    );
+    return;
+  }
+  tally.add("absentRefused");
+}
+
+function absentRequest(
+  skeleton: Skeleton,
+  s: Signature,
+  e: Endpoint,
+  mode: string,
+  here: ReadonlySet<string>,
+  tally: Tally,
+): void {
+  const wire = probe(e, e.listener);
+  if (here.has(wireLocator(wire))) return;
+  const issue = notFound(skeleton, wire);
+  if (issue) tally.fail(`${s.label}: ${mode} mode: ${issue}`);
+  else tally.add("absentRefused");
+}
+
 /** One absent signature in one mode: its mount is refused, it is not advertised and its routes answer `not-found`. */
 function absentSignature(
   rig: Rig,
@@ -265,14 +335,10 @@ function absentSignature(
   if (skeleton.advertised().includes(s.label))
     tally.fail(`${s.label}: advertised in ${mode} mode`);
   const here = served(cutoverHub(rig.signatures));
-  for (const e of hubEndpoints(s).filter(
-    (x) => x.direction !== "hub-to-client",
-  )) {
-    const wire = probe(e, e.listener);
-    if (here.has(wireLocator(wire))) continue;
-    const issue = notFound(skeleton, wire);
-    if (issue) tally.fail(`${s.label}: ${mode} mode: ${issue}`);
-    else tally.add("absentRefused");
+  for (const e of hubEndpoints(s)) {
+    if (e.direction === "hub-to-client")
+      absentDelivery(skeleton, s, e, mode, tally);
+    else absentRequest(skeleton, s, e, mode, here, tally);
   }
 }
 

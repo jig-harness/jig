@@ -23,6 +23,8 @@ import type { Effect, HubState, Observation } from "./judge.ts";
 /** One request, as a subject receives it: no expectation travels with it. */
 export interface Invocation {
   readonly route: string;
+  /** The listener the case names when it carries an operation audience. */
+  readonly audience?: string;
   readonly clockMs: number;
   readonly state: HubState;
   readonly caller: Caller;

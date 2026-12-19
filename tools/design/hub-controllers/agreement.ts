@@ -7,9 +7,15 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseCatalogRows } from "../hub-protocol-anchors.ts";
+import { loadCases } from "../hub-contract/cases.ts";
+import {
+  parseCatalogRows,
+  parseSubCatalogSections,
+} from "../hub-protocol-anchors.ts";
 import type { Evidence } from "./evidence.ts";
 import type { Signature } from "./signatures.ts";
+
+const CASES_DIR = "design/hub-contract-cases/cases";
 
 const RETRY_LETTER: Readonly<Record<string, string>> = {
   "read-idempotent": "R",
@@ -44,11 +50,17 @@ function retryClass(s: Signature, ev: Evidence): string[] {
 }
 
 function unknownOperations(
+  root: string,
   signatures: readonly Signature[],
   ev: Evidence,
 ): string[] {
   const keys = new Set(signatures.map((s) => s.key));
   const ids = new Set(signatures.map((s) => s.opId));
+  const catalog = parseCatalogRows(
+    readFileSync(join(root, "design/hub-protocol/catalog.md"), "utf8"),
+  );
+  const owners = parseSubCatalogSections(join(root, "design/hub-protocol"));
+  const { cases } = loadCases(join(root, CASES_DIR));
   return [
     ...[...ev.storage.keys()]
       .filter((key) => !keys.has(key))
@@ -58,6 +70,15 @@ function unknownOperations(
       .map(
         (id) => `${id}: the verification matrix names no registry operation`,
       ),
+    ...[...catalog.keys()]
+      .filter((id) => !ids.has(id))
+      .map((id) => `${id}: the catalog names no registry operation`),
+    ...[...owners.keys()]
+      .filter((id) => !ids.has(id))
+      .map((id) => `${id}: an owner section names no registry operation`),
+    ...[...new Set(cases.map((c) => c.operation.opId))]
+      .filter((id) => !ids.has(id))
+      .map((id) => `${id}: a contract case names no registry operation`),
   ];
 }
 
@@ -101,6 +122,6 @@ export function agreementIssues(
       ...retryClass(s, ev),
       ...catalogAgrees(s, catalog),
     ]),
-    ...unknownOperations(signatures, ev),
+    ...unknownOperations(root, signatures, ev),
   ];
 }

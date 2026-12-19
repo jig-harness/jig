@@ -12,8 +12,17 @@
  *   bindings would put the generator in that fast check, so this codec checks
  *   only that a route exists and that a reply is of a kind it declares.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, posix } from "node:path";
+import { walk } from "../../../lib/files.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import {
   type AudienceBinding,
   type Peer,
@@ -83,7 +92,12 @@ const raw = (wire: Wire): Reading => ({
   reply: (message) =>
     message === undefined
       ? { ok: true, body: "" }
-      : refused("invalid-reply", "a webhook is answered without a body"),
+      : isRecord(message) && message.kind === "error"
+        ? { ok: true, body: JSON.stringify(message) }
+        : refused(
+            "invalid-reply",
+            "a webhook is answered with no body or an error reply",
+          ),
 });
 
 /** The generated bindings that serve each listener, in the order they are asked. */
@@ -271,31 +285,134 @@ export const registryCodec = (signatures: readonly Signature[]): Codec =>
 
 const BINDING_NAMES = ["browser", "mcp", "host", "integration"] as const;
 const BINDING_DIR = "packages/protocol/generated/contract/bindings";
-const SOURCES = ["packages/protocol/src", "packages/protocol/scripts"];
+const PROTOCOL_DIR = "packages/protocol";
+const GENERATED_DIR = `${PROTOCOL_DIR}/generated`;
+const RECORD_FILE = `${PROTOCOL_DIR}/.evidence/generation.json`;
+const INPUT_FILES = ["biome.json", `${PROTOCOL_DIR}/package.json`];
+const INPUT_DIRS = [
+  `${PROTOCOL_DIR}/src`,
+  `${PROTOCOL_DIR}/scripts`,
+  `${PROTOCOL_DIR}/schema`,
+];
 const GENERATE_TIMEOUT_MS = 180_000;
 
-function newestMtime(dir: string): number {
-  return readdirSync(dir, { withFileTypes: true }).reduce((newest, entry) => {
-    const path = join(dir, entry.name);
-    return Math.max(
-      newest,
-      entry.isDirectory() ? newestMtime(path) : statSync(path).mtimeMs,
-    );
-  }, 0);
+const sha256 = (data: string | Uint8Array): string =>
+  createHash("sha256").update(data).digest("hex");
+
+function generatorInputs(root: string): string[] {
+  const files: string[] = [];
+  for (const file of INPUT_FILES)
+    if (existsSync(join(root, file)) && statSync(join(root, file)).isFile())
+      files.push(file);
+  for (const dir of INPUT_DIRS) {
+    const at = join(root, dir);
+    if (!existsSync(at) || !statSync(at).isDirectory()) continue;
+    for (const file of walk(at, []))
+      files.push(posix.join(dir, file.replaceAll("\\", "/")));
+  }
+  return [...new Set(files)].sort();
 }
 
-/** Whether the generated bindings exist and are newer than every generator input. */
+/** The complete generated output paths, or undefined when the output list is absent or unreadable. */
+function generatorOutputs(root: string): string[] | undefined {
+  const manifest = join(root, GENERATED_DIR, "outputs.json");
+  if (!existsSync(manifest)) return undefined;
+  let listed: unknown;
+  try {
+    listed = JSON.parse(readFileSync(manifest, "utf8"));
+  } catch (error) {
+    swallow(error, "the generated outputs list is unreadable");
+    return undefined;
+  }
+  if (!Array.isArray(listed)) return undefined;
+  const names = ["outputs.json", ...listed];
+  const paths: string[] = [];
+  for (const name of names) {
+    if (typeof name !== "string") return undefined;
+    const clean = name.replaceAll("\\", "/");
+    if (posix.isAbsolute(clean) || posix.normalize(clean).startsWith(".."))
+      return undefined;
+    const path = posix.join(GENERATED_DIR, clean);
+    const abs = join(root, path);
+    if (!existsSync(abs) || !statSync(abs).isFile()) return undefined;
+    paths.push(path);
+  }
+  return [...new Set(paths)].sort();
+}
+
+function digestFiles(root: string, files: readonly string[]): string {
+  const hash = createHash("sha256");
+  for (const file of files) {
+    hash.update(`${file}\0${sha256(readFileSync(join(root, file)))}\n`);
+  }
+  return hash.digest("hex");
+}
+
+interface GenerationRecord {
+  readonly status: "ok";
+  readonly inputs: string;
+  readonly outputs: string;
+}
+
+function readRecord(root: string): GenerationRecord | undefined {
+  try {
+    const value: unknown = JSON.parse(
+      readFileSync(join(root, RECORD_FILE), "utf8"),
+    );
+    return isRecord(value) &&
+      value.status === "ok" &&
+      typeof value.inputs === "string" &&
+      typeof value.outputs === "string"
+      ? {
+          status: "ok",
+          inputs: value.inputs,
+          outputs: value.outputs,
+        }
+      : undefined;
+  } catch (error) {
+    swallow(error, "the generation record is unreadable");
+    return undefined;
+  }
+}
+
+function writeRecord(root: string): string | undefined {
+  const outputs = generatorOutputs(root);
+  if (outputs === undefined)
+    return "the generator left no readable outputs list over its complete output set";
+  const record: GenerationRecord = {
+    status: "ok",
+    inputs: digestFiles(root, generatorInputs(root)),
+    outputs: digestFiles(root, outputs),
+  };
+  try {
+    mkdirSync(join(root, PROTOCOL_DIR, ".evidence"), { recursive: true });
+    writeFileSync(
+      join(root, RECORD_FILE),
+      `${JSON.stringify(record, null, 2)}\n`,
+    );
+  } catch (error) {
+    return `the generation record could not be written: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
+  return undefined;
+}
+
+/** Whether the complete output set exists and the record matches its inputs and outputs by content. */
 function generatedIsFresh(root: string): boolean {
-  const outputs = join(root, "packages/protocol/generated/outputs.json");
-  const present = BINDING_NAMES.every((n) =>
-    existsSync(join(root, BINDING_DIR, `${n}.ts`)),
-  );
-  return (
-    present &&
-    existsSync(outputs) &&
-    statSync(outputs).mtimeMs >=
-      Math.max(...SOURCES.map((s) => newestMtime(join(root, s))))
-  );
+  const outputs = generatorOutputs(root);
+  if (outputs === undefined) return false;
+  const record = readRecord(root);
+  if (record === undefined) return false;
+  try {
+    return (
+      record.inputs === digestFiles(root, generatorInputs(root)) &&
+      record.outputs === digestFiles(root, outputs)
+    );
+  } catch (error) {
+    swallow(error, "the generated files could not be read for freshness");
+    return false;
+  }
 }
 
 /** The outcome of each root's generator run in this process: the failure text, or null. */
@@ -305,28 +422,44 @@ const generated = new Map<string, string | null>();
 export function ensureGenerated(root: string): string | undefined {
   const known = generated.get(root);
   if (known !== undefined) return known ?? undefined;
-  const failure = generatedIsFresh(root) ? undefined : runGenerator(root);
+  let failure: string | undefined;
+  try {
+    failure = generatedIsFresh(root) ? undefined : runGenerator(root);
+  } catch (error) {
+    failure = `the generator could not run: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
   generated.set(root, failure ?? null);
   return failure;
 }
 
 function runGenerator(root: string): string | undefined {
-  const result = Bun.spawnSync(
-    [process.execPath, "--no-env-file", "scripts/generate.ts"],
-    {
-      cwd: join(root, "packages/protocol"),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: GENERATE_TIMEOUT_MS,
-    },
-  );
-  if (result.exitCode === 0) return undefined;
-  const ended = result.exitedDueToTimeout
-    ? `timed out after ${GENERATE_TIMEOUT_MS} ms`
-    : `ended with ${result.signalCode ?? `exit ${result.exitCode}`}`;
-  const said =
-    result.stderr.toString().trim() || result.stdout.toString().trim();
-  return `the generator ${ended}: ${said}`;
+  let failure: string | undefined;
+  try {
+    const result = Bun.spawnSync(
+      [process.execPath, "--no-env-file", "scripts/generate.ts"],
+      {
+        cwd: join(root, PROTOCOL_DIR),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: GENERATE_TIMEOUT_MS,
+      },
+    );
+    if (result.exitCode !== 0) {
+      const ended = result.exitedDueToTimeout
+        ? `timed out after ${GENERATE_TIMEOUT_MS} ms`
+        : `ended with ${result.signalCode ?? `exit ${result.exitCode}`}`;
+      const said =
+        result.stderr.toString().trim() || result.stdout.toString().trim();
+      failure = `the generator ${ended}: ${said}`;
+    }
+  } catch (error) {
+    return `the generator could not run: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
+  return failure ?? writeRecord(root);
 }
 
 /** The generated audience bindings the skeleton's listeners read with. Throws when a file does not export its binding. */

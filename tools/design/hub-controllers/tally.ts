@@ -2,6 +2,8 @@
 export class Tally {
   readonly failures: string[] = [];
   readonly counts: Record<string, number> = {};
+  /** The identity of each endpoint the exercise completed, once. */
+  readonly exercised: string[] = [];
   firstFailureMs: number | null = null;
   private readonly started: number;
 

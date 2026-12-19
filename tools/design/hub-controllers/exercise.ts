@@ -5,8 +5,10 @@
  * listener writes the reply and the client binding reads it. Every delivery
  * is written by the Hub's side and read by the client's. Signatures with no
  * message schema are handled by name: a webhook is acknowledged without a
- * body, and `feed.watch` rides on the snapshot and changes calls that carry
- * its messages.
+ * body, and `feed.watch` is reported only by its shared locator (its
+ * `watchRecord` is a local output, not a wire message). Feed events are
+ * checked as binding codec round trips, separate from controller delivery
+ * evidence.
  */
 import {
   type AudienceBinding,
@@ -116,8 +118,8 @@ function replyIssue(
     : `the reply is ${String(kind)}, not ${String(s.replyKind)}`;
 }
 
-/** Each feed event a route carries is written by the Hub's side and read by the client's. */
-function eventsDelivered(
+/** Each feed event a route carries is written and read by the generated bindings alone. */
+function eventCodecs(
   rig: Rig,
   u: Unit,
   binding: AudienceBinding,
@@ -128,10 +130,10 @@ function eventsDelivered(
     const message = sampleOf(rig.samples, event.schemaRef);
     const sent = writeDelivery(binding, route.name, message);
     const read = sent.ok ? readDelivery(binding, route.name, sent.body) : sent;
-    if (read.ok) tally.add("deliveries");
+    if (read.ok) tally.add("eventCodecs");
     else
       tally.fail(
-        `${u.id}: the ${event.kind} delivery was not written and read: ${read.reason}`,
+        `${u.id}: the ${event.kind} event codec did not round-trip: ${read.reason}`,
       );
   }
 }
@@ -160,7 +162,7 @@ function exerciseCall(
   if (issue) return failed(tally, u, issue);
   tally.add("requests");
   tally.add("replies");
-  eventsDelivered(rig, u, prepared.binding, prepared.route, tally);
+  eventCodecs(rig, u, prepared.binding, prepared.route, tally);
   return true;
 }
 
@@ -202,7 +204,7 @@ function exerciseWebhook(
   return true;
 }
 
-/** A signature with no wire message of its own rides on another's calls. */
+/** A signature with no wire message of its own is counted only by its shared locator. */
 function exerciseDelegated(rig: Rig, u: Unit, tally: Tally): boolean {
   const here = locator(u.endpoint);
   const carrier = cutoverHub(rig.signatures).find(
@@ -214,9 +216,9 @@ function exerciseDelegated(rig: Rig, u: Unit, tally: Tally): boolean {
     return failed(
       tally,
       u,
-      "it has no wire message and no other signature serves its route",
+      "it has no wire message and no other signature serves its locator",
     );
-  tally.add("delegated");
+  tally.add("delegatedLocators");
   return true;
 }
 
@@ -228,7 +230,7 @@ function exerciseDelivery(
 ): boolean {
   if (u.signature.requestKind === undefined)
     return exerciseDelegated(rig, u, tally);
-  const sent = skeleton.deliver(u.signature.key, u.endpoint.listener, CONTEXT);
+  const sent = skeleton.deliver(u.signature.key, u.endpoint, CONTEXT);
   if (!sent.ok)
     return failed(tally, u, `the delivery was not written: ${sent.reason}`);
   const found = routeOf(rig.bindings, u.signature, u.endpoint);
@@ -272,7 +274,11 @@ export const hubUnits = (signatures: readonly Signature[]): Unit[] =>
 export function exerciseHub(rig: Rig, skeleton: Skeleton, tally: Tally): void {
   const units = hubUnits(rig.signatures);
   tally.add("endpoints", units.length);
-  const missed = units.filter((u) => !exerciseUnit(rig, skeleton, u, tally));
+  const missed = units.filter((u) => {
+    const ok = exerciseUnit(rig, skeleton, u, tally);
+    if (ok) tally.exercised.push(u.id);
+    return !ok;
+  });
   if (missed.length > 0)
     tally.fail(
       `never exercised end to end: ${missed.map((u) => u.id).join("; ")}`,

@@ -35,6 +35,7 @@ import {
 } from "./codec.ts";
 import {
   type Endpoint,
+  formatEndpoint,
   hubEndpoints,
   locator,
   type Signature,
@@ -127,8 +128,6 @@ export const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 
 /** The webhook acknowledgements the catalog names: accepted, or a duplicate already applied. */
 const WEBHOOK_ACK: readonly number[] = [200, 202];
-/** The statuses an `effect.refused` reply travels with, by the failure catalog's prose. */
-const EFFECT_REFUSED_STATUS: readonly number[] = [403, 409];
 
 interface Route {
   readonly signature: Signature;
@@ -193,10 +192,37 @@ export class Skeleton {
         status: "skipped",
         reason: `${signature.label}: a fixture handler is not mounted in production mode`,
       };
-    for (const endpoint of hubEndpoints(signature))
-      if (at === undefined || endpoint.listener === at)
-        this.add({ signature, endpoint, handler });
+    const endpoints = hubEndpoints(signature).filter(
+      (endpoint) => at === undefined || endpoint.listener === at,
+    );
+    if (endpoints.length === 0)
+      return {
+        status: "refused",
+        reason: `${signature.label}: no Hub endpoint${
+          at === undefined ? "" : ` on the ${at} listener`
+        } to mount`,
+      };
+    for (const endpoint of endpoints) {
+      const duplicate = this.routes().find(
+        (route) =>
+          sameEndpoint(route.endpoint, endpoint) &&
+          (endpoint.direction === "hub-to-client"
+            ? route.signature.key === signature.key
+            : route.signature.routeName === signature.routeName),
+      );
+      if (duplicate)
+        return {
+          status: "refused",
+          reason: `${signature.label}: already mounted on ${formatEndpoint(endpoint)}`,
+        };
+    }
+    for (const endpoint of endpoints)
+      this.add({ signature, endpoint, handler });
     return { status: "mounted" };
+  }
+
+  private routes(): Route[] {
+    return [...this.requests.values(), this.deliveries].flat();
   }
 
   private add(route: Route): void {
@@ -210,13 +236,19 @@ export class Skeleton {
 
   /** What is mounted, by signature label: derived, never declared. */
   advertised(): string[] {
-    const mounted = [...this.requests.values(), this.deliveries].flat();
+    const mounted = this.routes();
     return [...new Set(mounted.map((r) => r.signature.label))].sort((a, b) =>
       a.localeCompare(b),
     );
   }
 
-  private refuse(code: string, reason: string, ctx: Context): Response {
+  private refuse(
+    code: string,
+    reason: string,
+    ctx: Context,
+    state: HubState = ctx.state,
+    effects: readonly Effect[] = [],
+  ): Response {
     const status = REFUSAL_STATUS[code];
     if (status === undefined || this.failures.get(code) !== status) {
       if (code === "internal-defect")
@@ -227,6 +259,8 @@ export class Skeleton {
         "internal-defect",
         `${code}: no catalog status (${reason})`,
         ctx,
+        state,
+        effects,
       );
     }
     this.refusals += 1;
@@ -249,28 +283,32 @@ export class Skeleton {
       status,
       body: JSON.stringify(envelope),
       reply: envelope,
-      state: ctx.state,
-      effects: [],
+      state,
+      effects: [...effects],
     };
   }
 
   /** The reason a handler's status does not go with its reply, if it does not. */
   private statusProblem(route: Route, answer: Answer): string | undefined {
     const { status } = answer;
-    if (route.endpoint.listener === "webhooks")
-      return answer.reply === undefined && WEBHOOK_ACK.includes(status)
+    if (route.endpoint.listener === "webhooks" && answer.reply === undefined)
+      return WEBHOOK_ACK.includes(status)
         ? undefined
         : `${status} is not a webhook acknowledgement`;
     const reply = isRecord(answer.reply) ? answer.reply : {};
-    if (reply.kind === "error") {
+    if (
+      reply.kind === "error" ||
+      (reply.kind === "effect.refused" &&
+        route.endpoint.listener !== "webhooks")
+    ) {
       const code = isRecord(reply.payload) ? String(reply.payload.code) : "";
       return this.failures.get(code) === status
         ? undefined
         : `${status} is not the catalog's status for ${code}`;
     }
-    const allowed =
-      reply.kind === "effect.refused" ? EFFECT_REFUSED_STATUS : [200];
-    return allowed.includes(status)
+    if (route.endpoint.listener === "webhooks")
+      return `${status} is not a webhook acknowledgement`;
+    return status === 200
       ? undefined
       : `${status} does not go with a ${String(reply.kind)} reply`;
   }
@@ -281,11 +319,15 @@ export class Skeleton {
     answer: Answer,
     ctx: Context,
   ): Response {
+    const state = answer.state ?? ctx.state;
+    const effects = answer.effects ?? [];
     if (!sent.ok)
       return this.refuse(
         "internal-defect",
         `${route.signature.label}: ${sent.reason}`,
         ctx,
+        state,
+        effects,
       );
     const problem = this.statusProblem(route, answer);
     if (problem)
@@ -293,13 +335,15 @@ export class Skeleton {
         "internal-defect",
         `${route.signature.label}: ${problem}`,
         ctx,
+        state,
+        effects,
       );
     return {
       status: answer.status,
       body: sent.body,
       reply: sent.body === "" ? undefined : JSON.parse(sent.body),
-      state: answer.state ?? ctx.state,
-      effects: answer.effects ?? [],
+      state,
+      effects,
     };
   }
 
@@ -337,17 +381,17 @@ export class Skeleton {
   /** The message a mounted delivery route would send, written and checked; refused when nothing is mounted. */
   deliver(
     key: string,
-    listener: string,
+    endpoint: Endpoint,
     ctx: Context = DEFAULT_CONTEXT,
   ): Sent | Refused {
     const route = this.deliveries.find(
-      (r) => r.signature.key === key && r.endpoint.listener === listener,
+      (r) => r.signature.key === key && sameEndpoint(r.endpoint, endpoint),
     );
     if (!route)
       return {
         ok: false,
         code: "not-found",
-        reason: `${key}: no delivery is mounted on ${listener}`,
+        reason: `${key}: no delivery is mounted at ${formatEndpoint(endpoint)}`,
       };
     const answer = route.handler.answer({
       signature: route.signature,
@@ -366,3 +410,9 @@ export class Skeleton {
     return this.codec.delivery(route.signature, route.endpoint, answer.reply);
   }
 }
+
+const sameEndpoint = (a: Endpoint, b: Endpoint): boolean =>
+  a.listener === b.listener &&
+  a.direction === b.direction &&
+  a.route === b.route &&
+  a.mcpTool === b.mcpTool;

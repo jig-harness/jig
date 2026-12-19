@@ -34,9 +34,11 @@ How to read the columns:
   S converges by state, K replays a durable key, A admits at most once and L
   hands off locally once.
 - **Cases** lists the [independent contract cases](../hub-contract-cases/README.md)
-  that exist. `owed` means a Hub cutover signature has none yet. `n/a` means
-  none applies: the signature is not served on a Hub listener, or it is
-  deferred.
+  that exist. `owed` means a Hub cutover signature has none yet. `n/a` is
+  the default when none exists for a signature outside cutover Hub coverage
+  (not served on a Hub listener, deferred or retired); a signature outside
+  cutover Hub coverage that has explicit cases lists them, such as the
+  `OP-HOST-18` absence cases.
 - **Proof** is `lean: hub-admission` when the
   [Lean admission model](../../formal/README.md) covers the operation. The
   model covers part of what the matrix asks of it, and its Quint model stays

@@ -117,19 +117,64 @@ const kindRefs = (list: unknown): KindRef[] =>
       )
     : [];
 
-function endpointsOf(entry: Record<string, unknown>): Endpoint[] {
-  const own = {
-    listener: String(entry.audience),
-    direction: String(entry.direction),
-    route: String(entry.route),
+function endpointOf(
+  value: Record<string, unknown>,
+  where: string,
+): Endpoint | string {
+  const { audience, direction, route, mcpTool } = value;
+  if (
+    typeof audience !== "string" ||
+    audience === "" ||
+    typeof direction !== "string" ||
+    direction === "" ||
+    typeof route !== "string" ||
+    route === ""
+  )
+    return `${where}: needs audience, direction and route`;
+  if (mcpTool !== undefined && typeof mcpTool !== "string")
+    return `${where}: mcpTool must be a string`;
+  return {
+    listener: audience,
+    direction,
+    route,
+    ...(mcpTool === undefined ? {} : { mcpTool }),
   };
-  if (!Array.isArray(entry.bindings)) return [own];
-  return entry.bindings.filter(isRecord).map((b) => ({
-    listener: String(b.audience),
-    direction: String(b.direction),
-    route: String(b.route),
-    ...(typeof b.mcpTool === "string" ? { mcpTool: b.mcpTool } : {}),
-  }));
+}
+
+function endpointsOf(
+  entry: Record<string, unknown>,
+  label: string,
+): { endpoints: Endpoint[]; issues: string[] } {
+  if (!("bindings" in entry)) {
+    const own = endpointOf(entry, `${label}: endpoint`);
+    return typeof own === "string"
+      ? { endpoints: [], issues: [own] }
+      : { endpoints: [own], issues: [] };
+  }
+  const bindings = entry.bindings;
+  if (!Array.isArray(bindings))
+    return {
+      endpoints: [],
+      issues: [`${label}: bindings must be a list`],
+    };
+  if (bindings.length === 0)
+    return {
+      endpoints: [],
+      issues: [`${label}: bindings list is empty`],
+    };
+  const endpoints: Endpoint[] = [];
+  const issues: string[] = [];
+  bindings.forEach((binding, i) => {
+    if (!isRecord(binding)) {
+      issues.push(`${label}: binding ${i} is not an object`);
+      return;
+    }
+    const endpoint = endpointOf(binding, `${label}: binding ${i}`);
+    if (typeof endpoint === "string") issues.push(endpoint);
+    else endpoints.push(endpoint);
+  });
+  if (endpoints.length === 0) issues.push(`${label}: no usable endpoints`);
+  return { endpoints, issues };
 }
 
 function statusOf(scope: string, boundary: Boundary): Status {
@@ -139,7 +184,7 @@ function statusOf(scope: string, boundary: Boundary): Status {
 
 interface Built {
   readonly signature?: Signature;
-  readonly issue?: string;
+  readonly issues?: readonly string[];
 }
 
 /** The fields a registry entry may leave out, present only when it names them. */
@@ -191,15 +236,25 @@ function build(
       ? route
       : `${requestKind} @ ${route}`
     : String(parent.kind);
+  const label = sub ? `${opId} ${name}` : opId;
+  const endpoints = endpointsOf(entry, label);
+  if (endpoints.issues.length > 0 || endpoints.endpoints.length === 0)
+    return {
+      issues:
+        endpoints.issues.length > 0
+          ? endpoints.issues
+          : [`${label}: no usable endpoints`],
+    };
   const boundary = classify({
     audience: String(entry.audience),
     direction: String(entry.direction),
     route,
   });
-  const label = sub ? `${opId} ${name}` : opId;
   if (boundary === undefined)
     return {
-      issue: `${label}: cannot place ${String(entry.audience)} ${String(entry.direction)} ${route} in a boundary`,
+      issues: [
+        `${label}: cannot place ${String(entry.audience)} ${String(entry.direction)} ${route} in a boundary`,
+      ],
     };
   const scope = String(parent.scope);
   return {
@@ -214,7 +269,7 @@ function build(
       scope,
       status: statusOf(scope, boundary),
       boundary,
-      endpoints: endpointsOf(entry),
+      endpoints: endpoints.endpoints,
       idempotencyClass: String(entry.idempotencyClass),
       ...messageFields(entry, sub),
     },
@@ -226,22 +281,63 @@ export function readSignatures(root: string): {
   signatures: Signature[];
   issues: string[];
 } {
-  const raw: unknown = JSON.parse(
-    readFileSync(join(root, REGISTRY_FILE), "utf8"),
-  );
-  const operations =
-    isRecord(raw) && Array.isArray(raw.operations) ? raw.operations : [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(root, REGISTRY_FILE), "utf8"));
+  } catch (error) {
+    return {
+      signatures: [],
+      issues: [
+        `${REGISTRY_FILE}: cannot be read: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ],
+    };
+  }
+  if (!isRecord(raw)) {
+    return {
+      signatures: [],
+      issues: [`${REGISTRY_FILE}: registry must be an object`],
+    };
+  }
+  if (!Array.isArray(raw.operations)) {
+    return {
+      signatures: [],
+      issues: [`${REGISTRY_FILE}: operations must be a list`],
+    };
+  }
   const signatures: Signature[] = [];
   const issues: string[] = [];
   const add = (built: Built): void => {
     if (built.signature) signatures.push(built.signature);
-    if (built.issue) issues.push(built.issue);
+    if (built.issues) issues.push(...built.issues);
   };
-  for (const op of operations.filter(isRecord)) {
+  raw.operations.forEach((op, i) => {
+    if (!isRecord(op)) {
+      issues.push(`${REGISTRY_FILE}: operation ${i} is not an object`);
+      return;
+    }
+    if (typeof op.opId !== "string" || op.opId === "") {
+      issues.push(`${REGISTRY_FILE}: operation ${i} needs an opId`);
+      return;
+    }
+    for (const field of ["kind", "route", "audience", "direction", "scope"])
+      if (typeof op[field] !== "string" || op[field] === "")
+        issues.push(`${op.opId}: needs a ${field}`);
     add(build(op, op, false));
-    const subs = Array.isArray(op.subOperations) ? op.subOperations : [];
-    for (const sub of subs.filter(isRecord)) add(build(op, sub, true));
-  }
+    if (op.subOperations === undefined) return;
+    if (!Array.isArray(op.subOperations)) {
+      issues.push(`${op.opId}: subOperations must be a list`);
+      return;
+    }
+    op.subOperations.forEach((sub, j) => {
+      if (!isRecord(sub)) {
+        issues.push(`${op.opId}: suboperation ${j} is not an object`);
+        return;
+      }
+      add(build(op, sub, true));
+    });
+  });
   return { signatures, issues };
 }
 
