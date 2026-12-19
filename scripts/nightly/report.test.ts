@@ -16,7 +16,13 @@ afterAll(() => {
   for (const path of temporary) rmSync(path, { recursive: true, force: true });
 });
 
-const job = (name: string, conclusion: string, minutes = 10): Job => ({
+let nextJobId = 1;
+const job = (
+  name: string,
+  conclusion: string,
+  minutes = 10,
+): Job & { id: number } => ({
+  id: nextJobId++,
   name,
   status: "completed",
   conclusion,
@@ -293,7 +299,12 @@ describe("the nightly run's report", () => {
           stderr: "",
         };
       };
-    const running = { name: "report", status: "in_progress", conclusion: null };
+    const running = {
+      id: 999,
+      name: "report",
+      status: "in_progress",
+      conclusion: null,
+    };
     expect(
       listJobs(listing([job("gates (macos)", "failure"), running]), env).map(
         (j) => j.name,
