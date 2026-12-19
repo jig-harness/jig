@@ -28,7 +28,12 @@ export function decide(view: PrView): Decision {
     return {
       kind: "task",
       task: "ci.repair",
-      targets: view.failedChecks.map((c) => c.checkName).sort(),
+      targets: view.failedChecks
+        .map((c) => c.checkName)
+        .sort((left, right) => {
+          if (left === right) return 0;
+          return left < right ? -1 : 1;
+        }),
     };
   if (view.pendingChecks.length > 0)
     return {
