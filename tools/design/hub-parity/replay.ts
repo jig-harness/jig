@@ -1,0 +1,298 @@
+/**
+ * Replays before a deletion (design/hub-parity/README.md § Replays before a
+ * deletion): an area deletion on the program branch removes checks with the
+ * code they cover, so each workflow it takes checks from keeps its proof only
+ * as a passing replay of those checks against the captured frozen release, or
+ * as an explicit retirement. This module reads the deletion list and the
+ * archived replay record and reports every workflow left without either.
+ * tools/design/replay-hub-release.ts runs the replay and writes the record.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isRecord } from "../../../lib/record.ts";
+import { capturedWorkflows, loadReleases } from "./baseline.ts";
+
+export const DELETIONS_FILE = "deletions.json";
+export const REPLAYS_DIR = "replays";
+
+/** One area deletion: the workflows it takes checks from and the release areas whose checks it removes. */
+export interface Deletion {
+  issue: string;
+  workflows: string[];
+  areas: string[];
+}
+
+/** One timed run of an area's checks. */
+export interface RunTiming {
+  /** Wall time from the moment the run held the host's test lock to its exit. */
+  wallMs: number;
+  /** Time to the first failing test, or null when none failed. */
+  firstFailureMs: number | null;
+  /** Time spent waiting for the host's test lock before the run started. */
+  lockWaitMs: number;
+}
+
+/** The release's own checks of one area, run against its installed tree. */
+export interface AreaRun {
+  area: string;
+  testFiles: number;
+  tests: number;
+  failed: number;
+  skipped: number;
+  exit: number;
+  failures: string[];
+  cold: RunTiming;
+  warm: RunTiming | null;
+}
+
+/** How a workflow on the deletion list keeps its proof. */
+export interface ReplayRow {
+  id: string;
+  deletion: string;
+  disposition: "replayed" | "retired";
+  areas?: string[];
+  retirement?: string;
+}
+
+/** The archived replay of one captured release. */
+export interface ReplayRecord {
+  tag: string;
+  commit: string;
+  digest: string;
+  files: number;
+  runner: string;
+  bun: string;
+  installMs: number;
+  runs: AreaRun[];
+  workflows: ReplayRow[];
+}
+
+/** The inventory fields the replay reads. */
+export interface ListedWorkflow {
+  id: string;
+  retirement?: string;
+}
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
+function isDeletion(value: unknown): value is Deletion {
+  return (
+    isRecord(value) &&
+    typeof value.issue === "string" &&
+    isStrings(value.workflows) &&
+    value.workflows.length > 0 &&
+    isStrings(value.areas) &&
+    value.areas.length > 0
+  );
+}
+
+function isTiming(value: unknown): value is RunTiming {
+  return (
+    isRecord(value) &&
+    typeof value.wallMs === "number" &&
+    typeof value.lockWaitMs === "number" &&
+    (value.firstFailureMs === null || typeof value.firstFailureMs === "number")
+  );
+}
+
+function isRun(value: unknown): value is AreaRun {
+  return (
+    isRecord(value) &&
+    typeof value.area === "string" &&
+    ["testFiles", "tests", "failed", "skipped", "exit"].every(
+      (key) => typeof value[key] === "number",
+    ) &&
+    isStrings(value.failures) &&
+    isTiming(value.cold) &&
+    (value.warm === null || isTiming(value.warm))
+  );
+}
+
+function isRow(value: unknown): value is ReplayRow {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.deletion === "string" &&
+    (value.disposition === "replayed" || value.disposition === "retired")
+  );
+}
+
+export function isReplayRecord(value: unknown): value is ReplayRecord {
+  return (
+    isRecord(value) &&
+    ["tag", "commit", "digest", "runner", "bun"].every(
+      (key) => typeof value[key] === "string",
+    ) &&
+    typeof value.files === "number" &&
+    typeof value.installMs === "number" &&
+    Array.isArray(value.runs) &&
+    value.runs.every(isRun) &&
+    Array.isArray(value.workflows) &&
+    value.workflows.every(isRow)
+  );
+}
+
+const readJson = (path: string): unknown =>
+  existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+
+/** The deletion list, or the reason it cannot be read; an absent list lists nothing. */
+export function readDeletions(parityDir: string): Deletion[] | string {
+  const record = readJson(join(parityDir, DELETIONS_FILE));
+  if (record === undefined) return [];
+  return isRecord(record) &&
+    Array.isArray(record.deletions) &&
+    record.deletions.every(isDeletion)
+    ? record.deletions
+    : `${DELETIONS_FILE} is not a deletion list`;
+}
+
+export const replayPath = (parityDir: string, tag: string): string =>
+  join(parityDir, REPLAYS_DIR, `${tag}.json`);
+
+/** Whether a workflow id falls under a listed id or prefix. */
+export function matches(prefix: string, id: string): boolean {
+  if (prefix.endsWith(":")) return id.startsWith(prefix);
+  return id === prefix || id.startsWith(`${prefix} `);
+}
+
+/** The deletion whose most specific listed prefix covers the workflow, if any. */
+function owner(
+  deletions: Deletion[],
+  id: string,
+): { deletion: Deletion; prefix: string } | null {
+  let best: { deletion: Deletion; prefix: string } | null = null;
+  for (const deletion of deletions)
+    for (const prefix of deletion.workflows)
+      if (
+        matches(prefix, id) &&
+        (best === null || prefix.length > best.prefix.length)
+      )
+        best = { deletion, prefix };
+  return best;
+}
+
+/** Every inventory workflow a deletion takes checks from, with how it keeps its proof. */
+export function deletionRows(
+  deletions: Deletion[],
+  workflows: ListedWorkflow[],
+): ReplayRow[] {
+  return workflows.flatMap((w): ReplayRow[] => {
+    const found = owner(deletions, w.id);
+    if (found === null) return [];
+    const { issue, areas } = found.deletion;
+    return [
+      w.retirement === undefined
+        ? { id: w.id, deletion: issue, disposition: "replayed", areas }
+        : {
+            id: w.id,
+            deletion: issue,
+            disposition: "retired",
+            retirement: w.retirement,
+          },
+    ];
+  });
+}
+
+/** The areas to run: each listed area once, leaving out one inside another listed area. */
+export function runAreas(deletions: Deletion[]): string[] {
+  const all = [...new Set(deletions.flatMap((d) => d.areas))].sort();
+  return all.filter(
+    (area) => !all.some((other) => other !== area && inside(area, other)),
+  );
+}
+
+const inside = (area: string, parent: string): boolean =>
+  area === parent || area.startsWith(`${parent}/`);
+
+const passed = (run: AreaRun): boolean =>
+  run.exit === 0 && run.failed === 0 && run.tests > 0;
+
+/** Whether a passing run covers the area: a run of the area itself or of one containing it. */
+function covered(runs: AreaRun[], area: string): boolean {
+  return runs.some((run) => inside(area, run.area) && passed(run));
+}
+
+function listProblems(
+  deletions: Deletion[],
+  workflows: ListedWorkflow[],
+): string[] {
+  return deletions.flatMap((d) =>
+    d.workflows
+      .filter((prefix) => !workflows.some((w) => matches(prefix, w.id)))
+      .map(
+        (prefix) =>
+          `${DELETIONS_FILE}: ${d.issue} lists ${prefix}, which names no workflow of the inventory`,
+      ),
+  );
+}
+
+function recordProblems(
+  parityDir: string,
+  rows: ReplayRow[],
+  deletions: Deletion[],
+): string[] {
+  const { index, records } = loadReleases(parityDir);
+  const tag = index?.releases.at(-1);
+  const captured = records.find((r) => r.tag === tag);
+  if (tag === undefined || captured === undefined)
+    return [`${DELETIONS_FILE}: no captured release to replay against`];
+  const record = readJson(replayPath(parityDir, tag));
+  if (record === undefined)
+    return [
+      `${tag}: no replay record at ${REPLAYS_DIR}/${tag}.json; run tools/design/replay-hub-release.ts --run`,
+    ];
+  if (!isReplayRecord(record) || record.tag !== tag)
+    return [`${REPLAYS_DIR}/${tag}.json is not a replay record of ${tag}`];
+  const found: string[] = [];
+  if (record.commit !== captured.commit || record.digest !== captured.digest)
+    found.push(
+      `${tag}: the replayed tree is not the captured release's bytes (commit or digest differs)`,
+    );
+  const ran = new Set(record.runs.map((r) => r.area));
+  for (const area of runAreas(deletions))
+    if (!ran.has(area))
+      found.push(`${tag}: the replay record has no run of ${area}`);
+  const archived = new Set(
+    record.workflows.map((r) => `${r.id}\0${r.deletion}\0${r.disposition}`),
+  );
+  for (const row of rows) {
+    if (!archived.has(`${row.id}\0${row.deletion}\0${row.disposition}`))
+      found.push(
+        `${tag}: the replay record does not list ${row.id} as ${row.disposition} for ${row.deletion}; run the replay again`,
+      );
+    if (row.disposition !== "replayed") continue;
+    for (const area of row.areas ?? [])
+      if (!covered(record.runs, area))
+        found.push(
+          `${row.id}: ${row.deletion} removes the checks of ${area}, and no passing replay against ${tag} covers it`,
+        );
+  }
+  return found;
+}
+
+/**
+ * Every workflow on the deletion list left without a passing replay against
+ * the last captured release or an explicit retirement; empty when each keeps
+ * its proof.
+ */
+export function replayProblems(
+  parityDir: string,
+  workflows: ListedWorkflow[],
+): string[] {
+  const deletions = readDeletions(parityDir);
+  if (typeof deletions === "string") return [deletions];
+  if (deletions.length === 0) return [];
+  const rows = deletionRows(deletions, workflows);
+  const installed = capturedWorkflows(parityDir);
+  return [
+    ...listProblems(deletions, workflows),
+    ...rows
+      .filter((r) => !r.id.startsWith("dispatcher:") && !installed.has(r.id))
+      .map(
+        (r) =>
+          `${r.id}: is on the deletion list but no captured release installs it`,
+      ),
+    ...recordProblems(parityDir, rows, deletions),
+  ];
+}

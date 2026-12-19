@@ -229,6 +229,43 @@ Capturing needs the release tags:
   release is not yet captured on the release source, and fails closed
   when the release source cannot be read.
 
+## Replays before a deletion
+
+An area deletion on the program branch removes code together with the
+tests that cover it. A workflow whose checks leave with that code keeps
+no proof of how it behaved unless those checks ran against the frozen
+release first. [`deletions.json`](deletions.json) lists each area
+deletion, the workflows it takes checks from (an inventory id, or a
+prefix: an id followed by a space, or ending in `:`; the most specific
+prefix owns a workflow) and the release areas whose checks it removes.
+
+`bun tools/design/replay-hub-release.ts --run` replays them against the
+last captured release. It fetches the release tag into a shallow checkout
+outside the checkout it runs from, refuses it unless its commit and its
+shipped files are the captured record's commit and digest, installs its
+locked dependencies, and runs the release's own test command on each
+listed area, once cold and once warm on the same install, without the
+calling session's environment. It archives each run in
+`replays/<tag>.json`: the counts of files, tests, failures and skips, the
+exit status, the names of failing tests, and per run the wall time from
+the moment it held the host's test lock, the time to its first failing
+test (`null` when none failed) and the lock wait. The dashboard's browser
+tests need a Chromium-compatible browser (`JIG_CHROMIUM`); without one
+they are skipped, and the record shows them as skipped.
+
+A kept workflow keeps its proof when a passing run (exit status 0, no
+failure, at least one test) covers each area its deletion lists, by a
+run of that area or of one containing it. A workflow the inventory
+retires needs no run: its retirement row is its record. The parity check
+fails when a listed prefix names no workflow, when a listed workflow is
+installed by no captured release (dispatcher actions excepted), when the
+record is missing, replays other bytes than the last captured release,
+lacks a run of a listed area or does not list a workflow as the deletion
+list derives it, and when a kept workflow is left without a passing run.
+`--check` reports the same without running anything. An area deletion
+that drops a check cites the record, or the workflow's retirement row,
+for each workflow it affects.
+
 ## Review cases
 
 Reviewers leave findings as comment threads and as points inside a review
@@ -364,7 +401,9 @@ tree no longer lists passes while a captured release installs it, once the
 tree's own listing has succeeded; one the tree lists must have an entry. It fails when a workflow has no entry, an
 entry names a missing case or no exercising event in it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
-comparison, and when a captured release disagrees with the inventory.
+comparison, when a captured release disagrees with the inventory, and
+when a workflow on the deletion list has neither a passing replay nor a
+retirement.
 Removing a workflow's entry or its case therefore fails the check. It
 also replays the review cases and names each required review condition
 that no passing case shows. Add `--timings` to print each scenario's wall
