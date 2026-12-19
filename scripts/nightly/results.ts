@@ -45,9 +45,31 @@ export type RunJobList =
   | { ok: true; jobs: Array<Record<string, unknown>> }
   | { ok: false; reason: string };
 
+const isPositiveInteger = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+
+/** Whether a step row is well formed: its name and conclusion are readable. */
+const isStepRow = (step: unknown): boolean =>
+  isRecord(step) &&
+  typeof step.name === "string" &&
+  (step.conclusion === undefined ||
+    step.conclusion === null ||
+    typeof step.conclusion === "string");
+
+const isJobEntry = (job: unknown): job is Record<string, unknown> =>
+  isRecord(job) &&
+  isPositiveInteger(job.id) &&
+  typeof job.name === "string" &&
+  typeof job.status === "string" &&
+  (job.conclusion === null || typeof job.conclusion === "string") &&
+  (job.status !== "completed" || typeof job.conclusion === "string") &&
+  (job.steps === undefined ||
+    (Array.isArray(job.steps) && job.steps.every(isStepRow)));
+
 /**
  * Parse a workflow run's job listing response; every job entry must be well
- * formed and the listing complete, or the run's failed jobs cannot be told.
+ * formed, every job id distinct and the listing complete, or the run's failed
+ * jobs cannot be told.
  */
 export function parseRunJobList(stdout: string): RunJobList {
   let value: unknown;
@@ -56,24 +78,27 @@ export function parseRunJobList(stdout: string): RunJobList {
   } catch {
     return { ok: false, reason: "the run's job listing was not JSON" };
   }
+  if (!isRecord(value) || !Array.isArray(value.jobs))
+    return {
+      ok: false,
+      reason: "the run's job listing was malformed or incomplete",
+    };
+  const listed = value.jobs as unknown[];
+  if (!listed.every(isJobEntry))
+    return {
+      ok: false,
+      reason: "the run's job listing was malformed or incomplete",
+    };
+  const jobs = listed as Array<Record<string, unknown>>;
   if (
-    !isRecord(value) ||
-    !Array.isArray(value.jobs) ||
-    value.total_count !== value.jobs.length ||
-    !value.jobs.every(
-      (job) =>
-        isRecord(job) &&
-        typeof job.name === "string" &&
-        typeof job.status === "string" &&
-        (job.conclusion === null || typeof job.conclusion === "string") &&
-        (job.status !== "completed" || typeof job.conclusion === "string"),
-    )
+    new Set(jobs.map((job) => job.id)).size !== jobs.length ||
+    value.total_count !== jobs.length
   )
     return {
       ok: false,
       reason: "the run's job listing was malformed or incomplete",
     };
-  return { ok: true, jobs: value.jobs as Array<Record<string, unknown>> };
+  return { ok: true, jobs };
 }
 
 /** Every result file in `dir`; one that cannot be read is named in `unreadable`. */

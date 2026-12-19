@@ -1,0 +1,10 @@
+{
+  "$comment": "The inventoried workflows that rely on each protocol operation, written by hand from design/hub-parity/workflows.json and design/hub-protocol/catalog.md. Every case for an operation names exactly the workflows listed here, and an operation no workflow relies on lists none.",
+  "operations": {
+    "OP-EFF-02": ["skill:drive-pr"],
+    "OP-HOST-04": ["skill:drive-pr"],
+    "OP-HOST-18": [],
+    "OP-ID-01": [],
+    "OP-VIEW-10": ["skill:operator"]
+  }
+}

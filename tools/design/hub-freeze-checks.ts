@@ -754,7 +754,11 @@ export function checkConflicts(set: InputSet): string[] {
 }
 
 /** Checks b to g over the tree at `root`. */
-export function checkFreezeInputs(root: string, set: InputSet): string[] {
+export function checkFreezeInputs(
+  root: string,
+  set: InputSet,
+  env: Record<string, string | undefined> = process.env,
+): string[] {
   const registry: unknown = JSON.parse(
     read(root, "design/hub-protocol/schemas/registry.json"),
   );
@@ -772,7 +776,7 @@ export function checkFreezeInputs(root: string, set: InputSet): string[] {
     ...checkPageHandoff(root, set),
     ...checkWorkflows(root, set),
     ...checkConflicts(set),
-    ...versionProblems(set, baseInputSet(root)),
+    ...versionProblems(set, baseInputSet(root, env)),
     ...staleFields(root, set),
   ];
 }

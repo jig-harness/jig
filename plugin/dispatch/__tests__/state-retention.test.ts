@@ -5,15 +5,22 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { TICK_FORGE_LOGIN_KEY } from "../lib/pickup-reads.ts";
-import { closeStateDb, stateDb } from "../lib/state.ts";
+import { closeStateDb, stateDb, statePath } from "../lib/state.ts";
 import {
   expiredPickupReads,
   PICKUP_READ_REUSE_DAYS,
+  reclaimStateDb,
   recordNames,
   removeExpiredPickupReads,
   trimmedDigest,
@@ -430,5 +437,38 @@ console.log(JSON.stringify({ read, rows }));
     };
     expect(out.read).toBe(2);
     for (const row of out.rows) expect(row.used).toBeGreaterThan(1_000_000);
+  });
+});
+
+describe("reclaiming freed space", () => {
+  test("gives removed pages back to the disk and truncates the log", () => {
+    const dir = root();
+    const db = stateDb(dir);
+    const now = 100 * DAY;
+    const old = now - (PICKUP_READ_REUSE_DAYS + 1) * DAY;
+    db.query(
+      "INSERT INTO pickup_reads (key, value, used_at_ms) VALUES ('versioned:big', ?, ?)",
+    ).run("x".repeat(20 * 1024 * 1024), old);
+    db.query(
+      "INSERT INTO pickup_reads (key, value, used_at_ms) VALUES ('versioned:kept', 'small', ?)",
+    ).run(now);
+    db.query("PRAGMA wal_checkpoint(TRUNCATE)").all();
+    const before = statSync(statePath(dir)).size;
+    expect(before).toBeGreaterThan(16 * 1024 * 1024);
+    expect(removeExpiredPickupReads(now, dir)).toBe(1);
+    const reclaimed = reclaimStateDb(dir);
+    expect(reclaimed).toEqual({ reclaimPending: false, logBusy: false });
+    const autoVacuum = db.query("PRAGMA auto_vacuum").get() as Record<
+      string,
+      number
+    >;
+    expect(Object.values(autoVacuum)[0]).toBe(2);
+    expect(statSync(statePath(dir)).size).toBeLessThan(before / 2);
+    const wal = `${statePath(dir)}-wal`;
+    expect(existsSync(wal) ? statSync(wal).size : 0).toBe(0);
+    const kept = db
+      .query("SELECT value FROM pickup_reads WHERE key = 'versioned:kept'")
+      .get() as { value: string };
+    expect(kept.value).toBe("small");
   });
 });

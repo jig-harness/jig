@@ -21,7 +21,7 @@ import {
   sourcesComplete,
 } from "./progress-review-digest.ts";
 
-export const FINDING_KINDS = [
+const FINDING_KINDS = [
   "progress",
   "urgent",
   "repeated-hold",

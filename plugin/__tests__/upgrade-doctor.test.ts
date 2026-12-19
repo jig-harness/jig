@@ -18,7 +18,6 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { newRunId, writeReceipt } from "../dispatch/receipts.ts";
 import { isoOf } from "../shared/time.ts";
 import { orcaInstalledName } from "../shared/orca.ts";
 import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
@@ -56,21 +55,36 @@ test.skipIf(onWindows)(
   },
 );
 
-/** A finished dispatcher tick's receipt, with its exit status. */
+/**
+ * A finished dispatcher tick's receipt, with its exit status, written as the
+ * file `jig doctor` reads (`<state>/dispatch/receipts/<date>/<run>.json`).
+ */
 function dispatchReceipt(m: Machine, exitStatus: number): void {
   const now = Temporal.Now.instant();
-  writeReceipt(
-    {
+  const startedAt = isoOf(now);
+  const runId = `${startedAt.replace(/[:.]/g, "-")}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+  const dir = join(
+    m.home,
+    ".local",
+    "state",
+    "jig",
+    "dispatch",
+    "receipts",
+    startedAt.slice(0, 10),
+  );
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, `${runId}.json`),
+    `${JSON.stringify({
       version: 1,
-      runId: newRunId(now),
-      startedAt: isoOf(now),
-      finishedAt: isoOf(now),
+      runId,
+      startedAt,
+      finishedAt: startedAt,
       completed: true,
       apply: true,
       exitStatus,
       repos: [],
-    },
-    join(m.home, ".local", "state", "jig", "dispatch"),
+    })}\n`,
   );
 }
 
