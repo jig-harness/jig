@@ -5,20 +5,24 @@ import { cli } from "../lib/cli.ts";
 import { walk } from "../lib/files.ts";
 import { markDisposable } from "../plugin/shared/disposable-mark.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import {
+  BUILD_IGNORED_DIRS,
+  BUILD_IGNORED_FILES,
+  BUILD_ROOTS,
+  BUILD_TEST_SUFFIX,
+  hasMainGuard,
+} from "./build-entrypoints.ts";
+
 if (import.meta.main)
   cli(async () => {
-    const entries = ["scripts", "modules", "tools"].flatMap((root) =>
-      walk(root, ["fixtures", "node_modules"])
+    const entries = BUILD_ROOTS.flatMap((root) =>
+      walk(root, BUILD_IGNORED_DIRS)
         .filter(
-          (file) =>
-            file.endsWith(".ts") &&
-            !file.endsWith(".test.ts") &&
-            !(root === "scripts" && ["build.ts", "gates.ts"].includes(file)),
+          (file) => file.endsWith(".ts") && !file.endsWith(BUILD_TEST_SUFFIX),
         )
+        .filter((file) => !BUILD_IGNORED_FILES.includes(`${root}/${file}`))
         .map((file) => join(root, file))
-        .filter((file) =>
-          readFileSync(file, "utf8").includes("import.meta.main"),
-        ),
+        .filter((file) => hasMainGuard(readFileSync(file, "utf8"))),
     );
     rmSync("dist", { recursive: true, force: true });
     mkdirSync("dist", { recursive: true });

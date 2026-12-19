@@ -667,13 +667,19 @@ export function scopeRun(
   const planFor = (r: string) => {
     let found = plans.get(r);
     if (found === undefined) {
-      found = runPlan(r, env, full || run.manualFull === true);
+      found = runPlan(r, env, full);
       plans.set(r, found);
     }
     return found;
   };
   const trace = env[TRACE_ENV] === "1";
-  scopeStages(run.stages, planFor, trace);
+  scopeStages(
+    run.stages,
+    run.manualFull
+      ? async () => ({ full: true, reason: "manual full fallback" })
+      : planFor,
+    trace,
+  );
   const at = run.stages.findIndex((stage) => stage.name === GENERATED_STAGE);
   if (at < 0) return;
   run.stages[at] = {

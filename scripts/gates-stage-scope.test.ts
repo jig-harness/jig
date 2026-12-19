@@ -343,12 +343,33 @@ test("manual full fallback keeps the build for executable docs paths", async () 
   expect(await build.check(root)).toBe(1);
 });
 
+test("build discovery does not read a link candidate", () => {
+  const { root } = fixture();
+  const tree = workingTree(root);
+  const link = "tools/linked.ts";
+  const inputs = checkInputs(
+    {
+      ...tree,
+      files: () => [...tree.files(), link],
+      kind: (file) => (file === link ? "link" : tree.kind(file)),
+      read: (file) => {
+        if (file === link) throw new Error("discovery read a link");
+        return tree.read(file);
+      },
+    },
+    STAGE_MODELS,
+  );
+  expect(inputs.unbounded).toContain(link);
+});
+
 test("unbundled sources do not add their imports to the build model", () => {
-  const { root, base } = fixture();
+  const { root } = fixture();
   for (const ext of ["js", "ts"])
     write(root, `tools/example.${ext}`, 'import "./missing";\n');
+  git(root, "add", "tools");
+  git(root, "commit", "-q", "-m", "unbundled sources");
   write(root, "docs/guide.md", "changed\n");
-  expect(skipped(plan(root, base))).toEqual([]);
+  expect(skipped(plan(root, "HEAD"))).toContain(BUILD);
   const inputs = checkInputs(workingTree(root), STAGE_MODELS);
   expect(inputs.unbounded).toBeUndefined();
   expect(inputs.paths.has("design/lib.ts")).toBe(true);
@@ -357,8 +378,11 @@ test("unbundled sources do not add their imports to the build model", () => {
 test("grouped input entries apply code exclusions independently", () => {
   const { root } = fixture();
   const entry = { check: "fixture-command", source: ["tools/**"], outputs: [] };
-  const inputs = checkInputs(workingTree(root), [
-    { ...entry, notCode: ["tools/build.ts"] },
+  const tree = workingTree(root);
+  const excluded = { ...entry, notCode: ["tools/build.ts"] };
+  expect(checkInputs(tree, [excluded]).paths.has("design/lib.ts")).toBe(false);
+  const inputs = checkInputs(tree, [
+    excluded,
     { ...entry, code: ["tools/build.ts"] },
   ]);
   expect(inputs.paths.has("design/lib.ts")).toBe(true);

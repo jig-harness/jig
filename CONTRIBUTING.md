@@ -805,7 +805,8 @@ only when every changed file matches at least one area's path pattern, all
 matching areas use the catalog's `docs` profile, and none of the files is a
 stage input under the same rules as generated-file checks. Generated-source
 matches and implied areas still contribute to the area validation plan.
-Full runs and edits the planner cannot follow run every stage.
+Full runs and edits the planner cannot follow keep every stage selected
+by the run profile.
 Today the listed stage is `bun run build`. Its input model covers the
 source trees it walks, the imports it follows and the fixtures its smoke
 tests read, including fixture Markdown.

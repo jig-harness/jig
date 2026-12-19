@@ -62,7 +62,11 @@ export function scopeStages(
 
 /** Print the stage output and fail closed if the run could not complete. */
 function statusOf(name: string, result: ShellResult): number {
+  if (result.stdoutTruncated)
+    console.log(`${name}: showing the retained tail of stdout`);
   if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderrTruncated)
+    console.error(`${name}: showing the retained tail of stderr`);
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.timedOut) return couldNotCheck(name, "timed out");
   if (result.cannotParse)

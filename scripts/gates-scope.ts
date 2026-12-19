@@ -33,6 +33,13 @@
 // `{"full":false,"base":...,"run":[...],"skip":[...],"skipStages":[...]}`,
 // `run` and `skip` naming checks by their command and `skipStages` the gate
 // stages left out by their name in scripts/gates.ts.
+import {
+  BUILD_IGNORED_DIRS,
+  BUILD_IGNORED_FILES,
+  BUILD_ROOTS,
+  BUILD_TEST_SUFFIX,
+  hasMainGuard,
+} from "./build-entrypoints.ts";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -109,18 +116,16 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
     // and bundles what those entry points import. Its smoke test
     // reads fixtures under scripts/tests.
     check: "bun run build",
-    source: ["scripts/**", "modules/**", "tools/**"],
+    source: BUILD_ROOTS.map((root) => `${root}/**`),
     outputs: [],
-    code: ["scripts/**/*.ts", "modules/**/*.ts", "tools/**/*.ts"],
+    code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),
     notCode: [
-      "**/fixtures/**",
-      "**/node_modules/**",
-      "**/*.test.ts",
-      "scripts/gates.ts",
+      ...BUILD_IGNORED_DIRS.map((dir) => `**/${dir}/**`),
+      `**/*${BUILD_TEST_SUFFIX}`,
+      ...BUILD_IGNORED_FILES.filter((file) => file !== "scripts/build.ts"),
     ],
     loadsCode: (file, tree) =>
-      file === "scripts/build.ts" ||
-      tree.read(file).includes("import.meta.main"),
+      file === "scripts/build.ts" || hasMainGuard(tree.read(file)),
   },
 ];
 

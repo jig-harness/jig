@@ -173,7 +173,15 @@ export function workingTree(root: string): Tree {
     );
   withAncestors(kinds);
   return {
-    kind: (path) => kinds.get(path),
+    kind(path) {
+      const known = kinds.get(path);
+      if (known === undefined || known === "other") return known;
+      const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) return "link";
+      if (stat?.isFile()) return "file";
+      if (stat?.isDirectory()) return "dir";
+      return stat === undefined ? undefined : "other";
+    },
     read: (path) => readFileSync(join(root, path), "utf8"),
     files: () =>
       [...kinds].filter(([, kind]) => kind !== "dir").map(([path]) => path),
@@ -337,15 +345,19 @@ function admit(tree: Tree, wave: string[], reached: Set<string>): string[] {
   const code: string[] = [];
   for (const file of wave) {
     if (reached.has(file)) continue;
-    const link = linkOnPath(tree, file);
-    if (link !== undefined)
-      throw new Unresolvable(`${file} passes through the link ${link}`);
-    if (tree.kind(file) !== "file")
-      throw new Unresolvable(`${file} is not a file`);
+    requirePlainFile(tree, file);
     reached.add(file);
     if (CODE.test(file)) code.push(file);
   }
   return code;
+}
+
+function requirePlainFile(tree: Tree, file: string): void {
+  const link = linkOnPath(tree, file);
+  if (link !== undefined)
+    throw new Unresolvable(`${file} passes through the link ${link}`);
+  if (tree.kind(file) !== "file")
+    throw new Unresolvable(`${file} is not a file`);
 }
 
 /** The files `file` imports by relative specifier. */
@@ -458,13 +470,18 @@ export function checkInputs(
     const scripts = [
       ...named.files,
       ...sourceCode(tree, dirs),
-      ...entries.flatMap((entry) =>
-        sourceCode(
+      ...entries.flatMap((entry) => {
+        const candidates = sourceCode(
           tree,
           (entry.code ?? entry.source).map(normal),
           entry.notCode,
-        ).filter((file) => entry.loadsCode?.(file, tree) ?? true),
-      ),
+        );
+        const loadsCode = entry.loadsCode;
+        if (!loadsCode) return candidates;
+        for (const file of candidates) requirePlainFile(tree, file);
+        tree.prefetch?.(candidates);
+        return candidates.filter((file) => loadsCode(file, tree));
+      }),
     ];
     for (const file of importClosure(tree, scripts)) {
       paths.add(file);
