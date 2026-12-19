@@ -185,6 +185,14 @@ function activeQuotaOwner(
   return keys.credential;
 }
 
+/** A tenant pool belongs to its site. An app pool belongs to the credential's identity across sites. */
+function jiraQuotaOwner(
+  keys: JiraBudgetKeys,
+  governor?: BudgetGovernor,
+): string {
+  return activeQuotaOwner(keys, governor);
+}
+
 /** Read the last advertised hourly quota, including after its latest reset. */
 function observedJiraQuota(key: string): BudgetWindow | null {
   const window = budget.read(key)?.complexity;
@@ -301,7 +309,7 @@ export function admitJira(
   keys: JiraBudgetKeys,
   probe: boolean,
 ): JiraAdmission {
-  const owner = activeQuotaOwner(keys, governor);
+  const owner = jiraQuotaOwner(keys, governor);
   if (governor !== undefined && owner !== keys.credential)
     checkSiteHold(governor, keys.credential);
   let reserved: string | null = null;
