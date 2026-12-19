@@ -278,4 +278,130 @@ describe("the isolation scan", () => {
       ],
     });
   });
+
+  test("evaluates parameter initializers without the body's var bindings", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(join(dir, "packages/x/src/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(dir, "plugin/y/param-default.ts"),
+      [
+        "function f(",
+        '  load: string = require("../../tools/design/hub-controllers/skeleton.ts"),',
+        "): string {",
+        "  var require = (id: string): string => id;",
+        "  return require(load);",
+        "}",
+        "function g(): void {",
+        "  var require = (id: string): void => void id;",
+        '  require("../../tools/design/hub-controllers/skeleton.ts");',
+        "}",
+        "f();",
+        "g();",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(dir, "plugin/y/mock-default.ts"),
+      [
+        "function h(",
+        '  load: string = mock.module("../../tools/design/hub-controllers/skeleton.ts", () => ({})).id,',
+        "): string {",
+        '  var mock = { module: (_id: string) => ({ id: "" }) };',
+        "  return mock.module(load).id;",
+        "}",
+        "h();",
+        "",
+      ].join("\n"),
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "plugin/y/mock-default.ts: imports a test-only Hub controller module",
+      "plugin/y/param-default.ts: imports a test-only Hub controller module",
+    ]);
+  });
+
+  test("resolves subpath imports from the importing file's package", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "packages/z/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        imports: {
+          "#helper": "./tools/design/hub-controllers/skeleton.ts",
+          "#lib/*": "./tools/design/hub-controllers/*.ts",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/x/package.json"),
+      JSON.stringify({
+        name: "@jig/x",
+        imports: {
+          "#local": "./src/bridge.ts",
+          "#local/*": "./src/*.ts",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/bridge.ts"),
+      'import { Skeleton } from "../../../tools/design/hub-controllers/skeleton.ts";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/exact.ts"),
+      'import { Skeleton } from "#local";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/wildcard.ts"),
+      'import { Skeleton } from "#local/bridge";\nexport { Skeleton };\n',
+    );
+    writeFileSync(join(dir, "packages/x/src/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(dir, "packages/x/src/uses-ok.ts"),
+      'import { ok } from "#local/ok";\nexport { ok };\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/missing.ts"),
+      'import "#local/absent";\n',
+    );
+    writeFileSync(
+      join(dir, "packages/z/package.json"),
+      JSON.stringify({ name: "@jig/z" }),
+    );
+    writeFileSync(
+      join(dir, "packages/z/src/root-scope.ts"),
+      'import "#helper";\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/root-exact.ts"),
+      'import { Skeleton } from "#helper";\nexport { Skeleton };\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/root-wildcard.ts"),
+      'import { Skeleton } from "#lib/skeleton";\nexport { Skeleton };\n',
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "packages/x/src/bridge.ts: imports a test-only Hub controller module",
+      "packages/x/src/exact.ts: imports a test-only Hub controller module",
+      "packages/x/src/missing.ts: imports #local/absent, which the gate cannot inspect",
+      "packages/x/src/wildcard.ts: imports a test-only Hub controller module",
+      "packages/z/src/root-scope.ts: imports #helper, which the gate cannot inspect",
+      "plugin/y/root-exact.ts: imports a test-only Hub controller module",
+      "plugin/y/root-wildcard.ts: imports a test-only Hub controller module",
+    ]);
+  });
 });

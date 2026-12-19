@@ -133,13 +133,16 @@ Two checks keep a fixture out of production: production mode mounts no
 handler that `productionHandler` did not make, and no shipped file under
 `packages/` or `plugin/` may import these modules, directly or through any
 resolved dependency. The isolation check resolves every local specifier form
-the runtime resolves, follows a dependency into an excluded directory when the
-repository tracks it or the build wrote it, and reports a local form or a
-computed runtime import it cannot inspect, or a dependency it cannot read or
-parse, that a shipped file reaches: a hole in the graph cannot pass as clean.
-A `require` or `mock.module` call is a module load only where no enclosing
-scope binds that name. The gate prepares the generated protocol bindings
-first, and a dependency on generated or build output that is not there is
+the runtime resolves, including subpath imports declared by the importing
+file's nearest package manifest, follows a dependency into an excluded
+directory when the repository tracks it or the build wrote it, and reports a
+local form or a computed runtime import it cannot inspect, or a dependency it
+cannot read or parse, that a shipped file reaches: a hole in the graph cannot
+pass as clean. A `require` or `mock.module` call is a module load only where
+no enclosing scope binds that name; a parameter initializer sees the
+parameters, not the body's hoisted `var` bindings. The gate prepares the
+generated protocol bindings first, and a dependency on generated or build
+output that is not there is
 reported rather than taken as external. Test files under `__tests__` or named
 as tests do not ship and are not roots.
 The code cannot tell whether a new handler merely repeats a sample, so each

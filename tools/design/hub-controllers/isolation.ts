@@ -6,14 +6,16 @@
  *
  * A specifier is resolved the way the runtime resolves it: relative and
  * absolute paths, file URLs, workspace package names through their exports,
- * configured path aliases and subpath imports. A local dependency form the
+ * configured path aliases and subpath imports from the importing file's
+ * nearest package manifest. A local dependency form the
  * gate cannot inspect, a computed runtime import, and a dependency it cannot
  * read or parse, is reported rather than skipped: an import graph with a
  * hole cannot show the boundary. A local dependency in an excluded
  * directory is still read and followed when the repository tracks it or the
  * build wrote it; one on generated or build output that is not there is
  * reported rather than taken as external. A `require` or `mock.module` call
- * is a module load unless a scope enclosing it binds that name.
+ * is a module load unless a scope enclosing it binds that name; a parameter
+ * initializer sees the parameters, not the function body's hoisted `var`s.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -281,14 +283,29 @@ function blockScope(node: AstNode, parent: Scope | undefined): Scope {
   return { names, parent };
 }
 
-/** The scope a function opens: its name, parameters and hoisted `var`s. */
-function functionScope(node: AstNode, parent: Scope | undefined): Scope {
+/** The scope a function's name and parameters open: no body `var` is in it. */
+function parameterScope(node: AstNode, parent: Scope | undefined): Scope {
   const names = new Set<string>();
   if (node.type === "FunctionExpression") patternNames(node.id, names);
   for (const param of (node.params as unknown[]) ?? [])
     patternNames(param, names);
+  return { names, parent };
+}
+
+/** The scope a function body opens inside the parameters: its hoisted `var`s. */
+function functionBodyScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
   if (isNode(node.body)) hoistedNames(node.body, names);
   return { names, parent };
+}
+
+/** Whether a node opens separate parameter and body scopes. */
+function isFunction(node: AstNode): boolean {
+  return (
+    node.type === "FunctionDeclaration" ||
+    node.type === "FunctionExpression" ||
+    node.type === "ArrowFunctionExpression"
+  );
 }
 
 /** The scope a catch clause opens with its parameter. */
@@ -332,9 +349,6 @@ const SCOPE_BUILDERS: Readonly<Record<string, ScopeBuilder>> = {
   StaticBlock: bodyScope,
   BlockStatement: blockScope,
   TSModuleBlock: blockScope,
-  FunctionDeclaration: functionScope,
-  FunctionExpression: functionScope,
-  ArrowFunctionExpression: functionScope,
   CatchClause: catchScope,
   ForStatement: loopScope,
   ForInStatement: loopScope,
@@ -451,6 +465,13 @@ function runtimeImportsOf(file: string, source: string): Array<string | null> {
   const program = parsed.program as unknown as AstNode;
   const found: Array<string | null> = [];
   const visit = (node: AstNode, scope: Scope | undefined): void => {
+    if (isFunction(node)) {
+      const params = parameterScope(node, scope);
+      const body = functionBodyScope(node, params);
+      for (const [key, child] of runtimeChildren(node))
+        visit(child, key === "body" ? body : params);
+      return;
+    }
     const inner = childScope(node, scope);
     const specifier = importOf(node, inner);
     if (specifier !== undefined) found.push(specifier);
@@ -747,13 +768,53 @@ function workspaceResolution(
   return targetResolution(base, specifier, context);
 }
 
+/** The package scope `from` sits in: the nearest manifest above it and its `imports`. */
+function packageScopeOf(
+  from: string,
+  context: ResolutionContext,
+): { dir: string; imports: Readonly<Record<string, unknown>> } {
+  for (let dir = posix.dirname(from); ; dir = posix.dirname(dir)) {
+    const manifest = dir === "." ? "package.json" : `${dir}/package.json`;
+    if (context.files.has(manifest)) {
+      const doc = readJson(join(context.root, manifest));
+      const imports = isRecord(doc) && isRecord(doc.imports) ? doc.imports : {};
+      return { dir: dir === "." ? "" : dir, imports };
+    }
+    if (dir === ".") break;
+  }
+  return { dir: "", imports: context.imports };
+}
+
+/** The target of an `imports` map for `specifier`, or `undefined` when none matches. */
+function importsTarget(
+  imports: Readonly<Record<string, unknown>>,
+  specifier: string,
+): string | undefined {
+  if (specifier in imports) return conditionTarget(imports[specifier]);
+  for (const [key, value] of Object.entries(imports)) {
+    const matched = patternMatch(key, specifier);
+    if (matched === undefined) continue;
+    const target = conditionTarget(value);
+    if (target !== undefined) return target.replaceAll("*", matched);
+  }
+  return undefined;
+}
+
 function subpathImportResolution(
+  from: string,
   specifier: string,
   context: ResolutionContext,
 ): Resolution {
-  const target = exportTarget(context.imports, specifier);
+  const scope = packageScopeOf(from, context);
+  const target = importsTarget(scope.imports, specifier);
   if (target === undefined) return { kind: "uninspectable", specifier };
-  return targetResolution(posix.normalize(target), specifier, context);
+  if (target.startsWith("./") || target.startsWith("../")) {
+    const base = posix.normalize(posix.join(scope.dir, target));
+    return targetResolution(base, specifier, context);
+  }
+  const manifest =
+    scope.dir === "" ? "package.json" : `${scope.dir}/package.json`;
+  return resolveSpecifier(manifest, target, context);
 }
 
 function isBuiltin(specifier: string): boolean {
@@ -784,7 +845,7 @@ function resolveSpecifier(
     return localPathResolution(specifier, specifier, context);
   if (isBuiltin(specifier)) return { kind: "external" };
   if (specifier.startsWith("#"))
-    return subpathImportResolution(specifier, context);
+    return subpathImportResolution(from, specifier, context);
   const alias = aliasResolution(specifier, context);
   if (alias !== undefined) return alias;
   const workspace = context.workspaces
