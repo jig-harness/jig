@@ -10,10 +10,7 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  fakeForge,
-  forgeComment,
-} from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { fakeForge, forgeComment } from "./ledger-forge-fixtures.ts";
 import { ok } from "../outcome.ts";
 import { claimBody } from "../records/forge-claims.ts";
 import {

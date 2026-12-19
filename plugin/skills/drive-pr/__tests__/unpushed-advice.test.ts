@@ -14,11 +14,21 @@ import { type Clone, makeClone } from "./attach-pr-fixtures.ts";
 const DRIVEN_BRANCH = join(
   import.meta.dir,
   "..",
-  "scripts",
-  "lib",
+  "..",
+  "..",
+  "shared",
+  "drive",
   "driven-branch.ts",
 );
-const PROC = join(import.meta.dir, "..", "scripts", "lib", "proc.ts");
+const PROC = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "..",
+  "shared",
+  "drive",
+  "proc.ts",
+);
 const BY_HAND = "git log HEAD --branches --not --remotes";
 const SPAWN_TIMEOUT_MS = 120_000;
 

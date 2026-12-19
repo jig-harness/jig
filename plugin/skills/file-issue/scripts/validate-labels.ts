@@ -39,28 +39,25 @@
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
-import {
-  openTracker,
-  type Tracker,
-} from "../../do-item/scripts/lib/tracker/index.ts";
+import { openTracker, type Tracker } from "../../../shared/tracker/index.ts";
 import {
   FACETS,
   type NewIssue,
   type PendingParent,
   TrackerRequestError,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { readConfig } from "../../../shared/consumer.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
-import { trackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
-import { taxonomyPath } from "./lib/config.ts";
-import { lintTaxonomyFile } from "./lib/taxonomy.ts";
+import { trackerConfig } from "../../../shared/tracker/config.ts";
+import { taxonomyPath } from "../../../shared/taxonomy/config.ts";
+import { lintTaxonomyFile } from "../../../shared/taxonomy/taxonomy.ts";
 import {
   type IssueFacetInput,
   type IssueTypeInput,
   type Validation,
   validateLabels,
-} from "./lib/validate.ts";
-import type { Taxonomy } from "./lib/taxonomy.ts";
+} from "../../../shared/taxonomy/validate.ts";
+import type { Taxonomy } from "../../../shared/taxonomy/taxonomy.ts";
 
 const USAGE =
   "usage: validate-labels.ts [--taxonomy <path>] [--json] [--check-tracker]\n" +

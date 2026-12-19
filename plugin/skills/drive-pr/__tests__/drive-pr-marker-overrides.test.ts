@@ -14,7 +14,7 @@ describe("summary-findings marker overrides", () => {
     // The parser exports stable defaults; its selection helpers read overrides
     // lazily. Run in a subprocess so the environment belongs to the import.
     const src = join(SCRIPTS, "summary-findings.ts");
-    const overlay = join(SCRIPTS, "lib", "overlay.ts");
+    const overlay = join(import.meta.dir, "../../../shared/drive/overlay.ts");
     const sticky = join(SCRIPTS, "lib", "status", "reviewer-sticky.ts");
     const proc = Bun.spawn(
       [

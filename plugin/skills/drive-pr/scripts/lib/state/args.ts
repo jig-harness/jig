@@ -1,4 +1,8 @@
-import { fail, printCliErr, valueAfter } from "../cli.ts";
+import {
+  fail,
+  printCliErr,
+  valueAfter,
+} from "../../../../../shared/drive/cli.ts";
 
 export function usage(): void {
   printCliErr(`usage: drive-state.ts <command> [PR] [flags]

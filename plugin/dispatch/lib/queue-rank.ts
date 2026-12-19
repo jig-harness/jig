@@ -1,5 +1,5 @@
 /** The queue's hold and ordering rules, independent of the tracker and runtime. */
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import { parseMs } from "../../shared/time.ts";
 
 /** Rules in precedence order; an unset priority follows low. */

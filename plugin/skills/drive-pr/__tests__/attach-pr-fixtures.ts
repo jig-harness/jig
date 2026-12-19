@@ -24,7 +24,7 @@ import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import { lockNameOfTreeKey } from "../scripts/lib/state/store.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { copyAttachClone } from "./scratch-repo-templates.ts";
+import { copyAttachClone } from "../../../shared/__tests__/scratch-repo-templates.ts";
 import { putLock, readState } from "./state-rows.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");

@@ -9,8 +9,12 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { globMatchesUnder } from "../../../../shared/glob.ts";
 import { Defect } from "../../../../shared/errors.ts";
-import type { Area, Catalog } from "./catalog.ts";
-import { defaultGitRunner, matchesGlob, matchSeedAreas } from "./resolve.ts";
+import type { Area, Catalog } from "../../../../shared/change-areas/catalog.ts";
+import {
+  defaultGitRunner,
+  matchesGlob,
+  matchSeedAreas,
+} from "../../../../shared/change-areas/resolve.ts";
 
 /** What the repository-facing checks read: its root and its files. */
 export interface CheckContext {

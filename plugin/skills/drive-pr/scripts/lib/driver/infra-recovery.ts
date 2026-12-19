@@ -28,7 +28,7 @@
 import { readInfrastructure } from "../../../../../shared/ci-infra.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { readTimeoutEnv } from "../../../../../shared/proc.ts";
-import { sleep } from "./../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { cachedRepoView } from "./../gh-conditional.ts";
 import {
   ghCall,
@@ -37,7 +37,7 @@ import {
   gitIdentityEnv,
   run,
   tsArgv,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 import { treeFence } from "./../attach.ts";
 import type { FailedRun } from "./../status/workflow-runs.ts";
 import { failedRunsField, rerunnableRuns } from "./failed-runs.ts";

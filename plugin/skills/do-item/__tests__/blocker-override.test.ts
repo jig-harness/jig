@@ -20,18 +20,18 @@ import {
   overrideStatement,
   postCommentChecked,
   recordOverride,
-} from "../scripts/lib/blocker-override.ts";
+} from "../../../shared/pickup/blocker-override.ts";
 import {
   claimOptions,
   normalizeClaimOptions,
   resolveClaimOptions,
-} from "../scripts/lib/claim-options.ts";
-import { UsageError } from "../scripts/lib/cli.ts";
+} from "../../../shared/pickup/claim-options.ts";
+import { UsageError } from "../../../shared/pickup/cli.ts";
 import {
   type CommentFact,
   type PoolIssue,
   TrackerRequestError,
-} from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 
 function pool(overrides: Partial<PoolIssue> = {}): PoolIssue {
   return {

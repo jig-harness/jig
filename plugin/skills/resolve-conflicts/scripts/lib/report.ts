@@ -8,9 +8,13 @@ import { join } from "node:path";
 import { swallow } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { CAUSES, type Cause, remedyFor, REMEDIES } from "./causes.ts";
-import type { PathClass } from "./classify.ts";
-import type { PullRequestHead, Resolution, SubjectBranches } from "./replay.ts";
-import type { Kind } from "./snapshot.ts";
+import type { PathClass } from "../../../../shared/conflicts/classify.ts";
+import type {
+  PullRequestHead,
+  Resolution,
+  SubjectBranches,
+} from "../../../../shared/conflicts/replay.ts";
+import type { Kind } from "../../../../shared/conflicts/snapshot.ts";
 import { isoFromMs, isoOf, parseMs } from "../../../../shared/time.ts";
 
 export const SCHEMA = "merge-conflicts/v1";

@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { summarizeAlert } from "../../resolve-review-comments/scripts/lib/code-scanning.ts";
-import { parseCodeScanningSeverities } from "../../resolve-review-comments/scripts/lib/code-scanning-severity.ts";
+import { summarizeAlert } from "../../../shared/review-threads/code-scanning.ts";
+import { parseCodeScanningSeverities } from "../../../shared/review-threads/code-scanning-severity.ts";
 import { sampleCodeScanningSeverity } from "../scripts/lib/sample-code-scanning.ts";
 import {
   renderSeverityOutageWarnings,
@@ -97,7 +97,7 @@ it("directs code-scanning outages to alert access rather than comment formats", 
 it("uses a repository override in the actual alert summarizer", () => {
   const path = join(
     import.meta.dir,
-    "../../resolve-review-comments/scripts/lib/code-scanning.ts",
+    "../../../shared/review-threads/code-scanning.ts",
   );
   const child = Bun.spawnSync(
     [

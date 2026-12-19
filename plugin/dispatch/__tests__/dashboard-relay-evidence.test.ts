@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
 import {
   type Ledger,
   parseLedger,

@@ -12,16 +12,16 @@ import { join } from "node:path";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../scripts/lib/tracker/facets/config.ts";
-import { gitHubClient } from "../scripts/lib/tracker/github/client.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { gitHubTracker } from "../scripts/lib/tracker/github/tracker.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import { gitHubClient } from "../../../shared/tracker/github/client.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { gitHubTracker } from "../../../shared/tracker/github/tracker.ts";
 import {
   ghTransport,
   requestRepository,
-} from "../scripts/lib/tracker/github/transport.ts";
-import type { ghCall } from "../../drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/tracker/github/transport.ts";
+import type { ghCall } from "../../../shared/drive/proc.ts";
 import { runWithFakeGh } from "../../../../lib/test-helpers/run-with-fake-gh.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { conn, issueNode } from "./github-fixtures.ts";
@@ -206,7 +206,7 @@ describe("an opened GitHub tracker", () => {
     dir = null;
   });
 
-  const TRACKER = join(import.meta.dir, "..", "scripts", "lib", "tracker");
+  const TRACKER = join(import.meta.dir, "..", "..", "..", "shared", "tracker");
 
   /** Open the tracker in a child whose `gh` is `gh`, and run `use` on it. */
   function runTracker(scratch: string, gh: string, use: string, args = "") {

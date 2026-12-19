@@ -81,7 +81,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   thread's *latest* comment — **or** be followed only by transparent
   comments: a review bot's confirmation, or a listed bot's acknowledgement
   that carries no outcome token and no finding (`isThreadHoldCurrent`, through
-  `lib/bot-confirmation.ts`; see the paragraph on this below). A reviewer or human can post a new
+  `shared/drive/bot-confirmation.ts`; see the paragraph on this below). A reviewer or human can post a new
   comment on a thread after it was held but before this round's push
   completes, and a key-only match would still exempt it — silently closing
   the fresh comment with no outcome reply ever posted.

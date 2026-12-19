@@ -15,7 +15,7 @@ import { skillDir, isSince } from "./repo.ts";
 import {
   LensConfigError,
   triggerOf,
-} from "../../../review/scripts/lens-file.ts";
+} from "../../../../shared/review-lenses/lens-file.ts";
 
 export const FIELD_TYPES = [
   "string",

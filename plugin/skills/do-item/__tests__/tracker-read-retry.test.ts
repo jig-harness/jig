@@ -5,16 +5,16 @@
  * once.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { gitHubClient } from "../scripts/lib/tracker/github/client.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { gitHubTracker } from "../scripts/lib/tracker/github/tracker.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { gitHubClient } from "../../../shared/tracker/github/client.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { gitHubTracker } from "../../../shared/tracker/github/tracker.ts";
 import {
   httpTransport as jiraHttp,
   searchPages,
-} from "../scripts/lib/tracker/jira/transport.ts";
-import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
-import { httpTransport as linearHttp } from "../scripts/lib/tracker/linear-transport.ts";
+} from "../../../shared/tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../shared/tracker/jira/credential.ts";
+import { httpTransport as linearHttp } from "../../../shared/tracker/linear-transport.ts";
 import {
   TrackerRateLimited,
   type BudgetGovernor,
@@ -24,7 +24,7 @@ import {
 import {
   ghTransport,
   httpTransport as githubHttp,
-} from "../scripts/lib/tracker/github/transport.ts";
+} from "../../../shared/tracker/github/transport.ts";
 
 const auth = () => jiraAuthorization({ kind: "bearer", token: "test" });
 

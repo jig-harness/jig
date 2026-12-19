@@ -18,11 +18,11 @@ import { matches } from "../../../../shared/shapes.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
 import {
   changedFilesFromWorktree,
   type GitRunner,
-} from "../../../change-areas/scripts/lib/resolve.ts";
+} from "../../../../shared/change-areas/resolve.ts";
 
 export type WriterSource = "pickup" | "scout" | "filing";
 export const WRITER_SOURCES: readonly WriterSource[] = [

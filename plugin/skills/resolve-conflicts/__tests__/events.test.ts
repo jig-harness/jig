@@ -20,7 +20,7 @@ import {
   concludedCommit,
   type MergeConflictEvent,
 } from "../scripts/lib/events.ts";
-import type { Snapshot } from "../scripts/lib/snapshot.ts";
+import type { Snapshot } from "../../../shared/conflicts/snapshot.ts";
 import { type Run, Scratch } from "./scratch.ts";
 
 let s: Scratch;

@@ -8,7 +8,7 @@
  *        <operation>
  */
 import { tsArgv } from "../../../../shared/proc.ts";
-import { jsonlLines, parseObject } from "../../scripts/lib/events.ts";
+import { jsonlLines, parseObject } from "../../../../shared/reflection/events.ts";
 
 const [, , pathFlag, path, capFlag, cap, ...rest] = process.argv;
 const sinceOnly = rest[0] === "--since-only";

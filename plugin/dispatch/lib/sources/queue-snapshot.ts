@@ -1,17 +1,14 @@
 /** The queue reading a tick keeps between runs, validated before it serves again. */
 import { swallow } from "../../../shared/errors.ts";
 import { isRecord, isString, isStringArray } from "../../../shared/guards.ts";
-import { RELATION_TYPES } from "../../../skills/do-item/scripts/lib/tracker/relation-port.ts";
-import type { DispatchRawIssue } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
-import {
-  parseIssue,
-  stateInputOf,
-} from "../../../skills/do-item/scripts/lib/tracker/jira/read.ts";
+import { RELATION_TYPES } from "../../../shared/tracker/relation-port.ts";
+import type { DispatchRawIssue } from "../../../shared/tracker/dispatch-source.ts";
+import { parseIssue, stateInputOf } from "../../../shared/tracker/jira/read.ts";
 import type {
   PoolIssue,
   QueueParent,
   QueueRelation,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 
 /** An assigned issue as the queue read holds it; `parent` is `undefined` when the read did not carry it. */
 export interface HeldIssue {

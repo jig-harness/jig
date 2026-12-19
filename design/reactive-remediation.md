@@ -40,7 +40,7 @@ and composes these existing pieces:
 - the scheduled-failure reconciliation design
   ([scheduled-failure-reconciliation.md](scheduled-failure-reconciliation.md))
   and the shared `Tracker` interface
-  (`plugin/skills/do-item/scripts/lib/tracker/port.ts`);
+  (`plugin/shared/tracker/port.ts`);
 - deterministic CI infrastructure classification (`plugin/shared/ci-infra.ts`),
   CI log parsing (`plugin/skills/fix-ci/scripts/parse-ci-log.ts`,
   `plugin/shared/ci-log.ts`), the [fresh-base probe](../GLOSSARY.md)
@@ -219,7 +219,7 @@ other owner duties.
   proceeds to tracker state.
 - **One canonical issue per cause with retry safety and recovery.** Calling the
   shared `Tracker` interface
-  (`plugin/skills/do-item/scripts/lib/tracker/port.ts`) with durable per-cause
+  (`plugin/shared/tracker/port.ts`) with durable per-cause
   state, an operation journal, [fencing](../GLOSSARY.md), and creator-verified
   issue adoption as specified in
   [scheduled-failure-reconciliation.md § Tracker interface and retry safety](scheduled-failure-reconciliation.md#tracker-interface-and-retry-safety):

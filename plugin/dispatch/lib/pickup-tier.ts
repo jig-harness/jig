@@ -14,7 +14,7 @@ import { join, relative as relativePath, resolve } from "node:path";
 import { failureFields } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
 import { Defect } from "../../shared/outcome.ts";
-import { parseAgentRouting } from "../../skills/do-item/scripts/determine_agent.ts";
+import { parseAgentRouting } from "../../shared/pickup/agent-routing.ts";
 import {
   bySizeFacet,
   CatalogFieldError,
@@ -28,15 +28,15 @@ import {
   deriveType,
   type TitleConvention,
 } from "../../skills/do-item/scripts/determine_type.ts";
-import { TIERS, type Tier } from "../../skills/do-item/scripts/lib/routing.ts";
-import { parseWorkTypes } from "../../skills/do-item/scripts/lib/work-types.ts";
+import { TIERS, type Tier } from "../../shared/pickup/routing.ts";
+import { parseWorkTypes } from "../../shared/pickup/work-types.ts";
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
-import { baseBranch } from "../../skills/drive-pr/scripts/lib/overlay.ts";
-import { detectTitleFormat } from "../../skills/drive-pr/scripts/lib/pr-conventions.ts";
-import { parsePrPolicy } from "../../skills/drive-pr/scripts/lib/pr-policy.ts";
+} from "../../shared/change-areas/change-areas-catalog.ts";
+import { baseBranch } from "../../shared/drive/overlay.ts";
+import { detectTitleFormat } from "../../shared/drive/pr-conventions.ts";
+import { parsePrPolicy } from "../../shared/drive/pr-policy.ts";
 import type { ReadRecord } from "./launches.ts";
 import { batchItemsOf } from "./queue-batch.ts";
 import { configuredCatalog, repositoryPath } from "./sources/contention.ts";

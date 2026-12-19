@@ -7,7 +7,7 @@ import {
   testDelaySeconds,
   testStall,
   writeCliStdout,
-} from "../cli.ts";
+} from "../../../../../shared/drive/cli.ts";
 import { resolveActor } from "./actor.ts";
 import type { Args } from "./args.ts";
 import {

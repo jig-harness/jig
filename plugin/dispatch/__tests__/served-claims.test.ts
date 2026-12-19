@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import type { LaunchRecord, ReadRecord } from "../lib/launches.ts";
 import { type PickupInput, planPickups } from "../lib/plan-pickups.ts";
 import { releaseEnded } from "../lib/actions/pickup-hold.ts";

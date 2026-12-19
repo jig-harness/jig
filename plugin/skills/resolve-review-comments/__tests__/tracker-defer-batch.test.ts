@@ -1,15 +1,15 @@
 import { JigError } from "../../../shared/outcome.ts";
-import { TrackerConfigError } from "../../do-item/scripts/lib/tracker/config-error.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
 import { describe, expect, test } from "bun:test";
 import type {
   Issue,
   IssuePatch,
   NewIssue,
   Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { deferToTracker } from "../scripts/lib/tracker-defer-batch.ts";
 import { fileDeferred } from "../scripts/file-deferred.ts";
-import { withDeferredEntry } from "../scripts/lib/deferred-section.ts";
+import { withDeferredEntry } from "../../../shared/review-threads/deferred-section.ts";
 import { fileDriveDeferral } from "../scripts/lib/drive-deferral.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 import {

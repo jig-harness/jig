@@ -7,7 +7,7 @@ import {
   type EpicVerdict,
 } from "../../../shared/epic-closure.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
-import type { CommentFact } from "../scripts/lib/tracker/port.ts";
+import type { CommentFact } from "../../../shared/tracker/port.ts";
 
 const DIGEST = (c: string) => `sha256:${c.repeat(64)}`;
 const WRITER = { login: "maintainer", host: DIGEST("c") };

@@ -6,7 +6,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { type Catalog, validateCatalog } from "../scripts/lib/catalog.ts";
+import {
+  type Catalog,
+  validateCatalog,
+} from "../../../shared/change-areas/catalog.ts";
 import {
   checkCatalog,
   generatedProblems,
@@ -20,7 +23,7 @@ import {
   uncoveredFiles,
   workspaceProblems,
 } from "../scripts/lib/check.ts";
-import { matchesGlob } from "../scripts/lib/resolve.ts";
+import { matchesGlob } from "../../../shared/change-areas/resolve.ts";
 import { fixture, repository, run, temporary, write } from "./helpers.ts";
 
 const area = (paths: string[], impliedBy: string[] = [], extra = {}) => ({

@@ -25,7 +25,7 @@ import {
   parseEvent,
   type ReflectionEvent,
   type Session,
-} from "../events.ts";
+} from "../../../../../shared/reflection/events.ts";
 import {
   changeKey,
   changeKeyOf,
@@ -34,7 +34,7 @@ import {
   winnersOf,
 } from "../change-view.ts";
 import { NOTION_VERSION, type NotionApi, NotionError } from "./api.ts";
-import { compactId } from "./ids.ts";
+import { compactId } from "../../../../../shared/reflection/notion/ids.ts";
 import {
   type Block,
   decisionBlocks,

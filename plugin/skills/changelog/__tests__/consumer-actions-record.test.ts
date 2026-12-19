@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { spawnSync } from "../../../shared/guarded-git-spawn.ts";
 import { checkNotes } from "../scripts/check.ts";
-import { parseChangelogSection } from "../scripts/config.ts";
+import { parseChangelogSection } from "../../../shared/changelog/config.ts";
 import {
   type ConsumerActionsRecord,
   deriveRecord,
@@ -12,7 +12,7 @@ import {
   recordText,
   recordUpdate,
 } from "../scripts/consumer-actions-record.ts";
-import { KEEP_A_CHANGELOG } from "../scripts/formats.ts";
+import { KEEP_A_CHANGELOG } from "../../../shared/changelog/formats.ts";
 import { lintResolved } from "../scripts/lint.ts";
 import { release } from "../scripts/release.ts";
 import {

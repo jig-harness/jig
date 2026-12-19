@@ -18,15 +18,12 @@ import {
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
-import { checkedTracker } from "../../do-item/scripts/lib/tracker/facets/complete.ts";
-import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
-import type { NewIssue } from "../../do-item/scripts/lib/tracker/port.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import type {
-  LabelFlag,
-  Taxonomy,
-} from "../../file-issue/scripts/lib/taxonomy.ts";
+} from "../../../shared/tracker/config.ts";
+import { checkedTracker } from "../../../shared/tracker/facets/complete.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import type { NewIssue } from "../../../shared/tracker/port.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
+import type { LabelFlag, Taxonomy } from "../../../shared/taxonomy/taxonomy.ts";
 import { fileDeferred } from "../scripts/file-deferred.ts";
 import {
   type CatalogSource,
@@ -35,7 +32,7 @@ import {
 import {
   deferredEntries,
   withDeferredEntry,
-} from "../scripts/lib/deferred-section.ts";
+} from "../../../shared/review-threads/deferred-section.ts";
 import type { PrBody, PrBodyForge } from "../scripts/lib/pr-body.ts";
 
 const PR_URL = "https://github.com/example/project/pull/42";

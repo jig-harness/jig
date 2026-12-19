@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { bodyLinker } from "../../shared/pickup/linked-pr.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import {
   applyPrOpenMoves,
   type MoveRoom,

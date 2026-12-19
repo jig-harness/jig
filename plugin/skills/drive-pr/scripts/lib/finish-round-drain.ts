@@ -9,7 +9,7 @@ import {
   run,
   summaryAnswerTimeoutSeconds,
   tsArgv,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 import { runDriveState } from "./state/client.ts";
 import { summaryAnswerProblem } from "./summary-answer.ts";
 import { drainedThreadResult } from "./scanner-sweep-guard.ts";

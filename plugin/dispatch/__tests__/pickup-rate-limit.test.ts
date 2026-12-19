@@ -17,7 +17,7 @@ import {
 import { freshServedPickup } from "../lib/sources/served.ts";
 import { resultMain } from "../result.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { dispatchState, earlierRecord } from "./launch-fixtures.ts";
 import { world, type World } from "./fixtures.ts";
 

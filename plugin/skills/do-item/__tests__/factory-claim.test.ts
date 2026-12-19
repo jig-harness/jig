@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { claimFactoryIssue } from "../scripts/lib/served-claim.ts";
-import type { Tracker, TrackerUser } from "../scripts/lib/tracker/port.ts";
+import { claimFactoryIssue } from "../../../shared/pickup/served-claim.ts";
+import type { Tracker, TrackerUser } from "../../../shared/tracker/port.ts";
 
 const factory: TrackerUser = { id: "factory", name: "factory" };
 const viewer: TrackerUser = { id: "viewer", name: "dana" };

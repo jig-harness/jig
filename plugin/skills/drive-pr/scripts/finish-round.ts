@@ -166,10 +166,19 @@ import { retryAttempts } from "../../../shared/retry.ts";
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isTransparentFollowUp } from "./lib/bot-confirmation.ts";
+import { isTransparentFollowUp } from "../../../shared/drive/bot-confirmation.ts";
 import { applyCommitPrefix } from "./lib/commit-prefix-step.ts";
-import { fail, isDigits, isGitSha, runMain, short } from "./lib/cli.ts";
-import { hasLeaveOpenMarker, qualifyingOutcome } from "./lib/outcome.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  runMain,
+  short,
+} from "../../../shared/drive/cli.ts";
+import {
+  hasLeaveOpenMarker,
+  qualifyingOutcome,
+} from "../../../shared/drive/outcome.ts";
 import { threadAwaitsAlert } from "./lib/scanner-sweep-guard.ts";
 import {
   ciHoldTimeoutSeconds,
@@ -181,7 +190,7 @@ import {
   run,
   tsArgv,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { runListUnresolvedThreads } from "./lib/rrc-scripts.ts";
 import { runDriveStatus } from "./lib/run-drive-status.ts";
@@ -733,7 +742,7 @@ async function checkUntriagedThreads(
   // held reply is still compatible with the hold when it is a reviewer bot's
   // own automated confirmation — the identical tolerance
   // `resolve-held-thread.ts` applies post-push, via the SAME shared predicate
-  // (`./lib/bot-confirmation.ts`). Before this, a CodeRabbit confirmation
+  // (`shared/drive/bot-confirmation.ts`). Before this, a CodeRabbit confirmation
   // landing on a held thread BEFORE the push (the common case — it reacts
   // within seconds of the reply, well inside a round's own triage-to-push
   // window) made `latestCommentUrl(t) !== heldUrl`, so this guard refused the
@@ -758,7 +767,7 @@ async function checkUntriagedThreads(
     const later = t.comments.slice(heldIdx + 1);
     // A later comment with no readable url must refuse here, not merely
     // pass through to `resolve-held-thread.ts`'s own post-push check
-    // (`lib/bot-confirmation.ts`'s doc comment) — that check independently
+    // (`shared/drive/bot-confirmation.ts`'s doc comment) — that check independently
     // requires every later node's url to be a string and refuses otherwise.
     // Without this, this pre-push guard could tolerate a later comment this
     // predicate is willing to accept, push, and then have the post-push

@@ -5,7 +5,7 @@
  * fetches: a dispatcher prepares its own workspace.
  */
 import { remoteName } from "../../../../../shared/consumer.ts";
-import { git } from "../proc.ts";
+import { git } from "../../../../../shared/drive/proc.ts";
 import type { PrView } from "./forge.ts";
 
 const FETCH_TIMEOUT_SEC = 300;

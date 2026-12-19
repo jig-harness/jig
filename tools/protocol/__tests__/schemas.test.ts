@@ -44,7 +44,7 @@ import {
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../../../plugin/skills/do-item/scripts/lib/claim-marker.ts";
+} from "../../../plugin/shared/pickup/claim-marker.ts";
 import { answerComment } from "../../../plugin/skills/drive-pr/scripts/lib/answer-comment.ts";
 import {
   parseInboxMessage,
@@ -66,11 +66,8 @@ import {
   carriedBody,
   linkBody,
   markerOf,
-} from "../../../plugin/skills/do-item/scripts/lib/tracker/github/attachments.ts";
-import {
-  eventText,
-  newId,
-} from "../../../plugin/skills/reflect/scripts/lib/events.ts";
+} from "../../../plugin/shared/tracker/github/attachments.ts";
+import { eventText, newId } from "../../../plugin/shared/reflection/events.ts";
 import { sampleFinding } from "../../../plugin/skills/reflect/scripts/store-contract.ts";
 import {
   commentsFor,

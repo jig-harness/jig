@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as sharedProc from "../../../../shared/proc.ts";
-import * as driveProc from "../../scripts/lib/proc.ts";
+import * as driveProc from "../../../../shared/drive/proc.ts";
 
 const logFile = process.env.JIG_TS_SPAWN_LOG;
 
@@ -25,7 +25,7 @@ function recordIfTsArgv(argv: readonly string[]): void {
 
 const realDriveRun = driveProc.run;
 mock.module(
-  fileURLToPath(new URL("../../scripts/lib/proc.ts", import.meta.url)),
+  fileURLToPath(new URL("../../../../shared/drive/proc.ts", import.meta.url)),
   () => ({
     ...driveProc,
     run(argv: string[], opts?: Parameters<typeof realDriveRun>[1]) {

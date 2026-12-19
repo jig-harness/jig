@@ -14,7 +14,7 @@ import {
   type PathRecord,
   type Report,
 } from "../../resolve-conflicts/scripts/lib/report.ts";
-import type { FindingEvent } from "../scripts/lib/events.ts";
+import type { FindingEvent } from "../../../shared/reflection/events.ts";
 import { Machine, type Repo, type Run } from "./scratch.ts";
 
 const RESOLVE = join(

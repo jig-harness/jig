@@ -13,7 +13,7 @@ import {
 } from "../../../../shared/outbound/failure.ts";
 import { retryAttempts } from "../../../../shared/retry.ts";
 import type { Recovery } from "./cancelled-recovery.ts";
-import { testPacing } from "./cli.ts";
+import { testPacing } from "../../../../shared/drive/cli.ts";
 import type { ForgeReadCode } from "./forge-read.ts";
 import { type TimedOutJob, timeoutWording } from "./job-timeout.ts";
 import { DRIVE_EXIT } from "./status/terminal-states.ts";

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { issueNode } from "../../skills/do-item/__tests__/github-fixtures.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { stationContextOf, stationDecision } from "../lib/line-station.ts";
 import { readLine } from "../lib/line-store.ts";

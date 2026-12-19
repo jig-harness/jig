@@ -10,14 +10,14 @@ import { getIssue } from "../scripts/get_issue.ts";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   lintTaxonomyText,
   type Taxonomy,
-} from "../../file-issue/scripts/lib/taxonomy.ts";
-import { incompleteness } from "../scripts/lib/tracker/facets/complete.ts";
-import { resolveFacets } from "../scripts/lib/tracker/facets/config.ts";
-import { numberKeys, teamKeys } from "../scripts/lib/tracker/keys.ts";
+} from "../../../shared/taxonomy/taxonomy.ts";
+import { incompleteness } from "../../../shared/tracker/facets/complete.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import {
   conn,
   gitHub,

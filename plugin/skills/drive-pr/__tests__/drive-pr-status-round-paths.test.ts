@@ -8,7 +8,7 @@ import { describe, expect, it } from "bun:test";
 import {
   LEAVE_OPEN_MARKER,
   NO_OUTCOME_MARKER,
-} from "../scripts/lib/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 
 // Imported, never restated: every fixture age below is derived from the
 // production floor, so raising it cannot silently leave a probe sitting

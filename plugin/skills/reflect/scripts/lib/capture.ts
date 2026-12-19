@@ -3,9 +3,12 @@
  * agent notes into. Each takes an id derived from its fact, so a skill that
  * runs again for the same change records it once.
  */
-import { journalPath } from "./context.ts";
-import { buildFinding, noteFinding } from "./journal.ts";
-import { reflectionSettings } from "./settings.ts";
+import { journalPath } from "../../../../shared/reflection/context.ts";
+import {
+  buildFinding,
+  noteFinding,
+} from "../../../../shared/reflection/journal.ts";
+import { reflectionSettings } from "../../../../shared/reflection/settings.ts";
 
 /**
  * A pull request that took more review rounds than the threshold: the round
@@ -52,4 +55,4 @@ export function noteReviewRounds(options: {
     noted: noteFinding(journalPath(settings.journal), finding),
   };
 }
-export { reflectionSwitch } from "./settings.ts";
+export { reflectionSwitch } from "../../../../shared/reflection/settings.ts";

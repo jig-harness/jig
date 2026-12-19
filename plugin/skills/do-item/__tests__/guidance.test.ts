@@ -11,10 +11,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import type { SkillSearch } from "../../../shared/skill-resolve.ts";
-import { guidanceFor, parseAgentRouting } from "../scripts/determine_agent.ts";
-import { parseGuidance } from "../scripts/lib/guidance.ts";
+import { guidanceFor } from "../scripts/determine_agent.ts";
+import { parseAgentRouting } from "../../../shared/pickup/agent-routing.ts";
+import { parseGuidance } from "../../../shared/pickup/guidance.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "determine_agent.ts");
 

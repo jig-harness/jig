@@ -8,10 +8,7 @@
  * trace.
  */
 
-import {
-  ANY_KEY_SOURCE,
-  shapeOfKey,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+import { ANY_KEY_SOURCE, shapeOfKey } from "../../../../shared/tracker/keys.ts";
 import { REPOSITORY_NAME, repositoryProblems } from "./freshness.ts";
 
 import {

@@ -13,7 +13,7 @@
  * deadline that passes is 3. With reflection off, exits 0 and says so.
  */
 import { readStdinAll, runMain } from "../../../shared/cli.ts";
-import { reflectionSettings } from "./lib/settings.ts";
+import { reflectionSettings } from "../../../shared/reflection/settings.ts";
 import {
   EXIT,
   OPERATIONS,

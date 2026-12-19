@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import {
   CatalogFieldError,
   catalogFacts,
@@ -25,8 +25,11 @@ import {
   parseRouting,
   RoutingError,
   undeclaredRaiseLabels,
-} from "../scripts/lib/routing.ts";
-import { DEFAULT_TYPES, parseWorkTypes } from "../scripts/lib/work-types.ts";
+} from "../../../shared/pickup/routing.ts";
+import {
+  DEFAULT_TYPES,
+  parseWorkTypes,
+} from "../../../shared/pickup/work-types.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "determine_route.ts");
 

@@ -29,7 +29,7 @@
  */
 import { MAX_BUFFER_BYTES, tsArgv } from "../../../shared/proc.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
-import { last, parseArgs } from "./lib/args.ts";
+import { last, parseArgs } from "../../../shared/reflection/args.ts";
 import {
   type DecisionEvent,
   eventText,
@@ -38,10 +38,10 @@ import {
   KINDS,
   parseObject,
   type ReflectionEvent,
-} from "./lib/events.ts";
+} from "../../../shared/reflection/events.ts";
 import { EXIT, runStore } from "./lib/store-client.ts";
 import { isMapping } from "../../../shared/config-layers.ts";
-import { splitWords } from "./lib/settings.ts";
+import { splitWords } from "../../../shared/reflection/settings.ts";
 
 export interface CheckResult {
   name: string;

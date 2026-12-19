@@ -11,7 +11,7 @@ import {
   type Facet,
   FACETS,
   type PoolIssue,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import { Refusal } from "./errors.ts";
 import { parseMs } from "../../../../shared/time.ts";
 

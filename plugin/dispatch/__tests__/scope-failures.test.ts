@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import { sharedDispatchRead } from "../../skills/do-item/scripts/lib/tracker/dispatch-shared.ts";
-import { AssignerUnknown } from "../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
-import { LinearApiError } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
-import { GitHubApiError } from "../../skills/do-item/scripts/lib/tracker/github/transport.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { sharedDispatchRead } from "../../shared/tracker/dispatch-shared.ts";
+import { AssignerUnknown } from "../../shared/tracker/assigner-unknown.ts";
+import { LinearApiError } from "../../shared/tracker/linear-transport.ts";
+import { GitHubApiError } from "../../shared/tracker/github/transport.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { sharedView, type ServedViews } from "../lib/sources/served-reads.ts";
 
 it("latches transport failures across distinct fact keys and people, but keeps definite missing assigners local", async () => {

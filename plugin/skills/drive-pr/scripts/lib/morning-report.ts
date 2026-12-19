@@ -23,8 +23,8 @@ import {
 } from "../../../../dispatch/lib/dispatched.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { deferredEntries } from "../../../resolve-review-comments/scripts/lib/deferred-section.ts";
-import { fail } from "./cli.ts";
+import { deferredEntries } from "../../../../shared/review-threads/deferred-section.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import {
   type LedgerDriverEvidence,
   readLedgerDriver,
@@ -39,7 +39,7 @@ import {
 import { renderMorningReport } from "./morning-report-render.ts";
 import { type UpgradeEntry, upgradesSince } from "./morning-report-upgrades.ts";
 import { resolveStateDir, stateRows } from "./state/store.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { readReversals, type ReversalRead } from "./provisional.ts";
 import {
   isProvisional,

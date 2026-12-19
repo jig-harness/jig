@@ -18,11 +18,11 @@ import { releaseHolder, takeHolder } from "../../shared/wake.ts";
 import {
   jiraChange,
   type JiraChangeQuery,
-} from "../../skills/do-item/scripts/lib/tracker/jira/change-probe.ts";
+} from "../../shared/tracker/jira/change-probe.ts";
 import {
   jiraQuotaAllowance,
   observedJiraQuota,
-} from "../../skills/do-item/scripts/lib/tracker/jira/quota.ts";
+} from "../../shared/tracker/jira/quota.ts";
 import type { JiraProbeScope } from "./jira-probe-scopes.ts";
 import {
   jiraProbeScopes,

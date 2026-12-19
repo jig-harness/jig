@@ -9,13 +9,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { LEAKY_GIT_ENV, spawnSync } from "../../../shared/guarded-git-spawn.ts";
-import { type Catalog, loadCatalog } from "../scripts/lib/catalog.ts";
+import {
+  type Catalog,
+  loadCatalog,
+} from "../../../shared/change-areas/catalog.ts";
 import type { ResolutionContext } from "../scripts/lib/emit.ts";
 import {
   applyImpliedClosure,
   type GitRunner,
   matchSeedAreas,
-} from "../scripts/lib/resolve.ts";
+} from "../../../shared/change-areas/resolve.ts";
 
 export const FIXTURE = join(import.meta.dir, "fixtures", "catalog.yaml");
 const SCRIPTS = join(import.meta.dir, "..", "scripts");

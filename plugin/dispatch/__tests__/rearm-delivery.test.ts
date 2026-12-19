@@ -2,7 +2,7 @@
 import { expect, it } from "bun:test";
 import { resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { fakeForge } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { fakeForge } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 
 const SHARED = resolve(import.meta.dir, "../lib/shared-launches.ts");
 const FORGE = resolve(import.meta.dir, "../../shared/records/shared-forge.ts");

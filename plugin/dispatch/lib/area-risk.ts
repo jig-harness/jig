@@ -10,7 +10,7 @@ import { isRecord } from "../../shared/guards.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
-} from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../shared/change-areas/change-areas-catalog.ts";
 import type { ChangedFile } from "../../skills/drive-pr/scripts/lib/pull-diff.ts";
 import type { LineArea } from "./line-evidence-contract.ts";
 

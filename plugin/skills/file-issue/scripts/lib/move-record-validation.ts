@@ -1,7 +1,7 @@
 /** Validate nested migration data before it can drive tracker writes. */
 import { isRecord } from "../../../../shared/guards.ts";
-import { parseFacetEntries } from "../../../do-item/scripts/lib/tracker/facets/config.ts";
-import { FACETS } from "../../../do-item/scripts/lib/tracker/port.ts";
+import { parseFacetEntries } from "../../../../shared/tracker/facets/config.ts";
+import { FACETS } from "../../../../shared/tracker/port.ts";
 import { MoveRecordError } from "./move-error.ts";
 import { parseMs } from "../../../../shared/time.ts";
 

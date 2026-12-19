@@ -13,7 +13,7 @@ import {
   readPrSnapshot,
   valueOrNull,
 } from "./ci-hold-state.ts";
-import type { CiPolicy } from "./ci-policy.ts";
+import type { CiPolicy } from "../../../../shared/drive/ci-policy.ts";
 import {
   anyCiOnHead,
   BASE_MERGE_CI_PENDING,
@@ -21,7 +21,7 @@ import {
   type ProofRead,
   requiredCiAggregateIsGreen,
 } from "./ci-proof.ts";
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import { failFinalCiRead } from "./driver/failure-kind.ts";
 import type { ListingCutShort } from "./paged-read.ts";
 import type { CiHoldState } from "./state/schema.ts";

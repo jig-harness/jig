@@ -21,7 +21,7 @@ import type { LaunchDraft } from "../../shared/records/shared.ts";
 import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
 import { listedOpen } from "../lib/forge.ts";
 import { type Listing, tickComments } from "../lib/tick-comments.ts";
-import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-body.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
 const URL = "https://github.com/jig-harness/jig/pull/572#issuecomment-";

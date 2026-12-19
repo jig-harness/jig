@@ -5,7 +5,7 @@
  * pass saw, starts no pass.
  */
 import type { Database } from "bun:sqlite";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import { factsOf } from "./actions/drive-hold.ts";
 import type { ReadRecord } from "./launches.ts";
 import { isNeed } from "./line.ts";

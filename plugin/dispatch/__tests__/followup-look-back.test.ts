@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { manualMarker } from "../lib/followup-marker.ts";

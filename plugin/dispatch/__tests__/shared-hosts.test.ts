@@ -28,7 +28,7 @@ import { MARKER } from "../lib/followup-marker.ts";
 import { readRecord, writeRecord } from "../lib/launches.ts";
 import { existingStateDb } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import {
   ledgerComment,
   mergedPr,

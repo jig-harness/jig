@@ -34,16 +34,19 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { HANDOFF_MACHINE_BLOCK } from "../../../../../shared/disposable-mark.ts";
-import { withFileLock } from "../../../../do-item/scripts/lib/intent-chain-pickup.ts";
+import { withFileLock } from "../../../../../shared/pickup/intent-chain-pickup.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,
   issueKeysOrNull,
   keyFromBranch,
-} from "../../../../do-item/scripts/lib/tracker/keys.ts";
-import { DEFAULT_BRANCH_PATTERN, prPolicy } from "../pr-policy.ts";
-import { drivenBranchName } from "../driven-branch.ts";
-import { git, gitIdentityEnv } from "../proc.ts";
+} from "../../../../../shared/tracker/keys.ts";
+import {
+  DEFAULT_BRANCH_PATTERN,
+  prPolicy,
+} from "../../../../../shared/drive/pr-policy.ts";
+import { drivenBranchName } from "../../../../../shared/drive/driven-branch.ts";
+import { git, gitIdentityEnv } from "../../../../../shared/drive/proc.ts";
 import { atomicWrite } from "./fsutil.ts";
 import { appendProbeStop, isProbeStopNote } from "./handoff-probe.ts";
 import type { DriveState } from "./schema.ts";
