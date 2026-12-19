@@ -45,8 +45,9 @@
  *                 it recorded, else off
  *   --no-targeted-checks  withdraw a recorded opt-in; given with
  *                 `--targeted-checks` it is a usage error. On a pull request a
- *                 live drive already holds, neither takes effect: the report's
- *                 `targetedChecks` says the live drive's own choice
+ *                 live drive already holds, neither takes effect. The report's
+ *                 `targetedChecks.drive` is a live drive's own choice, seen when
+ *                 the drive arms in a tab, and `null` when none was seen
  *
  * The pass command is the session's own agent tool's (`lib/arm.ts`): in a
  * Codex session it is Codex's, on the standard tier of
@@ -442,11 +443,20 @@ function confirmSeconds(): number {
   return Number.isSafeInteger(seconds) ? Math.min(seconds, 3600) : 45;
 }
 
+/** The summary's word on the targeted local checks: nothing when the request asked nothing. */
+function targetedSummary(checks: ArmReport["targetedChecks"]): string {
+  if (checks.asked === null) return "";
+  const choice = { true: "on", false: "off", null: "not seen yet" }[
+    `${checks.drive}`
+  ];
+  return `; targeted checks: ${checks.asked} asked, the drive's choice ${choice} (${checks.source})`;
+}
+
 /** Print the report on stdout and its one-line summary on stderr; return the exit. */
 function answer({ report, exit }: { report: ArmReport; exit: number }): number {
   console.log(formatJson(report));
   console.error(
-    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${report.targetedChecks.asked === null ? "" : `; targeted checks ${report.targetedChecks.drive === null ? "unknown" : report.targetedChecks.drive ? "on" : "off"} (${report.targetedChecks.source})`}`,
+    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
   );
   return exit;
 }

@@ -512,10 +512,12 @@ export interface ArmReport {
 }
 
 /**
- * What an arm says of the targeted local checks. `drive` is the choice the
- * drive runs with: this request's when it asked, the live drive's own when
- * one already held the pull request (the request did not apply), and `null`
- * where the drive decides at its start from what it recorded.
+ * What an arm says of the targeted local checks. `drive` is the choice a live
+ * drive's own claim shows: the one this arm's tab started, or the one that
+ * already held the pull request (the request did not apply). It is `null`
+ * where this arm has seen no drive: a request it only forwards takes effect
+ * when its driver holds the pull request, and is refused with that driver
+ * when another drive does.
  */
 export interface TargetedChecksReport {
   asked: "opt-in" | "withdraw" | null;
@@ -531,6 +533,9 @@ export function targetedAsked(
   return forward.includes("--no-targeted-checks") ? "withdraw" : null;
 }
 
+/** When a forwarded request takes effect. */
+const ONCE_HELD = "taken up by the driver once it holds the pull request";
+
 /** The report's targeted-checks part for a request that has not met a live drive. */
 function askedTargetedChecks(forward: readonly string[]): TargetedChecksReport {
   const asked = targetedAsked(forward);
@@ -541,8 +546,8 @@ function askedTargetedChecks(forward: readonly string[]): TargetedChecksReport {
       source: "not asked; the drive keeps what it recorded, else off",
     };
   return asked === "opt-in"
-    ? { asked, drive: true, source: "--targeted-checks" }
-    : { asked, drive: false, source: "--no-targeted-checks" };
+    ? { asked, drive: null, source: `--targeted-checks, ${ONCE_HELD}` }
+    : { asked, drive: null, source: `--no-targeted-checks, ${ONCE_HELD}` };
 }
 
 /** The report's targeted-checks part for a drive this arm started: its own claim's word once it shows one. */
@@ -556,7 +561,7 @@ function armedTargetedChecks(
     : {
         ...asked,
         drive: drive.targetedChecks,
-        source: `the drive's own claim (${asked.source})`,
+        source: "the drive's own claim",
       };
 }
 

@@ -277,14 +277,16 @@ describe("the driver's claim", () => {
   it("lists the choice on the drive's line, and says unknown for an older claim", () => {
     const line = (extra: object) =>
       diagLines(parseDiagText(claim(extra)) ?? (null as never)).find((l) =>
-        l.includes("targeted checks:"),
+        l.includes("targeted-checks opt-in:"),
       );
     expect(line({ targetedChecks: true })).toBe(
-      "    targeted checks: on (opted in)",
+      "    targeted-checks opt-in: on",
     );
-    expect(line({ targetedChecks: false })).toBe("    targeted checks: off");
+    expect(line({ targetedChecks: false })).toBe(
+      "    targeted-checks opt-in: off",
+    );
     expect(line({})).toBe(
-      "    targeted checks: unknown (claim predates the choice)",
+      "    targeted-checks opt-in: unknown (the claim records none)",
     );
   });
 });

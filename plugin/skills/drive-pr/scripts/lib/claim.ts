@@ -203,10 +203,10 @@ function formatLabel(value: string | null | undefined, what: string): string {
   return value ?? "chosen by the pass command";
 }
 
-/** A drive's choice of targeted local checks as a listing shows it. */
+/** A drive's own opt-in to the targeted local checks as a listing shows it; a dispatched drive takes them without one. */
 function formatTargetedChecks(value: boolean | undefined): string {
-  if (value === undefined) return "unknown (claim predates the choice)";
-  return value ? "on (opted in)" : "off";
+  if (value === undefined) return "unknown (the claim records none)";
+  return value ? "on" : "off";
 }
 
 /** A live drive's diagnostics as `drives.ts` lists them, one indented line each. */
@@ -219,7 +219,7 @@ export function diagLines(diag: ClaimDiag): string[] {
     `    model:    ${formatLabel(diag.model, "model")}`,
     `    permissions: ${formatLabel(diag.permissionMode, "permission mode")}`,
     `    generation: ${diag.generation ?? "unknown (claim predates driver generations)"}`,
-    `    targeted checks: ${formatTargetedChecks(diag.targetedChecks)}`,
+    `    targeted-checks opt-in: ${formatTargetedChecks(diag.targetedChecks)}`,
   ];
 }
 

@@ -566,8 +566,11 @@ off, and both together are a usage error. It never sets or reuses
 `JIG_LAUNCH` or `JIG_DISPATCHED_FROM`. The driver log names the choice and
 where it came from on one line, `drives.ts` lists it, and a `--dry-run`
 records nothing. A gate command honours it under the repository's own setting
-(Jig's `gates.dispatch_fast`) and never in CI. Arming a pull request a live drive already holds
-changes nothing: the arm's report names the live drive's own choice.
+(Jig's `gates.dispatch_fast`) and never in CI. It adds to a dispatcher's
+launch and takes nothing from it: a dispatched drive's passes run the targeted
+form with or without the opt-in. Arming a pull request a live drive already
+holds changes nothing: in a tab, the arm's report names the live drive's own
+choice; a background start is refused on the live drive's lock.
 
 ### Picking up a stopped drive
 

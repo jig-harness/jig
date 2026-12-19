@@ -57,7 +57,7 @@ export function targetedChecksLine(
       : choice.source === "recorded"
         ? "recorded with the drive"
         : "not asked for";
-  return `drive.ts: targeted local checks: ${state} (${source}); passes ${choice.on ? "carry" : "do not carry"} ${TARGETED_CHECKS_VARIABLE}`;
+  return `drive.ts: opt-in to the targeted local checks: ${state} (${source}); passes ${choice.on ? "carry" : "do not carry"} ${TARGETED_CHECKS_VARIABLE}`;
 }
 
 /** Set the pass variable for an opt-in, remove it otherwise. */
@@ -82,33 +82,33 @@ async function record(pr: string, on: boolean): Promise<void> {
     );
 }
 
-/** Rewrite one held claim to carry the choice; `true` when it landed or the lock was lost to a takeover. */
-function rewriteClaim(lock: DriveLock, on: boolean): boolean {
-  if (lock.diag === undefined || lock.nonce === undefined) return true;
+/** Rewrite one held claim to carry the choice: `null` when it landed or the lock was lost to a takeover, else why it did not. */
+function rewriteClaim(lock: DriveLock, on: boolean): string | null {
+  if (lock.diag === undefined || lock.nonce === undefined) return null;
   const updated: ClaimDiag = { ...lock.diag, targetedChecks: on };
   try {
     if (!renewLock(lock, updated)) {
       noteTakeover(lock);
-      return true;
+      return null;
     }
-  } catch {
-    return false;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
   lock.diag = updated;
-  return true;
+  return null;
 }
 
 /** Show the choice on every held claim (`drives.ts`), retried a few times: it is a display, so a stuck write is told, not fatal. */
 async function showOnClaims(locks: DriveLock[], on: boolean): Promise<void> {
   for (const lock of locks) {
-    let landed = rewriteClaim(lock, on);
-    for (let attempt = 1; !landed && attempt < 3; attempt++) {
+    let why = rewriteClaim(lock, on);
+    for (let attempt = 1; why !== null && attempt < 3; attempt++) {
       await sleep(0.2);
-      landed = rewriteClaim(lock, on);
+      why = rewriteClaim(lock, on);
     }
-    if (!landed)
+    if (why !== null)
       console.error(
-        `drive.ts: could not show the targeted-checks choice on the ${lock.what} claim; drives.ts lists it as unknown`,
+        `drive.ts: could not show the targeted-checks choice on the ${lock.what} claim (${why}); drives.ts lists it as unknown`,
       );
   }
 }

@@ -1,8 +1,8 @@
 /**
  * Arming a drive that opts in to the targeted local checks: the flag reaches
  * `drive.ts` whichever way the drive starts, the report says what was asked
- * for, both flags are refused, and a live drive's own choice is never
- * reported as this request's.
+ * for, both flags are refused, and a choice no drive has shown is never
+ * reported as a drive's.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import type { OrcaRunner } from "../../../shared/orca.ts";
+import { isoFromMs } from "../../../shared/time.ts";
 import {
   arm,
   type ArmInputs,
@@ -37,7 +38,7 @@ const runner: OrcaRunner = async () => ({ ...OPENED, stderr: "" });
 function live(targetedChecks: boolean | null): LiveDrive {
   return {
     pid: 7,
-    started: new Date(1_000_000).toISOString(),
+    started: isoFromMs(1_000_000),
     log: null,
     model: "sonnet",
     permissionMode: null,
@@ -91,8 +92,9 @@ describe("the arm and the targeted-checks flags", () => {
     expect(ARGS(tab.report)).toContain("--targeted-checks");
     expect(tab.report.targetedChecks).toEqual({
       asked: "opt-in",
-      drive: true,
-      source: "--targeted-checks",
+      drive: null,
+      source:
+        "--targeted-checks, taken up by the driver once it holds the pull request",
     });
     const background = await arm(
       inputs(forward, "auto", CLAUDE),
@@ -101,13 +103,15 @@ describe("the arm and the targeted-checks flags", () => {
     expect(background.report.status).toBe("spawn");
     expect(ARGS(background.report)).toContain("--targeted-checks");
     expect(background.report.command).toContain("--targeted-checks");
-    expect(background.report.targetedChecks.drive).toBe(true);
+    expect(background.report.targetedChecks.asked).toBe("opt-in");
+    expect(background.report.targetedChecks.drive).toBeNull();
     const printed = await arm(
       inputs(forward, "print", CLAUDE),
       deps(null, null),
     );
     expect(printed.report.status).toBe("print");
     expect(printed.report.targetedChecks.asked).toBe("opt-in");
+    expect(printed.report.targetedChecks.drive).toBeNull();
   });
 
   it("forwards --no-targeted-checks as a withdrawal, and reports nothing asked when neither is given", async () => {
@@ -118,8 +122,9 @@ describe("the arm and the targeted-checks flags", () => {
     expect(ARGS(withdraw.report)).toContain("--no-targeted-checks");
     expect(withdraw.report.targetedChecks).toEqual({
       asked: "withdraw",
-      drive: false,
-      source: "--no-targeted-checks",
+      drive: null,
+      source:
+        "--no-targeted-checks, taken up by the driver once it holds the pull request",
     });
     const none = await arm(inputs([], "auto", CLAUDE), deps(null, null));
     expect(ARGS(none.report)).not.toContain("--targeted-checks");
@@ -227,6 +232,8 @@ describe("arm-drive.ts command line", () => {
     expect(report.status).toBe("print");
     expect(ARGS(report)).toContain("--targeted-checks");
     expect(report.targetedChecks.asked).toBe("opt-in");
-    expect(run.stderr).toContain("targeted checks on (--targeted-checks)");
+    expect(run.stderr).toContain(
+      "targeted checks: opt-in asked, the drive's choice not seen yet (--targeted-checks, taken up by the driver once it holds the pull request)",
+    );
   });
 });

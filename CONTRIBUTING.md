@@ -577,8 +577,8 @@ installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
 (`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When full suites hold the
-lock, the targeted run waits for a share, naming the holder; a wait that
+`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When
+full suites hold the lock, the targeted run waits for a share, naming the holder; a wait that
 outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The
 gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
@@ -586,7 +586,8 @@ gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
 the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
-Turn the setting off to return dispatched passes to the full local gates.
+Turn the setting off to return dispatched passes to the full local gates, and
+the passes of a drive that opted in to the manual selection.
 
 ### Integration branches start light
 
