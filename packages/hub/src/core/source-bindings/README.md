@@ -194,3 +194,10 @@ more than one holds with `registry-ambiguous`, both `403`.
   there until a forge adapter checks the repository's transfer history. This
   is a known fail-open gap, and the forge adapter must close it before any
   live use.
+- One registry per tracker instance across all configuration. Two trusted
+  locations that each list the same tracker instance can each record a
+  binding for one of its namespaces, and a service given only one of them
+  reads the other's binding as verified absence. This is a known fail-open
+  gap: before any live use, the tracker owner's choice of registry must come
+  from one place every entry point reads, or a tracker namespace must need
+  an explicit record instead of verified absence.
