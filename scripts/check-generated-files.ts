@@ -57,7 +57,7 @@ const SHOWN = 20;
  * than the first run's trace shows.
  */
 export async function repeatTraced(
-  run: TracedCommand,
+  run: TracedCommand<string | string[]>,
   root: string,
   before: number | undefined,
   exitNow: () => number | undefined,

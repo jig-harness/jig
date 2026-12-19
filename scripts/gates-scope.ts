@@ -13,7 +13,7 @@
 //     deleted path changes the names of a directory it lists, when its inputs
 //     cannot be bounded, or when it is listed in `ALWAYS_RUN`.
 //   * A modelled gate stage (`STAGE_MODELS`) is left out only when every
-//     changed path lies in the catalog's `docs` profile and none is one of
+//     changed path has only direct `docs` coverage and none is one of
 //     the stage's inputs, by the same rule a check runs by. A path outside
 //     the profile, or any stage without a model, runs.
 //   * Everything runs (no scope) when: the change is empty, a merge or
@@ -95,7 +95,8 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
  * The heavy gate stages a docs-only change may leave out, each with the input
  * model its reads are held to, named by the stage's name in scripts/gates.ts,
  * which is also the command the read audit traces. A stage is listed here
- * only when a trace on the base shows it reads no Markdown: the code scanners
+ * only when a trace on the base shows its reads fit a bounded input model.
+ * The code scanners
  * (`bun run deadcode`, `bun run audit`), the ratchet (`bun run quality`),
  * format and lint read documents across the repository, and the protocol's
  * generate step prepares a file the scanners read, so a docs change still
@@ -104,14 +105,22 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
 export const STAGE_MODELS: readonly ModelEntry[] = [
   {
     // scripts/build.ts walks these trees, outside directories named
-    // fixtures or node_modules, reads every code file but a test for an
-    // entry point and bundles what the entry points import; its smoke test
+    // fixtures or node_modules, probes TypeScript files for entry points
+    // and bundles what those entry points import. Its smoke test
     // reads fixtures under scripts/tests.
     check: "bun run build",
     source: ["scripts/**", "modules/**", "tools/**"],
     outputs: [],
-    code: ["scripts/**", "modules/**", "tools/**"],
-    notCode: ["**/fixtures/**", "**/node_modules/**", "**/*.test.ts"],
+    code: ["scripts/**/*.ts", "modules/**/*.ts", "tools/**/*.ts"],
+    notCode: [
+      "**/fixtures/**",
+      "**/node_modules/**",
+      "**/*.test.ts",
+      "scripts/gates.ts",
+    ],
+    loadsCode: (file, tree) =>
+      file === "scripts/build.ts" ||
+      tree.read(file).includes("import.meta.main"),
   },
 ];
 
@@ -463,7 +472,9 @@ function record(value: unknown, what: string): Record<string, unknown> {
  * The first of `paths` outside the catalog's `docs` profile, with why, or
  * undefined when every one lies in it: a path is in the profile when some
  * area claims it and every area that does runs at that profile (an area
- * naming none runs at the deepest, as the catalog reads it). A catalog out
+ * naming none runs at the deepest, as the catalog reads it). This stage
+ * policy uses direct path claims. Generated source and implied areas still
+ * guide the separate area validation plan. A catalog out
  * of shape, or one without the profile, leaves every path outside it.
  */
 export function outsideDocs(

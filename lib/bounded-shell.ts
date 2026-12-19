@@ -95,20 +95,25 @@ export async function drain(
 }
 
 /**
- * Run `command` through Bun's shell from `cwd`, killed with its descendants
+ * Run an argument vector directly or a string through Bun's shell from
+ * `cwd`, killed with its descendants
  * once `timeoutSec` passes, and its output read until a short grace after it
  * ends: a descendant that detached itself is outside the tree and can still
  * hold the pipes. With `echo`, its output is shown as it runs.
  */
 export async function runShell(
-  command: string,
+  command: string | string[],
   {
     cwd,
     timeoutSec: seconds = timeoutSec(),
     echo = false,
   }: { cwd: string; timeoutSec?: number; echo?: boolean },
 ): Promise<ShellResult> {
-  const root = spawnRooted([process.execPath, import.meta.path, command], {
+  const argv =
+    typeof command === "string"
+      ? [process.execPath, import.meta.path, command]
+      : command;
+  const root = spawnRooted(argv, {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

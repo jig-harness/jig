@@ -493,6 +493,7 @@ export interface GateRun {
   notes: string[];
   dispatch: boolean;
   scoped?: boolean;
+  manualFull?: boolean;
 }
 
 /**
@@ -599,9 +600,11 @@ export function gateRun(
   const notes = skipped.length
     ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
     : [];
+  let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
+    manualFull = true;
   }
   const test: Stage =
     unreadable === undefined
@@ -627,6 +630,7 @@ export function gateRun(
     stages,
     notes,
     dispatch: false,
+    manualFull,
   };
 }
 
@@ -663,7 +667,7 @@ export function scopeRun(
   const planFor = (r: string) => {
     let found = plans.get(r);
     if (found === undefined) {
-      found = runPlan(r, env, full);
+      found = runPlan(r, env, full || run.manualFull === true);
       plans.set(r, found);
     }
     return found;

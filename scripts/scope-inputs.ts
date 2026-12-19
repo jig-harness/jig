@@ -411,6 +411,8 @@ export interface ModelEntry {
    */
   code?: readonly string[];
   notCode?: readonly string[];
+  /** Optional entry discovery within the candidate code paths. */
+  loadsCode?: (file: string, tree: Tree) => boolean;
 }
 
 /** A check's inputs, or the reason the model cannot bound them. */
@@ -453,11 +455,16 @@ export function checkInputs(
     const named = commandPaths(tree, check);
     const dirs = named.dirs.map((dir) => `${dir}/**`);
     globs.push(...dirs);
-    const loaded = entries.flatMap((entry) => entry.code ?? entry.source);
-    const unloaded = entries.flatMap((entry) => entry.notCode ?? []);
     const scripts = [
       ...named.files,
-      ...sourceCode(tree, [...loaded.map(normal), ...dirs], unloaded),
+      ...sourceCode(tree, dirs),
+      ...entries.flatMap((entry) =>
+        sourceCode(
+          tree,
+          (entry.code ?? entry.source).map(normal),
+          entry.notCode,
+        ).filter((file) => entry.loadsCode?.(file, tree) ?? true),
+      ),
     ];
     for (const file of importClosure(tree, scripts)) {
       paths.add(file);

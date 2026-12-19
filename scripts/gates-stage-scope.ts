@@ -41,7 +41,8 @@ export function scopeStages(
 ): void {
   for (const model of STAGE_MODELS) {
     const at = stages.findIndex((stage) => stage.name === model.check);
-    if (at < 0) continue;
+    const stage = stages[at];
+    if (!stage || !("command" in stage)) continue;
     stages[at] = {
       name: model.check,
       asyncHeavy: true,
@@ -50,16 +51,17 @@ export function scopeStages(
         if (note) console.log(note);
         if (skip) return 0;
         const run = () =>
-          trace ? runAudited(root, model) : runPlain(root, model.check);
+          trace
+            ? runAudited(root, model, stage.command)
+            : runPlain(root, stage);
         return ctx ? await ctx.withSlot(run) : await run();
       },
     };
   }
 }
 
-/** The stage's status from its run, with its output printed when it failed. */
+/** Print the stage output and fail closed if the run could not complete. */
 function statusOf(name: string, result: ShellResult): number {
-  if (result.exitCode === 0) return 0;
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.timedOut) return couldNotCheck(name, "timed out");
@@ -67,16 +69,28 @@ function statusOf(name: string, result: ShellResult): number {
     return couldNotCheck(name, "could not be parsed by the shell");
   if (result.exitCode === -1)
     return couldNotCheck(name, "was killed or left processes running");
+  if (result.incomplete)
+    return couldNotCheck(name, "ended before its output was read");
   return result.exitCode;
 }
 
-async function runPlain(root: string, command: string): Promise<number> {
-  return statusOf(command, await runShell(command, { cwd: root }));
+async function runPlain(
+  root: string,
+  stage: Extract<RunnableStage, { command: string[] }>,
+): Promise<number> {
+  const result = await runShell([process.execPath, ...stage.command], {
+    cwd: root,
+  });
+  return statusOf(stage.name, result);
 }
 
 /** Runs the stage under strace and reports every read outside its model. */
-async function runAudited(root: string, model: ModelEntry): Promise<number> {
-  const run = tracedCommand(model.check);
+async function runAudited(
+  root: string,
+  model: ModelEntry,
+  args: string[],
+): Promise<number> {
+  const run = tracedCommand(model.check, process.execPath, args);
   try {
     const status = statusOf(
       model.check,

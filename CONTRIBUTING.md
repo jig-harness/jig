@@ -791,11 +791,14 @@ Checks listed in `ALWAYS_RUN` are not audited.
 
 The same planner, on the same base, decides which of the gate stages in
 `STAGE_MODELS` (`scripts/gates-scope.ts`) a change owes. A stage is left out
-only when every changed file is claimed by some area and only by areas at
-the catalog's `docs` profile, and none is one of the stage's inputs, by the
-rule a generated-file check runs by; a code file in the change, or any edit
-the planner does not follow, runs it.
-Only stages a trace shows read no Markdown are listed: today `bun run build`.
+only when every changed file matches at least one area's path pattern, all
+matching areas use the catalog's `docs` profile, and none of the files is a
+stage input under the same rules as generated-file checks. Generated-source
+matches and implied areas still contribute to the area validation plan.
+Full runs and edits the planner cannot follow run every stage.
+Today the listed stage is `bun run build`. Its input model covers the
+source trees it walks, the imports it follows and the fixtures its smoke
+tests read, including fixture Markdown.
 The code scanners, the ratchet, format and lint read documents across the
 repository, so a docs change still runs them. In CI the checks leg runs
 each listed stage under the same read audit (`scripts/gates-stage-scope.ts`)

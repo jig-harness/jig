@@ -2,7 +2,7 @@
 // scripts/gates-scope.ts): the base's planner decides, and the gate runner
 // applies its answer and, under the read audit, holds each stage that runs
 // to its input model.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
 import { basePlan, stageScope } from "./gates-scope-base.ts";
-import { type GateRun, scopeRun } from "./gates.ts";
-import { importClosure, workingTree } from "./scope-inputs.ts";
+import { gateRun, type GateRun, scopeRun } from "./gates.ts";
+import { checkInputs, importClosure, workingTree } from "./scope-inputs.ts";
 
 const jig = resolve(import.meta.dir, "..");
 const BUILD = "bun run build";
@@ -47,11 +47,19 @@ function write(root: string, path: string, text: string): void {
 }
 
 const CATALOG = `profiles:
-  docs: {}
-  area: {}
+  docs:
+    localChecks: ["true"]
+    verificationChecks: ["true"]
+  area:
+    localChecks: ["true"]
+    verificationChecks: ["true"]
 areas:
   code:
     title: Code
+    category: tooling
+    workspace: []
+    impliedBy: []
+    deployTier: none
     paths: ["tools/**", "scripts/**", "modules/**", "lib/**", "plugin/**", "src/**", "data/**", "out/**", ".config/**", "package.json", ".gitignore"]
     generated:
       - outputs: ["out/x.txt"]
@@ -60,13 +68,18 @@ areas:
         check: "true"
   docs:
     title: Docs
+    category: docs
+    workspace: []
+    impliedBy: []
+    deployTier: none
     paths: ["docs/**", "design/**"]
     validation:
       profile: docs
 `;
 
 /** A build that passes while the design helper it imports says so. */
-const BUILD_SCRIPT = `import { ok } from "../design/lib.ts";
+const BUILD_SCRIPT = `// import.meta.main
+import { ok } from "../design/lib.ts";
 process.exit(ok() ? 0 : 1);
 `;
 
@@ -318,6 +331,39 @@ test("--full runs the build even where the scope would leave it out", async () =
   expect(await buildStage(root, true)).toBe(1);
 });
 
+test("manual full fallback keeps the build for executable docs paths", async () => {
+  const { root } = fixture("process.exit(1);\n");
+  write(root, "docs/example.js", "export {};\n");
+  const env = { JIG_GATES_BASE: "HEAD" };
+  const run = gateRun(false, undefined, root, env);
+  expect(run.notes.join("\n")).toContain("only documentation coverage");
+  scopeRun(run, false, env);
+  const build = run.stages.find((stage) => stage.name === BUILD);
+  if (!build || !("check" in build)) throw new Error("expected scoped build");
+  expect(await build.check(root)).toBe(1);
+});
+
+test("unbundled sources do not add their imports to the build model", () => {
+  const { root, base } = fixture();
+  for (const ext of ["js", "ts"])
+    write(root, `tools/example.${ext}`, 'import "./missing";\n');
+  write(root, "docs/guide.md", "changed\n");
+  expect(skipped(plan(root, base))).toEqual([]);
+  const inputs = checkInputs(workingTree(root), STAGE_MODELS);
+  expect(inputs.unbounded).toBeUndefined();
+  expect(inputs.paths.has("design/lib.ts")).toBe(true);
+});
+
+test("grouped input entries apply code exclusions independently", () => {
+  const { root } = fixture();
+  const entry = { check: "fixture-command", source: ["tools/**"], outputs: [] };
+  const inputs = checkInputs(workingTree(root), [
+    { ...entry, notCode: ["tools/build.ts"] },
+    { ...entry, code: ["tools/build.ts"] },
+  ]);
+  expect(inputs.paths.has("design/lib.ts")).toBe(true);
+});
+
 const strace = Bun.which("strace");
 /** Set where the live test must run, so a missing strace fails it instead of skipping it. */
 const REQUIRE_STRACE = process.env.JIG_REQUIRE_STRACE === "1";
@@ -338,7 +384,16 @@ describe("the read audit around a modelled stage", () => {
         "tools/build.ts",
         `import { readFileSync } from "node:fs";\nreadFileSync("docs/secret.md");\n${BUILD_SCRIPT}`,
       );
-      expect(await buildStage(root, true, trace)).toBe(1);
+      expect(await buildStage(root, true)).toBe(0);
+      const error = spyOn(console, "error");
+      try {
+        expect(await buildStage(root, true, trace)).toBe(1);
+        expect(error.mock.calls.flat().join("\n")).toMatch(
+          /stage-inputs.*docs\/secret\.md/,
+        );
+      } finally {
+        error.mockRestore();
+      }
     },
   );
 });
