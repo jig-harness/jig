@@ -55,8 +55,15 @@ export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
 /** The one shape an own-tests command takes: `bun run test ./dir/ …`. */
 export const OWN_TESTS = new RegExp(`^bun run test(?: ${DIR})+$`);
 
-/** How many parallel test legs CI splits a run into at most. */
+/** How many parallel test legs CI splits a narrowed run into at most. */
 export const MAX_SHARDS = 4;
+
+/**
+ * How many parallel test legs CI splits the whole suite into. The test legs
+ * are the run's critical path, so the whole suite takes more legs than a
+ * narrowed run, whose legs carry fewer files.
+ */
+export const FULL_SHARDS = 8;
 
 /** About how many test files one CI leg takes before another leg pays off. */
 export const FILES_PER_SHARD = 80;
@@ -350,9 +357,14 @@ export function withoutSuites(
 export function jigValidation(
   whole: ResolutionContext,
   reach: TestReach | (() => TestReach) = NO_REACH,
+  generatorAreas?: string[],
 ): ValidationPlan {
   const ctx = touchedGenerators(whole);
-  const plan = defaultValidation(ctx);
+  const selected = defaultValidation(ctx);
+  const sources = generatorAreas?.slice().sort() ?? selected.sourceAreas;
+  const plan = generatorAreas
+    ? { ...selected, ...foldGenerated(selected, sources, ctx.catalog) }
+    : selected;
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
   const profiles = new Set(plan.profiles);
@@ -376,7 +388,7 @@ export function jigValidation(
       localChecks: [...(definition?.localChecks ?? [])],
       verificationChecks: [...(definition?.verificationChecks ?? [])],
     },
-    plan.sourceAreas,
+    sources,
     ctx.catalog,
   );
   return {
@@ -406,9 +418,9 @@ export function fullMatrix(): Matrix {
   return {
     include: [
       CHECKS,
-      ...Array.from({ length: MAX_SHARDS }, (_, i) => ({
+      ...Array.from({ length: FULL_SHARDS }, (_, i) => ({
         part: "tests" as const,
-        shard: `${i + 1}/${MAX_SHARDS}`,
+        shard: `${i + 1}/${FULL_SHARDS}`,
       })),
     ],
   };
