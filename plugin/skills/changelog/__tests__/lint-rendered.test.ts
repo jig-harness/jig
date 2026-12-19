@@ -29,6 +29,57 @@ function commonWith(from: string, to: string): string[] {
 
 const item = "- Fix the parser ([#7](https://example.com/o/r/pull/7))";
 
+/** How many times larger the second input of a growth measurement is than the first. */
+const SCALE = 8;
+/** The growth exponent a linear reading stays under: 1 for linear, 2 for quadratic. */
+const LINEAR = 1.5;
+/** The most alternating pairs of runs a growth measurement takes. */
+const ROUNDS = 5;
+/**
+ * How long a growth measurement starts new rounds for. It only ends the
+ * sampling, never fails a test, and leaves a round on a loaded machine room
+ * to finish inside the test runner's 30 s timeout.
+ */
+const SAMPLING_MS = 12_000;
+
+const timed = (run: () => void): number => {
+  const started = performance.now();
+  run();
+  return performance.now() - started;
+};
+
+/**
+ * How the time `run` takes grows from size `n` to SCALE times `n`, as the
+ * exponent of a power law: about 1 for linear work, 2 for quadratic. Each
+ * size keeps its fastest run of alternating pairs, so load on the machine
+ * slows both sizes alike instead of failing a fixed wall-clock bound, and a
+ * stall during one run counts for neither. Sampling stops once the exponent
+ * reads linear; quadratic work reads above LINEAR in every round.
+ */
+function growth(run: (n: number) => void, n: number): number {
+  const began = performance.now();
+  run(n);
+  let [small, large, exponent] = [Infinity, Infinity, Infinity];
+  for (
+    let round = 0;
+    round < ROUNDS &&
+    exponent >= LINEAR &&
+    (round === 0 || performance.now() - began < SAMPLING_MS);
+    round++
+  ) {
+    small = Math.min(
+      small,
+      timed(() => run(n)),
+    );
+    large = Math.min(
+      large,
+      timed(() => run(n * SCALE)),
+    );
+    exponent = Math.log(large / small) / Math.log(SCALE);
+  }
+  return exponent;
+}
+
 describe("references", () => {
   test("authors may share the reference's parentheses after a semicolon", () => {
     for (const linked of [
@@ -101,21 +152,23 @@ describe("references", () => {
   });
 
   test("a reference with many entries is read in linear time", () => {
-    const entries = "\t,[#1](u)".repeat(20_000);
-    const started = performance.now();
-    expect(commonWith(item, `- Fix the parser ([#0](u)${entries}`)).toEqual([
-      COMMON_RULES.reference.id,
-    ]);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const read = (n: number) => {
+      const entries = "\t,[#1](u)".repeat(n);
+      expect(commonWith(item, `- Fix the parser ([#0](u)${entries}`)).toEqual([
+        COMMON_RULES.reference.id,
+      ]);
+    };
+    expect(growth(read, 4_000)).toBeLessThan(LINEAR);
   });
 
   test("author tails that never close are read in linear time", () => {
-    const groups = "([#1](u); ".repeat(80_000);
-    const started = performance.now();
-    expect(commonWith(item, `- Fix ${groups}`)).toEqual([
-      COMMON_RULES.reference.id,
-    ]);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const read = (n: number) => {
+      const groups = "([#1](u); ".repeat(n);
+      expect(commonWith(item, `- Fix ${groups}`)).toEqual([
+        COMMON_RULES.reference.id,
+      ]);
+    };
+    expect(growth(read, 10_000)).toBeLessThan(LINEAR);
   });
 });
 
@@ -165,27 +218,26 @@ describe("the line a finding points at", () => {
   });
 
   test("a long definition before a long stray paragraph is passed over in linear time", () => {
-    const n = 16_000;
-    const title = Array.from({ length: 2 * n }, (_, i) => `line ${i}`).join(
-      "\n",
-    );
-    const stray = Array.from({ length: n }, (_, i) => `word ${i}`).join("\n");
-    const text = `# Changelog\n\n[meta]: /url "\n${title}\n"\n\n${stray}\n\n## 1.0.0 - 2024-01-01\n\n_First release._\n`;
-    const started = performance.now();
-    const changelog = readChangelog("CHANGELOG.md", text);
-    const block = changelog.preamble[0];
-    expect(block && changelog.lineOf(block.index)).toBe(2 * n + 6);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const read = (n: number) => {
+      const title = Array.from({ length: 2 * n }, (_, i) => `line ${i}`).join(
+        "\n",
+      );
+      const stray = Array.from({ length: n }, (_, i) => `word ${i}`).join("\n");
+      const text = `# Changelog\n\n[meta]: /url "\n${title}\n"\n\n${stray}\n\n## 1.0.0 - 2024-01-01\n\n_First release._\n`;
+      const changelog = readChangelog("CHANGELOG.md", text);
+      const block = changelog.preamble[0];
+      expect(block && changelog.lineOf(block.index)).toBe(2 * n + 6);
+    };
+    expect(growth(read, 2_000)).toBeLessThan(LINEAR);
   });
 
   test("a heading whose text runs over many lines is found at its first without a parse per line", () => {
-    const title = Array.from({ length: 10_000 }, (_, i) => `word ${i}`).join(
-      "\n",
-    );
-    const text = `# Changelog\n\n${title}\n1.0.0 - 2024-02-30\n---\n\n_First release._\n`;
-    const started = performance.now();
-    expect(readChangelog("CHANGELOG.md", text).sections[0]?.line).toBe(3);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const read = (n: number) => {
+      const title = Array.from({ length: n }, (_, i) => `word ${i}`).join("\n");
+      const text = `# Changelog\n\n${title}\n1.0.0 - 2024-02-30\n---\n\n_First release._\n`;
+      expect(readChangelog("CHANGELOG.md", text).sections[0]?.line).toBe(3);
+    };
+    expect(growth(read, 2_500)).toBeLessThan(LINEAR);
   });
 
   test("a heading line whose text holds the tag's delimiter is still located", () => {
