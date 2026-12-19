@@ -39,7 +39,7 @@ const cells = (line: string) =>
     .map((cell) => cell.trim());
 
 /** Body rows of every table whose first header cell is `first`. */
-function tableRows(text: string, first: string): string[][] {
+export function tableRows(text: string, first: string): string[][] {
   const rows: string[][] = [];
   let inside = false;
   for (const line of text.split("\n")) {

@@ -741,10 +741,15 @@ areas:
   # by path, but the portable declarations under packages/protocol must still
   # reproduce it: an edit here selects the contract check, so a contract change
   # made on this side alone fails the same comparison as one made in the package.
+  # The test-only controller map is joined to the registry and to the
+  # independent contract cases by the same tests, so an edit to either selects
+  # them too. The isolation assertion scans every file under packages/ and
+  # plugin/, so it also runs as a fast gate stage on every change
+  # (scripts/check-controller-isolation.ts), plugin-only changes included.
   hub-protocol-frozen:
-    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    title: "Frozen hosted hub protocol documents, the controller map and the contract cases (compared with the portable declarations)"
     category: library
-    paths: ["design/hub-protocol/**"]
+    paths: ["design/hub-protocol/**", "design/hub-controllers/**", "design/hub-contract-cases/**"]
     workspace: []
     impliedBy: []
     deployTier: none
@@ -753,7 +758,7 @@ areas:
       ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
-    title: "Stand-in local harness package"
+    title: "Local harness package"
     category: library
     paths: ["packages/harness/**"]
     workspace: ["packages/harness"]
@@ -772,7 +777,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/ ./tools/design/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/ ./tools/formal/"
 
   package-app:
     title: "Stand-in hub app package"
@@ -896,14 +901,25 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake. Only the
-          drive lease vectors are replayed against the TypeScript
-          implementation (by tools/formal/); the delegated-merge vectors are
-          checked for freshness alone. Skips
-          with a warning locally when lake is absent; CI enforces freshness
-          with JIG_REQUIRE_LEAN=1 in the formal-proofs job. The hub-admission
-          vectors, whose hub has no implementation yet, are checked against
-          their safety facts instead.
+          Compiled from the Lean 4 models under formal/ by Lake. The drive
+          lease suite and the hosted Hub admission suite replay their
+          supported cases against the TypeScript implementations. The
+          delegated-merge vectors are checked for freshness. Skips with a
+          warning locally when lake is absent. CI enforces freshness with
+          JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+      - outputs: ["tools/formal/fixtures/hub-storage-quint-traces.json"]
+        source:
+          - "formal/hub/index.json"
+          - "formal/quint/hub/access.qnt"
+          - "formal/quint/hub/recovery.qnt"
+          - "tools/formal/generate-hub-storage-traces.ts"
+        command: "bun tools/formal/generate-hub-storage-traces.ts --write"
+        check: "bun tools/formal/generate-hub-storage-traces.ts --check"
+        notes: >-
+          Quint records attempted actions in deterministic counterexamples
+          for access and recovery. The input check runs without Quint. The
+          formal proof job also runs the pinned simulator and compares the
+          resulting actions with the fixture.
 
   # What the formal-proofs CI job reads, so it runs only when one of these
   # changes: the Lean and Quint models with their toolchain pin, vectors and

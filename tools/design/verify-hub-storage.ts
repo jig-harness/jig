@@ -2,6 +2,7 @@
  * Run the self-contained storage checks. Only the optional trial and
  * benchmark start an isolated local database with Docker.
  */
+import { fileURLToPath } from "node:url";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { checkStorage } from "../../design/hub-storage/check.ts";
 import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
@@ -19,12 +20,30 @@ function optionError(values: {
 async function runChecks(values: {
   trial?: boolean;
   benchmark?: boolean;
-}): Promise<void> {
+  reverse?: boolean;
+  smoke?: boolean;
+}): Promise<number> {
   await checkStorage();
   checkAuthority();
   if (values.trial) await import("../../design/hub-storage/trial/run.ts");
-  if (values.benchmark)
-    await import("../../design/hub-storage/benchmark/run.ts");
+  if (values.benchmark) {
+    // Its own process, so the build that bundles this file does not take in
+    // the hub packages the benchmark imports.
+    const runner = new URL(
+      "../../design/hub-storage/benchmark/run.ts",
+      import.meta.url,
+    );
+    return await Bun.spawn(
+      [
+        process.execPath,
+        fileURLToPath(runner),
+        ...(values.smoke ? ["--smoke"] : []),
+        ...(values.reverse ? ["--reverse"] : []),
+      ],
+      { stdout: "inherit", stderr: "inherit" },
+    ).exited;
+  }
+  return 0;
 }
 
 async function main(): Promise<number> {
@@ -44,8 +63,7 @@ async function main(): Promise<number> {
     console.error(error);
     return 2;
   }
-  await runChecks(values);
-  return 0;
+  return await runChecks(values);
 }
 
 if (import.meta.main) cli(main);

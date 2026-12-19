@@ -9,6 +9,7 @@ import { type Failure, failed, type Outcome } from "./server/outcome.ts";
 import { requestFailure, RequestRefusal } from "./server/refusal.ts";
 import {
   frameRefusal,
+  guardHostFrame,
   frameReply,
   type ReplyCorrelation,
   type ReplyFrame,
@@ -36,6 +37,7 @@ import type {
 import { readHeaders } from "./server/wire.ts";
 
 export type { Failure, Outcome } from "./server/outcome.ts";
+export { HUB_SCHEMA_VERSION } from "./storage/version.ts";
 export type {
   HostCredential,
   HostNonce,
@@ -86,11 +88,11 @@ function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
   socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
 }
 
-function refusedProtocol(
+async function refusedProtocol(
   context: DispatchContext,
   listener: HubListener,
   request?: IncomingMessage,
-): ReplyFrame {
+): Promise<ReplyFrame> {
   const correlation: ReplyCorrelation = {};
   if (request?.method) correlation.method = request.method;
   if (request && listener === "host") {
@@ -99,20 +101,26 @@ function refusedProtocol(
       if (nonce !== undefined) correlation.nonce = nonce;
     } catch (error) {
       if (!(error instanceof RequestRefusal)) {
-        return frameRefusal(
-          context,
-          listener,
-          correlation,
-          requestFailure("internal-defect", undefined, error),
+        return guardHostFrame(context, listener, correlation, (sign) =>
+          frameRefusal(
+            context,
+            listener,
+            correlation,
+            requestFailure("internal-defect", undefined, error),
+            sign,
+          ),
         );
       }
     }
   }
-  return frameRefusal(
-    context,
-    listener,
-    correlation,
-    requestFailure("invalid-request"),
+  return guardHostFrame(context, listener, correlation, (sign) =>
+    frameRefusal(
+      context,
+      listener,
+      correlation,
+      requestFailure("invalid-request"),
+      sign,
+    ),
   );
 }
 
@@ -124,15 +132,26 @@ async function requestFrame(
 ): Promise<ReplyFrame> {
   const outcome = await dispatch(context, listener, request, correlation);
   if (!outcome.ok)
-    return frameRefusal(context, listener, correlation, outcome.failure);
+    return guardHostFrame(context, listener, correlation, (sign) =>
+      frameRefusal(context, listener, correlation, outcome.failure, sign),
+    );
   try {
-    return frameReply(context, listener, correlation, outcome.value);
-  } catch (cause) {
-    return frameRefusal(
+    return await guardHostFrame(
       context,
       listener,
       correlation,
-      requestFailure("internal-defect", undefined, cause),
+      (sign) => frameReply(context, listener, correlation, outcome.value, sign),
+      outcome.value,
+    );
+  } catch (cause) {
+    return guardHostFrame(context, listener, correlation, (sign) =>
+      frameRefusal(
+        context,
+        listener,
+        correlation,
+        requestFailure("internal-defect", undefined, cause),
+        sign,
+      ),
     );
   }
 }
@@ -173,16 +192,24 @@ function listenerServer(
   );
   // Handle parser and protocol refusals before Node can emit an unsigned reply.
   server.on("clientError", (_error, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener));
+    void refusedProtocol(context, listener).then(
+      (frame) => writeRawFrame(socket, frame),
+      () => socket.destroy(),
+    );
   });
-  server.on("connect", (request, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener, request));
-  });
-  server.on("upgrade", (request, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener, request));
-  });
+  const refuseTunnel = (request: IncomingMessage, socket: Duplex) => {
+    void refusedProtocol(context, listener, request).then(
+      (frame) => writeRawFrame(socket, frame),
+      () => socket.destroy(),
+    );
+  };
+  server.on("connect", refuseTunnel);
+  server.on("upgrade", refuseTunnel);
   const expect = (request: IncomingMessage, response: ServerResponse) => {
-    writeFrame(response, refusedProtocol(context, listener, request), true);
+    void refusedProtocol(context, listener, request).then(
+      (frame) => writeFrame(response, frame, true),
+      () => response.destroy(),
+    );
   };
   server.on("checkContinue", expect);
   server.on("checkExpectation", expect);
@@ -304,6 +331,8 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     quarantineActive: options.startup.recovery.quarantineActive,
     quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,
     signer: createHubReplySigner(options.signingKey),
+    authority: options.authority,
+    refusals: { waiting: 0 },
     now,
     accepting,
     onDefect: options.onDefect,

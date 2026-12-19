@@ -15,12 +15,16 @@ import {
   identifier,
   type Mutate,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
   canonicalJson,
+  isSourcePartition,
   parseStoredJson,
   repoPartition,
   trackerPartition,
@@ -135,8 +139,10 @@ function addInvalidation(
     tx,
     sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
   );
-  const previous = prior ? safeInteger(prior.latest, "source_fence.latest") : 0;
-  const watermark = safeInteger(previous + 1, "next source watermark", 1);
+  const previous = prior
+    ? storedInteger(prior.latest, "source_fence.latest")
+    : 0;
+  const watermark = storedInteger(previous + 1, "next source watermark", 1);
   tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
     ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
   tx.run(
@@ -145,16 +151,27 @@ function addInvalidation(
 }
 
 function checkSourcePartition(partition: string): string {
-  if (!partition.startsWith("repo:") && !partition.startsWith("tracker:"))
+  if (!isSourcePartition(partition))
     throw new HubStorageError(
       "invalid-input",
       "expected a Hub source partition",
     );
-  return identifier(partition);
+  return partition;
 }
 
 function decodeDelivery(body: string) {
-  const value: unknown = JSON.parse(body);
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub delivery event",
+        { cause: error },
+      );
+    throw error;
+  }
   if (
     !value ||
     typeof value !== "object" ||
@@ -194,7 +211,7 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
   return (
     work && {
-      watermark: safeInteger(work.applied, "work_input.applied"),
+      watermark: storedInteger(work.applied, "work_input.applied"),
       delta: work.value_body,
     }
   );
@@ -328,9 +345,9 @@ export function sourceEvidenceMatches(
   const body = work && decodeSourceDelta(parseStoredJson(work.value_body));
   return (
     !!fence &&
-    safeInteger(fence.latest, "source_fence.latest") === watermark &&
+    storedInteger(fence.latest, "source_fence.latest") === watermark &&
     !!work &&
-    safeInteger(work.applied, "work_input.applied") === watermark &&
+    storedInteger(work.applied, "work_input.applied") === watermark &&
     body !== undefined &&
     body.trust === "trusted" &&
     backedByTrustedObservation(tx, p, target, body) &&
@@ -341,23 +358,29 @@ export function sourceEvidenceMatches(
   );
 }
 
-export function sourceOperations(db: Queries, mutate: Mutate) {
+export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
-      const next = first<{ target: string; watermark: bigint }>(
-        db,
-        sql`
-        SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
-        ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
-      );
-      return (
-        next && {
-          partition: p,
-          target: identifier(next.target),
-          watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
-        }
-      );
+      return readQuery(() => {
+        const next = first<{ target: string; watermark: bigint }>(
+          db,
+          sql`
+          SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
+          ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
+        );
+        return (
+          next && {
+            partition: p,
+            target: storedIdentifier(next.target),
+            watermark: storedInteger(
+              next.watermark,
+              "invalidation.watermark",
+              1,
+            ),
+          }
+        );
+      });
     },
 
     // A connector hint or webhook delivery keeps work ineligible until the
@@ -419,7 +442,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       };
       function recordRepeat(prior: PriorObservation) {
         if (
-          safeInteger(prior.revision, "observation.revision", 1) !==
+          storedInteger(prior.revision, "observation.revision", 1) !==
           sourceRevision
         )
           return unchanged;
@@ -521,7 +544,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         );
         if (
           !next ||
-          safeInteger(next.watermark, "invalidation.watermark", 1) !==
+          storedInteger(next.watermark, "invalidation.watermark", 1) !==
             watermark ||
           watermark !== applied + 1
         )

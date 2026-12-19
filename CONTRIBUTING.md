@@ -1067,6 +1067,21 @@ lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
 scheduler and launcher code lives in `plugin/runtime/`.
 
+The folder holds these launchers, and neither imports the other:
+
+- `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
+  copy's `jig.ts`. The `jig` command, `jig gc`, `jig doctor`, `jig upgrade` and
+  the dispatcher's jobs all start through it, and it is deleted once they have
+  moved into the standalone harness. The contracts below are its.
+- `plugin/runtime/standalone-harness.ts` starts the
+  [standalone harness](GLOSSARY.md#standalone-harness), the separately
+  installed `jig` program, and runs nothing from the plugin. It and its
+  `standalone-harness-*.ts` parts import only `node:` modules and small
+  `plugin/shared/` helpers, never anything from `packages/`. Every uncertain
+  case is a refusal with exit `4`. The harness's installer writes
+  [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
+  so a change to their form changes both sides and that page together.
+
 Installed jobs and the `jig` command execute copies of
 `plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
 imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)

@@ -11,7 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { artifactProblems, installAndRun } from "./artifact-check.ts";
+import {
+  artifactProblems,
+  EXTRA_MODULES,
+  installAndRun,
+} from "./artifact-check.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const MANIFEST = {
@@ -388,6 +392,48 @@ describe.skipIf(
     const dir = artifact(
       undefined,
       `import { spawnSync } from "node:child_process";\ntry { spawnSync("true"); } catch {}\nconsole.log(JSON.stringify({ package: "@jig/probe" }));\n`,
+    );
+    expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
+  });
+
+  test("the harness alone may import what starts a program, and nothing else more", () => {
+    const problems = (name: unknown, program: string): string =>
+      artifactProblems(
+        artifact(undefined, program, { ...MANIFEST, name }),
+      ).join("\n");
+    const starts =
+      'import { spawn } from "node:child_process";\nconsole.log(typeof spawn);\n';
+    const loads = 'console.log(typeof require("child_process").spawn);\n';
+    for (const program of [starts, loads]) {
+      expect(problems("@jig/harness", program)).toBe("");
+      for (const name of [
+        "@jig/probe",
+        "@jig/hub",
+        "@jig/dispatcher",
+        "@jig/harness-2",
+        "constructor",
+        undefined,
+      ])
+        expect(problems(name, program)).toContain("child_process; only these");
+    }
+    for (const module of ["node:net", "node:http", "node:vm", "bun:ffi"])
+      expect(
+        problems(
+          "@jig/harness",
+          `import * as extra from "${module}";\nconsole.log(extra);\n`,
+        ),
+      ).toContain(`imports ${module}`);
+    for (const { modules, reason } of EXTRA_MODULES.values()) {
+      expect(modules.length).toBeGreaterThan(0);
+      expect(reason).not.toBe("");
+    }
+  });
+
+  test("a package that may import it still starts nothing in the install test", () => {
+    const dir = artifact(
+      undefined,
+      `import { spawnSync } from "node:child_process";\ntry { spawnSync("true"); } catch {}\nconsole.log(JSON.stringify({ package: "@jig/harness" }));\n`,
+      { ...MANIFEST, name: "@jig/harness" },
     );
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
   });

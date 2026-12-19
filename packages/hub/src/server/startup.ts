@@ -1,9 +1,9 @@
-import { HUB_SCHEMA_VERSION } from "../storage/schema.ts";
 import { validDigest } from "../recovery-log/integrity.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type RecoveryCheckpoint,
 } from "../recovery-log/port.ts";
+import { HUB_SCHEMA_VERSION } from "../storage/version.ts";
 import type {
   HubAddress,
   HubAuthMode,
@@ -138,6 +138,16 @@ export function checkStartup(options: HubOptions): {
     );
   }
   checkStorageEvidence(startup, recoveryEpoch);
+  if (
+    options.authority &&
+    (options.authority.fence.instanceId !== instanceId ||
+      options.authority.fence.recoveryEpoch !== recoveryEpoch)
+  ) {
+    throw new HubStartupError(
+      "recovery-unsafe",
+      "The signing authority serves another instance or recovery epoch",
+    );
+  }
   const compatibleDigests = new Set([expected]);
   for (const digest of startup.compatiblePackageDigests ?? []) {
     const hex = digestHex(digest);

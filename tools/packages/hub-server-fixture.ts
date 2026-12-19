@@ -196,6 +196,7 @@ function options(
   packageDigest: string,
   hostPublicKey: string,
   signingKey: HubOptions["signingKey"],
+  currentSchema: number,
 ): HubOptions {
   const emptyHead = {
     seq: 0,
@@ -221,7 +222,8 @@ function options(
       expectedPackageDigest:
         scenario === "package-digest" ? "0".repeat(64) : packageDigest,
       packageDigest,
-      schemaVersion: scenario === "schema-version" ? 1 : 2,
+      schemaVersion:
+        scenario === "schema-version" ? currentSchema - 1 : currentSchema,
       recovery: {
         local: emptyHead,
         anchor:
@@ -316,10 +318,13 @@ async function main(): Promise<void> {
   const entry = pathToFileURL(
     join(import.meta.dir, "installed", "main.js"),
   ).href;
-  const { startHub } = (await import(entry)) as { startHub?: StartHub };
-  if (typeof startHub !== "function")
+  const { startHub, HUB_SCHEMA_VERSION } = (await import(entry)) as {
+    startHub?: StartHub;
+    HUB_SCHEMA_VERSION?: number;
+  };
+  if (typeof startHub !== "function" || typeof HUB_SCHEMA_VERSION !== "number")
     throw new HubFixtureError(
-      "the installed Hub package does not export startHub",
+      "the installed Hub package does not export its server and schema version",
     );
   const packageDigest = process.env.JIG_TEST_PACKAGE_DIGEST;
   const hostPublicKey = process.env.JIG_TEST_HOST_PUBLIC_KEY;
@@ -359,7 +364,13 @@ async function main(): Promise<void> {
   });
 
   const started = await startHub(
-    options(scenario, packageDigest, hostPublicKey, privateKey),
+    options(
+      scenario,
+      packageDigest,
+      hostPublicKey,
+      privateKey,
+      HUB_SCHEMA_VERSION,
+    ),
   );
   if (!started.ok) {
     console.log(

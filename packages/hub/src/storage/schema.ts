@@ -5,10 +5,14 @@ import { strict as assert } from "node:assert";
 import authority from "./migrations/0001_authority.sql" with { type: "text" };
 import inventory from "./migrations/0002_inventory.sql" with { type: "text" };
 
+import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
+
+import { HUB_SCHEMA_VERSION } from "./version.ts";
+
 const applicationId = 0x4a485542; // JHUB
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [authority, inventory];
+const migrations = [authority, inventory, recovery];
 
 function schema(db: Database) {
   return JSON.stringify(
@@ -22,16 +26,16 @@ function schema(db: Database) {
 
 // Compare the actual definitions, including partial indexes and triggers, before
 // trusting a version stamp. Each baseline comes from the preserved steps.
-export const HUB_SCHEMA_VERSION = migrations.length;
-let baselines: string[] | undefined;
-function baseline(version: number) {
-  if (baselines) return baselines[version - 1];
+let expected: string[] | undefined;
+
+function expectedSchemas(): readonly string[] {
+  if (expected !== undefined) return expected;
   using db = new Database(":memory:");
-  baselines = migrations.map((sql) => {
+  expected = migrations.map((sql) => {
     db.exec(sql);
     return schema(db);
   });
-  return baselines[version - 1];
+  return expected;
 }
 
 export function requireHubSchema(db: Database) {
@@ -39,13 +43,14 @@ export function requireHubSchema(db: Database) {
   const version = db.query("PRAGMA main.user_version").values()[0]?.[0];
   assert(Number(id) === applicationId, "foreign SQLite database");
   assert(
-    Number(version) === migrations.length,
+    Number(version) === HUB_SCHEMA_VERSION,
     "unsupported Hub schema version",
   );
-  assert(schema(db) === baseline(migrations.length), "Hub schema mismatch");
+  assert(schema(db) === expectedSchemas().at(-1), "Hub schema mismatch");
 }
 
 export function migrateHub(db: Database, beforeCommit?: () => void) {
+  const expected = expectedSchemas();
   db.exec("PRAGMA foreign_keys = ON");
   db.transaction(() => {
     const id = db
@@ -66,11 +71,11 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
         version && version >= 1 && version <= migrations.length,
         `unsupported Hub version ${version}`,
       );
-      assert(schema(db) === baseline(version), "Hub schema mismatch");
+      assert(schema(db) === expected[version - 1], "Hub schema mismatch");
     }
     for (const sql of migrations.slice(version)) db.exec(sql);
     assert(
-      schema(db) === baseline(migrations.length),
+      schema(db) === expected[migrations.length - 1],
       "Hub schema after migration mismatch",
     );
     if (version !== migrations.length) {

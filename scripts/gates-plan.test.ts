@@ -51,6 +51,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-glossary-coverage.ts",
     "bun scripts/check-no-tracker-refs.ts",
     "bun scripts/check-tracker-boundary.ts",
+    "bun scripts/check-controller-isolation.ts",
     "bun scripts/check-skill-groups.ts",
     "bun scripts/check-records-registry.ts",
     "bun scripts/check-throws.ts",
