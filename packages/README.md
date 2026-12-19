@@ -100,8 +100,11 @@ Every command ends with one of these codes, and says why on standard error as
 A release is a directory with the executable for each platform and
 `manifest.json`, the [release manifest](../GLOSSARY.md#release-manifest): the
 digest of every executable and the lockfile of the agent plugins tested with
-it, signed with an Ed25519 key. `jig install` checks the signature against the
-public key it is given, copies the release into
+it, signed with an Ed25519 key. The plugin's launcher checks the signature and
+the program's digest before it starts a release's own installer
+([how](../plugin/RECORDS.md#the-standalone-harness-installation)), so a
+program swapped into a downloaded folder never runs. `jig install` checks the
+signature against the public key it is given again, copies the release into
 `~/.jig/harness/<manifest digest>/` and writes the
 [installation record](../GLOSSARY.md#installation-record) last, so an install
 that stops half way changes nothing. A release with a lower sequence number
@@ -271,9 +274,11 @@ bun tools/packages/harness/release.ts --key <private key file> --sequence <n> \
 The first command writes the plugin as a machine installs it. The repository's
 own `plugin/` directory is refused, because it also holds the tests, which no
 installed plugin has. The sequence is a whole number from 1, higher than that
-of every release before it. The second command generates the protocol's code
-first, so it also works in a fresh checkout. It compiles the harness for this
-platform, reads no `.env` or `bunfig.toml`
+of every release before it. The second command writes into a new or empty
+folder only, and refuses any other, so it never replaces or removes a file; it
+bundles the harness in a temporary folder of its own. It generates the
+protocol's code first, so it also works in a fresh checkout. It compiles the
+harness for this platform, reads no `.env` or `bunfig.toml`
 at run time, writes the signed manifest and the public key, and publishes
 nothing. Where the release key is kept and how a release is published are not
 decided here.

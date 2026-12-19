@@ -329,12 +329,22 @@ writes the record; from then on the record says what the manifest and the
 program must be, and an install that fails leaves the previous record in place.
 
 A release is a folder with `manifest.json` and the program for each platform,
-`jig-<platform>`, which installs itself:
+`jig-<platform>`. The plugin's launcher installs it: it checks the manifest's
+signature with the key file and this platform's program against the digest the
+manifest signs, and only then starts that program's own installer, which
+checks the same again before it writes anything:
 
 ```sh
-<release>/jig-linux-x64 install --release <release> --trust-key <key file> \
+bun --no-env-file --config=<plugin folder>/runtime/bunfig.toml \
+  <plugin folder>/runtime/standalone-harness.ts \
+  --release <release> --trust-key <key file> -- \
+  install --release <release> --trust-key <key file> \
   --git <git program> --tool claude-code=<plugin folder>,<claude program>
 ```
+
+Run it from another folder than the release's: the launcher, like the
+harness, uses no file below the working directory or in a checkout, and none
+that its group or everyone can write to.
 
 Installing the same release again repairs a damaged program or manifest. An
 install never replaces a record that is itself refused, because that would

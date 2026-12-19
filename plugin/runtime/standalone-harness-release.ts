@@ -373,3 +373,45 @@ export function verifyHarness(
         `the harness ${path} has the digest ${binary.value}, and ${digest} is the one that was installed`,
       );
 }
+
+/** A downloaded release folder and the file holding the key its signer published. */
+export interface ReleaseFolder {
+  folder: string;
+  keyFile: string;
+}
+
+/**
+ * The program of a release folder nothing has installed yet, checked by this
+ * launcher before it runs: the manifest's signature with the key in
+ * `keyFile`, and this platform's program against the digest the manifest
+ * signs. The program's own installer checks the same again; this check does
+ * not trust it to, so a program swapped in the folder never runs.
+ */
+export function verifyRelease(
+  { folder, keyFile }: ReleaseFolder,
+  cwd: string,
+): Checked<VerifiedHarness> {
+  const keyText = trustedText("the release's key file", keyFile, cwd);
+  if (!keyText.ok)
+    return refused(keyText.failure.reason, keyText.failure.cause);
+  const key = readKey(keyText.value.text.trim());
+  if (!key.ok) return key;
+  const read = readShape(
+    "the release manifest",
+    join(folder, "manifest.json"),
+    cwd,
+    MANIFEST,
+  );
+  if (!read.ok) return read;
+  const { value: signed, digest: manifestDigest } = read.value;
+  const platform = `${process.platform}-${process.arch}`;
+  const path = join(folder, `jig-${platform}`);
+  const binary = trustedDigest("the release's program", path, cwd);
+  if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
+  const problem =
+    signatureProblem(signed, key.value) ??
+    buildProblem(signed.manifest, binary.value);
+  return problem === null
+    ? ok({ path, digest: binary.value, manifestDigest })
+    : refused(problem);
+}

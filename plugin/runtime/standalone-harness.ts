@@ -22,12 +22,19 @@
  * harness's own directory private to this user; keeping the ones above it
  * closed to other users is the person's part.
  *
+ * A release nothing has installed yet is started the same way with
+ * `--release <folder> --trust-key <key file>`: the launcher checks the signed
+ * manifest with that key and the folder's program against it before the
+ * program runs, so its own installer is never the only check of itself. That
+ * start has no handshake, because no record names the release yet.
+ *
  * `launcher.ts` beside this file is another program: it runs the installed
  * plugin's own `jig` command and scheduled jobs.
  *
  *   bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
  *     <plugin>/runtime/standalone-harness.ts [--require <operation,…>] \
- *     [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>] \
+ *     [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>
+ *      | --release <folder> --trust-key <key file>] \
  *     -- <harness arguments…>
  *
  * The options before the file keep the working directory's `.env` and
@@ -46,7 +53,9 @@ import {
   DIGEST,
   type NamedHarness,
   OPERATION,
+  type ReleaseFolder,
   verifyHarness,
+  verifyRelease,
 } from "./standalone-harness-release.ts";
 import {
   HANDSHAKE_MS,
@@ -67,13 +76,16 @@ const EXIT = {
 type LaunchFailure = Failure<"invalid-request"> | StartFailure;
 
 const USAGE =
-  "usage: standalone-harness.ts [--require <operation,…>] [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>] -- <harness arguments…>";
-const REINSTALL = `jig: to repair it, reinstall the tested set from a downloaded release folder: <release folder>/jig-${process.platform}-${process.arch} install --release <release folder> --trust-key <key file> --git <git program> --tool <claude-code|codex>=<plugin folder>,<its program>`;
+  "usage: standalone-harness.ts [--require <operation,…>] [--harness <path> --digest <sha256:…> --manifest <path> --key <base64> | --release <folder> --trust-key <key file>] -- <harness arguments…>";
+const REINSTALL =
+  "jig: to repair it, reinstall the tested set from a downloaded release folder: standalone-harness.ts --release <release folder> --trust-key <key file> -- install --release <release folder> --trust-key <key file> --git <git program> --tool <claude-code|codex>=<plugin folder>,<its program>";
 
 /** One start: which harness, what it must offer and what it is given. */
 export interface LaunchRequest {
   /** The harness the caller names; without one, the installation record's. */
   named?: NamedHarness;
+  /** A release folder not installed yet, whose own program runs once the launcher checked it. */
+  release?: ReleaseFolder;
   /** The protocol operations the caller needs. */
   required: readonly string[];
   /** Passed on unchanged. */
@@ -92,14 +104,18 @@ export async function launch(
   request: LaunchRequest,
   place: LaunchPlace,
 ): Promise<{ ok: true; value: number } | { ok: false; failure: StartFailure }> {
-  const { named, required, args } = request;
-  const harness = verifyHarness(named, required, place.env, place.cwd);
-  if (!harness.ok) return harness;
+  const { named, release, required, args } = request;
   const session = {
     cwd: place.cwd,
     env: harnessEnvironment(place.env),
     handshakeMs: place.handshakeMs ?? HANDSHAKE_MS,
   };
+  if (release !== undefined) {
+    const checked = verifyRelease(release, place.cwd);
+    return checked.ok ? invoke(checked.value, args, session) : checked;
+  }
+  const harness = verifyHarness(named, required, place.env, place.cwd);
+  if (!harness.ok) return harness;
   const ready = await handshake(harness.value, session);
   return ready.ok ? invoke(harness.value, args, session) : ready;
 }
@@ -118,6 +134,8 @@ function options(argv: readonly string[]) {
       digest: text,
       manifest: text,
       key: text,
+      release: text,
+      "trust-key": text,
       require: text,
     },
     strict: true,
@@ -157,6 +175,23 @@ function splitLine(
   return at < 0 ? null : { own: argv.slice(0, at), args: argv.slice(at + 1) };
 }
 
+/** The release folder the options name: none, or both of its parts given once and no installed harness named with them. */
+function releaseFolder(
+  given: ReturnType<typeof options>,
+  named: NamedHarness | undefined,
+): Outcome<ReleaseFolder | undefined, "invalid-request"> {
+  const parts = [given.release, given["trust-key"]];
+  if (parts.every((part) => part === undefined)) return ok(undefined);
+  const [folder, keyFile] = parts.map((part) =>
+    part?.length === 1 ? part[0] : undefined,
+  );
+  if (!folder || !keyFile || named !== undefined)
+    return invalid(
+      "--release and --trust-key go together, each given once, and without --harness",
+    );
+  return ok({ folder, keyFile });
+}
+
 /** The command line as a request; the harness's arguments are never read here. */
 export function parseLaunch(
   argv: readonly string[],
@@ -172,6 +207,8 @@ export function parseLaunch(
   if (!parsed.ok) return parsed;
   const named = namedHarness(parsed.value);
   if (!named.ok) return named;
+  const release = releaseFolder(parsed.value, named.value);
+  if (!release.ok) return release;
   const required = (parsed.value.require ?? []).flatMap((list) =>
     list.split(","),
   );
@@ -180,6 +217,7 @@ export function parseLaunch(
     return invalid(`--require names no operation: ${JSON.stringify(unknown)}`);
   return ok({
     ...(named.value === undefined ? {} : { named: named.value }),
+    ...(release.value === undefined ? {} : { release: release.value }),
     required,
     args: line.args,
   });

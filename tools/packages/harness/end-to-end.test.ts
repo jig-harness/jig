@@ -982,6 +982,42 @@ describe.skipIf(
       expect(existsSync(bare.recordFile)).toBe(false);
     });
 
+    test("installs a release folder only once it checked the folder itself", async () => {
+      const home = newHome(suite, "launcher-install");
+      const release = suite.release;
+      const checked = ["--release", release, "--trust-key"];
+      const ran = await launch(home, installArgs(suite, release), [
+        ...checked,
+        join(release, "release.pub"),
+      ]);
+      expectSpawnExit(ran, 0, "an install through the launcher");
+      expect(home.record().harness.digest).toBe(
+        installed.record().harness.digest,
+      );
+    });
+
+    test("never runs a program a release folder holds in place of the signed one", async () => {
+      const release = join(suite.scratch, "releases", "swapped");
+      mkdirSync(release, { recursive: true });
+      for (const file of ["manifest.json", "release.pub"])
+        writeFileSync(
+          join(release, file),
+          readFileSync(join(suite.release, file)),
+          { mode: 0o644 },
+        );
+      const marker = join(release, "ran");
+      const program = join(release, `jig-${process.platform}-${process.arch}`);
+      writeFileSync(program, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+      const home = newHome(suite, "launcher-swapped");
+      const ran = await launch(home, installArgs(suite, release), [
+        ...["--release", release, "--trust-key"],
+        join(release, "release.pub"),
+      ]);
+      expectRefused(ran, 4, "names another harness build");
+      expect(existsSync(marker)).toBe(false);
+      expect(existsSync(home.recordFile)).toBe(false);
+    });
+
     test("a record of another build starts nothing", async () => {
       const home = await installInto(suite, "launched-altered");
       editRecord(home, (record) => ({

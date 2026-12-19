@@ -1,7 +1,13 @@
 // What a release is never made from, as its maker is told on the command line.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -41,4 +47,23 @@ test.each([
   );
   expectSpawnExit(ran, 2, reason);
   expect(ran.stderr).toContain(reason);
+});
+
+test("a folder that holds anything is refused, and what it holds stays", async () => {
+  const out = join(scratch, "used");
+  const kept = join(out, "dist", "kept.txt");
+  mkdirSync(join(out, "dist"), { recursive: true });
+  writeFileSync(kept, "a person's file\n");
+  const ran = await runProgram(
+    process.execPath,
+    [
+      "--no-env-file",
+      join(import.meta.dir, "release.ts"),
+      ...["--key", key, "--out", out, "--sequence", "1"],
+    ],
+    { cwd: scratch, env: { PATH: process.env.PATH ?? "", HOME: scratch } },
+  );
+  expectSpawnExit(ran, 2, "a used output folder");
+  expect(ran.stderr).toContain("is not empty");
+  expect(existsSync(kept)).toBe(true);
 });

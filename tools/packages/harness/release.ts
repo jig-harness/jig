@@ -1,8 +1,8 @@
 // Scope: making a release of the standalone harness: the package's
 // bundle compiled into one executable for this platform, and the manifest
 // that says which agent plugins were tested with it, signed with the key file
-// it is given. It writes a directory that `jig install` reads, and publishes
-// nothing.
+// it is given. It writes a new or empty directory that `jig install` reads,
+// never replaces or removes a file there, and publishes nothing.
 //
 //   bun tools/packages/harness/release.ts --key <private key file> \
 //     --sequence <n> --out <directory> [--tool <id>=<plugin root>]...
@@ -13,12 +13,16 @@ import {
   sign,
 } from "node:crypto";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { isRecord } from "../../../lib/record.ts";
@@ -155,18 +159,35 @@ export interface ReleaseRequest {
   readonly tools: readonly LockedTool[];
 }
 
-/** Builds, compiles and signs a release into `out`; returns its manifest. */
+/** Refuses an output folder that holds anything, so a release never replaces or removes a file. */
+function freshFolder(out: string): void {
+  if (existsSync(out) && readdirSync(out).length > 0)
+    throw new ReleaseError(
+      `${out} is not empty; a release is written into a new or empty folder`,
+    );
+  mkdirSync(out, { recursive: true });
+}
+
+/** Compiles the harness into `program`, bundling it in a folder of its own that is removed after. */
+async function compileInto(root: string, program: string): Promise<void> {
+  const dist = mkdtempSync(join(tmpdir(), "jig-harness-bundle-"));
+  try {
+    await buildPackage(root, PACKAGE, dist);
+    compileHarness(dist, program);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+}
+
+/** Builds, compiles and signs a release into the new or empty folder `out`; returns its manifest. */
 export async function makeRelease(
   request: ReleaseRequest,
 ): Promise<ReleaseManifest> {
   const { root, out, key, sequence, tools } = request;
-  const dist = join(out, "dist");
-  mkdirSync(out, { recursive: true });
+  freshFolder(out);
   generateProtocol(root);
-  await buildPackage(root, PACKAGE, dist);
   const program = join(out, buildName());
-  compileHarness(dist, program);
-  rmSync(dist, { recursive: true });
+  await compileInto(root, program);
   const manifest: ReleaseManifest = {
     sequence,
     protocolVersion: PROTOCOL,
@@ -179,8 +200,14 @@ export async function makeRelease(
     },
     tools,
   };
-  writeFileSync(join(out, "manifest.json"), signedManifest(manifest, key));
-  writeFileSync(join(out, "release.pub"), `${signerOf(key).text}\n`);
+  // Nobody but the maker may change what a launcher checks before it runs.
+  chmodSync(program, 0o755);
+  writeFileSync(join(out, "manifest.json"), signedManifest(manifest, key), {
+    mode: 0o644,
+  });
+  writeFileSync(join(out, "release.pub"), `${signerOf(key).text}\n`, {
+    mode: 0o644,
+  });
   return manifest;
 }
 

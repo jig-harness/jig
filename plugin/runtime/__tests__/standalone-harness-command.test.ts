@@ -17,7 +17,6 @@ import {
   type Installation,
   install,
   ON_WINDOWS,
-  PLATFORM,
   removeInstallations,
   sha256,
 } from "./standalone-harness-fixture.ts";
@@ -147,7 +146,7 @@ describe.skipIf(ON_WINDOWS)("the command", () => {
     );
     expect(repair).toMatch(/^jig: .*reinstall the tested set/);
     expect(repair).toContain(
-      `/jig-${PLATFORM} install --release <release folder> --trust-key `,
+      "standalone-harness.ts --release <release folder> --trust-key <key file> -- install --release <release folder> --trust-key ",
     );
     expect(rest).toEqual([""]);
     expect(home.starts).toEqual([]);
