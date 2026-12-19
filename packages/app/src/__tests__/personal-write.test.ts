@@ -323,6 +323,21 @@ test("a write is refused when the recovery record cannot be saved", async () => 
   expect(github.writes).toEqual([]);
 });
 
+test("a write is refused when the browser silently drops the recovery record", async () => {
+  const { writes, github } = await writesFixture({
+    storage: {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    },
+  });
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "refused to keep the recovery record",
+  );
+  expect(github.writes).toEqual([]);
+});
+
 test("an uncertain write is restored on the next page and blocks another send", async () => {
   const fixture = await writesFixture();
   const { writes, github } = fixture;

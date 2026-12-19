@@ -486,9 +486,11 @@ export class PersonalWrites {
       const raw = storage.getItem(OUTCOMES_KEY);
       const scopes = raw === null ? [] : (readScopes(raw, STORE) ?? []);
       const next = mergeSaved(scopes, parts, this.#touched, this.#outcomes);
-      if (next.length === 0) storage.removeItem(OUTCOMES_KEY);
-      else
-        storage.setItem(OUTCOMES_KEY, JSON.stringify({ v: 2, scopes: next }));
+      const text = next.length ? JSON.stringify({ v: 2, scopes: next }) : null;
+      if (text === null) storage.removeItem(OUTCOMES_KEY);
+      else storage.setItem(OUTCOMES_KEY, text);
+      // A browser may drop the change without an error.
+      if (storage.getItem(OUTCOMES_KEY) !== text) return false;
       this.#touched.clear();
       return true;
     } catch (error) {
