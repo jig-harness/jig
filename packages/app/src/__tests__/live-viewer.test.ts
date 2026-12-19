@@ -1,0 +1,361 @@
+import { expect, test } from "bun:test";
+import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import { readRequest, writeReply } from "@jig/protocol/binding-runtime";
+import { LiveViewer, type LiveState } from "../live-viewer.ts";
+import { desktopCommand, mergeStatus } from "../merge-evidence.ts";
+import { ViewerProtocol, type ViewerTransport } from "../protocol.ts";
+import { browser } from "./binding.ts";
+import {
+  checking,
+  firstPart,
+  heartbeat,
+  hello,
+  NOW,
+  ready,
+  scope,
+  snapshot,
+} from "./fixtures.ts";
+
+type Message = Extract<
+  NonNullable<BrowserCalls[keyof BrowserCalls]["request"]>,
+  { kind: "viewer.hello" | "viewer.snapshot" | "viewer.changes" | "work.list" }
+>;
+
+function fixture(
+  handle: (
+    message: Message,
+    signal: AbortSignal,
+  ) => Promise<Response> | Response,
+): ViewerProtocol {
+  const transport: ViewerTransport = (wire, headers, signal) => {
+    expect(headers.get("traceparent")).toMatch(
+      /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/,
+    );
+    const read = readRequest(browser, wire, {
+      versions: [1],
+      capabilities: hello.capabilities,
+    });
+    if (!read.ok) throw new Error(read.reason);
+    return Promise.resolve(handle(read.message as Message, signal));
+  };
+  return new ViewerProtocol(browser, transport);
+}
+
+function respond(
+  request: Message,
+  kind: string,
+  payload: unknown,
+  status = 200,
+): Response {
+  const reply = writeReply(browser, request.kind, {
+    kind,
+    payload,
+    v: 1,
+    id: "reply",
+    replyTo: request.id,
+  });
+  if (!reply.ok) throw new Error(reply.reason);
+  return new Response(reply.body, {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function pending(signal: AbortSignal): Promise<Response> {
+  return new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    });
+  });
+}
+
+function until(
+  viewer: LiveViewer,
+  condition: (state: LiveState) => boolean,
+): Promise<LiveState> {
+  const initial = viewer.state;
+  if (condition(initial)) return Promise.resolve(initial);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stop();
+      reject(new Error("Relay state did not arrive before the test deadline"));
+    }, 3_000);
+    const stop = viewer.subscribe((state) => {
+      if (!condition(state)) return;
+      clearTimeout(timer);
+      stop();
+      resolve(state);
+    });
+  });
+}
+
+test("a dropped split batch resumes from page one's cursor without offering its stale command", async () => {
+  let pageReads = 0;
+  let resumed = 0;
+  let continuations = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        pageReads += 1;
+        const pageOne = message.payload.pageCursor === undefined;
+        return respond(
+          message,
+          "viewer.snapshot",
+          pageOne
+            ? {
+                ...snapshot,
+                page: {
+                  ...snapshot.page,
+                  hasMore: true,
+                  nextCursor: "snapshot-next",
+                },
+              }
+            : {
+                ...snapshot,
+                cursor: "feed-later",
+                streamSeq: 21,
+                rows: [],
+              },
+        );
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      const { cursor, partIndex, batchId, waitMs } = message.payload;
+      if (waitMs) return pending(signal);
+      if (cursor === "feed-start") {
+        if (partIndex === undefined) {
+          resumed += 1;
+          return respond(message, "viewer.batch", firstPart);
+        }
+        expect(partIndex).toBe(2);
+        expect(batchId).toBe(firstPart.batchId ?? "");
+        continuations += 1;
+        if (continuations === 1)
+          return Promise.reject(new TypeError("Feed connection dropped"));
+        return respond(message, "viewer.batch", {
+          ...firstPart,
+          cursor: "feed-next",
+          streamSeq: 22,
+          batchPart: 2,
+          updates: [],
+          healthDelta: { ...snapshot.health, degradedSources: ["forge"] },
+        });
+      }
+      expect(cursor).toBe("feed-next");
+      return respond(message, "viewer.batch", {
+        ...heartbeat,
+        cursor,
+        streamSeq: 22,
+      });
+    }),
+  );
+  const phases: LiveState[] = [];
+  viewer.subscribe((state) => phases.push(state));
+  try {
+    viewer.setActive(true);
+    const state = await until(viewer, (state) => state.phase === "live");
+    expect(pageReads).toBe(2);
+    expect(resumed).toBe(2);
+    expect(continuations).toBe(2);
+    expect(state.view?.cursor).toBe("feed-next");
+    expect(state.view?.rows.get(ready.workId)).toEqual(checking);
+    expect(state.view?.health.degradedSources).toEqual(["forge"]);
+    for (const phase of phases) {
+      const row = phase.view?.rows.get(ready.workId);
+      if (!row) continue;
+      expect(
+        desktopCommand(row, phase.now, {
+          live: phase.phase === "live",
+          phone: false,
+          canOperate: true,
+        }),
+      ).toBeUndefined();
+      if (phase.view?.cursor === "feed-start")
+        expect(mergeStatus(row, phase.now)).toBe("ready");
+    }
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("narrowing a grant clears the view before a late scoped lookup arrives", async () => {
+  const activePoll = Promise.withResolvers<Message>();
+  const pollReply = Promise.withResolvers<Response>();
+  const lookup = Promise.withResolvers<Message>();
+  const listReply = Promise.withResolvers<Response>();
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "work.list") {
+        expect(message.payload.filter).toEqual({ hostIds: ["a".repeat(32)] });
+        lookup.resolve(message);
+        return listReply.promise;
+      }
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      activePoll.resolve(message);
+      return Promise.race([pollReply.promise, pending(signal)]);
+    }),
+  );
+  const wait = AbortSignal.timeout(3_000);
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const result = viewer
+      .list({ filter: { hostIds: ["a".repeat(32)] } }, wait)
+      .then(
+        () => "visible",
+        () => "discarded",
+      );
+    const [poll, request] = await Promise.all([
+      activePoll.promise,
+      lookup.promise,
+    ]);
+    pollReply.resolve(
+      respond(poll, "viewer.batch", {
+        ...heartbeat,
+        streamSeq: 21,
+        cursor: "feed-narrowed",
+        reset: true,
+        serverTimeMs: NOW + 100,
+        scopeInvalidation: { reason: "grant-narrowed" },
+      }),
+    );
+    const narrowed = await until(viewer, (state) => state.scopeEpoch > 0);
+    expect(narrowed.view).toBeUndefined();
+    expect(narrowed.authority).toBeUndefined();
+    listReply.resolve(
+      respond(request, "work.list", {
+        ...scope,
+        items: [ready],
+        page: snapshot.page,
+      }),
+    );
+    expect(await result).toBe("discarded");
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("merge readiness rejects evidence observed after the Hub clock", () => {
+  expect(mergeStatus({ ...ready, updatedAtMs: NOW + 1 }, NOW)).toBe("checking");
+});
+
+test("connection failures retain a privacy-safe diagnostic separately", async () => {
+  const viewer = new LiveViewer(fixture(() => new Response("broken input")));
+  try {
+    viewer.setActive(true);
+    const state = await until(
+      viewer,
+      (next) => next.problem !== undefined && next.phase === "offline",
+    );
+    expect(state.problem).toBe("Hub connection interrupted. (invalid-reply)");
+    expect(state.diagnostic).toBe(
+      "invalid-reply: viewer.hello: the message is not JSON",
+    );
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("invalid replies retain the binding refusal without exposing the reply", async () => {
+  const protocol = fixture(() => new Response("broken input"));
+  const request = protocol.read(
+    "viewer.hello",
+    {
+      clientKind: "browser",
+      protocolVersions: [1],
+    },
+    [],
+    new AbortController().signal,
+  );
+  await expect(request).rejects.toMatchObject({
+    cause: expect.objectContaining({ ok: false, reason: expect.any(String) }),
+  });
+});
+
+test("authorization statuses turn error envelopes into unauthorized", async () => {
+  for (const status of [401, 403]) {
+    const protocol = fixture((message) =>
+      respond(
+        message,
+        "error",
+        {
+          code: "outside-scope",
+          reason: "The caller lacks access to this operation",
+        },
+        status,
+      ),
+    );
+    await expect(
+      protocol.read(
+        "work.list",
+        {},
+        ["work.read"],
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "unauthorized" });
+  }
+});
+
+test("other error envelopes keep their code", async () => {
+  const protocol = fixture((message) =>
+    respond(
+      message,
+      "error",
+      { code: "invalid-request", reason: "The request is invalid" },
+      400,
+    ),
+  );
+  await expect(
+    protocol.read("work.list", {}, ["work.read"], new AbortController().signal),
+  ).rejects.toMatchObject({ code: "invalid-request" });
+});
+
+test("a 403 error envelope on a scoped lookup clears the view", async () => {
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
+        return hellos === 1
+          ? respond(message, "viewer.hello", hello)
+          : pending(signal);
+      }
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "work.list")
+        return respond(
+          message,
+          "error",
+          {
+            code: "outside-scope",
+            reason: "The caller lacks access to this operation",
+          },
+          403,
+        );
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const outcome = await viewer.list({}, new AbortController().signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(outcome).toMatchObject({ code: "unauthorized" });
+    const cleared = await until(
+      viewer,
+      (state) => state.authority === undefined && state.view === undefined,
+    );
+    expect(cleared.problem).toBe("Hub authorization changed. (unauthorized)");
+  } finally {
+    viewer.dispose();
+  }
+});

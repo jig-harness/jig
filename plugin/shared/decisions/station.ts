@@ -148,7 +148,7 @@ export const STATION_OPTIONS: Readonly<
   clear: {
     name: "Clear the record",
     summary:
-      "The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again.",
+      "The dispatcher clears the stuck launch record, as `jig dispatch clear` does on `main`'s release, which frees its slot; a later tick may start its stage again.",
     pay: ["A session the record still describes is no longer tracked."],
   },
   start: {

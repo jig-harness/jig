@@ -83,7 +83,7 @@ host writes the end.
 
 | Outcome | Run | Meaning |
 | --- | --- | --- |
-| `done` | `tick` | The follow-up's session recorded its result as done (`jig dispatch result`): the follow-up is finished, and nothing starts it again. |
+| `done` | `tick` | The follow-up's session recorded its result as done (`jig dispatch result` on `main`'s release): the follow-up is finished, and nothing starts it again. |
 | `failed` | `tick` | The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or a dispatcher's recovery releases it once. |
 | `running` | `manual` | A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it. |
 | `done` | `manual` | A person's run finished its last act (`marker.ts done`): the follow-up is finished. |

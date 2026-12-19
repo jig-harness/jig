@@ -36,7 +36,7 @@ export const FOLLOWUP_OUTCOMES = {
   tick: {
     done: {
       meaning:
-        "The follow-up's session recorded its result as done (`jig dispatch result`): the follow-up is finished, and nothing starts it again.",
+        "The follow-up's session recorded its result as done (`jig dispatch result` on `main`'s release): the follow-up is finished, and nothing starts it again.",
     },
     failed: {
       meaning:

@@ -6,9 +6,8 @@
  *
  * This module is the pure half: the ledger's shape, how it is rendered into
  * a comment body within the forge's size limit and parsed back, the
- * append-only takeover claim (a claim of the shared forge-claims module,
- * `shared/records/forge-claims.ts`), which comments are trusted, and how a
- * ledger seeds a clone's state. `ledger-forge.ts` reads and writes the comments;
+ * append-only takeover claim (`ledger-claims.ts`), which comments are
+ * trusted, and how a ledger seeds a clone's state. `ledger-forge.ts` reads and writes the comments;
  * `ledger-mirror.ts` writes the ledger from the state at each round boundary,
  * park and takeover; `lib/driver/ledger.ts` seeds, admits and arbitrates.
  *
@@ -32,21 +31,11 @@ export { FORGE_BODY_LIMIT } from "../../../../../shared/records/comment-limit.ts
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redact, redactStrings } from "../../../../../shared/redact.ts";
 export { redact, redactStrings } from "../../../../../shared/redact.ts";
-import { failed, ok, type Outcome } from "../../../../../shared/outcome.ts";
 import {
   encode,
   markerText,
   readEnvelope,
 } from "../../../../../shared/records/envelope.ts";
-import {
-  arbitrate,
-  type Claim,
-  type ClaimKind,
-  type ClaimRecord,
-  type ClaimRule,
-  claimBody,
-  readClaim,
-} from "../../../../../shared/records/forge-claims.ts";
 import {
   localWriter,
   type Writer,
@@ -55,7 +44,7 @@ import {
   isTrustedAuthor,
   type VerifiedAuthor,
 } from "../../../../../shared/trusted-authors.ts";
-import { stallThresholdMs } from "../doctor.ts";
+import { matches } from "../../../../../shared/shapes.ts";
 import { heldFromLedger } from "./ledger-held.ts";
 export { heldFromLedger } from "./ledger-held.ts";
 import {
@@ -129,8 +118,27 @@ import {
   opensWith,
 } from "./ledger-activity.ts";
 export { LEDGER_MARKER, opensWith } from "./ledger-activity.ts";
-export const CLAIM_MARKER = "<!-- drive-pr-takeover-claim -->";
-const CLAIM_DATA = "drive-pr-takeover-claim-data";
+import {
+  CLAIM_MARKER,
+  type ClaimComment,
+  newerClaim,
+  parseClaim,
+} from "./ledger-claims.ts";
+export {
+  CLAIM_MARKER,
+  type ClaimComment,
+  TAKEOVER_CLAIM,
+  type TakeoverClaim,
+  claimComment,
+  claimFloor,
+  claimRule,
+  effectiveClaims,
+  newerClaim,
+  parseClaim,
+  renderClaim,
+  takeoverKey,
+  takeoverOf,
+} from "./ledger-claims.ts";
 
 /** The ledger's kind in the records registry (`shared/records/registry.ts`). */
 export const LEDGER_KIND = "drive-ledger";
@@ -159,12 +167,6 @@ import {
   OPERATOR_STOP_LEDGER_VERSION,
   writtenVersion,
 } from "./ledger-version.ts";
-import { matches } from "../../../../../shared/shapes.ts";
-import {
-  TAKEOVER_GENERATION_SHAPE,
-  TAKEOVER_LEGACY_SHAPE,
-  TAKEOVER_PAYLOAD_SHAPE,
-} from "../../../../../shared/records/forge-claim-shapes.ts";
 
 /** Its round records are telemetry for the dashboard (`ledger-rounds.ts`), and its bounded transport retry counts (`deadline-retries.ts`). */
 export interface Ledger
@@ -220,14 +222,6 @@ export type ParsedLedger =
   | { kind: "ledger"; ledger: Ledger }
   | { kind: "unknown-version"; version: unknown }
   | { kind: "malformed"; reason: string };
-
-export interface TakeoverClaim {
-  actor: string;
-  clone: string;
-  /** The ledger generation the claimant read before claiming. */
-  generation: number;
-  at: string;
-}
 
 /** The ledger a state renders to, before any size cut. */
 export function ledgerFromState(
@@ -381,11 +375,24 @@ function ciEventLines(actions: readonly CiAction[] | undefined): string[] {
     .flatMap((e) => ["", `CI ${e.action}: ${summaryText(e.detail)}`]);
 }
 
+/** Why a driver that ended kept its locks, when its running ledger says so. */
+export function retainedReason(
+  driver: Pick<LedgerDriver, "state" | "retained">,
+): string | null {
+  return driver.state === "running" &&
+    typeof driver.retained === "string" &&
+    driver.retained !== ""
+    ? driver.retained
+    : null;
+}
+
 function driverSummary(l: Ledger): string {
   const d = l.driver;
   const state =
     d.state === "running"
-      ? "running"
+      ? retainedReason(d) === null
+        ? "running"
+        : "ended with its locks kept"
       : `stopped${d.exit === undefined ? "" : ` (exit ${d.exit})`}`;
   return `Round ${l.round}, phase \`${l.phase === "" ? "unset" : l.phase}\` · driver \`${d.actor}\` ${state}, last heartbeat ${d.heartbeat} · ${l.parked.length} parked, ${l.held.length} held, ${l.takeovers.length} takeover(s)`;
 }
@@ -414,10 +421,16 @@ function ledgerBody(l: Ledger, writer: Writer): string {
   const d = l.driver;
   const lines = [
     LEDGER_MARKER,
-    `**Drive ledger** · \`drive-pr-ledger\` v${l.ledgerVersion} · generation ${l.generation}. Written by the drive at each round boundary, park and takeover; an edit here is overwritten.`,
+    `**Drive ledger** · \`drive-pr-ledger\` v${l.ledgerVersion} · generation ${l.generation}. Written by the drive at each round boundary, park and takeover, its heartbeat every few minutes; an edit here is overwritten.`,
     "",
     driverSummary(l),
   ];
+  const retained = retainedReason(d);
+  if (retained !== null)
+    lines.push(
+      "",
+      `Its driver ended and kept its locks: ${summaryText(retained)}.`,
+    );
   if (d.personStop !== undefined)
     lines.push("", stopSummary(d.personStop, d.state));
   for (const s of stopSummaries(l.events, d)) lines.push("", summaryText(s));
@@ -594,100 +607,6 @@ export function parseLedger(body: string): ParsedLedger | null {
   return { kind: "ledger", ledger };
 }
 
-/** The takeover claim's key: the ledger generation its claimant read. */
-export function takeoverKey(generation: number): string {
-  return `takeover:${generation}`;
-}
-
-const CLAIM_TEXT =
-  "**Drive claim** · `drive-pr-takeover-claim` · a driver in another clone claims the drive of this pull request: a takeover from a driver whose ledger heartbeat is older than the lease window, or a start where no driver of that clone held it. Of the claims on one ledger generation the earliest wins; a driver that finds a newer claim than its own stops at its next round boundary.";
-
-/**
- * Why a takeover claim's record is not one, or `null` when it is: its payload
- * fits `TAKEOVER_PAYLOAD_SHAPE`, and its key is its generation's.
- */
-function takeoverFault(r: ClaimRecord): string | null {
-  if (!matches(TAKEOVER_PAYLOAD_SHAPE, r.payload))
-    return "it names no actor and clone";
-  return matches(TAKEOVER_GENERATION_SHAPE, r.generation) &&
-    r.key === takeoverKey(r.generation)
-    ? null
-    : `its key ${r.key} is not its generation's`;
-}
-
-/** A claim written before claims carried the envelope: its data block holds the claim alone. */
-function legacyClaim(body: string): Outcome<ClaimRecord, "unreadable"> | null {
-  const raw = markerText(body, CLAIM_DATA);
-  if (!raw.ok) return null;
-  let v: unknown;
-  try {
-    v = JSON.parse(raw.value);
-  } catch {
-    return failed("unreadable", "a takeover claim's data is not JSON");
-  }
-  if (!matches(TAKEOVER_LEGACY_SHAPE, v)) return null;
-  return ok({
-    key: takeoverKey(v.generation),
-    generation: v.generation,
-    at: v.at,
-    payload: { actor: v.actor, clone: v.clone },
-    legacy: true,
-  });
-}
-
-/**
- * The takeover claim as a kind of forge claim: the earliest trusted claim on
- * a ledger generation wins, and one made more than the lease window after a
- * winner whose owner never wrote the ledger replaces it (`claimRule`).
- */
-export const TAKEOVER_CLAIM: ClaimKind = {
-  name: "drive-takeover-claim",
-  opens: CLAIM_MARKER,
-  data: `<!-- ${CLAIM_DATA}`,
-  shape: takeoverFault,
-  legacy: legacyClaim,
-};
-
-/** The rule the takeover claims are decided by: the lease window is the lapse window. */
-export function claimRule(): ClaimRule {
-  return { lapseMs: stallThresholdMs() };
-}
-
-/** The append-only takeover claim's comment body. `writer` is the envelope's. */
-export function renderClaim(
-  claim: TakeoverClaim,
-  writer: Writer = localWriter("forge"),
-): string {
-  return `${claimBody(TAKEOVER_CLAIM, {
-    key: takeoverKey(claim.generation),
-    generation: claim.generation,
-    writer,
-    at: claim.at,
-    payload: { actor: claim.actor, clone: claim.clone },
-    text: `\n${CLAIM_TEXT}`,
-  })}\n`;
-}
-
-/** The takeover claim a read claim record is. */
-export function takeoverOf(r: ClaimRecord): TakeoverClaim {
-  return {
-    actor: String(r.payload.actor),
-    clone: String(r.payload.clone),
-    generation: r.generation ?? 0,
-    at: r.at,
-  };
-}
-
-/** A trusted takeover claim the forge-claims module read, as the ledger carries it. */
-export function claimComment(c: Claim): ClaimComment {
-  return { id: c.id, claim: takeoverOf(c) };
-}
-
-export function parseClaim(body: string): TakeoverClaim | null {
-  const read = readClaim(TAKEOVER_CLAIM, body);
-  return read?.ok === true ? takeoverOf(read.value) : null;
-}
-
 /** One issue comment, as far as the ledger reads it. */
 export interface ForgeComment extends VerifiedAuthor {
   id: number;
@@ -695,11 +614,6 @@ export interface ForgeComment extends VerifiedAuthor {
   association: string;
   updatedAt: string;
   body: string;
-}
-
-export interface ClaimComment {
-  id: number;
-  claim: TakeoverClaim;
 }
 
 /** What the comments on a pull request say about its drive. */
@@ -806,62 +720,6 @@ export function snapshotFrom(
   };
 }
 
-/**
- * The claims in force, by the forge-claims rule: of the claims on one ledger
- * generation, the earliest (lowest id) wins and every later one has stood
- * down, so it counts for nothing. A winner whose owner never wrote the ledger
- * past that generation is abandoned (its seeding failed, or it died before
- * its first write): a claim on the same generation posted more than the
- * lease window after it (`stallThresholdMs`) wins in its place, so an
- * abandoned claim never holds the drive for good.
- */
-export function effectiveClaims(
-  claims: readonly ClaimComment[],
-): ClaimComment[] {
-  const weighed = claims.map((c) => ({
-    id: c.id,
-    key: takeoverKey(c.claim.generation),
-    generation: c.claim.generation,
-    at: c.claim.at,
-    comment: c,
-  }));
-  return arbitrate(weighed, claimRule()).map((c) => c.comment);
-}
-
-/**
- * The claim that ends this driver's drive: one in force, from another
- * clone, newer than `floor` (this driver's own claim, or the newest claim
- * in force when it started); or, when this driver took the drive by its own
- * claim (`own`), a rival's earlier claim on the same generation, which won
- * even if the read after posting did not show it yet. `own` is counted
- * whether or not the listing shows it, so a rival it beat never reads as in
- * force.
- */
-export function newerClaim(
-  claims: readonly ClaimComment[],
-  floor: number,
-  ownClone: string,
-  own: ClaimComment | null = null,
-): ClaimComment | null {
-  const all =
-    own === null || claims.some((c) => c.id === own.id)
-      ? claims
-      : [...claims, own];
-  const inForce = effectiveClaims(all);
-  const beaten = inForce.find(
-    (c) =>
-      own !== null &&
-      c.claim.generation === own.claim.generation &&
-      c.id !== own.id &&
-      c.claim.clone !== ownClone,
-  );
-  return (
-    beaten ??
-    inForce.find((c) => c.id > floor && c.claim.clone !== ownClone) ??
-    null
-  );
-}
-
 /** The driver a stop or a recovery means to mark stopped. */
 export interface StoppedDriver {
   actor: string;
@@ -915,11 +773,6 @@ function mayMarkDriver(
 ): boolean {
   if (driver.state === "running") return true;
   return allowStopped && who.started !== "" && driver.started === who.started;
-}
-
-/** The highest id among the claims in force, `0` for none. */
-export function claimFloor(claims: readonly ClaimComment[]): number {
-  return effectiveClaims(claims).reduce((max, c) => Math.max(max, c.id), 0);
 }
 
 /**

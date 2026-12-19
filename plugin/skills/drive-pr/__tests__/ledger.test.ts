@@ -614,6 +614,28 @@ describe("takeover claims", () => {
     );
     expect(effectiveClaims(snap.claims).map((c) => c.id)).toEqual([300]);
   });
+
+  it("lapses an abandoned winner after the beats it declared, not after the beats of the claim that follows", () => {
+    const at = (clone: string, iso: string, beatSeconds?: number): string =>
+      renderClaim({
+        actor: ACTOR_A,
+        clone,
+        generation: 4,
+        at: iso,
+        ...(beatSeconds === undefined ? {} : { beatSeconds }),
+      });
+    const claims = (beatSeconds?: number) =>
+      snapshotFrom(
+        [
+          comment(150, at("clone-b", "2026-10-01T12:00:00.000Z", beatSeconds)),
+          comment(200, at("clone-c", "2026-10-01T12:08:00.000Z", 180)),
+          comment(300, at("clone-d", "2026-10-01T12:10:00.000Z", 180)),
+        ],
+        null,
+      ).claims;
+    expect(effectiveClaims(claims(180)).map((c) => c.id)).toEqual([300]);
+    expect(effectiveClaims(claims()).map((c) => c.id)).toEqual([150]);
+  });
 });
 
 describe("seeding", () => {

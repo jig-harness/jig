@@ -674,7 +674,7 @@ coordinating session of `/jig:do-epic` may exercise the exact same standing
 grant as `/jig:orchestrate`:
 
 - Identical closed list of mechanical recoveries: `rearm` of a transiently
-  stopped re-armable drive (verified against `jig dispatch line --json` with no
+  stopped re-armable drive (verified against `main`'s release `jig dispatch line --json` with no
   needs on that PR and a fresh repo read), **Release the claim** on a stalled
   pickup with no PR and null question, and **Run it again** on a failed
   follow-up with null question.

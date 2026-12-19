@@ -68,7 +68,13 @@ const ENVELOPE = ["kind", "v", "key", "writer", "at", "generation"];
 describe("the forge claims' writers", () => {
   it("write only the takeover claim's listed fields, all of them", () => {
     const body = renderClaim(
-      { actor: "wt-bbbbbbbbbbbbbbbb", clone: "clone-b", generation: 4, at: AT },
+      {
+        actor: "wt-bbbbbbbbbbbbbbbb",
+        clone: "clone-b",
+        generation: 4,
+        at: AT,
+        beatSeconds: 180,
+      },
       WRITER,
     );
     const data = markerText(body, "drive-pr-takeover-claim-data");
