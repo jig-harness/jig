@@ -3517,8 +3517,8 @@ make, use the entry's term instead.
   publish to a repository or tracker namespace: people working locally with
   no hub, or one *hub instance* at an *authority generation*. It lives in a
   protected, append-only registry repository the source's owner controls,
-  outside every checkout, and every entry point verifies it before
-  publishing. See [who may publish](design/hosted-hub.md#who-may-publish).
+  outside every checkout. Publication entry points must verify it before
+  publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one

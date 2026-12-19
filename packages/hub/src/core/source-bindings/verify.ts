@@ -46,6 +46,7 @@ export interface SubjectState {
   binding: VerifiedBinding;
   path: string;
   head: string;
+  chain: readonly string[];
   latest: ModeRecord | null;
   /** The digest of the record's latest version, null when it never existed. */
   recordDigest: string | null;
@@ -164,6 +165,7 @@ export async function readSubject(
     binding,
     path,
     head,
+    chain,
     latest: records.at(-1) ?? null,
     recordDigest: recordVersions.at(-1)?.digest ?? null,
     declarationDigest: declarationVersions.at(-1)?.digest ?? null,

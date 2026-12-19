@@ -23,13 +23,14 @@ import {
 async function race(
   store: GitRefStore,
   subjects: [SourceSubject, SourceSubject],
+  secondInstance = "hub-b",
 ): Promise<(VerifiedBinding | Refusal)[]> {
   const gated = racing(store, 2);
   const clock = manualClock();
   return Promise.all(
     subjects.map((subject, index) =>
       service(gated, clock).activate(subject, {
-        instanceId: index === 0 ? "hub-a" : "hub-b",
+        instanceId: index === 0 ? "hub-a" : secondInstance,
         unresolvedSends: 0,
       }),
     ),
@@ -72,6 +73,15 @@ describe("concurrent first activation yields exactly one conditional winner", ()
   test("two contenders for one repository: one wins, the loser fails closed and observes the winner", async () => {
     const store = await seededStore();
     await expectOneWinner(await race(store, [REPO, REPO]), REPO, store);
+  });
+
+  test("contenders for the same instance still have exactly one winner", async () => {
+    const store = await seededStore();
+    await expectOneWinner(
+      await race(store, [REPO, REPO], "hub-a"),
+      REPO,
+      store,
+    );
   });
 
   test("two contenders for one tracker namespace: one wins, the loser observes the winner", async () => {

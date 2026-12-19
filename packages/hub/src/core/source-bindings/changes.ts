@@ -211,7 +211,7 @@ async function swap(
   state: SubjectState,
   next: ModeRecord,
   message: string,
-): Promise<SwapAnswer> {
+): Promise<{ commit: string; answer: SwapAnswer }> {
   const pass = newPass(registry);
   const commit = await writeRecord(registry, pass, state, next, message);
   const swapped = await write(pass, () =>
@@ -222,11 +222,13 @@ async function swap(
       refuse(
         `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
       );
-    return { failed: messageOf(swapped.error) };
+    return { commit, answer: { failed: messageOf(swapped.error) } };
   }
-  return swapped.value === "updated" || swapped.value === "conflict"
-    ? swapped.value
-    : { failed: "a malformed answer" };
+  const answer =
+    swapped.value === "updated" || swapped.value === "conflict"
+      ? swapped.value
+      : { failed: "a malformed answer" };
+  return { commit, answer };
 }
 
 /** Applies `change` to `subject`, verified before and read back after. */
@@ -240,10 +242,20 @@ export async function applyChange(
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const next = change.plan(state, registry.nowMs());
     const message = `${change.describe}: ${state.path} at generation ${next.authorityGeneration}`;
-    const outcome = await swap(registry, state, next, message);
+    const { commit, answer: outcome } = await swap(
+      registry,
+      state,
+      next,
+      `${message}\n\nAttempt: ${crypto.randomUUID()}`,
+    );
     lastFailure = typeof outcome === "object" ? outcome.failed : null;
     const after = await readSubject(registry, subject);
-    if (landed(after.binding, next)) return after.binding;
+    if (
+      outcome !== "conflict" &&
+      after.chain.includes(commit) &&
+      landed(after.binding, next)
+    )
+      return after.binding;
     if (outcome === "updated")
       refuse(
         "readback-mismatch: the update landed but the binding read back differs",

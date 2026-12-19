@@ -45,6 +45,10 @@ export async function firstParentChain(
       isCommit,
       "history-unreadable",
     );
+    if (commit.parents.length > 1)
+      refuse(
+        `history-disputed: registry commit ${current} has multiple parents`,
+      );
     oid = commit.parents[0];
   }
   return chain.reverse();
@@ -115,6 +119,15 @@ const TRANSITION_RULES: readonly Rule[] = [
       previous.mode === "managed" &&
       next.mode === "unmanaged" &&
       next.drainedRemoval === undefined,
+  },
+  {
+    problem: "records a drain outside the binding transition",
+    broken: (previous, next) =>
+      previous.mode === "managed" &&
+      next.mode === "unmanaged" &&
+      next.drainedRemoval !== undefined &&
+      (next.drainedRemoval.drainedAtMs < previous.updatedAtMs ||
+        next.drainedRemoval.drainedAtMs > next.updatedAtMs),
   },
   {
     problem: "moves the update time back",
