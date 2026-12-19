@@ -207,6 +207,35 @@ test("jig hub watch stores the last part's sequence, so a later split cannot reu
   expect(result.file).toBe(COMMITTED);
 });
 
+const single = (streamSeq: number, extra: Partial<Part> = {}): Part => {
+  const { batchId: _id, batchPart: _part, batchTotal: _total, ...rest } = part1;
+  return { ...rest, streamSeq, cursor: COMMITTED, ...extra };
+};
+
+for (const [name, next] of [
+  ["changes at the committed sequence", single(1402)],
+  ["a reply below the committed sequence", single(1401, { updates: [] })],
+] as const)
+  test(`both clients refuse ${name}`, async () => {
+    const result = await watchScript([[part1, part2], [next]]);
+    expect(result.error).toMatchObject({
+      payload: { code: "internal-defect" },
+    });
+    expect(result.records.map(sequenceOf)).toEqual([1401, 1402]);
+    expect(result.file).toBe(COMMITTED);
+    const view = commit([part1, part2]);
+    expect(() => commit([next], view)).toThrow("feed-sequence");
+  });
+
+test("both clients accept an empty reply at the committed sequence", async () => {
+  const empty = single(1402, { updates: [] });
+  const result = await watchScript([[part1, part2], [empty]]);
+  expect(result.error).toBeUndefined();
+  expect(result.cursors).toEqual([START, COMMITTED, COMMITTED]);
+  const view = commit([part1, part2]);
+  expect(commit([empty], view).streamSeq).toBe(1402);
+});
+
 const base = (): CommittedView => ({
   cursor: START,
   streamSeq: 1400,
@@ -319,6 +348,10 @@ const APP_BROKEN: [string, Part[]][] = [
   [
     "a part 1 equal to the committed sequence",
     [withSeq(part1, 1400), withSeq(part2, 1401)],
+  ],
+  [
+    "an empty part 1 equal to the committed sequence",
+    [withSeq(part1, 1400, { updates: [] }), withSeq(part2, 1401)],
   ],
 ];
 

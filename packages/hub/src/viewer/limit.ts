@@ -3,66 +3,92 @@ import { refuse, type ViewerFailure } from "../core/viewer/ports.ts";
 const WINDOW_MS = 60_000;
 const REQUESTS_PER_WINDOW = 240;
 const CONCURRENT_REQUESTS = 128;
-const MAX_ACTIVE_VIEWERS = 4096;
+const CONCURRENT_PER_VIEWER = 24;
 // Only a change poll is held for up to 30 seconds. Bounding the slots all polls
 // may take leaves the rest to other requests, operator requests included.
-const POLL_SLOTS = 96;
-const POLL_SLOTS_PER_VIEWER = 8;
-const POLL_RETRY_MS = 2_000;
+const CONCURRENT_POLLS = 96;
+const CONCURRENT_POLLS_PER_VIEWER = 8;
+const BUSY_RETRY_MS = 2_000;
+const MAX_ACTIVE_VIEWERS = 4096;
 
 type RateWindow = { started: number; count: number };
+type Held = { requests: number; polls: number };
 
 function pruneExpired(windows: Map<string, RateWindow>, now: number): void {
   for (const [id, window] of windows)
     if (window.started + WINDOW_MS <= now) windows.delete(id);
 }
 
-const retryable = (
+const refuseFor = (
+  retryMs: number,
   code: "hub-busy" | "rate-limited",
   reason: string,
-  retryMs: number,
 ): ViewerFailure => ({ ...refuse(code, reason), retryMs });
 
-/** Counts held change polls in total and for each viewer. */
-function pollShares() {
-  const perViewer = new Map<string, number>();
-  let total = 0;
-  return {
-    refusal(principal: string): ViewerFailure | undefined {
-      if ((perViewer.get(principal) ?? 0) >= POLL_SLOTS_PER_VIEWER)
-        return retryable(
-          "rate-limited",
-          "This viewer holds too many change polls.",
-          POLL_RETRY_MS,
-        );
-      if (total >= POLL_SLOTS)
-        return retryable(
+/** The slots held in total and by each viewer. A viewer holding none has no entry. */
+function slots() {
+  const total: Held = { requests: 0, polls: 0 };
+  const viewers = new Map<string, Held>();
+
+  function refusePoll(own: Held | undefined): ViewerFailure | undefined {
+    if (own !== undefined && own.polls >= CONCURRENT_POLLS_PER_VIEWER)
+      return refuseFor(
+        BUSY_RETRY_MS,
+        "rate-limited",
+        "This viewer holds too many change polls.",
+      );
+    return total.polls >= CONCURRENT_POLLS
+      ? refuseFor(
+          BUSY_RETRY_MS,
           "hub-busy",
           "The Hub viewer has too many change polls.",
-          POLL_RETRY_MS,
+        )
+      : undefined;
+  }
+
+  return {
+    refusal(principal: string, isPoll: boolean): ViewerFailure | undefined {
+      const own = viewers.get(principal);
+      if (own !== undefined && own.requests >= CONCURRENT_PER_VIEWER)
+        return refuseFor(
+          BUSY_RETRY_MS,
+          "rate-limited",
+          "This viewer has too many active requests.",
         );
-      return undefined;
+      if (total.requests >= CONCURRENT_REQUESTS)
+        return refuseFor(
+          BUSY_RETRY_MS,
+          "hub-busy",
+          "The Hub viewer has too many active requests.",
+        );
+      return isPoll ? refusePoll(own) : undefined;
     },
-    take(principal: string): () => void {
-      total++;
-      perViewer.set(principal, (perViewer.get(principal) ?? 0) + 1);
+    take(principal: string, isPoll: boolean): () => void {
+      const own = viewers.get(principal) ?? { requests: 0, polls: 0 };
+      viewers.set(principal, own);
+      const polls = isPoll ? 1 : 0;
+      for (const held of [total, own]) {
+        held.requests++;
+        held.polls += polls;
+      }
       return () => {
-        total--;
-        const left = (perViewer.get(principal) ?? 1) - 1;
-        if (left > 0) perViewer.set(principal, left);
-        else perViewer.delete(principal);
+        for (const held of [total, own]) {
+          held.requests--;
+          held.polls -= polls;
+        }
+        if (own.requests === 0) viewers.delete(principal);
       };
     },
   };
 }
 
-/** Bound authenticated traffic before opening a held feed read or invoking a tool. */
-export function viewerLimiter(nowMs: () => number) {
+/** Counts each viewer's requests in its current minute. */
+function minuteBudget() {
   const windows = new Map<string, RateWindow>();
-  const polls = pollShares();
-  let active = 0;
-
-  function spend(principal: string, now: number): ViewerFailure | undefined {
+  return function spend(
+    principal: string,
+    now: number,
+  ): ViewerFailure | undefined {
     const current = windows.get(principal);
     if (current === undefined || current.started + WINDOW_MS <= now) {
       if (windows.size >= MAX_ACTIVE_VIEWERS) pruneExpired(windows, now);
@@ -75,29 +101,24 @@ export function viewerLimiter(nowMs: () => number) {
       return undefined;
     }
     if (current.count >= REQUESTS_PER_WINDOW)
-      return retryable(
+      return refuseFor(
+        current.started + WINDOW_MS - now,
         "rate-limited",
         "The viewer request rate limit was reached.",
-        current.started + WINDOW_MS - now,
       );
     current.count++;
     return undefined;
-  }
-
-  return (principal: string, isPoll = false): (() => void) | ViewerFailure => {
-    if (active >= CONCURRENT_REQUESTS)
-      return refuse("hub-busy", "The Hub viewer has too many active requests.");
-    // Poll shares come before the minute window so refused polls do not spend
-    // the budget the same person needs for stop and hold.
-    const refused =
-      (isPoll ? polls.refusal(principal) : undefined) ??
-      spend(principal, nowMs());
-    if (refused !== undefined) return refused;
-    active++;
-    const freePoll = isPoll ? polls.take(principal) : undefined;
-    return () => {
-      active--;
-      freePoll?.();
-    };
   };
+}
+
+/** Bound authenticated traffic before opening a held feed read or invoking a tool. */
+export function viewerLimiter(nowMs: () => number) {
+  const { refusal, take } = slots();
+  const spend = minuteBudget();
+  return (principal: string, isPoll = false): (() => void) | ViewerFailure =>
+    // A request refused for want of a slot does not spend the minute budget,
+    // which the same person needs for stop and hold.
+    refusal(principal, isPoll) ??
+    spend(principal, nowMs()) ??
+    take(principal, isPoll);
 }

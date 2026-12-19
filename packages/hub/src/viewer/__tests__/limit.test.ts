@@ -3,10 +3,15 @@ import { viewerLimiter } from "../limit.ts";
 
 const NOW = 1_800_000_000_000;
 
-function admitted(result: ReturnType<ReturnType<typeof viewerLimiter>>) {
+type Admission = ReturnType<ReturnType<typeof viewerLimiter>>;
+
+function admitted(result: Admission) {
   if (typeof result !== "function") throw new Error(result.reason);
   return result;
 }
+
+const limited = { code: "rate-limited", retryMs: 2_000 };
+const busy = { code: "hub-busy", retryMs: 2_000 };
 
 test("polls leave 32 slots for other requests, and the total stays at 128", () => {
   const admit = viewerLimiter(() => NOW);
@@ -14,24 +19,35 @@ test("polls leave 32 slots for other requests, and the total stays at 128", () =
   for (let viewer = 0; viewer < 12; viewer++)
     for (let poll = 0; poll < 8; poll++)
       polls.push(admitted(admit(`viewer-${viewer}`, true)));
-  const late = admit("late", true);
-  expect(late).toMatchObject({ code: "hub-busy", retryMs: 2_000 });
-  for (let index = 0; index < 32; index++) admitted(admit("operator"));
-  expect(admit("operator")).toMatchObject({ code: "hub-busy" });
+  expect(admit("late", true)).toMatchObject(busy);
+  for (let index = 0; index < 32; index++)
+    admitted(admit(`operator-${index % 2}`));
+  expect(admit("operator-2")).toMatchObject(busy);
 
   polls[0]?.();
   admitted(admit("late", true));
-  expect(admit("operator")).toMatchObject({ code: "hub-busy" });
+  expect(admit("operator-2")).toMatchObject(busy);
 });
 
-test("a refused poll does not spend the viewer's minute budget", () => {
+test("one viewer holds at most 24 slots, whatever its requests are", () => {
+  const admit = viewerLimiter(() => NOW);
+  const held: (() => void)[] = [];
+  for (let request = 0; request < 24; request++)
+    held.push(admitted(admit("viewer", request < 8)));
+  expect(admit("viewer")).toMatchObject(limited);
+  admitted(admit("other"));
+
+  held[23]?.();
+  expect(admit("viewer", true)).toMatchObject(limited);
+  admitted(admit("viewer"));
+  expect(admit("viewer")).toMatchObject(limited);
+});
+
+test("a request refused for want of a slot does not spend the minute budget", () => {
   const admit = viewerLimiter(() => NOW);
   for (let poll = 0; poll < 8; poll++) admitted(admit("viewer", true));
   for (let refused = 0; refused < 300; refused++)
-    expect(admit("viewer", true)).toMatchObject({
-      code: "rate-limited",
-      retryMs: 2_000,
-    });
+    expect(admit("viewer", true)).toMatchObject(limited);
   for (let request = 8; request < 240; request++) admitted(admit("viewer"))();
   expect(admit("viewer")).toMatchObject({
     code: "rate-limited",
