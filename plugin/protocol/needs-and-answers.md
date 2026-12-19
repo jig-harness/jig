@@ -44,7 +44,7 @@ A decision record is a JSON document. These write it:
   item, and its [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-ledger)
   publishes it on the pull request;
 - a dispatched follow-up's or pickup's pass that stops for a person
-  (`jig dispatch result … failed --decision <file>`, or the `decision` of
+  (`jig dispatch result … failed --decision <file>` on `main`'s release, or the `decision` of
   its closing report); the dispatcher keeps it with the launch record;
 - the dispatcher's tick, which frames a decision of its own for a cause it
   finds (below).
@@ -281,7 +281,7 @@ dashboard's hidden-card list shows the hidden card.
 | `release` | **Release the claim** | — | The dispatcher moves the item back to the state a pickup starts from, so a later tick picks it up afresh in a new session. |
 | `detach` | **Detach the checkout** | yes | The dispatcher detaches the checkout from its branch (its files and commits stay where they are), so the launch can take the branch. |
 | `rearm` | **Re-arm the drive** | — | The dispatcher re-arms the drive once on the pull request's current head, as the rearm label does. |
-| `clear` | **Clear the record** | — | The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again. |
+| `clear` | **Clear the record** | — | The dispatcher clears the stuck launch record, as `jig dispatch clear` does on `main`'s release, which frees its slot; a later tick may start its stage again. |
 | `start` | **Ignore the terminals: start the follow-up** | — | The dispatcher records that the unreportable terminals of this workspace are settled for this pull request, and a later tick starts the follow-up, under its usual claim, account and hold checks. An agent the runtime reports working there, or in another workspace, still holds it back. |
 | `gates` | **Re-run the failed gates** | — | The dispatcher requests another run of the failed jobs on the releasing commit once. |
 | `inspect` | **Investigate** | — | Take the tracker item and determine what is holding back the tag. |

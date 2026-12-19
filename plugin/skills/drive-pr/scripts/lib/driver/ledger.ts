@@ -2,15 +2,14 @@
  * The drive ledger, as the driver uses it: seeding this clone's state from
  * the pull request, refusing to drive beside another clone's live driver,
  * taking a drive over from another clone by an append-only claim, standing
- * down at a round boundary when another clone's claim beats this driver's
- * own, and writing the ledger's last word when the driver stops.
+ * down when another clone's claim beats this driver's own. Its last word,
+ * when the driver stops, is `ledger-settlement.ts`'s, and the heartbeat's
+ * renewal between whole writes `ledger-beat.ts`'s.
  *
  * Across clones no process can be stopped and no lock is shared, so the
- * ledger arbitrates. Its driver heartbeat is the time of its last write
- * (every round boundary, park and takeover, and through a quota sleep or a
- * mailbox pause at entry and every quarter of the shortest lease window,
- * `ledgerRenewal`); a heartbeat older than the lease
- * window, the doctor's stall threshold (`stallThresholdMs`), is what admits
+ * ledger arbitrates. Its driver heartbeat is the time of its last write or
+ * beat; one older than the lease window its ledger's beat gives it
+ * (`../ledger-window.ts`), or a driver this host shows gone, is what admits
  * a takeover from another clone. A driver that does not continue its own
  * clone's ledger (a takeover, a pull request with no ledger yet, another
  * clone's stopped one, or its own ledger with another clone's claim in force
@@ -22,10 +21,9 @@
  * the earlier claim and at its next check when a lagging read hid it. A
  * read-back that never lists the driver's own claim refuses the drive, as an
  * unreadable one does. A claim whose owner never wrote the ledger past its
- * generation lapses after the lease window, and a retry from the same clone
+ * generation lapses after that window too, and a retry from the same clone
  * drives by that clone's earlier claim. Every driver
- * reads the claims at each round boundary, before each pass and after each
- * heartbeat renewal through a wait, and exits
+ * reads the claims at each beat, each round boundary and before each pass, and exits
  * `TAKEN_OVER` when one in force from another clone is newer than its own
  * position. The arbitration holds only once every driver of a pull request
  * runs a version that reads the ledger: an older driver neither reads a
@@ -42,17 +40,12 @@
 import { hostname } from "node:os";
 import { outboundFailure } from "../../../../../shared/outbound/failure.ts";
 import {
-  type ForgeLimit,
-  fenceOnForgeLimit,
   fencedForgeLimit,
   noteForgeAnswer,
 } from "../../../../../shared/outbound/forge-limit-seen.ts";
 import { ExitError, fail } from "../../../../../shared/drive/cli.ts";
-import {
-  rememberPendingExit,
-  removeDriverRecord,
-  writeDriverRecord,
-} from "./../ledger-stop.ts";
+import { writeDriverRecord } from "./../ledger-stop.ts";
+import { beatWindowMs } from "./../ledger-window.ts";
 import { resolveStateDir } from "./../state/store.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT, stallThresholdMs } from "./../doctor.ts";
 import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
@@ -85,45 +78,26 @@ import {
   ledgerDriverFromEnv,
   handoffLimit,
 } from "./../state/ledger-mirror.ts";
-import { personStopFor } from "./../state/person-stop.ts";
 import { DRIVE_HELD_ELSEWHERE_EXIT } from "./../state/lease.ts";
 import type { DriveState } from "./../state/schema.ts";
-import type { DriveLock } from "./locks.ts";
 import { runDriveState } from "../state/client.ts";
 import { type DriveLabelWrite, labelDrive } from "./state-labels.ts";
-import {
-  type ConvergedRecheck,
-  liveRecheck,
-  stopAfterConvergedLabel,
-} from "./converged-ci-live.ts";
 import type { Ownership } from "./converged-ci.ts";
-import { stopOnLimit } from "./forge-limit-wait.ts";
-import { stopFinalCi } from "./failure-stop.ts";
 import { refuseDamaged, refuseUnwitnessedClone } from "./ledger-admission.ts";
-import { afterHandoff, writeStoppedHandoff } from "./ledger-handoff.ts";
+import { driverPresence } from "./host-presence.ts";
+import { afterHandoff } from "./ledger-handoff.ts";
 
-export { afterHandoff };
-
-/** How many times to attempt the final stop after the converged CI watch. */
-const CONVERGED_STOP_ATTEMPTS = 3;
-import { stopKey } from "../../../../../shared/pr-labels/blocked.ts";
-import { readDriveState, recordDriveEvent } from "./rearm.ts";
-import { driverRuntime } from "./runtime.ts";
-import {
-  CHECK_RUNS_UNREADABLE_EXIT,
-  SINGLE_INSTANCE_LOCK_EXIT,
-  TAKEN_OVER_EXIT,
-} from "./settings.ts";
+import { readDriveState } from "./rearm.ts";
+import { SINGLE_INSTANCE_LOCK_EXIT, TAKEN_OVER_EXIT } from "./settings.ts";
 import type { TakeoverPlan } from "./takeover.ts";
 import { standDownOnNewerClaim } from "./takeover-check.ts";
-import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
-import { DRIVE_EXIT } from "./../status/terminal-states.ts";
-import { probeStopOf } from "./../status/probe-stop.ts";
 import {
-  type StallReasons,
-  type StopFinish,
-  stopFinishOf,
-} from "./../state/events.ts";
+  currentIso,
+  currentMs,
+  isoFromMs,
+  parseMs,
+} from "../../../../../shared/time.ts";
+import { LEDGER_BEAT_SECONDS } from "../../../../../shared/liveness.ts";
 
 /** Who this driver is, as the ledger names it. */
 export interface LedgerIdentity {
@@ -150,10 +124,6 @@ export async function ledgerIdentity(
     login: await resolveLogin(),
     started,
   };
-}
-
-function heartbeatAgeMs(l: Ledger, now: number): number {
-  return now - parseMs(l.driver.heartbeat);
 }
 
 function minutes(ms: number): number {
@@ -219,27 +189,70 @@ export async function ledgerTakeover(
       kind: ledger.driver.actor === id.actor ? "this-tree" : "other-tree",
       actor: ledger.driver.actor,
     };
-  const age = heartbeatAgeMs(ledger, currentMs());
-  const window = stallThresholdMs();
-  if (age <= window)
+  const standing = await otherDriver(pr, ledger);
+  if (!standing.over)
     return fail(
       SINGLE_INSTANCE_LOCK_EXIT,
-      `drive.ts --take-over: refusing to take over PR #${pr}: the drive ledger names a driver in another clone (${ledger.driver.actor}) whose heartbeat is ${minutes(age)} minute(s) old, within the ${minutes(window)}-minute lease window.`,
-      "Do not drive beside a driver that is making progress; take over only once its heartbeat is older than the window.",
+      `drive.ts --take-over: refusing to take over PR #${pr}: the drive ledger names a driver in another clone (${ledger.driver.actor}) ${standing.why}.`,
+      `Do not drive beside a driver that is making progress. It may also have died: if it writes nothing more, a takeover is admitted ${standing.from}.`,
     );
   console.error(
-    `drive.ts --take-over: PR #${pr}'s ledger heartbeat from another clone (${ledger.driver.actor}) is ${minutes(age)} minute(s) old, past the ${minutes(window)}-minute lease window; claiming the drive.`,
+    `drive.ts --take-over: PR #${pr}'s ledger names a driver in another clone (${ledger.driver.actor}) ${standing.why}; claiming the drive.`,
   );
   return {
     kind: "cross-clone",
     plan: {
-      verdict: "STALE",
+      verdict: standing.gone ? "DEAD" : "STALE",
       fromActor: ledger.driver.actor,
       fromAccount: null,
       holderStarted: null,
       held: heldFromLedger(ledger.held).held,
       crossClone: true,
     },
+  };
+}
+
+/** Whether another clone's running driver counts as over, and the words a refusal or a takeover gives. */
+type OtherDriver = {
+  /** Its run ended, or its heartbeat is past its lease window: a takeover is admitted. */
+  over: boolean;
+  /** This host shows its run ended, so its ledger reads as stopped. */
+  gone: boolean;
+  why: string;
+  /** When a takeover is admitted if it writes nothing more. */
+  from: string;
+};
+
+/**
+ * Whether the running driver `ledger` names in another clone is over: this
+ * host shows its run ended, or its heartbeat is past the window its ledger's
+ * beat gives it (`../ledger-window.ts`). A driver this host shows alive has
+ * the long window: its beats are not landing, and it is not dead.
+ */
+async function otherDriver(pr: string, ledger: Ledger): Promise<OtherDriver> {
+  const { driver } = ledger;
+  const now = currentMs();
+  const age = now - parseMs(driver.heartbeat);
+  const beat = `whose heartbeat is ${minutes(age)} minute(s) old`;
+  const presence = await driverPresence(Number(pr), ledger);
+  if (presence.gone)
+    return {
+      over: true,
+      gone: true,
+      why: `${beat}, and this host shows its run ended: ${presence.why}`,
+      from: "now",
+    };
+  const window =
+    presence.alive === true || presence.retained === true
+      ? stallThresholdMs()
+      : beatWindowMs(driver.beatSeconds);
+  const from = `from ${isoFromMs(parseMs(driver.heartbeat) + window)}`;
+  const over = age > window;
+  return {
+    over,
+    gone: false,
+    why: `${beat}, ${over ? "past" : "within"} its ${minutes(window)}-minute lease window (${presence.why})`,
+    from: over ? "now" : from,
   };
 }
 
@@ -259,6 +272,7 @@ export async function claimDrive(
     clone: id.clone,
     generation,
     at: currentIso(),
+    beatSeconds: LEDGER_BEAT_SECONDS,
   };
   const own = await postClaim(pr, claim);
   if (typeof own === "string")
@@ -269,7 +283,13 @@ export async function claimDrive(
   const back = await readBack(
     { repo: "{owner}/{repo}", number: Number(pr) },
     TAKEOVER_CLAIM,
-    { id: own, key: takeoverKey(generation), generation, at: claim.at },
+    {
+      id: own,
+      key: takeoverKey(generation),
+      generation,
+      at: claim.at,
+      payload: { beatSeconds: claim.beatSeconds },
+    },
     { self: id.login, rule: claimRule() },
   );
   const won = back.ok ? back.value.winner : null;
@@ -347,7 +367,7 @@ export async function armLedger(
   const ledger = readLedger(pr, snapshot);
   refuseDamaged(pr, ledger, snapshot);
   refuseUnwitnessedClone(pr, ledger, id.clone);
-  const refusal = refuseBesideAnotherClone(
+  const refusal = await refuseBesideAnotherClone(
     pr,
     ledger,
     id,
@@ -450,14 +470,16 @@ function readLedger(pr: string, snapshot: LedgerSnapshot): Ledger | null {
  * The exit for a drive beside another clone's running driver: a plain arm
  * (`takeOverCommand` set, printed once a takeover is admitted) refused with
  * `13`, a takeover whose holder has written again since its admission
- * refused with `11`; `null` drives on.
+ * refused with `11`; `null` drives on. A plain arm goes on past a driver this
+ * host shows gone, as past a stopped ledger: the claim that follows arbitrates
+ * it.
  */
-function refuseBesideAnotherClone(
+async function refuseBesideAnotherClone(
   pr: string,
   ledger: Ledger | null,
   id: LedgerIdentity,
   takeOverCommand: string | null,
-): number | null {
+): Promise<number | null> {
   if (ledger === null || !otherCloneDriving(ledger, id)) {
     if (takeOverCommand !== null) return null;
     return fail(
@@ -465,23 +487,29 @@ function refuseBesideAnotherClone(
       `drive.ts --take-over: PR #${pr}'s ledger no longer names a running driver in another clone; re-arm without --take-over.`,
     );
   }
-  const age = heartbeatAgeMs(ledger, currentMs());
-  const stale = age > stallThresholdMs();
+  const other = await otherDriver(pr, ledger);
+  const named = `(${ledger.driver.actor}) ${other.why}`;
   if (takeOverCommand !== null) {
+    if (other.gone) {
+      console.error(
+        `drive.ts: PR #${pr}'s drive ledger still names a running driver in another clone ${named}; it reads as stopped, so this drive claims it.`,
+      );
+      return null;
+    }
     console.error(
-      `drive.ts: PR #${pr} is driven from another clone: its drive ledger names a running driver (${ledger.driver.actor}) with a heartbeat ${minutes(age)} minute(s) old.`,
+      `drive.ts: PR #${pr} is driven from another clone: its drive ledger names a running driver ${named}.`,
     );
     console.error(
-      stale
-        ? `Its heartbeat is past the lease window, so a takeover is admitted:\n  ${takeOverCommand}`
-        : "Do not drive beside it; a takeover is admitted once its heartbeat is older than the lease window.",
+      other.over
+        ? `It counts as dead, so a takeover is admitted:\n  ${takeOverCommand}`
+        : `Do not drive beside it. It may also have died: if it writes nothing more, a takeover is admitted ${other.from}.`,
     );
     return DRIVE_HELD_ELSEWHERE_EXIT;
   }
-  if (!stale)
+  if (!other.over)
     return fail(
       SINGLE_INSTANCE_LOCK_EXIT,
-      `drive.ts --take-over: PR #${pr}'s ledger was written again by the other clone's driver (heartbeat ${minutes(age)} minute(s) old); not taking over.`,
+      `drive.ts --take-over: PR #${pr}'s ledger was written again by the other clone's driver ${named}; not taking over.`,
     );
   return null;
 }
@@ -491,7 +519,7 @@ function publish(
   floor: number | null,
   claim: ClaimComment | null,
 ): void {
-  const env: LedgerDriverEnv = { ...id, floor, claim };
+  const env: LedgerDriverEnv = { ...id, floor, claim, beats: true };
   process.env[LEDGER_DRIVER_ENV] = JSON.stringify(env);
 }
 
@@ -541,10 +569,10 @@ export async function mirrorNow(
 const LEDGER_RETRY_MS = 5 * 60_000;
 
 /**
- * The longest a waiting driver goes between ledger writes: a quarter of the
- * shortest lease window any clone applies. Each clone reads its own
- * `DRIVE_PR_STALL_MIN`, floored at `STALL_THRESHOLD_MIN_DEFAULT`, so only
- * that floor bounds every reader, whatever this clone's own setting.
+ * The longest a waiting driver goes between writes of its whole ledger: a
+ * quarter of the long window (`STALL_THRESHOLD_MIN_DEFAULT`), which a reader
+ * of a release that knows no beat still applies. The heartbeat alone is
+ * renewed far more often, by the beat (`ledger-beat.ts`).
  */
 export const LEDGER_RENEW_MS = (STALL_THRESHOLD_MIN_DEFAULT * 60_000) / 4;
 
@@ -612,7 +640,7 @@ export async function publishStartup(pr: string): Promise<void> {
  * `lost` for a driver that no longer writes the ledger (taken over) or that
  * a newer claim displaced; `unreadable` for a listing that does not read.
  */
-async function ledgerOwnership(pr: string): Promise<Ownership> {
+export async function ledgerOwnership(pr: string): Promise<Ownership> {
   if (fencedForgeLimit() !== null) return "unreadable";
   const driver = ledgerDriverFromEnv();
   if (driver === null) return "lost";
@@ -634,7 +662,7 @@ async function ledgerOwnership(pr: string): Promise<Ownership> {
 }
 
 /** Whether a write may go ahead: only a proven ownership allows one. */
-async function ledgerIsOurs(pr: string): Promise<boolean> {
+export async function ledgerIsOurs(pr: string): Promise<boolean> {
   return (await ledgerOwnership(pr)) === "ours";
 }
 
@@ -653,339 +681,4 @@ export async function publishRunning(pr: string): Promise<number> {
   const code = await mirrorNow(pr, true);
   if (afterHandoff(code) === "label") await labelOwnDrive(pr, { armed: true });
   return code;
-}
-
-/**
- * What follows the stopped ledger's write: a write that landed, or one the
- * guards refused (nothing left to write), drops the driver record; any other
- * exit, `LEDGER_NOT_WRITTEN_EXIT` included, keeps it, as the recovery's only
- * evidence once the locks are released. Only a ledger this driver wrote gets
- * its state label, best effort.
- */
-async function afterStopWrite(
-  pr: string,
-  handoff: number,
-  code: number | null,
-  started: string,
-  dropRecord: () => Promise<void>,
-  pending: boolean,
-): Promise<StopWrite> {
-  const next = afterHandoff(handoff);
-  if (next === "unwritten") return { written: false, limit: null };
-  if (next === "label") {
-    const { value: leavesPending, limit } = await fenceOnForgeLimit(() =>
-      stopLabelLeavesPending(pr, code, started, pending),
-    );
-    if (limit !== null || leavesPending) return { written: false, limit };
-  }
-  await dropRecord();
-  return { written: true, limit: null };
-}
-
-type StopWrite = { written: boolean; limit: ForgeLimit | null };
-
-/** Whether a stop-label write leaves a pending converged exit for recovery. */
-async function stopLabelLeavesPending(
-  pr: string,
-  code: number | null,
-  started: string,
-  pending: boolean,
-): Promise<boolean> {
-  const stoppedByPerson =
-    personStopFor(await resolveStateDir(), pr, started).personStop !==
-    undefined;
-  if (pending && code === DRIVE_EXIT.CONVERGED && !stoppedByPerson)
-    return false;
-  let unreadable = false;
-  const label = await labelStop(pr, code, started, async () => {
-    const owner = await ledgerOwnership(pr);
-    unreadable ||= owner === "unreadable";
-    return owner === "ours";
-  });
-  // A missing projection can mean either a confirmed successor owns the
-  // ledger, or that the label operation itself was unavailable. Keep the
-  // pending exit for the latter so recovery can retry the publication.
-  return (
-    pending &&
-    (unreadable ||
-      label?.write.outcome === "refused" ||
-      (label === null && (await ledgerOwnership(pr)) !== "lost"))
-  );
-}
-
-async function labelStop(
-  pr: string,
-  code: number | null,
-  started: string,
-  stillOurs: () => Promise<boolean> = () => ledgerIsOurs(pr),
-): Promise<DriveLabelWrite | null> {
-  return labelDrive(
-    pr,
-    async () => {
-      const state = await readDriveState(pr);
-      return {
-        stopped: code,
-        byPerson:
-          personStopFor(await resolveStateDir(), pr, started).personStop !==
-          undefined,
-        verifiedSha: state?.verifiedSha ?? "",
-        stop: stopKey(started, state?.rounds ?? 0),
-        parks: state?.parked ?? [],
-      };
-    },
-    undefined,
-    stillOurs,
-  );
-}
-
-async function settleConvergedStop(
-  pr: string,
-  started: string,
-  recheck: ConvergedRecheck,
-  dropRecord: () => Promise<void>,
-  writeStop: (code: number | null, attempts?: number) => Promise<StopWrite>,
-): Promise<number> {
-  let renewedAt = Number.NEGATIVE_INFINITY;
-  const renew = ledgerRenewal(pr, (written) => {
-    renewedAt = written ? performance.now() : Number.NEGATIVE_INFINITY;
-  });
-  const owned = async (): Promise<Ownership> => {
-    const owner = await ledgerOwnership(pr);
-    return owner === "ours" &&
-      performance.now() - renewedAt >= STALL_THRESHOLD_MIN_DEFAULT * 60_000
-      ? "unreadable"
-      : owner;
-  };
-  const initial = await fenceOnForgeLimit(async () => {
-    await renew();
-    return owned();
-  });
-  let ownership = initial.value;
-  let finalExit =
-    initial.limit === null
-      ? null
-      : stopOnLimit(
-          pr,
-          initial.limit,
-          "the converged stop's lease check met the limit",
-        );
-  if (initial.limit === null && ownership === "ours") {
-    const watched = await stopAfterConvergedLabel(
-      pr,
-      () =>
-        labelStop(
-          pr,
-          DRIVE_EXIT.CONVERGED,
-          started,
-          async () => (await owned()) === "ours",
-        ),
-      recheck,
-      owned,
-      renew,
-    );
-    finalExit = watched.exit;
-    ownership = watched.ownership;
-  }
-  if (ownership === "lost") {
-    await dropRecord();
-    return TAKEN_OVER_EXIT;
-  }
-  finalExit ??= stopFinalCi(
-    "read drive ownership before converged CI",
-    "the drive's ownership could not be verified",
-    "read",
-  );
-  rememberPendingExit(await resolveStateDir(), pr, started, finalExit);
-  const { written, limit } = await writeStop(
-    finalExit,
-    CONVERGED_STOP_ATTEMPTS,
-  );
-  if (limit !== null) return DRIVE_EXIT.FORGE_RATE_LIMITED;
-  return written || finalExit === DRIVE_EXIT.FORGE_RATE_LIMITED
-    ? finalExit
-    : DRIVE_EXIT.INDETERMINATE;
-}
-
-/**
- * The driver's last ledger write, marking it stopped, however the drive's
- * code ends it: `done(code)` on a returned exit, the dispose on a thrown
- * refusal or a crash (its exit unknown here, so none is named). Written
- * once; not at all after `TAKEN_OVER`, when the ledger is the successor's.
- * A stop by signal or by `drives.ts --stop` cannot write it here: once
- * shutdown begins the process starts no new command (`shared/cleanup.ts`).
- * `drives.ts` writes it from outside instead (`lib/ledger-stop.ts`), from
- * the driver record written at arm and marked released as the PR's lock is
- * released, which this removes once the stopped ledger is written unless a
- * retained CI hold still needs the termination witness. Nor is
- * it written while the drive retains its locks (`held` emptied: a pass
- * whose termination was not witnessed may still act): the ledger keeps
- * naming this driver running, its heartbeat ages toward the lease window,
- * and the record stays unmarked, so no recovery marks it stopped either.
- * Recovery also handles a stop that could not be written.
- *
- * A stop labelled `converged` watches the head's CI before publishing its
- * final stop. The drive holds its locks and renews its ledger lease while it
- * watches the runs the label write can start (`converged-ci-live.ts`). When
- * those runs leave CI unsettled after their one re-run, the stop is settled
- * as `HITL_PARKED` (`INDETERMINATE` when the park could not be recorded).
- */
-export function ledgerSettlement(
-  pr: string,
-  held: readonly DriveLock[],
-  dryRun = false,
-  recheck: ConvergedRecheck = liveRecheck,
-): AsyncDisposable & {
-  done(code: number): Promise<number>;
-} {
-  let settled = false;
-  // Taken over, the driver variable is gone; the record still names it.
-  const started = ledgerDriverFromEnv()?.started ?? "";
-  const dropRecord = async (): Promise<void> => {
-    if (started !== "")
-      removeDriverRecord(await resolveStateDir(), pr, started, true);
-  };
-  const settle = async (code: number | null): Promise<number | null> => {
-    if (settled) return code;
-    const driver = ledgerDriverFromEnv();
-    if (code === TAKEN_OVER_EXIT) {
-      settled = true;
-      await dropRecord();
-      return code;
-    }
-    settled = true;
-    if (
-      driver !== null &&
-      held.length === 0 &&
-      !driverRuntime.retainedPassStop
-    ) {
-      console.error(
-        `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act.`,
-      );
-      return code;
-    }
-    if (driverRuntime.retainedPassStop) {
-      // Keep the liveness fault as the stop even if projecting it meets a forge limit.
-      const { written } = await writeStop(code, 2);
-      if (!written)
-        console.error(
-          `ledger: PR #${pr}'s scan stop could not be published. Re-arm with drive.ts from the original clone once its process check clears.`,
-        );
-      return code;
-    }
-    if (code !== DRIVE_EXIT.CONVERGED || driver === null) {
-      const { limit } = await writeStop(code);
-      return limit === null ? code : DRIVE_EXIT.FORGE_RATE_LIMITED;
-    }
-
-    return await settleConvergedStop(
-      pr,
-      started,
-      recheck,
-      dropRecord,
-      writeStop,
-    );
-  };
-
-  /** Record stop `code` in the drive state, then the stopped ledger (up to `attempts` writes) and its label. */
-  const recordStop = (code: number | null) =>
-    // The exit goes into the state before the ledger's last write, which
-    // mirrors the state's events: an unknown exit names none in the driver
-    // record, so a report reading the ledger falls back to those events, and
-    // the previous run's stop must not be the last of them. A dry run (no
-    // ledger driver either) records nothing. An unrecorded stop writes no
-    // ledger and keeps the record: the recovery (`lib/ledger-stop.ts`)
-    // records the stop and then writes the ledger, in that order.
-    dryRun ||
-    recordDriveEvent(
-      pr,
-      "stop",
-      String(code ?? "unknown"),
-      {
-        ...driverRuntime.stopLeftWork,
-        ...(code === DRIVE_EXIT.REVIEWER_FAILED
-          ? driverRuntime.reviewerFailure
-          : null),
-      },
-      code === CHECK_RUNS_UNREADABLE_EXIT
-        ? driverRuntime.stopListingPages
-        : null,
-      driverRuntime.stopLimitedUntil,
-      driverRuntime.stopProbe?.code === code
-        ? probeStopOf(driverRuntime.stopProbe)
-        : null,
-      ...stallStopDetails(code),
-    );
-
-  const recordProjectionLimit = async (
-    limit: ForgeLimit,
-  ): Promise<StopWrite> => {
-    const priorReset = parseMs(driverRuntime.stopLimitedUntil ?? "");
-    if (driverRuntime.retainedPassStop || priorReset >= limit.until)
-      return { written: false, limit };
-    const limited = stopOnLimit(
-      pr,
-      limit,
-      "a read during stopped-ledger settlement met the limit",
-    );
-    rememberPendingExit(await resolveStateDir(), pr, started, limited);
-    await recordStop(limited);
-    return { written: false, limit };
-  };
-
-  const writeStop = async (
-    code: number | null,
-    attempts = 1,
-  ): Promise<StopWrite> => {
-    const driver = ledgerDriverFromEnv();
-    const recorded = await recordStop(code);
-    if (driver === null) return { written: true, limit: null };
-    if (!recorded) {
-      console.error(
-        `ledger: PR #${pr}'s ledger is left naming this driver running: its stop is not in the drive state, so the recovery writes both.`,
-      );
-      return { written: false, limit: null };
-    }
-    if (
-      attempts > 1 &&
-      code === DRIVE_EXIT.FORGE_RATE_LIMITED &&
-      parseMs(driverRuntime.stopLimitedUntil ?? "") > currentMs()
-    )
-      return { written: false, limit: null };
-    const { handoff, limit } = await writeStoppedHandoff(
-      pr,
-      driver,
-      code,
-      attempts,
-    );
-    if (limit !== null) return recordProjectionLimit(limit);
-    const result = await afterStopWrite(
-      pr,
-      handoff,
-      code,
-      started,
-      dropRecord,
-      attempts > 1,
-    );
-    if (result.limit !== null) return recordProjectionLimit(result.limit);
-    return result;
-  };
-  return {
-    async done(code: number): Promise<number> {
-      return (await settle(code)) ?? code;
-    },
-    async [Symbol.asyncDispose](): Promise<void> {
-      await settle(null);
-    },
-  };
-}
-
-/** What a stall's stop event records of its passes (their shared finish, their tally); neither for any other stop. */
-function stallStopDetails(
-  code: number | null,
-): [StopFinish | null, StallReasons | null] {
-  if (code !== DRIVE_EXIT.STALLED) return [null, null];
-  return [
-    stopFinishOf(driverRuntime.stallFinish) ?? null,
-    driverRuntime.stallReasons,
-  ];
 }

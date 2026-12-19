@@ -115,7 +115,7 @@ export async function settleRounds(
   };
   if (n <= threshold || !existsSync(REFLECT_CAPTURE)) return settle();
   const capture = (await import(
-    REFLECT_CAPTURE
+    "../../../reflect/scripts/lib/capture.ts"
   )) as typeof import("../../../reflect/scripts/lib/capture.ts");
   const reflection = capture.reflectionSwitch();
   if (reflection instanceof Error)

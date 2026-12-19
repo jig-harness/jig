@@ -1,30 +1,25 @@
 # Workspace packages
 
-This directory holds the stand-in packages for Jig's hosted hub work. They
-ship nothing. They exist so the build checks (see
-[tools/packages](../tools/packages/README.md)) have real boundaries to
-exercise before any real runtime is built on top of them: a shared contract,
-the packages that consume it, handlers with proofs, and a map of who
-releases what.
+This directory holds the packages for Jig's hosted hub work. The
+[package checks](../tools/packages/README.md) enforce the boundaries between
+the shared contract, its consumers and their release lines.
 
-The command-line entry points are stand-ins that report which protocol they were
-built against. The workspace also contains the hosted hub contract in
-`protocol` (below), the [independent recovery log](hub/README.md), the
-hub's first real core module,
-[source bindings](hub/src/core/source-bindings/README.md), and the hub's
-portable core and adapters (both in `hub`). When the real package entry
-points land (the standalone harness, the hub server, the app, the
-dispatcher and the integration runtime,
-as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
-describes them), they replace these directories one at a time and keep the
-names, the boundary map and the tasks, so the checks carry over.
+The harness includes the [Hub command line](harness/README.md).
+The Hub exports the [viewer endpoints](hub/README.md#private-viewer-ingress),
+the [independent recovery log](hub/README.md) and
+[source bindings](hub/src/core/source-bindings/README.md). The workspace
+also holds the hub's portable core and adapters (both in `hub`). Each
+package can report its protocol and exercise its own bindings in the
+install checks. The
+[hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+describes the complete installations.
 
-| Package | Stand-in for | Release line |
+| Package | Role | Release line |
 | --- | --- | --- |
 | `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The standalone local harness. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
-| `app` | The Relay dashboard the hub serves. | `hub-v` |
+| `app` | The dashboard the hub serves. | `hub-v` |
 | `dispatcher` | The dispatcher on each execution host. | `hub-v` |
 | `integration` | The private integration runtime. | `hub-v` |
 
@@ -137,7 +132,7 @@ browser build that carried the host's routes could be made to issue them.
 So the contract generates one [audience binding](../GLOSSARY.md#audience-binding)
 per kind of client, from the registry, under `generated/contract/bindings/`:
 
-| Binding | Client | Routes | Built into (stand-in) |
+| Binding | Client | Routes | Built into |
 | --- | --- | --- | --- |
 | `browser` | The dashboard | Viewer and sign-in listeners (`feed`, `auth`) | `app` |
 | `host` | A dispatcher on an enrolled host | The `host` listener, without the integration intake | `dispatcher` |
@@ -187,8 +182,8 @@ writer as the endpoint's direction and to `readRequest` as the directions it
 reads, so the worker cannot send the dispatcher's commands. Replies and deliveries are written and read only when
 they are one of the route's declared messages.
 
-Each stand-in's `src/main.ts` builds in the bindings of the table above
-(the hub stand-in all the hub answers). Given the path of a file of steps,
+Each package's `src/main.ts` builds in the bindings of the table above
+(the Hub includes every binding it serves). Given the path of a file of steps,
 the installed program writes or reads each step's message through its
 bindings and prints the results; without one it prints its report as
 before. `bun tools/design/verify-hub-bindings.ts` builds every stand-in into
