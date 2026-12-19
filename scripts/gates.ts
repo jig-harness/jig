@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
+  ciRun,
   type DispatchSelection,
   dispatchSelection,
   dispatchTestEnv,
@@ -505,6 +506,10 @@ export interface GateRun {
   manualFull?: boolean;
 }
 
+/** The note naming an opted-in drive's reason, and what CI keeps. */
+const OPTED_IN_NOTE =
+  "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy";
+
 /**
  * The targeted run, or none outside a dispatched session and a drive that
  * opted in to it. A selection that cannot be made is a stage that could not
@@ -531,7 +536,12 @@ function dispatchRun(
     };
     return {
       stages: [...dispatchPlan([], env), failed],
-      notes: [],
+      notes: optedIn
+        ? [
+            OPTED_IN_NOTE,
+            "targeted gates: omitted-test count unavailable (test selection failed)",
+          ]
+        : [],
       dispatch: true,
       ...(optedIn ? { optedIn } : {}),
     };
@@ -541,7 +551,7 @@ function dispatchRun(
     stages: dispatchPlan(tests, env, { packages }),
     notes: optedIn
       ? [
-          "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI runs the full set",
+          OPTED_IN_NOTE,
           ...(tests.length
             ? []
             : ["targeted gates: no matching local test files"]),
@@ -589,9 +599,7 @@ function manualRun(
 
 function isManual(env: Record<string, string | undefined>): boolean {
   return (
-    env.CI !== "true" &&
-    env.CI !== "1" &&
-    !env.GITHUB_ACTIONS &&
+    !ciRun(env) &&
     !env[TEST_SHARD_ENV] &&
     !env[TEST_PATHS_ENV] &&
     !dispatchedFrom(env)

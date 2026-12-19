@@ -560,7 +560,13 @@ checks. The driver records the choice with the drive (`targetedChecks` in the
 drive state and, like `roundsGranted`, in the ledger), so a re-arm, a restart
 and a takeover from this or another clone keep it, and hands every pass
 `JIG_TARGETED_CHECKS=1`; a drive that did not opt in has the variable removed
-from every pass, whatever its parent held. `--no-targeted-checks` withdraws a
+from every pass, whatever its parent held. Cross-clone persistence needs a
+current writer: an installed copy that predates the field rewrites the ledger
+without `targetedChecks`, and a later clone reads that absence as off, so a
+takeover keeps the choice only while every driver that publishes a new ledger
+generation knows the field. The driver confirms the initial ledger publication
+of a changed choice when mirroring is on and refuses to drive if it did not
+land. `--no-targeted-checks` withdraws a
 recorded opt-in; without either flag the drive keeps what it recorded, else
 off, and both together are a usage error. It never sets or reuses
 `JIG_LAUNCH` or `JIG_DISPATCHED_FROM`. The driver log names the choice and

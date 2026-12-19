@@ -184,7 +184,12 @@ export interface Ledger
   attemptsHead: string;
   /** The rounds a re-arm added to the round budget, shared with a takeover; absent for none. */
   roundsGranted?: number;
-  /** The drive opted in to the targeted local checks, shared with a takeover; absent for off. */
+  /**
+   * The drive opted in to the targeted local checks, shared with a takeover;
+   * absent for off. Like `roundsGranted`, only a writer that knows the field
+   * publishes it: an older installed copy's ledger rewrite drops it, so
+   * cross-clone persistence requires current writers.
+   */
   targetedChecks?: boolean;
   phase: string;
   lastCountedHead: string;

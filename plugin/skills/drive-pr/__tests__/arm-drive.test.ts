@@ -235,6 +235,7 @@ function deps(
 function drive(startedMs: number): LiveDrive {
   return {
     pid: 7,
+    worktree: TREE,
     started: new Date(startedMs).toISOString(),
     log: "/state/drive-pr-42.log",
     model: "sonnet",
@@ -475,6 +476,7 @@ describe("liveDriveIn", () => {
     } as never);
     expect(liveDriveIn(listing, "42")).toEqual({
       pid: 3,
+      worktree: null,
       started: "s",
       log: "l",
       model: "opus",

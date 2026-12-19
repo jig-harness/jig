@@ -590,8 +590,23 @@ async function drive(ctx: DriveContext): Promise<number> {
   await using settlement = ledgerSettlement(pr, held, dryRun);
   return await settleOwnedDrive(settlement, async () => {
     // Fixed on the seeded state, before the ledger publishes it and any pass.
-    await applyTargetedChecks(pr, options.targetedChecks, pickup, dryRun, held);
-    await publishStartup(pr);
+    const targeted = await applyTargetedChecks(
+      pr,
+      options.targetedChecks,
+      pickup,
+      dryRun,
+      held,
+    );
+    const publication = await publishStartup(pr);
+    if (
+      targeted.changed &&
+      publication !== "no-ledger" &&
+      publication !== "landed"
+    )
+      fail(
+        1,
+        `drive.ts: PR #${pr}'s targeted-checks choice changed but the initial drive-ledger publication did not land (${publication}); refusing to drive on a choice a fresh clone would not see`,
+      );
     const afterStop = await stopPickup(pr, pickup);
     const firstPassNotice = [
       await pickUpDrive(pr, plan, pickup, {

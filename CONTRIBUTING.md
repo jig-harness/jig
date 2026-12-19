@@ -570,9 +570,9 @@ takes the same form when its arm opts in (`arm-drive.ts --targeted-checks`):
 the driver records the choice with the drive, so a re-arm, a restart and a
 takeover keep it (`--no-targeted-checks` withdraws it), and hands every pass
 `JIG_TARGETED_CHECKS=1`, a variable of its own that is never a launch id. The
-setting still has to be true, a CI run still runs the full set, and the run's
-output says it ran the targeted form because the drive opted in and counts the
-test files it left to CI.
+setting still has to be true, CI keeps its existing required checks and
+selection policy, and the run's output says it ran the targeted form because
+the drive opted in and counts the test files it left to CI.
 The targeted run selects changed test files, then nearby tests named for
 changed files, then tests reached through the same transitive test reach CI
 uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and

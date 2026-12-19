@@ -97,6 +97,10 @@ describe("the session condition", () => {
       ).toBe(false);
     for (const CI of ["1", "true"])
       expect(on({ JIG_TARGETED_CHECKS: "1", CI })).toBe(false);
+    expect(on({ JIG_TARGETED_CHECKS: "1", GITHUB_ACTIONS: "true" })).toBe(
+      false,
+    );
+    expect(on({ JIG_LAUNCH: LAUNCH, GITHUB_ACTIONS: "true" })).toBe(false);
   });
 
   test("names the dispatcher's launch as the reason when a session has both", () => {
@@ -127,7 +131,7 @@ describe("an opted-in drive's gate run", () => {
     expect(run.dispatch).toBe(true);
     expect(run.optedIn).toBe(true);
     expect(run.notes).toEqual([
-      "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI runs the full set",
+      "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy",
       "targeted gates: 1 test files left to CI",
     ]);
     expect(names(run)).toContain("bun run audit");
@@ -173,6 +177,10 @@ describe("an opted-in drive's gate run", () => {
     const run = gateRun(false, undefined, root, OPT_IN);
     expect(run.dispatch).toBe(true);
     expect(names(run).at(-1)).toBe("targeted test selection");
+    expect(run.notes).toEqual([
+      "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy",
+      "targeted gates: omitted-test count unavailable (test selection failed)",
+    ]);
   });
 
   test("is the manual selection, exactly, when the setting is false or unset", () => {
@@ -189,7 +197,11 @@ describe("an opted-in drive's gate run", () => {
       expect(opted.manualFull).toBe(plain.manualFull);
       expect(names(opted)).toEqual(names(plain));
       expect(opted.notes).toEqual(plain.notes);
-      expect(opted.notes.some((n) => n.startsWith("manual gates:"))).toBe(true);
+      expect(opted.notes[0]).toBe(
+        "manual gates: areas formal-proofs, shared-lib",
+      );
+      expect(opted.notes[1]).toContain("./lib/");
+      expect(opted.notes.join("\n")).not.toContain("manual gates: full run");
     }
   });
 
@@ -206,10 +218,13 @@ describe("an opted-in drive's gate run", () => {
     }
     const actions = gateRun(false, undefined, root, {
       ...OPT_IN,
-      CI: "true",
       GITHUB_ACTIONS: "true",
     });
     expect(actions.dispatch).toBe(false);
+    expect(actions.notes).toEqual(
+      gateRun(false, undefined, root, { ...BARE, GITHUB_ACTIONS: "true" })
+        .notes,
+    );
   });
 
   test("yields to an explicit full run, a part and the fast checks", () => {

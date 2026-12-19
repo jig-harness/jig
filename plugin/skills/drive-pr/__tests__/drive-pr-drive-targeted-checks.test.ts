@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,9 +18,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../../../shared/guarded-git-spawn.ts";
+import { CATALOG } from "../../../../scripts/change-areas.ts";
 import { gateRun } from "../../../../scripts/gates.ts";
 import {
+  REPO_ROOT,
   SCRIPTS,
+  gitCleanEnv,
   scratchClean,
   useDrivePrSuite,
   writeFixture as rawFixture,
@@ -31,8 +35,19 @@ useDrivePrSuite();
 
 const DISPATCHED = "20261219T000000Z-abcdef12";
 
-/** A pass that writes its environment to `$PASS_ENV_FILE`; it names PR 999 as every pass must. */
-const PASS_ENV = ["sh", "-c", 'env -0 > "$PASS_ENV_FILE"; : pass for 999'];
+/**
+ * A pass that appends its session markers to `$PASS_ENV_FILE`, one line per
+ * spawn, never its inherited environment: the test asserts only the markers.
+ * It names PR 999 as every pass must.
+ */
+const PASS_ENV = [
+  "sh",
+  "-c",
+  [
+    `printf '%s|%s|%s|%s\\n' "\${JIG_TARGETED_CHECKS+x}" "\${JIG_TARGETED_CHECKS-}" "\${JIG_LAUNCH-}" "\${JIG_DISPATCHED_FROM-}" >> "$PASS_ENV_FILE"`,
+    ": pass for 999",
+  ].join("\n"),
+];
 
 /** What a launch's variables are when a test does not name them: none, whatever the runner's own are. */
 const NO_LINE = { JIG_LAUNCH: "", JIG_DISPATCHED_FROM: "" };
@@ -42,6 +57,26 @@ function fixture() {
     { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
     scratchClean.dir,
   );
+}
+
+/** Every pass's session markers from `file`, in spawn order. */
+function readPasses(file: string): Array<Record<string, string>> {
+  try {
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => {
+        const [hasChecks, checks, launch, dispatched] = line.split("|");
+        const pass: Record<string, string> = {};
+        if (hasChecks === "x") pass.JIG_TARGETED_CHECKS = checks ?? "";
+        if (launch) pass.JIG_LAUNCH = launch;
+        if (dispatched) pass.JIG_DISPATCHED_FROM = dispatched;
+        return pass;
+      });
+  } catch {
+    // No pass ran: the caller asserts it.
+    return [];
+  }
 }
 
 /** One driver of the fixture; `flags` are its own, `env` the driver's parent's. */
@@ -75,22 +110,9 @@ async function driveWith(
       },
     },
   );
-  let pass: Record<string, string> | null = null;
-  try {
-    pass = Object.fromEntries(
-      readFileSync(file, "utf8")
-        .split("\0")
-        .filter((entry) => entry.includes("="))
-        .map((entry) => [
-          entry.slice(0, entry.indexOf("=")),
-          entry.slice(entry.indexOf("=") + 1),
-        ]),
-    );
-  } catch {
-    // No pass ran: the caller asserts it.
-  }
+  const passes = readPasses(file);
   rmSync(out, { recursive: true, force: true });
-  return { ...run, pass };
+  return { ...run, pass: passes.at(-1) ?? null, passes };
 }
 
 /** The recorded choice in the drive state. */
@@ -120,6 +142,7 @@ function gateRepository(config: string): string {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
+  copyFileSync(join(REPO_ROOT, CATALOG), join(root, CATALOG));
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "base");
@@ -129,19 +152,17 @@ function gateRepository(config: string): string {
 }
 
 /**
- * A pass's environment as the gate command sees it: what the driver gave the
- * pass, less this suite's own configuration overlays and CI markers, so the
- * repository under test decides.
+ * A pass's environment as the gate command sees it: the suite's clean base
+ * plus the session markers the pass captured, less this suite's own
+ * configuration overlays and CI markers, so the repository under test decides.
  */
 function gateEnv(pass: Record<string, string>) {
-  return Object.fromEntries(
-    Object.entries(pass).filter(
-      ([name]) =>
-        !/^(?:CI|GITHUB_ACTIONS|JIG_OVERLAY|JIG__.*|JIG_REVIEW_TRIAGE_CONFIG)$/.test(
-          name,
-        ),
-    ),
+  const excluded =
+    /^(?:CI|GITHUB_ACTIONS|JIG_OVERLAY|JIG__.*|JIG_REVIEW_TRIAGE_CONFIG|JIG_TARGETED_CHECKS|JIG_LAUNCH|JIG_DISPATCHED_FROM)$/;
+  const base = Object.fromEntries(
+    Object.entries(gitCleanEnv()).filter(([name]) => !excluded.test(name)),
   );
+  return { ...base, ...pass };
 }
 
 /** A pass that lists the live drives while it runs, into `$LIST_FILE`. */
@@ -195,12 +216,15 @@ describe("drive.ts --targeted-checks", () => {
 
   it("hands every pass the variable, keeps the launch the driver's own, and the gate command takes the targeted form naming the opt-in", async () => {
     const f = fixture();
-    const r = await driveWith(f, ["--targeted-checks"]);
+    const r = await driveWith(f, ["--targeted-checks"], {}, 2);
     expectSpawnExit({ ...r, stdout: null }, 6);
-    expect(r.pass?.JIG_TARGETED_CHECKS).toBe("1");
-    // No dispatcher launch id is written for a drive nobody dispatched.
-    expect(r.pass?.JIG_LAUNCH).toMatch(/^drive-pr 999 driver \d+$/);
-    expect(r.pass?.JIG_DISPATCHED_FROM ?? "").toBe("");
+    expect(r.passes.length).toBeGreaterThanOrEqual(2);
+    for (const pass of r.passes) {
+      expect(pass.JIG_TARGETED_CHECKS).toBe("1");
+      // No dispatcher launch id is written for a drive nobody dispatched.
+      expect(pass.JIG_LAUNCH).toMatch(/^drive-pr 999 driver \d+$/);
+      expect(pass.JIG_DISPATCHED_FROM ?? "").toBe("");
+    }
     expect(r.stderr).toContain(
       "targeted local checks: on (--targeted-checks); passes carry JIG_TARGETED_CHECKS",
     );
@@ -234,7 +258,10 @@ describe("drive.ts --targeted-checks", () => {
     try {
       const run = gateRun(false, undefined, root, gateEnv(r.pass ?? {}));
       expect(run.dispatch).toBe(false);
-      expect(run.notes.some((n) => n.startsWith("manual gates:"))).toBe(true);
+      expect(run.notes).toEqual([
+        "manual gates: areas formal-proofs, shared-lib",
+        "manual gates: tests ./lib/ ./tools/formal/",
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

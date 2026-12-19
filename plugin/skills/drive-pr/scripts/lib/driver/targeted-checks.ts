@@ -117,7 +117,8 @@ async function showOnClaims(locks: DriveLock[], on: boolean): Promise<void> {
  * Decide the choice on `state`, the drive's state after the ledger seeded it,
  * record it when the flag changed what the drive holds (never on a dry run),
  * export the pass variable, say so in the driver log and show it on `locks`,
- * the claims this driver holds.
+ * the claims this driver holds. `changed` says the flag changed the recorded
+ * choice, which the driver confirms the ledger published when mirroring is on.
  */
 export async function applyTargetedChecks(
   pr: string,
@@ -125,12 +126,12 @@ export async function applyTargetedChecks(
   state: Pick<DriveState, "targetedChecks">,
   dryRun: boolean,
   locks: DriveLock[],
-): Promise<TargetedChoice> {
+): Promise<{ choice: TargetedChoice; changed: boolean }> {
   const choice = targetedChoice(flag, state);
-  if (!dryRun && flag !== undefined && choice.on !== isOptedIn(state))
-    await record(pr, choice.on);
+  const changed = flag !== undefined && choice.on !== isOptedIn(state);
+  if (!dryRun && changed) await record(pr, choice.on);
   exportTargetedChecks(process.env, choice.on);
   console.error(targetedChecksLine(choice, flag));
   await showOnClaims(locks, choice.on);
-  return choice;
+  return { choice, changed };
 }

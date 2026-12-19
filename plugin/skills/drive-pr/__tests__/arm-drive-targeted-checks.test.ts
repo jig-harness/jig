@@ -25,6 +25,7 @@ import {
 const SCRIPT = join(import.meta.dir, "..", "scripts", "arm-drive.ts");
 const IN_ORCA = { CLAUDECODE: "1", ORCA_CLI_COMMAND: "/opt/orca/bin/orca" };
 const CLAUDE = { CLAUDECODE: "1" };
+const TREE = "/work/tree";
 const OPENED = {
   code: 0,
   stdout: JSON.stringify({
@@ -35,9 +36,10 @@ const OPENED = {
 
 const runner: OrcaRunner = async () => ({ ...OPENED, stderr: "" });
 
-function live(targetedChecks: boolean | null): LiveDrive {
+function live(targetedChecks: boolean | null, worktree = TREE): LiveDrive {
   return {
     pid: 7,
+    worktree,
     started: isoFromMs(1_000_000),
     log: null,
     model: "sonnet",
@@ -54,6 +56,29 @@ function deps(before: LiveDrive | null, after: LiveDrive | null): TabDeps {
   return {
     orca: runner,
     liveDrive: async () => (looks++ === 0 ? before : after),
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    confirmMs: 5_000,
+    pollMs: 1_000,
+  };
+}
+
+/** Deps whose first look finds `before`, then each look in `after` in turn, repeating the last. */
+function depsSeq(
+  before: LiveDrive | null,
+  after: Array<LiveDrive | null>,
+): TabDeps {
+  let looks = 0;
+  let clock = 1_000_000;
+  return {
+    orca: runner,
+    liveDrive: async () => {
+      if (looks++ === 0) return before;
+      const index = Math.min(looks - 2, after.length - 1);
+      return after[index] ?? null;
+    },
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -164,6 +189,29 @@ describe("the arm and the targeted-checks flags", () => {
         source: "the drive's own claim",
       });
     }
+  });
+
+  it("does not attribute a live drive in another worktree to the tab it opened", async () => {
+    const { report } = await arm(
+      inputs(["--targeted-checks"], "tab", IN_ORCA),
+      deps(null, live(true, "/work/other-tree")),
+    );
+    expect(report.status).toBe("unconfirmed");
+    expect(report.drive).toBeNull();
+    expect(report.targetedChecks.drive).toBeNull();
+  });
+
+  it("keeps the confirmation window open for a choice stamped after the first live row", async () => {
+    const { report } = await arm(
+      inputs(["--targeted-checks"], "tab", IN_ORCA),
+      depsSeq(null, [live(null), live(true)]),
+    );
+    expect(report.status).toBe("armed");
+    expect(report.targetedChecks).toEqual({
+      asked: "opt-in",
+      drive: true,
+      source: "the drive's own claim",
+    });
   });
 
   it("reads a live drive's choice from drives.ts --json", () => {

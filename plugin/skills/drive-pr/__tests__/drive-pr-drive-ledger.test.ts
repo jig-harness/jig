@@ -9,7 +9,15 @@
  */
 import { describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -714,6 +722,61 @@ describe("the targeted-checks opt-in rides the ledger", () => {
     );
     expect(lastLedger(off.dir).targetedChecks).toBeUndefined();
   }, 120_000);
+
+  it("keeps the choice through a cross-clone takeover of a running ledger and hands it to the successor pass", async () => {
+    const running = {
+      ...ledger(4, 3, {
+        state: "running",
+        heartbeat: new Date(Date.now() - 5 * 3600_000).toISOString(),
+      }),
+      targetedChecks: true,
+    };
+    const { dir, stateDir, tree } = withComments(
+      "targeted-takeover",
+      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      [comment(500, body(running))],
+    );
+    const out = mkdtempSync(join(tmpdir(), "targeted-takeover-"));
+    const marker = join(out, "pass-marker");
+    const pass = [
+      "sh",
+      "-c",
+      `printf '%s' "\${JIG_TARGETED_CHECKS-}" > "${marker}"; : pass for 999`,
+    ];
+    try {
+      const r = await runDriveIn(
+        dir,
+        stateDir,
+        ["--take-over", "--no-head-sync", "--max-rounds", "4", "--", ...pass],
+        tree,
+        LEDGER_ON,
+      );
+      expectSpawnExit({ ...r, stdout: null }, 6);
+      expect(readFileSync(marker, "utf8")).toBe("1");
+      expect((await stateOf(stateDir, tree)).targetedChecks).toBe(true);
+      expect(lastLedger(dir).targetedChecks).toBe(true);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("refuses a changed choice whose initial ledger publication did not land", async () => {
+    const { dir, stateDir, tree } = withComments(
+      "targeted-publish-fail",
+      { prState: "MERGED" },
+      [comment(500, body(elsewhere(false)))],
+    );
+    writeFileSync(join(dir, "replaced-on-patch"), "");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--targeted-checks", ...PASS],
+      tree,
+      LEDGER_ON,
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    expect(r.stderr).toContain("initial drive-ledger publication did not land");
+  }, 60_000);
 });
 
 describe("the ledger a drive leaves as it ends", () => {

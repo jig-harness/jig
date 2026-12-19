@@ -299,6 +299,8 @@ export function tabTitle(pr: string): string {
 /** A live drive on the PR, as `drives.ts --json` lists it. */
 export interface LiveDrive {
   pid: number | null;
+  /** The working tree the claim names, which ties a row to the tree this arm launched in. */
+  worktree: string | null;
   started: string | null;
   log: string | null;
   model: string | null;
@@ -389,24 +391,34 @@ async function recordTabSafely(
   }
 }
 
-/** Poll until the clone lists a drive on the PR that started after the tab opened, or `confirmMs` passes. */
+/**
+ * Poll until the clone lists a drive on the PR in `request.tree` that started
+ * after the tab opened, or `confirmMs` passes. A request that asked for a
+ * targeted-checks choice keeps looking within the window for the claim to show
+ * it, returning the last matched row if it never does.
+ */
 async function awaitDrive(
   request: ArmRequest,
   opened: number,
   deps: TabDeps,
 ): Promise<LiveDrive | null> {
   const deadline = opened + deps.confirmMs;
+  const wantsChoice = targetedAsked(request.forward) !== null;
+  let matched: LiveDrive | null = null;
   for (;;) {
     const left = deadline - deps.now();
-    if (left <= 0) return null;
+    if (left <= 0) return matched;
     const drive = await deps.liveDrive(request, Math.ceil(left / 1000));
     if (
       drive !== null &&
       drive !== "unreadable" &&
+      drive.worktree === request.tree &&
       parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
-    )
-      return drive;
-    if (deadline - deps.now() <= 0) return null;
+    ) {
+      matched = drive;
+      if (!wantsChoice || drive.targetedChecks !== null) return drive;
+    }
+    if (deadline - deps.now() <= 0) return matched;
     await deps.sleep(deps.pollMs);
   }
 }
@@ -456,6 +468,7 @@ export function liveDriveIn(json: unknown, pr: string): LiveDrive | null {
     const text = (v: unknown) => (typeof v === "string" ? v : null);
     return {
       pid: typeof row.pid === "number" ? row.pid : null,
+      worktree: text(diag.worktree),
       started: text(diag.started),
       log: text(diag.log),
       model: text(diag.model),

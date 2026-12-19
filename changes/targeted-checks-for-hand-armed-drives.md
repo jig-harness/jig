@@ -22,7 +22,8 @@ A drive armed by hand can opt in to a repository's targeted local checks.
   keep their meaning. Jig's gate command reads it beside a launch id, so
   `gates.dispatch_fast: true` gives an opted-in drive's passes the targeted
   form, which says in its output that the drive opted in and how many test
-  files it left to CI. The setting must still be true, and CI still runs the
-  full set. The [configuration reference](../plugin/CONFIGURATION.md) and the
+  files it left to CI. The setting must still be true, and CI keeps its
+  existing required checks and selection policy. The
+  [configuration reference](../plugin/CONFIGURATION.md) and the
   repository-commands contract describe the condition, so another repository's
   gate command can honour it the same way.

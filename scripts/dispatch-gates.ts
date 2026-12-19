@@ -45,6 +45,14 @@ export interface DispatchSelection extends DispatchTests {
 }
 
 /**
+ * Whether the environment marks a CI run: the signal manual selection also
+ * reads (`isManual` in `gates.ts`). A CI run never takes the targeted form.
+ */
+export function ciRun(env: Record<string, string | undefined>): boolean {
+  return env.CI === "true" || env.CI === "1" || Boolean(env.GITHUB_ACTIONS);
+}
+
+/**
  * Whether a session takes the targeted run: `gates.dispatch_fast` is true,
  * this is not CI, and the session is the dispatcher's (a launch record id) or
  * a drive that opted in to the targeted checks.
@@ -55,8 +63,7 @@ export function dispatchFastEnabled(
 ): boolean {
   return (
     setting === true &&
-    env.CI !== "1" &&
-    env.CI !== "true" &&
+    !ciRun(env) &&
     (dispatchedFrom(env) !== null || targetedChecksOptedIn(env))
   );
 }
