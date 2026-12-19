@@ -326,7 +326,14 @@ function alone<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
   try {
     return cleanedAfter(dir, change);
   } finally {
-    rmSync(lock, { force: true });
+    // The outcome of the install is what counts; a lock left behind is told.
+    try {
+      rmSync(lock, { force: true });
+    } catch (error) {
+      process.stderr.write(
+        `jig: the install lock ${lock} stays (${errorName(error)}); remove it before the next install\n`,
+      );
+    }
   }
 }
 
