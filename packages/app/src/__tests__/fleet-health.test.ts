@@ -91,6 +91,7 @@ function setup(
     health?: Partial<ViewerHealthSummary>;
     reply?: (pageCursor: string | undefined) => Reply;
     hostId?: string;
+    capacityFrom?: number;
   } = {},
 ) {
   const viewer = new LiveViewer(new ViewerProtocol(browser));
@@ -115,13 +116,21 @@ function setup(
     now: NOW,
   };
   Object.defineProperty(viewer, "state", { get: () => state });
+  let capacityFrom = options.capacityFrom ?? 0;
+  Object.defineProperty(viewer, "capacityFrom", { get: () => capacityFrom });
   const asked: (string | undefined)[] = [];
   spyOn(viewer, "capacity").mockImplementation(
     async ({ limit, pageCursor }): Promise<HostCapacityReply["payload"]> => {
       asked.push(pageCursor);
-      const { items, nextCursor }: Reply = options.reply
-        ? options.reply(pageCursor)
-        : { items: options.health?.hosts ?? [] };
+      let answer: Reply = { items: options.health?.hosts ?? [] };
+      try {
+        if (options.reply) answer = options.reply(pageCursor);
+      } catch (error) {
+        if (error instanceof ViewerError && error.retryMs)
+          capacityFrom = state.now + error.retryMs;
+        throw error;
+      }
+      const { items, nextCursor } = answer;
       return {
         ...scope,
         items: [...items],
@@ -140,6 +149,11 @@ function setup(
     fleet,
     asked,
     text,
+    state: () => state,
+    /** Moves the Hub clock without telling the view, as a quiet feed does. */
+    elapse(ms: number) {
+      state = { ...state, now: state.now + ms };
+    },
     settled: () => until(() => !fleet.root.querySelector("[aria-busy='true']")),
     change(
       next: Partial<LiveState>,
@@ -398,7 +412,7 @@ test("the committed feed outranks a page and reloads it when hosts change", asyn
       "Draining",
     );
     expect(view.asked).toHaveLength(1);
-    view.change({}, { hosts: [mine, shared] });
+    view.change({ now: NOW + 5_000 }, { hosts: [mine, shared] });
     await until(() => view.asked.length === 2);
   } finally {
     view.fleet.dispose();
@@ -476,7 +490,7 @@ test("a host that enrolls after an empty page appears", async () => {
     await view.settled();
     expect(view.text()).toContain("No hosts to show.");
     items = [mine];
-    view.change({}, { activeHosts: 1 });
+    view.change({ now: NOW + 5_000 }, { activeHosts: 1 });
     await until(() => view.text().includes(mine.displayName));
   } finally {
     view.fleet.dispose();
@@ -532,12 +546,172 @@ test("after a failed read a host the feed dropped is only last reported", async 
   try {
     await view.settled();
     fail = true;
-    view.change({}, { hosts: [mine] });
+    const last = { ...shared, usedSlots: 40, status: "offline" as const };
+    view.change({}, { hosts: [mine, last] });
+    view.change({ now: NOW + 5_000 }, { hosts: [mine] });
     await until(() => view.text().includes("Host capacity unavailable."));
     const tags = [...view.fleet.root.querySelectorAll(".host-card")].map(
       (card) => card.querySelector(".tag")?.textContent,
     );
-    expect(tags).toEqual(["Online", "Last reported online"]);
+    expect(tags).toEqual(["Online", "Last reported offline"]);
+    expect(view.text()).toContain("last report 40");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a quiet feed's old clock never shortens the Hub's retry delay", async () => {
+  const view = setup({
+    reply: (cursor) => {
+      if (cursor) throw new ViewerError("internal-defect");
+      return { items: [mine], nextCursor: "page-two" };
+    },
+  });
+  try {
+    await view.settled();
+    view.elapse(29_000);
+    [...view.fleet.root.querySelectorAll("button")]
+      .find((item) => item.textContent === "Next")
+      ?.click();
+    await until(() => view.text().includes("Host capacity unavailable."));
+    view.change({ now: NOW + 58_000 });
+    expect(view.asked).toHaveLength(2);
+    view.change({ now: NOW + 59_000 });
+    expect(view.asked).toHaveLength(3);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a rebuilt view keeps an earlier view's wait and says why", () => {
+  const view = setup({ capacityFrom: NOW + 60_000 });
+  try {
+    expect(view.text()).toContain("Host capacity unavailable.");
+    view.change({ now: NOW + 59_999 });
+    expect(view.asked).toEqual([]);
+    view.change({ now: NOW + 60_000 });
+    expect(view.asked).toHaveLength(1);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a filter the feed answers hides a failed read without losing it", async () => {
+  let fail = false;
+  const view = setup({
+    health: { hosts: [mine] },
+    reply: () => {
+      if (fail) throw new ViewerError("rate-limited", undefined, 300_000);
+      return { items: [mine, shared] };
+    },
+  });
+  try {
+    await view.settled();
+    fail = true;
+    view.change({ now: NOW + 30_000 });
+    await until(() => view.text().includes("Host capacity unavailable."));
+    view.change({}, {}, mine.hostId);
+    expect(view.text()).not.toContain("Host capacity unavailable.");
+    view.change({}, {}, shared.hostId);
+    expect(view.text()).toContain("Host capacity unavailable.");
+    expect(view.text()).not.toContain("Loading hosts…");
+    view.change({}, {}, undefined);
+    expect(view.text()).toContain("Host capacity unavailable.");
+    expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(2);
+    expect(view.asked).toHaveLength(2);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("fleet totals say when a failed read leaves them behind", async () => {
+  let fail = false;
+  const view = setup({
+    fleetScope: "all",
+    reply: () => {
+      if (fail) throw new ViewerError("internal-defect");
+      return { items: [mine, shared] };
+    },
+  });
+  try {
+    await view.settled();
+    expect(view.text()).toContain("13 / 101");
+    expect(view.text()).not.toContain("older report");
+    fail = true;
+    view.change({ now: NOW + 30_000 });
+    await until(() => view.text().includes("Host capacity unavailable."));
+    expect(view.text()).toContain("partly from an older report");
+    view.change({}, { hosts: [mine, shared] });
+    expect(view.text()).not.toContain("older report");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a busy feed does not turn every health change into a read", async () => {
+  const view = setup({ reply: () => ({ items: [mine] }) });
+  try {
+    await view.settled();
+    for (let second = 1; second <= 20; second += 1) {
+      view.change({ now: NOW + second * 1_000 }, { escalatedEffects: second });
+      await view.settled();
+    }
+    expect(view.asked).toHaveLength(5);
+    view.change({ now: NOW + 26_000 });
+    expect(view.asked).toHaveLength(5);
+    // The change that came too soon wakes the view by itself.
+    const timers = spyOn(globalThis, "setTimeout");
+    try {
+      view.change({ now: NOW + 21_000 }, { escalatedEffects: 21 });
+      expect(timers.mock.calls.map(([, delay]) => delay)).toEqual([4_000]);
+    } finally {
+      timers.mockRestore();
+    }
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a host the feed only counts still triggers a read", async () => {
+  let items: HostCapacityEntry[] = [mine];
+  const view = setup({
+    health: { hosts: [mine], activeHosts: 1 },
+    reply: () => ({ items }),
+  });
+  try {
+    await view.settled();
+    items = [mine, shared];
+    view.change({ now: NOW + 5_000 }, { activeHosts: 2 });
+    await until(() => view.text().includes(shared.displayName));
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a route change reads the Hub clock, not the last update's", async () => {
+  const view = setup({
+    health: {
+      hosts: [mine],
+      hubCircuitBreakers: {
+        complete: true,
+        holds: [
+          {
+            scopeId: "forge-a",
+            cause: "unreachable",
+            heldSinceAtMs: NOW,
+            recovery: { state: "open", nextProbeAtMs: NOW + 2 * minute },
+          },
+        ],
+      },
+    },
+  });
+  try {
+    await view.settled();
+    const routed = view.state();
+    view.elapse(120 * minute);
+    view.fleet.update(routed, mine.hostId);
+    expect(view.text()).toContain("Held for 2 h");
+    expect(view.text()).toContain("Probe was due. Result unknown.");
   } finally {
     view.fleet.dispose();
   }

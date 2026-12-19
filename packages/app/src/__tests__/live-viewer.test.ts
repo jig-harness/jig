@@ -455,3 +455,27 @@ test("a capacity reply under a narrowed grant is dropped with the old view", asy
     viewer.dispose();
   }
 });
+
+test("a refused capacity read sets when the Hub takes the next one", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(
+      message,
+      "error",
+      { code: "rate-limited", reason: "Too many reads", retryMs: 60_000 },
+      429,
+    ),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const { now } = viewer.state;
+    await expect(
+      viewer.capacity({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "rate-limited" });
+    expect(viewer.capacityFrom).toBeGreaterThanOrEqual(now + 60_000);
+    viewer.reauthenticate();
+    expect(viewer.capacityFrom).toBe(0);
+  } finally {
+    viewer.dispose();
+  }
+});

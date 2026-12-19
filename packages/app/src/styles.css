@@ -274,6 +274,8 @@ kbd { color: var(--muted); font-size: 0.76em; font-weight: normal; }
   color: var(--muted);
   font-size: 13px;
 }
+/* Stays in the accessibility tree, so its next message is announced. */
+.host-results > .notice:empty { border: 0; padding: 0; }
 .results-panel > .notice + .work-rows, .results-panel > .notice + .merge-group { margin-block-start: 10px; }
 
 .work-detail {

@@ -111,6 +111,7 @@ export class LiveViewer {
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
   #dataVersion = 0;
+  #capacityFrom = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -172,10 +173,21 @@ export class LiveViewer {
     return page;
   }
 
+  /** When the Hub takes the next capacity read. It outlives any one view. */
+  get capacityFrom(): number {
+    return this.#capacityFrom;
+  }
+
   async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
-    const page = await this.#query("host.capacity", payload, signal);
-    checkPage(page.page, payload.pageCursor);
-    return page;
+    try {
+      const page = await this.#query("host.capacity", payload, signal);
+      checkPage(page.page, payload.pageCursor);
+      return page;
+    } catch (error) {
+      if (error instanceof ViewerError && error.retryMs)
+        this.#capacityFrom = this.#clock.now() + error.retryMs;
+      throw error;
+    }
   }
 
   async show(workId: string, signal: AbortSignal) {
@@ -257,6 +269,7 @@ export class LiveViewer {
     this.#view = undefined;
     this.#clock.clear();
     this.#grantUntil = 0;
+    this.#capacityFrom = 0;
     if (hadAuthority) {
       this.#scopeEpoch += 1;
       this.#dataVersion += 1;

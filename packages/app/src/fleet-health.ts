@@ -26,6 +26,9 @@ type CapacityPage = HostCapacityReply["payload"];
 // summary can carry, so one page covers the fleet the feed describes.
 const pageLimit = 200;
 const repaintMs = 30_000;
+// A busy feed can change its health summary every second.
+const changeGapMs = 5_000;
+const unavailable = "Host capacity unavailable.";
 const restarted = "The host list restarted from its first page.";
 
 function readsHealth(state: LiveState): boolean {
@@ -107,6 +110,7 @@ function effectsCard(health: ViewerHealthSummary, known: boolean) {
 function totalsCards(
   hosts: readonly HostCapacityEntry[],
   complete: boolean,
+  current: boolean,
 ): HTMLElement[] {
   const totals = fleetTotals(hosts);
   const coverage = complete
@@ -123,7 +127,11 @@ function totalsCards(
           ? `${reported(totals.usedSlots)} / ${reported(totals.totalSlots)}`
           : "Unknown",
       ),
-      h("p", "muted", "Slots in use"),
+      h(
+        "p",
+        "muted",
+        current ? "Slots in use" : "Slots in use, partly from an older report",
+      ),
       counted > 0 && slotMeter(totals.usedSlots, totals.totalSlots),
       h(
         "p",
@@ -164,10 +172,14 @@ export class FleetHealth {
   #state: LiveState;
   #hostId: string | undefined;
   #page: CapacityPage | undefined;
+  /** The cursor `#page` was read with: none for the list's first page. */
+  #pageCursor: string | undefined;
   #signal: AbortController | undefined;
   #message: string | undefined;
   #restart: string | undefined;
   #needsRefresh = true;
+  /** The feed changed in a way the listed page may not show yet. */
+  #behind = false;
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -176,6 +188,8 @@ export class FleetHealth {
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.#hostId = hostId;
+    // An earlier view's refused read still holds this one back.
+    if (viewer.capacityFrom > viewer.state.now) this.#message = unavailable;
     this.#hosts.tabIndex = -1;
     this.#notice.setAttribute("role", "status");
     this.#filter = h(
@@ -230,14 +244,19 @@ export class FleetHealth {
 
   update(state: LiveState, hostId: string | undefined): void {
     const prior = this.#state;
-    this.#state = state;
+    // A route change passes the last state emitted, whose clock may be old.
+    this.#state = { ...state, now: this.#viewer.state.now };
     const rescoped = state.scopeEpoch !== prior.scopeEpoch;
     if (rescoped || hostId !== this.#hostId) this.#select(hostId, rescoped);
-    else if (
-      state.view?.health !== prior.view?.health ||
-      (state.phase === "live" && prior.phase !== "live")
-    )
-      this.#needsRefresh ||= !this.#covered(prior);
+    else {
+      const covered = this.#covered(prior);
+      if (state.phase === "live" && prior.phase !== "live")
+        this.#needsRefresh ||= !covered;
+      if (state.view?.health !== prior.view?.health) {
+        this.#behind ||= !covered;
+        this.#keepReported(prior);
+      }
+    }
     if (state.phase !== "live" && this.#signal) {
       this.#signal.abort();
       this.#signal = undefined;
@@ -249,9 +268,8 @@ export class FleetHealth {
   #select(hostId: string | undefined, rescoped: boolean): void {
     this.#signal?.abort();
     this.#signal = undefined;
-    // The unfiltered first page still describes the fleet a filter names.
-    if (rescoped || this.#hostId || this.#pages.index > 1)
-      this.#page = undefined;
+    // The first page describes the same fleet under every filter.
+    if (rescoped || this.#pageCursor) this.#page = undefined;
     this.#hostId = hostId;
     this.#restart = undefined;
     // Another filter asks the same operation, so the Hub's wait still holds.
@@ -283,11 +301,26 @@ export class FleetHealth {
     return !!this.#page?.items.every(({ hostId }) => feed.has(hostId));
   }
 
+  /**
+   * Keeps the feed's last word on each listed host, so one the feed drops does
+   * not fall back to an older page entry.
+   */
+  #keepReported(prior: LiveState): void {
+    const hosts = prior.view?.health.hosts;
+    if (!this.#page || !hosts) return;
+    const last = new Map(hosts.map((host) => [host.hostId, host]));
+    const items = this.#page.items.map((host) => last.get(host.hostId) ?? host);
+    this.#page = { ...this.#page, items };
+  }
+
   /** Whether a new health summary still describes the hosts already listed. */
   #covered(prior: LiveState): boolean {
-    const hosts = this.#state.view?.health.hosts;
+    const health = this.#state.view?.health;
+    const hosts = health?.hosts;
     const before = prior.view?.health.hosts;
     if (!hosts || !before || hosts.length !== before.length) return false;
+    // A capped feed can leave a newly enrolled host out and only count it.
+    if (health.activeHosts !== prior.view?.health.activeHosts) return false;
     const feed = this.#feed();
     return this.#carried() && before.every(({ hostId }) => feed.has(hostId));
   }
@@ -302,17 +335,21 @@ export class FleetHealth {
 
   #due(): boolean {
     const { now } = this.#state;
-    if (now < this.#retryAt) return false;
+    if (now < Math.max(this.#retryAt, this.#viewer.capacityFrom)) return false;
     if (this.#needsRefresh || this.#message) return true;
+    if (this.#behind && now - this.#readAt >= changeGapMs) return true;
     // Nothing else updates a host the feed leaves out.
     return !this.#carried() && now - this.#readAt >= repaintMs;
   }
 
+  /** Whether the feed already supplies the one host the filter shows. */
+  #inFeed(): boolean {
+    return this.#matches([...this.#feed().values()]);
+  }
+
   #refresh(): void {
-    const inFeed = this.#matches([...this.#feed().values()]);
-    if (inFeed) this.#message = undefined;
     if (
-      !inFeed &&
+      !this.#inFeed() &&
       !this.#signal &&
       this.#state.phase === "live" &&
       readsHosts(this.#state) &&
@@ -326,13 +363,15 @@ export class FleetHealth {
     const controller = new AbortController();
     this.#signal = controller;
     this.#needsRefresh = false;
+    this.#behind = false;
     this.#load(controller.signal)
-      .then((page) => {
+      .then(({ page, cursor }) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
         this.#page = page;
+        this.#pageCursor = cursor;
         this.#message = undefined;
-        this.#readAt = this.#state.now;
+        this.#readAt = this.#viewer.state.now;
         // The feed may have moved on while this page was in flight.
         this.#refresh();
       })
@@ -351,15 +390,14 @@ export class FleetHealth {
           this.#turnPage();
           return;
         } else {
-          this.#message = diagnostic(error, "Host capacity unavailable.");
-          const asked = error instanceof ViewerError ? error.retryMs : 0;
-          this.#retryAt = this.#state.now + Math.max(repaintMs, asked ?? 0);
+          this.#message = diagnostic(error, unavailable);
+          this.#retryAt = this.#viewer.state.now + repaintMs;
         }
         this.#render();
       });
   }
 
-  async #load(signal: AbortSignal): Promise<CapacityPage> {
+  async #load(signal: AbortSignal) {
     let cursor = this.#pages.cursor;
     const seen = new Set<string>();
     while (true) {
@@ -369,7 +407,7 @@ export class FleetHealth {
       );
       const { nextCursor } = page.page;
       if (!this.#hostId || nextCursor === null || this.#matches(page.items))
-        return page;
+        return { page, cursor };
       if (seen.has(nextCursor)) throw new ViewerError("cursor-invalid");
       seen.add(nextCursor);
       cursor = nextCursor;
@@ -411,7 +449,7 @@ export class FleetHealth {
     if (!authority) return "Waiting for the Hub feed.";
     if (!readsHosts(this.#state))
       return "Your access does not include host details.";
-    if (this.#message) return this.#message;
+    if (this.#message && !this.#inFeed()) return this.#message;
     if (!empty) return this.#restart ?? "";
     if (phase !== "live") return "Waiting for the Hub feed.";
     if (this.#signal || !this.#page) return "Loading hosts…";
@@ -435,7 +473,10 @@ export class FleetHealth {
       if (authority.fleetScope === "all" && !this.#hostId && hosts.length) {
         const complete =
           this.#pages.index === 1 && this.#page?.page.hasMore === false;
-        panels.push(...totalsCards(hosts, complete));
+        const feed = this.#feed();
+        const current =
+          live && (!this.#message || hosts.every((h) => feed.has(h.hostId)));
+        panels.push(...totalsCards(hosts, complete, current));
       }
       panels.push(
         holdsCard(health, now, live),
@@ -449,7 +490,6 @@ export class FleetHealth {
   #renderHosts(hosts: readonly HostCapacityEntry[]): void {
     const { authority, now, phase } = this.#state;
     const text = this.#statusText(!hosts.length);
-    this.#notice.hidden = !text;
     if (this.#notice.textContent !== text) this.#notice.textContent = text;
     this.#hosts.setAttribute("aria-busy", String(!!this.#signal));
     const feed = this.#feed();
@@ -523,10 +563,15 @@ export class FleetHealth {
     clearTimeout(this.#timer);
     const { now, view } = this.#state;
     if (!view) return;
-    const due = nextHoldDeadline(view.health, now);
+    const waits = [
+      nextHoldDeadline(view.health, now),
+      this.#behind ? this.#readAt + changeGapMs : undefined,
+    ]
+      .filter((at) => at !== undefined && at > now)
+      .map((at) => Math.ceil((at ?? now) - now));
     this.#timer = setTimeout(
       () => this.update(this.#viewer.state, this.#hostId),
-      due === undefined ? repaintMs : Math.min(repaintMs, Math.ceil(due - now)),
+      Math.min(repaintMs, ...waits),
     );
   }
 }
