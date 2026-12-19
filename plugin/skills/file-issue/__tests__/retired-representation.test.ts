@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
+import { trackerConfigFrom } from "../../../shared/tracker/config.ts";
 import { retiredLabels } from "../scripts/lib/sections.ts";
 import { FakeRepo, LABEL_SECTION, NATIVE_SECTION } from "./fake-repo.ts";
 

@@ -3,7 +3,7 @@
  * and parent the ranking needs for its parentage, never only the pool form.
  */
 import { describe, expect, it } from "bun:test";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import {
   type Candidate,
   finishAdmission,

@@ -5,8 +5,11 @@ import {
   testDelaySeconds,
   testStall,
   writeCliStdout,
-} from "../cli.ts";
-import { ghCallTimeoutSeconds, KILL_ESCALATE_MS } from "../proc.ts";
+} from "../../../../../shared/drive/cli.ts";
+import {
+  ghCallTimeoutSeconds,
+  KILL_ESCALATE_MS,
+} from "../../../../../shared/drive/proc.ts";
 import type { Args } from "./args.ts";
 import {
   claimCreate,

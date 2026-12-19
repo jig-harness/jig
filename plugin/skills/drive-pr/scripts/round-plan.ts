@@ -93,20 +93,20 @@ import {
 import { matches } from "../../../shared/shapes.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, runMain, short } from "./lib/cli.ts";
+import { fail, runMain, short } from "../../../shared/drive/cli.ts";
 import {
   gatesCommand,
   loadGuardCommand,
   prBaseRef,
   shellArgv,
   validationPlanCommand,
-} from "./lib/overlay.ts";
+} from "../../../shared/drive/overlay.ts";
 import {
   git,
   gitCallTimeoutSeconds,
   run,
   unconcludedGitOpMarker,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   changedFilesSince,
   readVerifiedSha,
@@ -700,7 +700,7 @@ async function main(): Promise<number> {
 // importing it unconditionally — the pattern `loadWarningLine` otherwise
 // supports — would run the whole CLI for real. This is what lets
 // round-plan.test.ts import `loadWarningLine` directly without triggering the
-// CLI. The predicate is `lib/cli.ts`'s, no longer inlined here: the inline
+// CLI. The predicate is `shared/drive/cli.ts`'s, no longer inlined here: the inline
 // form compared `resolve(argv[1])` rather than its REALPATH, so it answered
 // false — and skipped the CLI entirely — for an invocation through the
 // `.agents/skills/` symlink farm or any path with a symlink component.

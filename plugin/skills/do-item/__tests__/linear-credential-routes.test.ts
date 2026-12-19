@@ -5,10 +5,10 @@ import {
   credentialRoute,
   LINEAR_CREDENTIAL_ROUTES,
   TEAM_VISIBLE_OPERATION,
-} from "../scripts/lib/tracker/linear-credential-routes.ts";
+} from "../../../shared/tracker/linear-credential-routes.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
-const TRACKER = join(PLUGIN, "skills", "do-item", "scripts", "lib", "tracker");
+const TRACKER = join(PLUGIN, "shared", "tracker");
 
 /** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
 function sources(dir: string): string[] {
@@ -89,8 +89,8 @@ describe("the Linear credential map", () => {
     // The queue's builder (its names read by `queueQueryOf("…"`) and the
     // application's team probe; a new builder must be taught to the scan.
     expect(dynamic).toEqual({
-      "skills/do-item/scripts/lib/tracker/linear-queue.ts": 1,
-      "skills/do-item/scripts/lib/tracker/linear-routed-transport.ts": 1,
+      "shared/tracker/linear-queue.ts": 1,
+      "shared/tracker/linear-routed-transport.ts": 1,
     });
   });
 

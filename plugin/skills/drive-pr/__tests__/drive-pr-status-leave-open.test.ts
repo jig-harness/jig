@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { NO_OUTCOME_MARKER } from "../scripts/lib/outcome.ts";
+import { NO_OUTCOME_MARKER } from "../../../shared/drive/outcome.ts";
 
 import { ROUND_PATHS_MAX_PER_ROUND } from "../scripts/lib/state/schema";
 

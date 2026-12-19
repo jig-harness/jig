@@ -246,7 +246,7 @@ import {
   probeBaseDrift,
   verifyCheckoutIsPrHead,
   verifyRemoteIsPrRepo,
-} from "./lib/base-drift.ts";
+} from "../../../shared/drive/base-drift.ts";
 import {
   fail,
   failFrom,
@@ -257,7 +257,7 @@ import {
   testPacing,
   writeCliStderr,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   fleetHealthLine,
   fleetHealthPayload,
@@ -269,14 +269,17 @@ import {
   ghCall,
   git,
   gitCallTimeoutSeconds,
-  // The ONE scrubbed-env derivation (lib/proc.ts), not a fourth private copy:
+  // The ONE scrubbed-env derivation (shared/drive/proc.ts), not a fourth private copy:
   // three had drifted, and only this file's carried `GIT_NAMESPACE` and the
   // Windows case-folding that two measured leaks had already been fixed for.
   gitIdentityEnv,
   readTimeoutEnv,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runReconcileRepliedThreads } from "./lib/in-process-scripts.ts";
-import { reviewerApp, reviewerPollMaxSeconds } from "./lib/overlay.ts";
+import {
+  reviewerApp,
+  reviewerPollMaxSeconds,
+} from "../../../shared/drive/overlay.ts";
 // The code itself, not hand-written `11`/`13` literals repeated here: this
 // script's exit means what `drive-state.ts`'s means, and two independent
 // numbers are exactly how that stops being true.
@@ -291,7 +294,7 @@ import {
   structuralEscalationArmed,
   structuralEscalationInvariant,
 } from "./lib/state/schema.ts";
-import { reflectionSwitch } from "../../reflect/scripts/lib/settings.ts";
+import { reflectionSwitch } from "../../../shared/reflection/settings.ts";
 import {
   emptyReport,
   evaluate,
@@ -906,7 +909,7 @@ async function main(
   /**
    * Base drift, measured ONCE per invocation at the moment the round is
    * reported — the earliest point in a round anything reads state, and the
-   * only one where acting on drift is still cheap (lib/base-drift.ts argues
+   * only one where acting on drift is still cheap (shared/drive/base-drift.ts argues
    * why, and what "cheap" costs when the answer arrives at the announce gate
    * instead).
    *

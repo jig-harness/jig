@@ -1,10 +1,7 @@
 /** An epic released for work makes its not-started children eligible, whatever their own start state. */
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { freshServedPickup } from "../lib/sources/served.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import { dispatchSection } from "../lib/section.ts";

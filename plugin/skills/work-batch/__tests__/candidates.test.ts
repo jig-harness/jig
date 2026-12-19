@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PoolIssue } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../shared/tracker/port.ts";
 import {
   buildProposal,
   type Candidate,

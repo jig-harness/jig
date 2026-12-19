@@ -4,7 +4,7 @@ import { isRecord } from "../../../../shared/guards.ts";
 import { list } from "../../../../shared/records/forge-claims.ts";
 import { MERGE_READY, OPENER, headMarker } from "./announce.ts";
 import type { Lane } from "./merge-ready.ts";
-import { ghCall, ghRepoEnv } from "./proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../shared/drive/proc.ts";
 
 export const APPROVAL_WARNING =
   "An approval is still required before it can merge; the repository's other\nprotection rules were not read.\n\n";

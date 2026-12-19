@@ -5,12 +5,12 @@
  * to the team's issues.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   conn,
   gitHub,

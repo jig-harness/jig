@@ -53,7 +53,7 @@ export {
   cutShareIsPublishable,
 } from "./fractal-judgments.ts";
 import { initiatingBotReviews } from "./metrics.ts";
-import type { Outcome } from "./outcome.ts";
+import type { Outcome } from "../../../../shared/drive/outcome.ts";
 import type { PrSample } from "./sample.ts";
 import { isoFromMs, parseMs } from "../../../../shared/time.ts";
 

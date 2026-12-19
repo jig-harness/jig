@@ -31,19 +31,19 @@ import { parseArgs } from "node:util";
 import { fail, readStdinAll, runMain } from "../../../shared/cli.ts";
 import { parseReviewConfig, readConfig } from "../../../shared/consumer.ts";
 import { deferralTrackerConfig } from "./lib/deferral-config.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { valueAt } from "../../../shared/config-layers.ts";
 import {
   deferredEntries,
   type Recorded,
   SECTION_ANCHOR,
   withDeferredEntry,
-} from "./lib/deferred-section.ts";
+} from "../../../shared/review-threads/deferred-section.ts";
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
-} from "./lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 import {
   ghPrBodyForge,
   type PrBodyForge,

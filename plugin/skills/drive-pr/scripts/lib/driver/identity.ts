@@ -1,5 +1,5 @@
 /** Refresh account diagnostics only while the driver still owns its locks and no pass is running. */
-import { isDigits, sleep } from "./../cli.ts";
+import { isDigits, sleep } from "../../../../../shared/drive/cli.ts";
 import { type ClaimDiag, heartbeatStaleMs } from "./../claim.ts";
 import { type AccountIdentity, resolveAccountIdentity } from "./../identity.ts";
 import { noteTakeover, touchLock } from "./lifecycle.ts";
@@ -185,7 +185,7 @@ export async function refreshAccountIdentityBeforeSpawn(
     !identitySynced && driverRuntime.compromised === "" && attempt < 3;
     attempt++
   ) {
-    // `sleep()` (`lib/cli.ts`) takes SECONDS, not milliseconds — `sleep(200)`
+    // `sleep()` (`shared/drive/cli.ts`) takes SECONDS, not milliseconds — `sleep(200)`
     // waited 200 SECONDS per retry, not 200ms, holding the driver's locks
     // without launching a pass for up to ~6m40s across both retries.
     await sleep(0.2);

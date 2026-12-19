@@ -68,7 +68,7 @@ import { refusedRearms } from "../steward-rearms.ts";
 import type { StationContext } from "../line-station.ts";
 import type { EvidenceRoom } from "../steward-evidence-git.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
-import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../shared/tracker/port.ts";
 import { addProviderNeed } from "../provider-need.ts";
 import type { RepoObservation } from "../tick-observe.ts";
 import type { Tracked } from "../tick-tracker.ts";

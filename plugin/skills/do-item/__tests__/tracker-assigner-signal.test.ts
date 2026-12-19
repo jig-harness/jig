@@ -5,11 +5,11 @@
  * one, they read as they always did.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 import { gitHub } from "./github-fixtures.ts";
 import {
   type Call,

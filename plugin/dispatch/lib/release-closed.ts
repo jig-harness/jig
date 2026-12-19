@@ -10,7 +10,7 @@
  * held to the tick's bound. An item the tracker does not return is left
  * open: no answer retires nothing.
  */
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { readFailureOf } from "./read-failures.ts";
 import type { RepoReport } from "./types.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";

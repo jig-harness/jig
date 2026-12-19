@@ -5,13 +5,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-  numberKeys,
-  teamKeys,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import { followUpPattern } from "../scripts/defect-escape.ts";
 import { originPrOf, parseIssueRefs } from "../scripts/lib/fleet-health.ts";
-import { renderBranchName } from "../scripts/lib/pr-policy.ts";
+import { renderBranchName } from "../../../shared/drive/pr-policy.ts";
 
 const github = numberKeys("owner/name");
 

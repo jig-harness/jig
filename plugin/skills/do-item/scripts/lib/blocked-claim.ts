@@ -5,7 +5,7 @@
  * served person's, refuses it before anything is written. Nothing is read
  * when the repository leaves `issue_tracker.states.blocked` unset.
  */
-import type { PoolIssue, Tracker } from "./tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../../../shared/tracker/port.ts";
 
 /** A claim refused because the item is `blocked`, in the claim's result shape. */
 export interface BlockedRefusal {

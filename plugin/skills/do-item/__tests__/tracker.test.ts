@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   cliTransport,
   httpTransport,
@@ -18,7 +18,7 @@ import {
   pageAll,
   parseIssueFact,
   unwrapResponse,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 import { processTable } from "../../../shared/process-table.ts";
@@ -268,7 +268,7 @@ describe("Linear transport", () => {
       writeFileSync(
         caller,
         `
-        import {cliTransport} from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/tracker/linear.ts"))};
+        import {cliTransport} from ${JSON.stringify(join(import.meta.dir, "../../../shared/tracker/linear.ts"))};
         import {registerCleanup} from ${JSON.stringify(join(import.meta.dir, "../../../shared/cleanup.ts"))};
         import {writeFileSync,existsSync,unlinkSync} from 'node:fs';
         registerCleanup(()=>writeFileSync(${JSON.stringify(released)},''));

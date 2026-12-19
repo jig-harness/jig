@@ -5,7 +5,7 @@ import type { DriveRoundContext } from "./round-context.ts";
 
 import { driverRuntime } from "./runtime.ts";
 
-import { sleep } from "./../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 
 import { reportPassLeftovers } from "./restart.ts";
 

@@ -54,7 +54,7 @@
  * For each unresolved, non-truncated thread whose LAST QUALIFYING comment from
  * a trusted author opens with a bold outcome token — not necessarily the
  * literal last comment; a later trusted comment that doesn't open with the
- * grammar doesn't supersede an earlier qualifying one — (`lib/outcome.ts`'s
+ * grammar doesn't supersede an earlier qualifying one — (`shared/drive/outcome.ts`'s
  * `qualifyingOutcome`, the ONE implementation of this predicate `triage-
  * thread.ts`'s own inline check shares — the two can never disagree about
  * what counts as a qualifying reply):
@@ -66,7 +66,7 @@
  *                                      SKILL.md § 3, "nothing else ever will
  *                                      resolve it" once replied. EXCEPT when the
  *                                      qualifying reply carries
- *                                      `lib/outcome.ts`'s `LEAVE_OPEN_MARKER`
+ *                                      `shared/drive/outcome.ts`'s `LEAVE_OPEN_MARKER`
  *                                      (`triage-thread.ts --leave-open`,
  *                                      on a confirmed human-started thread
  *                                      deliberately left open, see resolve-review-comments
@@ -110,7 +110,7 @@
  *                                      `--comment-url`, compared exactly, which
  *                                      closes it.
  *
- * A thread whose qualifying reply is PROVISIONAL (`lib/outcome.ts`'s
+ * A thread whose qualifying reply is PROVISIONAL (`shared/drive/outcome.ts`'s
  * `isProvisionalReply`, posted by `provisional-reply.ts` under the `wide`
  * autonomy level) is skipped, action `provisional`: a person reverses it by
  * commenting, which the next round reads, and an unresolve alone is left as
@@ -131,13 +131,17 @@ import {
   printCliErr,
   runMain,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   hasLeaveOpenMarker,
   isProvisionalReply,
   qualifyingOutcome as sharedQualifyingOutcome,
-} from "./lib/outcome.ts";
-import { ghCall, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+} from "../../../shared/drive/outcome.ts";
+import {
+  ghCall,
+  readTimeoutEnv,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import {
   runListUnresolvedThreads,
@@ -169,9 +173,9 @@ interface Thread {
 /**
  * The outcome word this body qualifies as, '' otherwise.
  *
- * A thin adapter over `lib/outcome.ts`, which owns the grammar. This script
+ * A thin adapter over `shared/drive/outcome.ts`, which owns the grammar. This script
  * used to carry its own copy "per this skill's established convention of
- * self-contained scripts" — a convention `lib/cli.ts`, `lib/proc.ts` and
+ * self-contained scripts" — a convention `shared/drive/cli.ts`, `shared/drive/proc.ts` and
  * `lib/state/` had already superseded, and which `outcome.ts`'s own header
  * says so.
  *

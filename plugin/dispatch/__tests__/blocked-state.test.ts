@@ -5,11 +5,8 @@
  * `--apply` and never on a pull request serialization holds.
  */
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
+import type { IssueKeys } from "../../shared/tracker/keys.ts";
 import { writeBlocked } from "../lib/actions/blocked.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
 import { dispatchSection } from "../lib/section.ts";

@@ -10,13 +10,13 @@
  * A finding names the signature, the count, the targets and when the first
  * and the last began; never a need's reason, which can quote a run's output.
  */
-import { sessionBlock } from "../../skills/reflect/scripts/lib/context.ts";
+import { sessionBlock } from "../../shared/reflection/context.ts";
 import {
   derivedId,
   eventProblems,
   type FindingEvent,
   nowAt,
-} from "../../skills/reflect/scripts/lib/events.ts";
+} from "../../shared/reflection/events.ts";
 import { Defect } from "../../shared/errors.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
 import { INCIDENT_AT_LEAST, TERMINAL_SIGNATURES } from "./line-anomalies.ts";

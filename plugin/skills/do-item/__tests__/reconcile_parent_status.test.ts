@@ -14,14 +14,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  DEFAULT_VOCABULARY,
-  epicChildDisposition,
   isReconcileInputShape,
   positiveIntEnv,
-  type ReconcileChildInput,
-  type ReconcileInput,
   reconcileParentStatus,
 } from "../scripts/reconcile_parent_status.ts";
+import {
+  DEFAULT_VOCABULARY,
+  epicChildDisposition,
+  type ReconcileChildInput,
+  type ReconcileInput,
+} from "../../../shared/pickup/epic-child.ts";
 
 // `opts.labels` defaults to `[]`, not `undefined`. The two now decide the
 // same way for extract-and-close eligibility (both read as "no tail label" —

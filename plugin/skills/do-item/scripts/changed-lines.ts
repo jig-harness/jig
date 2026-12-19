@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /** Count added and removed non-test lines without a shell pipeline. */
-import { defaultGitRunner } from "../../change-areas/scripts/lib/resolve.ts";
+import { defaultGitRunner } from "../../../shared/change-areas/resolve.ts";
 
 export function changedLineCount(diff: string): number {
   return diff.split("\n").filter((line) => /^[+-][^+-]/.test(line)).length;

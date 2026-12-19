@@ -9,8 +9,8 @@ import type {
   FootprintItem,
   FootprintReading,
   FootprintReadOptions,
-} from "../../skills/do-item/scripts/lib/tracker/footprint-port.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/footprint-port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { DEFAULT_OVERLAP } from "../lib/overlap-config.ts";
 import {
   footprintItems,

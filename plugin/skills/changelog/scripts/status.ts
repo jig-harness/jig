@@ -17,15 +17,28 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { errnoCode } from "../../../shared/errors.ts";
-import { ConfigurationError } from "./errors.ts";
+import { ConfigurationError } from "../../../shared/changelog/errors.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
-import { banner } from "./banner.ts";
-import { integrationBranch } from "./branches.ts";
-import { type Bump, nextVersion } from "./change-notes.ts";
-import { loadResolved, type Resolved } from "./config.ts";
-import { type Hosting, hostingFor, type ReleaseRun } from "./hosting.ts";
-import { currentVersionOf, readNotes } from "./notes-dir.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
+import { integrationBranch } from "../../../shared/changelog/branches.ts";
+import {
+  type Bump,
+  nextVersion,
+} from "../../../shared/changelog/change-notes.ts";
+import {
+  loadResolved,
+  type Resolved,
+} from "../../../shared/changelog/config.ts";
+import {
+  type Hosting,
+  hostingFor,
+  type ReleaseRun,
+} from "../../../shared/changelog/hosting.ts";
+import {
+  currentVersionOf,
+  readNotes,
+} from "../../../shared/changelog/notes-dir.ts";
 import { type PlanSources, planTags, type TagState } from "./tag.ts";
 
 type Env = Record<string, string | undefined>;

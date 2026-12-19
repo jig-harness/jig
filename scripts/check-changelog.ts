@@ -13,13 +13,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { prose } from "../lib/files.ts";
-import { checkBase } from "../plugin/skills/changelog/scripts/branches.ts";
+import { checkBase } from "../plugin/shared/changelog/branches.ts";
 import { checkBranch } from "../plugin/skills/changelog/scripts/check.ts";
-import { loadResolved } from "../plugin/skills/changelog/scripts/config.ts";
+import { loadResolved } from "../plugin/shared/changelog/config.ts";
 import {
   currentVersionOf,
   readNotes,
-} from "../plugin/skills/changelog/scripts/notes-dir.ts";
+} from "../plugin/shared/changelog/notes-dir.ts";
 
 export const BASE_ENV = "JIG_CHANGE_NOTES_BASE";
 

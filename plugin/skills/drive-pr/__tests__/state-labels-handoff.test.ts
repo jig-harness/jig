@@ -17,9 +17,10 @@ import {
   driverEnv,
   fakeForge,
   forgeComment,
-  ledgerBody,
   runScript,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
+
 import { afterHandoff } from "../scripts/lib/driver/ledger.ts";
 import {
   HANDOFF_TELLS_REFUSED,

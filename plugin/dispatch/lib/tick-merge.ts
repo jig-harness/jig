@@ -9,7 +9,7 @@ import type {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
-import { trustedEntryFor } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+import { trustedEntryFor } from "../../shared/drive/trusted-automation.ts";
 import { rulesOf } from "./board.ts";
 import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { isNeed } from "./line.ts";

@@ -22,12 +22,9 @@ import { isRecord } from "../../shared/guards.ts";
 import {
   areaOfLabel,
   parseAgentRouting,
-} from "../../skills/do-item/scripts/determine_agent.ts";
-import {
-  parseTrackerConfig,
-  facetsOf,
-} from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { facetValueOf } from "../../skills/do-item/scripts/lib/tracker/facets/config.ts";
+} from "../../shared/pickup/agent-routing.ts";
+import { parseTrackerConfig, facetsOf } from "../../shared/tracker/config.ts";
+import { facetValueOf } from "../../shared/tracker/facets/config.ts";
 import { UNKNOWN_FOOTPRINT } from "./overlap.ts";
 import {
   type BatchFootprintContext,

@@ -7,7 +7,10 @@ import {
   markDriverRecordReleased,
   writeDriverRecord,
 } from "../scripts/lib/ledger-stop.ts";
-import { SCRIPTS, fakeForge } from "./ledger-forge-fixtures.ts";
+import {
+  SCRIPTS,
+  fakeForge,
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { driverRecordRow } from "./state-rows.ts";
 

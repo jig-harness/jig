@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { definedFields } from "../../../shared/defined-fields.ts";
-import { trackerCommentTrust } from "./lib/tracker/comment-author.ts";
+import { trackerCommentTrust } from "../../../shared/tracker/comment-author.ts";
 /**
  * Fetch every comment on an issue through the consumer's tracker.
  *
@@ -29,10 +29,14 @@ import { trackerCommentTrust } from "./lib/tracker/comment-author.ts";
  * history.
  */
 
-import { parseArgs, runEntry } from "./lib/cli.ts";
-import { openTracker } from "./lib/tracker/index.ts";
-import { issueKeysOrNull } from "./lib/tracker/keys.ts";
-import type { CommentFact, IssueComment, Tracker } from "./lib/tracker/port.ts";
+import { parseArgs, runEntry } from "../../../shared/pickup/cli.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { issueKeysOrNull } from "../../../shared/tracker/keys.ts";
+import type {
+  CommentFact,
+  IssueComment,
+  Tracker,
+} from "../../../shared/tracker/port.ts";
 
 /** Every comment, or `null` (with the reason on stderr) when it cannot be read in full. */
 export async function listComments(

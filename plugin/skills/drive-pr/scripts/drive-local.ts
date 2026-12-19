@@ -39,12 +39,15 @@
  */
 import { join } from "node:path";
 import { currentMs } from "../../../shared/time.ts";
-import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
+import { fail, positiveIntArg, runMain } from "../../../shared/drive/cli.ts";
 import { decide } from "./lib/local/decide.ts";
 import { ghForge } from "./lib/local/gh-forge.ts";
 import { runLocalLoop } from "./lib/local/loop.ts";
 import { localRecords } from "./lib/local/records.ts";
-import { DEFAULT_MAX_ROUNDS, maxRoundsSetting } from "./lib/overlay.ts";
+import {
+  DEFAULT_MAX_ROUNDS,
+  maxRoundsSetting,
+} from "../../../shared/drive/overlay.ts";
 import { chosenPassArgs, PassArgsUsageError } from "./lib/pass-args.ts";
 import { claudeCommand, commandAgent } from "./lib/round-tasks/agent.ts";
 import { resolveActor, worktreeRoot } from "./lib/state/actor.ts";

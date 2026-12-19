@@ -15,14 +15,12 @@ import {
   chainTo,
   checkRetiringBoundary,
   closureOf,
-  importGraph,
-  importsOf,
   isRetiring,
   judge,
   keptToRetiring,
   readAllowList,
-  resolveImport,
 } from "./check-retiring-boundary.ts";
+import { importGraph, importsOf, resolveImport } from "./import-graph.ts";
 
 const root = join(import.meta.dir, "..");
 const temporary: string[] = [];
@@ -113,6 +111,50 @@ describe("what counts as an import", () => {
     expect(resolveImport("a/b/x.ts", "./view", new Set(["a/b/view.jsx"]))).toBe(
       "a/b/view.jsx",
     );
+  });
+
+  test("resolves as Bun's local ESM resolver does: extension order, remapping and appended extensions", () => {
+    const both = new Set(["a/b/view.ts", "a/b/view.tsx"]);
+    expect(resolveImport("a/b/x.ts", "./view", both)).toBe("a/b/view.tsx");
+    expect(resolveImport("a/b/x.ts", "./view.js", both)).toBe("a/b/view.ts");
+    expect(resolveImport("a/b/x.ts", "./view.jsx", both)).toBe("a/b/view.ts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.js", new Set(["a/b/view.tsx"])),
+    ).toBe("a/b/view.tsx");
+    expect(
+      resolveImport("a/b/x.ts", "./view.mjs", new Set(["a/b/view.mts"])),
+    ).toBe("a/b/view.mts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.cjs", new Set(["a/b/view.cts"])),
+    ).toBe("a/b/view.cts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.world", new Set(["a/b/view.world.ts"])),
+    ).toBe("a/b/view.world.ts");
+    expect(resolveImport("a/b/x.ts", "./d", new Set(["a/b/d/index.ts"]))).toBe(
+      "a/b/d/index.ts",
+    );
+    expect(resolveImport("a/b/x.ts", "./d", new Set(["a/b/d/index.tsx"]))).toBe(
+      "a/b/d/index.tsx",
+    );
+  });
+
+  test("fails on a kept import whose path reaches a retiring file only through Bun's resolution", () => {
+    const dir = scratch({
+      [KEPT]:
+        'import { s } from "../../../../dispatch/lib/state.js";\nexport const a = s;\n',
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    expect(checkRetiringBoundary(dir)).toBe(1);
+  });
+
+  test("fails on an extensionless import whose .tsx file reaches the retiring area", () => {
+    const dir = scratch({
+      [KEPT]: 'export { s } from "../../../../dispatch/lib/view";\n',
+      "plugin/dispatch/lib/view.jsx": "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    expect(checkRetiringBoundary(dir)).toBe(1);
   });
 
   test("names the areas the program retires and nothing else", () => {
@@ -310,6 +352,20 @@ describe("the check", () => {
     expect(checkRetiringBoundary(broken)).toBe(2);
   });
 
+  test("cannot check a tree with a linked directory in its checked scope", () => {
+    const dir = scratch({
+      [KEPT]: "export const a = 1;\n",
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    mkdirSync(join(dir, "plugin/skills/x/scripts"), { recursive: true });
+    symlinkSync(
+      join(dir, "plugin/dispatch/lib"),
+      join(dir, "plugin/skills/x/scripts/linked"),
+    );
+    expect(checkRetiringBoundary(dir)).toBe(2);
+  });
+
   test("reports the line of the path, not of the keyword", () => {
     const dir = scratch({
       [KEPT]: 'import {} from\n  "../../../../dispatch/lib/state.ts";\n',
@@ -384,13 +440,11 @@ describe("the local state's import closure", () => {
   });
 
   const SERVED_CLAIM =
-    "plugin/skills/do-item/scripts/lib/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts";
+    "plugin/shared/pickup/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts";
 
   test("the claim-marker code reaches retiring code only through the one served-parents read the dispatcher's deletion removes", () => {
     const roots = paths.filter((p) =>
-      /^plugin\/skills\/do-item\/scripts\/lib\/claim-(?:marker|token|settings)\.ts$/.test(
-        p,
-      ),
+      /^plugin\/shared\/pickup\/claim-(?:marker|token|settings)\.ts$/.test(p),
     );
     // `claim-token.ts` re-reads a served claim through `served-claim.ts`,
     // which asks the dispatcher's served-parents module whether a parent plan
@@ -399,19 +453,15 @@ describe("the local state's import closure", () => {
     expect(reachedRetiring(roots, [SERVED_CLAIM])).toEqual([]);
   });
 
-  test("the follow-up skill's scripts reach retiring code only through the edges the list removes later", () => {
+  test("the follow-up skill's scripts reach no retiring area", () => {
     const roots = paths.filter(
-      (p) => code(p) && p.startsWith("plugin/skills/followup/scripts/"),
+      (p) =>
+        code(p) &&
+        (p.startsWith("plugin/skills/followup/scripts/") ||
+          p.startsWith("plugin/shared/followup/")),
     );
-    // The tracker command's pickup-claim table and served-claim read (#3657)
-    // and the machine file's reader behind the start rules and the routed
-    // Linear transport (#3651); nothing else.
-    const expected = [
-      "plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts",
-      SERVED_CLAIM,
-    ];
-    expect(crossings(roots).sort()).toEqual([...expected].sort());
-    expect(reachedRetiring(roots, expected)).toEqual([]);
+    expect(crossings(roots)).toEqual([]);
+    expect(reachedRetiring(roots, [])).toEqual([]);
   });
 
   test("the moved helpers reach no retiring area", () => {
@@ -424,7 +474,7 @@ describe("the local state's import closure", () => {
       "plugin/shared/pickup-refusal.ts",
       "plugin/shared/pickup-wait-for.ts",
       "plugin/shared/unknown-keys.ts",
-      "plugin/skills/do-item/scripts/lib/dispatch-section.ts",
+      "plugin/shared/pickup/dispatch-section.ts",
       "plugin/skills/drive-pr/scripts/lib/default-branch.ts",
       "plugin/skills/drive-pr/scripts/lib/default-branch-labels.ts",
       "plugin/skills/followup/scripts/lib/work-links.ts",

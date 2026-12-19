@@ -2,17 +2,17 @@ import { describe, expect, it } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   resolveFacets,
   type ResolvedFacet,
   type TaxonomyValues,
-} from "../scripts/lib/tracker/facets/config.ts";
-import { labelCodec } from "../scripts/lib/tracker/facets/label.ts";
-import { everyName, valueMap } from "../scripts/lib/tracker/facets/values.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
-import { parseJiraSettings } from "../scripts/lib/tracker/jira/settings.ts";
+} from "../../../shared/tracker/facets/config.ts";
+import { labelCodec } from "../../../shared/tracker/facets/label.ts";
+import { everyName, valueMap } from "../../../shared/tracker/facets/values.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
+import { parseJiraSettings } from "../../../shared/tracker/jira/settings.ts";
 import {
   gitHub,
   issueNode,

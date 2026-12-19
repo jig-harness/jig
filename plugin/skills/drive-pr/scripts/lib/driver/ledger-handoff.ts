@@ -1,6 +1,6 @@
 /** Run the handoff helper that publishes a driver's stopped ledger. */
 import type { ForgeLimit } from "../forge-limit.ts";
-import { helperTimeoutSeconds } from "../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 import {
   HANDOFF_REPORT_LIMIT,
   HANDOFF_TELLS_REFUSED,

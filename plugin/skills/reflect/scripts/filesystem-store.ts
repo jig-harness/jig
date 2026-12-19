@@ -41,7 +41,7 @@ import {
   idConflicts,
   parseEvent,
   type StoredEvent,
-} from "./lib/events.ts";
+} from "../../../shared/reflection/events.ts";
 import { appendInput, sinceInput } from "./lib/store-io.ts";
 import { isoOf } from "../../../shared/time.ts";
 

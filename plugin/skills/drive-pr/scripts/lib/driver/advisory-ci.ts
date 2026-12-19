@@ -6,7 +6,7 @@ import {
   advisoryDecision,
   reviewedSpecialCiSettings,
 } from "../ci-special-checks.ts";
-import { helperTimeoutSeconds } from "../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 import { runDriveState } from "../state/client.ts";
 import type { ResolutionReceipt } from "../state/resolution-receipt.ts";
 import { readDriveState } from "./rearm.ts";

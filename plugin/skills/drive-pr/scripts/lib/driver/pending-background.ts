@@ -22,7 +22,7 @@
  * Linux's; another POSIX host finds only the pass's own process group, and a
  * Windows host finds nothing.
  */
-import { KILL_ESCALATE_MS } from "../proc.ts";
+import { KILL_ESCALATE_MS } from "../../../../../shared/drive/proc.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import {
   admitPassRestart,

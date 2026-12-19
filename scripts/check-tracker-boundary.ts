@@ -1,5 +1,5 @@
 // The plugin reaches the issue tracker only through the tracker interface:
-// the adapters in `plugin/skills/do-item/scripts/lib/tracker/`, called
+// the adapters in `plugin/shared/tracker/`, called
 // through the `Tracker` port or `do-item/scripts/tracker.ts`. Anything else
 // that calls Linear directly is code a second tracker's adapter cannot reach.
 //
@@ -69,7 +69,7 @@ const ALLOW_RULE = "tracker-boundary-allowlist";
 const ALLOW_FILE = "scripts/tracker-boundary-allow.txt";
 
 /** The adapters' directory: the one place that may reach Linear directly. */
-export const ADAPTERS = "plugin/skills/do-item/scripts/lib/tracker/";
+export const ADAPTERS = "plugin/shared/tracker/";
 
 /** The skills whose every file is checked, documents included. */
 export const PLANNING_SKILLS = [

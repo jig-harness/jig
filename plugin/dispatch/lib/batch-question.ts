@@ -6,7 +6,7 @@
  * is not about, and the plan (`plan-pickups.ts`), which attributes the
  * question, read this one policy.
  */
-import { ANY_KEY_SOURCE } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { ANY_KEY_SOURCE } from "../../shared/tracker/keys.ts";
 import { endedQuestion, hostFault } from "./pickup-host-fault.ts";
 import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";

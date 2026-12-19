@@ -1,6 +1,6 @@
 /** Which owed releases' tracker items are closed, and what a failed read of them leaves. */
 import { expect, it } from "bun:test";
-import type { IssueFact } from "../../skills/do-item/scripts/lib/tracker/fleet-facts.ts";
+import type { IssueFact } from "../../shared/tracker/fleet-facts.ts";
 import {
   closedReleaseItems,
   reportedClosedReads,

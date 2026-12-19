@@ -2,14 +2,11 @@
 import {
   type ResolvedFacet,
   usable,
-} from "../../../do-item/scripts/lib/tracker/facets/config.ts";
-import { fold } from "../../../do-item/scripts/lib/tracker/facets/values.ts";
+} from "../../../../shared/tracker/facets/config.ts";
+import { fold } from "../../../../shared/tracker/facets/values.ts";
 import type { MoveSides, Pair } from "./move.ts";
 import { sourceValues, facetValue, carriedLabels } from "./move-values.ts";
-import type {
-  Facet,
-  PoolIssue,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { Facet, PoolIssue } from "../../../../shared/tracker/port.ts";
 
 /** Why one facet's source cannot be retired into its destination, or `null`. */
 function retireProblem(sides: MoveSides, f: Facet): string | null {
@@ -135,7 +132,7 @@ function fallbackOverlap(a: ResolvedFacet, b: ResolvedFacet): boolean {
 }
 
 function labelsOverlap(
-  a: import("../../../do-item/scripts/lib/tracker/facets/config.ts").ResolvedFacet,
+  a: import("../../../../shared/tracker/facets/config.ts").ResolvedFacet,
   b: typeof a,
 ): boolean {
   if (a.store !== "label" || b.store !== "label") return false;

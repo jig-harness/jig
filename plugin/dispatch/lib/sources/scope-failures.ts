@@ -1,5 +1,5 @@
 /** One outage notice per native scope, retaining every repository's aged evidence. */
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import type { RepoReport, Unplaced } from "../types.ts";
 import type { ServedView } from "./served-reads.ts";
 import { isoFromMs } from "../../../shared/time.ts";

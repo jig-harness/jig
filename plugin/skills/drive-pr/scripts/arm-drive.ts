@@ -66,7 +66,7 @@ import { resolve } from "node:path";
 import { LAUNCH_RECORD_ID } from "../../../shared/records/launch-claims.ts";
 import { readLaunch } from "../../../dispatch/lib/read-launch.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
-import { fail, isDigits, runMain, sleep } from "./lib/cli.ts";
+import { fail, isDigits, runMain, sleep } from "../../../shared/drive/cli.ts";
 import {
   arm,
   type ArmInputs,
@@ -95,7 +95,7 @@ import {
   isArmDriveMode,
   ARM_DRIVE_MODES,
   reviewerEvidenceProblem,
-} from "./lib/overlay.ts";
+} from "../../../shared/drive/overlay.ts";
 import {
   chosenPassArgs,
   configuredCodexPassArgs,
@@ -110,7 +110,12 @@ import {
   PASS_RUNTIME,
   resolveModelValue,
 } from "./lib/pass-model.ts";
-import { git, gitIdentityEnv, run, tsArgv } from "./lib/proc.ts";
+import {
+  git,
+  gitIdentityEnv,
+  run,
+  tsArgv,
+} from "../../../shared/drive/proc.ts";
 import { runOrca } from "../../../shared/orca.ts";
 import {
   closePreviousTabs,

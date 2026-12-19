@@ -2,7 +2,7 @@
  * The projection's tracker output at the tick: each managed open pull
  * request's linked items moved to `blocked` while its ledger reads parked,
  * and back to the state they left once it reads driving, converged or stale
- * (`do-item/scripts/lib/blocked-move.ts`). It runs beside the state label
+ * (`shared/pickup/blocked-move.ts`). It runs beside the state label
  * write, under its rules: only with `--apply` for a repository the machine
  * file lists and this host owns, never on a pull request serialization holds
  * or a person's `hold` is on, and not before the ledger is read again just
@@ -15,12 +15,12 @@ import {
   type BlockedOutcome,
   type BlockedPr,
   projectBlocked,
-} from "../../../skills/do-item/scripts/lib/blocked-move.ts";
-import type { IssueKeys } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/pickup/blocked-move.ts";
+import type { IssueKeys } from "../../../shared/tracker/keys.ts";
 import {
   type Tracker,
   trackerStateMaps,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { Contention } from "../contention.ts";
 import {
   type LabelChange,

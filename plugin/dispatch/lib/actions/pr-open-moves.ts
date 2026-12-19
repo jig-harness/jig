@@ -17,7 +17,7 @@
  * item where it was for a later tick. Every failure is a value on the
  * report; nothing here throws.
  */
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   OWNER_EFFECT_MS,
   OWNER_WAIT,

@@ -30,7 +30,7 @@ import type { CheckRunLite } from "./ci-hold.ts";
 import { readCheckRuns } from "./ci-hold-state.ts";
 import { type TimedOutJob, timedOutJobs } from "./job-timeout.ts";
 import type { WorkflowRun } from "./status/workflow-runs.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { rerunnableRuns } from "./driver/failed-runs.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
 import type { ParkedDecision } from "../../../../shared/decisions/park.ts";
@@ -39,7 +39,7 @@ import {
   resolveFenceContext,
 } from "./state/lease.ts";
 import { swallow } from "../../../../shared/errors.ts";
-import { holdLabelPolicy } from "./ci-policy.ts";
+import { holdLabelPolicy } from "../../../../shared/drive/ci-policy.ts";
 import { readWorkflowRuns, withoutSuperseded } from "./status/workflow-runs.ts";
 import { currentMs } from "../../../../shared/time.ts";
 

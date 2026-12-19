@@ -17,9 +17,9 @@ import {
   AttachmentRefused,
   type AttachmentFile,
   attachReplacing,
-} from "./tracker/attachment.ts";
-import { openTracker } from "./tracker/index.ts";
-import { TrackerRequestError } from "./tracker/port.ts";
+} from "../../../../shared/tracker/attachment.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import { TrackerRequestError } from "../../../../shared/tracker/port.ts";
 
 /** One operation, as `tracker.ts` runs it. */
 export interface AttachmentOperation {

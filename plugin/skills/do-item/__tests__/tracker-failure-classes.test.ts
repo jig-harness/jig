@@ -25,13 +25,14 @@ import { TrackerRateLimited } from "../../../shared/outbound/budget.ts";
 import {
   ghTransport,
   httpTransport as githubHttp,
-} from "../scripts/lib/tracker/github/transport.ts";
-import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
-import { httpTransport as jiraHttp } from "../scripts/lib/tracker/jira/transport.ts";
-import { httpTransport as linearHttp } from "../scripts/lib/tracker/linear-transport.ts";
-import { isUnavailable } from "../scripts/lib/tracker/unavailable.ts";
-import { EXIT_OF_CLASS, failureExit } from "../scripts/tracker.ts";
-import type { RunResult } from "../../drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/tracker/github/transport.ts";
+import { jiraAuthorization } from "../../../shared/tracker/jira/credential.ts";
+import { httpTransport as jiraHttp } from "../../../shared/tracker/jira/transport.ts";
+import { httpTransport as linearHttp } from "../../../shared/tracker/linear-transport.ts";
+import { isUnavailable } from "../../../shared/tracker/unavailable.ts";
+import { EXIT_OF_CLASS } from "../scripts/tracker.ts";
+import { failureExit } from "../../../shared/pickup/failure-exit.ts";
+import type { RunResult } from "../../../shared/drive/proc.ts";
 
 afterEach(() => {
   setSystemTime();

@@ -20,7 +20,7 @@ import {
   type TimedOutRecovery,
 } from "../cancelled-recovery-reads.ts";
 import type { TimedOutJob } from "../job-timeout.ts";
-import { sleep } from "../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { FINAL_CI_POLL_SECONDS, UNLABEL_SETTLE_SECONDS } from "./settings.ts";
 import { sayWaiting } from "./wait-line.ts";
 import { recordCancelledCiRecoveryStop } from "./not-settled-stop.ts";

@@ -4,13 +4,13 @@ import {
   defaultBranch,
   integrationBranch,
   remoteRef,
-} from "../scripts/branches.ts";
+} from "../../../shared/changelog/branches.ts";
 import {
   github as githubAt,
   type Gh,
   hostingFor,
   type Hosting,
-} from "../scripts/hosting.ts";
+} from "../../../shared/changelog/hosting.ts";
 import { runStatus, status } from "../scripts/status.ts";
 import {
   COMMON_CHANGELOG,

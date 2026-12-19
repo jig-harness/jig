@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { missingEntries } from "../scripts/file-deferred.ts";
-import { withDeferredEntry } from "../scripts/lib/deferred-section.ts";
+import { withDeferredEntry } from "../../../shared/review-threads/deferred-section.ts";
 import type { AnswerComment } from "../scripts/lib/pr-body.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 

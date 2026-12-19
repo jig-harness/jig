@@ -22,7 +22,7 @@ import {
   verifyStillCurrent,
   worktreeClean,
 } from "../scripts/base-sync.ts";
-import type { GitRunner } from "../scripts/lib/base-drift.ts";
+import type { GitRunner } from "../../../shared/drive/base-drift.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 const BASE_SYNC = join(import.meta.dir, "..", "scripts", "base-sync.ts");

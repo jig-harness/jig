@@ -8,10 +8,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  forgeComment,
-  ledgerBody,
-} from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-body.ts";
+
 import {
   headMarker,
   OPENER,

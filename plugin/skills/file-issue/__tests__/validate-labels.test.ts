@@ -7,8 +7,8 @@ import {
   lintTaxonomyFile,
   lintTaxonomyText,
   type Taxonomy,
-} from "../scripts/lib/taxonomy.ts";
-import { validateLabels } from "../scripts/lib/validate.ts";
+} from "../../../shared/taxonomy/taxonomy.ts";
+import { validateLabels } from "../../../shared/taxonomy/validate.ts";
 import {
   type Deps,
   main,

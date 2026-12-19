@@ -9,7 +9,10 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, tsArgv } from "../../../shared/proc.ts";
-import { eventText, type ReflectionEvent } from "../scripts/lib/events.ts";
+import {
+  eventText,
+  type ReflectionEvent,
+} from "../../../shared/reflection/events.ts";
 import {
   EXIT,
   runStore,

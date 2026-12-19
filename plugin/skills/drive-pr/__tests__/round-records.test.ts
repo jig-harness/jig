@@ -11,8 +11,8 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   CODERABBIT_CONFIRMATION_MARKER,
   CODERABBIT_LOGIN,
-} from "../scripts/lib/bot-confirmation.ts";
-import { NO_OUTCOME_MARKER } from "../scripts/lib/outcome.ts";
+} from "../../../shared/drive/bot-confirmation.ts";
+import { NO_OUTCOME_MARKER } from "../../../shared/drive/outcome.ts";
 import { parseRoundInput } from "../scripts/lib/state/churn-facts.ts";
 import {
   type Ledger,

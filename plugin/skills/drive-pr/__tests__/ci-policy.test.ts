@@ -8,7 +8,7 @@ import {
   mergeRequiredChecks,
   protectionContexts,
   rulesetContexts,
-} from "../scripts/lib/ci-policy.ts";
+} from "../../../shared/drive/ci-policy.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";

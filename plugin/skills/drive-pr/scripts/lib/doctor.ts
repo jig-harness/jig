@@ -86,7 +86,7 @@
  */
 
 import { LEDGER_WINDOW_MIN } from "../../../../shared/liveness.ts";
-import { isDigits, shellQuote } from "./cli.ts";
+import { isDigits, shellQuote } from "../../../../shared/drive/cli.ts";
 import type { PassChildAnswer } from "./pass-child.ts";
 import type { QuotaParkRecord } from "./state/schema.ts";
 import { parseMs } from "../../../../shared/time.ts";

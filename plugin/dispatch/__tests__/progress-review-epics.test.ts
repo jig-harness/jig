@@ -11,7 +11,7 @@ import { OutboundError } from "../../shared/outbound/failure.ts";
 import type {
   IssueFact,
   StartedIssueActivity,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import {
   EPICS_REUSE_MS,
   EPICS_WINDOW_MS,

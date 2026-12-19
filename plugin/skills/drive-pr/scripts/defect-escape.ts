@@ -140,9 +140,9 @@ import {
   ANY_KEY_SOURCE,
   type IssueKeys,
   issueKeysOrNull,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/tracker/keys.ts";
 import { remoteName } from "../../../shared/consumer.ts";
-import { fail, runMain } from "./lib/cli.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
 import {
   anchorLine,
   declinedAtOf,
@@ -153,8 +153,11 @@ import {
   supersededCandidateInOwnPr,
 } from "./lib/escape.ts";
 import { baselineDocPath } from "./lib/escape-baseline.ts";
-import { DECLINED_OUTCOMES, type Outcome } from "./lib/outcome.ts";
-import { ghCall, git, gitIdentityEnv } from "./lib/proc.ts";
+import {
+  DECLINED_OUTCOMES,
+  type Outcome,
+} from "../../../shared/drive/outcome.ts";
+import { ghCall, git, gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import {
   type PrSample,
   resolveRepo,
@@ -1990,9 +1993,7 @@ async function main(): Promise<number> {
       anomaly: string;
     };
     try {
-      const mod = await import(
-        "../../resolve-review-comments/scripts/lib/ladder.ts"
-      );
+      const mod = await import("../../../shared/review-threads/ladder.ts");
       resolved = await mod.ladderDeclinePatterns();
     } catch (err) {
       return fail(
@@ -2293,7 +2294,7 @@ async function main(): Promise<number> {
 // Gated behind `import.meta.main` rather than run at module scope: this module's
 // side effect is a live GitHub sweep, so importing it unconditionally — the
 // pattern this family's pure helpers otherwise support — would run it for
-// real. The predicate is `lib/cli.ts`'s, no longer inlined here — see
+// real. The predicate is `shared/drive/cli.ts`'s, no longer inlined here — see
 // round-plan.ts's note for the symlink case the inline form got wrong
 //. This is what lets `renameHistoryOf`/
 // `renameEquivalents` be imported and tested directly against a real git

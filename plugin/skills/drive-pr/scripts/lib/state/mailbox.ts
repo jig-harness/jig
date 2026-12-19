@@ -127,7 +127,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fail, isDigits } from "../cli.ts";
+import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
 import { worktreeRoot } from "./actor.ts";
 import {
   atomicWrite,

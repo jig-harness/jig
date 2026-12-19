@@ -8,7 +8,10 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { driveStatusOnceTimeoutSeconds, type RunResult } from "../proc.ts";
+import {
+  driveStatusOnceTimeoutSeconds,
+  type RunResult,
+} from "../../../../../shared/drive/proc.ts";
 import { runDriveStatus } from "../run-drive-status.ts";
 import { logChildStderr } from "./failure-stop.ts";
 import { finalReadArgs } from "./final-regate.ts";

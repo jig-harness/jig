@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { shellQuote } from "./../cli.ts";
+import { shellQuote } from "../../../../../shared/drive/cli.ts";
 
 import {
   git,
@@ -24,13 +24,13 @@ import {
   runInlineProbe,
   tsArgv,
   unconcludedGitOpMarker,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import {
   unpushedBase,
   unpushedCountAdvice,
   unpushedRange,
-} from "./../driven-branch.ts";
+} from "../../../../../shared/drive/driven-branch.ts";
 
 import { readPrState } from "./../pr-state.ts";
 

@@ -1,6 +1,6 @@
 /** A failed native queue never turns unknown factory claims into an empty list. */
 import { expect, it } from "bun:test";
-import { LinearApiError } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { LinearApiError } from "../../shared/tracker/linear-transport.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { FakeLinear } from "./served-linear-fake.ts";

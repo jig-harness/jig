@@ -8,7 +8,7 @@ import {
   issueFromBranch,
   normalizeRemote,
   pendingDir,
-} from "../scripts/lib/context.ts";
+} from "../../../shared/reflection/context.ts";
 import {
   computeState,
   type DecisionEvent,
@@ -24,16 +24,13 @@ import {
   ownerOf,
   parseEvent,
   recurrence,
-} from "../scripts/lib/events.ts";
+} from "../../../shared/reflection/events.ts";
 import {
   expandPathWith,
   parseReflection,
   splitWords,
-} from "../scripts/lib/settings.ts";
-import {
-  numberKeys,
-  teamKeys,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../shared/reflection/settings.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import { sampleFinding } from "../scripts/store-contract.ts";
 
 function decision(

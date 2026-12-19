@@ -11,12 +11,9 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { isRateLimited } from "../../shared/outbound/budget.ts";
 import { issueService } from "../../shared/tracker-product.ts";
-import { TrackerConfigError } from "../../skills/do-item/scripts/lib/tracker/config-error.ts";
-import {
-  openTracker,
-  type Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { TrackerConfigError } from "../../shared/tracker/config-error.ts";
+import { openTracker, type Tracker } from "../../shared/tracker/index.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import type { TrackerAnswer } from "./preflight.ts";
 
 /** The longest reason the probe prints. */

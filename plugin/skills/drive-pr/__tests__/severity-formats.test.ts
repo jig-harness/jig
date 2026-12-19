@@ -8,7 +8,7 @@ import {
   parseSeverityFormats,
   type SeverityFormat,
   severityOf,
-} from "../scripts/lib/severity-formats.ts";
+} from "../../../shared/drive/severity-formats.ts";
 
 const CUSTOM: SeverityFormat = {
   login: "example-reviewer[bot]",

@@ -2,13 +2,16 @@ import {
   alertNumberOf,
   isCodeScanningLogin,
   readAlert,
-} from "../../../resolve-review-comments/scripts/lib/code-scanning.ts";
+} from "../../../../shared/review-threads/code-scanning.ts";
 import { swallow } from "../../../../shared/errors.ts";
-import { isTransparentFollowUp } from "./bot-confirmation.ts";
-import { writeCliStdout } from "./cli.ts";
+import { isTransparentFollowUp } from "../../../../shared/drive/bot-confirmation.ts";
+import { writeCliStdout } from "../../../../shared/drive/cli.ts";
 import { runResolveThread } from "./rrc-scripts.ts";
-import { hasLeaveOpenMarker, qualifyingOutcome } from "./outcome.ts";
-import { ghCall } from "./proc.ts";
+import {
+  hasLeaveOpenMarker,
+  qualifyingOutcome,
+} from "../../../../shared/drive/outcome.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 
 /** The alert states that let a code-scanning thread close, per outcome. */
 const SETTLED_STATES: Record<"declined" | "moot", ReadonlySet<string>> = {

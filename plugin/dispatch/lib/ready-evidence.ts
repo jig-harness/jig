@@ -5,7 +5,7 @@
  * holds, so no card costs a request. A fact one of those reads lacks is
  * `null` with a gap that says why.
  */
-import type { ChangeAreaCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import { areasTouched, highRiskLines } from "./area-risk.ts";
 import type { BoardCard } from "./board.ts";
 import type { LineReady } from "./dashboard-contract.ts";

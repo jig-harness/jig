@@ -65,14 +65,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseArgs } from "./lib/cli.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
 import {
   IDENTIFIER_RE,
   prunePickups,
   withFileLock,
   writePickup,
-} from "./lib/intent-chain-pickup.ts";
-import { issueKeysOrNull } from "./lib/tracker/keys.ts";
+} from "../../../shared/pickup/intent-chain-pickup.ts";
+import { issueKeysOrNull } from "../../../shared/tracker/keys.ts";
 import { currentMs } from "../../../shared/time.ts";
 
 /** Hard ceiling on the rendered snapshot, in characters (code points). */

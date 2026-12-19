@@ -6,8 +6,8 @@ import { isRecord } from "../../../../../shared/guards.ts";
 import { redactReportText } from "../../../../../shared/closing-report.ts";
 import { readBoundedText } from "../../../../../shared/driver-report.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { shapeOfKey } from "../../../../do-item/scripts/lib/tracker/keys.ts";
-import { isGitSha } from "../cli.ts";
+import { shapeOfKey } from "../../../../../shared/tracker/keys.ts";
+import { isGitSha } from "../../../../../shared/drive/cli.ts";
 import { readPrSnapshot } from "../ci-hold-state.ts";
 import {
   diagnosisPrefix,

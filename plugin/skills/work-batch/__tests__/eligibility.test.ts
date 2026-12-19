@@ -10,7 +10,7 @@ import {
   sanitizeForDisplay,
   stateStanding,
 } from "../scripts/lib/eligibility.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import { issue, policy, relabel } from "./helpers.ts";
 
 const none = { claimed: new Set<string>() };

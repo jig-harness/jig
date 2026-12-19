@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../proc.ts";
+import { git } from "../../../../../shared/drive/proc.ts";
 import type { ArtifactRef } from "./orders.ts";
 
 const GIT_TIMEOUT_SEC = 120;

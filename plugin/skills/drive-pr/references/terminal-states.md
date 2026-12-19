@@ -84,7 +84,7 @@ from it says so, since the numbers were then read off a remote-tracking ref of
 unknown age. In an ordinary round, `overlapCount` rather than `behind` is the
 predicate for a piggyback base merge. A CI-repair round instead synchronizes
 any advanced base before reproducing the failure, so its local validation uses
-the same gates and configuration as CI. `scripts/lib/base-drift.ts` defines
+the same gates and configuration as CI. `shared/drive/base-drift.ts` defines
 the fields.
 
 Every count under `work` is **`null` when `evaluate()` never measured it**, and a
@@ -1201,7 +1201,7 @@ process probe for a remote holder's check.
 The remote form uses the lease's **own recorded** `platform`, rather than the
 reader's platform. When the writer recorded no platform, the refusal names
 the pid and host and asks for that host's process check rather than guessing a
-command. `pidCheckCommand` in `lib/proc.ts`
+command. `pidCheckCommand` in `shared/drive/proc.ts`
 owns all of that and `leaseLivenessHint` in `lib/state/lease.ts` owns the
 wording, so the two refusal sites cannot drift. The readers take nothing: the
 session being refused is the one that most needs to see the state and the lease
@@ -2433,18 +2433,22 @@ load-bearing safety check that must not be an unbounded call.
 
 That universal claim is **mechanized, not asserted** —
 `__tests__/drive-pr-proc.test.ts` sweeps every `scripts/**/*.ts` under
-drive-pr and resolve-review-comments for a spawn of `gh` outside each root's
-sanctioned chokepoints, and asserts that no shell script (`.sh`) exists under
-either root. It is a test because, merely stated, a claim like this drifts:
+drive-pr and resolve-review-comments, and the shared modules those scripts
+call (`shared/drive/` and `shared/review-threads/`), for a spawn of `gh`
+outside the sanctioned chokepoints, and asserts that no shell script (`.sh`)
+exists under either root. It is a test because, merely stated, a claim like this drifts:
 one migration can leave a single read on raw `gh` while the documentation
 still claims otherwise, and a raw call degrades to an unbounded one wherever
 the platform has no `timeout` utility (stock macOS).
 
 Three properties make it a guard rather than a gesture:
 
-- **Only the chokepoints are exempt** — `lib/proc.ts` for drive-pr, where
-  `ghCall()` carries the deadline; `lib/gh.ts` and `lib/proc.ts` for
-  resolve-review-comments. Nothing else, `summary-findings.ts` included: it
+- **Only the chokepoints are exempt** — `shared/drive/proc.ts` for drive-pr, where
+  `ghCall()` carries the deadline; `shared/review-threads/gh.ts` (the
+  straight-line scripts' spawn-print-exit helper) and `shared/drive/proc.ts`
+  (the polling scripts' deadline runner) for resolve-review-comments. Both
+  helpers now live in shared code, one source packaged at build time into
+  each installation. Nothing else, `summary-findings.ts` included: it
   goes through the chokepoint rather than a kill timer of its own over
   `Bun.spawn`, which would also make the documented `node` entry point
   unusable. A companion probe asserts the pattern matches each chokepoint's
@@ -2466,7 +2470,7 @@ Three properties make it a guard rather than a gesture:
 Each of those is pinned by its own mutation probe, so a typo in the pattern or
 the walker cannot make the sweep vacuously green.
 
-The deadline lives in **one** place, `scripts/lib/proc.ts`: the timer runs in
+The deadline lives in **one** place, `shared/drive/proc.ts`: the timer runs in
 the same process that spawned the child, so there is no external binary
 (coreutils `timeout`) to depend on and no watchdog to outlive the script. A
 shell background-and-`kill` watchdog would fire `kill` at a reused PID — it

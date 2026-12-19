@@ -1,5 +1,13 @@
-import { fail, isDigits, isGitSha, readStdinAll } from "../cli.ts";
-import { isFixDependentOutcome, isOutcome } from "../outcome.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  readStdinAll,
+} from "../../../../../shared/drive/cli.ts";
+import {
+  isFixDependentOutcome,
+  isOutcome,
+} from "../../../../../shared/drive/outcome.ts";
 import { summaryAnswerProblem } from "../summary-answer.ts";
 import { isActorId, resolveActor } from "./actor.ts";
 import type { Args } from "./args.ts";

@@ -6,12 +6,9 @@ import {
   issueNode,
   READ_FAILURES,
 } from "../../skills/do-item/__tests__/github-fixtures.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { issue } from "./served-fixtures.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import { freshReads } from "../lib/sources/fresh-reads.ts";
 import { servedParentHold } from "../lib/sources/served-parents.ts";

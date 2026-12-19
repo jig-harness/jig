@@ -1,5 +1,5 @@
 /** Pickup fixtures shared by the priorities tick tests. */
-import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { QueueIssue } from "../../shared/tracker/port.ts";
 import type { Action, WantedItem } from "../lib/types.ts";
 
 function queueIssue(key: string, label: string | null): QueueIssue {

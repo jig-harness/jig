@@ -4,7 +4,7 @@
  * the tracker proves readers of both share visibility.
  */
 import { describe, expect, it } from "bun:test";
-import { teamKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { teamKeys } from "../../shared/tracker/keys.ts";
 import { lineInputOf } from "../lib/tick-line.ts";
 import type { WantedItem } from "../lib/types.ts";
 import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
