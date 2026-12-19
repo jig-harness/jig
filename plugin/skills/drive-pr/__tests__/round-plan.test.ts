@@ -89,6 +89,11 @@ describe("round-plan.ts unconcluded git operation guard", () => {
     return r.out.trim();
   }
 
+  function expectGitExit(code: number, ...args: string[]): void {
+    const r = git(...args);
+    expectSpawnExit({ exitCode: r.code, stdout: r.out, stderr: null }, code);
+  }
+
   // The scratch repository's own configuration file. Ignored by git through
   // info/exclude below, so it never shows up in the diff being planned.
   function writeOverlay(overlay: Record<string, unknown>): void {
@@ -243,11 +248,7 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
     mustGit("commit", "-q", "-am", "incoming change");
     mustGit("checkout", "-q", "main");
     // Conflicts by construction, leaving MERGE_HEAD in the git-dir.
-    const merge = git("merge", "incoming");
-    expectSpawnExit(
-      { exitCode: merge.code, stdout: merge.out, stderr: null },
-      1,
-    );
+    expectGitExit(1, "merge", "incoming");
     const r = roundPlan();
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
@@ -275,11 +276,7 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
       mustGit("commit", "-q", "-m", "incoming change");
       mustGit("update-ref", "refs/remotes/origin/develop", "HEAD");
       mustGit("checkout", "-q", "main");
-      const merge = git("merge", "origin/develop");
-      expectSpawnExit(
-        { exitCode: merge.code, stdout: merge.out, stderr: null },
-        1,
-      );
+      expectGitExit(1, "merge", "origin/develop");
       const unresolved = roundPlan("--json");
       expect(unresolved.code).toBe(1);
       expect(unresolved.stderr).toContain("some path is still unmerged");

@@ -498,6 +498,17 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
     return { code: r.exitCode, stdout: r.stdout.toString() };
   }
 
+  function expectMergeBlocked(
+    merge: ReturnType<typeof run>,
+    label: string,
+  ): void {
+    expectSpawnExit(
+      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
+      1,
+      label,
+    );
+  }
+
   function initRepo(): string {
     const dir = mkdtempSync(join(tmpdir(), "base-sync-unmerged-"));
     run(dir, ["init", "-q", "-b", "main"]);
@@ -543,10 +554,7 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expectSpawnExit(
-      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
-      1,
-    );
+    expectMergeBlocked(merge, "pre-merge-commit hook");
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("");
 
@@ -574,10 +582,7 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expectSpawnExit(
-      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
-      1,
-    );
+    expectMergeBlocked(merge, "conflicting merge");
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("shared.txt");
 
