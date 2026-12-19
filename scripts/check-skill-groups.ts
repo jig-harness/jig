@@ -177,7 +177,7 @@ export function unnamedSkills(paths: readonly string[]): Finding[] {
   }
   return [...skills]
     .filter((skill) => !GROUP_OF_SKILL.has(skill))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .map((skill) => ({
       rule: GROUP_RULE,
       file: `plugin/skills/${skill}/scripts`,
