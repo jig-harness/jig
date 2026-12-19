@@ -221,7 +221,7 @@ function options(
       expectedPackageDigest:
         scenario === "package-digest" ? "0".repeat(64) : packageDigest,
       packageDigest,
-      schemaVersion: scenario === "schema-version" ? 2 : 1,
+      schemaVersion: scenario === "schema-version" ? 1 : 2,
       recovery: {
         local: emptyHead,
         anchor:

@@ -1,0 +1,213 @@
+import { expect } from "bun:test";
+import { SQL } from "bun";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import { installEnv } from "./artifact-check.ts";
+import { buildPackage } from "./build-package.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+import { within } from "./hub-server-inbox.ts";
+
+const root = join(import.meta.dirname, "../..");
+const loopback = { hostname: "127.0.0.1", port: 0 };
+
+export async function provisionAnchor(address: string) {
+  const url = new URL(address);
+  if (
+    url.hostname !== "127.0.0.1" ||
+    url.pathname !== "/jig_hub_test" ||
+    url.search
+  )
+    throw new HubFixtureError(
+      "The walkthrough requires a disposable local jig_hub_test database",
+    );
+  const owner = new SQL(url, { max: 1 });
+  try {
+    for (const file of [
+      "design/hub-storage/anchor.sql",
+      "packages/hub/src/recovery-log/payload.sql",
+      "packages/hub/src/recovery-log/postgres.sql",
+    ])
+      await owner.unsafe(await Bun.file(join(root, file)).text()).simple();
+    const readme = await Bun.file(join(root, "packages/hub/README.md")).text();
+    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
+    if (!grants)
+      throw new HubFixtureError("Missing documented PostgreSQL grants");
+    await owner
+      .unsafe(
+        "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
+      )
+      .simple();
+    await owner.unsafe(grants).simple();
+    await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
+    for (const partition of ["directory", "work"])
+      await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
+    url.username = "hub_writer";
+    url.password = "";
+    return url.href;
+  } finally {
+    await owner.close();
+  }
+}
+
+export async function withProgram(
+  check: (hub: Awaited<ReturnType<typeof install>>) => Promise<void>,
+) {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
+  try {
+    await check(await install(cwd));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+async function install(cwd: string) {
+  await prepareProtocol();
+  const relayPath = join(cwd, "relay");
+  const installed = join(cwd, "hub");
+  const relay = await buildPackage(root, "packages/app", relayPath);
+  const hub = await buildPackage(root, "packages/hub", installed);
+  const config = {
+    instanceId: "hub",
+    generation: 1,
+    databasePath: join(cwd, "hub.sqlite"),
+    expectedManifestDigest: "a".repeat(64),
+    expectedPackageDigest: hub.digest,
+    expectedRelayDigest: relay.digest,
+    relayPath,
+    recoveryUrlFile: join(cwd, "anchor"),
+    signingKeyFile: join(cwd, "signer"),
+    authMode: "hub",
+    dashboardOrigin: "http://viewer.test",
+    listeners: {
+      webhooks: loopback,
+      host: loopback,
+      feed: loopback,
+      auth: loopback,
+    },
+    shutdownMs: 2000,
+  };
+  writeFileSync(
+    config.signingKeyFile,
+    generateKeyPairSync("ed25519").privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }),
+    { mode: 0o600 },
+  );
+  writeFileSync(
+    config.recoveryUrlFile,
+    "postgres://private-marker@127.0.0.1:1/jig_hub_test",
+  );
+  const env = installEnv(cwd, join(cwd, "denied.log"));
+  function command(action: string, overrides: object = {}) {
+    writeFileSync(
+      join(cwd, "config.json"),
+      JSON.stringify({ ...config, ...overrides }),
+    );
+    return [
+      process.execPath,
+      "--no-install",
+      "--no-env-file",
+      "hub/main.js",
+      action,
+      "config.json",
+    ];
+  }
+  function run(action: string, overrides: object = {}, error?: string) {
+    const result = Bun.spawnSync(command(action, overrides), {
+      cwd,
+      env,
+      timeout: 15000,
+    });
+    const output = result.stdout.toString() + result.stderr.toString();
+    expect(output).not.toMatch(/PRIVATE KEY|private-marker|postgres:\/\//);
+    if (error) {
+      expectSpawnExit(result, 1, action);
+      expect(output).toContain(error);
+      expect(output).not.toMatch(/hub.listening|"listeners"/);
+    } else expectSpawnExit(result, 0, action);
+  }
+  async function serve(
+    walk: (
+      listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
+    ) => Promise<void>,
+  ) {
+    const before = Temporal.Now.instant().epochMilliseconds;
+    const child = Bun.spawn(command("start"), {
+      cwd,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const errors = child.stderr.text();
+    try {
+      const first = await within(readLine(child.stdout), 10000);
+      if (!first) {
+        if (first === undefined)
+          throw new HubFixtureError("Timed out waiting for listeners");
+        throw new HubFixtureError(await errors);
+      }
+      const stdout = first;
+      const { listeners } = JSON.parse(stdout);
+      expect(Object.keys(listeners).sort()).toEqual([
+        "auth",
+        "feed",
+        "host",
+        "webhooks",
+      ]);
+      // Require a restart to bind every original port again.
+      for (const listener of ["auth", "feed", "host", "webhooks"] as const) {
+        config.listeners[listener] = {
+          ...loopback,
+          port: Number(new URL(listeners[listener]).port),
+        };
+      }
+      await walk(listeners);
+      child.kill("SIGTERM");
+      const exitCode = await within(child.exited, config.shutdownMs);
+      if (exitCode === undefined)
+        throw new HubFixtureError("Hub shutdown exceeded its deadline");
+      const stderr = await errors;
+      expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
+      expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
+      const logs = stderr
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(logs.at(-1)?.event).toBe("hub.stopped");
+      for (const [listener, address] of Object.entries<string>(listeners)) {
+        const log = logs.find(
+          (row) =>
+            row.event === "hub.listening" && row.fields.listener === listener,
+        );
+        expect(log?.fields.port).toBe(Number(new URL(address).port));
+        expect(log?.atMs).toBeGreaterThanOrEqual(before);
+        expect(log?.atMs).toBeLessThanOrEqual(
+          Temporal.Now.instant().epochMilliseconds,
+        );
+      }
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await child.exited;
+      await errors;
+    }
+  }
+  return { config, run, serve };
+}
+
+async function readLine(output: ReadableStream<Uint8Array>) {
+  const reader = output.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.includes("\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+  return text;
+}

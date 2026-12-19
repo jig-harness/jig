@@ -89,6 +89,30 @@ describe.skipIf(
     expect(artifactProblems(fine)).toEqual([]);
   });
 
+  test("only the Hub can import the SQLite types its storage uses", () => {
+    const manifest = { ...MANIFEST, name: "@jig/hub" };
+    const options = { expectedPackage: "@jig/hub" };
+    const sqlite = 'import { Database as Db, SQLiteError } from "bun:sqlite";';
+    const hub = artifact(undefined, sqlite + GOOD, manifest);
+    expect(artifactProblems(hub, options)).toEqual([]);
+    expect(artifactProblems(hub).join(" ")).toContain("bun:sqlite");
+    expect(
+      artifactProblems(artifact(undefined, sqlite + GOOD), options).join(" "),
+    ).toContain("bun:sqlite");
+    for (const program of [
+      'import { Database, constants } from "bun:sqlite";',
+      'import * as db from "bun:sqlite";',
+      'export { Database } from "bun:sqlite";',
+      'await import("bun:sqlite");',
+    ]) {
+      expect(
+        artifactProblems(artifact(undefined, program, manifest), options).join(
+          " ",
+        ),
+      ).toContain("bun:sqlite");
+    }
+  });
+
   test("the Hub artifact can import its listener while offline execution still denies binds", () => {
     const manifest = { ...MANIFEST, name: "@jig/hub" };
     const options = { expectedPackage: "@jig/hub" };

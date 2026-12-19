@@ -22,13 +22,17 @@ function schema(db: Database) {
 
 // Compare the actual definitions, including partial indexes and triggers, before
 // trusting a version stamp. Each baseline comes from the preserved steps.
-const expected = (() => {
+export const HUB_SCHEMA_VERSION = migrations.length;
+let baselines: string[] | undefined;
+function baseline(version: number) {
+  if (baselines) return baselines[version - 1];
   using db = new Database(":memory:");
-  return migrations.map((sql) => {
+  baselines = migrations.map((sql) => {
     db.exec(sql);
     return schema(db);
   });
-})();
+  return baselines[version - 1];
+}
 
 export function requireHubSchema(db: Database) {
   const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
@@ -38,7 +42,7 @@ export function requireHubSchema(db: Database) {
     Number(version) === migrations.length,
     "unsupported Hub schema version",
   );
-  assert(schema(db) === expected.at(-1), "Hub schema mismatch");
+  assert(schema(db) === baseline(migrations.length), "Hub schema mismatch");
 }
 
 export function migrateHub(db: Database, beforeCommit?: () => void) {
@@ -62,11 +66,11 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
         version && version >= 1 && version <= migrations.length,
         `unsupported Hub version ${version}`,
       );
-      assert(schema(db) === expected[version - 1], "Hub schema mismatch");
+      assert(schema(db) === baseline(version), "Hub schema mismatch");
     }
     for (const sql of migrations.slice(version)) db.exec(sql);
     assert(
-      schema(db) === expected[migrations.length - 1],
+      schema(db) === baseline(migrations.length),
       "Hub schema after migration mismatch",
     );
     if (version !== migrations.length) {

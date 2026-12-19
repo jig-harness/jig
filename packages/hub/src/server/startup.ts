@@ -1,3 +1,4 @@
+import { HUB_SCHEMA_VERSION } from "../storage/schema.ts";
 import { validDigest } from "../recovery-log/integrity.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
@@ -42,7 +43,7 @@ const isCheckpoint = (
   (position.seq === 0) ===
     (position.digest === EMPTY_RECOVERY_CHECKPOINT.digest);
 
-function isOrigin(value: string): boolean {
+export function isOrigin(value: string): boolean {
   const url = URL.parse(value);
   return (
     (url?.protocol === "https:" || url?.protocol === "http:") &&
@@ -50,7 +51,7 @@ function isOrigin(value: string): boolean {
   );
 }
 
-function bindAddress(
+export function bindAddress(
   address: HubAddress | undefined,
   listener: HubListener,
 ): HubAddress {
@@ -73,7 +74,7 @@ function checkStorageEvidence(
   startup: HubStartupEvidence,
   recoveryEpoch: number,
 ): void {
-  if (startup.schemaVersion !== 1) {
+  if (startup.schemaVersion !== HUB_SCHEMA_VERSION) {
     throw new HubStartupError(
       "schema-incompatible",
       "The Hub storage schema version is unsupported",

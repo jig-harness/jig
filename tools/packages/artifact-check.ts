@@ -415,16 +415,25 @@ function memberProblem(file: string, node: AstNode): string | undefined {
   return isLoaderMember(node) ? computedMessage(file) : undefined;
 }
 
-function hubServerImport(node: AstNode): boolean {
-  if (node.type !== "ImportDeclaration" || !Array.isArray(node.specifiers))
-    return false;
-  const [specifier] = node.specifiers;
+function hubImports(specifier: string): string[] | undefined {
+  if (moduleName(specifier) === "http") return ["createServer"];
+  if (specifier === "bun:sqlite") return ["Database", "SQLiteError"];
+  return undefined;
+}
+
+function namedImportsOnly(node: AstNode, names: string[]): boolean {
   return (
-    node.specifiers.length === 1 &&
-    isNode(specifier) &&
-    specifier.type === "ImportSpecifier" &&
-    isNode(specifier.imported) &&
-    specifier.imported.name === "createServer"
+    node.type === "ImportDeclaration" &&
+    Array.isArray(node.specifiers) &&
+    node.specifiers.length > 0 &&
+    node.specifiers.every(
+      (specifier) =>
+        isNode(specifier) &&
+        specifier.type === "ImportSpecifier" &&
+        isNode(specifier.imported) &&
+        typeof specifier.imported.name === "string" &&
+        names.includes(specifier.imported.name),
+    )
   );
 }
 
@@ -435,14 +444,12 @@ function problemAt(
   allowHubServer: boolean,
 ): string | undefined {
   const specifier = literalValue(node.source);
-  if (
-    allowHubServer &&
-    specifier !== undefined &&
-    moduleName(specifier) === "http"
-  ) {
-    return hubServerImport(node)
+  const names =
+    allowHubServer && specifier !== undefined && hubImports(specifier);
+  if (names) {
+    return namedImportsOnly(node, names)
       ? undefined
-      : `${file} may only import the named createServer from node:http`;
+      : `${file} may only import the named ${names.join(", ")} from ${specifier}`;
   }
   if (node.type === "VariableDeclarator") {
     const { id, init } = node;
@@ -618,10 +625,7 @@ function importProblems(
   for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
     text.replace(/^#!.*/, ""),
   )) {
-    if (
-      !isAllowed(entry.path) &&
-      !(allowHubServer && moduleName(entry.path) === "http")
-    )
+    if (!isAllowed(entry.path) && !(allowHubServer && hubImports(entry.path)))
       problems.push(
         `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
       );
