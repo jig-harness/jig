@@ -2,9 +2,7 @@
  * Which scheduled job the platform scheduler code writes: its names on each
  * scheduler, where its launcher and logs live, what it runs and when. Each
  * component of the `jig` command names its own: resource collection's daily
- * run (`gc/job-spec.ts`), the dispatcher's tick, every few minutes, and
- * its local loop, every few seconds (`dispatch/install.ts`), all written by
- * the same code.
+ * run (`gc/job-spec.ts`), all written by the same code.
  */
 export interface JobSpec {
   /** The systemd units' and cron marker's name, e.g. `jig-gc`. */

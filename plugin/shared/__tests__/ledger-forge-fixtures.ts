@@ -23,7 +23,6 @@
  *   the n-th listing, as another writer updating a local file would.
  * - `fail-list-after`: every listing after that number fails.
  * - `list-override`: a listing substitutes the file's `stdout` and exit `code`.
- * - `fail-search`: the search fails.
  * - `fail-patch`: every comment update fails; a comment the file holds is
  *   added as it fails, as another clone's claim landing meanwhile would be.
  *
@@ -114,12 +113,6 @@ if (permission) {
     .some((comment) => comment.user?.login === author &&
       ["OWNER", "MEMBER", "COLLABORATOR"].includes(comment.author_association));
   console.log(JSON.stringify({ permission: configured ?? (explicitWriter ? "write" : "read") }));
-  process.exit(0);
-}
-if (endpoint.startsWith("search/issues")) {
-  if (has("fail-search")) { process.stderr.write("search failed\\n"); process.exit(1); }
-  fs.writeFileSync(F + "/search-query", args[args.indexOf("-f") + 1]);
-  process.stdout.write(JSON.stringify([JSON.parse(text("search.json"))]));
   process.exit(0);
 }
 const one = endpoint.match(/issues\\/comments\\/(\\d+)/);

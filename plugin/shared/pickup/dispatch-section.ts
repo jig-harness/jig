@@ -15,10 +15,7 @@ import { unknownKeys } from "../unknown-keys.ts";
 import { trustedAutomationOf } from "../drive/trusted-automation.ts";
 import { parseTrackerConfig, type TrackerConfig } from "../tracker/config.ts";
 import { pickupStates as states } from "../tracker/pickup-section.ts";
-export {
-  DEFAULT_DISPATCH_STATES,
-  pickupStates as states,
-} from "../tracker/pickup-section.ts";
+export { DEFAULT_DISPATCH_STATES } from "../tracker/pickup-section.ts";
 
 /** The states whose unassigned items a served queue offers as pickups. */
 export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
@@ -76,30 +73,14 @@ export function branchPattern(values: Record<string, unknown>): string {
     : BRANCH_PATTERN;
 }
 
-/**
- * The tracker configuration of a repository's configuration `values`: GitHub
- * Issues with no repository named are the forge repository `slug`'s own.
- * The tick derives its tracker here, from the default
- * branch's values.
- */
-export function trackerConfigOf(
-  values: Record<string, unknown>,
-  slug: string,
-): TrackerConfig {
-  const parsed = parseTrackerConfig(values);
-  return parsed.adapter === "github" && parsed.github.repository === null
-    ? { ...parsed, github: { ...parsed.github, repository: slug } }
-    : parsed;
-}
-
 /** A value of the section, or why it does not validate. */
 export type Checked<T> = Outcome<T, "invalid">;
 
-export function invalid(reason: string): Checked<never> {
+function invalid(reason: string): Checked<never> {
   return failed("invalid", reason);
 }
 
-export function text(value: unknown, field: string): Checked<string | null> {
+function text(value: unknown, field: string): Checked<string | null> {
   if (value === undefined || value === null) return ok(null);
   if (typeof value !== "string" || value.trim() === "")
     return invalid(`dispatch.${field} must be a nonempty string`);
@@ -161,7 +142,7 @@ function adoptRule(value: unknown): Checked<LocalAdoptRule> {
 }
 
 /** `dispatch.labels` and `dispatch.adopt`, and what the adoption rule needs of the labels. */
-export function labelsAndAdopt(
+function labelsAndAdopt(
   section: Record<string, unknown>,
 ): Checked<Pick<LocalSection, "labels" | "adopt">> {
   const labelConfig = labels(section.labels);
@@ -180,7 +161,7 @@ export function labelsAndAdopt(
 }
 
 /** Who picks up work, from which states, and the follow-up's command. */
-export function pickup(
+function pickup(
   section: Record<string, unknown>,
   tracker: Pick<TrackerConfig, "states">,
 ): Checked<Pick<LocalSection, "identity" | "states" | "followupCommand">> {
@@ -197,9 +178,7 @@ export function pickup(
   });
 }
 
-export function trackerOf(
-  values: Record<string, unknown>,
-): Checked<TrackerConfig> {
+function trackerOf(values: Record<string, unknown>): Checked<TrackerConfig> {
   try {
     return ok(parseTrackerConfig(values));
   } catch (error) {
@@ -213,7 +192,7 @@ export function trackerOf(
  * why on the bots' cards. With the opt-out, the dispatcher must know which
  * bots to exclude before it can start their drives.
  */
-export function withTrusted(
+function withTrusted(
   adopt: LocalAdoptRule,
   values: Record<string, unknown>,
 ): Checked<LocalAdoptRule> {
@@ -255,7 +234,7 @@ export function localSection(
  * parser's message as the reason; a section that does not validate is
  * `invalid`.
  */
-export function readSectionWith<T>(
+function readSectionWith<T>(
   file: string | null,
   where: string,
   read: (values: Record<string, unknown>) => Checked<T>,

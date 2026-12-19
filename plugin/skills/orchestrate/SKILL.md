@@ -230,9 +230,9 @@ ask the person how to start the filed issues. Record what actually started.
 ### 11. Pick up the state on every return
 
 Each time the person returns, and at each check on the line while started
-work runs, read the state of started work from the dispatcher (its report
-from `jig dispatch`, or the dispatch dashboard) when the `jig` command is
-available.
+work runs, read the state of started work. On a host that runs the
+dispatcher, which comes only with the release on Jig's `main` branch, read
+it from the report of `jig dispatch` or from the dispatch dashboard.
 Otherwise, query the configured tracker or delivery mechanism read-only and
 mark unavailable evidence explicitly. Bring any parked question back with a
 recommendation, so the next discussion rests on the current work rather than
@@ -299,9 +299,12 @@ registry, a stop or hold a person placed, and any recovery whose safety the
 line does not check itself.
 
 **Watch for idle capacity.** At each such check, also compare the sessions
-running with the slots the accounts offer: a fresh session reads the newest
-tick's line read-only (`jig dispatch line --json`, or the dispatch
-dashboard's Running and Queue views). When the sessions running fall well
+running with the slots the accounts offer. On a host that runs the
+dispatcher, a fresh session reads the newest tick's line read-only
+(`jig dispatch line --json`, or the dispatch dashboard's Running and Queue
+views). Otherwise it compares the started items the tracker shows in progress
+with the sessions the person means to run, and marks what it cannot read as
+unavailable. When the sessions running fall well
 below the slots available (half of them or fewer, say) while planned or
 queued work remains, have that fresh session find out why, read-only: an
 item held silently, an item missing its type, priority or size, a claim

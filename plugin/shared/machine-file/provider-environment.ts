@@ -33,14 +33,12 @@
  * trust, as its hooks are, and the repository's own reviewed files decide it.
  */
 import { SECRET_VARIABLES } from "../credentials.ts";
-import { Defect } from "../outcome.ts";
 import { claudeCode } from "../agent-harness/claude-code.ts";
 import {
   CODEX_NAME,
   CODEX_PROFILE_BASE_URL_ENV,
   codex,
 } from "../agent-harness/codex.ts";
-import { harnessOfProgram } from "../agent-harness/index.ts";
 import { opencode } from "../agent-harness/opencode.ts";
 import {
   PROVIDER_IDENTITY_VARIABLE,
@@ -51,17 +49,17 @@ import {
  * The variable the wrapper hands a resolved credential to its supervisor
  * in (`provider-launch.ts`); never part of a pass's environment.
  */
-export const CREDENTIAL_HANDOFF = "JIG_PROVIDER_CREDENTIAL";
+const CREDENTIAL_HANDOFF = "JIG_PROVIDER_CREDENTIAL";
 
 /**
  * The variable the wrapper hands its supervisor the names no pass may
  * carry in (`credential_env`, comma-separated names and never a value);
  * never part of a pass's environment.
  */
-export const WITHHELD_HANDOFF = "JIG_WITHHELD_VARIABLES";
+const WITHHELD_HANDOFF = "JIG_WITHHELD_VARIABLES";
 
 /** The vendors' prefixes: every name under one is the routing table's alone. */
-export const ROUTING_PREFIXES = [
+const ROUTING_PREFIXES = [
   "ANTHROPIC_",
   "OPENAI_",
   "AZURE_OPENAI_",
@@ -81,31 +79,6 @@ const ROUTING_NAMES = [
   SECRET_VARIABLES,
 ] as const;
 
-/** Every other model provider's key and switch a provider account's launch removes besides. */
-const OTHER_PROVIDER_KEYS = [
-  "CODEX_API_KEY",
-  "OPENROUTER_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "GOOGLE_CLOUD_API_KEY",
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "GOOGLE_GENAI_USE_VERTEXAI",
-  "MISTRAL_API_KEY",
-  "GROQ_API_KEY",
-  "XAI_API_KEY",
-  "DEEPSEEK_API_KEY",
-  "ZAI_API_KEY",
-  "MINIMAX_API_KEY",
-  "OPENCODE_API_KEY",
-  "MELIOUS_API_KEY",
-] as const;
-
-/** Every name a provider account's launch removes before the routing table adds its own (with `ROUTING_PREFIXES`). */
-export const PROVIDER_KEYS = [
-  ...ROUTING_NAMES,
-  ...OTHER_PROVIDER_KEYS,
-] as const;
-
 /** Whether `name` is in the routing namespace, whatever its letter case. */
 export function isRoutingVariable(name: string): boolean {
   const upper = name.toUpperCase();
@@ -113,29 +86,6 @@ export function isRoutingVariable(name: string): boolean {
     ROUTING_NAMES.some((n) => n === upper) ||
     ROUTING_PREFIXES.some((prefix) => upper.startsWith(prefix))
   );
-}
-
-/** `env` without the variables `names` lists and those that start with one of `prefixes`, whatever their letter case. */
-export function withoutVariables(
-  env: Record<string, string>,
-  names: readonly string[],
-  prefixes: readonly string[] = [],
-): Record<string, string> {
-  const listed = new Set(names.map((name) => name.toUpperCase()));
-  const starts = prefixes.map((prefix) => prefix.toUpperCase());
-  for (const name of Object.keys(env)) {
-    const upper = name.toUpperCase();
-    if (listed.has(upper) || starts.some((prefix) => upper.startsWith(prefix)))
-      delete env[name];
-  }
-  return env;
-}
-
-/** `env` with nothing of the routing namespace: what every launch starts from. */
-export function withoutRouting(
-  env: Record<string, string>,
-): Record<string, string> {
-  return withoutVariables(env, ROUTING_NAMES, ROUTING_PREFIXES);
 }
 
 /** The harnesses a provider account may run in: each vendor's own program, and OpenCode, which reaches many providers. */
@@ -266,80 +216,4 @@ export function isLoopbackHost(host: string): boolean {
     host === "[::1]" ||
     /^127(?:\.\d{1,3}){3}$/.test(host)
   );
-}
-
-/** What a provider account's launch adds to its environment, beside its configuration directory, and what its launch record carries. */
-export interface ProviderLaunch {
-  harness: Harness;
-  protocol?: ProviderProtocol;
-  /** The provider it bills, as a repository's allow list spells it. */
-  provider: string;
-  /** Where the harness sends its requests; `null` for the program's own default. */
-  baseUrl: string | null;
-  /** Hosts redirects may reach for this launch, lower-cased. */
-  allowedHosts?: readonly string[];
-  /** The derived identity (`provider:<provider>:<fingerprint>`). */
-  identity: string;
-  /** The account's default model at admission, when configured. */
-  model?: string;
-  /** The model's context window in tokens, when configured (`accounts[].context_window`). */
-  contextWindow?: number;
-}
-
-/** What a provider account's launch record carries. */
-export type ProviderRecord = ProviderLaunch;
-
-/**
- * Remove the routing namespace and every other provider's key from `env`
- * and add the account's own route: its identity, its base URL where it
- * names one, the variables its route empties, and its resolved credential
- * where one is given (`null` for a read that needs no secret, such as the
- * identity check), and the harness's provider pin where it has one. A
- * pair with no route gets its identity and nothing else, so a launch on it
- * cannot authenticate; admission never reaches one.
- */
-export function withProviderVariables(
-  env: Record<string, string>,
-  launch: ProviderLaunch,
-  credential: string | null,
-  headless = false,
-  endpointOverride?: string,
-): Record<string, string> {
-  withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
-  env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
-  if (launch.model !== undefined) env[PROVIDER_MODEL_VARIABLE] = launch.model;
-  const route = providerRoute(launch.harness, launch.provider, launch.protocol);
-  if (route === null) return env;
-  for (const name of route.emptied) env[name] = "";
-  const effectiveBaseUrl = endpointOverride ?? launch.baseUrl;
-  if (effectiveBaseUrl !== null && route.baseUrl !== null)
-    env[route.baseUrl] = effectiveBaseUrl;
-  const harness = harnessOfProgram(HARNESS_VENDOR[launch.harness]);
-  // The pin is what holds a many-provider harness to one: a launch never goes without it.
-  if (harness === null)
-    throw new Defect(`no agent harness runs the program of ${launch.harness}`);
-  Object.assign(
-    env,
-    harness.environment.providerPin(
-      launch.provider,
-      effectiveBaseUrl,
-      headless,
-    ) ?? {},
-  );
-  if (
-    launch.contextWindow !== undefined &&
-    harness.environment.contextWindowVariables !== undefined
-  )
-    Object.assign(
-      env,
-      harness.environment.contextWindowVariables(
-        launch.contextWindow,
-        launch.model,
-      ),
-    );
-  if (credential !== null) {
-    env[route.credential] = credential;
-    env[SECRET_VARIABLES] = route.credential;
-  }
-  return env;
 }

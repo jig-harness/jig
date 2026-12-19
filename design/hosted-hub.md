@@ -265,7 +265,7 @@ unmanaged work keeps a thin local scheduler
 
 Qualify pull requests by forge and repository. Keep one authority for
 a tracker assignment across repositories.
-[Several repository labels](../plugin/dispatch/lib/sources/served-repo.ts)
+[Several repository labels](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/sources/served-repo.ts)
 can match one item. Hold ambiguous routing for a person. Explicitly
 requested work in several repositories creates distinct tasks under
 that same authority, which serializes effects on the shared item.

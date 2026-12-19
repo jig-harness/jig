@@ -122,7 +122,7 @@ each field can come from today, and what is missing.
 | `reverts` | A revert's own commit message (`This reverts commit`); the live conflict record also logs reverts. The reason is a person's |
 | `repairs` | Nothing: a person writes the finding id this change repairs, in the pull request, for a collector to read |
 | `decisions` | Drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |
-| `pending` | `jig dispatch line --json` |
+| `pending` | `jig dispatch line --json`, run from `main`'s release: this checkout has no dispatcher |
 
 ## What it cannot see
 

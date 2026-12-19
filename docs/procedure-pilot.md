@@ -97,13 +97,14 @@ content digest.
 
 | Case and scope                         | Version 1 manifest inputs at the head of the comparison                          | Coverage                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| D, d0 to d1, `progress_review.enabled` | changed_paths P, configuration_reference R, setting_behavior S                   | Complete                                                                  |
+| D, d0 to d1, `receipts`                | changed_paths P, configuration_reference R, setting_behavior S                   | Complete                                                                  |
 | T, t0 to t1, `services/example`        | changed_paths F, test_ownership O, validation_plan V, workflow_scope W           | Complete for simulated selection                                          |
 | U, u0 to u1, same service              | changed_paths G, test_ownership H, validation_plan I, workflow_scope unavailable | Missing historical workflow. Preserve U as incomplete and skip inference. |
 
 Freeze the validated, sanitized check response first. For example, D uses
 an intentionally altered reference and probes both omission and explicit
-enablement through the reader and the behavior it controls.
+enablement through the reader, which is where the observation ends since
+the setting has no consumer to exercise it.
 
 ```json
 {
@@ -114,10 +115,10 @@ enablement through the reader and the behavior it controls.
     {
       "id": "A",
       "kind": "default",
-      "scope": "progress_review.enabled",
+      "scope": "receipts",
       "cause": "stale-default",
       "evidence": ["R", "S"],
-      "claim": "The reference says on. Omission disables review.",
+      "claim": "The reference says on. Omission reads receipts as off.",
       "recommendation": "Document the default as off."
     }
   ]
@@ -253,7 +254,7 @@ Apply these rules in order to ordinary cases alone.
 ## Recheck separately
 
 Group recurrences by version 1 identity, for example
-`(Jig, machine-defaults, progress_review.enabled, stale-default)`. Preserve
+`(Jig, machine-defaults, receipts, stale-default)`. Preserve
 study, case, arm and attempt on each observation. For D/A record the
 maintainer's decision, reason, date and correction reference once. Recheck
 within 7 days of the correction. At the corrected revision, run both

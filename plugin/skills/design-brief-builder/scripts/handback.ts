@@ -75,8 +75,11 @@ export function mergeText(
       ],
       { stdout: "pipe", stderr: "pipe", timeout: 60000 },
     );
-    if (p.exitCode < 0 || p.exitCode > 127)
-      throw new ExitError(2, p.stderr.toString());
+    if (p.exitCode === null || p.exitCode < 0 || p.exitCode > 127)
+      throw new ExitError(
+        2,
+        `git merge-file failed (${p.signalCode ?? `exit ${p.exitCode}`}): ${p.stderr.toString()}`,
+      );
     return { text: p.stdout.toString(), conflict: p.exitCode !== 0 };
   });
 }

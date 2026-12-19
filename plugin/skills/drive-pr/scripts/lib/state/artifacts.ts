@@ -3,8 +3,7 @@
  * what is read or appended as a file and queried by nothing, so it stays
  * one. Each pattern is tagged with its family, which the records registry
  * holds (`shared/records/registry.ts`); the reaper (`reap-state.ts`)
- * retires a merged PR's files by family. The morning report's memory
- * (`morning-report.ts`) and a driver's process registry on Windows
+ * retires a merged PR's files by family. A driver's process registry on Windows
  * (`driver/lifecycle.ts`) live there too.
  */
 
@@ -47,9 +46,6 @@ const CLONE_FILES: readonly ClonePattern[] = [
 /** A driver's process registry on Windows: `pr-drive-<PR>.processes.<lock token>`. */
 const PROCESS_REGISTRY = /^pr-drive-([0-9]+)\.processes\.[0-9a-f]+$/;
 
-/** The morning report's memory of when it last ran. */
-export const REPORT_MEMORY = "drives-report.json";
-
 /** The PR and family of a file the clone directory keeps, or `null` for any other name. */
 export function cloneFile(
   name: string,
@@ -66,5 +62,5 @@ export function cloneFile(
 
 /** Whether `name` is a file a clone's state directory keeps beside the database. */
 export function isCloneFile(name: string): boolean {
-  return name === REPORT_MEMORY || cloneFile(name) !== null;
+  return cloneFile(name) !== null;
 }

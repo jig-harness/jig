@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
 import {
-  ciTestDirs,
   FILES_PER_SHARD,
   MAX_NARROW_SEPARATE_TESTS,
   MAX_SHARDS,
 } from "./area-validation.ts";
 import {
   cachedReader,
-  jig,
   pkgFile,
   planOf,
   testLegs,
@@ -50,15 +48,6 @@ test("on Jig's catalog negative controls still select real importers, drive-pr s
       : cachedReader(file),
   );
   expect(injectedReach.tests).toContain(injected);
-  // 4. Real importers of plugin/dispatch/lib/pickup-tier.ts.
-  const tierReach = testReach(
-    [`plugin/dispatch/lib/${"pickup-tier"}.ts`],
-    tracked,
-    cachedReader,
-  ).tests;
-  expect(tierReach).toContain(
-    "plugin/dispatch/__tests__/account-tiers.test.ts",
-  );
 }, 30_000);
 
 test("on Jig's catalog tools/design, tools/packages and tools/procedures route to their own suites", () => {
@@ -126,15 +115,6 @@ test("on Jig's catalog changes to the catalog or test-selection code run the ful
       expect.arrayContaining(["drive-pr", "tools-procedures", "website"]),
     );
   }
-});
-
-test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {
-  // Built in parts: a test that spelled the file's name would depend on it.
-  const script = `plugin/skills/${"steward"}/scripts/${"steward"}.ts`;
-  // The dispatcher's runtime installs a copy of this script and checks its
-  // imports, and that production reference is invisible to the test walk,
-  // so only the catalog's edge selects the dispatcher's tests.
-  expect(ciTestDirs([script], jig)).toContain("plugin/dispatch/");
 });
 
 test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {

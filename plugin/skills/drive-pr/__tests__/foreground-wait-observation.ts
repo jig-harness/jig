@@ -97,7 +97,7 @@ if (fs.existsSync(${JSON.stringify(nativeFailure)})) {
 }
 if (recovering && result.exitCode === 0)
   fs.writeFileSync(${JSON.stringify(restored)}, "");
-process.exit(result.exitCode);
+process.exit(result.exitCode ?? 1);
 `,
   );
   return {

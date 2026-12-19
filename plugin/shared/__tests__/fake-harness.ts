@@ -13,12 +13,12 @@ import { failed } from "../outcome.ts";
 import type { AgentHarness, PassRequest } from "../agent-harness/index.ts";
 
 export const FAKE_NAME = "fake-harness";
-export const FAKE_DIRECTORY_VARIABLE = "FAKE_HARNESS_HOME";
-export const FAKE_CREDENTIAL = "FAKE_HARNESS_TOKEN";
-export const FAKE_MARKER = "FAKE_HARNESS_SESSION";
+const FAKE_DIRECTORY_VARIABLE = "FAKE_HARNESS_HOME";
+const FAKE_CREDENTIAL = "FAKE_HARNESS_TOKEN";
+const FAKE_MARKER = "FAKE_HARNESS_SESSION";
 
 /** The program the fake runs: this process's Bun, by the path it was started from. */
-export const FAKE_PROGRAM = process.execPath;
+const FAKE_PROGRAM = process.execPath;
 
 /** The script the fake's pass runs: it prints the prompt, its last word. */
 const PRINT_PROMPT = "console.log(process.argv.at(-1))";
@@ -92,13 +92,11 @@ export const fakeHarness: AgentHarness = {
         };
   },
   wallReader: null,
-  sessionIdIn: () => null,
   transcript: () => null,
   usage: () => failed("not-supplied", "the fake harness reports no usage"),
   classifyStop: () =>
     failed("not-supplied", "the fake harness classifies no stop"),
   capabilities: {
-    sessionId: "minted",
     turnCap: true,
     bypassOptIn: false,
     hostArgsAt: "launch",

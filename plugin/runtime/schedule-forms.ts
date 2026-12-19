@@ -25,7 +25,7 @@ export function intervalSeconds(schedule: Schedule): number | null {
  * to a whole minute, then up to the next step that divides an hour, since
  * a cron step restarts each hour.
  */
-export function cronMinutes(seconds: number): number {
+function cronMinutes(seconds: number): number {
   let minutes = Math.max(1, Math.ceil(seconds / 60));
   while (minutes < 60 && 60 % minutes !== 0) minutes += 1;
   return minutes;

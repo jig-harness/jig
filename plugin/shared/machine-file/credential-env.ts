@@ -100,15 +100,8 @@ function isUnsafeCredentialName(name: string): boolean {
   return isBlockedVariable(name) || isRoutingVariable(name);
 }
 
-/** The credential command's variable names of `machine`, which no pass built from it may carry; none without a machine file. */
-export function withheldNames(
-  machine: Pick<MachineFile, "credentials"> | null | undefined,
-): readonly string[] {
-  return machine?.credentials?.credentialEnv ?? [];
-}
-
 /** The values of `names` in `source`, matched whatever their letter case. */
-export function namedVariables(
+function namedVariables(
   source: Record<string, string | undefined>,
   names: readonly string[],
 ): Record<string, string> {
@@ -121,27 +114,12 @@ export function namedVariables(
 }
 
 /**
- * The `credential_env` variables of `source` a provider account's wrapper
- * receives, without any name the process runtime blocks or the routing
- * namespace holds, whatever the machine file that named them allowed.
- */
-export function credentialOnlyVariables(
-  source: Record<string, string | undefined>,
-  names: readonly string[],
-): Record<string, string> {
-  return namedVariables(
-    source,
-    names.filter((name) => !isUnsafeCredentialName(name)),
-  );
-}
-
-/**
  * The environment a credential command runs with: the base and the
  * `credential_env` names from `source`, the host's environment. `path` is
  * the `PATH` the machine file sets for the process runtime, which the
  * wrapper there runs under, so the tick resolves with it too.
  */
-export function credentialEnvironment(
+function credentialEnvironment(
   source: Record<string, string | undefined>,
   names: readonly string[],
   path?: string,

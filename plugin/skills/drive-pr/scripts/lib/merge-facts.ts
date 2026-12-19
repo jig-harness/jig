@@ -6,9 +6,9 @@
  * resolution, the head's check contexts
  * (with whether each is required and which app posted it), the review
  * requests and the reviewers' latest reviews; and the repository's merge
- * methods. The dispatcher's board read, the merge-ready announcement and
- * `jig ask` read through it, so all three place a pull request on the same
- * facts. The board alone also asks for the size of each diff and its changed
+ * methods. The merge-ready announcement and the dispatcher's board read
+ * (`main`'s release) read through it, so both place a pull request on the
+ * same facts. The board alone also asks for the size of each diff and its changed
  * files (`pull-diff.ts`).
  *
  * Each connection that continues is followed by cursor across bounded

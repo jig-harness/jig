@@ -1,16 +1,8 @@
 /**
  * The verdict on a component's last run, from its receipts: the check
- * `jig doctor` reports as `<component>:last-run`, and the health check the
- * dispatcher's tick reads before it runs again a stage the host failed
- * (`dispatch/lib/rerun-gate.ts`), so both say the same.
+ * `jig doctor` reports as `<component>:last-run`.
  */
 import type { DoctorCheck, LastRun } from "./component.ts";
-
-/** The failed runs in a row a failed last run ends, when there is more than the one. */
-function failedRunText(failing: LastRun["failing"]): string {
-  if (failing === undefined || failing.runs < 2) return "";
-  return `; ${failing.capped ? "at least " : ""}${failing.runs} runs in a row have failed, since ${failing.since}`;
-}
 
 /** The last run's receipt: passes when it completed with exit 0, skipped with none yet. */
 export function lastRunCheck(name: string, last: LastRun | null): DoctorCheck {
@@ -20,7 +12,7 @@ export function lastRunCheck(name: string, last: LastRun | null): DoctorCheck {
     return {
       id,
       status: "fail",
-      detail: `the newest ${last.unread} receipts hold no tick that ran, so the last run is unknown`,
+      detail: `the newest ${last.unread} receipts hold no run that completed, so the last run is unknown`,
       fix: `jig receipts ${name}`,
     };
   if (last.completed && last.exitStatus === 0)
@@ -31,7 +23,7 @@ export function lastRunCheck(name: string, last: LastRun | null): DoctorCheck {
   return {
     id,
     status: "fail",
-    detail: `${outcome}${last.reason === undefined ? "" : `: ${last.reason}`}${failedRunText(last.failing)}`,
+    detail: `${outcome}${last.reason === undefined ? "" : `: ${last.reason}`}`,
     fix: `jig receipts ${name} ${last.runId}`,
   };
 }

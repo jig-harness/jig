@@ -11,11 +11,6 @@ import {
   readPendingVerdicts,
   writePendingVerdicts,
 } from "../scripts/lib/state/pass-handoff.ts";
-import { parkNotice } from "../../../dispatch/lib/notices.ts";
-import type { DrivenPr } from "../../../dispatch/lib/types.ts";
-import { readPark } from "../../../dispatch/lib/sources/park-reading.ts";
-import { stoppedLedger } from "../../../dispatch/__tests__/fixtures.ts";
-import { decisionOf } from "../../../dispatch/lib/line-decision.ts";
 import { decisionDigest } from "../../../shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../../shared/decisions/park.ts";
 import { parseAnswerComment } from "../scripts/lib/answer-forms.ts";
@@ -304,50 +299,29 @@ test("published-ledger diagnostics distinguish absent, damaged, and unsupported 
   ).toBe("the published ledger uses unsupported ledgerVersion 7");
 });
 
-test("a copied notification line settles its framing and a reframe sends a new stale notice", async () => {
-  const ledger = stoppedLedger(12, 8, { parked: [item] });
-  const initial = await readPark(12, ledger, "example/repo", []);
-  if (initial === undefined || "unreadable" in initial)
-    throw new Error("fixture park unreadable");
-  const pr = {
-    number: 12,
-    title: "Change",
-    url: "https://example.test/pull/12",
-    evidence: { generation: 1 },
-    waiting: initial.parks,
-  } as unknown as DrivenPr;
-  const offered = parkNotice("example/repo", pr);
-  expect(decisionOf({ ...item, lines: framedDecisionLines(item) }).digest).toBe(
-    item.digest,
+test("a copied answer line settles its framing and a reframe leaves it stale", async () => {
+  const copied = "answer K: approve [123456abcdef]";
+  const settled = await parkAnswers(12, [item], "example/repo", [
+    listing(copied),
+  ]);
+  if ("unreadable" in settled) throw new Error("fixture park unreadable");
+  expect(settled.answered).toHaveLength(1);
+  expect(settled.waiting).toEqual([]);
+  const reframed = await parkAnswers(
+    12,
+    [
+      {
+        ...item,
+        digest: "bbbbbbbbbbbb",
+        decision: { ...decision, alreadyDone: "Read the changed code" },
+      },
+    ],
+    "example/repo",
+    [listing(copied)],
   );
-  const copied = offered.text
-    .split("\n")
-    .find((l) => l === "answer K: approve [123456abcdef]");
-  expect(copied).toBeDefined();
-  const settled = await readPark(12, ledger, "example/repo", [
-    listing(copied as string),
-  ]);
-  expect(settled).toMatchObject({ answered: 1, waiting: [] });
-  ledger.parked = [
-    {
-      ...item,
-      digest: "bbbbbbbbbbbb",
-      decision: { ...decision, alreadyDone: "Read the changed code" },
-    },
-  ];
-  const reframed = await readPark(12, ledger, "example/repo", [
-    listing(copied as string),
-  ]);
-  if (reframed === undefined || "unreadable" in reframed)
-    throw new Error("fixture park unreadable");
-  expect(reframed.answered).toBe(0);
-  const next = parkNotice("example/repo", {
-    ...pr,
-    waiting: reframed.parks ?? [],
-  });
-  expect(next.key).not.toBe(offered.key);
-  expect(next.text).toContain("Stale answers name an earlier decision framing");
-  expect(next.text).toContain("answer K: approve [bbbbbbbbbbbb]");
+  if ("unreadable" in reframed) throw new Error("fixture park unreadable");
+  expect(reframed.answered).toEqual([]);
+  expect(reframed.stale.map((v) => v.item.key)).toEqual(["K"]);
 });
 
 test("retained answers preserve park and choice digests across a process handoff", async () => {

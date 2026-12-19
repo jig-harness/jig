@@ -52,6 +52,8 @@ export interface StartError {
 export interface Ended {
   /** The command's exit code, or the process's own when it was killed. */
   code: number;
+  /** The signal that stopped the command, when the root saw one end it; `code` is then 128 plus its number. */
+  signalCode?: string | undefined;
   /** False when the process ended before it reported the command's code. */
   reported: boolean;
   /** Set when the tree root could not start the command, so it never ran. */
@@ -268,7 +270,8 @@ export function spawnRooted<
     );
   forwardSignals();
   const report = Promise.withResolvers<
-    { exitCode: number } | { startError: StartError }
+    | { exitCode: number; signalCode?: string | undefined }
+    | { startError: StartError }
   >();
   const child = Bun.spawn([process.execPath, import.meta.path, ...argv], {
     ...spawned,
@@ -277,7 +280,13 @@ export function spawnRooted<
     ipc: (message: unknown) => {
       if (!isRecord(message)) return;
       if (typeof message.exitCode === "number")
-        report.resolve({ exitCode: message.exitCode });
+        report.resolve({
+          exitCode: message.exitCode,
+          signalCode:
+            typeof message.signalCode === "string"
+              ? message.signalCode
+              : undefined,
+        });
       else if (
         isRecord(message.startError) &&
         typeof message.startError.message === "string"
@@ -322,7 +331,11 @@ export function spawnRooted<
       abandoned.promise,
       report.promise.then((message) =>
         "exitCode" in message
-          ? { code: message.exitCode, reported: true }
+          ? {
+              code: message.exitCode,
+              signalCode: message.signalCode,
+              reported: true,
+            }
           : {
               code: 127,
               reported: false,
@@ -436,9 +449,11 @@ async function main(argv: string[]): Promise<number> {
   if (argv.length === 0) throw new UsageError("a command is required");
   let code: number;
   let startError: StartError | undefined;
+  let signalCode: string | undefined;
   try {
     const child = Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] });
     code = await child.exited;
+    if (child.signalCode !== null) signalCode = String(child.signalCode);
   } catch (error) {
     // Without a caller to report to, this process is the command: it ends with it.
     if (!process.send) throw error;
@@ -449,7 +464,7 @@ async function main(argv: string[]): Promise<number> {
     code = 127;
   }
   if (!process.send) return code;
-  process.send(startError ? { startError } : { exitCode: code });
+  process.send(startError ? { startError } : { exitCode: code, signalCode });
   // Stay alive as the tree's root until the caller ends the tree, or leaves.
   const alive = setInterval(() => undefined, 60_000);
   process.on("disconnect", () => clearInterval(alive));

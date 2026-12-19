@@ -18,10 +18,7 @@
  * [plugin/RECORDS.md](../../RECORDS.md); the Jig Protocol's chapters on
  * hidden comment markers and on the follow-up claim are generated from it.
  *
- * A kind another design adds registers when it is built: the dispatch
- * board's `board_seen` table is a `table` entry beside the dispatcher's, and
- * its "became ready" and "left ready" rows are rows of the outcome log
- * (`dispatch-outcome`), not kinds of their own.
+ * A kind another design adds registers when it is built.
  */
 import type { RecordKind } from "./registry-kind.ts";
 import { FORGE, TRACKER } from "./registry-forge.ts";

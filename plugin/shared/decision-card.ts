@@ -2,8 +2,7 @@
  * A parked decision as a person picks an answer to it: the number each option
  * carries on a card, whether picking an option needs a second step before it
  * is committed, the answer lines a pick or a person's own words become, and
- * the choice a reader finds in an answer's words. `jig ask` numbers options
- * with the same function once it shows them.
+ * the choice a reader finds in an answer's words.
  *
  * A number is the option's place on the card: the recommended option is
  * always 1 and the others follow in the decision's order, so `1` means "the
@@ -261,7 +260,7 @@ export function answerView(a: ReadAnswer): ShownAnswer {
 }
 
 /** One answer in words, the same on every surface. */
-export function answerWords(v: ShownAnswer): string {
+function answerWords(v: ShownAnswer): string {
   if (v.stale !== undefined)
     return `@${v.author} answered an earlier framing (${v.stale.digest === "" ? "no digest" : v.stale.digest}), a stale answer`;
   if (v.choice === undefined) return `@${v.author} wrote a free answer`;

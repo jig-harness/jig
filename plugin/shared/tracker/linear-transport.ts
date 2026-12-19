@@ -287,8 +287,8 @@ export function linearAnswer(
 }
 
 /** Linear's hourly allowances for a key: requests, and complexity points. */
-export const LINEAR_HOURLY_REQUESTS = 2_500;
-export const LINEAR_HOURLY_POINTS = 3_000_000;
+const LINEAR_HOURLY_REQUESTS = 2_500;
+const LINEAR_HOURLY_POINTS = 3_000_000;
 
 /** A credential's hourly allowances: requests, and complexity points. */
 export interface LinearAllowances {
