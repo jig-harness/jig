@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import { readRequest, writeReply } from "@jig/protocol/binding-runtime";
 import { LiveViewer } from "../live-viewer.ts";
-import { ViewerError, ViewerProtocol } from "../protocol.ts";
+import { ViewerError, ViewerProtocol, ViewerRefusal } from "../protocol.ts";
 import { browser } from "./binding.ts";
 import { heartbeat, hello, NOW, scope, snapshot } from "./fixtures.ts";
 import { question } from "./personal-fixtures.ts";
@@ -15,6 +15,15 @@ const hold = {
   expectedEvidenceRevision: 12,
   idempotencyKey: "intent-1",
   reason: "Waiting for the release",
+};
+const recorded = {
+  requestId: "req-1",
+  requestRevision: 1,
+  state: "recorded",
+  recordedAtMs: NOW,
+  grantRevision: scope.grantRevision,
+  grantExpiresAtMs: scope.grantExpiresAtMs,
+  serverTimeMs: NOW,
 };
 let opened: LiveViewer | undefined;
 afterEach(() => opened?.dispose());
@@ -54,6 +63,7 @@ async function live(
         id: "reply",
         replyTo: message.id,
       });
+      if (kind === "cut") return new Response("{", { status: 200 });
       if (!reply.ok) throw new Error(reply.reason);
       return new Response(reply.body, { status });
     },
@@ -74,20 +84,15 @@ const codeOf = (work: Promise<unknown>) =>
     () => "accepted",
     (error: unknown) => (error instanceof ViewerError ? error.code : "other"),
   );
+/** Whether a failure proves that the Hub recorded nothing. */
+const refused = (work: Promise<unknown>) =>
+  work.then(
+    () => false,
+    (error: unknown) => error instanceof ViewerRefusal,
+  );
 
 test("a change carries the session's CSRF token and a read does not", async () => {
-  const { viewer, seen } = await live(() => [
-    "request.recorded",
-    {
-      requestId: "req-1",
-      requestRevision: 1,
-      state: "recorded",
-      recordedAtMs: NOW,
-      grantRevision: scope.grantRevision,
-      grantExpiresAtMs: scope.grantExpiresAtMs,
-      serverTimeMs: NOW,
-    },
-  ]);
+  const { viewer, seen } = await live(() => ["request.recorded", recorded]);
   const reply = await viewer.change("work.hold", hold, signal);
   expect(reply.requestId).toBe("req-1");
   for (const [kind, csrf] of seen)
@@ -116,6 +121,50 @@ test("a refused change names its reason and keeps the session", async () => {
   );
   expect(viewer.state.phase).toBe("live");
   expect(viewer.state.view).toBeDefined();
+});
+
+test("only the Hub's no, or never asking it, counts as a refusal", async () => {
+  const no = { code: "outside-scope", message: "refused", retryable: false };
+  const refusing = await live(() => ["error", no, 403]);
+  const hub = refusing.viewer;
+  expect(await refused(hub.change("work.hold", hold, signal))).toBe(true);
+  hub.setActive(false);
+  expect(await refused(hub.change("work.hold", hold, signal))).toBe(true);
+  hub.dispose();
+
+  const reader = await live(() => ["error", no], {
+    csrfToken,
+    capabilities: ["work.read"],
+  });
+  const unasked = reader.viewer.change("work.hold", hold, signal);
+  expect(await refused(unasked)).toBe(true);
+  expect(reader.seen.map(([kind]) => kind)).not.toContain("work.hold");
+  reader.viewer.dispose();
+
+  for (const code of [
+    "internal-defect",
+    "deadline-passed",
+    "recovery-paused",
+  ]) {
+    const unsure = await live(() => ["error", { ...no, code }, 500]);
+    const asked = unsure.viewer.change("work.hold", hold, signal);
+    expect([code, await refused(asked)]).toEqual([code, false]);
+    unsure.viewer.dispose();
+  }
+
+  const garbled = await live(() => [
+    "request.recorded",
+    { ...recorded, grantRevision: scope.grantRevision + 1 },
+  ]);
+  expect(await refused(garbled.viewer.change("work.hold", hold, signal))).toBe(
+    false,
+  );
+  garbled.viewer.dispose();
+
+  const cut = await live(() => ["cut", {}]);
+  expect(await refused(cut.viewer.change("work.hold", hold, signal))).toBe(
+    false,
+  );
 });
 
 test("a fresh question read follows pages of its own repository", async () => {

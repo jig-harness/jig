@@ -25,6 +25,7 @@ import {
   type LocalUnlock,
   type Sealed,
   UnlockError,
+  type UnlockFault,
   type UnlockHandle,
   type UnlockKey,
 } from "./local-unlock.ts";
@@ -32,6 +33,7 @@ import { randomHex } from "./protocol.ts";
 
 export const CREDENTIALS_KEY = "jig-relay-credentials";
 const UNLOCK_KEY = "jig-relay-unlock";
+const PROBE_KEY = "jig-relay-probe";
 const DEFAULT_MINUTES = 30;
 export const MAX_MINUTES = 240;
 
@@ -166,7 +168,8 @@ export class CredentialVault {
     this.check();
     return {
       status: this.#status(),
-      ...this.#settings(),
+      unlock: this.#protecting(),
+      minutes: this.#settings().minutes,
       accounts: this.#session?.accounts ?? [],
       problem: this.#problem,
       busy: this.#work !== undefined,
@@ -244,7 +247,7 @@ export class CredentialVault {
       const text = await key
         .open(stored, contextOf(stored, stored.handle))
         .catch((cause: unknown) => {
-          throw new UnlockError("unavailable", cause);
+          throw new UnlockError("damaged", cause);
         });
       signal.throwIfAborted();
       const credentials = readCredentials(parse(text));
@@ -263,6 +266,9 @@ export class CredentialVault {
           "Use a token without merge rights on a phone, and confirm that it has none.",
         );
       this.#requireWritable();
+      // A browser that blocks storage says so before the device asks anything.
+      this.#write(PROBE_KEY, "1");
+      this.#host.storage.removeItem(PROBE_KEY);
       const token = input.token.trim();
       if (!isToken(token))
         throw new VaultRefusal(
@@ -326,7 +332,7 @@ export class CredentialVault {
       this.#changed();
       return false;
     }
-    const { unlock } = this.#settings();
+    const unlock = this.#protecting();
     this.#problem = undefined;
     try {
       this.#write(UNLOCK_KEY, JSON.stringify({ unlock, minutes }));
@@ -367,14 +373,16 @@ export class CredentialVault {
   }
 
   #settings(): { unlock: boolean; minutes: number } {
-    const kept = parse(this.#host.storage.getItem(UNLOCK_KEY) ?? "null");
+    const text = this.#host.storage.getItem(UNLOCK_KEY);
+    const kept = parse(text ?? "null");
     const read = (typeof kept === "object" && kept ? kept : {}) as Record<
       string,
       unknown
     >;
+    // A choice that cannot be read may have been to encrypt.
+    const standard = text !== null || this.#host.phone();
     return {
-      unlock:
-        typeof read.unlock === "boolean" ? read.unlock : this.#host.phone(),
+      unlock: typeof read.unlock === "boolean" ? read.unlock : standard,
       minutes: validMinutes(read.minutes) ? read.minutes : DEFAULT_MINUTES,
     };
   }
@@ -437,12 +445,17 @@ export class CredentialVault {
     try {
       storage.setItem(key, value);
     } catch (cause) {
-      throw new VaultRefusal("This browser refused to keep the change.", {
-        cause,
-      });
+      throw new VaultRefusal(
+        "This browser refused to keep the change. Check that it allows storage for this page.",
+        {
+          cause,
+        },
+      );
     }
     if (storage.getItem(key) !== value)
-      throw new VaultRefusal("This browser refused to keep the change.");
+      throw new VaultRefusal(
+        "This browser refused to keep the change. Check that it allows storage for this page.",
+      );
   }
 
   /** `opened` keeps an unlocked session's start, so a change never extends it. */
@@ -522,13 +535,19 @@ export class CredentialVault {
   }
 }
 
+const unlockReasons: Record<UnlockFault, string> = {
+  cancelled:
+    "Unlock did not finish, and nothing was changed. If it never does, forget the tokens kept here and add them again.",
+  unavailable:
+    "Unlock unavailable. This browser or device cannot protect the credential, and nothing was stored.",
+  damaged:
+    "The tokens kept here could not be decrypted. Forget them, then add them again.",
+};
+
 function vaultReason(error: unknown): string {
   if (error instanceof VaultRefusal) return error.message;
   if (error instanceof GitHubError) return gitHubReason(error);
-  if (error instanceof UnlockError)
-    return error.code === "cancelled"
-      ? "Unlock was cancelled. Nothing was changed."
-      : "Unlock unavailable. This browser or device cannot protect the credential, and nothing was stored.";
+  if (error instanceof UnlockError) return unlockReasons[error.code];
   // An unexpected failure stays visible to the page's error reporting.
   reportError(error);
   return "The change could not be completed.";

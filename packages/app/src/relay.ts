@@ -249,7 +249,9 @@ function mountRelay(
     work.href = relayHref("work", record);
     merge.href = relayHref("merge", record);
     const waiting = [...(state.view?.inbox.values() ?? [])].filter(
-      ({ category }) => category === "needs-decision",
+      (item) =>
+        item.category === "needs-decision" &&
+        writes.outcome(writes.answerSubject(item))?.state !== "sent",
     ).length;
     const label = waiting ? `Inbox (${waiting})` : "Inbox";
     if (inbox.textContent !== label) inbox.textContent = label;

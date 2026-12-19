@@ -58,8 +58,10 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
   `app/src/github.ts` is its only door there, and `relay.html`'s content
   security policy allows no other outside address. Serve the page over HTTPS,
-  or from loopback on a desktop, or it sends nothing. The app writes the answer
-  record itself, since a package cannot import `plugin/`;
+  or from loopback on a desktop, or it sends nothing. Send it with
+  `Content-Security-Policy: frame-ancestors 'none'`: a page cannot forbid its
+  own framing, and another site could otherwise lay it under a click. The app
+  writes the answer record itself, since a package cannot import `plugin/`;
   `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
   proof mapping is the obligation `dispatcher.route-work-order` in

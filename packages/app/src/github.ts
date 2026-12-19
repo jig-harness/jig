@@ -21,6 +21,8 @@ export type GitHubFailure =
   | "unauthorized"
   | "not-found"
   | "invalid"
+  | "rejected"
+  | "not-assignable"
   | "server-fault";
 
 export class GitHubError extends Error {
@@ -58,6 +60,8 @@ export interface GitHubComment {
   readonly author: string;
   readonly body: string;
   readonly url: string;
+  /** When it was last edited, in UTC to the second, so it sorts as text beside `utcText`. */
+  readonly writtenAt: string;
 }
 interface Balance {
   readonly limit: number;
@@ -75,6 +79,13 @@ function record(value: unknown): Json | undefined {
 function text(value: unknown): string {
   if (typeof value !== "string" || !value) throw new GitHubError("invalid");
   return value;
+}
+
+function utcSecond(value: unknown): string {
+  const time = text(value);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(time))
+    throw new GitHubError("invalid");
+  return time;
 }
 
 function integer(value: unknown): number {
@@ -118,13 +129,15 @@ function refusal(response: Response, write: boolean): GitHubError {
   }
   if (status === 401 || status === 403) return new GitHubError("unauthorized");
   if (status === 404 || status === 410) return new GitHubError("not-found");
-  if (status === 422) return new GitHubError("invalid");
+  if (status === 422) return new GitHubError("rejected");
   return new GitHubError("server-fault", { uncertain: write });
 }
 
 function target(value: unknown, repo: string): GitHubTarget {
   const read = record(value);
-  const assignees = Array.isArray(read?.assignees) ? read.assignees : [];
+  const { assignees } = read ?? {};
+  // A missing list is not the same as nobody being assigned.
+  if (!Array.isArray(assignees)) throw new GitHubError("invalid");
   const ids = [read?.node_id, read?.id].filter(
     (id): id is string | number =>
       typeof id === "string" || typeof id === "number",
@@ -140,7 +153,7 @@ function target(value: unknown, repo: string): GitHubTarget {
 
 /** One credential's calls. The token leaves only in the header of its own requests. */
 export class GitHubDoor {
-  readonly #token: string;
+  #token: string | undefined;
   readonly #fetch: GitHubFetch;
   readonly #signal: AbortSignal;
   #balance: Balance | undefined;
@@ -152,8 +165,12 @@ export class GitHubDoor {
     signal: AbortSignal,
     transport: GitHubFetch = (url, init) => fetch(url, init),
   ) {
-    this.#token = token;
+    this.#token = signal.aborted ? undefined : token;
     this.#signal = signal;
+    // Whoever still holds this door after the session ended holds no credential.
+    signal.addEventListener("abort", () => {
+      this.#token = undefined;
+    });
     this.#fetch = transport;
   }
 
@@ -208,8 +225,12 @@ export class GitHubDoor {
       return JSON.parse(await boundedBody(response, RESPONSE_BYTES));
     } catch (cause) {
       // The status already says a write applied, but not with which result.
-      const code = cause instanceof ViewerError ? "invalid" : "unreachable";
-      throw new GitHubError(code, { uncertain: write, cause });
+      const unusable =
+        cause instanceof ViewerError || cause instanceof SyntaxError;
+      throw new GitHubError(unusable ? "invalid" : "unreachable", {
+        uncertain: write,
+        cause,
+      });
     }
   }
 
@@ -314,6 +335,7 @@ export class GitHubDoor {
         author: String(record(comment?.user)?.login ?? ""),
         body: typeof comment?.body === "string" ? comment.body : "",
         url: commentUrl(comment?.html_url, repo, number),
+        writtenAt: utcSecond(comment?.updated_at),
       };
     });
   }
@@ -348,7 +370,7 @@ export class GitHubDoor {
         sameLogin(String(record(who)?.login ?? ""), login),
       )
     )
-      throw new GitHubError("invalid");
+      throw new GitHubError("not-assignable");
   }
 }
 
@@ -369,6 +391,9 @@ const reasons: Record<GitHubFailure, string> = {
     "GitHub refused the token. It may be expired, revoked or missing access.",
   "not-found": "GitHub found no such item for this token.",
   invalid: "GitHub's answer could not be used.",
+  rejected: "GitHub refused the request as not valid.",
+  "not-assignable":
+    "GitHub did not assign that account. Check who receives dispatched work for this token.",
   "server-fault": "GitHub could not complete the request.",
 };
 

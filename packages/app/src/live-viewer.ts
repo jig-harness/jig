@@ -17,6 +17,7 @@ import {
   diagnosticDetail,
   type Mutation,
   ViewerError,
+  ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
 import {
@@ -240,7 +241,7 @@ export class LiveViewer {
   ): Promise<Answer<N>> {
     const csrfToken = this.#authority?.csrfToken;
     if (csrfToken === undefined)
-      return Promise.reject(new ViewerError("csrf-failed"));
+      return Promise.reject(new ViewerRefusal("csrf-failed"));
     return this.#call(kind, payload, signal, csrfToken);
   }
 
@@ -278,7 +279,7 @@ export class LiveViewer {
     const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
     if (!authority || phase !== "live" || !connection)
-      throw new ViewerError("offline");
+      throw new ViewerRefusal("offline");
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {

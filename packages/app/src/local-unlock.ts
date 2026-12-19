@@ -3,7 +3,7 @@
 // device credential after the device checks the person. The bytes become a
 // non-extractable encryption key and are erased.
 
-export type UnlockFault = "unavailable" | "cancelled";
+export type UnlockFault = "unavailable" | "cancelled" | "damaged";
 
 export class UnlockError extends Error {
   readonly code: UnlockFault;

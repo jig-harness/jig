@@ -96,9 +96,12 @@ export class SendPanel {
     return control;
   }
 
-  #settled(offer: SendOffer, outcome: Outcome): HTMLElement[] {
+  #settled(
+    offer: SendOffer,
+    outcome: Exclude<Outcome, { state: "refused" }>,
+  ): HTMLElement[] {
     if (outcome.state === "sending") return [h("p", "", "Sending…")];
-    const { account, target } = outcome.attempt;
+    const { sender, target } = outcome.attempt;
     if (outcome.state === "unknown")
       return [
         h("h3", "", "Outcome unknown"),
@@ -116,7 +119,7 @@ export class SendPanel {
       h(
         "p",
         "",
-        `Sent to ${target} as ${account.login} · ${requestCount(outcome.requests)}. `,
+        `Sent to ${target} as ${sender.login} · ${requestCount(outcome.requests)}. `,
         outcome.url && sourceLink("Open comment", outcome.url),
       ),
       h("p", "muted", offer.pending),
@@ -124,10 +127,10 @@ export class SendPanel {
   }
 
   #confirm(prepared: PreparedWrite): HTMLElement[] {
-    const { account, target, warning, write, requests } = prepared;
+    const { sender, target, warning, write, requests } = prepared;
     return [
       h("h3", "", "Confirm what is sent"),
-      h("p", "", `To ${target} as ${account.login}.`),
+      h("p", "", `To ${target} as ${sender.login}.`),
       ...(warning ? [h("p", "notice", warning)] : []),
       h("pre", "command-text", write),
       h("p", "muted", `Checked with ${requestCount(requests)}.`),
@@ -135,7 +138,7 @@ export class SendPanel {
         "div",
         "detail-actions",
         this.#action(
-          `Send as ${account.login}`,
+          `Send as ${sender.login}`,
           () => this.#send(prepared),
           "button primary",
         ),
@@ -188,14 +191,18 @@ export class SendPanel {
       this.#rendered = "";
       return;
     }
-    const outcome = this.#writes.outcome(offer.subject);
+    const last = this.#writes.outcome(offer.subject);
+    const outcome = last?.state === "refused" ? undefined : last;
+    const message =
+      this.#task.message ??
+      (last?.state === "refused" ? last.reason : undefined);
     const { status, problem, busy } = this.#writes.vault.state;
     const rendered = JSON.stringify([
       this.#pinned,
       offer.pending,
       outcome?.state,
       this.#prepared?.write,
-      this.#task.message,
+      message,
       this.#task.busy,
       [status, problem, busy],
     ]);
@@ -206,8 +213,7 @@ export class SendPanel {
       : this.#prepared
         ? this.#confirm(this.#prepared)
         : this.#idle(offer);
-    if (this.#task.message)
-      content.unshift(h("p", "form-error", this.#task.message));
+    if (message) content.unshift(h("p", "form-error", message));
     replaceWithFocus(this.root, ...content);
   }
 }

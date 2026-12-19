@@ -6,7 +6,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { button, choice, h, replaceWithFocus, words } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
-import { diagnostic, randomHex, ViewerError } from "./protocol.ts";
+import { diagnostic, randomHex, ViewerRefusal } from "./protocol.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
@@ -49,11 +49,6 @@ const outcomes: Record<string, string> = {
   expired: "expired without taking effect.",
 };
 
-function isLost(error: unknown): boolean {
-  // Only a coded refusal proves that the Hub recorded nothing.
-  return !(error instanceof ViewerError) || error.code === "invalid-reply";
-}
-
 export class HubActions {
   readonly root = h("details", "facets hub-actions");
   readonly #viewer: LiveViewer;
@@ -68,10 +63,17 @@ export class HubActions {
   #row: ViewerRowUpdate | undefined;
   readonly #task = new OneTask(
     () => this.#paint(),
-    (error) => diagnostic(error, "The Hub did not confirm this."),
+    (error) =>
+      diagnostic(
+        error,
+        this.#intent
+          ? "The Hub did not confirm this."
+          : "The Hub refused this.",
+      ),
   );
   #version = -1;
   #epoch = 0;
+  #painted = "";
 
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
@@ -186,6 +188,7 @@ export class HubActions {
   }
 
   #submitIntent(intent: Intent): void {
+    const first = intent.state !== "unknown";
     intent.state = "sending";
     this.#task.run(async (signal) => {
       try {
@@ -194,8 +197,15 @@ export class HubActions {
         intent.state = reply.state;
         this.#reason.value = "";
       } catch (error) {
-        if (signal.aborted || isLost(error)) intent.state = "unknown";
-        else this.#intents.delete(intent.workId);
+        // A refused first request recorded nothing. The Hub looks a repeat's
+        // key up before the revision, so a stale one was never recorded either;
+        // another refusal of a repeat says nothing about the one before it.
+        if (
+          error instanceof ViewerRefusal &&
+          (first || error.code === "stale-revision")
+        )
+          this.#intents.delete(intent.workId);
+        else intent.state = "unknown";
         throw error;
       }
     });
@@ -215,9 +225,12 @@ export class HubActions {
     const intent = this.#intent;
     const waiting = intent?.state === "sending" || intent?.state === "unknown";
     this.#submit.disabled = !live || this.#task.busy || waiting;
+    const { message, busy } = this.#task;
+    const painted = JSON.stringify([live, busy, message, intent]);
+    if (painted === this.#painted) return;
+    this.#painted = painted;
     const content: HTMLElement[] = [];
-    if (this.#task.message)
-      content.push(h("p", "form-error", this.#task.message));
+    if (message) content.push(h("p", "form-error", message));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
   }
@@ -226,7 +239,7 @@ export class HubActions {
     const name = words(intent.verb);
     const act = (text: string, work: () => void) => {
       const control = button(text);
-      control.dataset.focus = "hub-request";
+      control.dataset.focus = text;
       control.disabled = !live || this.#task.busy;
       control.addEventListener("click", work);
       return control;
@@ -234,8 +247,17 @@ export class HubActions {
     if (intent.state === "sending") return [h("p", "", `${name}: sending…`)];
     if (intent.state === "unknown")
       return [
-        h("p", "", `${name}: the Hub's answer did not arrive.`),
+        h(
+          "p",
+          "",
+          `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
+        ),
         act("Repeat the same request", () => this.#submitIntent(intent)),
+        act("Start over", () => {
+          this.#intents.delete(intent.workId);
+          this.#task.stop();
+          this.#paint();
+        }),
       ];
     return [
       h("p", "", `${name}: ${outcomes[intent.state] ?? words(intent.state)}`),

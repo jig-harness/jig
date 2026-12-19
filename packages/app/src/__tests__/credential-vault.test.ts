@@ -44,6 +44,19 @@ test("a failed device trial stores nothing and never falls back to plain storage
   expect(vault.state.status).toBe("empty");
 });
 
+test("a browser that blocks storage is found out before the device asks", async () => {
+  const blocked = {
+    getItem: () => null,
+    setItem: () => undefined,
+    removeItem: () => undefined,
+  };
+  const { vault, unlock, github } = vaultFixture({ storage: blocked });
+  vault.bind(hello);
+  expect(await vault.add(newCredential)).toBe(false);
+  expect(vault.state.problem).toContain("allows storage");
+  expect([unlock.prompts, github.calls.length]).toEqual([0, 0]);
+});
+
 test("an unlock expires on whichever clock ran longer and is never extended", async () => {
   const { vault, time } = vaultFixture();
   vault.bind(hello);
@@ -83,6 +96,34 @@ test("a desktop keeps plain storage until the person turns unlock on", async () 
   expect(storage.text).not.toContain(TOKEN);
 });
 
+test("the page reports the protection a token has, not the one it would get", async () => {
+  let phone = false;
+  const plain = vaultFixture({ phone: () => phone });
+  plain.vault.bind(hello);
+  await plain.vault.add(newCredential);
+  phone = true;
+  expect(plain.storage.text).toContain(TOKEN);
+  expect(plain.vault.state).toMatchObject({ status: "open", unlock: false });
+
+  const sealed = vaultFixture({ phone: () => phone });
+  sealed.vault.bind(hello);
+  await sealed.vault.add(newCredential);
+  phone = false;
+  expect(sealed.vault.state).toMatchObject({ status: "open", unlock: true });
+  expect(sealed.vault.setMinutes(5)).toBe(true);
+  sealed.vault.forget();
+  expect(sealed.vault.state.unlock).toBe(true);
+});
+
+test("a protection choice that cannot be read counts as encryption", async () => {
+  const { vault, storage } = vaultFixture({ phone: () => false });
+  storage.setItem("jig-relay-unlock", "{");
+  vault.bind(hello);
+  expect(vault.state.unlock).toBe(true);
+  await vault.add(newCredential);
+  expect(storage.text).not.toContain(TOKEN);
+});
+
 test("another person, Hub or tab closes what this page held open", async () => {
   const { vault, storage } = vaultFixture();
   vault.bind(hello);
@@ -113,7 +154,7 @@ test("a moved ciphertext does not open under another person", async () => {
   expect(vault.state.status).toBe("locked");
   await vault.unlock();
   expect(vault.state.status).toBe("locked");
-  expect(vault.state.problem).toContain("Unlock unavailable");
+  expect(vault.state.problem).toContain("could not be decrypted");
 });
 
 test("an unsafe token or page is refused before GitHub sees the token", async () => {

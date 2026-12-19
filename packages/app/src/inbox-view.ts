@@ -11,7 +11,7 @@ import {
   words,
 } from "./dom.ts";
 import type { LiveState } from "./live-viewer.ts";
-import type { PersonalWrites } from "./personal-write.ts";
+import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { stable } from "./stable.ts";
@@ -125,12 +125,15 @@ export class InboxView {
 
   update(state: LiveState, selected: string | undefined): void {
     this.#state = state;
-    const answers = this.#writes.answers();
-    const held = new Set(answers.map(({ item }) => item.inboxId));
     const cards = [...(state.view?.inbox.values() ?? [])].sort(
       (a, b) => a.createdAtMs - b.createdAtMs,
     );
-    const open = cards.filter(({ inboxId }) => !held.has(inboxId));
+    const open = cards.filter((item) => !this.#writes.answered(item));
+    // A question asked again or reworded takes its card back from the old answer.
+    const asked = new Set(open.map(({ inboxId }) => inboxId));
+    const answers = this.#writes
+      .answers()
+      .filter(({ item }) => !asked.has(item.inboxId));
     this.#renderList(
       [
         [
@@ -274,12 +277,14 @@ export class InboxView {
   /** Any edit, reframing, lock or lost connection reaches the panel as a new key. */
   #offer(): void {
     const item = this.#item;
-    if (!item || !("decision" in answerable(item))) {
+    const read = item && answerable(item);
+    if (!read || "fault" in read) {
       this.#send.update(undefined);
       return;
     }
     const subject = this.#writes.answerSubject(item);
-    const settled = this.#writes.outcome(subject) !== undefined;
+    const state = this.#writes.outcome(subject)?.state;
+    const settled = state !== undefined && state !== "refused";
     const form = this.detail.querySelector("fieldset");
     if (form) form.disabled = settled;
     const { view, scopeEpoch } = this.#state;
@@ -288,7 +293,7 @@ export class InboxView {
     this.#send.update({
       subject,
       key: JSON.stringify([this.#cardKey, pick, scopeEpoch]),
-      repo: item.repoId,
+      repo: answerRepo(read.decision) ?? item.repoId,
       fault: this.#optionId ? undefined : "Choose an option to continue.",
       action: "Preview answer",
       prepare: (signal) => this.#writes.prepareAnswer(item, pick, signal),

@@ -3,11 +3,17 @@ import { Window } from "happy-dom";
 import { CommandTokens } from "../command-tokens.ts";
 import { HubActions } from "../hub-actions.ts";
 import { InboxView } from "../inbox-view.ts";
-import { ViewerError } from "../protocol.ts";
+import { ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
 import { WorkList } from "../work-list.ts";
 import { NOW, scope, snapshot } from "./fixtures.ts";
-import { done, issue, question, writesFixture } from "./personal-fixtures.ts";
+import {
+  done,
+  issue,
+  newCredential,
+  question,
+  writesFixture,
+} from "./personal-fixtures.ts";
 
 let window: Window;
 const names = ["document", "Node", "HTMLElement"] as const;
@@ -90,6 +96,35 @@ test("a question needs an explicit choice, a preview and a confirmation", async 
   expect(github.writes).toHaveLength(1);
 });
 
+test("the account is chosen by where the answer is written", async () => {
+  const { view, choose, vault, fixture } = await openQuestion();
+  vault.forget();
+  await vault.add({ ...newCredential, owners: "trackers" });
+  const { decision } = question;
+  const { view: seen } = fixture.state;
+  if (!decision || !seen) throw new Error("Missing view");
+  const elsewhere = {
+    ...question,
+    decision: {
+      ...decision,
+      receiver: `pickup@${question.repoId}#5`,
+      destination: {
+        kind: "issue" as const,
+        issueRef: {
+          trackerInstanceId: "tracker",
+          namespace: "trackers/shared",
+          issueId: "I_5",
+          issueKey: "5",
+        },
+      },
+    },
+  };
+  fixture.set({ view: { ...seen, inbox: new Map([["inb-8", elsewhere]]) } });
+  view.update(fixture.state, "inb-8");
+  choose("no");
+  expect(find(view.detail, "Preview answer")?.disabled).toBe(false);
+});
+
 test("editing, locking or reframing withdraws a shown confirmation", async () => {
   const { view, choose, refresh, vault, fixture } = await openQuestion();
   const confirm = async () => {
@@ -137,6 +172,63 @@ test("an answered question that leaves the Inbox is not shown as acted on", asyn
   expect(view.detail.textContent).toContain("has not reported what it did");
 });
 
+test("a question asked again needs an answer after the first was sent", async () => {
+  const { view, choose, refresh, fixture } = await openQuestion();
+  choose("no");
+  press(view.detail, "Preview answer");
+  await until(() => !!find(view.detail, "Send as Person"));
+  press(view.detail, "Send as Person");
+  await until(() => !!view.detail.textContent?.includes("Accepted by GitHub"));
+  expect(view.root.textContent).toContain("Needs your answer · 0");
+  const { view: seen } = fixture.state;
+  const { decision } = question;
+  if (!seen || !decision) throw new Error("Missing view");
+  const again = {
+    ...question,
+    occurrenceId: "park9",
+    decision: { ...decision, occurrenceId: "park9" },
+  };
+  fixture.set({ view: { ...seen, inbox: new Map([["inb-8", again]]) } });
+  refresh();
+  expect(view.root.textContent).toContain("Needs your answer · 1");
+  expect(view.root.textContent).not.toContain("Answered here");
+  expect(view.detail.textContent).not.toContain("Accepted by GitHub");
+  choose("no");
+  expect(find(view.detail, "Preview answer")?.disabled).toBe(false);
+});
+
+test("a write refused after its panel moved on still says so", async () => {
+  const { view, choose, refresh, fixture, github } = await openQuestion();
+  choose("no");
+  press(view.detail, "Preview answer");
+  await until(() => !!find(view.detail, "Send as Person"));
+  github.onWrite = () => {
+    fixture.set({ phase: "offline" });
+    refresh();
+    return new Response("", { status: 403 });
+  };
+  press(view.detail, "Send as Person");
+  await until(() => !!view.detail.textContent?.includes("refused the token"));
+  expect(view.detail.textContent).toContain("Nothing was sent");
+  fixture.set({ phase: "live" });
+  refresh();
+  expect(view.detail.textContent).toContain("refused the token");
+  expect(find(view.detail, "Preview answer")).toBeDefined();
+  expect(view.detail.querySelector("fieldset")?.disabled).toBe(false);
+});
+
+test("focus stays in the panel when its button is replaced by a disabled one", async () => {
+  const { view, choose } = await openQuestion();
+  document.body.append(view.detail);
+  choose("no");
+  find(view.detail, "Preview answer")?.focus();
+  press(view.detail, "Preview answer");
+  expect(find(view.detail, "Checking…")?.disabled).toBe(true);
+  expect(view.detail.contains(document.activeElement)).toBe(true);
+  await until(() => !!find(view.detail, "Send as Person"));
+  expect(view.detail.contains(document.activeElement)).toBe(true);
+});
+
 test("Work offers dispatch on a ready issue and names what blocks another", async () => {
   const fixture = await writesFixture();
   const blocked = {
@@ -168,6 +260,18 @@ test("Work offers dispatch on a ready issue and names what blocks another", asyn
   actions.update(fixture.state, issue);
   press(actions.root, "Dispatch");
   await until(() => !!find(actions.root, "Send as Person"));
+  press(actions.root, "Send as Person");
+  await until(() => !!actions.root.textContent?.includes("has the assignment"));
+  // Assigned and then unassigned: the old success no longer holds.
+  fixture.rows(done, { ...issue, assignee: "factory" });
+  actions.update(fixture.state, issue);
+  fixture.github.issue.assignees.length = 0;
+  const waiting = { ...issue, evidenceRevision: issue.evidenceRevision + 1 };
+  fixture.hub.row = waiting;
+  fixture.rows(done, waiting);
+  actions.update(fixture.state, waiting);
+  press(actions.root, "Dispatch");
+  await until(() => !!find(actions.root, "Send as Person"));
   fixture.rows(done, blocked);
   actions.update(fixture.state, undefined);
   expect(find(actions.root, "Send as Person")).toBeUndefined();
@@ -184,7 +288,7 @@ test("a lost reply repeats the same Hub request rather than asking twice", async
   const fixture = await writesFixture();
   const { viewer } = fixture;
   const sent: unknown[] = [];
-  let answer = () => Promise.reject<never>(new TypeError("connection lost"));
+  let answer = () => Promise.reject<never>(new ViewerRefusal("stale-revision"));
   const reply = {
     ...scope,
     requestId: "req-1",
@@ -209,20 +313,66 @@ test("a lost reply repeats the same Hub request rather than asking twice", async
   if (!reason) throw new Error("Reason unavailable");
   reason.value = "Waiting for the release";
   submit(actions.root);
+  // A refusal recorded nothing, so the person may ask again at once.
+  await until(() => !!actions.root.textContent?.includes("The Hub refused"));
+  expect(find(actions.root, "Repeat the same request")).toBeUndefined();
+  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
+  sent.length = 0;
+  answer = () => Promise.reject(new TypeError("connection lost"));
+  submit(actions.root);
   await until(() => !!find(actions.root, "Repeat the same request"));
   expect(find(actions.root, "Ask the Hub")?.disabled).toBe(true);
+  // A refused repeat leaves the first request as unknown as it was.
+  answer = () => Promise.reject(new ViewerRefusal("hub-busy"));
+  press(actions.root, "Repeat the same request");
+  await until(() => !!actions.root.textContent?.includes("hub-busy"));
+  expect(actions.root.textContent).not.toContain("The Hub refused");
+  expect(find(actions.root, "Repeat the same request")).toBeDefined();
   answer = () => Promise.resolve(reply) as Promise<never>;
   press(actions.root, "Repeat the same request");
   await until(() => !!find(actions.root, "Check outcome"));
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
   expect(sent[1]).toEqual(sent[0]);
+  expect(sent[2]).toEqual(sent[0]);
   expect(sent[0]).toMatchObject({
     workId: issue.workId,
     expectedEvidenceRevision: issue.evidenceRevision,
     reason: "Waiting for the release",
   });
+  // A status region that is rebuilt is read out again.
+  const status = actions.root.querySelector(".hub-status p");
+  actions.update(fixture.state, issue);
+  expect(actions.root.querySelector(".hub-status p")).toBe(status);
   actions.update(fixture.set({}), issue);
   await until(() => !!actions.root.textContent?.includes("Hold: applied."));
+});
+
+test("a lost Hub request never keeps the person from asking again", async () => {
+  const fixture = await writesFixture();
+  const answers: unknown[] = [
+    new TypeError("connection lost"),
+    new ViewerRefusal("stale-revision"),
+    new TypeError("connection lost"),
+  ];
+  Object.defineProperty(fixture.viewer, "change", {
+    value: () => Promise.reject(answers.shift()),
+  });
+  const actions = new HubActions(fixture.viewer);
+  actions.update(fixture.state, issue);
+  const reason = actions.root.querySelector("input");
+  if (!reason) throw new Error("Reason unavailable");
+  reason.value = "Waiting for the release";
+  submit(actions.root);
+  await until(() => !!find(actions.root, "Repeat the same request"));
+  // The Hub finds a recorded key before it compares revisions.
+  press(actions.root, "Repeat the same request");
+  await until(() => !!actions.root.textContent?.includes("stale-revision"));
+  expect(find(actions.root, "Repeat the same request")).toBeUndefined();
+  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
+  submit(actions.root);
+  await until(() => !!find(actions.root, "Start over"));
+  press(actions.root, "Start over");
+  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
 });
 
 test("a Hub token lost in transit is found and revoked, never issued again", async () => {
@@ -232,6 +382,7 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
   const sent: { kind: string; payload: Record<string, unknown> }[] = [];
   const items: Record<string, unknown>[] = [];
   let refused = false;
+  let lost = false;
   Object.defineProperties(viewer, {
     tokens: {
       value: async () => ({
@@ -243,12 +394,12 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
     change: {
       value: async (kind: string, payload: Record<string, unknown>) => {
         sent.push({ kind, payload });
-        if (refused) throw new ViewerError("outside-scope");
+        if (refused) throw new ViewerRefusal("outside-scope");
         if (kind === "viewer.token.revoke") {
           items.length = 0;
           return {};
         }
-        items.push({ ...payload, tokenId, revokedAtMs: null });
+        if (!lost) items.push({ ...payload, tokenId, revokedAtMs: null });
         throw new DOMException("", "TimeoutError");
       },
     },
@@ -267,8 +418,15 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
   expect(sent[0]?.payload.capabilities).toEqual(["work.read"]);
   expect(sent[1]?.payload.tokenId).toBe(tokenId);
 
+  // With no token found, the page does not claim that it revoked one.
+  expect(tokens.root.textContent).toContain("was revoked");
+  lost = true;
+  submit(tokens.root);
+  await until(() => !!tokens.root.textContent?.includes("did not see"));
+  expect(tokens.root.textContent).not.toContain("was revoked");
+
   refused = true;
   submit(tokens.root);
   await until(() => !!tokens.root.textContent?.includes("outside-scope"));
-  expect(sent).toHaveLength(3);
+  expect(sent).toHaveLength(4);
 });

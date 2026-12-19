@@ -15,7 +15,12 @@ import {
 } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
-import { diagnostic, randomHex, ViewerError } from "./protocol.ts";
+import {
+  diagnostic,
+  randomHex,
+  ViewerError,
+  ViewerRefusal,
+} from "./protocol.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
@@ -152,22 +157,24 @@ export class CommandTokens {
       this.#secret = issued.token;
       this.#label.value = "";
     } catch (error) {
-      if (error instanceof ViewerError && error.code !== "invalid-reply")
-        throw error;
+      if (error instanceof ViewerRefusal) throw error;
       signal.throwIfAborted();
-      await this.#revokeOrphan(clientCorrelationId, signal);
-      this.#notice =
-        "The Hub's answer was lost. Any token it made was revoked, so you can try again.";
+      const lost = diagnostic(error, "The Hub's answer was lost.");
+      this.#notice = `${lost} If a token you did not see appears here, revoke it.`;
+      if (await this.#revokeOrphan(clientCorrelationId, signal))
+        this.#notice = `${lost} The token it made was revoked, so you can try again.`;
     }
     await this.#load(signal);
   }
 
-  async #revokeOrphan(id: string, signal: AbortSignal): Promise<void> {
+  /** Whether the Hub had made the token, which is then revoked. */
+  async #revokeOrphan(id: string, signal: AbortSignal): Promise<boolean> {
     const tokens = await this.#load(signal);
     const orphan = tokens.find(
       ({ clientCorrelationId }) => clientCorrelationId === id,
     );
     if (orphan) await this.#revoke(orphan.tokenId, signal);
+    return orphan !== undefined;
   }
 
   async #revoke(tokenId: string, signal: AbortSignal): Promise<void> {

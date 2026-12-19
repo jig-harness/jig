@@ -237,7 +237,7 @@ export class CredentialsView {
         "p",
         "muted",
         unlock
-          ? "Tokens are encrypted with a key only this device can make after it checks you. Turning this off lets anyone who can use this browser profile read and use them."
+          ? "Tokens are encrypted with a key your device makes after it checks you. Turning this off lets anyone who can use this browser profile read and use them."
           : "Tokens are kept unencrypted. Anyone who can use this browser profile can read and use them.",
       ),
       toggle,

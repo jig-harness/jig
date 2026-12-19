@@ -12,6 +12,7 @@ import {
 } from "../local-unlock.ts";
 import { type PageConditions, PersonalWrites } from "../personal-write.ts";
 import { ViewerProtocol } from "../protocol.ts";
+import { utcText } from "../wall-time.ts";
 import { browser } from "./binding.ts";
 import { hello, NOW, snapshot } from "./fixtures.ts";
 
@@ -89,7 +90,11 @@ interface Comment {
   user: { login: string } | null;
   body: string;
   html_url?: string;
+  /** When it was last edited; the fixture's present when left out. */
+  updated_at?: string;
 }
+/** GitHub writes times to the second. */
+export const second = (ms: number) => `${utcText(ms).slice(0, 19)}Z`;
 
 /** GitHub as Relay sees it, with every request kept for the test to read. */
 export class FakeGitHub {
@@ -103,6 +108,8 @@ export class FakeGitHub {
     assignees: [],
   };
   blockers: string[] = [];
+  /** Whether no request gets through. */
+  down = false;
   comments: Comment[] = [];
   /** What a write does instead of answering normally. */
   onWrite: (() => Promise<Response> | Response) | undefined;
@@ -115,8 +122,10 @@ export class FakeGitHub {
   readonly fetch: GitHubFetch = async (url, init) => {
     const method = init.method ?? "GET";
     this.calls.push({ method, url, init });
-    const { pathname } = new URL(url);
-    if (method === "GET") return Response.json(this.#read(pathname));
+    if (this.down) throw new TypeError("connection lost");
+    const { pathname, searchParams } = new URL(url);
+    if (method === "GET")
+      return Response.json(this.#read(pathname, searchParams));
     const body = JSON.parse(String(init.body));
     const comments = pathname.endsWith("/comments");
     if (comments)
@@ -135,18 +144,26 @@ export class FakeGitHub {
     return this.issue.assignees.map((login) => ({ login }));
   }
 
-  #read(path: string): unknown {
+  #read(path: string, query: URLSearchParams): unknown {
     if (path === "/user") return this.user;
     if (path === "/rate_limit")
       return {
         resources: { core: { ...this.balance, reset: NOW / 1_000 + 3_600 } },
       };
-    if (path.endsWith("/comments")) return this.comments;
+    if (path.endsWith("/comments"))
+      return this.comments
+        .map((comment) => ({ updated_at: second(NOW), ...comment }))
+        .filter(({ updated_at }) => updated_at >= (query.get("since") ?? ""));
     if (path.endsWith("/dependencies/blocked_by"))
       return this.blockers.map((state) => ({ state }));
     const { repo, ...pull } = this.pull;
     return path.includes("/pulls/")
-      ? { ...pull, number: 8, base: { repo: { full_name: repo } } }
+      ? {
+          ...pull,
+          number: 8,
+          assignees: [],
+          base: { repo: { full_name: repo } },
+        }
       : {
           ...this.issue,
           number: 5,

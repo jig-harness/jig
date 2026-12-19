@@ -6,8 +6,10 @@ import { NOW } from "./fixtures.ts";
 import {
   FakeGitHub,
   issue,
+  newCredential,
   question,
   REPO,
+  second,
   TOKEN,
   writesFixture,
 } from "./personal-fixtures.ts";
@@ -38,7 +40,12 @@ test("an answer is one comment with exactly the confirmed text", async () => {
     `https://api.github.com/repos/${REPO}/issues/8/comments`,
   ]);
   expect(github.comments[0]?.body).toBe(prepared.write);
-  expect(writes.outcome(prepared.subject)).toMatchObject({ state: "sent" });
+  // The preview's checks, the same checks again and the write.
+  expect(github.calls).toHaveLength(2 * prepared.requests);
+  expect(writes.outcome(prepared.subject)).toMatchObject({
+    state: "sent",
+    requests: github.calls.length,
+  });
   for (const { url, init } of github.calls) {
     expect(new URL(url).origin).toBe("https://api.github.com");
     expect(init).toMatchObject({ redirect: "manual", credentials: "omit" });
@@ -63,52 +70,159 @@ test("a duplicate answer is refused and a different one names what it replaces",
   expect(changed.warning).toContain("replaces your earlier answer");
 });
 
-test("an answer is withdrawn when anything it was confirmed against changes", async () => {
-  const changes: Record<
-    string,
-    (fixture: Awaited<ReturnType<typeof writesFixture>>) => void
-  > = {
-    question: ({ hub }) => {
-      hub.item = { ...question, summary: "Reframed" };
-    },
-    "question gone": ({ hub }) => {
-      hub.item = undefined;
-    },
-    "live view": (fixture) => {
-      const { view } = fixture.state;
-      if (view) fixture.set({ view: { ...view, inbox: new Map() } });
-    },
-    connection: (fixture) => fixture.set({ phase: "offline" }),
-    lock: ({ vault }) => vault.lock(),
-    actor: ({ github }) => {
-      github.user = { id: 99, login: "Person" };
-    },
-    "pull identity": ({ github }) => {
-      github.pull.node_id = "PR_other";
-    },
-    "pull repository": ({ github }) => {
-      github.pull.repo = "example/other";
-    },
-    "pull closed": ({ github }) => {
-      github.pull.state = "closed";
-    },
-    "answer elsewhere": ({ github }) => {
-      github.comments.push({
-        user: { login: "Person" },
-        body: "answer scope: approve [16b74bb8ddf6]",
-      });
-    },
+test("a question asked again takes the same answer again", async () => {
+  const { writes, github, hub, ...fixture } = await writesFixture();
+  const first = await writes.prepareAnswer(question, wait, signal);
+  await writes.send(first, signal);
+  const [sent] = github.comments;
+  if (!sent || !question.decision) throw new Error("Missing answer");
+  sent.updated_at = second(question.createdAtMs - 1_000);
+  const again = {
+    ...question,
+    occurrenceId: "park9",
+    decision: { ...question.decision, occurrenceId: "park9" },
   };
-  for (const [name, change] of Object.entries(changes)) {
+  hub.item = again;
+  const { view } = fixture.state;
+  if (!view) throw new Error("Missing view");
+  fixture.set({ view: { ...view, inbox: new Map([["inb-8", again]]) } });
+  expect(writes.answered(question)).toBe(true);
+  expect(writes.answered(again)).toBe(false);
+  const prepared = await writes.prepareAnswer(again, wait, signal);
+  expect(prepared.warning).toContain("came before this question was asked");
+  await writes.send(prepared, signal);
+  expect(github.writes).toHaveLength(2);
+  // One card shows one answer, the last.
+  expect(writes.answers().map(({ item }) => item.occurrenceId)).toEqual([
+    "park9",
+  ]);
+  const reworded = {
+    ...again,
+    decision: { ...again.decision, framingDigest: "0123456789ab" },
+  };
+  expect(writes.answered(again)).toBe(true);
+  expect(writes.answered(reworded)).toBe(false);
+  // An old comment edited since the question was asked answers it.
+  sent.updated_at = second(NOW);
+  const other = await writesFixture();
+  other.github.comments.push(sent);
+  expect(
+    await refusal(other.writes.prepareAnswer(question, wait, signal)),
+  ).toContain("already sent this answer");
+});
+
+test("the answer edited last is the one that counts", async () => {
+  const { writes, github } = await writesFixture();
+  const answer = (body: string, secondsAgo: number) => ({
+    user: { login: "Person" },
+    body: `answer scope: ${body} [16b74bb8ddf6]`,
+    updated_at: second(NOW - secondsAgo * 1_000),
+  });
+  github.comments.push(answer("choose Include", 5), answer("approve", 20));
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  expect(prepared.warning).toContain("replaces your earlier answer");
+});
+
+test("a confirmed send stopped before its write says so", async () => {
+  const { writes, github } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  const controller = new AbortController();
+  controller.abort();
+  await refusal(writes.send(prepared, controller.signal));
+  expect(github.writes).toEqual([]);
+  expect(writes.outcome(prepared.subject)).toMatchObject({
+    state: "refused",
+    reason: expect.stringContaining("Nothing was sent"),
+  });
+});
+
+test("an issue that waits again can be dispatched again", async () => {
+  const fixture = await writesFixture();
+  const { writes } = fixture;
+  const prepared = await writes.prepareDispatch(issue, signal);
+  await writes.send(prepared, signal);
+  const after = (change: Partial<ViewerRowUpdate>) => {
+    fixture.rows({ ...issue, ...change });
+    writes.lapse();
+    return writes.outcome(prepared.subject)?.state;
+  };
+  // Newer evidence may still predate the assignment.
+  expect(after({ evidenceRevision: 13 })).toBe("sent");
+  expect(after({ evidenceRevision: 14, assignee: "factory" })).toBe("sent");
+  expect(after({ evidenceRevision: 15 })).toBeUndefined();
+});
+
+test("an answer is withdrawn when anything it was confirmed against changes", async () => {
+  type Change = (fixture: Awaited<ReturnType<typeof writesFixture>>) => unknown;
+  const changes: [reason: string, change: Change][] = [
+    [
+      "The question changed",
+      ({ hub }) => {
+        hub.item = { ...question, summary: "Reframed" };
+      },
+    ],
+    [
+      "The question changed",
+      ({ hub }) => {
+        hub.item = undefined;
+      },
+    ],
+    [
+      "The question changed",
+      (fixture) => {
+        const { view } = fixture.state;
+        if (view) fixture.set({ view: { ...view, inbox: new Map() } });
+      },
+    ],
+    ["live connection", (fixture) => fixture.set({ phase: "offline" })],
+    ["No unlocked token", ({ vault }) => vault.lock()],
+    [
+      "What you confirmed has changed",
+      async ({ vault }) => {
+        await vault.add(newCredential);
+      },
+    ],
+    [
+      "another account",
+      ({ github }) => {
+        github.user = { id: 99, login: "Person" };
+      },
+    ],
+    [
+      "does not match",
+      ({ github }) => {
+        github.pull.node_id = "PR_other";
+      },
+    ],
+    [
+      "does not match",
+      ({ github }) => {
+        github.pull.repo = "example/other";
+      },
+    ],
+    [
+      "is closed",
+      ({ github }) => {
+        github.pull.state = "closed";
+      },
+    ],
+    [
+      "What you confirmed has changed",
+      ({ github }) => {
+        github.comments.push({
+          user: { login: "Person" },
+          body: "answer scope: approve [16b74bb8ddf6]",
+        });
+      },
+    ],
+  ];
+  for (const [reason, change] of changes) {
     const fixture = await writesFixture();
     const { writes, github } = fixture;
     const prepared = await writes.prepareAnswer(question, include, signal);
-    change(fixture);
-    expect([name, await refusal(writes.send(prepared, signal))]).toEqual([
-      name,
-      expect.any(String),
-    ]);
-    expect([name, github.writes.length]).toEqual([name, 0]);
+    await change(fixture);
+    expect(await refusal(writes.send(prepared, signal))).toContain(reason);
+    expect([reason, github.writes.length]).toEqual([reason, 0]);
     expect(writes.outcome(prepared.subject)).toBeUndefined();
   }
 });
@@ -124,6 +238,12 @@ test("a lost reply blocks another send until GitHub is read back", async () => {
   expect(await refusal(writes.prepareAnswer(question, wait, signal))).toContain(
     "Check whether",
   );
+  github.down = true;
+  const stillDown = await refusal(writes.reconcile(prepared.subject));
+  expect(stillDown).toContain("still unknown whether this was sent");
+  expect(stillDown).not.toContain("Nothing was sent");
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  github.down = false;
   await writes.reconcile(prepared.subject);
   expect(writes.outcome(prepared.subject)?.state).toBe("sent");
   expect(github.writes).toHaveLength(1);
@@ -135,7 +255,9 @@ test("a lost reply blocks another send until GitHub is read back", async () => {
     return new Response("", { status: 502 });
   };
   await refusal(missed.writes.send(again, signal));
-  await missed.writes.reconcile(again.subject);
+  expect(await refusal(missed.writes.reconcile(again.subject))).toContain(
+    "GitHub does not have it",
+  );
   expect(missed.writes.outcome(again.subject)).toBeUndefined();
 });
 
@@ -225,7 +347,7 @@ test("a write needs room in the token's own fresh limit", async () => {
 test("GitHub's plain refusals are certain and a redirect is not followed", async () => {
   const answers: [Response, string, boolean][] = [
     [new Response("", { status: 403 }), "unauthorized", false],
-    [new Response("", { status: 422 }), "invalid", false],
+    [new Response("", { status: 422 }), "rejected", false],
     [new Response("", { status: 429 }), "rate-limited", false],
     [
       new Response("", {
@@ -235,7 +357,7 @@ test("GitHub's plain refusals are certain and a redirect is not followed", async
       "server-fault",
       true,
     ],
-    [new Response("{", { status: 201 }), "unreachable", true],
+    [new Response("{", { status: 201 }), "invalid", true],
   ];
   for (const [response, code, uncertain] of answers) {
     const github = new FakeGitHub();
@@ -252,9 +374,25 @@ test("an assignment GitHub silently ignores is not reported as sent", async () =
   const prepared = await writes.prepareDispatch(issue, signal);
   github.onWrite = () => Response.json({ assignees: [] }, { status: 201 });
   expect(await refusal(writes.send(prepared, signal))).toContain(
-    "could not be used",
+    "did not assign that account",
   );
+  // The panel that sent it may be gone, so the reason outlives its request.
+  expect(writes.outcome(prepared.subject)).toMatchObject({ state: "refused" });
+  github.issue.assignees.length = 0;
+  await writes.prepareDispatch(issue, signal);
   expect(writes.outcome(prepared.subject)).toBeUndefined();
+});
+
+test("an answer without assignees is not read as nobody assigned", async () => {
+  const door = new GitHubDoor(TOKEN, signal, async () =>
+    Response.json({
+      id: 500,
+      number: 5,
+      state: "open",
+      repository_url: `https://api.github.com/repos/${REPO}`,
+    }),
+  );
+  await expect(door.issue(REPO, 5)).rejects.toMatchObject({ code: "invalid" });
 });
 
 test("a list too long to read whole cannot prove that nothing blocks", async () => {
@@ -274,4 +412,25 @@ test("the record's time comes from the Hub's clock", async () => {
   const { writes } = await writesFixture();
   const { write } = await writes.prepareAnswer(question, wait, signal);
   expect(write).toContain(`"at":"${new Date(NOW).toISOString()}"`);
+});
+
+test("an outcome never reaches the next person, nor holds the credential", async () => {
+  const { writes, github, vault } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  const door = vault.accountFor(REPO)?.door;
+  github.onWrite = () => {
+    writes.bind({ instanceId: "hub", principalId: "next" });
+    return Response.json({}, { status: 201 });
+  };
+  await writes.send(prepared, signal);
+  expect(github.writes).toHaveLength(1);
+  expect(writes.answers()).toEqual([]);
+  // An outcome keeps who sent it, with no way back to the account's door.
+  expect(prepared.sender).toEqual({
+    login: "Person",
+    dispatchTo: "factory",
+    revision: expect.any(String),
+  });
+  expect(JSON.stringify(prepared)).not.toContain(TOKEN);
+  await expect(door?.account()).rejects.toThrow();
 });

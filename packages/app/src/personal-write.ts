@@ -28,6 +28,7 @@ import {
   answerable,
   answerComment,
   answerLines,
+  type Earlier,
   earlierAnswer,
   issueNumber,
   lineFault,
@@ -35,15 +36,22 @@ import {
 } from "./structured-answer.ts";
 import { utcText } from "./wall-time.ts";
 
-/** Comments this much older than the card are still read for an earlier answer. */
+/** Comments this much older than the question are still read, to warn about one. */
 const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
 
 export class WriteRefusal extends Error {}
 
+/** Who sends. An outcome outlives the unlock, so it never holds the credential. */
+interface Sender {
+  readonly login: string;
+  readonly dispatchTo: string;
+  readonly revision: string;
+}
+
 interface Prepared {
-  /** The question's occurrence or the issue, for outcomes and the tab lock. */
+  /** The question as it was asked or the issue, for outcomes and the tab lock. */
   readonly subject: string;
-  readonly account: Account;
+  readonly sender: Sender;
   readonly target: string;
   /** Exactly what the person confirms and what is sent. */
   readonly write: string;
@@ -64,6 +72,7 @@ export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 export type Outcome = { readonly attempt: PreparedWrite } & (
   | { readonly state: "sending" }
   | { readonly state: "unknown" }
+  | { readonly state: "refused"; readonly reason: string }
   | {
       readonly state: "sent";
       readonly url: string | undefined;
@@ -85,6 +94,18 @@ const thisPage: PageConditions = {
   locks: globalThis.navigator?.locks,
 };
 
+const stopped = {
+  state: "refused",
+  reason: "Something changed before this was sent. Nothing was sent.",
+} as const;
+
+const earlierWarnings = {
+  same: undefined,
+  different: "This replaces your earlier answer to the same question.",
+  before:
+    "Your earlier answer came before this question was asked, so it does not count here.",
+};
+
 type Place = { repo: string; number: number; id: string; pull: boolean };
 
 function refuse(reason: string): never {
@@ -101,6 +122,11 @@ function placeOf(decision: ViewerDecision): Place | undefined {
       pull: true,
     };
   return issuePlace(destination.issueRef);
+}
+
+/** The repository an answer is written to, which decides the account. */
+export function answerRepo(decision: ViewerDecision): string | undefined {
+  return placeOf(decision)?.repo;
 }
 
 function issuePlace(ref: IssueDependencyRef): Place | undefined {
@@ -121,8 +147,9 @@ function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
 
 /** The dependencies the committed view cannot show as done. */
 function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
+  if (!row.blockedBy?.length) return [];
   const rows = [...(state.view?.rows.values() ?? [])];
-  return (row.blockedBy ?? [])
+  return row.blockedBy
     .filter(
       (ref) =>
         !rows.some(
@@ -182,6 +209,8 @@ export class PersonalWrites {
   readonly #viewer: LiveViewer;
   readonly #page: PageConditions;
   readonly #outcomes = new Map<string, Outcome>();
+  /** Sent dispatches the Hub has since shown as assigned or started. */
+  readonly #taken = new Set<string>();
   readonly #listeners = new Set<() => void>();
   #identity: string | undefined;
 
@@ -201,6 +230,8 @@ export class PersonalWrites {
   }
 
   #record(subject: string, outcome: Outcome | undefined): void {
+    // A write that ends after the person or Hub changed is not theirs to see.
+    if (!subject.startsWith(this.#subject(""))) return;
     if (outcome) this.#outcomes.set(subject, outcome);
     else this.#outcomes.delete(subject);
     for (const listener of this.#listeners) listener();
@@ -210,35 +241,65 @@ export class PersonalWrites {
     return this.#outcomes.get(subject);
   }
 
-  /** The answers this page sent or may have sent, the latest first. */
+  /** The last answer this page sent or may have sent on each card, the latest first. */
   answers(): { item: ViewerInboxItem; outcome: Outcome }[] {
-    return [...this.#outcomes.values()]
-      .reverse()
-      .flatMap((outcome) =>
-        outcome.attempt.kind === "answer" && outcome.state !== "sending"
-          ? [{ item: outcome.attempt.item, outcome }]
-          : [],
-      );
+    const cards = new Map<
+      string,
+      { item: ViewerInboxItem; outcome: Outcome }
+    >();
+    for (const outcome of [...this.#outcomes.values()].reverse()) {
+      const { attempt } = outcome;
+      if (attempt.kind !== "answer" || !isSettled(outcome)) continue;
+      const { item } = attempt;
+      if (!cards.has(item.inboxId)) cards.set(item.inboxId, { item, outcome });
+    }
+    return [...cards.values()];
+  }
+
+  /** Whether this page sent, or may have sent, an answer to `item` as it now reads. */
+  answered(item: ViewerInboxItem): boolean {
+    return isSettled(this.outcome(this.answerSubject(item)));
   }
 
   /** Outcomes outlast a reconnect, and end with the person or Hub they belong to. */
   bind(viewer: ViewerIdentity | undefined): void {
-    const identity = viewer && `${viewer.instanceId}/${viewer.principalId}`;
-    if (identity !== this.#identity) this.#outcomes.clear();
+    const identity =
+      viewer && JSON.stringify([viewer.instanceId, viewer.principalId]);
+    if (identity !== this.#identity) {
+      this.#outcomes.clear();
+      this.#taken.clear();
+    }
     this.#identity = identity;
     this.vault.bind(viewer);
   }
 
-  answerSubject(item: ViewerInboxItem): string {
-    return this.#subject("answer", item.occurrenceId ?? item.inboxId);
+  /** One asking of one framing: a question asked again or reworded is another. */
+  answerSubject({ inboxId, occurrenceId, decision }: ViewerInboxItem): string {
+    const framing = decision?.framingDigest ?? "";
+    return this.#subject(`answer/${occurrenceId ?? inboxId}/${framing}`);
   }
 
   dispatchSubject(row: ViewerRowUpdate): string {
-    return this.#subject("dispatch", row.workId);
+    return this.#subject(`dispatch/${row.workId}`);
   }
 
-  #subject(kind: string, id: string): string {
-    return `${this.#identity ?? ""}/${kind}/${id}`;
+  /**
+   * Forgets a sent dispatch once the Hub has shown the issue taken and then
+   * waiting again. Before that, newer evidence may only predate the assignment.
+   */
+  lapse(): void {
+    const rows = this.#viewer.state.view?.rows;
+    for (const [subject, { state, attempt }] of this.#outcomes) {
+      if (state !== "sent" || attempt.kind !== "dispatch") continue;
+      const row = rows?.get(attempt.row.workId);
+      if (!row) continue;
+      if (row.assignee || activeWork(row)) this.#taken.add(subject);
+      else if (this.#taken.delete(subject)) this.#outcomes.delete(subject);
+    }
+  }
+
+  #subject(id: string): string {
+    return `${this.#identity ?? ""}/${id}`;
   }
 
   /** Why nothing can be sent from this page now, before any target is read. */
@@ -309,15 +370,12 @@ export class PersonalWrites {
     return {
       kind: "answer",
       subject,
-      account,
+      sender: senderOf(account),
       item,
       pick,
       target: `${place.repo} #${place.number}`,
       write: answerComment(decision, pick, account.login, at),
-      warning:
-        earlier === "different"
-          ? "This replaces your earlier answer to the same question."
-          : undefined,
+      warning: earlier === "none" ? undefined : earlierWarnings[earlier],
       requests: account.door.takeCount(),
     };
   }
@@ -398,19 +456,25 @@ export class PersonalWrites {
     pick: Pick,
     place: Place,
     account: Account,
-  ): Promise<{ earlier: "none" | "same" | "different"; url?: string }> {
+  ): Promise<{ earlier: Earlier | "before"; url?: string }> {
     const comments = await account.door.comments(
       place.repo,
       place.number,
       Math.max(0, item.createdAtMs - ANSWER_MARGIN_MS),
     );
-    const mine = comments.filter(({ author }) =>
-      sameLogin(author, account.login),
-    );
+    const mine = comments
+      .filter(({ author }) => sameLogin(author, account.login))
+      .sort(
+        (a, b) =>
+          Number(a.writtenAt > b.writtenAt) - Number(a.writtenAt < b.writtenAt),
+      );
     // The latest answer is the one a station counts.
-    for (const { body, url } of mine.reverse()) {
+    const asked = utcText(item.createdAtMs);
+    for (const { body, url, writtenAt } of mine.reverse()) {
       const earlier = earlierAnswer(body, decision, pick);
-      if (earlier !== "none") return { earlier, url };
+      if (earlier === "none") continue;
+      // A station reads only what was written after the question was asked.
+      return writtenAt < asked ? { earlier: "before" } : { earlier, url };
     }
     return { earlier: "none" };
   }
@@ -439,7 +503,7 @@ export class PersonalWrites {
     return {
       kind: "dispatch",
       subject,
-      account,
+      sender: senderOf(account),
       row,
       target: `${place.repo} #${place.number}`,
       write: `Assign ${to}`,
@@ -475,11 +539,15 @@ export class PersonalWrites {
           attempt: prepared,
         });
         try {
-          await this.#confirmed(prepared, signal);
-          await this.#write(prepared);
+          const checks = await this.#confirmed(prepared, signal);
+          await this.#write(prepared, prepared.requests + checks);
         } finally {
+          // Whoever confirmed it must learn that a stopped send did not happen.
           if (this.#outcomes.get(prepared.subject)?.state === "sending")
-            this.#record(prepared.subject, undefined);
+            this.#record(
+              prepared.subject,
+              signal.aborted ? { ...stopped, attempt: prepared } : undefined,
+            );
         }
       }),
     );
@@ -488,28 +556,27 @@ export class PersonalWrites {
   async #confirmed(
     prepared: PreparedWrite,
     signal: AbortSignal,
-  ): Promise<void> {
-    const { account } = prepared;
+  ): Promise<number> {
     const again =
       prepared.kind === "answer"
         ? await this.#checkAnswer(prepared.item, prepared.pick, signal)
         : await this.#checkDispatch(prepared.row, signal);
     signal.throwIfAborted();
     if (
-      again.account.revision !== account.revision ||
       again.target !== prepared.target ||
       again.warning !== prepared.warning ||
       (prepared.kind === "dispatch" && again.write !== prepared.write)
     )
       refuse("What you confirmed has changed. Review it again.");
+    return again.requests;
   }
 
-  async #write(prepared: PreparedWrite): Promise<void> {
+  async #write(prepared: PreparedWrite, checks: number): Promise<void> {
     const { subject } = prepared;
     const place = this.#place(prepared);
     // Read once more: the credential may have locked while the target was read.
     const account = this.#account(place.repo);
-    if (account.revision !== prepared.account.revision)
+    if (account.revision !== prepared.sender.revision)
       refuse("What you confirmed has changed. Review it again.");
     const { door, dispatchTo } = account;
     let url: string | undefined;
@@ -518,11 +585,16 @@ export class PersonalWrites {
         url = await door.postComment(place.repo, place.number, prepared.write);
       else await door.assign(place.repo, place.number, dispatchTo);
     } catch (error) {
-      if (error instanceof GitHubError && error.uncertain)
-        this.#record(subject, { state: "unknown", attempt: prepared });
+      // The panel may be gone by now, so the outcome itself keeps the reason.
+      this.#record(subject, {
+        attempt: prepared,
+        ...(error instanceof GitHubError && error.uncertain
+          ? { state: "unknown" }
+          : { state: "refused", reason: writeReason(error) }),
+      });
       throw error;
     }
-    const requests = door.takeCount();
+    const requests = checks + door.takeCount();
     const attempt = prepared;
     this.#record(subject, { state: "sent", attempt, url, requests });
   }
@@ -543,8 +615,8 @@ export class PersonalWrites {
     await this.#guard(async () => {
       const place = this.#place(attempt);
       const account = this.#account(place.repo);
-      if (!sameLogin(account.login, attempt.account.login))
-        refuse(`Unlock the token of ${attempt.account.login} to check.`);
+      if (!sameLogin(account.login, attempt.sender.login))
+        refuse(`Unlock the token of ${attempt.sender.login} to check.`);
       account.door.takeCount();
       const found = await this.#landed(attempt, place, account);
       const requests = account.door.takeCount();
@@ -555,8 +627,11 @@ export class PersonalWrites {
           url: found.url,
           requests,
         });
-      else this.#record(subject, undefined);
-    });
+      else {
+        this.#record(subject, undefined);
+        refuse("GitHub does not have it, so you can send it again.");
+      }
+    }, "It is still unknown whether this was sent.");
   }
 
   async #landed(
@@ -566,7 +641,7 @@ export class PersonalWrites {
   ): Promise<{ url?: string } | undefined> {
     if (attempt.kind === "dispatch") {
       const { assignees } = await this.#target(place, account);
-      return assignees.some((who) => sameLogin(who, attempt.account.dispatchTo))
+      return assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo))
         ? {}
         : undefined;
     }
@@ -589,6 +664,7 @@ export class PersonalWrites {
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
     if (state === "sending") refuse("Already sending.");
+    if (state === "refused") this.#record(subject, undefined);
   }
 
   /** One send per subject across this browser's tabs. */
@@ -606,30 +682,39 @@ export class PersonalWrites {
   }
 
   /** Every failure as a reason a person can read, holding no reply or credential. */
-  async #guard<T>(work: () => Promise<T>): Promise<T> {
+  async #guard<T>(
+    work: () => Promise<T>,
+    meaning = "Nothing was sent.",
+  ): Promise<T> {
     try {
       return await work();
     } catch (error) {
       if (error instanceof WriteRefusal) throw error;
-      throw new WriteRefusal(writeReason(error), { cause: error });
+      throw new WriteRefusal(writeReason(error, meaning), { cause: error });
     }
   }
 }
 
-function writeReason(error: unknown): string {
+function senderOf({ login, dispatchTo, revision }: Account): Sender {
+  return { login, dispatchTo, revision };
+}
+
+function isSettled(outcome: Outcome | undefined): boolean {
+  return outcome?.state === "sent" || outcome?.state === "unknown";
+}
+
+/** `meaning` is what a failure before any write leaves true. */
+function writeReason(error: unknown, meaning = "Nothing was sent."): string {
   if (error instanceof GitHubError) {
     const reason = gitHubReason(error);
     return error.uncertain
       ? `${reason} The change may or may not have been made.`
-      : `${reason} Nothing was sent.`;
+      : `${reason} ${meaning}`;
   }
   if (error instanceof ViewerError)
-    return diagnostic(
-      error,
-      "The Hub could not confirm this. Nothing was sent.",
-    );
+    return diagnostic(error, `The Hub could not confirm this. ${meaning}`);
   if (error instanceof DOMException && error.name === "AbortError")
-    return "Cancelled before sending.";
+    return `Cancelled. ${meaning}`;
   reportError(error);
   return "Could not be completed.";
 }

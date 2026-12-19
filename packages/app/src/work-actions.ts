@@ -33,6 +33,7 @@ export class WorkActions {
   update(state: LiveState, row: ViewerRowUpdate | undefined): void {
     this.root.hidden = !row;
     this.#hub.update(state, row);
+    this.#writes.lapse();
     const subject = row && this.#writes.dispatchSubject(row);
     const offered =
       row !== undefined &&

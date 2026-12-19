@@ -68,6 +68,9 @@ export class ViewerError extends Error {
   }
 }
 
+/** The Hub said no, or was never asked: it recorded nothing. */
+export class ViewerRefusal extends ViewerError {}
+
 export type ViewerTransport = (
   wire: Wire,
   headers: Headers,
@@ -112,13 +115,31 @@ export function randomHex(bytes: number): string {
   ).join("");
 }
 
+/** Codes the Hub may send although it recorded the change or still may. */
+const inconclusive: ReadonlySet<string> = new Set([
+  "deadline-passed",
+  "internal-defect",
+  "recovery-paused",
+]);
+
 function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
   const { meta, payload } = answer;
-  return new ViewerError(
+  const Failure = inconclusive.has(payload.code) ? ViewerError : ViewerRefusal;
+  return new Failure(
     unauthorized ? "unauthorized" : payload.code,
     meta?.traceId ?? payload.traceId,
     payload.retryMs ?? meta?.retryMs ?? undefined,
   );
+}
+
+function unreadable(
+  result: { readonly code: string },
+  unauthorized: boolean,
+  unseen: boolean,
+): ViewerError {
+  const code = unauthorized ? "unauthorized" : result.code;
+  const Failure = unseen ? ViewerRefusal : ViewerError;
+  return new Failure(code, undefined, undefined, result);
 }
 
 export class ViewerProtocol {
@@ -149,10 +170,12 @@ export class ViewerProtocol {
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
+    let asked = false;
     const client = createClient(
       this.#binding,
       { versions: [1], capabilities },
       async (wire) => {
+        asked = true;
         const response = await this.#transport(wire, headers, deadline);
         status = response.status;
         return boundedBody(response, responseBytes);
@@ -163,10 +186,8 @@ export class ViewerProtocol {
     const result = await client.call(kind, request);
     deadline.throwIfAborted();
     const unauthorized = status === 401 || status === 403;
-    if (!result.ok) {
-      const code = unauthorized ? "unauthorized" : result.code;
-      throw new ViewerError(code, undefined, undefined, result);
-    }
+    if (!result.ok)
+      throw unreadable(result, unauthorized, unauthorized || !asked);
     const answer = result.message;
     const unaddressed = answer.kind === "error" && !answer.replyTo;
     if (answer.replyTo !== id && !unaddressed)
@@ -203,12 +224,11 @@ export function diagnosticDetail(error: unknown): string | undefined {
 export function diagnostic(error: unknown, fallback: string): string {
   // Keep reply bodies, request details and browser exception messages out
   // of diagnostics. A trace ID or failure class is safe to show.
-  if (error instanceof ViewerError && !error.traceId)
-    return `${fallback} (${error.code})`;
+  if (error instanceof ViewerError)
+    return `${fallback} (${error.code})${error.traceId ? ` Trace ${error.traceId}.` : ""}`;
   if (error instanceof DOMException && error.name === "TimeoutError")
     return `${fallback} Request timed out.`;
-  if (error instanceof TypeError) return `${fallback} Connection failed.`;
-  return error instanceof ViewerError && error.traceId
-    ? `${fallback} Trace ${error.traceId}.`
+  return error instanceof TypeError
+    ? `${fallback} Connection failed.`
     : fallback;
 }
