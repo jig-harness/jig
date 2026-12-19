@@ -1,31 +1,39 @@
-import { statSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
-import { provision } from "../storage/program.ts";
+import { isProvisioned, provision } from "../storage/program.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { connectRecovery } from "./recovery.ts";
+import { armShutdownDeadline } from "./shutdown.ts";
 
-function openDatabase(storage: Config["storage"]) {
-  try {
-    statSync(storage.databasePath);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      throw new Refusal("unprovisioned-database", error);
-    throw new Refusal("storage-unavailable", error);
-  }
-  return checked("storage-unavailable", () => openHubStorage(storage));
+// Starting never creates a database, and it never adopts one that provisioning
+// did not finish: the operator provisions again, which completes it.
+function requireProvisioned(storage: Config["storage"]) {
+  const ready = checked("storage-unavailable", () =>
+    isProvisioned(storage.databasePath),
+  );
+  if (!ready) throw new Refusal("unprovisioned-database");
+  // Refuse a foreign or damaged database before the anchor's fence moves.
+  checked("storage-unavailable", () => {
+    using _check = openHubStorage(storage);
+  });
 }
 
 // The installed Hub owns the process. Signals only wake the main task,
 // which disposes the listeners, recovery log, database and logger in order.
-function termination() {
+function termination(shutdownMs: number) {
   const stopped = Promise.withResolvers<void>();
-  const notify = () => stopped.resolve();
+  const notify = () => {
+    armShutdownDeadline(shutdownMs, () => {
+      console.error(JSON.stringify({ event: "hub.shutdown-deadline" }));
+      process.kill(process.pid, "SIGKILL");
+    });
+    stopped.resolve();
+  };
   const signals = ["SIGTERM", "SIGINT"] as const;
   for (const signal of signals) process.on(signal, notify);
   return {
@@ -43,19 +51,22 @@ async function serve(
 ) {
   const { storage, server, expectedManifestDigest, expectedPackageDigest } =
     config;
-  using database = openDatabase(storage);
-  await using anchor = await connectRecovery(
-    config.recoveryUrl,
-    server.instanceId,
-    database,
-    clock,
-    logger,
-  );
+  requireProvisioned(storage);
   const packageDigest = checked("package-incompatible", measurePackage);
+  // Refuse a wrong package before the anchor's fence moves for this start.
+  if (packageDigest !== expectedPackageDigest)
+    throw new Refusal("package-incompatible");
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
-  using stop = termination();
+  await using anchor = await connectRecovery(
+    config.recoveryUrl,
+    config.recoveryOperatorUrl,
+    storage,
+    clock,
+    logger,
+  );
+  using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
     relay,
@@ -68,6 +79,7 @@ async function serve(
         ...(traceId ? { traceId } : {}),
         fields: { phase, ...(listener ? { listener } : {}) },
       }),
+    authority: anchor.authority,
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,

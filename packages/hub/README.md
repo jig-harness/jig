@@ -12,11 +12,14 @@ directories. The example runs from the Hub directory and reads Relay from
 `/srv/relay`. Keep both directories read-only. Prepare the
 [independent recovery log](#independent-hub-recovery-log) first, with
 `directory` and `work` heads for the same instance. The Hub needs the
-writer role only. Keep the operator credentials separate.
+writer role for its log. Starting also fences the log, which only the operator
+role may do, so give the Hub a second connection file for that role. The Hub
+opens it at start, advances the fence once and closes it.
 
 Save the following as `hub.json` after replacing the paths and digest
 placeholders. All paths must be absolute. Mount an Ed25519 private key in
-Privacy-Enhanced Mail format and the PostgreSQL writer connection URL as separate files
+Privacy-Enhanced Mail format, the PostgreSQL writer connection URL and the
+operator connection URL as separate files
 readable only by the service account. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
@@ -31,6 +34,7 @@ in #3572, protect the configuration itself as the source of approval.
   "relayPath": "/srv/relay",
   "signingKeyFile": "/run/secrets/hub-signing-key",
   "recoveryUrlFile": "/run/secrets/hub-writer-url",
+  "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
   "expectedManifestDigest": "<approved manifest digest>",
   "expectedPackageDigest": "<approved Hub digest>",
   "expectedRelayDigest": "<approved app digest>",
@@ -55,9 +59,13 @@ bun --no-env-file --no-install main.js start hub.json
 ```
 
 Provisioning migrates the database and pins the instance, generation and
-manifest. Startup requires an existing matching database and checks each
-local partition against the independent log before serving. A mismatch
-requires recovery. Startup prints the bound addresses on standard output
+manifest. Startup requires an existing matching database. An empty file, or one
+whose provisioning stopped before its instance row, is refused as unprovisioned;
+run `provision` again to finish it. Startup then fences the independent log,
+replays the decisions this database missed and passes the recovered authority
+to the listeners, which sign host replies under that fence. It checks each
+local partition against the independent log before serving. A database that
+needs a restore, or that disagrees with the log, is refused. Startup prints the bound addresses on standard output
 and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude

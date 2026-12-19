@@ -46,9 +46,24 @@ export async function provisionAnchor(address: string) {
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
     for (const partition of ["directory", "work"])
       await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
-    url.username = "hub_writer";
     url.password = "";
-    return url.href;
+    url.username = "hub_writer";
+    const writer = url.href;
+    url.username = "recovery_operator";
+    return { writer, operator: url.href };
+  } finally {
+    await owner.close();
+  }
+}
+
+/** The anchor's coordinator fence token, read as its owner. */
+export async function readFenceToken(address: string) {
+  const url = new URL(address);
+  url.username = "postgres";
+  const owner = new SQL(url, { max: 1 });
+  try {
+    const [row] = await owner`SELECT * FROM public.coordinator`;
+    return Number(Object.values(row)[1]);
   } finally {
     await owner.close();
   }
@@ -80,6 +95,7 @@ async function install(cwd: string) {
     expectedRelayDigest: relay.digest,
     relayPath,
     recoveryUrlFile: join(cwd, "anchor"),
+    recoveryOperatorUrlFile: join(cwd, "operator"),
     signingKeyFile: join(cwd, "signer"),
     authMode: "hub",
     dashboardOrigin: "http://viewer.test",
@@ -99,10 +115,8 @@ async function install(cwd: string) {
     }),
     { mode: 0o600 },
   );
-  writeFileSync(
-    config.recoveryUrlFile,
-    "postgres://private-marker@127.0.0.1:1/jig_hub_test",
-  );
+  for (const file of [config.recoveryUrlFile, config.recoveryOperatorUrlFile])
+    writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test");
   const env = installEnv(cwd, join(cwd, "denied.log"));
   function command(action: string, overrides: object = {}) {
     writeFileSync(

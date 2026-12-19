@@ -51,6 +51,7 @@ export function readConfig(file: string) {
     "databasePath",
     "signingKeyFile",
     "recoveryUrlFile",
+    "recoveryOperatorUrlFile",
     "authMode",
     "dashboardOrigin",
     "listeners",
@@ -122,7 +123,13 @@ export function readConfig(file: string) {
     throw new ConfigurationError("Invalid signing key");
   const recoveryUrl = readFileSync(recoveryUrlFile, "utf8").trim();
   parseRecoveryConnection(recoveryUrl);
-  return { ...config, signingKey, recoveryUrl };
+  // The operator role only advances the fence at start, then is closed.
+  const recoveryOperatorUrl = readFileSync(
+    path(input.recoveryOperatorUrlFile),
+    "utf8",
+  ).trim();
+  parseRecoveryConnection(recoveryOperatorUrl);
+  return { ...config, signingKey, recoveryUrl, recoveryOperatorUrl };
 }
 
 export type Config = ReturnType<typeof readConfig>;
