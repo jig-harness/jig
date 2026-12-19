@@ -1,14 +1,20 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { CommandTokens } from "./command-tokens.ts";
+import { CredentialVault } from "./credential-vault.ts";
+import { CredentialsView } from "./credentials-view.ts";
+import { isPhone, PHONE_QUERY } from "./device.ts";
 import { button, choice, h, link } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
+import { InboxView } from "./inbox-view.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
+import { deviceUnlock } from "./local-unlock.ts";
 import { SearchPalette } from "./palette.ts";
+import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
-import { relayHref, relayRoute } from "./routes.ts";
+import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
-
-const phone = "(max-width: 760px), (pointer: coarse) and (hover: none)";
 
 function themeControl(signal: AbortSignal): HTMLElement {
   const control = h(
@@ -70,13 +76,42 @@ function current(linkNode: HTMLAnchorElement, selected: boolean): void {
   else linkNode.removeAttribute("aria-current");
 }
 
+/** This origin's storage, or one that keeps nothing where the browser blocks it. */
+function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
+  try {
+    return localStorage;
+  } catch {
+    return {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+  }
+}
+
+const headings: Record<Section, readonly [title: string, hint: string]> = {
+  work: ["Work", "Issues and pull requests across your repositories."],
+  merge: ["Merge", "Pull requests with current or pending merge evidence."],
+  epic: ["Epic progress", "See progress and dependencies for an epic."],
+  inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
+  account: ["Account", "The accounts Relay acts with from this browser."],
+};
+
 function mountRelay(
   root: HTMLElement,
   viewer = new LiveViewer(new ViewerProtocol(browser)),
 ): () => void {
   const lifetime = new AbortController();
   const signal = lifetime.signal;
-  const narrow = matchMedia(phone);
+  const narrow = matchMedia(PHONE_QUERY);
+  const storage = browserStorage();
+  const vault = new CredentialVault({
+    storage,
+    unlock: deviceUnlock,
+    phone: isPhone,
+    address: () => location,
+  });
+  const writes = new PersonalWrites(viewer, vault);
   const brand = link("", "#work", "brand");
   brand.setAttribute("aria-label", "Jig Relay home");
   const mark = h("span", "brand-mark", h("i"), h("i"), h("i"), h("i"));
@@ -84,7 +119,9 @@ function mountRelay(
   brand.append(mark, h("span", "", "Jig"));
   const work = link("Work", "#work");
   const merge = link("Merge", "#merge");
-  const nav = h("nav", "relay-nav", work, merge);
+  const inbox = link("Inbox", "#inbox");
+  const account = link("Account", "#account");
+  const nav = h("nav", "relay-nav", work, merge, inbox, account);
   nav.setAttribute("aria-label", "Relay");
   const find = button("Search", "button search-button");
   const platform = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -106,7 +143,7 @@ function mountRelay(
       h("div", "app-controls", phase, find, themeControl(signal)),
     ),
   );
-  const skip = link("Skip to work", "#relay-main", "skip-link");
+  const skip = link("Skip to content", "#relay-main", "skip-link");
   const title = h("h1");
   title.tabIndex = -1;
   const guidance = h("p", "view-hint");
@@ -116,7 +153,8 @@ function mountRelay(
   sub.setAttribute("aria-label", "Work views");
   const condition = h("p", "connection-detail");
   condition.setAttribute("role", "status");
-  const detail = new WorkDetail(viewer);
+  const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
+  const credentials = new CredentialsView(vault, isPhone);
   const grid = h("div", "view-grid");
   const main = h(
     "main",
@@ -139,12 +177,13 @@ function mountRelay(
   root.replaceChildren(skip, header, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
-  let content: WorkList | EpicView | undefined;
+  let content: { dispose(): void } | undefined;
   let refresh: () => void;
   let defaultSelection: string | undefined;
   let autoSelect = route.section === "merge" && !route.workId;
 
   function detailUpdate() {
+    if (route.section === "inbox" || route.section === "account") return;
     const fallback =
       route.section === "merge" && autoSelect && !narrow.matches
         ? defaultSelection
@@ -152,46 +191,73 @@ function mountRelay(
     detail.update(state, route, fallback);
   }
 
-  function rebuild() {
-    content?.dispose();
-    defaultSelection = undefined;
-    if (route.section === "epic") {
+  function mountRecords(section: "work" | "merge" | "epic") {
+    if (section === "epic") {
       const graph = new EpicView(viewer, route.epicId);
       refresh = () => graph.updateEpic(state);
       content = graph;
-    } else {
-      const list = new WorkList(viewer, route.section, (id) => {
-        if (defaultSelection === id) return;
-        defaultSelection = id;
-        detailUpdate();
-      });
-      refresh = () => list.update(state, route.workId);
-      content = list;
+      grid.replaceChildren(graph.root, detail.root);
+      return;
     }
-    grid.replaceChildren(content.root, detail.root);
+    const list = new WorkList(viewer, section, (id) => {
+      if (defaultSelection === id) return;
+      defaultSelection = id;
+      detailUpdate();
+    });
+    refresh = () => list.update(state, route.workId);
+    content = list;
+    grid.replaceChildren(list.root, detail.root);
+  }
+
+  function rebuild() {
+    content?.dispose();
+    detail.dispose();
+    defaultSelection = undefined;
+    if (route.section === "inbox") {
+      const view = new InboxView(state, writes);
+      refresh = () => view.update(state, route.workId);
+      content = view;
+      grid.replaceChildren(view.root, view.detail);
+    } else if (route.section === "account") {
+      const tokens = new CommandTokens(viewer, storage);
+      refresh = () => {
+        credentials.update();
+        tokens.update(state);
+      };
+      content = {
+        dispose: () => {
+          credentials.clear();
+          tokens.dispose();
+        },
+      };
+      grid.replaceChildren(
+        h("div", "list-column", credentials.root, tokens.root),
+      );
+    } else mountRecords(route.section);
   }
 
   function paintNavigation() {
-    current(work, route.section !== "merge");
-    current(merge, route.section === "merge");
-    current(queue, route.section === "work");
-    current(epic, route.section === "epic");
-    work.href = relayHref("work", route.workId);
-    merge.href = relayHref("merge", route.workId);
-    const name =
-      route.section === "epic"
-        ? "Epic progress"
-        : route.section === "work"
-          ? "Work"
-          : "Merge";
+    const { section, workId } = route;
+    const inWork = section === "work" || section === "epic";
+    current(work, inWork);
+    current(merge, section === "merge");
+    current(inbox, section === "inbox");
+    current(account, section === "account");
+    current(queue, section === "work");
+    current(epic, section === "epic");
+    const record = inWork || section === "merge" ? workId : undefined;
+    work.href = relayHref("work", record);
+    merge.href = relayHref("merge", record);
+    const waiting = [...(state.view?.inbox.values() ?? [])].filter(
+      (item) =>
+        item.category === "needs-decision" &&
+        writes.outcome(writes.answerSubject(item))?.state !== "sent",
+    ).length;
+    const label = waiting ? `Inbox (${waiting})` : "Inbox";
+    if (inbox.textContent !== label) inbox.textContent = label;
+    const [name, summary] = headings[section];
     if (title.textContent !== name) title.textContent = name;
-    sub.hidden = route.section === "merge";
-    const summary =
-      route.section === "work"
-        ? "Issues and pull requests across your repositories."
-        : route.section === "merge"
-          ? "Pull requests with current or pending merge evidence."
-          : "See progress and dependencies for an epic.";
+    sub.hidden = !inWork;
     if (guidance.textContent !== summary) guidance.textContent = summary;
   }
 
@@ -220,10 +286,20 @@ function mountRelay(
     detailUpdate();
   }
 
+  /** Credentials follow the last person and Hub seen, across a reconnect. */
+  function bindCredentials() {
+    const { authority } = state;
+    if (authority)
+      writes.bind(authority.principalKind === "human" ? authority : undefined);
+  }
+
   rebuild();
+  const unsubscribeVault = vault.subscribe(() => paint());
+  const unsubscribeWrites = writes.subscribe(() => paint());
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
+    bindCredentials();
     if (next.scopeEpoch !== prior.scopeEpoch) {
       palette.clear();
       const clear = relayHref(route.section);
@@ -249,8 +325,9 @@ function mountRelay(
       } else if (prior.workId && !route.workId) autoSelect = false;
       paint();
       if (route.workId) {
-        detail.root.focus({ preventScroll: true });
-        if (narrow.matches) detail.root.scrollIntoView({ block: "start" });
+        const panel = grid.querySelector<HTMLElement>(".work-detail");
+        panel?.focus({ preventScroll: true });
+        if (narrow.matches) panel?.scrollIntoView({ block: "start" });
       } else {
         title.focus({ preventScroll: true });
       }
@@ -272,26 +349,45 @@ function mountRelay(
     { signal },
   );
   narrow.addEventListener("change", detailUpdate, { signal });
-  const syncConnection = () =>
+  const syncConnection = () => {
+    vault.check();
     viewer.setActive(
       navigator.onLine && document.visibilityState === "visible",
     );
+  };
+  // A page kept for the back button, or frozen, must hold no plaintext.
+  const leave = () => {
+    credentials.clear();
+    content?.dispose();
+    vault.close();
+    viewer.setActive(false);
+  };
+  const back = () => {
+    vault.resume();
+    syncConnection();
+  };
   window.addEventListener("online", syncConnection, { signal });
   window.addEventListener("offline", syncConnection, { signal });
-  window.addEventListener("pageshow", syncConnection, { signal });
-  window.addEventListener("pagehide", () => viewer.setActive(false), {
-    signal,
-  });
+  window.addEventListener("pageshow", back, { signal });
+  window.addEventListener("pagehide", leave, { signal });
+  window.addEventListener(
+    "storage",
+    (event) => {
+      if (event.storageArea === storage) vault.storageChanged(event.key);
+    },
+    { signal },
+  );
   document.addEventListener("visibilitychange", syncConnection, { signal });
-  document.addEventListener("freeze", () => viewer.setActive(false), {
-    signal,
-  });
-  document.addEventListener("resume", syncConnection, { signal });
+  document.addEventListener("freeze", leave, { signal });
+  document.addEventListener("resume", back, { signal });
   syncConnection();
   return () => {
     lifetime.abort();
     palette.clear();
     unsubscribe();
+    unsubscribeVault();
+    unsubscribeWrites();
+    vault.close();
     content?.dispose();
     detail.dispose();
     viewer.dispose();

@@ -3,6 +3,7 @@ import type {
   FeedThreadGetRequest,
   ViewerChangesRequest,
   ViewerHelloReply,
+  ViewerInboxItem,
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
@@ -14,7 +15,9 @@ import {
 import {
   diagnostic,
   diagnosticDetail,
+  type Mutation,
   ViewerError,
+  ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
 import {
@@ -26,17 +29,31 @@ import {
 type Authority = ViewerHelloReply["payload"];
 type Phase = "connecting" | "catching-up" | "live" | "offline" | "unavailable";
 type DataRoute = "work.list" | "work.show" | "receipt.get" | "thread.get";
-type ScopeStamp = Pick<
-  Authority,
-  "grantRevision" | "grantExpiresAtMs" | "serverTimeMs"
-> &
-  Partial<Pick<Authority, "scopeDigest">>;
+type SessionRoute =
+  | DataRoute
+  | "viewer.snapshot"
+  | "request.show"
+  | "viewer.token.list"
+  | Mutation;
+type Answer<N extends SessionRoute> = Exclude<
+  BrowserCalls[N]["reply"],
+  { kind: "error" }
+>["payload"];
+type ScopeStamp = Partial<
+  Pick<
+    Authority,
+    "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
+  >
+>;
+/** Pages one fresh Inbox read may take before the question counts as unread. */
+const INBOX_PAGES_MAX = 10;
 
 const lostAuthority = new Set([
   "unauthorized",
   "token-revoked",
   "credential-revoked",
   "credential-suspended",
+  "csrf-failed",
   "grant-stale",
   "grant-changed",
   "instance-mismatch",
@@ -190,15 +207,79 @@ export class LiveViewer {
     return item;
   }
 
+  /** The question as the Hub holds it now, read outside the feed. */
+  async inboxItem(
+    inboxId: string,
+    repoId: string,
+    signal: AbortSignal,
+  ): Promise<ViewerInboxItem | undefined> {
+    let cursor: string | undefined;
+    for (let page = 0; page < INBOX_PAGES_MAX; page += 1) {
+      const part = await this.#call(
+        "viewer.snapshot",
+        {
+          views: ["inbox"],
+          repoFilter: repoId,
+          limit: 200,
+          ...(cursor === undefined ? {} : { pageCursor: cursor }),
+        },
+        signal,
+      );
+      const item = part.inbox.find((entry) => entry.inboxId === inboxId);
+      if (item) return item;
+      if (part.page.nextCursor === null) return undefined;
+      cursor = part.page.nextCursor;
+    }
+    throw new ViewerError("payload-too-large");
+  }
+
+  /** A change the Hub records. Repeat it only with the same idempotency key. */
+  change<N extends Mutation>(
+    kind: N,
+    payload: BrowserCalls[N]["request"]["payload"],
+    signal: AbortSignal,
+  ): Promise<Answer<N>> {
+    const csrfToken = this.#authority?.csrfToken;
+    if (csrfToken === undefined)
+      return Promise.reject(new ViewerRefusal("csrf-failed"));
+    return this.#call(kind, payload, signal, csrfToken);
+  }
+
+  request(requestId: string, signal: AbortSignal) {
+    return this.#call("request.show", { requestId }, signal);
+  }
+
+  tokens(pageCursor: string | undefined, signal: AbortSignal) {
+    return this.#call(
+      "viewer.token.list",
+      { limit: 50, ...(pageCursor === undefined ? {} : { pageCursor }) },
+      signal,
+    );
+  }
+
   async #query<N extends DataRoute>(
     kind: N,
     payload: BrowserCalls[N]["request"]["payload"],
     signal: AbortSignal,
-  ) {
-    const { authority, phase, scopeEpoch, view } = this.state;
+  ): Promise<Answer<N>> {
+    const { view } = this.state;
+    const answer = await this.#call(kind, payload, signal);
+    if (view?.rows !== this.#view?.rows || this.#phase !== "live") {
+      throw new ViewerError("superseded");
+    }
+    return answer;
+  }
+
+  async #call<N extends SessionRoute>(
+    kind: N,
+    payload: BrowserCalls[N]["request"]["payload"],
+    signal: AbortSignal,
+    csrfToken?: string,
+  ): Promise<Answer<N>> {
+    const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
     if (!authority || phase !== "live" || !connection)
-      throw new ViewerError("offline");
+      throw new ViewerRefusal("offline");
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {
@@ -207,18 +288,15 @@ export class LiveViewer {
         payload,
         authority.capabilities,
         active,
+        csrfToken,
       );
       active.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      // A revoked token's reply carries neither a grant nor a time.
+      const stamp = "serverTimeMs" in reply.payload ? reply.payload : {};
+      this.#checkStamp(stamp, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      if (view?.rows !== this.#view?.rows || this.#phase !== "live") {
-        throw new ViewerError("superseded");
-      }
-      return reply.payload as Exclude<
-        BrowserCalls[N]["reply"],
-        { kind: "error" }
-      >["payload"];
+      return reply.payload as Answer<N>;
     } catch (error) {
       if (
         !active.aborted &&
@@ -338,7 +416,11 @@ export class LiveViewer {
     signal: AbortSignal,
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
-    const views: ("work" | "merge" | "health")[] = ["work", "merge"];
+    const views: ("work" | "merge" | "inbox" | "health")[] = [
+      "work",
+      "merge",
+      "inbox",
+    ];
     if (
       authority.capabilities.some(
         (c) => c === "fleet.read" || c === "health.read",
@@ -415,17 +497,27 @@ export class LiveViewer {
     sent?: number,
   ): void {
     const authority = this.#authority;
-    if (!authority || stamp.grantRevision < authority.grantRevision)
+    // A reply about a token carries no grant of its own.
+    const revision = stamp.grantRevision ?? authority?.grantRevision;
+    if (
+      !authority ||
+      revision === undefined ||
+      revision < authority.grantRevision
+    )
       throw new ViewerError("superseded");
     if (
-      stamp.grantRevision !== authority.grantRevision ||
+      revision !== authority.grantRevision ||
       (stamp.scopeDigest !== undefined &&
         stamp.scopeDigest !== authority.scopeDigest)
     ) {
       throw new ViewerError("grant-changed");
     }
-    this.#clock.observe(Math.max(metaTime ?? 0, stamp.serverTimeMs), sent);
-    this.#grantUntil = Math.min(this.#grantUntil, stamp.grantExpiresAtMs);
+    const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
+    if (serverTime > 0) this.#clock.observe(serverTime, sent);
+    this.#grantUntil = Math.min(
+      this.#grantUntil,
+      stamp.grantExpiresAtMs ?? this.#grantUntil,
+    );
     if (this.#clock.now() >= this.#grantUntil)
       throw new ViewerError("grant-stale");
   }
