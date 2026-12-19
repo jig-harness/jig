@@ -540,9 +540,13 @@ updating a high-priority tracking issue (its type and Priority field are set
 natively, a failed update is reported, and the next miss sets a field the
 issue still lacks without touching one a person set). Evidence that cannot be read never
 reads as clean: a failed job that never started or wrote no record, a test
-file that failed to load, an abnormal test exit, and a package failure whose
-task could not be named each leave the daily audit unverified and its step
-unsuccessful. A failed lookup of a replayed run is separate: the weekly
+file that failed to load, an abnormal test exit, a package failure whose
+task could not be named, a required package task with neither a record nor a
+result in turbo's run summary (unless turbo skipped it for a failed
+dependency), a job status or a failed job's step outcome GitHub does not
+report, a recording job that has not finished, and a failed job the run's own
+workflow definition cannot identify each leave the daily audit unverified and
+its step unsuccessful. A failed lookup of a replayed run is separate: the weekly
 section says the replay proved nothing (the headline too, when the replay
 found no miss and the daily comparison has no miss or incomplete evidence),
 while the daily comparison keeps its own verdict and the step its exit
