@@ -494,8 +494,7 @@
             "OP-HOST-12",
             "OP-HOST-13",
             "OP-HOST-14",
-            "OP-HOST-15",
-            "OP-HOST-16"
+            "OP-HOST-15"
           ],
           "note": "The permission is consumed: a durable possibly-sent mark, then one transport handoff."
         },
@@ -1759,9 +1758,10 @@
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
-      "disposition": "modeled",
-      "rules": ["publication"],
-      "unchangedReason": "Counted release re-runs map forge.write rerun-checks onto OP-HOST-16 under a counted permission; the publication model already holds each permission to at most one handoff for its bound operation."
+      "disposition": "deferred",
+      "rules": [],
+      "issue": "#3754",
+      "reason": "The publication model covers one handoff per permission but not the counted release re-run obligations: per-release and per-run authorizations, attempt pins, cross-release exclusivity and stale-owner refusal."
     },
     {
       "id": "OP-HOST-17",
