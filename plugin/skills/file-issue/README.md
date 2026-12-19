@@ -212,11 +212,13 @@ there.
 
 Without a diff or without a catalog, the labels come from the description,
 against each flag's written conditions and each category's and label's
-`notes` in the taxonomy. A label of a category the taxonomy does not mark
+`notes` in the taxonomy.
+
+In both cases, a label of a category the taxonomy does not mark
 `recommended` is added when the issue is the work its notes name and left
 off unrelated issues: `recommended: false` only stops `validate-labels.ts`
-warning when it is absent, and a label such as a delivery program's also
-chooses the pull request's base branch.
+warning when it is absent, and a label such as a delivery program's may
+choose the pull request's base branch.
 
 An issue filed from a diff, or from paths the person filing named, also
 gets those paths recorded as its predicted
