@@ -554,6 +554,21 @@ doctor read also records which read failed. Dispatch reports those read
 failures as **read failed**, tool errors as **tool failed**, and failed gates
 or CI checks as **gates failed**.
 
+**Targeted local checks.** `--targeted-checks` (on `arm-drive.ts` or
+`drive.ts`) opts the drive in to a repository's targeted form of its local
+checks. The driver records the choice with the drive (`targetedChecks` in the
+drive state and, like `roundsGranted`, in the ledger), so a re-arm, a restart
+and a takeover from this or another clone keep it, and hands every pass
+`JIG_TARGETED_CHECKS=1`; a drive that did not opt in has the variable removed
+from every pass, whatever its parent held. `--no-targeted-checks` withdraws a
+recorded opt-in; without either flag the drive keeps what it recorded, else
+off, and both together are a usage error. It never sets or reuses
+`JIG_LAUNCH` or `JIG_DISPATCHED_FROM`. The driver log names the choice and
+where it came from on one line, `drives.ts` lists it, and a `--dry-run`
+records nothing. A gate command honours it under the repository's own setting
+(Jig's `gates.dispatch_fast`) and never in CI. Arming a pull request a live drive already holds
+changes nothing: the arm's report names the live drive's own choice.
+
 ### Picking up a stopped drive
 
 **exact** — Re-arm or take over only on the states below; the scripts admit or refuse, never your judgement.

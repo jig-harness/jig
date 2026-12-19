@@ -21,6 +21,9 @@ const BLOCKED = new Set([
   "CODEX_HOME",
   "CLAUDECODE",
   "JIG_LAUNCH",
+  // A drive's own choice of the targeted local checks, which only its driver
+  // sets: a credential command's value would opt in a drive nobody opted in.
+  "JIG_TARGETED_CHECKS",
   // A pass carrying it would be read as a worktree hook's leftover.
   HOOK_WORKTREE_ENV,
   "PATH",

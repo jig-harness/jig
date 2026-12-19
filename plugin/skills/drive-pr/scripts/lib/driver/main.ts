@@ -57,6 +57,10 @@ import {
 import { registerCleanup } from "./../../../../../shared/cleanup.ts";
 
 import { passLaunchEnv } from "./../../../../../shared/launched-session.ts";
+import {
+  applyTargetedChecks,
+  exportTargetedChecks,
+} from "./targeted-checks.ts";
 
 import { swallow } from "../../../../../shared/errors.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -509,6 +513,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // Passes inherit the dispatch launch when available. Otherwise the driver
   // identifies itself as the launcher.
   Object.assign(process.env, passLaunchEnv(process.env, pr, generation));
+  // The opt-in is decided on the final state (below); none inherited counts.
+  exportTargetedChecks(process.env, false);
 
   // DURABLE knowledge of where this drive's state lives, handed to every pass
   // so the fence never has to re-derive it from a `.git` marker that may be
@@ -583,6 +589,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // every later exit attempts its stopped ledger under the same ownership.
   await using settlement = ledgerSettlement(pr, held, dryRun);
   return await settleOwnedDrive(settlement, async () => {
+    // Fixed on the seeded state, before the ledger publishes it and any pass.
+    await applyTargetedChecks(pr, options.targetedChecks, pickup, dryRun, held);
     await publishStartup(pr);
     const afterStop = await stopPickup(pr, pickup);
     const firstPassNotice = [

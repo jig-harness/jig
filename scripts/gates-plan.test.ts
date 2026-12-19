@@ -297,6 +297,7 @@ async function tabPassEnv(
               log: null,
               model: "sonnet",
               permissionMode: null,
+              targetedChecks: null,
               doctor: null,
             },
       now: () => OPENED,

@@ -46,6 +46,7 @@ import {
 } from "../../../../../shared/trusted-authors.ts";
 import { matches } from "../../../../../shared/shapes.ts";
 import { heldFromLedger } from "./ledger-held.ts";
+import { isOptionalTargetedChecks } from "./targeted-checks.ts";
 export { heldFromLedger } from "./ledger-held.ts";
 import {
   dropUnreadableRounds,
@@ -183,6 +184,8 @@ export interface Ledger
   attemptsHead: string;
   /** The rounds a re-arm added to the round budget, shared with a takeover; absent for none. */
   roundsGranted?: number;
+  /** The drive opted in to the targeted local checks, shared with a takeover; absent for off. */
+  targetedChecks?: boolean;
   phase: string;
   lastCountedHead: string;
   verifiedSha: string;
@@ -242,6 +245,7 @@ export function ledgerFromState(
     attemptsHead: s.attemptsHead,
     ...retries.ledgerRetryCounts(s),
     ...(s.roundsGranted ? { roundsGranted: s.roundsGranted } : {}),
+    ...(s.targetedChecks === true ? { targetedChecks: true } : {}),
     ...circuit.circuitLedgerFields(s),
     phase: s.phase,
     lastCountedHead: s.lastCountedHead,
@@ -487,6 +491,7 @@ function ledgerFault(v: Record<string, unknown>): string {
     roundEvidence: () =>
       isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
     roundsGranted: () => retries.isOptionalRetryCount(v.roundsGranted),
+    targetedChecks: () => isOptionalTargetedChecks(v.targetedChecks),
     transportRetries: () => retries.isOptionalRetryCount(v.transportRetries),
     driver: () => isLedgerDriver(v.driver),
   };
@@ -850,6 +855,9 @@ export function seedFromLedger(
   // The ledger is the history being resumed: an absent grant means none.
   if (l.roundsGranted === undefined) delete state.roundsGranted;
   else state.roundsGranted = l.roundsGranted;
+  // The same for the opt-in: the ledger's word, an absent one meaning off.
+  if (l.targetedChecks === true) state.targetedChecks = true;
+  else delete state.targetedChecks;
   circuit.seedCircuit(state, l);
   if (!isUsableState(state, local.pr))
     return {

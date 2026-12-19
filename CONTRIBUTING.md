@@ -561,7 +561,14 @@ changed, and targeted tests for the sessions the dispatcher starts: pickups,
 drives it launched and its other passes, and the drives a dispatched session
 arms, in a terminal tab or in the background. A tab's login shell does not
 inherit the session's `JIG_LAUNCH`, so the arm hands the tab the launch as
-`JIG_DISPATCHED_FROM`, which the driver passes on.
+`JIG_DISPATCHED_FROM`, which the driver passes on. A drive nobody dispatched
+takes the same form when its arm opts in (`arm-drive.ts --targeted-checks`):
+the driver records the choice with the drive, so a re-arm, a restart and a
+takeover keep it (`--no-targeted-checks` withdraws it), and hands every pass
+`JIG_TARGETED_CHECKS=1`, a variable of its own that is never a launch id. The
+setting still has to be true, a CI run still runs the full set, and the run's
+output says it ran the targeted form because the drive opted in and counts the
+test files it left to CI.
 The targeted run selects changed test files, then nearby tests named for
 changed files, then tests reached through the same transitive test reach CI
 uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and
@@ -570,7 +577,7 @@ installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
 (`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. When full suites hold the
+`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When full suites hold the
 lock, the targeted run waits for a share, naming the holder; a wait that
 outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The

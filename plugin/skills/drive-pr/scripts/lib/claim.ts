@@ -62,6 +62,8 @@ export interface ClaimDiag {
    * so a stop is delivered where the driver looks; absent from a claim that
    * predates it. */
   mailbox?: string;
+  /** Whether the drive opted in to the targeted local checks (`state/targeted-checks.ts`); absent from a claim that predates it, or before the driver has decided. */
+  targetedChecks?: boolean;
 }
 
 /**
@@ -171,6 +173,8 @@ export function parseDiagText(rest: string): ClaimDiag | null {
         typeof o.mailbox === "string" && o.mailbox !== ""
           ? o.mailbox
           : undefined,
+      targetedChecks:
+        typeof o.targetedChecks === "boolean" ? o.targetedChecks : undefined,
     }),
   };
 }
@@ -199,6 +203,12 @@ function formatLabel(value: string | null | undefined, what: string): string {
   return value ?? "chosen by the pass command";
 }
 
+/** A drive's choice of targeted local checks as a listing shows it. */
+function formatTargetedChecks(value: boolean | undefined): string {
+  if (value === undefined) return "unknown (claim predates the choice)";
+  return value ? "on (opted in)" : "off";
+}
+
 /** A live drive's diagnostics as `drives.ts` lists them, one indented line each. */
 export function diagLines(diag: ClaimDiag): string[] {
   return [
@@ -209,6 +219,7 @@ export function diagLines(diag: ClaimDiag): string[] {
     `    model:    ${formatLabel(diag.model, "model")}`,
     `    permissions: ${formatLabel(diag.permissionMode, "permission mode")}`,
     `    generation: ${diag.generation ?? "unknown (claim predates driver generations)"}`,
+    `    targeted checks: ${formatTargetedChecks(diag.targetedChecks)}`,
   ];
 }
 
