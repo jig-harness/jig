@@ -103,6 +103,26 @@ test("a copy from an earlier recovery epoch needs a restore even when it misses 
   }
 });
 
+test("a same-epoch copy one decision behind recovers the spent admission", async () => {
+  using f = recoveryFixture();
+  using live = await open(f);
+  const consume = await reserveLaunch(live);
+  const copy = backup(f);
+  expect(await live.consumeEffect(consume)).toMatchObject(accepted);
+  const recovered = await recoverCopy(f, copy, { reason: "reconcile" });
+  if (!recovered.ok) throw new Error(recovered.code);
+  using active = recovered.value;
+  expect(active.partitionHead("work")).toEqual(live.partitionHead("work"));
+  expect(await active.consumeEffect({ ...consume, id: "again" })).toMatchObject(
+    { ok: false, code: "already-consumed" },
+  );
+  expect(await live.recordWorkControl(hold("old"))).toMatchObject({
+    ok: false,
+    code: "recovery-paused",
+  });
+  expect(await live.sign(() => "must not sign")).toMatchObject({ ok: false });
+});
+
 /** Queue a decision at `before`, then let the Hub clock reach `after` while
  * another decision holds the writer. The caller's own time stays at `before`. */
 async function late<Prepared, Outcome>(

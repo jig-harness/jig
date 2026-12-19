@@ -127,6 +127,11 @@ earlier epoch, returns `restore-required`. So does a database whose restore
 stopped before its local commit. Open each of them with the `restore` reason,
 which advances the epoch and starts a new quarantine.
 
+Always use `restore` for a database that came from a backup. Recovery cannot
+tell a copy from the current epoch that misses at most one decision from a
+crashed database. It still fences the earlier coordinator and replays to the
+verified head, so no admission or purge is lost, but it starts no quarantine.
+
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
 the changes, replay records and partition head together. A lost append reply
@@ -269,11 +274,12 @@ The optional `onDefect` callback receives a trace ID and an exception category
 for failures at the viewer boundary, including late failures from abandoned
 work that settle after the response deadline.
 
-Use `createSqliteViewerWorkStore` with the Hub's migrated authority database,
-the independent recovery log and the shared directory-then-work writer
-coordinator. Supply the work state lookup and a local apply function that
-updates control state, invalidates affected offers and schedules evaluation
-in the same SQLite transaction. The store appends the accepted decision to
+Use `createSqliteViewerWorkStore` with a migrated database that
+`recoverHubStorage` has not opened, because the store refuses one
+that it has. Give it the independent recovery log and the shared
+directory-then-work writer coordinator. Supply the work state lookup and a
+local apply function that updates control state, invalidates affected offers
+and schedules evaluation in the same SQLite transaction. The store appends the accepted decision to
 the independent log before committing that work state and its replay
 receipt. A lost or ambiguous append closes admission until fenced recovery.
 The recovery coordinator can apply verified viewer decisions using
