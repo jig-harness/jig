@@ -17,6 +17,11 @@ test("the installed Hub checks the entire configuration before opening storage",
       run("provision", override, "invalid-configuration");
     }
     run("start", {}, "unprovisioned-database");
+    run(
+      "provision",
+      { databasePath: `${config.databasePath}/missing.sqlite` },
+      "storage-unavailable",
+    );
     expect(existsSync(config.databasePath)).toBe(false);
   });
 }, 30000);
@@ -105,16 +110,39 @@ test.skipIf(!postgres)(
           expect(JSON.parse(login.bytes.toString()).payload.code).toBe(
             "not-found",
           );
-          const work = await sendRequest(new URL(feed), {
-            path: "/feed/work/show",
-            body: "{}",
-            headers,
+          const { browser, writeRequest } = await import(
+            "../../packages/protocol/src/bindings/browser.ts"
+          );
+          const request = writeRequest(
+            browser,
+            "work.show",
+            {
+              kind: "work.show",
+              v: 1,
+              id: "request-1",
+              payload: { workId: "w7" },
+            },
+            { versions: [1], capabilities: ["work.read"] },
+            { listener: "auth" },
+          );
+          expect(request.ok).toBe(true);
+          if (!request.ok) return;
+          expect(request.wire.method).toBe("POST");
+          const work = await sendRequest(new URL(auth), {
+            path: request.wire.path,
+            method: "POST",
+            body: request.wire.body,
+            headers: [
+              ...headers,
+              ["Origin", config.dashboardOrigin],
+              ["Content-Type", "application/json"],
+            ],
           });
           expect(work.status).toBe(401);
           expect(JSON.parse(work.bytes.toString()).payload.code).toBe(
             "unauthorized",
           );
-          const url = new URL(feed);
+          const url = new URL(auth);
           held = connect(Number(url.port), url.hostname);
           await once(held, "connect");
           held.write(

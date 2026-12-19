@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { HubStorageError, type ListenerStorageConfig } from "./connection.ts";
+import { ForeignInstance, type ListenerStorageConfig } from "./connection.ts";
 import { migrateHub } from "./schema.ts";
 
 /** Keep migration and identity checks in one transaction so even a schema
@@ -27,7 +27,7 @@ export function provision({ databasePath, instance }: ListenerStorageConfig) {
         )
         .get(instanceId, generation, manifestDigest)
     ) {
-      throw new HubStorageError("invalid-database", "Foreign database");
+      throw new ForeignInstance();
     }
   }).immediate();
 }

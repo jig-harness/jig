@@ -59,7 +59,8 @@ manifest. Startup requires an existing matching database and checks each
 local partition against the independent log before serving. A mismatch
 requires recovery. Startup prints the bound addresses on standard output
 and writes structured logs to standard error. Probe `GET /ready` directly
-on the loopback feed socket. Only a 200 response means ready. Exclude
+on the loopback feed socket. This local startup probe is separate from the
+protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
 from loopback.
 
@@ -70,9 +71,9 @@ from loopback.
    browser requests to the feed listener. Preserve the public Host header.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
    `not-found` until #3532 supplies login.
-3. Request an item with `POST /feed/work/show` on the feed listener. An
-   anonymous request returns `unauthorized`. #3554 supplies the work item
-   for an authorized viewer.
+3. Request an item with `POST /feed/work/show` on the same dashboard
+   origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
+   the work item for an authorized viewer.
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
    closing storage and flushing the log.
