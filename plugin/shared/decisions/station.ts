@@ -720,7 +720,7 @@ export interface StationAnswer {
 }
 
 /** A word for a shell: as it is when it needs no quoting, else in single quotes. */
-export function shellWord(word: string): string {
+function shellWord(word: string): string {
   return /^[A-Za-z0-9._@#/:=+-]+$/.test(word)
     ? word
     : `'${word.replaceAll("'", `'\\''`)}'`;

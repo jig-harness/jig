@@ -45,7 +45,6 @@ import {
   probeJobSpec,
   jiraProbeJobSpec,
 } from "./install.ts";
-import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
 import { startPolicyChecks } from "./lib/start-policy-doctor.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
@@ -239,7 +238,6 @@ export const dispatchComponent: Component<DispatchArguments> = {
     jiraProbeJobSpec(readableMachine()),
     linearProbeJobSpec(readableMachine()),
     localJobSpec(undefined, readableMachine()),
-    dashboardJobSpec(),
   ],
   missingOptIn,
   install: async (request) => {

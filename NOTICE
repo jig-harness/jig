@@ -91,11 +91,6 @@ plugin/shared/vendor/optique.LICENSE
 plugin/shared/vendor/drizzle.LICENSE
   Drizzle (drizzle-orm) 0.45.4, Apache License 2.0, Copyright Drizzle Team
   (the package's named author; its licence names no other holder)
-plugin/dispatch/dashboard-page/bundle.LICENSE
-  The libraries bundled into the dispatch dashboard's page, each with its
-  version and licence in this file: React, TanStack Query, Table, Virtual,
-  Markdown and Pacer, Base UI, Lucide React and what they depend on, all under the MIT
-  License except where the file says otherwise
 plugin/skills/decide/scripts/ste-lint/LICENSE
   ste-lint, MIT License, Copyright (c) 2026 Dustin Yuchen Teng
 plugin/skills/audit/scripts/report/lucide/LICENSE
