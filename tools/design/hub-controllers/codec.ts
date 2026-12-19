@@ -21,8 +21,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, posix } from "node:path";
-import { walk } from "../../../lib/files.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
+import { inputDigest, listPackages } from "../../packages/evidence.ts";
 import {
   type AudienceBinding,
   type Peer,
@@ -84,7 +84,7 @@ const refused = (code: string, reason: string): Refused => ({
   reason,
 });
 
-const raw = (wire: Wire): Reading => ({
+const raw = (wire: Wire, errorOk: (message: unknown) => boolean): Reading => ({
   ok: true,
   name: "",
   message: wire.body,
@@ -93,7 +93,12 @@ const raw = (wire: Wire): Reading => ({
     message === undefined
       ? { ok: true, body: "" }
       : isRecord(message) && message.kind === "error"
-        ? { ok: true, body: JSON.stringify(message) }
+        ? errorOk(message)
+          ? { ok: true, body: JSON.stringify(message) }
+          : refused(
+              "invalid-reply",
+              "a webhook error reply is not a well-formed error envelope",
+            )
         : refused(
             "invalid-reply",
             "a webhook is answered with no body or an error reply",
@@ -170,7 +175,8 @@ class BindingCodec implements Codec {
   }
 
   read(wire: Wire, peer: Peer): Reading | Refused {
-    if (wire.listener === "webhooks") return raw(wire);
+    if (wire.listener === "webhooks")
+      return raw(wire, (message) => this.errorOk(message));
     const refusals: Refused[] = [];
     for (const name of SERVING[wire.listener] ?? []) {
       const binding = this.bindings[name];
@@ -225,7 +231,8 @@ class RegistryCodec implements Codec {
   }
 
   read(wire: Wire): Reading | Refused {
-    if (wire.listener === "webhooks") return raw(wire);
+    if (wire.listener === "webhooks")
+      return raw(wire, (message) => this.errorOk(message));
     const candidates = this.served.get(wireLocator(wire)) ?? [];
     if (candidates.length === 0)
       return refused(
@@ -288,29 +295,35 @@ const BINDING_DIR = "packages/protocol/generated/contract/bindings";
 const PROTOCOL_DIR = "packages/protocol";
 const GENERATED_DIR = `${PROTOCOL_DIR}/generated`;
 const RECORD_FILE = `${PROTOCOL_DIR}/.evidence/generation.json`;
-const INPUT_FILES = ["biome.json", `${PROTOCOL_DIR}/package.json`];
-const INPUT_DIRS = [
-  `${PROTOCOL_DIR}/src`,
-  `${PROTOCOL_DIR}/scripts`,
-  `${PROTOCOL_DIR}/schema`,
-];
+const PROTOCOL_PACKAGE = "@jig/protocol";
+/** Root files the generator reads beside its package: the formatter's configuration. */
+const EXTRA_INPUT_FILES = ["biome.json"];
 const GENERATE_TIMEOUT_MS = 180_000;
 
 const sha256 = (data: string | Uint8Array): string =>
   createHash("sha256").update(data).digest("hex");
 
-function generatorInputs(root: string): string[] {
-  const files: string[] = [];
-  for (const file of INPUT_FILES)
-    if (existsSync(join(root, file)) && statSync(join(root, file)).isFile())
-      files.push(file);
-  for (const dir of INPUT_DIRS) {
-    const at = join(root, dir);
-    if (!existsSync(at) || !statSync(at).isDirectory()) continue;
-    for (const file of walk(at, []))
-      files.push(posix.join(dir, file.replaceAll("\\", "/")));
-  }
-  return [...new Set(files)].sort();
+/** The generator's extra root inputs that exist, sorted. */
+function extraGeneratorInputs(root: string): string[] {
+  return EXTRA_INPUT_FILES.filter(
+    (file) =>
+      existsSync(join(root, file)) && statSync(join(root, file)).isFile(),
+  );
+}
+
+/**
+ * The digest of everything the protocol generator reads: the package task's
+ * generation key (the package's inputs, its workspace dependencies and the
+ * global inputs, the lockfile and toolchain pins among them), plus the
+ * formatter configuration it reads beside that key.
+ */
+export function generatorInputDigest(root: string): string {
+  return sha256(
+    [
+      inputDigest(root, PROTOCOL_PACKAGE, listPackages(root)),
+      digestFiles(root, extraGeneratorInputs(root)),
+    ].join("\n"),
+  );
 }
 
 /** The complete generated output paths, or undefined when the output list is absent or unreadable. */
@@ -379,9 +392,17 @@ function writeRecord(root: string): string | undefined {
   const outputs = generatorOutputs(root);
   if (outputs === undefined)
     return "the generator left no readable outputs list over its complete output set";
+  let inputs: string;
+  try {
+    inputs = generatorInputDigest(root);
+  } catch (error) {
+    return `the generation inputs could not be read: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
   const record: GenerationRecord = {
     status: "ok",
-    inputs: digestFiles(root, generatorInputs(root)),
+    inputs,
     outputs: digestFiles(root, outputs),
   };
   try {
@@ -406,7 +427,7 @@ function generatedIsFresh(root: string): boolean {
   if (record === undefined) return false;
   try {
     return (
-      record.inputs === digestFiles(root, generatorInputs(root)) &&
+      record.inputs === generatorInputDigest(root) &&
       record.outputs === digestFiles(root, outputs)
     );
   } catch (error) {

@@ -9,7 +9,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type { Codec } from "./hub-controllers/codec.ts";
+import { generatorInputDigest } from "./hub-controllers/codec.ts";
 import { failureCatalog, refusalIssues } from "./hub-controllers/failures.ts";
 import {
   buildSkeleton,
@@ -19,13 +22,21 @@ import {
 import { fixtureFor, sampleOf } from "./hub-controllers/fixtures.ts";
 import { readInventory } from "./hub-controllers/inventory.ts";
 import { isolationIssues } from "./hub-controllers/isolation.ts";
-import { capabilityIssues } from "./hub-controllers/refusals.ts";
+import {
+  capabilityIssues,
+  exerciseAbsent,
+} from "./hub-controllers/refusals.ts";
 import {
   fixtureHandler,
   productionHandler,
   type Skeleton,
 } from "./hub-controllers/skeleton.ts";
-import { hubEndpoints, type Signature } from "./hub-controllers/signatures.ts";
+import {
+  hubEndpoints,
+  methodAndPath,
+  readSignatures,
+  type Signature,
+} from "./hub-controllers/signatures.ts";
 import { caseSubject } from "./hub-controllers/subject.ts";
 import { Tally } from "./hub-controllers/tally.ts";
 import { buildRig, verifyHubControllers } from "./verify-hub-controllers.ts";
@@ -268,6 +279,90 @@ describe("the coverage map", () => {
   });
 });
 
+const registryPath = (dir: string) =>
+  join(dir, "design/hub-protocol/schemas/registry.json");
+
+/** A copy of the design inputs whose registry `edit` changes. */
+function changedRegistry(
+  edit: (registry: { operations: Raw[] }) => void,
+): string {
+  const dir = copyRoot();
+  const path = registryPath(dir);
+  const registry = JSON.parse(readFileSync(path, "utf8")) as {
+    operations: Raw[];
+  };
+  edit(registry);
+  writeFileSync(path, `${JSON.stringify(registry, null, 2)}\n`);
+  return dir;
+}
+
+function registryOperation(registry: { operations: Raw[] }, opId: string): Raw {
+  const found = registry.operations.find((op) => op.opId === opId);
+  if (!found) throw new Error(`no ${opId} in the registry`);
+  return found;
+}
+
+describe("the registry and case joins", () => {
+  test("rejects a version type or scope the registry does not support before building a signature", () => {
+    const stringVersion = changedRegistry((r) => {
+      registryOperation(r, "OP-HOST-04").version = "1";
+    });
+    expect(readSignatures(stringVersion)).toEqual({
+      signatures: expect.not.arrayContaining([
+        expect.objectContaining({ opId: "OP-HOST-04" }),
+      ]),
+      issues: ["OP-HOST-04: version must be an integer"],
+    });
+    const badScope = changedRegistry((r) => {
+      registryOperation(r, "OP-HOST-04").scope = "everywhere";
+    });
+    expect(readSignatures(badScope).issues).toEqual([
+      "OP-HOST-04: scope everywhere must be cutover or later",
+    ]);
+    expect(
+      readSignatures(badScope).signatures.some((s) => s.opId === "OP-HOST-04"),
+    ).toBe(false);
+    expect(() => caseSubject(badScope)).toThrow(
+      "OP-HOST-04: scope everywhere must be cutover or later",
+    );
+  });
+
+  test("credits a case only when its audience and route agree with the registry signature", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-contract-cases/cases/host-claim.json");
+    const file = JSON.parse(readFileSync(path, "utf8")) as {
+      cases: Raw[];
+    };
+    const caseOf = (id: string): Raw => {
+      const found = file.cases.find((c) => c.id === id);
+      if (!found) throw new Error(`no case ${id}`);
+      return found;
+    };
+    const wrongAudience = caseOf("claim-granted");
+    (wrongAudience.operation as Raw).audience = "feed";
+    writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`);
+    expect(issuesOf(dir)).toContain(
+      "claim-granted: OP-HOST-04 work.claim: no registry signature matches",
+    );
+
+    const dirRoute = copyRoot();
+    const routePath = join(
+      dirRoute,
+      "design/hub-contract-cases/cases/host-claim.json",
+    );
+    const routeFile = JSON.parse(readFileSync(routePath, "utf8")) as {
+      cases: Raw[];
+    };
+    const wrongRoute = routeFile.cases.find((c) => c.id === "claim-granted");
+    if (!wrongRoute) throw new Error("no claim-granted case");
+    (wrongRoute.request as Raw).route = "POST /v1/other";
+    writeFileSync(routePath, `${JSON.stringify(routeFile, null, 2)}\n`);
+    expect(issuesOf(dirRoute)).toContain(
+      "claim-granted: OP-HOST-04 work.claim: no registry signature matches",
+    );
+  });
+});
+
 describe("the skeleton", () => {
   let rig: Rig;
   let claim: Signature;
@@ -470,6 +565,51 @@ describe("the skeleton", () => {
     });
   });
 
+  test("sends only a webhook error reply that passes the generated error envelope", () => {
+    const webhook = rig.signatures.find(
+      (s) =>
+        s.status === "cutover" &&
+        hubEndpoints(s).some((e) => e.listener === "webhooks"),
+    );
+    const endpoint = webhook
+      ? hubEndpoints(webhook).find((e) => e.listener === "webhooks")
+      : undefined;
+    if (!webhook || !endpoint) throw new Error("no cutover webhook signature");
+    const wire = {
+      ...methodAndPath(endpoint.route),
+      listener: "webhooks",
+      direction: endpoint.direction,
+      body: "{}",
+    };
+    const answer = (reply: unknown) => {
+      const skeleton = buildSkeleton(rig, "test");
+      skeleton.mount(
+        webhook.key,
+        fixtureHandler(() => ({ status: 500, reply })),
+      );
+      return skeleton.handle(wire);
+    };
+    const malformed = answer({
+      kind: "error",
+      payload: { code: "internal-defect", reason: "written by a handler" },
+    });
+    expect(malformed.status).toBe(500);
+    expect(malformed.body).not.toContain("written by a handler");
+    expect(malformed.reply).toMatchObject({
+      kind: "error",
+      v: 1,
+      payload: { code: "internal-defect" },
+    });
+    const valid = answer({
+      kind: "error",
+      v: 1,
+      id: "err-1",
+      payload: { code: "internal-defect", reason: "written by a handler" },
+    });
+    expect(valid.status).toBe(500);
+    expect(valid.body).toContain("written by a handler");
+  });
+
   test("answers internal-defect for a status the failure catalog does not give with that code", () => {
     const skeleton = buildSkeleton(rig, "test");
     const reply = {
@@ -581,6 +721,7 @@ describe("the check", () => {
       join(dir, "packages/x/src/a.ts"),
       'import { Skeleton } from "../../../tools/design/hub-controllers/skeleton.ts";\n',
     );
+    writeFileSync(join(dir, "plugin/y/x.ts"), "export const x = 1;\n");
     writeFileSync(
       join(dir, "plugin/y/ok.ts"),
       '/** Statuses come from `tools/design/hub-contract/cases.ts`. */\nimport { x } from "./x.ts";\n',
@@ -590,7 +731,7 @@ describe("the check", () => {
       "await import(`../../tools/design/hub-contract/stand-in.ts`);\n",
     );
     expect(isolationIssues(dir)).toEqual({
-      files: 3,
+      files: 4,
       issues: [
         "packages/x/src/a.ts: imports a test-only Hub controller module",
         "plugin/y/template.ts: imports a test-only Hub controller module",
@@ -600,6 +741,157 @@ describe("the check", () => {
     expect(isolationIssues(dir).issues).toContain(
       "plugin/: not found, so its imports were not checked",
     );
+  });
+
+  test("resolves every local import form the runtime does and fails closed on the rest", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    const skeleton = join(dir, "tools/design/hub-controllers/skeleton.ts");
+    writeFileSync(skeleton, "export const Skeleton = 1;\n");
+    writeFileSync(
+      join(dir, "packages/x/src/index.ts"),
+      "export const x = 1;\n",
+    );
+    writeFileSync(
+      join(dir, "packages/x/package.json"),
+      JSON.stringify({
+        name: "@jig/x",
+        exports: {
+          ".": "./src/index.ts",
+          "./controller": "../../tools/design/hub-controllers/skeleton.ts",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/absolute.ts"),
+      `import { Skeleton } from ${JSON.stringify(skeleton)};\n`,
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/url.ts"),
+      `import { Skeleton } from ${JSON.stringify(pathToFileURL(skeleton).href)};\n`,
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/via-package.ts"),
+      'import { Skeleton } from "@jig/x/controller";\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/alias.ts"),
+      'import { Skeleton } from "@/tools/design/hub-controllers/skeleton.ts";\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/dangling.ts"),
+      'import { x } from "./missing.ts";\n',
+    );
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    expect(isolationIssues(dir)).toEqual({
+      files: 7,
+      issues: [
+        "packages/x/src/absolute.ts: imports a test-only Hub controller module",
+        "packages/x/src/alias.ts: imports @/tools/design/hub-controllers/skeleton.ts, which the gate cannot inspect",
+        "packages/x/src/dangling.ts: imports ./missing.ts, which the gate cannot inspect",
+        "packages/x/src/url.ts: imports a test-only Hub controller module",
+        "packages/x/src/via-package.ts: imports a test-only Hub controller module",
+      ],
+    });
+  });
+
+  test("fails the gate when a shipped root reaches a dependency it cannot scan", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "lib"), { recursive: true });
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(join(dir, "lib/broken.ts"), "export const = ;\n");
+    writeFileSync(join(dir, "lib/loose.ts"), "export const = ;\n");
+    writeFileSync(
+      join(dir, "packages/x/src/depends.ts"),
+      'import { broken } from "../../../lib/broken.ts";\n',
+    );
+    expect(isolationIssues(dir)).toEqual({
+      files: 2,
+      issues: [
+        "packages/x/src/depends.ts: reaches lib/broken.ts, which could not be read or parsed: Failed to scan imports",
+      ],
+    });
+  });
+
+  test("the generation digest follows the lockfile, toolchain pins and formatter config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-generation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/protocol"), { recursive: true });
+    writeFileSync(
+      join(dir, "packages/protocol/package.json"),
+      JSON.stringify({
+        name: "@jig/protocol",
+        version: "0.0.0",
+        type: "module",
+      }),
+    );
+    writeFileSync(
+      join(dir, "packages/turbo.json"),
+      JSON.stringify({
+        globalDependencies: ["bun.lock", "mise.toml", "package.json"],
+      }),
+    );
+    writeFileSync(join(dir, "bun.lock"), "1\n");
+    writeFileSync(join(dir, "mise.toml"), '[tools]\nbun = "1.4.4"\n');
+    writeFileSync(
+      join(dir, "package.json"),
+      '{"packageManager":"bun@1.4.4"}\n',
+    );
+    writeFileSync(join(dir, "biome.json"), "{}\n");
+    const digest = () => generatorInputDigest(dir);
+    const start = digest();
+    writeFileSync(join(dir, "bun.lock"), "2\n");
+    const locked = digest();
+    expect(locked).not.toBe(start);
+    writeFileSync(join(dir, "mise.toml"), '[tools]\nbun = "2.0.0"\n');
+    const pinned = digest();
+    expect(pinned).not.toBe(locked);
+    writeFileSync(join(dir, "biome.json"), '{"formatter":{}}\n');
+    const formatted = digest();
+    expect(formatted).not.toBe(pinned);
+    writeFileSync(join(dir, "unrelated.txt"), "x\n");
+    expect(digest()).toBe(formatted);
+  });
+
+  test("probes an absent request with its own kind even when a cutover route shares the locator", () => {
+    const dir = changedRegistry((r) => {
+      const deferred = registryOperation(r, "OP-EXT-05");
+      deferred.route = "POST /v1/work/claim";
+      deferred.audience = "host";
+      deferred.direction = "client-to-hub";
+    });
+    const inventory = readInventory(dir);
+    const seen: string[] = [];
+    const codec: Codec = {
+      read(wire) {
+        seen.push(`${wire.listener} ${wire.method} ${wire.path} ${wire.body}`);
+        return { ok: false, code: "not-found", reason: "probe" };
+      },
+      delivery: () => ({ ok: false, code: "not-found", reason: "delivery" }),
+      errorOk: (message) => (message as { kind?: unknown }).kind === "error",
+    };
+    const rig: Rig = {
+      signatures: inventory.signatures,
+      bindings: {},
+      samples: new Map(),
+      codec,
+      failures: failureCatalog(ROOT),
+      legacyRoutes: [],
+    };
+    const tally = new Tally();
+    exerciseAbsent(rig, tally);
+    expect(tally.failures).toEqual([]);
+    // In test mode the cutover route shares the locator; in production mode
+    // nothing is mounted there, so the skeleton refuses before the codec.
+    expect(seen).toEqual([
+      'host POST /v1/work/claim {"kind":"slot.pool.acquire"}',
+    ]);
   });
 
   test("exits 0 on the tree, 1 on a broken copy and 2 on a usage error", () => {

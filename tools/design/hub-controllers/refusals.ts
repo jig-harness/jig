@@ -61,11 +61,15 @@ function servedBy(s: Signature): Set<string> {
   );
 }
 
-/** The locators any signature serves on a Hub listener. */
-function served(signatures: readonly Signature[]): Set<string> {
+/** A request identity: the locator it is sent to and the message kind it dispatches. */
+const requestKey = (s: Signature, locator: string): string =>
+  `${locator}\0${s.routeName}`;
+
+/** The request identities cutover Hub signatures serve, so a probe is skipped only for the same request. */
+function servedRequests(signatures: readonly Signature[]): Set<string> {
   const out = new Set<string>();
   for (const s of signatures)
-    for (const locator of servedBy(s)) out.add(locator);
+    for (const locator of servedBy(s)) out.add(requestKey(s, locator));
   return out;
 }
 
@@ -303,7 +307,22 @@ function absentDelivery(
   tally.add("absentRefused");
 }
 
+/** The request an absent signature would receive: its kind, or its recorded sample. */
+function absentWire(rig: Rig, s: Signature, e: Endpoint): Wire | string {
+  const wire = probe(e, e.listener);
+  if (s.requestSchemaRef !== undefined) {
+    const message = sampleOf(rig.samples, s.requestSchemaRef);
+    if (message === undefined) return `no sample of ${s.requestSchemaRef}`;
+    return { ...wire, body: JSON.stringify(message) };
+  }
+  return {
+    ...wire,
+    body: JSON.stringify({ kind: s.requestKind ?? s.routeName }),
+  };
+}
+
 function absentRequest(
+  rig: Rig,
   skeleton: Skeleton,
   s: Signature,
   e: Endpoint,
@@ -311,8 +330,15 @@ function absentRequest(
   here: ReadonlySet<string>,
   tally: Tally,
 ): void {
-  const wire = probe(e, e.listener);
-  if (here.has(wireLocator(wire))) return;
+  const locator = wireLocator(probe(e, e.listener));
+  if (here.has(requestKey(s, locator))) return;
+  const wire = absentWire(rig, s, e);
+  if (typeof wire === "string") {
+    tally.fail(
+      `${s.label}: ${mode} mode: cannot prepare an absent request: ${wire}`,
+    );
+    return;
+  }
   const issue = notFound(skeleton, wire);
   if (issue) tally.fail(`${s.label}: ${mode} mode: ${issue}`);
   else tally.add("absentRefused");
@@ -334,11 +360,11 @@ function absentSignature(
   else tally.add("mountRefused");
   if (skeleton.advertised().includes(s.label))
     tally.fail(`${s.label}: advertised in ${mode} mode`);
-  const here = served(cutoverHub(rig.signatures));
+  const here = servedRequests(cutoverHub(rig.signatures));
   for (const e of hubEndpoints(s)) {
     if (e.direction === "hub-to-client")
       absentDelivery(skeleton, s, e, mode, tally);
-    else absentRequest(skeleton, s, e, mode, here, tally);
+    else absentRequest(rig, skeleton, s, e, mode, here, tally);
   }
 }
 

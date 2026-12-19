@@ -158,6 +158,23 @@ function chooseOrAmbiguous(
   };
 }
 
+/**
+ * Whether a case's supplied identity fields agree with a signature: its kind,
+ * its audience and the route it names to. A retired signature's route is
+ * absent on purpose, so a retired route-absence case names a route no
+ * endpoint has.
+ */
+function identityAgrees(s: Signature, c: CaseIdentity): boolean {
+  if (!matchesKind(s, c.operation.kind, c.request.route)) return false;
+  if (!s.endpoints.some((e) => e.listener === c.operation.audience))
+    return false;
+  return (
+    c.request.route === undefined ||
+    s.boundary === "retired" ||
+    servesRoute(s, c.request.route, c.operation.audience)
+  );
+}
+
 /** The registry signature a contract case names, or why it names none. */
 function signatureOfCase(
   signatures: readonly Signature[],
@@ -169,30 +186,13 @@ function signatureOfCase(
   if (inOperation.length === 0)
     return { issue: `${c.id}: ${c.operation.opId}: no registry signature` };
   const kind = c.operation.kind;
-  const byKind = inOperation.filter((s) =>
-    matchesKind(s, kind, c.request.route),
-  );
+  const byKind = inOperation.filter((s) => identityAgrees(s, c));
   const chosenKind = oneSignature(byKind);
   if (chosenKind !== undefined) return { signature: chosenKind };
   if (byKind.length > 1) return chooseOrAmbiguous(byKind, c, kind);
-  const byName = inOperation.filter(
-    (s) => s.name === kind || s.routeName === kind,
-  );
-  const atRoute =
-    c.request.route === undefined
-      ? undefined
-      : oneSignature(
-          inOperation.filter((s) =>
-            servesRoute(s, c.request.route, c.operation.audience),
-          ),
-        );
-  const chosen = atRoute ?? oneSignature(byName);
-  if (chosen !== undefined) return { signature: chosen };
-  if (byName.length === 0)
-    return {
-      issue: `${c.id}: ${c.operation.opId} ${kind}: no registry signature matches`,
-    };
-  return chooseOrAmbiguous(byName, c, kind);
+  return {
+    issue: `${c.id}: ${c.operation.opId} ${kind}: no registry signature matches`,
+  };
 }
 
 function caseIds(

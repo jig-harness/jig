@@ -228,14 +228,14 @@ function build(
   entry: Record<string, unknown>,
   sub: boolean,
 ): Built {
-  const opId = String(parent.opId);
-  const route = String(entry.route);
+  const opId = parent.opId as string;
+  const route = entry.route as string;
   const requestKind = text(entry.requestKind);
   const name = sub
     ? requestKind === undefined
       ? route
       : `${requestKind} @ ${route}`
-    : String(parent.kind);
+    : (parent.kind as string);
   const label = sub ? `${opId} ${name}` : opId;
   const endpoints = endpointsOf(entry, label);
   if (endpoints.issues.length > 0 || endpoints.endpoints.length === 0)
@@ -246,8 +246,8 @@ function build(
           : [`${label}: no usable endpoints`],
     };
   const boundary = classify({
-    audience: String(entry.audience),
-    direction: String(entry.direction),
+    audience: entry.audience as string,
+    direction: entry.direction as string,
     route,
   });
   if (boundary === undefined)
@@ -256,7 +256,7 @@ function build(
         `${label}: cannot place ${String(entry.audience)} ${String(entry.direction)} ${route} in a boundary`,
       ],
     };
-  const scope = String(parent.scope);
+  const scope = parent.scope as string;
   return {
     signature: {
       key: `${opId} ${name}`,
@@ -264,16 +264,50 @@ function build(
       opId,
       name,
       suboperation: sub,
-      routeName: requestKind ?? String(parent.kind),
-      version: Number(parent.version),
+      routeName: requestKind ?? (parent.kind as string),
+      version: parent.version as number,
       scope,
       status: statusOf(scope, boundary),
       boundary,
       endpoints: endpoints.endpoints,
-      idempotencyClass: String(entry.idempotencyClass),
+      idempotencyClass: entry.idempotencyClass as string,
       ...messageFields(entry, sub),
     },
   };
+}
+
+const SCOPES = new Set(["cutover", "later"]);
+
+const unset = (entry: Record<string, unknown>, field: string): boolean =>
+  typeof entry[field] !== "string" || entry[field] === "";
+
+/** What an operation entry must carry before a signature can be built from it. */
+function operationIssues(op: Record<string, unknown>): string[] {
+  const opId = String(op.opId);
+  const issues = ["kind", "route", "audience", "direction", "scope"]
+    .filter((field) => unset(op, field))
+    .map((field) => `${opId}: needs a ${field}`);
+  if (typeof op.version !== "number" || !Number.isSafeInteger(op.version))
+    issues.push(`${opId}: version must be an integer`);
+  const scope = op.scope;
+  if (typeof scope === "string" && scope !== "" && !SCOPES.has(scope))
+    issues.push(`${opId}: scope ${scope} must be cutover or later`);
+  if (unset(op, "idempotencyClass"))
+    issues.push(`${opId}: needs an idempotencyClass`);
+  return issues;
+}
+
+/** What a suboperation entry must carry before a signature can be built from it. */
+function suboperationIssues(
+  opId: string,
+  sub: Record<string, unknown>,
+): string[] {
+  const issues = ["route", "audience", "direction"]
+    .filter((field) => unset(sub, field))
+    .map((field) => `${opId}: suboperation needs a ${field}`);
+  if (unset(sub, "idempotencyClass"))
+    issues.push(`${opId}: suboperation needs an idempotencyClass`);
+  return issues;
 }
 
 /** Every signature of the registry under `root`, and why any could not be placed. */
@@ -321,20 +355,24 @@ export function readSignatures(root: string): {
       issues.push(`${REGISTRY_FILE}: operation ${i} needs an opId`);
       return;
     }
-    for (const field of ["kind", "route", "audience", "direction", "scope"])
-      if (typeof op[field] !== "string" || op[field] === "")
-        issues.push(`${op.opId}: needs a ${field}`);
+    const opId = op.opId;
+    const wrong = operationIssues(op);
+    issues.push(...wrong);
+    if (wrong.length > 0) return;
     add(build(op, op, false));
     if (op.subOperations === undefined) return;
     if (!Array.isArray(op.subOperations)) {
-      issues.push(`${op.opId}: subOperations must be a list`);
+      issues.push(`${opId}: subOperations must be a list`);
       return;
     }
     op.subOperations.forEach((sub, j) => {
       if (!isRecord(sub)) {
-        issues.push(`${op.opId}: suboperation ${j} is not an object`);
+        issues.push(`${opId}: suboperation ${j} is not an object`);
         return;
       }
+      const subWrong = suboperationIssues(opId, sub);
+      issues.push(...subWrong);
+      if (subWrong.length > 0) return;
       add(build(op, sub, true));
     });
   });

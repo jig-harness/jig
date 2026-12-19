@@ -41,7 +41,10 @@ The map separates a call a Hub listener answers from the other boundaries:
 - `retired`: a route that must stay absent.
 
 A signature is `cutover`, `deferred` (registry scope `later`) or `retired`.
-The `OP-HOST-18` legacy routes and capability stay absent in every mode.
+It is built only from a registry entry whose fields have their declared
+types: an operation carries its kind, route, audience, direction, integer
+version, `cutover` or `later` scope and retry class, and a suboperation
+its route, audience, direction and retry class. The `OP-HOST-18` legacy routes and capability stay absent in every mode.
 
 The check fails when the map disagrees with the registry, the catalog, the
 storage map, the matrix, the contract cases or the
@@ -83,6 +86,8 @@ handler, in a mode, `test` or `production`.
   audience bindings. A request a binding refuses answers with the binding's
   own code, and every status the skeleton gives must match the protocol's
   [coded failure catalog](../hub-protocol/README.md#coded-failure-catalog).
+- A webhook is acknowledged with no body, or answered with an error envelope
+  that passes the generated error validator.
 - A reply that is not one of the route's declared messages is never sent. It
   becomes `internal-defect`.
 - An unimplemented route stays unregistered. The skeleton invents no wire
@@ -91,6 +96,10 @@ handler, in a mode, `test` or `production`.
   message of its own (`feed.watch`) is checked only by its shared locator.
   Its `watchRecord` is a local `jig hub watch` output, not a wire message,
   so the check does not claim its message was round-tripped.
+- An absent signature's request is sent with its own message kind, so a
+  listener refuses it by name even when a cutover request shares its
+  locator; the probe is skipped only when a cutover signature serves that
+  same request.
 
 The [contract cases](../hub-contract-cases/README.md#the-subject) mount the
 stand-in's handlers on the same skeleton. They route by the registry and
@@ -109,7 +118,9 @@ exists, and the check fails until the row says so.
 
 The evidence readers are code, not discovery over the tree: the check
 reads contract cases under `design/hub-contract-cases/cases` (each resolved
-to a registry signature) and Lean-covered operations from
+to a registry signature when the case's kind, audience and route agree with
+it; a retired route-absence case names a route no endpoint has) and
+Lean-covered operations from
 `EVENT_SHAPES` in `formal/hub-admission-types.ts`, and has no replay
 reader yet. A batch that records replay evidence, or adds a proof, a case
 shape, an owner or a storage entry the readers do not yet see, extends
@@ -120,7 +131,11 @@ the readers cannot see fails.
 
 Two checks keep a fixture out of production: production mode mounts no
 handler that `productionHandler` did not make, and nothing under `packages/`
-or `plugin/` may import these modules. The code cannot tell whether a new
+or `plugin/` may import these modules, directly or through any resolved
+dependency. The isolation check resolves every local specifier form the
+runtime resolves and reports a local form it cannot inspect, or a dependency
+it cannot read or parse, that a shipped file reaches: a hole in the graph
+cannot pass as clean. The code cannot tell whether a new
 handler merely repeats a sample, so each batch's own contract cases and
 review must show its handler does the work.
 
@@ -141,5 +156,6 @@ these modules. It prints the counts, the evidence each batch still owes, each
 phase's time and the time to the first failure. `--json` prints the same
 report as JSON. `--root <dir>` checks another tree's design documents; the
 generated bindings and recorded samples always come from this checkout, and
-the protocol generator runs only when its output is missing or older than its
-inputs.
+the protocol generator runs only when its output is missing or its content
+no longer matches the input digest: the package task's generation key, which
+holds the lockfile and toolchain pins, and the formatter configuration.
