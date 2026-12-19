@@ -6,6 +6,7 @@
 //   bun scripts/selection-audit/audit.ts --mode main [--results <dir>] [--base <ref>] [--head <ref>] [--failed-job <name>] [--no-issue]
 //   bun scripts/selection-audit/audit.ts --mode nightly [--nightly-results <dir>] [--results <dir>] [--since-hours <n>] [--window-base <ref>] [--weekly-replay | --no-weekly-replay] [--replay-count <n>] [--no-issue]
 import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
@@ -28,6 +29,7 @@ import {
 } from "./compare.ts";
 import {
   type AuditFailures,
+  configuredProducerJob,
   DOWNLOAD_ENV,
   FAILED_JOBS_ENV,
   type FailedProducers,
@@ -94,6 +96,8 @@ export interface AuditRunOutput {
   reportText: string;
   trackingAction?: "created" | "commented" | "unchanged";
   trackingIssueId?: string;
+  /** Native type or priority updates that failed on the tracking issue just created. */
+  trackingWarnings?: string[];
   status: number;
 }
 
@@ -483,6 +487,7 @@ function collectCommitSelections(
 
 function resolveFailedProducers(
   options: AuditRunOptions,
+  root: string,
   env: Record<string, string | undefined>,
   mode: AuditRunOptions["mode"],
 ): FailedProducers {
@@ -499,6 +504,14 @@ function resolveFailedProducers(
       ghProcess({ GH_TOKEN: token }),
       30_000,
       mode === "nightly" ? NIGHTLY_PRODUCER_STEP : MAIN_PRODUCER_STEP,
+      configuredProducerJob(
+        join(
+          root,
+          ".github/workflows",
+          mode === "nightly" ? "nightly.yml" : "gates.yml",
+        ),
+        mode === "nightly" ? NIGHTLY_PRODUCER_STEP : MAIN_PRODUCER_STEP,
+      ),
     );
   return { names: parseFailedJobsEnv(env[FAILED_JOBS_ENV]), complete: true };
 }
@@ -517,13 +530,22 @@ function evidenceGaps(
 
 function resolveFetcher(
   options: AuditRunOptions,
+  root: string,
   env: Record<string, string | undefined>,
 ): FullRunFetcher {
   if (options.fullRunFetcher) return options.fullRunFetcher;
   const repo = env.GITHUB_REPOSITORY;
   const token = env.GH_TOKEN;
   if (repo && token)
-    return githubFullRunFetcher(repo, ghProcess({ GH_TOKEN: token }), token);
+    return githubFullRunFetcher(
+      repo,
+      ghProcess({ GH_TOKEN: token }),
+      token,
+      configuredProducerJob(
+        join(root, ".github/workflows/gates.yml"),
+        MAIN_PRODUCER_STEP,
+      ),
+    );
   return () => ({ status: "missing" });
 }
 
@@ -543,7 +565,12 @@ function maybeRunWeeklyReplay(
     limit: options.replayCount ?? 5,
   });
   const cached = new Map(commits.map((c) => [c.sha, c.selection]));
-  return replayCommits(root, candidates, resolveFetcher(options, env), cached);
+  return replayCommits(
+    root,
+    candidates,
+    resolveFetcher(options, root, env),
+    cached,
+  );
 }
 
 async function maybeReconcileIssue(
@@ -685,7 +712,7 @@ export async function runSelectionAudit(
     throw new SelectionAuditError(`cannot resolve head commit ${headRef}`);
 
   const failures = readFailuresForAudit(options);
-  const failed = resolveFailedProducers(options, env, options.mode);
+  const failed = resolveFailedProducers(options, root, env, options.mode);
   const collected = collectCommitSelections(
     root,
     headRef,
@@ -733,6 +760,7 @@ export async function runSelectionAudit(
     reportText: report.text,
     ...(tracked ? { trackingAction: tracked.action } : {}),
     ...(tracked?.issue ? { trackingIssueId: tracked.issue.id } : {}),
+    ...(tracked?.warnings ? { trackingWarnings: tracked.warnings } : {}),
     status: report.unverified ? 1 : 0,
   };
 }
@@ -826,6 +854,10 @@ function emitOutput(result: AuditRunOutput): void {
       `selection-audit tracking issue: ${result.trackingAction}${result.trackingIssueId ? ` #${result.trackingIssueId}` : ""}`,
     );
   }
+  for (const warning of result.trackingWarnings ?? [])
+    console.log(
+      `::warning title=selection-audit tracking issue::${escapeData(warning)}`,
+    );
 }
 
 async function main(): Promise<number> {
