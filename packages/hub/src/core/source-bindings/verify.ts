@@ -248,7 +248,7 @@ async function verifyNoDeletedCheckpoint(
   }
 }
 
-async function verifyCheckpointDeclaration(
+export async function verifyCheckpointDeclaration(
   checkpoint: Checkpoint,
 ): Promise<void> {
   if (checkpoint.declaration === null) return;
@@ -301,6 +301,26 @@ async function verifyCheckpointCommitShape(
     refuse(
       `checkpoint-disputed: checkpoint ${checkpoint.sequence} claims commitHeight 2, yet ${checkpoint.atCommit}'s parent is not rootCommit ${checkpoint.rootCommit}`,
     );
+  if (
+    checkpoint.commitHeight > 2 &&
+    atCommitObj.parents[0] === checkpoint.rootCommit
+  )
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} claims commitHeight ${checkpoint.commitHeight}, yet ${checkpoint.atCommit} is a direct child of rootCommit ${checkpoint.rootCommit}`,
+    );
+  if (checkpoint.priorCheckpoint === null && checkpoint.commitHeight > 2) {
+    const descends = await read(
+      pass,
+      `checking whether ${checkpoint.atCommit} descends linearly from rootCommit ${checkpoint.rootCommit}`,
+      () => pass.store.isAncestor(checkpoint.rootCommit, checkpoint.atCommit),
+      isBoolean,
+      "history-unreadable",
+    );
+    if (!descends)
+      refuse(
+        `checkpoint-disputed: checkpoint ${checkpoint.sequence} target commit ${checkpoint.atCommit} does not descend linearly from rootCommit ${checkpoint.rootCommit}`,
+      );
+  }
 }
 
 async function verifyCheckpointAlongWalk(
@@ -551,6 +571,20 @@ export async function readSubject(
     declBaseline,
     declarationVersions,
   );
+  if (
+    declaration.latest !== null &&
+    loaded.checkpoint !== null &&
+    loaded.checkpoint.checkpoint.declaration === null
+  ) {
+    for (const [subjectPath, entry] of Object.entries(
+      loaded.checkpoint.checkpoint.subjects,
+    )) {
+      if (subjectPath.startsWith("repos/") && entry.everManaged)
+        refuse(
+          `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet ${subjectPath} was managed`,
+        );
+    }
+  }
 
   const binding = bindingOf(
     subject,

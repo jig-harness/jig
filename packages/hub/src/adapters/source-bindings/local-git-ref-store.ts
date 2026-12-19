@@ -143,6 +143,8 @@ export class LocalGitRefStore implements GitRefStore {
       const [, mode, kind, , path] = match;
       const entryPath = path as string;
       const registryManaged =
+        entryPath === "repos" ||
+        entryPath === "trackers" ||
         entryPath.startsWith("repos/") ||
         entryPath.startsWith("trackers/") ||
         entryPath === "org-default.json" ||
@@ -195,6 +197,7 @@ export class LocalGitRefStore implements GitRefStore {
       await this.#git([
         "rev-list",
         "--first-parent",
+        "--topo-order",
         "--parents",
         descendantOid,
         `^${ancestorOid}`,
@@ -202,13 +205,13 @@ export class LocalGitRefStore implements GitRefStore {
       "rev-list",
     ).trim();
     if (walk === "") return false;
-    const lines = walk.split("\n");
-    for (const line of lines) {
+    let expected = descendantOid;
+    for (const line of walk.split("\n")) {
       const parts = line.split(" ");
-      if (parts.length !== 2) return false;
+      if (parts.length !== 2 || parts[0] !== expected) return false;
+      expected = parts[1] as string;
     }
-    const lastParts = (lines.at(-1) as string).split(" ");
-    return lastParts[1] === ancestorOid;
+    return expected === ancestorOid;
   }
 
   async writeCommit(input: CommitInput): Promise<string> {

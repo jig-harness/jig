@@ -163,8 +163,11 @@ checkpoint reaches the same binding as a reader that walked from the root:
   2. `checkpoint.json` was introduced directly on `atCommit` (as its sole
      parent) and stayed identical at every commit from the checkpoint commit
      through `head` (catching deletions and rollbacks to older checkpoints);
-  3. `rootCommit` has no parents (and is `atCommit`'s parent at
-     `commitHeight` 2), and `atCommit` has one parent at `commitHeight > 1`;
+  3. `rootCommit` has no parents, `atCommit` has one parent at
+     `commitHeight > 1` (equal to `rootCommit` if and only if
+     `commitHeight === 2`), and for a sequence-1 checkpoint at
+     `commitHeight > 2`, `isAncestor(rootCommit, atCommit)` proves linear
+     first-parent ancestry from `rootCommit` with no merge commits;
   4. when a prior checkpoint existed at `atCommit`, `priorCheckpoint` matches
      its exact SHA-256 digest, `sequence`, `atCommit`, `rootCommit` and
      `commitOid` (verified to have `prior.atCommit` as sole parent, hold those

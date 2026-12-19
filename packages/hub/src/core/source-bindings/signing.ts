@@ -134,7 +134,12 @@ function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 /** Result of verifying an Ed25519 signature: valid boolean, or why verification failed. */
 export type SignatureCheck =
   | { ok: true; valid: boolean }
-  | { ok: false; problem: string };
+  | { ok: false; problem: string; cause?: unknown };
+
+function cryptoProblem(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.message ? `${error.name}: ${error.message}` : error.name;
+}
 
 /** Verifies an Ed25519 signature over `message` against `publicKeyBase64Url`. */
 export async function verifyEd25519Signature(
@@ -170,10 +175,7 @@ export async function verifyEd25519Signature(
     );
     return { ok: true, valid };
   } catch (error) {
-    return {
-      ok: false,
-      problem: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, problem: cryptoProblem(error), cause: error };
   }
 }
 

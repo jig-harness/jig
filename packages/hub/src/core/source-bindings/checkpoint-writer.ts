@@ -13,8 +13,10 @@ import {
   type CheckpointSubjectEntry,
   checkpointSigningBytes,
   isSubjectPath,
+  parseCheckpoint,
   serializeCheckpoint,
   type VerifiedCheckpoint,
+  verifyCheckpointProgression,
 } from "./checkpoint.ts";
 import { sha256Hex } from "./digest.ts";
 import {
@@ -40,6 +42,7 @@ import {
   loadVerifiedHead,
   newPass,
   type Registry,
+  verifyCheckpointDeclaration,
 } from "./verify.ts";
 
 function isManagedRecordDir(path: string): boolean {
@@ -110,7 +113,10 @@ async function verifySegmentSubjects(
       baseline?.text ?? null,
     );
     const verified = verifyModeHistoryFrom(path, baseline, versions);
-    if (verified.latest === null || verified.digest === null) continue;
+    if (verified.latest === null || verified.digest === null)
+      refuse(
+        `history-unreadable: ${path} appeared in the tree listing but could not be read along the segment`,
+      );
     if (verified.latest.updatedAtMs > maxUpdatedAtMs)
       maxUpdatedAtMs = verified.latest.updatedAtMs;
     subjects[path] = {
@@ -289,6 +295,22 @@ function summarizeCheckpoint(
   };
 }
 
+async function selfValidateCheckpoint(
+  text: string,
+  loaded: LoadedHead,
+): Promise<void> {
+  const selfParsed = parseCheckpoint(text);
+  if (!selfParsed.ok)
+    refuse(`checkpoint-corrupt: candidate checkpoint ${selfParsed.problem}`);
+  await verifyCheckpointDeclaration(selfParsed.value);
+  if (loaded.checkpoint !== null)
+    verifyCheckpointProgression(
+      loaded.checkpoint.checkpoint,
+      loaded.checkpoint.commitOid,
+      selfParsed.value,
+    );
+}
+
 /** Creates, signs, commits, and verifies a registry checkpoint at the current verified head. */
 export async function applyCheckpoint(
   registry: Registry,
@@ -326,6 +348,7 @@ export async function applyCheckpoint(
       input.signer,
       trusted.publicKey,
     );
+    await selfValidateCheckpoint(text, loaded);
     const message = `checkpoint ${checkpoint.sequence}: at ${checkpoint.atCommit} (height ${checkpoint.commitHeight})\n\nAttempt: ${crypto.randomUUID()}`;
     const { commit, answer: outcome } = await swapFiles(registry, pass, {
       parent: loaded.head,

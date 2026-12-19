@@ -137,6 +137,16 @@ async function checkPublication(
   return decidePublication(input, bindings, registry.nowMs());
 }
 
+function copyCheckpointKeys(
+  keys: readonly CheckpointPublicKey[] | undefined,
+): readonly CheckpointPublicKey[] {
+  if (keys === undefined) return [];
+  if (!Array.isArray(keys)) return keys;
+  return keys.map((key) =>
+    typeof key === "object" && key !== null ? { ...key } : key,
+  );
+}
+
 /** The service over one registry; `nowMs` is the only clock it reads. */
 export function createSourceBindings(options: {
   store: GitRefStore;
@@ -151,7 +161,7 @@ export function createSourceBindings(options: {
     location: options.location,
     nowMs: options.nowMs,
     deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
-    checkpointKeys: options.checkpointKeys ?? [],
+    checkpointKeys: copyCheckpointKeys(options.checkpointKeys),
     continuity: new Continuity(),
   };
   return {

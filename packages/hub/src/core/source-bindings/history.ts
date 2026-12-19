@@ -143,6 +143,14 @@ interface Rule {
   broken: (previous: ModeRecord, next: ModeRecord) => boolean;
 }
 
+function sameDrainedRemoval(
+  a: ModeRecord["drainedRemoval"],
+  b: ModeRecord["drainedRemoval"],
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.authorizedBy === b.authorizedBy && a.drainedAtMs === b.drainedAtMs;
+}
+
 const TRANSITION_RULES: readonly Rule[] = [
   {
     problem: "lowers the authority generation",
@@ -172,6 +180,13 @@ const TRANSITION_RULES: readonly Rule[] = [
       next.drainedRemoval !== undefined &&
       (next.drainedRemoval.drainedAtMs < previous.updatedAtMs ||
         next.drainedRemoval.drainedAtMs > next.updatedAtMs),
+  },
+  {
+    problem: "alters or drops a drained removal on an unmanaged record",
+    broken: (previous, next) =>
+      previous.mode === "unmanaged" &&
+      next.mode === "unmanaged" &&
+      !sameDrainedRemoval(previous.drainedRemoval, next.drainedRemoval),
   },
   {
     problem: "moves the update time back",
@@ -220,8 +235,14 @@ export function verifyModeHistoryFrom(
   );
   records.forEach((next, index) => {
     const previous = index === 0 ? baseline?.record : records[index - 1];
-    const problem =
-      previous === undefined ? null : modeTransitionProblem(previous, next);
+    if (previous === undefined) {
+      if (next.drainedRemoval !== undefined)
+        refuse(
+          `history-disputed: version ${index + 1} of ${path} records a drained removal without a prior managed binding`,
+        );
+      return;
+    }
+    const problem = modeTransitionProblem(previous, next);
     if (problem !== null)
       refuse(`history-disputed: version ${index + 1} of ${path} ${problem}`);
   });
@@ -332,13 +353,20 @@ export class Continuity {
       },
       record: async (pass, head, chain, checkpointAtCommit) => {
         if (!verified) return;
-        const current = this.#head;
-        if (current === null || current === known) {
-          this.#head = head;
-          return;
+        while (true) {
+          const current = this.#head;
+          if (current === head) return;
+          if (current === null || current === known) {
+            this.#head = head;
+            return;
+          }
+          if (!(await descendsFrom(pass, current, chain, checkpointAtCommit)))
+            return;
+          if (this.#head === current) {
+            this.#head = head;
+            return;
+          }
         }
-        if (await descendsFrom(pass, current, chain, checkpointAtCommit))
-          this.#head = head;
       },
     };
   }

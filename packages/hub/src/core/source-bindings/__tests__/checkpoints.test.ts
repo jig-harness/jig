@@ -163,6 +163,11 @@ describe("verifiable checkpoints bound registry history with no lifetime commit 
           readClock.advance(100);
           return store.readFile(oid, path);
         },
+        listFiles: (oid) => {
+          reads += 1;
+          readClock.advance(100);
+          return store.listFiles(oid);
+        },
         isAncestor: (a, d) => {
           reads += 1;
           readClock.advance(100);
@@ -260,6 +265,16 @@ describe("verifiable checkpoints bound registry history with no lifetime commit 
       }),
     ).toMatchObject({ sequence: 4, keyId: "owner-k3" });
     expect(await withKeys(store, [k3], clock).verify(REPO)).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-a",
+      authorityGeneration: 1,
+    });
+
+    // Mutating the caller's checkpointKeys array after construction does not alter trusted keys.
+    const mutableKeys = [{ ...k3 }];
+    const isolated = withKeys(store, mutableKeys, clock);
+    mutableKeys.pop();
+    expect(await isolated.verify(REPO)).toMatchObject({
       mode: "managed",
       pinnedInstanceId: "hub-a",
       authorityGeneration: 1,
