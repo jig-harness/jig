@@ -1,0 +1,195 @@
+// Scope: one work order from its checks to its answer. Nothing is started
+// until the order, its places, its evidence and its tool are checked; what
+// the agent leaves is proposed only when it is exactly what the order asked
+// for and the dispatcher confirms the evidence still stands.
+import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
+import { type Agent, startAgent } from "./agent.ts";
+import { checkoutProblem } from "./checkout.ts";
+import { confirm } from "./confirm.ts";
+import { ORDER_KINDS } from "./orders.ts";
+import { prepare, type Prepared, type Session } from "./prepare.ts";
+import { orderPrompt } from "./prompt.ts";
+import { proposalOf } from "./proposal.ts";
+import { type Order, readIncoming, replyBody } from "./protocol.ts";
+import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
+import { now, type Checkpoint, yieldInput } from "./time.ts";
+import { TOOLS } from "./tools.ts";
+import {
+  type Broken,
+  type Ending,
+  LATE,
+  pendingEnding,
+  watch,
+} from "./watch.ts";
+
+function launch(order: Order, prepared: Prepared, root: string): Agent {
+  const { tool, workspace, outputDir } = prepared;
+  const { model, effort } = order.payload.execution;
+  return startAgent({
+    program: tool.program,
+    args: TOOLS[tool.id].order({
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+    }),
+    cwd: workspace,
+    env: agentEnv(process.env, tool.id),
+    input: orderPrompt(order, {
+      snapshot: `${root}/${order.payload.snapshot.snapshotRef}`,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+    }),
+  });
+}
+
+async function sendRefusal(
+  order: Order,
+  refusal: Refusal,
+  session: Session,
+): Promise<number> {
+  session.say(`${refusal.code}: ${refusal.reason}`);
+  const { workId, attempt } = order.payload;
+  const body = replyBody(order.kind, "worker.refused", order.id, {
+    workId,
+    attempt,
+    code: refusal.code,
+    reason: refusal.reason,
+  });
+  const sent = body.ok
+    ? await session.write("worker.refused", body.value)
+    : body;
+  if (!sent.ok) {
+    session.say(`the refusal was not sent: ${sent.reason}`);
+    return EXIT.defect;
+  }
+  return exitCodeOf(refusal.code);
+}
+
+/** What ends an attempt before its agent starts: its deadline or pending input. */
+function prelaunchEnding(order: Order, session: Session): Ending | undefined {
+  if (order.payload.execution.deadlineAtMs <= now()) return LATE;
+  return pendingEnding(order, session);
+}
+
+/** Does the work and returns the finished reply, or how the attempt ended without one. */
+async function attemptOrder(
+  order: Order,
+  session: Session,
+): Promise<{ readonly reply: string } | Ending> {
+  const checkpoint: Checkpoint = () => prelaunchEnding(order, session);
+  await yieldInput();
+  const early = checkpoint();
+  if (early !== undefined) return early;
+  const prepared = await prepare(order, session, checkpoint);
+  if (!("ok" in prepared) || !prepared.ok) return prepared;
+  const afterPrepare = checkpoint();
+  if (afterPrepare !== undefined) return afterPrepare;
+  // The worktree is checked once more right before the worker starts.
+  const checkout = await checkoutProblem(
+    prepared.value.workspace,
+    order,
+    prepared.value.snapshot,
+    session.installed.record.forges.map(({ host }) => host),
+    checkpoint,
+  );
+  if (checkout !== undefined) return checkout;
+  await yieldInput();
+  const late = checkpoint();
+  if (late !== undefined) return late;
+  const startedAtMs = now();
+  const agent = launch(order, prepared.value, session.root);
+  const end = await watch(agent, order, session);
+  if (!("stdout" in end)) return end;
+  const payload = proposalOf(order, prepared.value, end, startedAtMs);
+  if (!payload.ok) return payload;
+  const body = replyBody(
+    order.kind,
+    ORDER_KINDS[order.kind].reply,
+    order.id,
+    payload.value,
+  );
+  if (!body.ok) return body;
+  const ending = await confirm(order, prepared.value, session);
+  if (ending !== undefined) return ending;
+  return order.payload.execution.deadlineAtMs <= now()
+    ? LATE
+    : { reply: body.value };
+}
+
+/** Why this session takes no order at all. */
+function sessionProblem(isManaged: boolean): Refusal | undefined {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refuse(
+      "effect-forbidden",
+      "a managed worker takes no work order of its own",
+    );
+  return isManaged
+    ? undefined
+    : refuse(
+        "effect-forbidden",
+        "a work order needs a managed handshake first",
+      );
+}
+
+/** A matching cancel ends the attempt until the proposal is sent. */
+function proposalEnding(
+  order: Order,
+  session: Session,
+): { readonly exit: number } | Broken | undefined {
+  const { inbox } = session;
+  if (inbox.hasPartialFrame)
+    return {
+      broken: refuse(
+        "invalid-request",
+        "the proposal boundary has a partial input frame",
+      ),
+    };
+  for (
+    let arrival = inbox.take();
+    arrival !== undefined;
+    arrival = inbox.take()
+  ) {
+    if (arrival.on === "closed") continue;
+    if (arrival.on === "stopped") return { exit: EXIT.ended };
+    if (arrival.on === "refused") return { broken: arrival.refusal };
+    const message = readIncoming(arrival.frame.body);
+    if (
+      message.ok &&
+      message.value.kind === "worker.cancel" &&
+      message.value.payload.workId === order.payload.workId &&
+      message.value.payload.attempt === order.payload.attempt
+    )
+      return { exit: EXIT.ended };
+    return {
+      broken: refuse(
+        "invalid-request",
+        "an unexpected frame preceded the proposal",
+      ),
+    };
+  }
+  return undefined;
+}
+
+/** Runs one order and answers it; returns the exit code, or the broken input that ended it. */
+export async function runOrder(
+  order: Order,
+  isManaged: boolean,
+  session: Session,
+): Promise<number | Broken> {
+  const outcome =
+    sessionProblem(isManaged) ?? (await attemptOrder(order, session));
+  if ("exit" in outcome) return outcome.exit;
+  if ("broken" in outcome) return outcome;
+  if ("ok" in outcome) return sendRefusal(order, outcome, session);
+  const ending = proposalEnding(order, session);
+  if (ending !== undefined) return "exit" in ending ? ending.exit : ending;
+  session.inbox.seal();
+  const sent = await session.write(
+    ORDER_KINDS[order.kind].reply,
+    outcome.reply,
+    order.payload.execution.deadlineAtMs,
+  );
+  return sent.ok ? EXIT.done : sendRefusal(order, sent, session);
+}

@@ -101,6 +101,7 @@ record.
 
 Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 [the `jig` command](#the-jig-command) ·
+[the standalone harness](#the-standalone-harness) ·
 [machine resource collection](#machine-resource-collection) ·
 [the dispatcher](#the-dispatcher) ·
 [requirements](#requirements) ·
@@ -257,6 +258,63 @@ refreshes the copies, and a machine with upgrades off or pinned needs
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
 script for that shell.
+
+## The standalone harness
+
+The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+is a `jig` program installed once on the machine, apart from the plugin and
+with releases of its own. It is meant to take over the local work the plugin's
+scripts do today, so that the copy each agent tool keeps of the plugin can stay
+small. No release of it is published yet and no skill starts it, so there is
+nothing to install. The plugin carries the launcher that will start it:
+
+```sh
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
+  <plugin>/runtime/standalone-harness.ts [--require <operation,...>] -- <harness arguments...>
+```
+
+- **How it finds the program.** Through the installation record the harness's
+  installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
+  `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
+  and it never downloads anything.
+- **How a caller pins the installed set it expects.** With these options, given
+  together: `--harness` and `--digest`, the absolute path of the installed
+  program and its digest (`sha256:...`); `--manifest`, the absolute path of its
+  release manifest; and `--key`, the public key that signed it, in base64. They
+  do not replace the installation record: the harness reads it when it is asked
+  to confirm itself, and refuses when there is none or it names another set.
+- **What it checks.** Before every start, and without the network: that the
+  record, the signed release manifest and the program belong to this user or
+  the administrator and nobody else can write to those files; that every
+  folder above them belongs to this user or the administrator and cannot be
+  written by its group or everyone, unless an ancestor above it cannot be
+  entered by them at all (a sticky folder protects the entries inside it);
+  that they lie outside every checkout and outside the folder it is started
+  in; that the signature and the digests match; that the release has this
+  platform and every operation that the plugin and `--require` need. Then it
+  asks the program to confirm the same. The program's digest and the folders
+  above it are checked again right before it is started.
+- **What the folders above it need.** The installer keeps the harness's own
+  folder private to the user. A folder above it that its group or everyone
+  can write to refuses the start until the person closes it.
+- **What the program gets.** The arguments after `--`, unchanged and through no
+  shell, and the launcher's environment without the variables that make a
+  program load other code (`BUN_*`, `NODE_OPTIONS`, `NODE_PATH`, `LD_*` and
+  `DYLD_*`). The exit code is the program's.
+- **When something does not match.** The program gets no arguments. The launcher
+  prints `jig: version-incompatible: <reason>` and how to reinstall the tested
+  set (once: a harness that refuses to confirm itself may already have said
+  it), and exits `4`. A program the system would not start is named with the
+  system's error code, such as `EACCES` for a missing permission. The launcher
+  exits `2` when its own options are wrong and `11` on a fault of its own.
+
+[The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
+gives the form of the record and the manifest, and each check.
+
+This is not the launcher that the [`jig` command](#the-jig-command) and the
+scheduled jobs run (`runtime/launcher.ts`), which runs the installed plugin's
+own code. That one goes once the `jig` command, `jig gc`, `jig doctor`,
+`jig upgrade` and the dispatcher have moved into the harness.
 
 ## Machine resource collection
 
