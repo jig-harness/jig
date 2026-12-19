@@ -555,4 +555,85 @@ describe("OP-EXT-01 read-only Slack notifier", () => {
     if (replay.ok) expect(replay.value.status).toBe("already-delivered");
     expect(sends).toBe(1);
   });
+
+  test("keeps credentials in links out of the posted text and the stored arguments", async () => {
+    using db = new Database(":memory:");
+    migrateHub(db);
+    const { governed } = setupGoverned();
+    const sentTexts: string[] = [];
+    const transport: SlackWebhookTransport = {
+      async send({ payload }) {
+        sentTexts.push(payload.text);
+        return {
+          kind: "success",
+          value: { status: 200, host: "hooks.slack.example" },
+        };
+      },
+    };
+    const notifier = createSlackNotifier({
+      governed,
+      store: createSqliteDeliveryStore(db),
+      transport,
+    });
+    await notifier.notify(
+      sampleNotice({
+        key: "sample/widgets PR #42 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        links: {
+          pullRequest: "https://example.test/pr/42?token=secret-value&a=1#frag",
+          issue: "https://example.test/home/ophir/private-notes",
+        },
+      }),
+    );
+    expect(sentTexts).toHaveLength(1);
+    expect(sentTexts[0]).not.toContain("secret-value");
+    expect(sentTexts[0]).not.toContain("?token");
+    expect(sentTexts[0]).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
+    expect(sentTexts[0]).toContain("https://example.test/pr/42");
+    const stored = db
+      .query<{ arguments: string }, []>(
+        "SELECT arguments FROM pending_delivery",
+      )
+      .all()
+      .map((row) => row.arguments)
+      .join("\n");
+    expect(stored).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
+    expect(stored).not.toContain("secret-value");
+  });
+
+  test("never re-sends a post whose outcome is unknown, and paces a zero retry delay", async () => {
+    using db = new Database(":memory:");
+    migrateHub(db);
+    const { clock, governed } = setupGoverned();
+    let calls = 0;
+    const transport: SlackWebhookTransport = {
+      async send() {
+        calls += 1;
+        return {
+          kind: "remote-failure",
+          cause: "unreachable",
+          exhausted: true,
+        };
+      },
+    };
+    const store = createSqliteDeliveryStore(db);
+    const notifier = createSlackNotifier({
+      governed,
+      store,
+      transport,
+      retryDelayMs: 0,
+    });
+    const first = await notifier.notify(sampleNotice());
+    expect(first.ok).toBe(false);
+    expect(calls).toBe(1);
+    await clock.advance(3_600_000);
+    await governed.store.transact(DESTINATION, (current) => ({
+      next: { ...current, state: "closed", nextProbeAtMs: null, cause: null },
+      answer: null,
+    }));
+    const second = await notifier.notify(sampleNotice());
+    expect(second.ok).toBe(false);
+    expect(calls).toBe(1);
+    const due = await store.listDue(clock.wallMs(), 10);
+    expect(due.ok && due.value.length).toBe(0);
+  });
 });

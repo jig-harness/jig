@@ -9,6 +9,7 @@ import {
   type UnsettledBudget,
 } from "../governed-call.ts";
 import { failed, ok } from "../outcome.ts";
+import { scrub } from "../redact.ts";
 import { renderReadOnlySlackNotice } from "./notify-render.ts";
 import type {
   NotificationReceipt,
@@ -16,6 +17,7 @@ import type {
   NotifyFailureCode,
   NotifyOutcome,
   ReadOnlyNotice,
+  SlackWebhookSendResult,
   SlackWebhookTransport,
 } from "./notify-types.ts";
 
@@ -23,6 +25,7 @@ import type {
 export const DEFAULT_NOTIFY_DEADLINE_MS = 5_000;
 
 /** Default retry delay when a governed call fails without naming a wait floor. */
+const MIN_RETRY_DELAY_MS = 1_000;
 const DEFAULT_RETRY_DELAY_MS = 10_000;
 
 export interface SlackNotifierOptions {
@@ -83,10 +86,10 @@ function canonicalArguments(notice: ReadOnlyNotice, text: string): string {
   return JSON.stringify({
     cause: notice.cause,
     destination: notice.destination,
-    key: notice.key,
+    key: scrub(notice.key),
     occurrence: notice.occurrence,
     repoId: notice.repoId ?? null,
-    target: notice.target,
+    target: scrub(notice.target),
     text,
   });
 }
@@ -136,6 +139,7 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
     requests: 0 | 1,
     retryAfterMs: number | null,
     reconciliation?: UnsettledBudget,
+    uncertain = false,
   ): Promise<NotifyOutcome> {
     const finishedAtMs = options.governed.clock.wallMs();
     const extra = reconciliation === undefined ? {} : { reconciliation };
@@ -154,10 +158,14 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
         });
       }
     }
-    const nextDueMs =
-      code === "cancelled" && requests === 0
+    // A post that may have landed is never re-sent: no due time, so no retry
+    // starts until a person or reconciliation settles the delivery.
+    const nextDueMs = uncertain
+      ? null
+      : code === "cancelled" && requests === 0
         ? finishedAtMs
-        : finishedAtMs + Math.max(0, retryAfterMs ?? retryDelayMs);
+        : finishedAtMs +
+          Math.max(MIN_RETRY_DELAY_MS, retryAfterMs ?? retryDelayMs);
     const scheduled = await options.store.scheduleRetry({
       deliveryId,
       dueMs: nextDueMs,
@@ -217,6 +225,14 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
           receipt: begun.value.receipt,
         });
       }
+      if (begun.value.kind === "uncertain") {
+        reportDiagnostic(options.onDiagnostic, "store", "uncertain-delivery");
+        return failed("dependency-unavailable", {
+          requests: 0,
+          retryAfterMs: null,
+          deliveryId: begun.value.deliveryId,
+        });
+      }
       if (begun.value.kind === "deferred") {
         return failed("rate-limited", {
           requests: 0,
@@ -234,6 +250,7 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
       });
 
       let transportRetryAfterMs: number | null = null;
+      let transportResult: SlackWebhookSendResult | null = null;
       let acceptedDelivery: {
         readonly status: number;
         readonly host: string;
@@ -250,6 +267,7 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
             deadline: sendDeadline,
             nowMs: options.governed.clock.wallMs(),
           });
+          transportResult = sent;
           if (sent.kind === "success") {
             acceptedDelivery = sent.value;
           }
@@ -279,12 +297,18 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
             reconciliation,
           );
         }
+        const last = transportResult as SlackWebhookSendResult | null;
+        const uncertain =
+          outcome.failure.requests === 1 &&
+          (last === null ||
+            (last.kind === "remote-failure" && last.cause === "unreachable"));
         return recordFailure(
           deliveryId,
           outcome.failure.code,
           outcome.failure.requests,
           outcome.failure.waitMs ?? transportRetryAfterMs,
           reconciliation,
+          uncertain,
         );
       }
 

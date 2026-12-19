@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { FULL_MEMBER } from "./full-member.ts";
 import { describe, expect, test } from "bun:test";
 import {
   createMemoryActorDirectory,
@@ -169,6 +170,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
   test("never POSTs to responseUrl when app/workspace/enterprise verification fails", async () => {
     const h = setupHarness();
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: CONFIG,
       clock: h.clock,
       linkStore: h.linkStore,
@@ -213,6 +215,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
       new AbortController().signal,
     );
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: CONFIG,
       clock: h.clock,
       linkStore: h.linkStore,
@@ -309,6 +312,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
         h.workRequests.show(access, requestId, signal),
     };
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: CONFIG,
       clock: h.clock,
       linkStore: h.linkStore,
@@ -517,6 +521,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
     );
     const bridgeDiags: Array<{ phase: string; code: string }> = [];
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: { ...CONFIG, actionDeadlineMs: 40, ackDeadlineMs: 40 },
       clock: h.clock,
       linkStore: h.linkStore,
@@ -566,6 +571,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
 
     let signalAborted = false;
     const hangingGrantBridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: { ...CONFIG, actionDeadlineMs: 30, ackDeadlineMs: 30 },
       clock: h.clock,
       linkStore: h.linkStore,
@@ -597,5 +603,57 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
     expect(signalAborted).toBe(true);
     expect(timedOut.ok).toBe(false);
     if (!timedOut.ok) expect(timedOut.failure.code).toBe("deadline-passed");
+  });
+
+  test("fails closed when no live membership verifier is configured", async () => {
+    const h = setupHarness();
+    await h.linkStore.upsertLink(
+      {
+        workspaceId: CONFIG.teamId,
+        enterpriseId: CONFIG.enterpriseId,
+        chatUserId: "U_ALICE",
+        forgeLogin: "alice",
+        principalId: "principal-alice",
+        linkedAtMs: h.clock.wallMs(),
+      },
+      new AbortController().signal,
+    );
+    const bridge = createSlackActionBridge({
+      config: CONFIG,
+      clock: h.clock,
+      linkStore: h.linkStore,
+      directory: h.directory,
+      workRequests: h.workRequests,
+      journal: h.journal,
+    } as never);
+    const outcome = await bridge.handleInteraction(baseEnvelope(), {
+      ack: () => true,
+    });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.failure.code).toBe("unauthorized");
+  });
+
+  test("fails closed on a settled journal row with an incomplete receipt", async () => {
+    const h = setupHarness();
+    const signal = new AbortController().signal;
+    const input = {
+      workspaceId: CONFIG.teamId,
+      interactionId: "trig-half",
+      payloadDigest: "abc",
+      nowMs: h.clock.wallMs(),
+    };
+    await h.journal.admit(input, signal);
+    for (const receipt of [
+      '{"status":"done"}',
+      '{"status":"done","receipt":{"kind":"work-request"}}',
+      '{"status":"refused"}',
+    ]) {
+      h.db.run("UPDATE pending_delivery SET receipt = ? WHERE occurrence = ?", [
+        receipt,
+        "trig-half",
+      ]);
+      const again = await h.journal.admit(input, signal);
+      expect(again.ok).toBe(false);
+    }
   });
 });

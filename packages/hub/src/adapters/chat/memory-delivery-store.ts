@@ -27,7 +27,13 @@ export function createMemoryDeliveryStore(): NotifyDeliveryStore {
               receipt: existing.receipt,
             });
           }
-          if (existing.dueMs !== null && existing.dueMs > input.nowMs) {
+          if (existing.dueMs === null) {
+            return ok<BeginDeliveryResult>({
+              kind: "uncertain",
+              deliveryId: existing.deliveryId,
+            });
+          }
+          if (existing.dueMs > input.nowMs) {
             return ok<BeginDeliveryResult>({
               kind: "deferred",
               deliveryId: existing.deliveryId,

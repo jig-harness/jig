@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { FULL_MEMBER } from "./full-member.ts";
 import { describe, expect, test } from "bun:test";
 import {
   createMemoryActorDirectory,
@@ -223,6 +224,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       expect(linked.ok).toBe(true);
 
       const bridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
         config: baseConfig(),
         clock,
         linkStore,
@@ -358,6 +360,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       );
 
       const bridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
         config: baseConfig(),
         clock,
         linkStore,
@@ -544,6 +547,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         },
       };
       const bridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
         config: baseConfig(),
         clock,
         linkStore,
@@ -667,6 +671,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         sampleGrant({ principalId: "github:1002" }),
       ]);
       const bridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
         config: baseConfig(),
         clock,
         linkStore,
@@ -804,6 +809,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
 
       // Admission failure leaves the interaction unacknowledged so Slack redelivers
       const failingBridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
         config: baseConfig(),
         clock,
         linkStore,

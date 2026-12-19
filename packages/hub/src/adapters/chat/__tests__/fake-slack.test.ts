@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { FULL_MEMBER } from "../../../core/chat/__tests__/full-member.ts";
 import { describe, expect, test } from "bun:test";
 import { createMemoryBreakerStore } from "../../memory-breaker-store.ts";
 import { createMemoryBudget } from "../../memory-budget.ts";
@@ -310,6 +311,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       },
     ]);
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: {
         instanceId: "hub-socket-1",
         appId: "A0123456789",
@@ -544,6 +546,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       pause: () => undefined,
     });
     const bridge = createSlackActionBridge({
+      membershipVerifier: FULL_MEMBER,
       config: {
         instanceId: "hub-ssrf-1",
         appId: "A0123456789",

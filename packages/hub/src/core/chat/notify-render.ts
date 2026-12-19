@@ -64,7 +64,12 @@ function safeLink(raw: string | undefined): string | null {
   const parsed = new URL(trimmed);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
   if (parsed.username !== "" || parsed.password !== "") return null;
-  return parsed.toString();
+  // A link names a page, never a credential: drop the query and fragment, and
+  // refuse any address the redactor would still rewrite (private paths, tokens).
+  parsed.search = "";
+  parsed.hash = "";
+  const clean = parsed.toString();
+  return scrub(clean) === clean ? clean : null;
 }
 
 function renderDecision(decision: NoticeDecision): string[] {
@@ -101,7 +106,7 @@ function collectLinks(notice: ReadOnlyNotice): string[] {
   if (pr !== null) links.push(pr);
   if (issue !== null && !links.includes(issue)) links.push(issue);
   if (dashboard !== null && !links.includes(dashboard)) links.push(dashboard);
-  return links;
+  return links.map(escapeSlackText);
 }
 
 function clampToLimit(body: string, linkTail: string): string {

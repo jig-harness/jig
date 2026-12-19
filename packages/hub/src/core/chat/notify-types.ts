@@ -189,7 +189,9 @@ export type BeginDeliveryResult =
       readonly kind: "send";
       readonly deliveryId: string;
       readonly firstSendMs: number | null;
-    };
+    }
+  /** A POST may have reached Slack without a receipt: never sent again automatically. */
+  | { readonly kind: "uncertain"; readonly deliveryId: string };
 
 /** Storage port backed by `pending_delivery` (`UNIQUE(p, destination, occurrence)`). */
 export interface NotifyDeliveryStore {

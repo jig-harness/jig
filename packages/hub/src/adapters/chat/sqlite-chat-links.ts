@@ -2,6 +2,7 @@
 // registered family `chat-link` in the `directory` partition) and
 // `ChatInteractionJournal` (stored in `pending_delivery` in the `work`
 // partition under a disjoint `slack-action:` destination prefix).
+import { isJsonObject } from "@jig/protocol/bindings/cli";
 import type { Database } from "bun:sqlite";
 import { failed, ok } from "../../core/outcome.ts";
 import type {
@@ -281,6 +282,7 @@ function parseJournalRow(
   if (settled.status !== "done" && settled.status !== "refused") {
     return undefined;
   }
+  if (!settledShapeValid(settled)) return undefined;
   return {
     workspaceId,
     interactionId,
@@ -295,6 +297,26 @@ function parseJournalRow(
       ? { refusalReason: settled.refusalReason }
       : {}),
   };
+}
+
+/** A settled row must carry the whole status-specific shape; anything else fails closed. */
+function settledShapeValid(settled: Partial<StoredJournalReceipt>): boolean {
+  if (settled.status === "refused") {
+    return (
+      typeof settled.refusalCode === "string" &&
+      typeof settled.refusalReason === "string"
+    );
+  }
+  const receipt: unknown = settled.receipt;
+  return (
+    isJsonObject(receipt) &&
+    (receipt.kind === "work-request" || receipt.kind === "decision-answer") &&
+    typeof receipt.idempotencyKey === "string" &&
+    isJsonObject(receipt.receipt) &&
+    typeof receipt.receipt.requestId === "string" &&
+    isJsonObject(receipt.attribution) &&
+    typeof receipt.attribution.principalId === "string"
+  );
 }
 
 type AdmitTxnResult =

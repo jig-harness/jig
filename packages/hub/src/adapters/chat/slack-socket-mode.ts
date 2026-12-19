@@ -30,6 +30,12 @@ export interface SlackSocketModeOptions {
   readonly fetchImpl?: typeof fetch;
   /** Allow `http://` / `ws://` on loopback hosts for local fake-Slack tests only. */
   readonly allowLoopbackHttp?: boolean;
+  /** First pause before a reconnect attempt; doubles per attempt up to 30s (default 1s). */
+  readonly reconnectDelayMs?: number;
+  /** Attempts per disconnect before the client reports `reconnect-exhausted` (default 6). */
+  readonly maxReconnectAttempts?: number;
+  /** Time allowed for the WebSocket handshake (default 10s). */
+  readonly handshakeTimeoutMs?: number;
   readonly onDiagnostic?: (event: {
     readonly phase: "connect" | "envelope" | "reply" | "disconnect";
     readonly code: string;
@@ -47,6 +53,8 @@ export type SlackSocketModeErrorCode =
 
 const DEFAULT_SLACK_API = "https://slack.com/api";
 const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
+const MAX_RECONNECT_DELAY_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 const SLACK_RESPONSE_HOSTS = new Set([
   "hooks.slack.com",
@@ -66,6 +74,14 @@ function safeErrorCode(error: unknown): string {
   return "unexpected-error";
 }
 
+/** Slack's own domains: the app token and the socket upgrade go nowhere else. */
+function isSlackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return ["slack.com", "slack-gov.com"].some(
+    (root) => host === root || host.endsWith(`.${root}`),
+  );
+}
+
 function allowedUrl(
   raw: string,
   kind: "http" | "ws",
@@ -75,7 +91,9 @@ function allowedUrl(
   const parsed = new URL(raw);
   if (parsed.username !== "" || parsed.password !== "") return null;
   const secureProtocol = kind === "http" ? "https:" : "wss:";
-  if (parsed.protocol === secureProtocol) return parsed.toString();
+  if (parsed.protocol === secureProtocol) {
+    return isSlackHost(parsed.hostname) ? parsed.toString() : null;
+  }
   const loopbackProtocol = kind === "http" ? "http:" : "ws:";
   if (
     allowLoopbackHttp &&
@@ -427,6 +445,12 @@ export async function startSlackSocketModeClient(
   const allowLoopbackHttp = options.allowLoopbackHttp === true;
   const controller = new AbortController();
   let stopped = false;
+  const reconnectDelayMs = Math.max(1, options.reconnectDelayMs ?? 1_000);
+  const maxReconnectAttempts = Math.max(1, options.maxReconnectAttempts ?? 6);
+  const handshakeTimeoutMs = Math.max(
+    1,
+    options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS,
+  );
   let reconnecting = false;
   let socket: WebSocket | null = null;
   const inFlight = new Set<Promise<unknown>>();
@@ -480,19 +504,43 @@ export async function startSlackSocketModeClient(
     reconnecting = true;
     report("disconnect", reason);
     trackTask(
-      connect()
-        .then((res) => {
-          if (!res.ok && !stopped) report("connect", res.failure.code);
-        })
-        .catch((error) => {
-          if (!stopped) {
-            report("connect", `reconnect-error:${safeErrorCode(error)}`);
-          }
-        })
-        .finally(() => {
-          reconnecting = false;
-        }),
+      reconnectLoop().finally(() => {
+        reconnecting = false;
+      }),
     );
+  }
+
+  async function reconnectLoop(): Promise<void> {
+    for (let attempt = 1; attempt <= maxReconnectAttempts; attempt += 1) {
+      if (stopped) return;
+      try {
+        const res = await connect();
+        if (res.ok) return;
+        if (!stopped) report("connect", res.failure.code);
+        if (res.failure.code === "unauthorized") return;
+      } catch (error) {
+        if (!stopped) {
+          report("connect", `reconnect-error:${safeErrorCode(error)}`);
+        }
+      }
+      if (attempt === maxReconnectAttempts) break;
+      const pause = Math.min(
+        MAX_RECONNECT_DELAY_MS,
+        reconnectDelayMs * 2 ** (attempt - 1),
+      );
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, pause);
+        controller.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
+    if (!stopped) report("connect", "reconnect-exhausted");
   }
 
   function sendFrameAck(ws: WebSocket, envelopeId: string): boolean {
@@ -577,13 +625,30 @@ export async function startSlackSocketModeClient(
 
     const opened =
       Promise.withResolvers<Outcome<void, SlackSocketModeErrorCode>>();
-    ws.addEventListener("open", () => opened.resolve(ok(undefined)));
+    const handshakeTimer = setTimeout(() => {
+      report("connect", "handshake-timeout");
+      if (socket === ws) socket = null;
+      try {
+        ws.close();
+      } catch {
+        // Socket already closed.
+      }
+      opened.resolve(failed("dependency-unavailable"));
+    }, handshakeTimeoutMs);
+    ws.addEventListener("open", () => {
+      clearTimeout(handshakeTimer);
+      opened.resolve(ok(undefined));
+    });
     ws.addEventListener("error", () => {
+      clearTimeout(handshakeTimer);
       report("connect", "socket-error");
       opened.resolve(failed("dependency-unavailable"));
     });
     ws.addEventListener("close", () => {
-      if (!stopped && socket === ws) {
+      clearTimeout(handshakeTimer);
+      // A close before open settles the pending attempt (no-op once settled).
+      opened.resolve(failed("dependency-unavailable"));
+      if (!stopped && socket === ws && !reconnecting) {
         scheduleReconnect("socket-closed");
       }
     });

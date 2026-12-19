@@ -161,7 +161,16 @@ export function createSqliteDeliveryStore(
                 };
               }
               const dueMs = asNumber(existing.due_ms);
-              if (dueMs !== null && dueMs > input.nowMs) {
+              if (dueMs === null) {
+                return {
+                  ok: true,
+                  value: {
+                    kind: "uncertain",
+                    deliveryId: existing.delivery_id,
+                  },
+                };
+              }
+              if (dueMs > input.nowMs) {
                 return {
                   ok: true,
                   value: {

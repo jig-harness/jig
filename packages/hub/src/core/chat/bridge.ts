@@ -49,7 +49,8 @@ export interface SlackActionBridgeOptions {
   readonly workRequests: WorkRequests;
   readonly journal: ChatInteractionJournal;
   readonly decisions?: BridgeDecisionPort;
-  readonly membershipVerifier?: SlackUserMembershipVerifier;
+  /** Required: guests, restricted users and bots are refused by a live check, never assumed absent. */
+  readonly membershipVerifier: SlackUserMembershipVerifier;
   readonly onDiagnostic?: (event: {
     readonly phase: "ack" | "journal" | "reply" | "membership";
     readonly code: string;
@@ -176,7 +177,15 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     envelope: SlackInteractionEnvelope,
     signal: AbortSignal,
   ): Promise<ValidationResult> {
-    if (options.membershipVerifier === undefined) return { ok: true };
+    // Untyped callers cannot skip the live check: no verifier means no action.
+    if ((options.membershipVerifier as unknown) === undefined) {
+      reportDiagnostic(options.onDiagnostic, "membership", "verifier-missing");
+      return {
+        ok: false,
+        code: "unauthorized",
+        reason: "Slack workspace membership cannot be verified on this Hub.",
+      };
+    }
     const checked = await options.membershipVerifier.verifyMember(
       {
         teamId: config.teamId,
