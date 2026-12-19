@@ -172,7 +172,7 @@ export function programDigest(path: string, what: string): Outcome<string> {
 }
 
 /** Why one installed tool's program is not the one the install pinned. */
-export function programDrift(tool: InstalledTool): Refusal | undefined {
+function programDrift(tool: InstalledTool): Refusal | undefined {
   const found = programDigest(tool.program, tool.id);
   if (!found.ok) return found;
   return found.value === tool.programDigest

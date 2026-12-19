@@ -52,7 +52,7 @@ export const requestedTool = closed({
   program: path,
 });
 /** A tool as the record pins it: its program's bytes too, as they were at the install. */
-export const toolEntry = closed({
+const toolEntry = closed({
   id: oneOf(TOOL_IDS),
   pluginRoot: path,
   program: path,

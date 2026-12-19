@@ -3,6 +3,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { startAgent } from "../../../packages/harness/src/agent.ts";
@@ -35,9 +36,7 @@ test.each([
   "ssh://git@127.0.0.1:9/acme/app.git",
   "git@127.0.0.1:acme/app.git",
 ])("a managed agent's git does not reach %s", (remote) => {
-  const git = Bun.which("git");
-  if (git === null) throw new Error("these checks need git");
-  const ran = Bun.spawnSync([git, "ls-remote", remote], {
+  const ran = Bun.spawnSync([requireUnshimmedGit(), "ls-remote", remote], {
     cwd: tmpdir(),
     env: agentEnv(process.env, "claude-code"),
     stdout: "pipe",
