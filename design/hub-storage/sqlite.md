@@ -1,0 +1,63 @@
+# Testing a fresh SQLite Hub
+
+A new Hub needs to recognize its own database before changing it. The
+[design migration](sqlite-schema.ts) runs only on disposable connections
+supplied by tests. It opens no plugin store, provisions no instance and
+grants no authority. The [independent recovery log](anchor.sql) stays
+outside the database and its backups.
+
+## Version boundary
+
+Start with a dedicated connection outside any transaction. Enable foreign
+keys and take the writer lock with `BEGIN IMMEDIATE` before inspecting the
+schema. Only an empty database with zero application and user versions
+can acquire the `JHUB` application ID (hexadecimal `4a485542`). Otherwise
+require that ID, a supported user version and the matching table and index
+definitions. Refuse mismatches without attempting repair or downgrade.
+
+| User version | Schema | Next step |
+| --- | --- | --- |
+| 1 | [Authority](authority.sql) | Add [inventory](inventory.sql) without rewriting existing records |
+| 2 | Authority and inventory | Validate and reopen |
+
+Apply all missing steps and stamp the current version in one transaction.
+On interruption roll back the definitions, identity and version together.
+Each version step is preserved under [migrations](migrations): a future
+upgrade adds a new step and never edits an earlier one, so every supported
+predecessor keeps its baseline. The current schema inputs
+([authority](authority.sql) and [inventory](inventory.sql)) match the
+freshly migrated schema.
+
+The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
+version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
+inject an exception before commit and reopen a serialized image. They also
+remove the unique message index, admit a duplicate, detect it and reject
+the altered schema. Process crashes and independent writers need separate
+tests when an adapter exists.
+
+## From an operation to its SQL check
+
+Use the exact ID and operation or suboperation in the
+[transaction map](operations.md). Its guard and atomic change identify
+the decision boundary. Its class selects the corresponding
+[replay test](../../tools/design/hub-replay.test.ts) below. Each test
+matches the registry's ID, operation or suboperation and class to the
+row's first three columns before running the class's shared SQL example;
+the guard and atomic-change prose is not checked per row. The examples
+isolate the [retention rules](README.md#replay-horizons). They use
+representative keys and synthetic clocks. They do not execute handlers
+or assign Hub storage to local, external or retired routes.
+
+| Class | Lookup and decision under test | Earliest release |
+| --- | --- | --- |
+| R | Read a grant by the access revision primary key without minting a replay record | Stop reuse at the earlier of grant or evidence expiry |
+| S | Advance the source fence by partition and target only on a newer revision | Keep the high-water mark through stale deliveries and restores. Never reuse retired incarnations |
+| S for authenticated webhooks | Insert one delivery event by partition, family, authenticated identity and revision, ignoring changes to the unsigned hint | Seven days after receipt and only after refresh and delivery obligations clear |
+| K | Insert once by caller, operation and retry key across partitions. Compare the digest before returning the outcome. The separate replay_message index guards source message IDs | No fixed end. A null deadline stays outside replay_expiry even after ordinary trimming |
+| A | Insert one spent identity using an event primary key. A repeat cannot return a fresh admission or secret | After both outstanding risk and restore exposure clear |
+| L | Insert once by invocation in a separate local journal | After acknowledgment, dependent proofs and rollback risk clear |
+
+The [lookup checks](check-authority.ts) cover the additional indexes used
+while making decisions. An operation that crosses stores still follows
+the [ordered durable steps](README.md) in its row. No SQLite transaction
+spans the independent stores.

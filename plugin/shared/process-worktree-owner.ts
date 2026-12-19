@@ -1,6 +1,12 @@
 /** Durable ownership of a checkout opened under shared collection admission. */
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { jigHome, isMapping } from "./config-layers.ts";
 import { decodeIdentity, type ProcessIdentity } from "./liveness.ts";
@@ -11,12 +17,20 @@ import { errnoCode } from "./errors.ts";
 import { attempt, failed, ok, type Outcome } from "./outcome.ts";
 
 const PROCESS_WORKTREE_OWNER = "jig-process-owner.json";
+const LAUNCH_ID = /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$/;
+
 export interface ProcessWorktreeOwner {
   version: 1;
   runtime: "process";
   repository: string;
   branch: string;
   launches: string[];
+  /**
+   * The launches whose process the opener has not yet witnessed: a launch joins
+   * it when the owner is published and leaves it when its process identity is
+   * recorded. Absent in a record written before the field existed.
+   */
+  pending?: string[];
   processes: ProcessIdentity[];
 }
 
@@ -68,10 +82,14 @@ export function decodeWorktreeOwner(text: string): ProcessWorktreeOwner | null {
     !Array.isArray(value.launches) ||
     value.launches.length === 0 ||
     !value.launches.every(
-      (id) =>
-        typeof id === "string" && /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$/.test(id),
+      (id) => typeof id === "string" && LAUNCH_ID.test(id),
     ) ||
-    !Array.isArray(value.processes)
+    !Array.isArray(value.processes) ||
+    (value.pending !== undefined &&
+      (!Array.isArray(value.pending) ||
+        !value.pending.every(
+          (id) => typeof id === "string" && LAUNCH_ID.test(id),
+        )))
   )
     return null;
   const processes = value.processes.map(decodeIdentity);
@@ -82,6 +100,7 @@ export function decodeWorktreeOwner(text: string): ProcessWorktreeOwner | null {
     repository: value.repository,
     branch: value.branch,
     launches: value.launches,
+    ...(value.pending === undefined ? {} : { pending: value.pending }),
     processes: processes as ProcessIdentity[],
   };
 }
@@ -106,6 +125,15 @@ export function readWorktreeOwner(
       ? ok(null)
       : failed("owner-unreadable", `cannot read ${path}`, error);
   }
+}
+
+/** When the owner record was last written, in epoch milliseconds. */
+export function worktreeOwnerWrittenMs(admin: string): Outcome<number> {
+  return attempt(
+    "owner-unreadable",
+    "cannot stat the owner record",
+    () => statSync(join(admin, PROCESS_WORKTREE_OWNER)).mtimeMs,
+  );
 }
 
 /** Caller holds both shared admission and the checkout's owner publication lock. */
