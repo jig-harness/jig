@@ -53,3 +53,21 @@ export async function writeStoppedHandoff(
   }
   return { handoff, limit: null };
 }
+
+/** Publish a ledger that stays `running` for a driver that ended and kept its locks, saying why. */
+export async function writeRetainedHandoff(
+  pr: string,
+  driver: LedgerDriverEnv,
+  why: string,
+): Promise<number> {
+  const res = await runDriveState(["handoff", pr], {
+    stderr: "inherit",
+    timeoutSec: helperTimeoutSeconds(),
+    env: {
+      ...process.env,
+      [LEDGER_DRIVER_ENV]: JSON.stringify({ ...driver, retained: why }),
+      [HANDOFF_TELLS_REFUSED]: "1",
+    },
+  });
+  return res.code;
+}

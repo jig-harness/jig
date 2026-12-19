@@ -604,7 +604,7 @@ the paragraph a person reads is the refusal that stands now.
 `$DRIVE_PR_ROUND` is set, the last act of every driver pass, a repair
 round's (§ 0) included, is its round report: what this round concluded, in
 the fields of a closing report (`closing-report/v1`, the record
-`jig dispatch report` takes). `concluded` (at most 600
+`main`'s release `jig dispatch report` takes). `concluded` (at most 600
 characters) says what the round did or why it stopped; `suggested_next` has
 the `step` you suggest (at most 300 characters) and its `owner`: `line`, or
 `person` with an `act` (`Merge`, `Decide`, `Authorize`, `Reply`, `Do`,
@@ -622,7 +622,7 @@ lines the drive ledger posts on the pull request. Write it to
 bun "<skill-dir>/scripts/round-report.ts" .context/scratch/round-report.json
 ```
 
-It checks the report as `jig dispatch report` does and keeps it in the
+It checks the report as `main`'s release `jig dispatch report` does and keeps it in the
 drive's state directory, stamped with this pass's launch and round; a
 refusal (exit `2`) names every problem: fix them and run it again. Each
 pass's report replaces the one before it. No pass knows it is the last, so

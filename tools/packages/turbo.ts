@@ -1,9 +1,12 @@
 // Scope: running the pinned Turborepo: the command line and environment (no
 // remote cache, no telemetry, no update notice, no daemon, the platform in
-// the cache key), the dry run that says which tasks it would run, and the
-// run summary that says which of them hit the cache.
+// the cache key), the dry run that says which tasks it would run, the output
+// lines that say which of them hit the cache, and the run summary file that
+// says how each task ended.
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 import { TURBO_JSON } from "./boundaries.ts";
 import { runRooted } from "./child.ts";
 import type { EvidenceKey } from "./select.ts";
@@ -59,11 +62,16 @@ function filters(packages: string[] | undefined): string[] {
   return (packages ?? []).map((name) => `--filter=${name}`);
 }
 
+/** A task turbo plans to run, with the task ids it depends on. */
+export interface PlannedTask extends EvidenceKey {
+  dependencies: string[];
+}
+
 /** The tasks turbo would run for these packages (all of them when undefined). */
 export async function plannedTasks(
   root: string,
   packages: string[] | undefined,
-): Promise<EvidenceKey[]> {
+): Promise<PlannedTask[]> {
   const done = await runRooted(
     [
       ...turboCommand(root),
@@ -101,7 +109,7 @@ function parsePlan(done: Awaited<ReturnType<typeof runRooted>>): unknown {
   }
 }
 
-function planTasks(plan: unknown): EvidenceKey[] {
+function planTasks(plan: unknown): PlannedTask[] {
   if (!isRecord(plan) || !Array.isArray(plan.tasks))
     throw new TurboError("turbo's dry run has no task list");
   return plan.tasks.flatMap((t: unknown) =>
@@ -109,7 +117,15 @@ function planTasks(plan: unknown): EvidenceKey[] {
     typeof t.package === "string" &&
     typeof t.task === "string" &&
     t.command !== "<NONEXISTENT>"
-      ? [{ package: t.package, task: t.task }]
+      ? [
+          {
+            package: t.package,
+            task: t.task,
+            dependencies: Array.isArray(t.dependencies)
+              ? t.dependencies.filter((d) => typeof d === "string")
+              : [],
+          },
+        ]
       : [],
   );
 }
@@ -121,6 +137,89 @@ export interface RunResult {
   cache: Record<string, string>;
   /** What turbo printed (stdout then stderr). */
   output: string;
+  /**
+   * What each task that ran did, from the run summary turbo wrote for this
+   * run; undefined when the summary was not asked for or could not be read.
+   */
+  executions?: TaskExecution[] | undefined;
+}
+
+/** A task turbo's run summary lists: turbo started it, however it ended. */
+export interface TaskExecution extends EvidenceKey {
+  /** Whether it exited non-zero or reported an error; undefined when the summary does not say. */
+  failed: boolean | undefined;
+}
+
+/** Where turbo writes a run's summary when asked to. */
+const summaryDirectory = (root: string): string => join(root, ".turbo", "runs");
+
+function summaryFiles(root: string): string[] {
+  const directory = summaryDirectory(root);
+  if (!existsSync(directory)) return [];
+  try {
+    return readdirSync(directory).filter((name) => name.endsWith(".json"));
+  } catch (error) {
+    swallow(error, "turbo's run summaries cannot be listed");
+    return [];
+  }
+}
+
+/** How a summary's execution entry ended; undefined when it shows no result. */
+function executionFailed(execution: unknown): boolean | undefined {
+  if (!isRecord(execution)) return undefined;
+  const { exitCode, error } = execution;
+  const reported = error !== undefined && error !== null && error !== "";
+  // An error in a shape turbo does not write is no result, whatever the code.
+  if (reported) return typeof error === "string" ? true : undefined;
+  return Number.isInteger(exitCode) ? exitCode !== 0 : undefined;
+}
+
+/**
+ * The executions a run summary lists, or undefined when any entry names no
+ * task: an unnamed one could be the very task that is missing.
+ */
+export function parseExecutions(summary: unknown): TaskExecution[] | undefined {
+  if (!isRecord(summary) || !Array.isArray(summary.tasks)) return undefined;
+  const executions: TaskExecution[] = [];
+  for (const task of summary.tasks as unknown[]) {
+    if (
+      !isRecord(task) ||
+      typeof task.package !== "string" ||
+      typeof task.task !== "string"
+    )
+      return undefined;
+    executions.push({
+      package: task.package,
+      task: task.task,
+      failed: executionFailed(task.execution),
+    });
+  }
+  return executions;
+}
+
+/**
+ * The executions in the one run summary this run wrote (a file not among
+ * `before`), which is then removed. No new file, several, or one that cannot
+ * be read gives undefined: what the tasks did is then unknown.
+ */
+function readExecutions(
+  root: string,
+  before: ReadonlySet<string>,
+): TaskExecution[] | undefined {
+  const fresh = summaryFiles(root).filter((name) => !before.has(name));
+  if (fresh.length !== 1) return undefined;
+  const file = join(summaryDirectory(root), fresh[0] ?? "");
+  try {
+    return parseExecutions(JSON.parse(readFileSync(file, "utf8")));
+  } catch (error) {
+    swallow(
+      error,
+      "turbo's run summary is unreadable; what its tasks did is unknown",
+    );
+    return undefined;
+  } finally {
+    rmSync(file, { force: true });
+  }
 }
 
 /** The cache line of each task in turbo's output (ANSI sequences stripped). */
@@ -137,18 +236,32 @@ export function parseCache(output: string): Record<string, string> {
  * The arguments of the run. `--continue` keeps a failing task from stopping
  * unrelated packages, so one failure does not report them as missing.
  */
-export function runArguments(packages: string[] | undefined): string[] {
-  return ["run", ...RUN_TASKS, ROOT, "--continue", ...filters(packages)];
+export function runArguments(
+  packages: string[] | undefined,
+  options: { summarize?: boolean } = {},
+): string[] {
+  return [
+    "run",
+    ...RUN_TASKS,
+    ROOT,
+    "--continue",
+    ...(options.summarize ? ["--summarize"] : []),
+    ...filters(packages),
+  ];
 }
 
-/** Run the tasks for these packages (all when undefined). */
+/**
+ * Run the tasks for these packages (all when undefined). With `summarize`,
+ * turbo also writes its run summary, which is read for `executions`.
+ */
 export async function runTasks(
   root: string,
   packages: string[] | undefined,
-  options: { quiet?: boolean } = {},
+  options: { quiet?: boolean; summarize?: boolean } = {},
 ): Promise<RunResult> {
+  const before = new Set(options.summarize ? summaryFiles(root) : []);
   const done = await runRooted(
-    [...turboCommand(root), ...runArguments(packages)],
+    [...turboCommand(root), ...runArguments(packages, options)],
     { cwd: root, env: turboEnv() },
   );
   if (!options.quiet) process.stdout.write(done.output);
@@ -165,5 +278,6 @@ export async function runTasks(
     status: done.code,
     cache: parseCache(done.output),
     output: done.output,
+    ...(options.summarize ? { executions: readExecutions(root, before) } : {}),
   };
 }

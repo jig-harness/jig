@@ -1329,9 +1329,10 @@ make, use the entry's term instead.
   directories, letting several agents work different branches of the same repo
   in parallel on one machine. *Avoid*: workspace for the checkout itself; a
   workspace is what a *workspace provider* opens around a worktree.
-- **Local loop** — the dispatcher's fastest refresh, `jig dispatch local
-  --apply`, run by its own timer every 30 seconds unless the machine file
-  says otherwise: it reads only the host it runs on (the load and memory,
+- **Local loop** — on `main`'s release, the dispatcher's fastest refresh,
+  `jig dispatch local --apply`, run by its own timer every 30 seconds unless
+  the machine file says otherwise: it reads only the host it runs on (the load
+  and memory,
   whether a recorded run's processes are still alive, whether a session
   ended), calls nothing outside it and so spends no *budget*. It writes what
   it read as the *local view* and wakes a repository's tick, once, when a run
@@ -1924,8 +1925,8 @@ make, use the entry's term instead.
   on another machine resumes where the last one stopped. Across clones it is
   also how a stuck driver is taken over: the new driver posts a **takeover
   claim** on the pull request, the earliest claim wins, and every driver
-  reads the claims each round and stops when a newer one is there
-  ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
+  reads the claims at each ledger beat and each round, and stops when a
+  newer one is there ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
 - **Park and framed decision (of a drive)** — a *PR drive loop* **parks** an
   item when its decision is a person's: it records it and stops counting it
   as live work. A park is reserved for the decision classes of the *HITL*
@@ -2171,6 +2172,16 @@ make, use the entry's term instead.
   expires instead of blocking forever.
   A lease may also be granted by a *hub* to a host for a launch or an
   owner duty, renewed by that host's calls and lapsing when they stop.
+- <a id="lease-window"></a>**Lease window** — how long a running *drive
+  ledger*'s heartbeat may go unrenewed before its driver counts as dead and
+  another clone may take the drive over: three *ledger beats* (9 minutes) when
+  the ledger declares that its driver beats, else the doctor's stall threshold
+  (240 minutes by default)
+  ([drive-pr](plugin/skills/drive-pr/README.md#how-a-dead-driver-is-noticed)).
+- **Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
+  heartbeat, every 3 minutes from a timer that runs through whatever the
+  driver waits for, so a few missed beats mean the driver died and not that it
+  is busy.
 - **Process identity** — what a component records so another process can
   later tell whether the recorded one still runs: the machine's **host id**
   (an id that survives a rename and a restart), its host name, the boot it
@@ -2722,7 +2733,7 @@ make, use the entry's term instead.
   whose key names what it claims. Every kind is posted, read back and
   decided by one module (`plugin/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
-  takeover claim whose owner never acted lapses after the lease window), and
+  takeover claim whose owner never acted lapses after the *lease window*), and
   a later claimant stands down. The forge cannot create
   a comment only if none exists, so the claim is read back after posting and
   checked again before each act it guards
@@ -3309,7 +3320,7 @@ make, use the entry's term instead.
   it suggests, and a cause when it fell short: a `closing-report/v1`
   record that holds conclusions, never output. A pickup's, a follow-up's or
   the *steward*'s *headless pass* writes it as its last act through
-  `jig dispatch report`, which keeps it on the launch record and its fields
+  `main`'s release `jig dispatch report`, which keeps it on the launch record and its fields
   on the run's row of the outcome log; for a drive, whose last pass cannot
   know it is last, the driver writes it when the drive stops, from its own
   stop and the last *round report*, and the dispatcher's wrapper records
@@ -3350,7 +3361,7 @@ make, use the entry's term instead.
 
 - **Attach and take-over (of a dispatched run)** — what a person does to a
   run the *dispatcher* started on the *process runtime*, from any shell on
-  the host with `jig dispatch attach <record> [--take-over]`. **Attaching**
+  the host with `main`'s release `jig dispatch attach <record> [--take-over]`. **Attaching**
   follows the run: it prints the run's worktree, account and stage, then
   its output until it ends, and leaving it leaves the run going. A
   **take-over** hands the run to the person: it first holds the run's pull
@@ -3416,7 +3427,8 @@ make, use the entry's term instead.
   carried.
 - **Dispatch dashboard** — the page a person watches and steers the
   execution line from, and the process that serves it. Its
-  source and `jig dispatch dashboard` have left the `hub-1.0` branch; the
+  source and `jig dispatch dashboard` remain only on `main`'s release and
+  have left the `hub-1.0` branch; the
   page showed one host's *dispatcher*: what is safe to
   merge, what waits on the person, what runs and what is queued. Planned:
   each *piece of work* on a card, a page per piece of work with its thread,
@@ -3697,7 +3709,7 @@ make, use the entry's term instead.
   under a *lease* that lasts 5 minutes and that the host renews about once
   a minute, and given to another host only once a *drain margin* after
   the lease passed. A host is granted at most the free slots its latest
-  `hello` declared. See [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#claims-and-leases).
+  `hello` declared. See [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#claims-and-leases).
 - <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
   claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
@@ -3714,11 +3726,11 @@ make, use the entry's term instead.
 - <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
   one enrolled host for a repository's owner duties. The host checks it
   before each effect and leaves a *drain margin* for effects to finish
-  before a successor can start. See [repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).
+  before a successor can start. See [repository owners](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#repository-owners).
 - **Owner release proof** — a signed, time-limited designation that lets one
   enrolled host perform a repository's owner duties while the hub is offline.
   The dispatcher verifies it against its enrollment, credentials and private
-  release state before each effect. See [repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).
+  release state before each effect. See [repository owners](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md#repository-owners).
 - **Private release state** — owner-only state stored with a designated host's
   credentials that binds its *owner release proof* to the local enrollment.
   Losing it ends the proof's offline permission.
@@ -4565,7 +4577,8 @@ make, use the entry's term instead.
   the change-area catalog's areas.
 - **Token anatomy** — a model request's tokens split by what each bills
   as: uncached input, input written to the prompt cache, input read back
-  from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
+  from it, output, and reasoning (thinking) tokens. On `main`'s release,
+  `jig dispatch capacity`
   reports each stage's and account's tokens this way, so the cache's share
   and a reasoning model's cost can be seen
   ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
@@ -4577,7 +4590,7 @@ make, use the entry's term instead.
   stages, and of the pickups, by the development multiplier, which keeps
   each ratio as measured.
 - **Capacity snapshot** — the `capacity-snapshot/v1` report
-  `jig dispatch capacity` prints: a dispatch host's accounts, stages and
+  `jig dispatch capacity` prints on `main`'s release: a dispatch host's accounts, stages and
   models over a window, with their *token anatomy*, *coupling ratios* and
   waste findings, carrying counts and names only
   ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md#the-report)).
