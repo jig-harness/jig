@@ -2076,9 +2076,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "23e67e2f08e83df53ebbcf1e3e9981a2737b9d15a998c0262bdf1dd435e1655d",
+      "specSha256": "663c12d7a1ff697dd3dfd0e2d84efc3b57da2ab844f45c7fdaa7b3151fd85640",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The section now states how split parts are numbered and how many request slots polls may hold. The instance-boundary model covers only which instance's key and grant a read uses, and models neither sequences nor admission slots."
     },
     {
       "id": "OP-VIEW-04",
