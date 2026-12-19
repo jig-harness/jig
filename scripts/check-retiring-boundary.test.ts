@@ -7,9 +7,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { gitFixtureEnv } from "../lib/test-helpers/release-record.ts";
+import { jigHome } from "../plugin/shared/config-layers.ts";
 import {
   ALLOW_FILE,
   chainTo,
@@ -327,19 +329,44 @@ describe("the check", () => {
   });
 
   test("keeps test Jig scratch out of Git's repository listing", () => {
-    const home = "lib/fixtures/no-jig-home";
+    const home = relative(root, jigHome()).split(sep).join("/");
+    expect(home).not.toMatch(/^(?:\.\.(?:\/|$)|\/|[A-Za-z]:|$)/);
     const dir = scratch({
       ".gitignore": readRegularFile(join(root, ".gitignore")),
       [`${home}/tmp/sentinel.ts`]: "export {};\n",
       [`${home}/jig.yaml`]: "",
     });
-    const result = Bun.spawnSync(["git", "init"], {
-      cwd: dir,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    // Both Git calls must start outside the hook's inherited Git environment.
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import { repoFiles } from "./lib/files.ts";
+         import { expectSpawnExit } from "./lib/test-helpers/expect-spawn-exit.ts";
+         const dir = process.argv[1];
+         const init = Bun.spawnSync(["git", "init", "--template="], { cwd: dir });
+         expectSpawnExit(init, 0);
+         console.log(JSON.stringify(repoFiles(dir)));`,
+        dir,
+      ],
+      {
+        cwd: root,
+        env: {
+          ...gitFixtureEnv(),
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.excludesFile",
+          GIT_CONFIG_VALUE_0: join(dir, "empty-excludes"),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     expectSpawnExit(result, 0);
-    expect(repoFiles(dir)).toEqual([".gitignore", `${home}/jig.yaml`]);
+    expect(JSON.parse(result.stdout.toString())).toEqual([
+      ".gitignore",
+      `${home}/jig.yaml`,
+    ]);
   });
 
   test("passes this repository", () => {

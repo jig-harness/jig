@@ -667,20 +667,38 @@ describe("check-slow-tests-baseline loosening", () => {
     const message =
       "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
     const root = addedEntryRepo(message);
-    expectSpawnExit(
-      runCheck(
-        root,
-        ["--base", "main"],
-        {},
-        {
-          ...process.env,
-          GITHUB_EVENT_NAME: "push",
-          GITHUB_EVENT_PATH: join(root, "event.json"),
-        },
-      ),
-      1,
-      "an inherited push event cannot change the default trailer policy",
+    git(root, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(root, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    const event = join(root, "event.json");
+    // A leaked push name selects the event parser. A leaked path alone
+    // selects the event's default branch instead of origin/HEAD.
+    writeFileSync(
+      event,
+      JSON.stringify({
+        before: "0".repeat(40),
+        repository: { default_branch: "feature" },
+      }),
     );
+    const inherited = runCheck(
+      root,
+      [],
+      {},
+      {
+        ...process.env,
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_EVENT_PATH: event,
+      },
+    );
+    expectSpawnExit(
+      inherited,
+      1,
+      "an inherited push event cannot change the comparison",
+    );
+    expect(inherited.stderr.toString()).toContain("tests/b.test.ts");
     expectSpawnExit(
       runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
       0,
