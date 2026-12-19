@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -41,6 +42,7 @@ function builtLeanProject(
   lakeBin: string,
   theorem: string,
   entries = '[⟨`ok, `expected, [], [], [⟨"case", "replay", "mutation killed before and after"⟩]⟩]',
+  expected = "True",
 ): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-"));
   try {
@@ -55,7 +57,7 @@ function builtLeanProject(
     mkdirSync(join(dir, "Lib"), { recursive: true });
     writeFileSync(
       join(dir, "Lib", "Deep.lean"),
-      "theorem ok : True := trivial\n",
+      "theorem ok : True := trivial\ndef statement : Prop := True\n",
     );
     writeFileSync(
       join(dir, "Main.lean"),
@@ -68,7 +70,8 @@ function builtLeanProject(
     writeFileSync(
       join(dir, "Lib", "Obligations.lean"),
       `import Lib.Obligation
-def expected : Prop := True
+import Lib.Deep
+def expected : Prop := ${expected}
 def obligations : List Obligation := ${entries}
 `,
     );
@@ -211,35 +214,58 @@ describe("tools/formal/check-formal", () => {
 
   const entry = "[⟨`registered, `expected, [], [], []⟩]";
   const clean = "theorem registered : True := trivial";
-  for (const [diagnostic, declarations, register] of [
+  for (const [diagnostic, declarations, register, expected] of [
     [
       "registered has changed type",
       "theorem registered : True ∧ True := ⟨trivial, trivial⟩",
       entry,
+      "True",
     ],
     [
       "missing proof obligation registered",
       "theorem renamed : True := trivial",
       entry,
+      "True",
     ],
+    ["changed dependencies", "theorem registered : True := ok", entry, "True"],
     [
-      "uses unapproved axiom unapproved",
-      "axiom unapproved : True\ntheorem helper : True := unapproved\ntheorem registered : True := helper",
-      "[⟨`registered, `expected, [], [`helper], []⟩]",
-    ],
-    ["changed dependencies", "theorem registered : True := ok", entry],
-    ["proof obligation register is empty", clean, "[]"],
-    [
-      "lacks retirement evidence",
+      "changed dependencies, got []",
       clean,
-      '[⟨`registered, `expected, [], [], [⟨"case", "replay", " "⟩]⟩]',
+      "[⟨`registered, `expected, [], [`ok], []⟩]",
+      "True",
     ],
+    [
+      "changed dependencies, got",
+      "theorem helper : statement := trivial\ntheorem registered : statement := helper",
+      "[⟨`registered, `expected, [], [`helper], []⟩]",
+      "statement",
+    ],
+    ["proof obligation register is empty", clean, "[]", "True"],
+    ...["unknownAxiom", "ok"].map(
+      (name) =>
+        [
+          `invalid allowed axiom ${name}`,
+          clean,
+          `[⟨\`registered, \`expected, [\`${name}], [], []⟩]`,
+          "True",
+        ] as const,
+    ),
+    ...[0, 1, 2].map((index) => {
+      const fields = ["case", "replay", "mutation"];
+      fields[index] = "\u00a0";
+      return [
+        "lacks retirement evidence",
+        clean,
+        `[⟨\`registered, \`expected, [], [], [⟨${fields.map((field) => JSON.stringify(field)).join(", ")}⟩]⟩]`,
+        "True",
+      ] as const;
+    }),
   ] as const) {
     test.skipIf(lake === null)(
       `compiled register rejects: ${diagnostic}`,
       () => {
         if (lake === null) return;
-        const dir = builtLeanProject(lake, declarations, register);
+        const dir = builtLeanProject(lake, declarations, register, expected);
         try {
           const result = Bun.spawnSync(
             [
@@ -265,6 +291,49 @@ describe("tools/formal/check-formal", () => {
       60_000,
     );
   }
+
+  test.skipIf(lake === null)(
+    "the formal gate rejects a transitive unapproved standard axiom",
+    () => {
+      if (lake === null) return;
+      const root = mkdtempSync(join(tmpdir(), "jig-formal-gate-"));
+      const project = builtLeanProject(
+        lake,
+        "theorem helper : True := Eq.mp (propext Iff.rfl) trivial\ntheorem registered : True := helper",
+        "[⟨`registered, `expected, [], [`helper], []⟩]",
+      );
+      try {
+        renameSync(project, join(root, "formal"));
+        const result = Bun.spawnSync(
+          [process.execPath, join(import.meta.dir, "check-formal.ts"), root],
+          { env: { ...process.env, JIG_REQUIRE_LEAN: "1" }, timeout: 45_000 },
+        );
+        expectSpawnExit(result, 1);
+        expect(result.stderr.toString() + result.stdout.toString()).toContain(
+          "registered uses unapproved axiom propext",
+        );
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  test("compiler diagnostics alone do not classify a proof violation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-diagnostic-"));
+    try {
+      const failingLake = join(dir, "lake");
+      writeFileSync(
+        failingLake,
+        `#!${process.execPath}\nconsole.error("[proof-obligation] the sorryAx axiom");\nprocess.exit(1);\n`,
+        { mode: 0o700 },
+      );
+      expect(checkProofDependencies(failingLake, dir, process.env)).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test.skipIf(lake === null)(
     "passes a clean proof in a module outside the library prefix",

@@ -71,12 +71,15 @@ the elaborated statement and these dependencies, then checks axioms through
 the entire dependency graph. A missing theorem or empty register fails.
 The dead verdict example registers an existing guarantee and retires no tests.
 
-For each assertion add a [retirement record](JigFormal/Obligation.lean)
+For each assertion add a [retirement record](../GLOSSARY.md#retirement-record)
 under its theorem. Identify the old case and expected result, the production
 replay case and branch, and the deliberate [mutation](../GLOSSARY.md)
 with commands and evidence showing it failed both before and after the
-replacement. The checker rejects blank fields. Reviewers verify the
-evidence and check that any change to the register preserves coverage.
+replacement. The checker rejects empty fields and fields containing only
+Unicode whitespace. Keep the assertion and replay paths in the
+[change-area catalog](../.config/change-areas.yaml) so edits to either trigger
+proof review. Reviewers verify the evidence and check that any change to
+the register preserves coverage.
 
 ## Running locally
 

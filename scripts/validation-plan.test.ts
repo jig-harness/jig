@@ -249,17 +249,24 @@ areas:
   }
 });
 
-test("the proof register and definitions it relies on require review", () => {
-  for (const file of [
-    "JigFormal/Obligation.lean",
-    "JigFormal/Obligations.lean",
-    "JigFormal/DrivePr/LeaseFencing.lean",
-    "Main.lean",
-  ]) {
-    const result = run(root, `formal/${file}\n`);
+for (const file of [
+  "formal/JigFormal/Obligation.lean",
+  "formal/JigFormal/Obligations.lean",
+  "formal/JigFormal/DrivePr/LeaseFencing.lean",
+  "formal/Main.lean",
+  "plugin/shared/__tests__/liveness.test.ts",
+  "tools/formal/drive-pr-lease-conformance.test.ts",
+  ".github/workflows/gates.yml",
+  "formal/lean-toolchain",
+  "formal/lean-toolchain.sha256",
+  ".claude/skills/proof-review/SKILL.md",
+  ".config/change-areas.yaml",
+]) {
+  test(`proof review is required for ${file} alone`, () => {
+    const result = run(root, `${file}\n`);
     expectSpawnExit(result, 0);
     const plan = JSON.parse(result.stdout.toString());
-    expect(plan.areas).toContain("formal");
+    expect(plan.areas).toContain("proof-obligations");
     expect(plan.reviewSkills).toContain("proof-review");
-  }
-});
+  });
+}

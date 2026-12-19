@@ -460,6 +460,9 @@ function moduleNamesOf(formalDir: string): string[] {
   return listLeanFiles(formalDir).map((file) => moduleNameOf(formalDir, file));
 }
 
+// Reserved by the generated Lean checker for a confirmed proof violation.
+const PROOF_VIOLATION_EXIT = 42;
+
 /** The dependency-check source: an import of every discovered module, so a
     proof outside the root's import graph is checked too, then the check
     itself. */
@@ -470,7 +473,7 @@ export function axiomCheckSource(formalDir: string): string {
     join(import.meta.dir, "CheckObligations.lean"),
     "utf8",
   );
-  return `${imports}\n\n${axiomCheckProgram(modules)}\n${checks}\nrun_cmd checkObligations\n`;
+  return `${imports}\n\n${axiomCheckProgram(modules)}\ndef violationExitCode : UInt8 := ${PROOF_VIOLATION_EXIT}\n${checks}\nrun_cmd checkObligations\n`;
 }
 
 /** Compile the dependency check and fail the gate when a discovered
@@ -492,9 +495,10 @@ export function checkProofDependencies(
         env,
       );
     }
+    const violationFile = join(dir, "violation.txt");
     const checked = spawnSync(lake, ["env", "lean", file], {
       cwd: formalDir,
-      env,
+      env: { ...env, JIG_PROOF_VIOLATION_FILE: violationFile },
       encoding: "utf8",
       timeout: BUILD_DEADLINE_MS,
     });
@@ -510,12 +514,8 @@ export function checkProofDependencies(
         env,
       );
     }
-    const output = `${checked.stdout ?? ""}${checked.stderr ?? ""}`;
-    if (output.includes("[proof-obligation]")) return 1;
-    if (output.includes(`the sorryAx axiom`)) {
-      console.error(
-        `${RULE}: proof(s) depend on the sorryAx axiom (sorry, admit or a quoted sorryAx)`,
-      );
+    if (checked.status === PROOF_VIOLATION_EXIT && existsSync(violationFile)) {
+      console.error(readFileSync(violationFile, "utf8"));
       return 1;
     }
     return couldNotCheck(RULE, "the proof-dependency check could not run", env);

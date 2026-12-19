@@ -937,6 +937,12 @@ areas:
     title: "Compiled proof obligations and test retirement evidence"
     category: tooling
     paths:
+      - ".config/change-areas.yaml"
+      - ".github/workflows/gates.yml"
+      - ".claude/skills/proof-review/SKILL.md"
+      - "formal/lean-toolchain*"
+      - "plugin/shared/__tests__/liveness.test.ts"
+      - "tools/formal/*.test.ts"
       - "formal/**/*.lean"
       - "tools/formal/CheckObligations.lean"
       - "tools/formal/check-formal.ts"

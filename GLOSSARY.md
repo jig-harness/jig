@@ -721,6 +721,10 @@ make, use the entry's term instead.
   Moving or deleting the handler fails the package check unless the entry
   follows it, names a replacement that takes it over, or is retired with a
   reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="retirement-record"></a>**Retirement record** — the entry under a
+  theorem that identifies one retired test assertion, its production replay,
+  and the evidence that a deliberate defect caused a check to fail both
+  before and after replacement. See [replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof).
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.
