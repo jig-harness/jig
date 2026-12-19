@@ -3,7 +3,7 @@ import type {
   WorkListFilter,
   WorkListReply,
 } from "@jig/protocol/contract";
-import { button, h, notice, replaceWithFocus, timestamp } from "./dom.ts";
+import { button, h, link, notice, replaceWithFocus, timestamp } from "./dom.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
@@ -20,7 +20,9 @@ import {
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
+import { dispatchFault } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
+import { isDispatchable } from "./work-actions.ts";
 
 type ListPage = WorkListReply["payload"];
 const queueReadiness = ["ready", "checking"] as const;
@@ -30,6 +32,22 @@ type ListedRow = {
   committed: boolean;
   status: MergeStatus;
 };
+
+/** Opens the confirmation beside the record, or says why dispatch is off. */
+function dispatchControl(row: ViewerRowUpdate, state: LiveState): HTMLElement {
+  const fault =
+    state.phase === "live"
+      ? dispatchFault(row, state)
+      : "Wait for a live connection to the Hub.";
+  if (fault) {
+    const off = button("Dispatch", "button subtle");
+    off.disabled = true;
+    return h("div", "row-action", off, h("span", "muted", fault));
+  }
+  const open = link("Dispatch", relayHref("work", row.workId), "button");
+  open.dataset.focus = `dispatch-${row.workId}`;
+  return h("div", "row-action", open);
+}
 
 function rowCard(
   row: ViewerRowUpdate,
@@ -73,6 +91,8 @@ function rowCard(
     epic.dataset.focus = `epic-${row.workId}`;
     main.append(epic);
   }
+  if (section === "work" && committed && isDispatchable(row))
+    main.append(dispatchControl(row, state));
   return h(
     "li",
     `work-row${row.workId === selected ? " selected" : ""}`,
