@@ -67,7 +67,7 @@ function listingOf(answer: Fields, oid: string, i: number): Listing {
 export class RegistryListings {
   readonly #files = new Held<string[]>(
     MOST_PATHS,
-    (_oid, files) => files.length,
+    (_oid, files) => files.length + 1,
   );
   readonly #ahead: (oid: string) => string[];
 

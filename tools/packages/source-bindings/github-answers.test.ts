@@ -306,6 +306,27 @@ describe("an answer that is partial or out of shape", () => {
         );
     });
 
+  for (const entry of [null, {}, { name: null }, { name: "" }])
+    test(`a listed entry of ${JSON.stringify(entry)} proves no file absent`, async () => {
+      for (const path of ["org-default.json", "repos/1001.json"]) {
+        const registry = githubRegistry();
+        const [oid] = seed(registry.repository, [
+          { ...README_FILE, "repos/2002.json": "{}\n", [path]: submodule },
+        ]) as [string];
+        const name = path.split("/").at(-1);
+        registry.fake.hook = async (request, serve) => {
+          if (request.operation !== "JigRegistryAbsence") return serve();
+          const answer = await serve().text();
+          return new Response(
+            answer.replace(`{"name":"${name}"}`, JSON.stringify(entry)),
+          );
+        };
+        await expect(
+          registry.store().readFile(oid, path),
+        ).rejects.toBeInstanceOf(RegistryOperationError);
+      }
+    });
+
   test("a file is absent before it was added and after it was removed, whatever stood there between", async () => {
     const registry = githubRegistry();
     const oids = seed(registry.repository, [
