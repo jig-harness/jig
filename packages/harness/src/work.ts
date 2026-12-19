@@ -156,6 +156,30 @@ async function verifyReadOnlyWorkspace(
   return undefined;
 }
 
+/** The finished reply for what the agent left, once the dispatcher confirms the evidence still stands. */
+async function answerOf(
+  order: Order,
+  prepared: Prepared,
+  session: Session,
+  end: Extract<Awaited<ReturnType<typeof watch>>, { stdout: unknown }>,
+  startedAtMs: number,
+): Promise<{ readonly reply: string } | Ending> {
+  const payload = proposalOf(order, prepared, end, startedAtMs);
+  if (!payload.ok) return payload;
+  const body = replyBody(
+    order.kind,
+    ORDER_KINDS[order.kind].reply,
+    order.id,
+    payload.value,
+  );
+  if (!body.ok) return body;
+  const ending = await confirm(order, prepared, session);
+  if (ending !== undefined) return ending;
+  return order.payload.execution.deadlineAtMs <= now()
+    ? LATE
+    : { reply: body.value };
+}
+
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
 async function attemptOrder(
   order: Order,
@@ -202,20 +226,7 @@ async function attemptOrder(
     metadataBefore?.value,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
-  const payload = proposalOf(order, prepared.value, end, startedAtMs);
-  if (!payload.ok) return payload;
-  const body = replyBody(
-    order.kind,
-    ORDER_KINDS[order.kind].reply,
-    order.id,
-    payload.value,
-  );
-  if (!body.ok) return body;
-  const ending = await confirm(order, prepared.value, session);
-  if (ending !== undefined) return ending;
-  return order.payload.execution.deadlineAtMs <= now()
-    ? LATE
-    : { reply: body.value };
+  return answerOf(order, prepared.value, session, end, startedAtMs);
 }
 
 /** Why this session takes no order at all. */

@@ -17,64 +17,66 @@ function inside(parent: string, child: string): boolean {
   );
 }
 
+type Digest = ReturnType<typeof createHash>;
+
+/** Feeds a directory's mode and, recursively, its entries, except the object store. */
+function addDirectory(
+  hash: Digest,
+  label: string,
+  path: string,
+  mode: number,
+  objectsRoot: string,
+): string | undefined {
+  hash.update(`d\0${label}\0${mode}\n`);
+  let names: string[];
+  try {
+    names = readdirSync(path).sort();
+  } catch (error) {
+    return `${label} cannot be read (${errorName(error)})`;
+  }
+  for (const name of names) {
+    // New objects are content-addressed and cannot change what a name means.
+    if (join(path, name) === objectsRoot) continue;
+    const problem = addFile(
+      hash,
+      `${label}/${name}`,
+      join(path, name),
+      objectsRoot,
+    );
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
+}
+
 function addFile(
-  hash: ReturnType<typeof createHash>,
+  hash: Digest,
   label: string,
   path: string,
   objectsRoot: string,
 ): string | undefined {
   let stat: ReturnType<typeof lstatSync>;
   let target: string | undefined;
+  let bytes: Buffer | undefined;
   try {
     stat = lstatSync(path);
     if (stat.isSymbolicLink()) target = readlinkSync(path);
+    else if (stat.isFile()) bytes = readFileSync(path);
   } catch (error) {
     return `${label} cannot be read (${errorName(error)})`;
   }
-  if (target !== undefined) {
-    hash.update(`l\0${label}\0${target}\n`);
-    return undefined;
-  }
-  if (stat.isDirectory()) {
-    hash.update(`d\0${label}\0${stat.mode & 0o7777}\n`);
-    let names: string[];
-    try {
-      names = readdirSync(path).sort();
-    } catch (error) {
-      return `${label} cannot be read (${errorName(error)})`;
-    }
-    for (const name of names) {
-      // New objects are content-addressed and cannot change what a name means.
-      if (join(path, name) === objectsRoot) continue;
-      const problem = addFile(
-        hash,
-        `${label}/${name}`,
-        join(path, name),
-        objectsRoot,
-      );
-      if (problem !== undefined) return problem;
-    }
-    return undefined;
-  }
-  if (!stat.isFile()) {
-    hash.update(`o\0${label}\0${stat.mode & 0o7777}\n`);
-    return undefined;
-  }
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch (error) {
-    return `${label} cannot be read (${errorName(error)})`;
-  }
-  const digest = createHash("sha256").update(bytes).digest("hex");
-  hash.update(`f\0${label}\0${stat.mode & 0o7777}\0${digest}\n`);
+  const mode = stat.mode & 0o7777;
+  if (target !== undefined) hash.update(`l\0${label}\0${target}\n`);
+  else if (stat.isDirectory())
+    return addDirectory(hash, label, path, mode, objectsRoot);
+  else if (bytes === undefined) hash.update(`o\0${label}\0${mode}\n`);
+  else
+    hash.update(
+      `f\0${label}\0${mode}\0${createHash("sha256").update(bytes).digest("hex")}\n`,
+    );
   return undefined;
 }
 
-function addDotGit(
-  hash: ReturnType<typeof createHash>,
-  workspace: string,
-): string | undefined {
+function addDotGit(hash: Digest, workspace: string): string | undefined {
   const path = join(workspace, ".git");
   let stat: ReturnType<typeof lstatSync>;
   try {

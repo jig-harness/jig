@@ -617,33 +617,60 @@ function unwrapEnvelope(obj: Fields): Fields | "malformed" | undefined {
   return typeof obj.status === "string" ? obj : undefined;
 }
 
-function parseNdjsonEnvelope(trimmed: string): Fields | undefined {
-  let last: Fields | undefined;
-  let streamError: string | undefined;
-  for (const rawLine of trimmed.split("\n")) {
-    const line = rawLine.trim();
-    if (!line.startsWith("{")) continue;
-    const obj = held(parseJson(line, fields, "envelope"));
-    if (obj === undefined) return undefined;
-    if (obj.event === "error") {
-      const message = streamErrorText(obj);
-      if (message !== undefined)
-        streamError =
-          streamError === undefined ? message : `${streamError} | ${message}`;
-      continue;
-    }
-    const unwrapped = unwrapEnvelope(obj);
-    if (unwrapped === "malformed") return undefined;
-    if (unwrapped !== undefined) last = unwrapped;
+interface StreamEnvelope {
+  last?: Fields;
+  error?: string;
+}
+
+/** Folds one NDJSON line into the stream; `false` when the line is malformed. */
+function foldLine(line: string, into: StreamEnvelope): boolean {
+  const obj = held(parseJson(line, fields, "envelope"));
+  if (obj === undefined) return false;
+  if (obj.event === "error") {
+    const message = streamErrorText(obj);
+    if (message !== undefined)
+      into.error =
+        into.error === undefined ? message : `${into.error} | ${message}`;
+    return true;
   }
-  if (streamError === undefined) return last;
-  if (last === undefined) return { status: "ERROR", error: streamError };
+  const unwrapped = unwrapEnvelope(obj);
+  if (unwrapped === "malformed") return false;
+  if (unwrapped !== undefined) into.last = unwrapped;
+  return true;
+}
+
+/** The terminal envelope, which a stream error event never leaves a success. */
+function withStreamError(stream: StreamEnvelope): Fields | undefined {
+  const { last, error } = stream;
+  if (error === undefined) return last;
+  if (last === undefined) return { status: "ERROR", error };
   const own = typeof last.error === "string" ? last.error : "";
   return {
     ...last,
     status: last.status === "SUCCESS" ? "ERROR" : last.status,
-    error: own === "" ? streamError : `${own} | ${streamError}`,
+    error: own === "" ? error : `${own} | ${error}`,
   };
+}
+
+function parseNdjsonEnvelope(trimmed: string): Fields | undefined {
+  const stream: StreamEnvelope = {};
+  for (const rawLine of trimmed.split("\n")) {
+    const line = rawLine.trim();
+    if (line.startsWith("{") && !foldLine(line, stream)) return undefined;
+  }
+  return withStreamError(stream);
+}
+
+/** The envelope of a whole-document object, or `undefined` when it is no object. */
+function wholeEnvelope(obj: Fields): Fields | undefined {
+  if (obj.event === "error") {
+    const message = streamErrorText(obj);
+    return message === undefined
+      ? undefined
+      : { status: "ERROR", error: message };
+  }
+  const unwrapped = unwrapEnvelope(obj);
+  return unwrapped === "malformed" ? undefined : unwrapped;
 }
 
 /**
@@ -656,16 +683,7 @@ function parseEnvelope(stdout: string): Fields | undefined {
   if (trimmed === "") return undefined;
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     const wholeObj = held(parseJson(trimmed, fields, "envelope"));
-    if (wholeObj !== undefined) {
-      if (wholeObj.event === "error") {
-        const message = streamErrorText(wholeObj);
-        return message === undefined
-          ? undefined
-          : { status: "ERROR", error: message };
-      }
-      const unwrapped = unwrapEnvelope(wholeObj);
-      return unwrapped === "malformed" ? undefined : unwrapped;
-    }
+    if (wholeObj !== undefined) return wholeEnvelope(wholeObj);
     if (!trimmed.includes("\n")) return undefined;
   }
   return parseNdjsonEnvelope(trimmed);
