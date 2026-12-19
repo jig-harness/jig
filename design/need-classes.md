@@ -25,7 +25,7 @@ there: the dispatcher's re-drives and recovery budget
 as a decision the tick carries out on a person's answer
 ([structured-answers.md § Every need framed](structured-answers.md#every-need-framed)),
 the structured answers sent from the dashboard, and the
-[steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md).
+[steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md).
 [ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md)
 records the steward's widened remit.
 
@@ -495,7 +495,7 @@ The steward reads a digest and proposes records; the next tick checks and
 applies them under its own guards
 ([ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md)).
 Its default remit stays the record kinds
-[the steward records chapter](https://github.com/jig-harness/jig/blob/main/plugin/protocol/steward-records.md) lists:
+[the steward records chapter](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md) lists:
 `rearm`, `resume`, `need`, `facet`, `order` and `cause`. A host may widen it with further record kinds. Each guard is read by
 the tick from the forge, the tracker and its own records, never from the
 steward's digest or its words:

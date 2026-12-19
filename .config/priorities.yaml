@@ -1,6 +1,6 @@
 # Jig repository priorities record (`priorities/v1`).
-# Read from `main` by the owner host's `jig dispatch` and validated against
-# plugin/CONFIGURATION.md#the-priorities-record.
+# Read from `main` by the owner host's `jig dispatch` on `main`'s release and
+# validated against plugin/CONFIGURATION.md#the-priorities-record.
 format: priorities/v1
 level: repository
 scope: jig-harness/jig
