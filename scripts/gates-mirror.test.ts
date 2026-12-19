@@ -55,7 +55,7 @@ test("only unheld mirrors without a confirmed verdict need a full runner", () =>
   expect(probe["timeout-minutes"]).toBe(5);
   expect(probe.permissions?.actions).toBe("read");
   expect(probe.outputs?.passed_run).toBe(
-    "${{ steps.probe.outputs.passed_run }}",
+    `\${{ steps.probe.outputs.passed_run }}`,
   );
   expect(probeStep).toHaveProperty("id", "probe");
   expect(gates.needs).toContain("mirror-runner");
