@@ -110,64 +110,52 @@ describe("what else the rules find", () => {
   const core = (source: string, more: Record<string, string> = {}) =>
     found(scratch({ "plugin/portable/core/unit.ts": source, ...more }));
 
-  test("a runtime global through the global object, bracketed or not", () => {
-    expect(
-      core(`export const a = globalThis.process;
+  test.each([
+    {
+      name: "a runtime global through the global object, bracketed or not",
+      source: `export const a = globalThis.process;
 export const b = globalThis["Bun"];
-export const c = self.Deno;`),
-    ).toEqual([
-      "plugin/portable/core/unit.ts:1 portability:runtime-global",
-      "plugin/portable/core/unit.ts:2 portability:runtime-global",
-      "plugin/portable/core/unit.ts:3 portability:runtime-global",
-    ]);
-  });
-
-  test("code a TypeScript enum or namespace runs is read", () => {
-    expect(
-      core(`export enum E { pid = process.pid }
+export const c = self.Deno;`,
+      lines: [1, 2, 3],
+    },
+    {
+      name: "code a TypeScript enum or namespace runs is read",
+      source: `export enum E { pid = process.pid }
 export namespace N { export const read = () => Bun.file("x"); }
 declare namespace D { const x: typeof process }
-export enum Fine { a = 1, process = 2 }`),
-    ).toEqual([
-      "plugin/portable/core/unit.ts:1 portability:runtime-global",
-      "plugin/portable/core/unit.ts:2 portability:runtime-global",
-    ]);
-  });
-
-  test("a chain of global-object names reaches the same globals", () => {
-    expect(
-      core(`export const a = globalThis.globalThis.process.env;
+export enum Fine { a = 1, process = 2 }`,
+      lines: [1, 2],
+    },
+    {
+      name: "a chain of global-object names reaches the same globals",
+      source: `export const a = globalThis.globalThis.process.env;
 export const b = globalThis["globalThis"]["Bun"].file("x");
 export const c = globalThis.globalThis;
-export const ok = globalThis.setTimeout;`),
-    ).toEqual([
-      "plugin/portable/core/unit.ts:1 portability:runtime-global",
-      "plugin/portable/core/unit.ts:2 portability:runtime-global",
-      "plugin/portable/core/unit.ts:3 portability:runtime-global",
-    ]);
-  });
-
-  test("import.meta is read only for a fixed portable property", () => {
-    expect(
-      core(`export const a = import.meta["d" + "ir"];
+export const ok = globalThis.setTimeout;`,
+      lines: [1, 2, 3],
+    },
+    {
+      name: "import.meta is read only for a fixed portable property",
+      source: `export const a = import.meta["d" + "ir"];
 const meta = import.meta;
 export const b = meta.dir;
-export const c = import.meta.url;`),
-    ).toEqual([
-      "plugin/portable/core/unit.ts:1 portability:runtime-global",
-      "plugin/portable/core/unit.ts:2 portability:runtime-global",
-    ]);
-  });
-
-  test("parameter properties and qualified import aliases run code", () => {
-    expect(
-      core(`export class C { constructor(public home = process.env.HOME) {} }
+export const c = import.meta.url;`,
+      lines: [1, 2],
+    },
+    {
+      name: "parameter properties and qualified import aliases run code",
+      source: `export class C { constructor(public home = process.env.HOME) {} }
 import file = Bun.file;
-export const read = () => file("x");`),
-    ).toEqual([
-      "plugin/portable/core/unit.ts:1 portability:runtime-global",
-      "plugin/portable/core/unit.ts:2 portability:runtime-global",
-    ]);
+export const read = () => file("x");`,
+      lines: [1, 2],
+    },
+  ])("$name", ({ source, lines }) => {
+    expect(core(source)).toEqual(
+      lines.map(
+        (line) =>
+          `plugin/portable/core/unit.ts:${line} portability:runtime-global`,
+      ),
+    );
   });
 
   test("an import equals binding named like a runtime global is a declared name", () => {
