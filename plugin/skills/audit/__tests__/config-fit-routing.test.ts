@@ -5,7 +5,7 @@
  */
 import { afterAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { lintTaxonomyText } from "../../file-issue/scripts/lib/taxonomy.ts";
+import { lintTaxonomyText } from "../../../shared/taxonomy/taxonomy.ts";
 import { render, type FitReport } from "../scripts/config-fit.ts";
 import { runScript, scratchRepo } from "./helpers.ts";
 

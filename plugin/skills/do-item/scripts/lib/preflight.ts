@@ -11,7 +11,7 @@
  * - 3 refuses, and the first line of its standard output is the reason;
  *   a second line that reads `kind: blockers` after trimming says the refusal is
  *   only for the item's open blockers, which a person's
- *   `--override-blockers` may clear (`blocker-override.ts`); an untagged
+ *   `--override-blockers` may clear (`shared/pickup/blocker-override.ts`); an untagged
  *   refusal never clears;
  * - any other exit, a command that cannot start, one still running past the
  *   deadline, or one writing too much output is a failed check, which
@@ -22,16 +22,19 @@
  * an error, so a misconfigured repository fails the claim instead of
  * running it unchecked.
  */
-import { isRecord } from "../../../../shared/guards.ts";
-import { JigError, type Outcome } from "../../../../shared/outcome.ts";
+import type { Outcome } from "../../../../shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../shared/proc.ts";
 import {
   defaultBranchSetting,
   oneLine,
   runRepoCommand,
 } from "../../../../shared/repo-command.ts";
-import type { ClaimResult } from "./claim.ts";
-import { doItemSection } from "./overlay.ts";
+import {
+  asCommand,
+  FIELD,
+  preflightCommandOf,
+} from "../../../../shared/pickup/preflight-command.ts";
+import type { ClaimResult } from "../../../../shared/pickup/claim.ts";
 
 import {
   DEFAULT_PREFLIGHT_TIMEOUT_SEC,
@@ -46,15 +49,6 @@ export {
   PREFLIGHT_REFUSAL_EXIT,
   PREFLIGHT_TIMEOUT_ENV,
 };
-const FIELD = "do_item.preflight_command";
-
-/** The `do_item` section holds a preflight setting that is not a command. */
-export class PreflightConfigError extends JigError<"invalid-preflight-command"> {
-  constructor(reason: string) {
-    super("invalid-preflight-command", reason);
-  }
-}
-
 export type PreflightResult =
   | { outcome: "proceed" }
   | {
@@ -71,30 +65,6 @@ export interface PreflightOverridden {
   outcome: "overridden";
   issue: string;
   reason: string;
-}
-
-/** A setting's value as a command; `null` for none, an error for anything else. */
-function asCommand(value: unknown, where: string): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string" || value.trim() === "")
-    throw new PreflightConfigError(
-      `${FIELD} must be a shell command (nonempty text)${where}`,
-    );
-  return value;
-}
-
-/**
- * The command a configuration sets, `null` when it sets none. A value
- * that is not a nonempty string is an error naming the field.
- */
-export function preflightCommandOf(
-  overlay: Record<string, unknown> | null,
-): string | null {
-  const section = doItemSection(overlay);
-  if (section === undefined || section === null) return null;
-  if (!isRecord(section))
-    throw new PreflightConfigError("do_item must be a mapping");
-  return asCommand(section.preflight_command, "");
 }
 
 /**

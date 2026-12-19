@@ -31,10 +31,10 @@ import {
 import { valueAt } from "../../../../shared/guards.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { attempt } from "../../../../shared/outcome.ts";
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import { readDriveState } from "./driver/rearm.ts";
-import { qualifyingOutcome } from "./outcome.ts";
-import { ghCall } from "./proc.ts";
+import { qualifyingOutcome } from "../../../../shared/drive/outcome.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { isPersonsComment } from "./provisional.ts";
 import { currentMs, parseMs } from "../../../../shared/time.ts";
 

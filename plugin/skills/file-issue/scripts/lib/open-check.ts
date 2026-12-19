@@ -12,17 +12,21 @@
  * issue is reported and left alone, as is one already in triage or closed.
  */
 
-import { trackerCommentTrust } from "../../../do-item/scripts/lib/tracker/comment-author.ts";
+import { trackerCommentTrust } from "../../../../shared/tracker/comment-author.ts";
 import { currentMs } from "../../../../shared/time.ts";
-import { familyRequired, missingRequired, SIZE_GROUP } from "./validate.ts";
-import type { Taxonomy } from "./taxonomy.ts";
+import {
+  familyRequired,
+  missingRequired,
+  SIZE_GROUP,
+} from "../../../../shared/taxonomy/validate.ts";
+import type { Taxonomy } from "../../../../shared/taxonomy/taxonomy.ts";
 import {
   type Facet,
   FACETS,
   type PoolIssue,
   type Tracker,
   TrackerRequestError,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import {
   type Clock,
   pacedWriter,

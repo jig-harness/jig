@@ -8,15 +8,18 @@ import {
   pastReleasedSkips,
   requirementsWithoutRun,
 } from "../ci-hold.ts";
-import { type CiPolicy, ciPolicy } from "../ci-policy.ts";
+import {
+  type CiPolicy,
+  ciPolicy,
+} from "../../../../../shared/drive/ci-policy.ts";
 import { exitOnProof, unreadable } from "../ci-proof.ts";
-import { fail, isGitSha } from "../cli.ts";
+import { fail, isGitSha } from "../../../../../shared/drive/cli.ts";
 import {
   type ListingCutShort,
   listingCutShort,
   slurpCheckRuns,
 } from "../paged-read.ts";
-import { ghCall } from "../proc.ts";
+import { ghCall } from "../../../../../shared/drive/proc.ts";
 import {
   attributeStatuses,
   checkRunListing,

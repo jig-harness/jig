@@ -18,7 +18,7 @@
  * | `unknown` | anything else, a child that never started included, whose error is quoted |
  */
 import { redactReportText } from "../../../../shared/closing-report.ts";
-import { run } from "./proc.ts";
+import { run } from "../../../../shared/drive/proc.ts";
 
 export type PushFailureKind =
   | "timeout"

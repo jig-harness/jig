@@ -15,13 +15,13 @@ import {
   type CiHoldDiagnosis,
   type CiHoldEvidence,
 } from "./ci-hold-diagnosis.ts";
-import { holdLabelPolicy } from "./ci-policy.ts";
+import { holdLabelPolicy } from "../../../../shared/drive/ci-policy.ts";
 import {
   ciHoldTransitions,
   ownsHeldTransition,
   parsePrSnapshot,
 } from "./ci-hold.ts";
-import { verifyCheckoutIsPrHead } from "./base-drift.ts";
+import { verifyCheckoutIsPrHead } from "../../../../shared/drive/base-drift.ts";
 import { readTimeline } from "./pr-timeline.ts";
 import {
   type RunResult,
@@ -30,7 +30,7 @@ import {
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   unconcludedGitOpMarker,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 import { leaseRefsFor, readLease } from "./state/lease.ts";
 import type { DriveState } from "./state/schema.ts";
 import { type Ledger, newerClaim } from "./state/ledger.ts";

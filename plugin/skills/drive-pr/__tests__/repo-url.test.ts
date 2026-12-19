@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { repoOfUrl } from "../scripts/lib/repo-url.ts";
+import { repoOfUrl } from "../../../shared/drive/repo-url.ts";
 
 test("only a supported scheme on the forge host names a repository", async () => {
   expect(

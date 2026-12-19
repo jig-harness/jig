@@ -6,8 +6,8 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { conn, issueNode, oneIssue } from "./github-fixtures.ts";
 import { footprintOperations } from "../scripts/lib/footprint-ops.ts";
-import { trackerFootprints } from "../scripts/lib/tracker/footprints.ts";
-import type { Issue } from "../scripts/lib/tracker/port.ts";
+import { trackerFootprints } from "../../../shared/tracker/footprints.ts";
+import type { Issue } from "../../../shared/tracker/port.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
 
 function harness(

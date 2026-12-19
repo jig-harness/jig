@@ -28,7 +28,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { optionalOverlayString } from "./overlay.ts";
+import { optionalOverlayString } from "../../../../shared/drive/overlay.ts";
 import { isCalendarDate } from "../../../../shared/time.ts";
 
 /** The default baseline document, repository-relative. */

@@ -27,10 +27,7 @@ import { resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
 import { shareForChild } from "../../shared/outbound/budget.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
-import {
-  run as runProcess,
-  tsArgv,
-} from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { run as runProcess, tsArgv } from "../../shared/drive/proc.ts";
 import { parseRates } from "../../skills/resolve-conflicts/scripts/lib/rates.ts";
 import { takeRatesLock, stateRoot } from "../receipts.ts";
 import {

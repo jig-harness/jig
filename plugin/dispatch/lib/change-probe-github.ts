@@ -45,7 +45,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghCall } from "../../shared/drive/proc.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { probeForgeOwner } from "../../shared/outbound/github-budget.ts";
 import { githubToken } from "../../shared/outbound/github-credential.ts";

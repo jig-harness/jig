@@ -2,7 +2,7 @@
 /**
  * Derive an issue's work type, and the depth its row gives, from the issue
  * JSON `get_issue.ts` prints and the consumer's configuration
- * (`issue_tracker.types`, `do_item.work_types`; `lib/work-types.ts`).
+ * (`issue_tracker.types`, `do_item.work_types`; `shared/pickup/work-types.ts`).
  *
  * The steps, first answer wins:
  *   1. the issue's type (its type facet, `type`: a type of the label
@@ -39,13 +39,13 @@ import {
   withSource,
 } from "../../../shared/consumer.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import { baseBranch } from "../../drive-pr/scripts/lib/overlay.ts";
-import { detectTitleFormat } from "../../drive-pr/scripts/lib/pr-conventions.ts";
+import { baseBranch } from "../../../shared/drive/overlay.ts";
+import { detectTitleFormat } from "../../../shared/drive/pr-conventions.ts";
 import {
   parsePrPolicy,
   type TitleFormat,
-} from "../../drive-pr/scripts/lib/pr-policy.ts";
-import { parseArgs, runEntry } from "./lib/cli.ts";
+} from "../../../shared/drive/pr-policy.ts";
+import { parseArgs, runEntry } from "../../../shared/pickup/cli.ts";
 import {
   type DepthRow,
   depthOf,
@@ -53,7 +53,7 @@ import {
   UNKNOWN_TYPE,
   type WorkTypes,
   workTypeOf,
-} from "./lib/work-types.ts";
+} from "../../../shared/pickup/work-types.ts";
 
 /** The Conventional Commits types that name a work type. */
 export const PREFIX_TYPES: Readonly<Record<string, string>> = {

@@ -22,7 +22,7 @@ import {
   renewPickup,
   withFileLock,
   writePickup,
-} from "../scripts/lib/intent-chain-pickup.ts";
+} from "../../../shared/pickup/intent-chain-pickup.ts";
 import {
   exceptOnWindows,
   skipsOnWindows,
@@ -254,7 +254,7 @@ describe("immutable pickup sources", () => {
     expect(made.exitCode, made.stderr.toString()).toBe(0);
     const helper = join(
       import.meta.dir,
-      "../scripts/lib/intent-chain-pickup.ts",
+      "../../../shared/pickup/intent-chain-pickup.ts",
     );
     const script = `import { readPickup } from ${JSON.stringify(helper)};
       try { readPickup(${JSON.stringify(dir)}, ${JSON.stringify(token)}); }

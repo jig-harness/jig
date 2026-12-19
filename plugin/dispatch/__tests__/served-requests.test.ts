@@ -13,11 +13,11 @@ import type { ServedViews } from "../lib/sources/served-reads.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { linearTracker } from "../../skills/do-item/scripts/lib/tracker/linear.ts";
-import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
-import { defaultFacets } from "../../skills/do-item/scripts/lib/tracker/facets/config.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
+import { linearTracker } from "../../shared/tracker/linear.ts";
+import { parseTrackerConfig } from "../../shared/tracker/config.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
+import { defaultFacets } from "../../shared/tracker/facets/config.ts";
 import { FakeLinear } from "./served-linear-fake.ts";
 
 function nativeSource(

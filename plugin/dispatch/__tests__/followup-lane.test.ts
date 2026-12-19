@@ -36,7 +36,7 @@ import type {
 import type { LaunchRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { tickMarker } from "../lib/followup-marker.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import {
   ledgerComment,
   mergedPr,

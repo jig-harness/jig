@@ -14,7 +14,7 @@ import {
 } from "../../../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../../../shared/outbound/github.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
-import { ghCall, ghRepoEnv } from "./proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../shared/drive/proc.ts";
 import type { CommentLike } from "./answer-forms.ts";
 
 const THREAD_FIELDS =

@@ -20,7 +20,7 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease";
-import { LISTING_PAGE } from "../scripts/lib/trusted-automation";
+import { LISTING_PAGE } from "../../../shared/drive/trusted-automation";
 import {
   binDir,
   type Fixture,

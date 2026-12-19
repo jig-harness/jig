@@ -27,7 +27,7 @@ import {
   LAUNCH_CLAIM,
   launchClaim,
 } from "../../shared/records/launch-claims.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
 import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { recordExit } from "../lib/launches.ts";

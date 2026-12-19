@@ -15,11 +15,11 @@ import { ambiguousClaimReason } from "../../../shared/pickup-refusal.ts";
 import { closeStateDb, stateDb } from "../../../dispatch/lib/state.ts";
 import { thisHost } from "../../../shared/liveness.ts";
 import { currentIso } from "../../../shared/time.ts";
-import { claimLockKey } from "../scripts/lib/claim-lock.ts";
+import { claimLockKey } from "../../../shared/pickup/claim-lock.ts";
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../scripts/lib/claim-marker.ts";
+} from "../../../shared/pickup/claim-marker.ts";
 import { cli } from "./claim-cli.ts";
 
 test("uses the resolved tracker namespace in a claim lock key", () => {

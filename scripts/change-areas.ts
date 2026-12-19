@@ -21,7 +21,7 @@ import {
   catalogProblems as schemaProblems,
   type FieldExtensions,
   readCatalogFile,
-} from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   generatedProblems,
   graphProblems,
@@ -32,7 +32,7 @@ import {
   applyImpliedClosure,
   defaultGitRunner,
   matchSeedAreas,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
 import {
   ciAreas,
   ciMatrix,
@@ -58,7 +58,7 @@ export const CATALOG = ".config/change-areas.yaml";
 /** The fields Jig's catalog adds to the shipped schema. */
 const FIELDS: FieldExtensions = {
   area: { reviewRisk: ["high"] },
-  validation: { separateSuite: "boolean" },
+  validation: { separateSuite: "boolean", narrowReach: "boolean" },
 };
 
 export interface Area extends SharedArea {
@@ -206,7 +206,7 @@ export function planChange(
     validation,
     ctx.changedFiles,
     doc,
-    (dirs) => countTestFiles(testFiles, dirs),
+    (dirs, skipped) => countTestFiles(testFiles, dirs, skipped),
     reach,
   );
   const areas = ciAreas(resolution.areas, validation, doc, reach, matrix);

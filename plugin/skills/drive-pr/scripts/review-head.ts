@@ -6,8 +6,8 @@ import {
   reviewerEvidence,
   reviewerExpected,
   reviewerLabel,
-} from "./lib/overlay.ts";
-import { ghCall } from "./lib/proc.ts";
+} from "../../../shared/drive/overlay.ts";
+import { ghCall } from "../../../shared/drive/proc.ts";
 import {
   checkRunsFor,
   reviewerRun,

@@ -20,8 +20,11 @@ import {
   hasExecutionPlanHeading,
   hasPlannerStamp,
   readExecutionPlan,
-} from "./execution-plan.ts";
-import { type Tracker, TrackerRequestError } from "./tracker/port.ts";
+} from "../../../../shared/pickup/execution-plan.ts";
+import {
+  type Tracker,
+  TrackerRequestError,
+} from "../../../../shared/tracker/port.ts";
 
 export interface PlanBlocks {
   /** The plan has a block to read. */

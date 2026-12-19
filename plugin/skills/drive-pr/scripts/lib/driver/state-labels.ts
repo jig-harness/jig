@@ -26,7 +26,7 @@
  * The same write carries the projection's tracker output where the
  * repository names `issue_tracker.states.blocked`: a stop with only parked
  * work left moves the items the pull request links to `blocked`, and the
- * arm returns them to the state they left (`do-item/scripts/lib/blocked-move.ts`),
+ * arm returns them to the state they left (`shared/pickup/blocked-move.ts`),
  * under the same rules: best effort, only where the tracker disagrees,
  * never on a pull request carrying `hold` or `held`.
  */
@@ -58,10 +58,10 @@ import {
   type BlockedPr,
   blockedLine,
   projectBlocked,
-} from "../../../../do-item/scripts/lib/blocked-move.ts";
-import { issueKeysOf } from "../../../../do-item/scripts/lib/tracker/keys.ts";
-import { openTracker } from "../../../../do-item/scripts/lib/tracker/index.ts";
-import { ownTrackerConfig } from "../../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../../shared/pickup/blocked-move.ts";
+import { issueKeysOf } from "../../../../../shared/tracker/keys.ts";
+import { openTracker } from "../../../../../shared/tracker/index.ts";
+import { ownTrackerConfig } from "../../../../../shared/tracker/config.ts";
 import { forge } from "../state/ledger-forge.ts";
 import { driveStopClass } from "../status/exit-classes.ts";
 import { DRIVE_EXIT, driveExitName } from "../status/terminal-states.ts";

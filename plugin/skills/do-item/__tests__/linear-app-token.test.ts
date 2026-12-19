@@ -27,8 +27,8 @@ import {
   LINEAR_TOKEN_URL,
   renewalMarginMs,
   TOKEN_OPERATION,
-} from "../scripts/lib/tracker/linear-app-token.ts";
-import type { LinearAppSettings } from "../scripts/lib/tracker/linear-settings.ts";
+} from "../../../shared/tracker/linear-app-token.ts";
+import type { LinearAppSettings } from "../../../shared/tracker/linear-settings.ts";
 
 const SETTINGS: LinearAppSettings = {
   clientId: "op://vault/linear-app/client-id",

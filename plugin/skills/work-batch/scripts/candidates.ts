@@ -47,17 +47,14 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { runMain } from "../../../shared/cli.ts";
 import { Defect } from "../../../shared/errors.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
-import { parseArgs } from "../../do-item/scripts/lib/cli.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOrNull } from "../../do-item/scripts/lib/tracker/keys.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { issueKeysOrNull } from "../../../shared/tracker/keys.ts";
+import type { PoolIssue, Tracker } from "../../../shared/tracker/port.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
-} from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../shared/change-areas/change-areas-catalog.ts";
 import { matchesGlob } from "../../../shared/glob.ts";
 import {
   batchableSizeOf,

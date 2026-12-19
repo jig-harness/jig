@@ -38,7 +38,10 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
 import { withPassDeadline } from "../pass-command.ts";
-import type { RunOptions, RunResult } from "../proc.ts";
+import type {
+  RunOptions,
+  RunResult,
+} from "../../../../../shared/drive/proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";

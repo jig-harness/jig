@@ -11,7 +11,10 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { alertNumberOf, summarizeAlert } from "../scripts/lib/code-scanning.ts";
+import {
+  alertNumberOf,
+  summarizeAlert,
+} from "../../../shared/review-threads/code-scanning.ts";
 import {
   type Fixture,
   runScript,

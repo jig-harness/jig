@@ -2,22 +2,22 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { openTracker } from "../scripts/lib/tracker/index.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import { gitHubClient } from "../scripts/lib/tracker/github/client.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { gitHubTracker } from "../scripts/lib/tracker/github/tracker.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { gitHubClient } from "../../../shared/tracker/github/client.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { gitHubTracker } from "../../../shared/tracker/github/tracker.ts";
 import {
   homeRepo,
   parseRef,
   repoFromRemote,
-} from "../scripts/lib/tracker/github/refs.ts";
+} from "../../../shared/tracker/github/refs.ts";
 import {
   GitHubApiError,
   httpTransport,
   unwrapResponse,
-} from "../scripts/lib/tracker/github/transport.ts";
+} from "../../../shared/tracker/github/transport.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -165,7 +165,14 @@ describe("issue_tracker.github", () => {
       };
       const cwd = repo("cwd", "https://github.com/acme/cwd.git");
       const consumer = repo("consumer", "https://github.com/acme/consumer.git");
-      const modules = join(import.meta.dir, "..", "scripts", "lib", "tracker");
+      const modules = join(
+        import.meta.dir,
+        "..",
+        "..",
+        "..",
+        "shared",
+        "tracker",
+      );
       const r = Bun.spawnSync(
         [
           process.execPath,
@@ -360,8 +367,9 @@ describe("GitHub transport", () => {
       const transport = join(
         import.meta.dir,
         "..",
-        "scripts",
-        "lib",
+        "..",
+        "..",
+        "shared",
         "tracker",
         "github",
         "transport.ts",

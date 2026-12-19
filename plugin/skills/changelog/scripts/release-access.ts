@@ -67,9 +67,9 @@ import { fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
-import { banner } from "./banner.ts";
-import { integrationBranch } from "./branches.ts";
-import { loadResolved } from "./config.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
+import { integrationBranch } from "../../../shared/changelog/branches.ts";
+import { loadResolved } from "../../../shared/changelog/config.ts";
 import {
   type BypassActor,
   combine,
@@ -83,9 +83,9 @@ import {
   type Source,
   sourceOf,
 } from "./github-rules.ts";
-import { type Hosting, hostingFor } from "./hosting.ts";
-import { tryGit } from "./notes-dir.ts";
-import { parseRemote } from "./remote.ts";
+import { type Hosting, hostingFor } from "../../../shared/changelog/hosting.ts";
+import { tryGit } from "../../../shared/changelog/notes-dir.ts";
+import { parseRemote } from "../../../shared/changelog/remote.ts";
 
 type Env = Record<string, string | undefined>;
 type Mode = "direct" | "pull-request";

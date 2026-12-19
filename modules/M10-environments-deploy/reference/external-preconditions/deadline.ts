@@ -3,7 +3,7 @@ import type {
   GhApi,
   GhResult,
 } from "../../../../plugin/skills/changelog/scripts/github-rules.ts";
-import { gitEnv } from "../../../../plugin/skills/changelog/scripts/notes-dir.ts";
+import { gitEnv } from "../../../../plugin/shared/changelog/notes-dir.ts";
 
 /** When each live operation signal's deadline falls, on `performance.now()`. */
 const dues = new WeakMap<AbortSignal, number>();

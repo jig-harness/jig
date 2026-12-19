@@ -57,12 +57,18 @@ import {
   reconcileStanding,
 } from "./lib/announce-ready.ts";
 import { parsePrSnapshot } from "./lib/ci-hold.ts";
-import { ciHoldLabelSetting } from "./lib/overlay.ts";
+import { ciHoldLabelSetting } from "../../../shared/drive/overlay.ts";
 import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 
 /** How messages name the repository's CI-hold label. */
 const holdName = (): string => ciHoldLabelSetting() ?? "CI hold";
-import { fail, isDigits, readStdinAll, runMain, short } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  readStdinAll,
+  runMain,
+  short,
+} from "../../../shared/drive/cli.ts";
 import { reviewedClaim } from "./lib/status/reviewed-sha.ts";
 import { DRIVE_EXIT } from "./lib/status/terminal-states.ts";
 import {
@@ -73,7 +79,7 @@ import {
   resolvePr,
   run,
   tsArgv,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));

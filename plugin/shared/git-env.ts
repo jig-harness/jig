@@ -17,7 +17,7 @@
  *
  * ONE list and ONE scrubber, here, rather than a copy per entrypoint: a fix
  * that reaches one copy leaves every other copy open to the hazard it closed.
- * `proc.ts` and drive-pr's `lib/proc.ts` re-export them; the forge client's
+ * `proc.ts` and `drive/proc.ts` re-export them; the forge client's
  * governance, which `proc.ts` itself loads, imports them from here.
  */
 export const GIT_LOCATION_VARS = [

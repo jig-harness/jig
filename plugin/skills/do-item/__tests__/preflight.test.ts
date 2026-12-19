@@ -6,11 +6,8 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  preflightClaim,
-  preflightCommandOf,
-  runPreflight,
-} from "../scripts/lib/preflight.ts";
+import { preflightClaim, runPreflight } from "../scripts/lib/preflight.ts";
+import { preflightCommandOf } from "../../../shared/pickup/preflight-command.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 const ROOT = process.cwd();

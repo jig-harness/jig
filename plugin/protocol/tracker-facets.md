@@ -52,7 +52,7 @@ or, with no taxonomy, its
 takes a type or a size it does not know as a value of the repository's, not
 as an error.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_TABLE -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_TABLE -->
 
 | Name | Meaning |
 | --- | --- |
@@ -68,7 +68,7 @@ A priority is a number on the interface and a name in the configuration,
 where a value map or a label list names each priority by its name. A reader
 that meets a number this table does not list reads it as no priority.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#PRIORITIES,NO_PRIORITY -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#PRIORITIES,NO_PRIORITY -->
 
 | Number | Configuration name | Meaning |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ that value and the first is written; only Linear's `native` priority takes
 no list, since its numbers are Linear's own. No name may stand for two
 values.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_STORES -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_STORES -->
 
 | Name | Meaning |
 | --- | --- |
@@ -114,7 +114,7 @@ field; on GitHub Issues, each facet where detection finds it, in labels
 when a setting names its labels or any issue carries one. The full rules
 are in [the configuration reference](../CONFIGURATION.md#issue_tracker).
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#ADAPTER_FACET_STORES -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#ADAPTER_FACET_STORES -->
 
 | Adapter | Facet | `native` | `field` | `label` |
 | --- | --- | --- | --- | --- |
@@ -143,7 +143,7 @@ answers or the configuration names a store. A reader that meets a reason
 this table does not list shows the store as reported and decides nothing
 from the reason.
 
-<!-- protocol:generated source=plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts#FACET_STORE_REASONS -->
+<!-- protocol:generated source=plugin/shared/tracker/facets/facet-values.ts#FACET_STORE_REASONS -->
 
 | Why | Meaning |
 | --- | --- |

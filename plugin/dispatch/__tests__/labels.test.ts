@@ -17,7 +17,7 @@ import {
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { recordExit } from "../lib/launches.ts";
 import { REARM_REQUEST } from "../lib/rearm-binding.ts";

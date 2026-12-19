@@ -1,6 +1,6 @@
 /** A deliberate stop may terminate only ownership that its recovery can publish. */
 import { readConfig } from "../../../../../shared/consumer.ts";
-import { localSection } from "../../../../do-item/scripts/lib/dispatch-section.ts";
+import { localSection } from "../../../../../shared/pickup/dispatch-section.ts";
 import { commandLabel } from "../../../../../shared/pr-labels/projection.ts";
 import type { ClaimDiag } from "../claim.ts";
 import { worktreePathKey } from "./actor.ts";

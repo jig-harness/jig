@@ -15,7 +15,7 @@ import {
   rearmsFromSnapshot,
 } from "../scripts/lib/fleet-health-rearms.ts";
 import * as forge from "../scripts/lib/state/ledger-forge.ts";
-import * as proc from "../scripts/lib/proc.ts";
+import * as proc from "../../../shared/drive/proc.ts";
 import type { RestSpendGate } from "../scripts/lib/fleet-health-budget.ts";
 import * as trusted from "../../../shared/trusted-authors.ts";
 import {

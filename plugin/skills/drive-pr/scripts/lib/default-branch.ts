@@ -15,7 +15,7 @@ import {
 } from "../../../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../../../shared/outbound/github.ts";
 import { currentMs } from "../../../../shared/time.ts";
-import { ghCall, ghRepoEnv } from "./proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../shared/drive/proc.ts";
 
 /** One repository as a read of its default branch names it. */
 export interface ForgeRepo {

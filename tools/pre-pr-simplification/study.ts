@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../plugin/shared/cli.ts";
-import { LensConfigError } from "../../plugin/skills/review/scripts/lens-file.ts";
+import { LensConfigError } from "../../plugin/shared/review-lenses/lens-file.ts";
 import { selectSample } from "./cases.ts";
 import { readExplanations, readFindings } from "./findings.ts";
 import {

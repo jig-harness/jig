@@ -5,8 +5,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { getIssue } from "../scripts/get_issue.ts";
-import { numberKeys, teamKeys } from "../scripts/lib/tracker/keys.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 
 /** A tracker that has no issue and records the keys it was asked for. */
 function emptyTracker(asked: string[]): Tracker {

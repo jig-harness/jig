@@ -14,7 +14,7 @@ import {
   DEFAULT_POST_MERGE,
   parsePostMerge,
   postMergeTarget,
-} from "../scripts/lib/post-merge.ts";
+} from "../../../shared/pickup/post-merge.ts";
 
 describe("parsePostMerge", () => {
   it("defaults to done with no closer", () => {

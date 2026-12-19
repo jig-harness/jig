@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import type { PoolIssue } from "../scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../shared/tracker/port.ts";
 import { itemStates, parseItemKeys, UsageError } from "../scripts/tracker.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "tracker.ts");

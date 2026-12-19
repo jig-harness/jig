@@ -1,9 +1,6 @@
 /** Per-epic ceremony and progress accounting, bounded to the report window. */
 import type { FleetHealthConfig } from "./fleet-health-config.ts";
-import type {
-  IssueFact,
-  WindowSpec,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { IssueFact, WindowSpec } from "../../../../shared/tracker/port.ts";
 import {
   type EpicRecognition,
   isEpic,

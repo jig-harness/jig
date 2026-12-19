@@ -56,8 +56,8 @@ import {
   restSpendReserve,
 } from "./lib/fleet-health-budget.ts";
 import { calendarDate } from "./defect-escape.ts";
-import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
-import { ghCall } from "./lib/proc.ts";
+import { fail, positiveIntArg, runMain } from "../../../shared/drive/cli.ts";
+import { ghCall } from "../../../shared/drive/proc.ts";
 import { postSuspicions } from "./lib/fleet-health-post.ts";
 import {
   buildReport,
@@ -108,7 +108,7 @@ import {
 import { mapLimit } from "./fractal-metrics.ts";
 import { computeLoopMetrics, roundTimes } from "./lib/metrics.ts";
 import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
-import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 
 const DAY_MS = 86_400_000;

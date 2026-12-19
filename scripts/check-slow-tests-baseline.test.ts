@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { renamesSince } from "./check-slow-tests-baseline.ts";
+import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
 
 const SCRIPT = join(import.meta.dir, "check-slow-tests-baseline.ts");
@@ -74,16 +74,57 @@ function initRepo(
   return root;
 }
 
+/**
+ * The test process's environment without the enclosing repository's CI
+ * comparison settings. Each test supplies the settings for its fixture.
+ */
+function withoutComparisonEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const {
+    GITHUB_BASE_REF: _baseRef,
+    GITHUB_EVENT_NAME: _name,
+    GITHUB_EVENT_PATH: _path,
+    [BASE_ENV]: _base,
+    ...rest
+  } = env;
+  return rest;
+}
+
 function runCheck(
   root: string,
   extraArgs: string[] = ["--base", "main"],
   env: Record<string, string | undefined> = {},
+  parentEnv = process.env,
 ) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...extraArgs, root], {
-    env: { ...withoutLeakyGitEnv(process.env), ...env },
+    env: { ...withoutComparisonEnv(withoutLeakyGitEnv(parentEnv)), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
+}
+
+// On main, a file gets a body and moves twice. Each hop keeps most of the file,
+// but the first and last paths share too little for one rename detection to
+// pair them.
+function renameTwiceOnMain(root: string): void {
+  const lines = (replaced: number[]) =>
+    Array.from({ length: 10 }, (_, line) =>
+      replaced.includes(line)
+        ? `export const changed${line} = ${line};\n`
+        : `export const original${line} = ${line};\n`,
+    ).join("");
+  git(root, ["checkout", "main"]);
+  write(root, "tests/a.test.ts", lines([]));
+  git(root, ["commit", "-am", "give the file a body"]);
+  git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
+  write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "first move"]);
+  git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
+  write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "second move"]);
 }
 
 describe("check-slow-tests-baseline", () => {
@@ -161,6 +202,140 @@ files:
 
     write(root, SLOW_TESTS_BASELINE_FILE, "version: 1\nfiles: []\n");
     expectSpawnExit(runCheck(root), 0, "empty baseline passes");
+  });
+
+  test("an entry follows its file through a rename on the branch", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "uncommitted move keeps its entry");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "move"]);
+    expectSpawnExit(runCheck(root), 0, "committed move keeps its entry");
+  });
+
+  test("an entry follows its file through a rename the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    git(root, ["checkout", "main"]);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    git(root, ["commit", "-m", "move without the baseline"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "the base's move keeps its entry");
+
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+  - path: tests/b.test.ts
+    issue: "#101"
+    reason: "Newly added slow file."
+`,
+    );
+    const added = runCheck(root);
+    expectSpawnExit(added, 1, "a move does not admit another file");
+    expect(added.stderr.toString()).toContain(
+      "tests/b.test.ts was added to the slow-tests baseline",
+    );
+    expect(added.stderr.toString()).not.toContain("tests/moved/a.test.ts was");
+  });
+
+  test("an entry follows its file through two renames the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    renameTwiceOnMain(root);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved-twice.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(
+      runCheck(root),
+      0,
+      "the entry follows both of the base's moves",
+    );
+  });
+
+  test("a file created at a path an entry passed through does not inherit it", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    renameTwiceOnMain(root);
+    write(root, "tests/moved-once.test.ts", "export const other = 1;\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "a different file at the old path"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved-twice.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+  - path: tests/moved-once.test.ts
+    issue: "#101"
+    reason: "A different file."
+`,
+    );
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "the intermediate path is not inherited");
+    expect(result.stderr.toString()).toContain(
+      "tests/moved-once.test.ts was added to the slow-tests baseline",
+    );
+    expect(result.stderr.toString()).not.toContain(
+      "tests/moved-twice.test.ts was",
+    );
   });
 
   test("introducing the baseline when absent on the base branch passes", () => {
@@ -654,11 +829,41 @@ describe("check-slow-tests-baseline loosening", () => {
     const message =
       "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
     const root = addedEntryRepo(message);
-    expectSpawnExit(
-      runCheck(root),
-      1,
-      "outside a push event the last paragraph decides",
+    git(root, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(root, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    const event = join(root, "event.json");
+    // A leaked push name selects the event parser. A leaked path alone
+    // selects the event's default branch instead of origin/HEAD. A leaked
+    // pull request base takes precedence over either default.
+    writeFileSync(
+      event,
+      JSON.stringify({
+        before: "0".repeat(40),
+        repository: { default_branch: "feature" },
+      }),
     );
+    const inherited = runCheck(
+      root,
+      [],
+      {},
+      {
+        ...process.env,
+        GITHUB_BASE_REF: "outer-base",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_EVENT_PATH: event,
+        [BASE_ENV]: "origin/outer-base",
+      },
+    );
+    expectSpawnExit(
+      inherited,
+      1,
+      "inherited CI settings cannot change the comparison",
+    );
+    expect(inherited.stderr.toString()).toContain("tests/b.test.ts");
     expectSpawnExit(
       runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
       0,

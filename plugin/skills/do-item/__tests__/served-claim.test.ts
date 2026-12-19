@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import {
   claimServedIssue,
   servedClaimStillStands,
-} from "../scripts/lib/served-claim.ts";
-import type { Tracker, TrackerUser } from "../scripts/lib/tracker/port.ts";
-import { assignVerified } from "../scripts/lib/tracker/assign-verified.ts";
+} from "../../../shared/pickup/served-claim.ts";
+import type { Tracker, TrackerUser } from "../../../shared/tracker/port.ts";
+import { assignVerified } from "../../../shared/tracker/assign-verified.ts";
 
 const person: TrackerUser = { id: "person", name: "dana" };
 

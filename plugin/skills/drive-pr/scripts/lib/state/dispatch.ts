@@ -4,8 +4,8 @@ import {
   printCliErr,
   readStdinAll,
   writeCliStdout,
-} from "../cli.ts";
-import { resolvePr } from "../proc.ts";
+} from "../../../../../shared/drive/cli.ts";
+import { resolvePr } from "../../../../../shared/drive/proc.ts";
 import { resolveActor } from "./actor.ts";
 import {
   bumpAttemptCommand,

@@ -7,22 +7,22 @@
 import { describe, expect, it } from "bun:test";
 import { cli, FIXTURE } from "./claim-cli.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { type ClaimTracker, claimIssue } from "../scripts/lib/claim.ts";
+import { type ClaimTracker, claimIssue } from "../../../shared/pickup/claim.ts";
 import {
   claimMarkerBody,
   readClaimMarker,
   readClaimOutcome,
-} from "../scripts/lib/claim-marker.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/pickup/claim-marker.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 import {
   type StateNames,
   stateNameIn,
   type TrackerUser,
-} from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import {
   conn,
   gitHub,

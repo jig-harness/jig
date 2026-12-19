@@ -15,7 +15,7 @@ import {
   parseField,
   sourceOf,
 } from "../config-layers.ts";
-import { trackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { trackerConfig } from "../tracker/config.ts";
 import {
   configSource,
   readConfig,

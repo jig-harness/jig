@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentAutonomy } from "../../../shared/autonomy.ts";
-import { fail, readStdinAll, runMain } from "./lib/cli.ts";
+import { fail, readStdinAll, runMain } from "../../../shared/drive/cli.ts";
 import { threadComments } from "./lib/driver/rearm.ts";
 import {
   isProvisionalReply,
@@ -53,8 +53,13 @@ import {
   PROVISIONAL_OUTCOMES,
   PROVISIONAL_TOKEN,
   qualifyingOutcome,
-} from "./lib/outcome.ts";
-import { helperTimeoutSeconds, resolvePr, run, tsArgv } from "./lib/proc.ts";
+} from "../../../shared/drive/outcome.ts";
+import {
+  helperTimeoutSeconds,
+  resolvePr,
+  run,
+  tsArgv,
+} from "../../../shared/drive/proc.ts";
 import { runResolveThread } from "./lib/rrc-scripts.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { standsOnProvisionalReply } from "./lib/provisional.ts";

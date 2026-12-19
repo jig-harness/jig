@@ -6,8 +6,11 @@
  */
 import { resolve } from "node:path";
 import { withIsolatedForgeLimit } from "../../../../shared/outbound/forge-limit-seen.ts";
-import { type InProcessCliOptions, runCliInProcess } from "./cli.ts";
-import { type RunResult, run, tsArgv } from "./proc.ts";
+import {
+  type InProcessCliOptions,
+  runCliInProcess,
+} from "../../../../shared/drive/cli.ts";
+import { type RunResult, run, tsArgv } from "../../../../shared/drive/proc.ts";
 
 export interface InProcessScriptOptions extends InProcessCliOptions {
   scriptPath?: string;

@@ -1,4 +1,66 @@
-# Independent Hub recovery log
+# Hosted Hub
+
+A webhook must never reach a host operation, even when a proxy forwards it
+to the wrong socket. The Hub binds a separate server for each audience and
+selects routes from the [protocol bindings](../protocol/src/bindings/).
+The existing plugin remains the production writer.
+
+## Starting the server
+
+Import `startHub` from `@jig/hub/server` in the workspace or from the
+installed `main.js`. Importing the module opens no sockets. The caller
+supplies the addresses, [Hub instance](../../GLOSSARY.md#hub-instance),
+signing key, authentication adapters and operation handlers. Before calling
+it, the supervisor must measure the installed package independently of the
+approved package digest, supply the digest of the verified release manifest,
+read the database schema version and verify the local and external recovery
+checkpoints and quarantine status. Startup compares that evidence before
+binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
+with a running server in `value` on success or a `failure` with `code` and
+`reason`. A bind failure closes every listener opened during that startup.
+Stop the instance before changing its
+[recovery epoch](../../GLOSSARY.md#recovery-epoch).
+
+Keep the host socket behind an ingress that preserves the signed authority,
+path and query and rejects duplicate security fields before combining them.
+See the [adapter trial](../../design/hub-stack/application/README.md#can-the-server-see-the-original-request-target)
+and [wire protocol](../../design/hub-protocol/README.md). The host credential
+adapter must use the active enrollment records. Its nonce store must claim
+each nonce atomically and retain it across restarts through the end of the
+accepted time window. Use a separate webhook verifier for source signatures
+over the original bytes.
+
+The feed listener accepts browser traffic through a trusted front in
+`front` and `both` modes. In `hub` and `both` modes the auth listener
+serves browser sessions. Supply the public dashboard origin and a
+viewer-specific [CSRF](../../GLOSSARY.md#csrf) token for browser writes.
+
+A request has one deadline across body reading, authentication, rate checks
+and operation handling. Adapters and handlers must honor the cancellation
+signal and finish promptly on cancellation. Their slots remain occupied
+until they settle, so a timed-out operation cannot silently double the
+work in flight. Under pressure the listener can cancel the oldest incomplete
+upload to accept another request on the same lane. This applies before
+authentication, so an unauthenticated upload can displace another in-flight
+upload, including one that would authenticate. Upload and authentication
+slots keep fixed per-lane limits; the `lanes` option sets the capacities
+of the authenticated execution lanes and their `retryMs` delay. Call `stop()`
+on the running handle to close the listeners and check its outcome.
+
+The `/v1/epoch` and `/v1/join` challenge quotas count the socket's peer
+address, which is also the `remoteAddress` a rate-limit adapter receives.
+Behind an ingress every client shares that address, so one caller can
+exhaust the shared quota and a window's cap of 1,024 addresses can refuse
+a new address. Give clients that need separate budgets their own peer
+addresses.
+
+Startup validation and request guards use private control-flow errors, which
+their service boundaries convert to failure values. The HTTP adapter turns a
+dispatch failure into a coded reply and signs it on the host listener. Supply
+`onDefect` to receive original exceptions for private operator diagnostics.
+Request diagnostics carry the same trace ID as the coded reply.
+
+## Independent Hub recovery log
 
 A restored Hub database can be missing decisions that were already made.
 The [recovery log](../../design/hub-storage/README.md#restore-and-transfer)

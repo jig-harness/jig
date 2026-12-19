@@ -8,7 +8,7 @@ import {
   HerdrError,
   output,
 } from "../../../shared/orca-workspace/runner.ts";
-import { repoOfUrl } from "../../../skills/drive-pr/scripts/lib/repo-url.ts";
+import { repoOfUrl } from "../../../shared/drive/repo-url.ts";
 
 type Proof<T> = Outcome<T, "pr-head-unverified">;
 const refuse = (reason: string) =>

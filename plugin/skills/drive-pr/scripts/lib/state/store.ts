@@ -30,8 +30,12 @@ import {
   printCliErr,
   testDelaySeconds,
   testStall,
-} from "../cli.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
+} from "../../../../../shared/drive/cli.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../../shared/drive/proc.ts";
 import { worktreeKey } from "./actor.ts";
 import { isCloneFile } from "./artifacts.ts";
 import { cloneKey, peekCloneKey } from "./clone-key.ts";

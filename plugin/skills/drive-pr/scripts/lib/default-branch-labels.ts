@@ -11,7 +11,7 @@ import type { Outcome } from "../../../../shared/outcome.ts";
 import { failed, ok } from "../../../../shared/outcome.ts";
 import type { LabelConfig } from "../../../../shared/pr-labels/projection.ts";
 import { defaultBranchConfig, repoTarget } from "./default-branch.ts";
-import { readLocalSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
+import { readLocalSection } from "../../../../shared/pickup/dispatch-section.ts";
 
 /** The repository's `owner/name`, and its `dispatch.labels` from its default branch. */
 export interface RepositoryLabels {

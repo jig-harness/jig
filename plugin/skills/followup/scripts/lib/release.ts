@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attempt } from "../../../../shared/outcome.ts";
 import type { RunResult } from "../../../../shared/proc.ts";
-import { isNoteFile } from "../../../changelog/scripts/notes-dir.ts";
+import { isNoteFile } from "../../../../shared/changelog/notes-dir.ts";
 import type { DiffRange, GitRunner } from "./facts.ts";
 
 /** One note of the merge. */
