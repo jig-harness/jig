@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
 import {
+  afterGrace,
   DRAIN_GRACE_MS,
   endWindowsTree,
+  GRACE_TURN_MS,
   ownedTreeCount,
   readBounded,
   spawnRooted,
@@ -204,6 +206,27 @@ test("a caller that blocks past the grace still reads the output to its end", as
   expect(end).toEqual({ code: 3, reported: true });
   expect(stdout).toEqual({ text: "x".repeat(100_000), complete: true });
 }, 30_000);
+
+test("a block during the grace's last turn does not end it", async () => {
+  const child = Bun.spawn(
+    bun("console.log('up'); setTimeout(() => {}, 30000)"),
+    { cwd, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  // Blocking from a read's delivery, as the gate runner does, puts the timers
+  // ahead of the exit in the event loop's next pass.
+  await child.stdout.getReader().read();
+  const expired = Promise.withResolvers<string>();
+  // One turn, so the first is the last.
+  const stop = afterGrace(GRACE_TURN_MS, () => expired.resolve("expired"));
+  child.kill("SIGKILL");
+  Bun.sleepSync(GRACE_TURN_MS * 10);
+  const first = await Promise.race([
+    child.exited.then(() => "exited"),
+    expired.promise,
+  ]);
+  stop();
+  expect(first).toBe("exited");
+}, 20_000);
 
 test.skipIf(process.platform === "win32")(
   "a root that has not exited stays owned after release, so its end still reaches it",

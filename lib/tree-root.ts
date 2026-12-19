@@ -239,25 +239,31 @@ export interface Rooted<
 }
 
 /** How often a grace lets pending output and exits be delivered. */
-const GRACE_TURN_MS = 100;
+export const GRACE_TURN_MS = 100;
 
 /**
  * Call `expire` after `ms` in which this thread could have seen what it is
  * waiting for, and return the function that stops the wait. A caller can
  * block the thread for longer than the whole grace, and a single timer would
  * then fire before the output or the exit that arrived meanwhile is
- * delivered. The grace is counted in short turns instead, so a block costs
- * it one turn, and the event loop delivers between turns.
+ * delivered. The grace is counted in short turns instead, and a turn that
+ * ran late is not counted: the event loop delivers what is pending before
+ * the next one ends.
  */
-function afterGrace(ms: number, expire: () => void): () => void {
+export function afterGrace(ms: number, expire: () => void): () => void {
   let left = Math.ceil(ms / GRACE_TURN_MS);
-  const timer = setInterval(() => {
-    left -= 1;
-    if (left > 0) return;
-    clearInterval(timer);
-    expire();
-  }, GRACE_TURN_MS);
-  return () => clearInterval(timer);
+  let timer: ReturnType<typeof setTimeout>;
+  const turn = (): void => {
+    const started = performance.now();
+    timer = setTimeout(() => {
+      const late = performance.now() - started >= GRACE_TURN_MS * 2;
+      if (!late) left -= 1;
+      if (left > 0) turn();
+      else expire();
+    }, GRACE_TURN_MS);
+  };
+  turn();
+  return () => clearTimeout(timer);
 }
 
 /**
