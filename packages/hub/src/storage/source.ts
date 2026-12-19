@@ -148,13 +148,18 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-function currentPosition(tx: Queries, p: string, target: string): number {
-  const work = first<{ applied: bigint }>(
+function appliedSource(tx: Queries, p: string, target: string) {
+  const work = first<{ applied: bigint; value_body: string }>(
     tx,
-    sql`SELECT applied FROM work_input
+    sql`SELECT applied,value_body FROM work_input
     WHERE p='work' AND source_p=${p} AND target=${target}`,
   );
-  return work ? safeInteger(work.applied, "work_input.applied") : 0;
+  return (
+    work && {
+      watermark: safeInteger(work.applied, "work_input.applied"),
+      delta: work.value_body,
+    }
+  );
 }
 
 export function sourceEvidenceMatches(
@@ -170,8 +175,11 @@ export function sourceEvidenceMatches(
   );
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
-    sql`SELECT applied,value_body FROM work_input
-    WHERE p='work' AND source_p=${p} AND target=${target}`,
+    sql`SELECT w.applied,w.value_body FROM work_input AS w
+    JOIN invalidation AS confirmed ON confirmed.p=w.source_p AND confirmed.target=w.target
+      AND confirmed.watermark=w.applied AND confirmed.delta=w.value_body
+      AND confirmed.applied_ms IS NOT NULL
+    WHERE w.p='work' AND w.source_p=${p} AND w.target=${target}`,
   );
   const body: unknown = work && JSON.parse(work.value_body);
   return (
@@ -315,7 +323,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       const target = identifier(input.target);
       const watermark = safeInteger(input.watermark, "source watermark", 1);
       return mutate("work", [p], (tx) => {
-        const applied = currentPosition(tx, p, target);
+        const applied = appliedSource(tx, p, target)?.watermark ?? 0;
         if (applied >= watermark) return unchanged;
         const next = first<{ watermark: bigint; delta: string }>(
           tx,
@@ -343,15 +351,24 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       const watermark = safeInteger(input.watermark, "source watermark", 1);
       safeInteger(appliedAtMs, "invalidation applied time");
       return mutate(p, ["work"], (tx) => {
-        if (currentPosition(tx, p, target) < watermark)
+        const applied = appliedSource(tx, p, target);
+        if (!applied || applied.watermark < watermark)
           return refuse("stale-evidence");
-        const result = first(
+        const obligation = first<{ delta: string; applied_ms: bigint | null }>(
           tx,
-          sql`UPDATE invalidation SET applied_ms=${appliedAtMs}
-          WHERE p=${p} AND target=${target} AND watermark=${watermark} AND applied_ms IS NULL
-          RETURNING watermark`,
+          sql`SELECT delta,applied_ms FROM invalidation
+          WHERE p=${p} AND target=${target} AND watermark=${watermark}`,
         );
-        return result ? changed : unchanged;
+        if (
+          !obligation ||
+          (applied.watermark === watermark &&
+            applied.delta !== obligation.delta)
+        )
+          return refuse("stale-evidence");
+        if (obligation.applied_ms !== null) return unchanged;
+        tx.run(sql`UPDATE invalidation SET applied_ms=${appliedAtMs}
+          WHERE p=${p} AND target=${target} AND watermark=${watermark}`);
+        return changed;
       });
     },
   };

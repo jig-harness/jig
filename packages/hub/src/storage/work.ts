@@ -86,7 +86,6 @@ interface TargetKey {
 }
 
 function targetKey(target: ExclusiveTarget): TargetKey {
-  const instance = identifier(target.sourceInstanceId);
   switch (target.kind) {
     case "branch":
       if (!target.ref.startsWith("refs/heads/") || target.ref === "refs/heads/")
@@ -97,16 +96,16 @@ function targetKey(target: ExclusiveTarget): TargetKey {
       return {
         kind: target.kind,
         id: canonicalJson([
-          instance,
+          identifier(target.sourceInstanceId),
           identifier(target.repositoryId),
           identifier(target.ref),
         ]),
       };
     case "tracker-assignment":
+      // Separate source bindings can observe the same tracker assignment.
       return {
         kind: target.kind,
         id: canonicalJson([
-          instance,
           identifier(target.workspaceId),
           identifier(target.itemId),
         ]),
@@ -308,6 +307,46 @@ function claim(
 
 const ownerDrainMs = 60_000;
 
+function recordEvaluation(tx: Queries, input: WorkOffer): boolean {
+  const { workId, target, evidenceRevision, evaluation, remaining } = input;
+  const work = first<{
+    target: string;
+    evidence_rev: bigint;
+    evaluation: bigint;
+  }>(
+    tx,
+    sql`SELECT target,evidence_rev,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  if (!work) {
+    tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+      VALUES ('work',${workId},${target},${evidenceRevision},${evaluation},${remaining},'{}')`);
+    return true;
+  }
+  const previousEvaluation = safeInteger(
+    work.evaluation,
+    "work_order.evaluation",
+    1,
+  );
+  const previousEvidence = safeInteger(
+    work.evidence_rev,
+    "work_order.evidence_rev",
+    1,
+  );
+  if (
+    work.target !== target ||
+    evaluation < previousEvaluation ||
+    evidenceRevision < previousEvidence
+  )
+    return false;
+  if (evaluation === previousEvaluation)
+    return evidenceRevision === previousEvidence;
+  tx.run(sql`UPDATE work_order SET evaluation=${evaluation},evidence_rev=${evidenceRevision}
+    WHERE p='work' AND work_id=${workId}`);
+  tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId}
+    AND evaluation<${evaluation} AND status='pending'`);
+  return true;
+}
+
 export function workOperations(db: Queries, mutate: Mutate) {
   return {
     recordWorkOffer(input: WorkOffer) {
@@ -344,25 +383,7 @@ export function workOperations(db: Queries, mutate: Mutate) {
             )
           )
             return refuse("stale-evidence");
-          const work = first<{
-            target: string;
-            evidence_rev: bigint;
-            evaluation: bigint;
-          }>(
-            tx,
-            sql`
-          SELECT target,evidence_rev,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
-          );
-          if (!work) {
-            tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
-            VALUES ('work',${workId},${target},${evidenceRevision},${evaluation},${remaining},'{}')`);
-          } else if (
-            work.target !== target ||
-            work.evidence_rev !== BigInt(evidenceRevision) ||
-            work.evaluation !== BigInt(evaluation)
-          ) {
-            return refuse("stale-evidence");
-          }
+          if (!recordEvaluation(tx, input)) return refuse("stale-evidence");
           tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
           VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
           return changed;

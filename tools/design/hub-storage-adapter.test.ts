@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { orderedPartitions } from "../../packages/hub/src/storage/connection.ts";
+import {
+  connect,
+  gatedWriter,
+  orderedPartitions,
+} from "../../packages/hub/src/storage/connection.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import {
   type ExclusiveTarget,
@@ -191,6 +195,133 @@ function offer(
 function claimInput(id: string): WorkClaim {
   return { ...host, offerId: id, leaseId: `lease-${id}`, expiresAtMs: 400 };
 }
+
+test("refuses confirmation and admission when the applied source delta is missing", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const position = sourcePosition(store);
+  expect(store.confirmSourceInvalidation(position, 120)).toEqual(unchanged);
+  expect(offer(store, "prepared", position, branch)).toEqual(accepted);
+  f.db
+    .query("UPDATE invalidation SET delta=?")
+    .run(
+      '{"entity":"mismatch","kind":"tracker","sourceRevision":1,"version":1}',
+    );
+  expect(offer(store, "mismatched", position, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.confirmSourceInvalidation(position, 125)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  f.db.exec("DELETE FROM invalidation");
+  expect(store.confirmSourceInvalidation(position, 130)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(offer(store, "new", position, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.claimWork(claimInput("prepared"))).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+});
+
+test("refreshes a stable work order and invalidates prior offers without resetting its budget", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const position = sourcePosition(store);
+  expect(offer(store, "stable", position, branch)).toEqual(accepted);
+  expect(
+    store.recordSourceObservation({
+      kind: "tracker",
+      observation: { ...observation, sourceRevision: 2 },
+    }),
+  ).toEqual(accepted);
+  const latest = { ...position, watermark: 2 };
+  expect(store.applySourceInvalidation(latest)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(latest, 120)).toEqual(accepted);
+  const refresh = {
+    ...host,
+    workId: "stable",
+    offerId: "next",
+    target: "stable",
+    evaluation: 2,
+    evidenceRevision: 2,
+    remaining: 99,
+    expiresAtMs: 500,
+    targets: [branch],
+    inputs: [latest],
+  };
+  expect(store.recordWorkOffer(refresh)).toEqual(accepted);
+  expect(
+    f.db.query("SELECT status FROM offer WHERE offer_id='stable'").get(),
+  ).toEqual({ status: "invalidated" });
+  expect(store.claimWork(claimInput("stable"))).toEqual({
+    ok: false,
+    code: "work-unavailable",
+  });
+  expect(
+    store.recordWorkOffer({
+      ...refresh,
+      offerId: "old-evaluation",
+      evaluation: 1,
+    }),
+  ).toEqual({ ok: false, code: "stale-evidence" });
+  expect(
+    store.recordWorkOffer({
+      ...refresh,
+      offerId: "old-evidence",
+      evaluation: 3,
+      evidenceRevision: 1,
+    }),
+  ).toEqual({ ok: false, code: "stale-evidence" });
+  expect(
+    store.recordWorkOffer({
+      ...refresh,
+      offerId: "different-target",
+      evaluation: 3,
+      target: "different",
+    }),
+  ).toEqual({ ok: false, code: "stale-evidence" });
+  expect(
+    f.db
+      .query("SELECT target,evidence_rev,evaluation,remaining FROM work_order")
+      .get(),
+  ).toEqual({ target: "stable", evidence_rev: 2, evaluation: 2, remaining: 1 });
+  expect(store.claimWork(claimInput("next"))).toEqual(accepted);
+});
+
+test("a contended writer returns the SQLite code as a typed refusal", () => {
+  using f = fixture();
+  const { db, sqlite } = connect(f.config);
+  using connection = sqlite;
+  connection.exec("PRAGMA busy_timeout=0");
+  const write = gatedWriter(db);
+  f.db.exec("BEGIN IMMEDIATE");
+  try {
+    expect(write("tracker:tracker", [], () => accepted)).toEqual({
+      ok: false,
+      code: "busy",
+      sqliteCode: "SQLITE_BUSY",
+      sqliteErrno: 5,
+    });
+  } finally {
+    f.db.exec("ROLLBACK");
+  }
+  expect(
+    f.db
+      .query("SELECT applied_seq FROM partition_head WHERE p='tracker:tracker'")
+      .get(),
+  ).toEqual({ applied_seq: 0 });
+});
 
 test("applies source invalidations in order, and webhook hints cannot authorize work", () => {
   using f = fixture();
@@ -440,7 +571,11 @@ for (const target of [branch, assignment]) {
     propagate(store, "work");
     const position = sourcePosition(store);
     expect(offer(store, "a", position, target)).toEqual(accepted);
-    expect(offer(store, "b", position, target)).toEqual(accepted);
+    const rival =
+      target.kind === "tracker-assignment"
+        ? { ...target, sourceInstanceId: "another-source" }
+        : target;
+    expect(offer(store, "b", position, rival)).toEqual(accepted);
     const before = store.partitionHead("work")?.sequence ?? -1;
     const configPath = join(f.dir, "bunfig.toml");
     writeFileSync(configPath, "");

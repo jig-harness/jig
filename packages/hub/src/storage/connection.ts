@@ -37,13 +37,19 @@ export class HubStorageError extends Error {
 
 export type Decision =
   | { readonly ok: true; readonly changed: boolean }
-  | { readonly ok: false; readonly code: StorageRefusal };
+  | { readonly ok: false; readonly code: Exclude<StorageRefusal, "busy"> }
+  | {
+      readonly ok: false;
+      readonly code: "busy";
+      readonly sqliteErrno: number;
+      readonly sqliteCode?: string;
+    };
 
 export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
 
 export const changed: Decision = { ok: true, changed: true };
 export const unchanged: Decision = { ok: true, changed: false };
-export function refuse(code: StorageRefusal): Decision {
+export function refuse(code: Exclude<StorageRefusal, "busy">): Decision {
   return { ok: false, code };
 }
 
@@ -244,6 +250,23 @@ export type Mutate = (
   decide: (tx: Queries) => Decision,
 ) => Decision;
 
+function contention(error: unknown): Decision | undefined {
+  const native =
+    error instanceof Error && error.cause instanceof SQLiteError
+      ? error.cause
+      : error;
+  if (!(native instanceof SQLiteError)) return undefined;
+  const primary = native.errno & 0xff;
+  // SQLite puts the primary result in the low byte of an extended result.
+  if (primary !== 5 && primary !== 6) return undefined;
+  return {
+    ok: false,
+    code: "busy",
+    sqliteErrno: native.errno,
+    ...(native.code === undefined ? {} : { sqliteCode: native.code }),
+  };
+}
+
 /** SQLite's writer lock covers all partitions. Check the existing logical
  * heads in the same order used to acquire them on a row-locking store. */
 export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
@@ -273,12 +296,8 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
       );
     } catch (error) {
       if (error instanceof NoChange) return error.result;
-      if (
-        error instanceof SQLiteError &&
-        (error.code?.startsWith("SQLITE_BUSY") ||
-          error.code?.startsWith("SQLITE_LOCKED"))
-      )
-        return refuse("busy");
+      const refusal = contention(error);
+      if (refusal) return refusal;
       throw error;
     }
   };
