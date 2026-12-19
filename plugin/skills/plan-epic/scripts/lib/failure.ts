@@ -5,7 +5,7 @@
  * `exits.ts`.
  */
 
-import { failureExit } from "../../../do-item/scripts/tracker.ts";
+import { failureExit } from "../../../../shared/pickup/failure-exit.ts";
 import {
   DriftError,
   PartialApplyError,

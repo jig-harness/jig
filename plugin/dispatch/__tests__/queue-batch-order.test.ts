@@ -37,7 +37,7 @@ import {
 } from "../lib/queue-batch-footprints.ts";
 import { preparePriorities, rankPriorities } from "../lib/tick-priorities.ts";
 import { batchesAfterRanking } from "../lib/tick-plan.ts";
-import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { QueueIssue } from "../../shared/tracker/port.ts";
 import type { Action, DispatchSection, WantedItem } from "../lib/types.ts";
 import { git, scratchDir } from "./git-fixtures.ts";
 import { report } from "./line-fixtures.ts";

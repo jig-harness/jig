@@ -310,8 +310,8 @@ practice:
   configuration (`issue_tracker.labels`, `issue_tracker.states` in the
   [configuration reference](../../plugin/CONFIGURATION.md#issue_tracker));
   the template's statuses are the same canonical states.
-- The tracker interface (`do-item`'s
-  [`lib/tracker/`](../../plugin/skills/do-item/scripts/lib/tracker/))
+- The tracker interface
+  ([`plugin/shared/tracker/`](../../plugin/shared/tracker/))
   checks every issue filed through it for a type, a priority and a size,
   and refuses one that lacks any, naming what is missing. `work-batch`
   lists a pool's issue that lacks a priority or a size as a labelling gap,

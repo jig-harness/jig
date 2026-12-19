@@ -39,7 +39,7 @@ import {
   render,
 } from "../scripts/defect-escape.ts";
 import { baselineDocPath } from "../scripts/lib/escape-baseline.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 // Reuses the production scrubber, not a private copy of `GIT_LOCATION_VARS`.

@@ -7,11 +7,11 @@ import type {
   QueueIssue,
   QueueParent,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import {
   isWorkingIssue,
   trackerStateMaps,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import type { ServedView, ServedViews, HeldIssue } from "./served-reads.ts";
 

@@ -27,7 +27,7 @@ import {
 } from "../../../../../shared/outcome.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { readPolicySnapshot } from "../../../../../shared/autonomy.ts";
-import { readOptionalOverlay } from "../overlay.ts";
+import { readOptionalOverlay } from "../../../../../shared/drive/overlay.ts";
 import { runDriveState } from "../state/client.ts";
 import {
   CHURN_CLASS,

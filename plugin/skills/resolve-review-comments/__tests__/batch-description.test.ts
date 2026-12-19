@@ -31,7 +31,7 @@ import {
 } from "../scripts/defer-batch.ts";
 import { SEVERITY_TO_PRIORITY } from "../scripts/lib/severity-priority.ts";
 import { ExitError } from "../../../shared/cli.ts";
-import { SEVERITY_UNKNOWN } from "../scripts/lib/ladder.ts";
+import { SEVERITY_UNKNOWN } from "../../../shared/review-threads/ladder.ts";
 
 /** A workspace label as Linear returns it, with its group in `parent`. */
 const label = (name: string, group?: string) => ({

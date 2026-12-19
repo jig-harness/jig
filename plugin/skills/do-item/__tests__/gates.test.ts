@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseGates, resolveGates } from "../scripts/lib/gates.ts";
+import { parseGates, resolveGates } from "../../../shared/pickup/gates.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "determine_agent.ts");
 

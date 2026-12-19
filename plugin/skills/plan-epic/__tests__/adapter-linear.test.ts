@@ -10,9 +10,9 @@ import { describe, expect, it } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
-import { linearTracker } from "../../do-item/scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
 import {
   applyPlan,
   DriftError,

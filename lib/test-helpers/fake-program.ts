@@ -110,7 +110,7 @@ function shimExecutable(): string {
   const dir = mkdtempSync(join(tmpdir(), "fake-program-shim-"));
   const built = join(dir, "shim.exe");
   const result = Bun.spawnSync(
-    [process.execPath, "build", "--compile", SHIM_SOURCE, "--outfile", built],
+    [process.execPath, "compile", "--trim", SHIM_SOURCE, "--outfile", built],
     { stdout: "pipe", stderr: "pipe" },
   );
   if (result.exitCode !== 0) {

@@ -67,24 +67,33 @@ import { valueAt } from "../../../shared/config-layers.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { isDistinctNameList } from "../../../shared/guards.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
-import { banner } from "./banner.ts";
-import { integrationBranch, remoteRef } from "./branches.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
+import {
+  integrationBranch,
+  remoteRef,
+} from "../../../shared/changelog/branches.ts";
 import {
   configAtBase,
   loadChangelogConfig,
   overlayAt,
   type Resolved,
   resolve,
-} from "./config.ts";
-import { ChangelogError, ConfigurationError } from "./errors.ts";
-import { type Format, releasedVersions } from "./formats.ts";
+} from "../../../shared/changelog/config.ts";
+import {
+  ChangelogError,
+  ConfigurationError,
+} from "../../../shared/changelog/errors.ts";
+import {
+  type Format,
+  releasedVersions,
+} from "../../../shared/changelog/formats.ts";
 import {
   type CommitCheck,
   type Hosting,
   hostingFor,
   type RequiredCheck,
-} from "./hosting.ts";
-import { fileAt, readGit as git } from "./notes-dir.ts";
+} from "../../../shared/changelog/hosting.ts";
+import { fileAt, readGit as git } from "../../../shared/changelog/notes-dir.ts";
 
 type Env = Record<string, string | undefined>;
 

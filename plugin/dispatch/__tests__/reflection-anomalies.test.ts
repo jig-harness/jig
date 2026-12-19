@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReflection } from "../../skills/reflect/scripts/lib/settings.ts";
+import { parseReflection } from "../../shared/reflection/settings.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import {
   type RepoReflection,

@@ -34,8 +34,12 @@
  * tokens, and the phantom second token suppresses live work nobody parked.
  */
 
-import { isGitSha } from "../cli.ts";
-import { isFixDependentOutcome, isOutcome, type Outcome } from "../outcome.ts";
+import { isGitSha } from "../../../../../shared/drive/cli.ts";
+import {
+  isFixDependentOutcome,
+  isOutcome,
+  type Outcome,
+} from "../../../../../shared/drive/outcome.ts";
 import { isActorId } from "./actor.ts";
 import type { DrivenBranch } from "./driven-branch.ts";
 import type { CircuitBreakerState } from "./circuit-breaker.ts";

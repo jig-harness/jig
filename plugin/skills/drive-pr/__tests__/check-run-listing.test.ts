@@ -15,7 +15,7 @@ import { driverRuntime } from "../scripts/lib/driver/runtime.ts";
 import { hasCheckRunsUnreadableFinish } from "../scripts/lib/driver/review-pass.ts";
 import type { Report } from "../scripts/lib/finish-round-report.ts";
 import { CHECK_RUNS_UNREADABLE_EXIT } from "../scripts/lib/driver/settings.ts";
-import * as proc from "../scripts/lib/proc.ts";
+import * as proc from "../../../shared/drive/proc.ts";
 import { isDriveEvent } from "../scripts/lib/state/events.ts";
 import { checkRunListing } from "../scripts/lib/status/evidence.ts";
 import {

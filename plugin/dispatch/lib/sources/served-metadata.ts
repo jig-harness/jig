@@ -6,8 +6,8 @@ import type {
   PoolIssue,
   QueueRelation,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { trackerStateMaps } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
+import { trackerStateMaps } from "../../../shared/tracker/port.ts";
 import { keptAssignedBy } from "./assigner-reads.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { trackerScope, type ServedView } from "./served-reads.ts";

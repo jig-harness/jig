@@ -9,25 +9,25 @@
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/config.ts";
 import {
   type FacetEntries,
   type Facets,
   type ResolvedFacet,
   resolveFacets,
   usable,
-} from "../../do-item/scripts/lib/tracker/facets/config.ts";
+} from "../../../shared/tracker/facets/config.ts";
 import {
   type CorePoolIssue,
   type CoreTracker,
   withFacets,
-} from "../../do-item/scripts/lib/tracker/facets/tracker.ts";
+} from "../../../shared/tracker/facets/tracker.ts";
 import {
   FACETS,
   type Facet,
   type IssuePatch,
   type Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { Clock } from "../scripts/lib/pace.ts";
 
 const TAXONOMY = {

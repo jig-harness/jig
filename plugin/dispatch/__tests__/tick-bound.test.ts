@@ -17,7 +17,7 @@ import type {
   FacetReadOptions,
   PoolIssue,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { pool } from "../lib/pool.ts";
 import { orcaRuntime } from "../lib/runtime/orca.ts";

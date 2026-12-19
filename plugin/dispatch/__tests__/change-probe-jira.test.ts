@@ -10,7 +10,7 @@ import {
 } from "../../shared/outbound/budget.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
-import type { JiraRequest } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
+import type { JiraRequest } from "../../shared/tracker/jira/transport.ts";
 import {
   liveJiraProbe,
   probeJira,

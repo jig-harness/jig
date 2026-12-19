@@ -30,9 +30,12 @@ import {
   FINAL_CI_POLL_SECONDS,
 } from "./settings.ts";
 
-import { sleep } from "./../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 
-import { type MarkReady, markReadyDueAfterRound } from "./../pr-policy.ts";
+import {
+  type MarkReady,
+  markReadyDueAfterRound,
+} from "../../../../../shared/drive/pr-policy.ts";
 
 import { readRoundStatus } from "./round-status.ts";
 import { verifyCarriedBacklog } from "./backlog-verification.ts";

@@ -1,4 +1,4 @@
-import { isGitSha } from "./cli.ts";
+import { isGitSha } from "../../../../shared/drive/cli.ts";
 
 function takeExpectedTransition(
   command: string,

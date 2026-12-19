@@ -26,13 +26,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { sleep } from "../scripts/lib/cli";
+import { sleep } from "../../../shared/drive/cli";
 import {
   hasLiveGroupMemberLinux,
   parsePsStatRows,
   type RunHandle,
   run,
-} from "../scripts/lib/proc";
+} from "../../../shared/drive/proc";
 import { threadFrom } from "../scripts/lib/sample.ts";
 import { MAX_STATUS_PUBLISHERS } from "../scripts/lib/status/evidence.ts";
 
@@ -185,6 +185,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
 
   // Files sanctioned to spawn `gh`: each root's own deadline chokepoint, plus
   // the one drive-pr script that predates the shared lib and carries its own.
+  const SHARED = join(import.meta.dir, "..", "..", "..", "shared");
   const ROOTS: ReadonlyArray<{
     label: string;
     dir: string;
@@ -193,7 +194,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
     {
       label: "drive-pr",
       dir: SCRIPTS,
-      allowed: new Set(["lib/proc.ts"]),
+      allowed: new Set(),
     },
     {
       label: "resolve-review-comments",
@@ -204,15 +205,18 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
         "resolve-review-comments",
         "scripts",
       ),
-      // `lib/gh.ts` is the spawn-print-exit helper for the straight-line
-      // scripts; the polling scripts use the shared `proc.ts` below.
-      allowed: new Set(["lib/gh.ts"]),
+      // The spawn-print-exit helper for the straight-line scripts is
+      // `review-threads/gh.ts` below; the polling scripts use the shared
+      // `proc.ts`.
+      allowed: new Set(),
     },
     {
       label: "shared",
-      dir: join(import.meta.dir, "..", "..", "..", "shared"),
-      // The async deadline runner every skill's polling scripts use.
-      allowed: new Set(["proc.ts"]),
+      dir: SHARED,
+      // The async deadline runner every skill's polling scripts use, the
+      // drive's own deadline chokepoint, and the review-thread scripts'
+      // spawn-print-exit helper.
+      allowed: new Set(["proc.ts", "drive/proc.ts", "review-threads/gh.ts"]),
     },
   ];
 
@@ -220,10 +224,27 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
   // set of directories — a script added under any nested directory must be
   // swept without anyone remembering to add it (a flat scan missed exactly
   // this).
+  // Shared code swept is the code that was always in `shared/` and the
+  // drive's and the review threads' own modules; the other skills' modules
+  // that now live there were never part of this sweep.
+  const NOT_SWEPT = [
+    "tracker/",
+    "pickup/",
+    "changelog/",
+    "followup/",
+    "taxonomy/",
+    "change-areas/",
+    "conflicts/",
+    "review-lenses/",
+    "reflection/",
+  ];
   const scan = (dir: string) =>
     [...new Bun.Glob("**/*.ts").scanSync(dir)]
       .map((rel) => rel.replaceAll("\\", "/"))
       .filter((rel) => !rel.startsWith("__tests__/"))
+      .filter(
+        (rel) => dir !== SHARED || !NOT_SWEPT.some((p) => rel.startsWith(p)),
+      )
       .sort()
       .map((rel) => ({ rel, path: join(dir, rel) }));
   const tsScripts = scan(SCRIPTS);
@@ -235,7 +256,6 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
   // walk rather than a hand-written floor.
   it("sweeps every TypeScript file under scripts/, recursively", () => {
     const rels = tsScripts.map((s) => s.rel);
-    expect(rels).toContain("lib/proc.ts");
     expect(rels).toContain("lib/state/store.ts");
     expect(rels).toContain("announce-merge-ready.ts");
     // Second, independent enumeration: `readdirSync` walks the tree without sharing a
@@ -289,6 +309,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
 
   it("each chokepoint DOES spawn gh — the pattern is live, not vacuous", () => {
     for (const { label, dir, allowed } of ROOTS) {
+      if (allowed.size === 0) continue;
       const spawning = [...allowed].filter(
         (rel) => scanForRawGh(readFileSync(join(dir, rel), "utf8")).length > 0,
       );
@@ -873,7 +894,7 @@ describe("sleep — abortable", () => {
  * `lib/proc.ts`'s header.
  */
 describe("cancellation reaches a deadlined child", () => {
-  const PROC = join(SCRIPTS, "lib", "proc.ts");
+  const PROC = join(import.meta.dir, "../../../shared/drive/proc.ts");
   const pause = (ms: number) =>
     new Promise((resolve) => setTimeout(resolve, ms));
   async function until<T>(check: () => T | Promise<T>): Promise<T & {}> {
@@ -1089,7 +1110,7 @@ describe("cancellation reaches a deadlined child", () => {
  * to flake on legitimate variance.
  */
 describe("run's output cap kills a runaway child", () => {
-  const PROC = join(SCRIPTS, "lib", "proc.ts");
+  const PROC = join(import.meta.dir, "../../../shared/drive/proc.ts");
   const MAX_BUFFER_BYTES_TEST = 8192;
   // A sanity ceiling only — not the primary proof (see `discardedChunks`
   // below) — wide enough that legitimate OS pipe chunking variance across
@@ -1266,7 +1287,7 @@ describe("run's output cap kills a runaway child", () => {
 });
 
 describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequential budget", () => {
-  const PROC = join(SCRIPTS, "lib", "proc.ts");
+  const PROC = join(import.meta.dir, "../../../shared/drive/proc.ts");
 
   function readTimeouts(env: Record<string, string>): {
     helper: number;
@@ -1359,7 +1380,7 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
 });
 
 describe("driveStatusOnceTimeoutSeconds() outlives drive-status.ts --once's evidence chain", () => {
-  const PROC = join(SCRIPTS, "lib", "proc.ts");
+  const PROC = join(import.meta.dir, "../../../shared/drive/proc.ts");
 
   function readTimeouts(env: Record<string, string>): {
     helper: number;
@@ -1414,7 +1435,7 @@ describe("driveStatusOnceTimeoutSeconds() outlives drive-status.ts --once's evid
 });
 
 describe("finalVerifyTimeoutSeconds() outlives set-verified's own worst-case sequential GitHub-call chain", () => {
-  const PROC = join(SCRIPTS, "lib", "proc.ts");
+  const PROC = join(import.meta.dir, "../../../shared/drive/proc.ts");
   // The 15-call success chain, the CI policy's 2 sequential reads, and per
   // proof (3) the workflow runs, the commit-status list and up to
   // MAX_STATUS_PUBLISHERS app lookups. proc.ts mirrors that cap as a literal; reading it from

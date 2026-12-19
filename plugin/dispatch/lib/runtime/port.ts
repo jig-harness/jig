@@ -17,7 +17,7 @@
  * may, and the mark in its comment and on its record still says the
  * dispatcher started it.
  */
-import type { IssueKeys } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
+import type { IssueKeys } from "../../../shared/tracker/keys.ts";
 import type {
   BusyHolder,
   DetachedCheckout,

@@ -15,12 +15,12 @@ import type {
   PoolIssue,
   RelationType,
   UnrelateType,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type {
   Issue,
   IssuePatch,
   NewIssue,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PlanTracker } from "../scripts/lib/tracker-read.ts";
 
 export interface MemIssue {

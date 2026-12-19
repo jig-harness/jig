@@ -11,10 +11,10 @@ import {
 import {
   facetsOf,
   type TrackerConfig,
-} from "../../../do-item/scripts/lib/tracker/config.ts";
-import { readTaxonomy } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
-import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
-import { validateLabels } from "../../../file-issue/scripts/lib/validate.ts";
+} from "../../../../shared/tracker/config.ts";
+import { readTaxonomy } from "../../../../shared/tracker/facets/complete.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import { validateLabels } from "../../../../shared/taxonomy/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
 import { recordedError, recordedShapeError } from "../defer-in-pr.ts";
 import {
@@ -23,7 +23,10 @@ import {
   lackedBy,
   settledLabels,
 } from "./deferred-labels.ts";
-import { deferredEntries, withDeferredEntry } from "./deferred-section.ts";
+import {
+  deferredEntries,
+  withDeferredEntry,
+} from "../../../../shared/review-threads/deferred-section.ts";
 import { fileDriveDeferral } from "./drive-deferral.ts";
 import { ghPrBodyForge } from "./pr-body.ts";
 import { deferToTracker } from "./tracker-defer-batch.ts";

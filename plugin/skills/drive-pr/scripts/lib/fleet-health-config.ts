@@ -45,11 +45,11 @@ import {
   type TrackerLabels,
 } from "../../../../shared/tracker-labels.ts";
 import { load as loadYaml } from "../../../../shared/yaml.ts";
-import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
+import { trackerConfigFrom } from "../../../../shared/tracker/config.ts";
 import {
   type IssueKeys,
   issueKeysOf,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/tracker/keys.ts";
 
 /** Repo-relative default — also the config's display label in errors. */
 export const CONFIG_RELPATH = ".config/fleet-health.yaml";

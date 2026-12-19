@@ -4,7 +4,7 @@ import {
   routineRecommendation,
   resumablePickup,
 } from "../lib/steward-resume-policy.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import type { Action } from "../lib/types.ts";
 
 const action = (): Action => ({

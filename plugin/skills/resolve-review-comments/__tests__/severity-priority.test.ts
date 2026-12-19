@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
   CANONICAL_SEVERITIES,
   SEVERITY_UNKNOWN,
-} from "../scripts/lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 import {
   priorityAfterSeverity,
   priorityReflectsSeverity,

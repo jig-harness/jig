@@ -14,7 +14,7 @@ import { join } from "node:path";
 import {
   type FindingEvent,
   parseEvent,
-} from "../../skills/reflect/scripts/lib/events.ts";
+} from "../../shared/reflection/events.ts";
 import type { LogRow, OutcomeClass } from "../lib/log.ts";
 
 /**

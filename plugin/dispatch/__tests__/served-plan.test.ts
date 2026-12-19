@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { servedPlan } from "../lib/sources/served-plan.ts";
 
 test("execution plans retain human checkpoints and dependency order", () => {

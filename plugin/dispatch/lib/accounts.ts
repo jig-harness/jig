@@ -103,7 +103,7 @@ import {
 import {
   codexPassArgsProblem,
   codexProfileRoutingArgProblem,
-} from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+} from "../../shared/drive/codex-pass-args.ts";
 import { holds, type LaunchRecord, type ReadRecord } from "./launches.ts";
 import { unrecordedWalls } from "./launch-exits.ts";
 import { accountOf } from "./account-of.ts";

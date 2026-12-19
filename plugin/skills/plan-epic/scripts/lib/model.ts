@@ -13,8 +13,8 @@
  */
 
 import { isRecord } from "../../../../shared/guards.ts";
-import { CLOSED_STATE_TYPES } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { ANY_KEY_SOURCE } from "../../../do-item/scripts/lib/tracker/keys.ts";
+import { CLOSED_STATE_TYPES } from "../../../../shared/tracker/port.ts";
+import { ANY_KEY_SOURCE } from "../../../../shared/tracker/keys.ts";
 
 export interface StateRef {
   name: string;

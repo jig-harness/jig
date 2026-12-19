@@ -20,9 +20,9 @@
 import {
   CLOSED_STATE_TYPES,
   type LabelledIssueState,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
-import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
-import { trackerConfig } from "../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../shared/tracker/port.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import { trackerConfig } from "../../../../shared/tracker/config.ts";
 import {
   type ComputedState,
   type DecisionEvent,
@@ -31,7 +31,7 @@ import {
   ownerOf,
   recurrence,
   type Session,
-} from "./events.ts";
+} from "../../../../shared/reflection/events.ts";
 
 export interface ClassIssue {
   identifier: string;

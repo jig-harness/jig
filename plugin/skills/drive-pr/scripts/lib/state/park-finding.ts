@@ -5,7 +5,7 @@
  */
 import type { ParkedDecision } from "../../../../../shared/decisions/park.ts";
 import { currentIso } from "../../../../../shared/time.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import {
   parkAdmissionContext,
   parkAdmissionProblem,

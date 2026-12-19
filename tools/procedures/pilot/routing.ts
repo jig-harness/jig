@@ -47,7 +47,7 @@ import {
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
 import { load } from "../../../plugin/shared/yaml.ts";
-import { deepestProfile } from "../../../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import { deepestProfile } from "../../../plugin/shared/change-areas/catalog.ts";
 import type { FileContent, History, ListedFile } from "../history.ts";
 import { sameRules } from "./routing-rules.ts";
 

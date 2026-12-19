@@ -7,15 +7,15 @@ import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   readClaimMarker,
   readClaimOutcome,
-} from "../../skills/do-item/scripts/lib/claim-marker.ts";
-import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
-import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+} from "../../shared/pickup/claim-marker.ts";
+import { claimSettingsOf } from "../../shared/pickup/claim-settings.ts";
+import { bodyLinker } from "../../shared/pickup/linked-pr.ts";
 import type {
   CanonicalState,
   CommentFact,
   Issue,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { timeLeftMs, type ApplyState } from "./actions/launch.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";

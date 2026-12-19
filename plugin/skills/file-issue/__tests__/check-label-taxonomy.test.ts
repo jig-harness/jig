@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { load } from "../../../shared/yaml.ts";
-import { lintTaxonomyText } from "../scripts/lib/taxonomy.ts";
+import { lintTaxonomyText } from "../../../shared/taxonomy/taxonomy.ts";
 
 const script = join(
   import.meta.dir,

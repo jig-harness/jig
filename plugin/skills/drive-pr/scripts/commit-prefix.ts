@@ -47,14 +47,14 @@ import { formatJson } from "../../../shared/json-out.ts";
 import { ExitError, runMain } from "../../../shared/cli.ts";
 import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
 import { JigError } from "../../../shared/errors.ts";
-import { parseArgs } from "../../do-item/scripts/lib/cli.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
 import {
   issueKeysOrNull,
   keyFromBranch,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
-import { renderCommitPrefix } from "./lib/pr-conventions.ts";
-import { type PrPolicy, prPolicy } from "./lib/pr-policy.ts";
-import { git, unconcludedGitOpMarker } from "./lib/proc.ts";
+} from "../../../shared/tracker/keys.ts";
+import { renderCommitPrefix } from "../../../shared/drive/pr-conventions.ts";
+import { type PrPolicy, prPolicy } from "../../../shared/drive/pr-policy.ts";
+import { git, unconcludedGitOpMarker } from "../../../shared/drive/proc.ts";
 
 const USAGE =
   "usage: commit-prefix.ts [--branch <name>] [--expect-head <sha>] [--check] [--json]";

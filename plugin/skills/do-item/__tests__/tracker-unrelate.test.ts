@@ -9,16 +9,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
-import { httpTransport as jiraHttp } from "../scripts/lib/tracker/jira/transport.ts";
-import { httpTransport as gitHubHttp } from "../scripts/lib/tracker/github/transport.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { jiraAuthorization } from "../../../shared/tracker/jira/credential.ts";
+import { httpTransport as jiraHttp } from "../../../shared/tracker/jira/transport.ts";
+import { httpTransport as gitHubHttp } from "../../../shared/tracker/github/transport.ts";
 import {
   httpTransport as linearHttp,
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   type CallRecord,
   withLedgerWriter,

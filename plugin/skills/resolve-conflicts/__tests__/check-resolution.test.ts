@@ -12,7 +12,10 @@ import {
   type Run,
   Scratch,
 } from "./scratch.ts";
-import type { PathEntry, Snapshot } from "../scripts/lib/snapshot.ts";
+import type {
+  PathEntry,
+  Snapshot,
+} from "../../../shared/conflicts/snapshot.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 let s: Scratch;

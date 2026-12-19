@@ -2,7 +2,11 @@ import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { errnoCode, swallow } from "../../../../shared/errors.ts";
 import { currentMs } from "../../../../shared/time.ts";
-import { gitIdentityEnv, run, type RunResult } from "./proc.ts";
+import {
+  gitIdentityEnv,
+  run,
+  type RunResult,
+} from "../../../../shared/drive/proc.ts";
 
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const MAX_MERGES = 8;

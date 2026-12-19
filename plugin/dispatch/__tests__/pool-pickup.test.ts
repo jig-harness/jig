@@ -9,22 +9,19 @@
  */
 import { describe, expect, it } from "bun:test";
 import type { Clock } from "../../shared/clock.ts";
-import { claimIssue } from "../../skills/do-item/scripts/lib/claim.ts";
+import { claimIssue } from "../../shared/pickup/claim.ts";
 import {
   readClaimMarker,
   readClaimOutcome,
-} from "../../skills/do-item/scripts/lib/claim-marker.ts";
-import { claimWithMarker } from "../../skills/do-item/scripts/lib/claim-token.ts";
-import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+} from "../../shared/pickup/claim-marker.ts";
+import { claimWithMarker } from "../../shared/pickup/claim-token.ts";
+import { parseTrackerConfig } from "../../shared/tracker/config.ts";
 import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../../skills/do-item/scripts/lib/tracker/linear.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/linear.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import {
   githubClaimStore,
   jiraClaimStore,

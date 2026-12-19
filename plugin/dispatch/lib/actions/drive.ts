@@ -78,7 +78,7 @@ import { accountPassDeadlineSec } from "./launch-deadline.ts";
 import {
   ghCallTimeoutSeconds,
   KILL_ESCALATE_MS,
-} from "../../../skills/drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { rearmTrack } from "./rearm-track.ts";
 import { clearRearmRequest } from "../rearm-waits.ts";
 import { currentIso } from "../../../shared/time.ts";

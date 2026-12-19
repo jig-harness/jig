@@ -6,7 +6,7 @@ import type {
   IssuePatch,
   PoolIssue,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { queueHold } from "./queue-rank.ts";
 import {
   OWNER_WAIT,

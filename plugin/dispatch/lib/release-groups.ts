@@ -23,7 +23,7 @@
  */
 import { isRecord, isString } from "../../shared/guards.ts";
 import { attempt } from "../../shared/outcome.ts";
-import { shapeOfKey } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { shapeOfKey } from "../../shared/tracker/keys.ts";
 import type { Action, Evidence } from "./types.ts";
 
 /** A release that waits on a person, as grouping reads it. */

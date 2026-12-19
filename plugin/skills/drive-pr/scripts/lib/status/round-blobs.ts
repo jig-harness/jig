@@ -14,7 +14,7 @@
  */
 import { isObjectId } from "../state/churn-facts.ts";
 import { gitIdentityEnv } from "../../../../../shared/git-env.ts";
-import { git } from "../proc.ts";
+import { git } from "../../../../../shared/drive/proc.ts";
 
 /**
  * The blobs read, and whether the read failed as a whole: a failed batch is

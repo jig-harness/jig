@@ -74,7 +74,7 @@ challenge** well:
    standard repository lens format (`id: LENS-001`, `version`, `rules`,
    `lever: ~`, `trigger`, `evidence: burden-alternative-and-guarantees`, and
    the `## Look for`, `## Not a finding` and `## Evidence` sections), verified
-   by `plugin/skills/review/scripts/lens-file.ts` (`parseLens`).
+   by `plugin/shared/review-lenses/lens-file.ts` (`parseLens`).
 2. `selectLens` and `lensBrief` determine applicability and assemble the
    comment-only brief on matching diffs.
 3. `rate()` from `lens-verdict.ts` caps every finding's effective severity at

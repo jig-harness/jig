@@ -1,5 +1,5 @@
 /** Distinguish pass deadlines, quota walls and ordinary failures while preserving mailbox precedence. */
-import type { RunHandle } from "../proc.ts";
+import type { RunHandle } from "../../../../../shared/drive/proc.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -21,9 +21,12 @@ import { driverRuntime } from "./runtime.ts";
 
 import { measureStop } from "./stop-measure.ts";
 
-import { unpushedCountAdvice } from "./../driven-branch.ts";
+import { unpushedCountAdvice } from "../../../../../shared/drive/driven-branch.ts";
 
-import { git, gitCallTimeoutSeconds } from "./../proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+} from "../../../../../shared/drive/proc.ts";
 
 import {
   admitPassRestart,

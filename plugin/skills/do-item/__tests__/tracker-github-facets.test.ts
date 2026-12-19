@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
 import {
   type Call,
   conn,

@@ -25,7 +25,7 @@ import {
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import { copyTrackedTree } from "./scratch-repo-templates.ts";
+import { copyTrackedTree } from "../../../shared/__tests__/scratch-repo-templates.ts";
 import { putLock, readState, writeState } from "./state-rows.ts";
 
 /** The hashed account a Claude pass logged in as `email` bills. */

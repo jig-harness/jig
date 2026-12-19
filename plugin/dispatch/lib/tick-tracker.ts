@@ -1,4 +1,4 @@
-import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
+import { claimSettingsOf } from "../../shared/pickup/claim-settings.ts";
 /**
  * The tracker's part of a repository's tick: the configuration's keys and
  * served policy, the pickups wanted (`sources/tracker.ts`, answered from the
@@ -9,12 +9,9 @@ import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings
  * never an escape.
  */
 import { swallow } from "../../shared/errors.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import {
-  type IssueKeys,
-  issueKeysOf,
-} from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
+import { type IssueKeys, issueKeysOf } from "../../shared/tracker/keys.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import {
   personPickupHolds,
   pickupHoldReason,
@@ -28,7 +25,7 @@ import type { ReadRecord } from "./launches.ts";
 import { batchSafePickups } from "./queue-batch-areas.ts";
 import { pool as proofPool, type Pool } from "./pool.ts";
 import { combinedFailure, readFailureOfError } from "./read-failures.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import type { ServedPerson } from "../../shared/machine-file/serve-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import {

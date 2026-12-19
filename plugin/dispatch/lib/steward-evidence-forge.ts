@@ -1,7 +1,7 @@
 /** Bounded forge evidence for the steward; it never authorizes an effect. */
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok } from "../../shared/outcome.ts";
-import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import { bodyLinker } from "../../shared/pickup/linked-pr.ts";
 import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { RepoObservation } from "./tick-observe.ts";

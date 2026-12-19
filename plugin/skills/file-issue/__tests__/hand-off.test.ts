@@ -7,11 +7,11 @@
  * is never changed.
  */
 import { describe, expect, it } from "bun:test";
-import { AssignerUnknown } from "../../do-item/scripts/lib/tracker/assigner-unknown.ts";
+import { AssignerUnknown } from "../../../shared/tracker/assigner-unknown.ts";
 import {
   LINEAR_CREATION_QUIET_MS,
   WINDOW_MARGIN_MS,
-} from "../../do-item/scripts/lib/tracker/assignment-window.ts";
+} from "../../../shared/tracker/assignment-window.ts";
 import {
   FACTORY,
   fakeClock,
@@ -19,16 +19,13 @@ import {
   iso,
   T0,
 } from "../../do-item/__tests__/linear-window-fake.ts";
-import type {
-  PoolIssue,
-  TrackerUser,
-} from "../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, TrackerUser } from "../../../shared/tracker/port.ts";
 import { parse as parseHandOffArgs } from "../scripts/hand-off.ts";
 import {
   type StartTracker,
   type StartOptions,
   startForLine,
-} from "../../do-item/scripts/lib/tracker/start-for-line.ts";
+} from "../../../shared/tracker/start-for-line.ts";
 import { handOffResult } from "../scripts/lib/hand-off.ts";
 
 function start(

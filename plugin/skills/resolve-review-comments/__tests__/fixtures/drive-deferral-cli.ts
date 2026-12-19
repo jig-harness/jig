@@ -1,9 +1,9 @@
 import { mock } from "bun:test";
 import { appendFileSync } from "node:fs";
-import type { Tracker } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../../shared/tracker/port.ts";
 import { fakeForge } from "../deferred-forge.ts";
 import { persistedTracker } from "../persisted-tracker.ts";
-import * as adapters from "../../../do-item/scripts/lib/tracker/index.ts";
+import * as adapters from "../../../../shared/tracker/index.ts";
 import * as prBody from "../../scripts/lib/pr-body.ts";
 
 const capture = process.env.JIG_TEST_DEFERRAL_CAPTURE;
@@ -27,7 +27,7 @@ forge.write = async (pr, body) => {
   await bodyWrite(pr, body);
   await Bun.write(capture, body);
 };
-mock.module("../../../do-item/scripts/lib/tracker/index.ts", () => ({
+mock.module("../../../../shared/tracker/index.ts", () => ({
   ...adapters,
   openTracker: () => tracker,
 }));

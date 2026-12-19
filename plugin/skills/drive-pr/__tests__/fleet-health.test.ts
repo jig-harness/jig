@@ -30,9 +30,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
-import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
-import { linearTracker } from "../../do-item/scripts/lib/tracker/linear.ts";
-import { teamKeys } from "../../do-item/scripts/lib/tracker/keys.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { teamKeys } from "../../../shared/tracker/keys.ts";
 import {
   BudgetError,
   MIN_GRAPHQL_BUDGET,
@@ -79,7 +79,7 @@ import {
   type FleetHealthConfig,
   parseConfig,
 } from "../scripts/lib/fleet-health-config.ts";
-import { loadCatalogFile } from "../scripts/lib/change-areas-catalog.ts";
+import { loadCatalogFile } from "../../../shared/change-areas/change-areas-catalog.ts";
 import type { PrListing } from "../scripts/lib/fleet-health-sources.ts";
 
 const DAY = 86_400_000;

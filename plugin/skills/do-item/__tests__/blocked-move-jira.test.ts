@@ -5,9 +5,12 @@
  * the return move takes its transition, then clears them.
  */
 import { describe, expect, test } from "bun:test";
-import { type BlockedPr, projectBlocked } from "../scripts/lib/blocked-move.ts";
-import { JiraApiError } from "../scripts/lib/tracker/jira/transport.ts";
-import type { CommentFact } from "../scripts/lib/tracker/port.ts";
+import {
+  type BlockedPr,
+  projectBlocked,
+} from "../../../shared/pickup/blocked-move.ts";
+import { JiraApiError } from "../../../shared/tracker/jira/transport.ts";
+import type { CommentFact } from "../../../shared/tracker/port.ts";
 import { DEFAULT_LABELS } from "../../../shared/pr-labels/projection.ts";
 import {
   type Call,

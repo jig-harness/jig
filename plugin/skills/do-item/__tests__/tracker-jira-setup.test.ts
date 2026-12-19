@@ -1,21 +1,21 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
-import { openTracker } from "../scripts/lib/tracker/index.ts";
-import { iso } from "../scripts/lib/tracker/jira/read.ts";
-import { parseJiraSettings } from "../scripts/lib/tracker/jira/settings.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { iso } from "../../../shared/tracker/jira/read.ts";
+import { parseJiraSettings } from "../../../shared/tracker/jira/settings.ts";
 import {
   jiraAuthorization,
   resolveJiraCredential,
-} from "../scripts/lib/tracker/jira/credential.ts";
-import { offsetPages } from "../scripts/lib/tracker/jira/offset-pages.ts";
+} from "../../../shared/tracker/jira/credential.ts";
+import { offsetPages } from "../../../shared/tracker/jira/offset-pages.ts";
 import {
   defaultTransport,
   httpTransport,
   type JiraApiError,
   type JiraTransport,
   searchPages,
-} from "../scripts/lib/tracker/jira/transport.ts";
+} from "../../../shared/tracker/jira/transport.ts";
 import {
   budgetGovernor,
   isRateLimited,

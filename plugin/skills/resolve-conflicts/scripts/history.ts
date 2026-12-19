@@ -60,10 +60,13 @@ import {
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import { catalogPathFromOverlay } from "../../do-item/scripts/determine_agent.ts";
+} from "../../../shared/change-areas/change-areas-catalog.ts";
+import { catalogPathFromOverlay } from "../../../shared/pickup/agent-routing.ts";
 import { prNumber } from "./conflict-map.ts";
-import { generatedEntries, hotspotMinMerges } from "./lib/classify.ts";
+import {
+  generatedEntries,
+  hotspotMinMerges,
+} from "../../../shared/conflicts/classify.ts";
 import {
   type PathSetup,
   pathRecord,
@@ -89,7 +92,7 @@ import {
   pullRequestHeads,
   readObjects,
   withScratchObjects,
-} from "./lib/replay.ts";
+} from "../../../shared/conflicts/replay.ts";
 import { proposeSerialize, renderProposal } from "./lib/propose-serialize.ts";
 import { inheritDispatcherShare } from "../../../shared/outbound/budget.ts";
 import { askCohortPage } from "./lib/cohort.ts";

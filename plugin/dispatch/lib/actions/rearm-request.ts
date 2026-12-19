@@ -3,7 +3,7 @@ import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import {
   ghCallTimeoutSeconds,
   KILL_ESCALATE_MS,
-} from "../../../skills/drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { failureText } from "../../../shared/failure-text.ts";
 import { type LaunchRecord, inspectRow, writeRecord } from "../launches.ts";
 import { writeCommandLabel } from "../requests.ts";

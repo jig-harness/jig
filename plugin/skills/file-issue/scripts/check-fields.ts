@@ -55,14 +55,11 @@ import { withFileLock } from "../../../shared/file-lock.ts";
 import { parseArgs } from "node:util";
 import { ExitError, fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
-import {
-  facetsOf,
-  trackerConfigFrom,
-} from "../../do-item/scripts/lib/tracker/config.ts";
-import { readTaxonomy } from "../../do-item/scripts/lib/tracker/facets/complete.ts";
-import { TrackerConfigError } from "../../do-item/scripts/lib/tracker/config-error.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import type { Facet } from "../../do-item/scripts/lib/tracker/port.ts";
+import { facetsOf, trackerConfigFrom } from "../../../shared/tracker/config.ts";
+import { readTaxonomy } from "../../../shared/tracker/facets/complete.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import type { Facet } from "../../../shared/tracker/port.ts";
 import {
   copy,
   type MoveReport,

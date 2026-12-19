@@ -11,19 +11,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   type AnswersInput,
   type IssueAnswer,
   isAnswersInput,
   listingFromAnswers,
 } from "../scripts/lib/reconcile-answers.ts";
-import {
-  type ReconcileVocabulary,
-  reconcileParentStatus,
-} from "../scripts/reconcile_parent_status.ts";
+import { reconcileParentStatus } from "../scripts/reconcile_parent_status.ts";
+import type { ReconcileVocabulary } from "../../../shared/pickup/epic-child.ts";
 import { verdictComment } from "./acceptance-comments.ts";
 import { conn, gitHub, issueNode, oneIssue } from "./github-fixtures.ts";
 import { issue, jira, jqlOf, page, routes } from "./jira-fixtures.ts";

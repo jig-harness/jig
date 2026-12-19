@@ -5,7 +5,7 @@
  * acknowledgements, self-restarts and re-arms by cause, and takeovers.
  */
 import { describe, expect, it } from "bun:test";
-import { botMarkers } from "../scripts/lib/bot-confirmation.ts";
+import { botMarkers } from "../../../shared/drive/bot-confirmation.ts";
 import {
   type DurableAutonomy,
   autonomyMetrics,

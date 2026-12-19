@@ -26,8 +26,8 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * Best-effort by contract: the driver never stops because a pin was refused.
  */
 
-import { fail, isDigits, runMain } from "./lib/cli.ts";
-import { drivenBranchName } from "./lib/driven-branch.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
+import { drivenBranchName } from "../../../shared/drive/driven-branch.ts";
 import { captureIntentChain } from "./lib/intent-chain-capture.ts";
 import {
   ghCall,
@@ -35,7 +35,7 @@ import {
   git,
   gitIdentityEnv,
   resolvePr,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { intentChainRoot } from "./lib/state/handoff.ts";
 
 const USAGE =

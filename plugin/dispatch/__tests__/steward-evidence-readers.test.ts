@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { numberKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys } from "../../shared/tracker/keys.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { treeEvidence, evidenceCommand } from "../lib/steward-evidence-git.ts";
 import type { RunResult } from "../../shared/proc.ts";
