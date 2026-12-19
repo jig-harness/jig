@@ -58,7 +58,14 @@ export async function withinRequestDeadline<T>(
     check();
     return result;
   } catch (error) {
-    check();
+    const aborted = signal.aborted;
+    try {
+      check();
+    } catch (replacement) {
+      if (replacement !== error && !aborted && !expectedCancellation(error))
+        reportLateDefect(error);
+      throw replacement;
+    }
     throw error;
   } finally {
     socket.off("close", disconnected);

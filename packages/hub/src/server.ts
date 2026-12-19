@@ -314,13 +314,22 @@ export async function startHub(
     accepting = false;
     stopped ??= Promise.all(
       Array.from(servers, ([listener, server]) => close(server, listener)),
-    ).then(
-      (outcomes) =>
-        outcomes.find((outcome) => !outcome.ok) ?? {
-          ok: true,
-          value: undefined,
-        },
-    );
+    ).then((outcomes): HubStopOutcome => {
+      const failures = outcomes.flatMap((outcome) =>
+        outcome.ok ? [] : [outcome.failure],
+      );
+      const [first, ...rest] = failures;
+      if (first === undefined) return { ok: true, value: undefined };
+      if (rest.length === 0) return { ok: false, failure: first };
+      return failed(
+        "listener-close-failed",
+        failures.map(({ reason }) => reason).join("; "),
+        new AggregateError(
+          failures.map(({ cause }) => cause),
+          "Could not close every listener",
+        ),
+      );
+    });
     return stopped;
   }
   async function rollback(

@@ -188,6 +188,7 @@ export type HubHandlers = Partial<
   Record<HubListener, Readonly<Record<string, HubHandler>>>
 >;
 
+/** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
   readonly renew?: number;

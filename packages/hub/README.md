@@ -40,8 +40,19 @@ and operation handling. Adapters and handlers must honor the cancellation
 signal and finish promptly on cancellation. Their slots remain occupied
 until they settle, so a timed-out operation cannot silently double the
 work in flight. Under pressure the listener can cancel the oldest incomplete
-upload to accept another request on the same lane. Call `stop()` on the
-running handle to close the listeners and check its outcome.
+upload to accept another request on the same lane. This applies before
+authentication, so an unauthenticated upload can displace another in-flight
+upload, including one that would authenticate. Upload and authentication
+slots keep fixed per-lane limits; the `lanes` option sets the capacities
+of the authenticated execution lanes and their `retryMs` delay. Call `stop()`
+on the running handle to close the listeners and check its outcome.
+
+The `/v1/epoch` and `/v1/join` challenge quotas count the socket's peer
+address, which is also the `remoteAddress` a rate-limit adapter receives.
+Behind an ingress every client shares that address, so one caller can
+exhaust the shared quota and a window's cap of 1,024 addresses can refuse
+a new address. Give clients that need separate budgets their own peer
+addresses.
 
 Startup validation and request guards use private control-flow errors, which
 their service boundaries convert to failure values. The HTTP adapter turns a

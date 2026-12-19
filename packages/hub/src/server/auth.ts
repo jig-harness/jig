@@ -86,13 +86,16 @@ function checkHostCredential(
   const { instanceId, now } = context;
   if (credential.instanceId !== instanceId)
     throw new RequestRefusal("instance-mismatch");
-  if (credential.state === "suspended")
-    throw new RequestRefusal("credential-suspended");
+  const state: unknown = credential.state;
+  if (state !== undefined && state !== "active") {
+    if (state === "suspended") throw new RequestRefusal("credential-suspended");
+    if (state !== "revoked" || path !== "/v1/leave")
+      throw new RequestRefusal("credential-revoked");
+  }
   if (
-    (credential.state === "revoked" && path !== "/v1/leave") ||
-    (credential.expiresAtMs !== undefined &&
-      (!isNonNegativeInteger(credential.expiresAtMs) ||
-        credential.expiresAtMs <= now()))
+    credential.expiresAtMs !== undefined &&
+    (!isNonNegativeInteger(credential.expiresAtMs) ||
+      credential.expiresAtMs <= now())
   ) {
     throw new RequestRefusal("credential-revoked");
   }
