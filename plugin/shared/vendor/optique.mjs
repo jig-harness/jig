@@ -2184,7 +2184,7 @@ function isWrappedDependencySource(parser) {
 }
 
 // node_modules/@optique/core/dist/dependency-runtime.js
-var derivedRawInputKey = Symbol("@optique/core/dependency-runtime/derivedRawInput");
+var derivedRawInputKey = /* @__PURE__ */ Symbol("@optique/core/dependency-runtime/derivedRawInput");
 var derivedRawInputs = /* @__PURE__ */ new WeakMap;
 function recordDerivedRawInput(state, rawInput) {
   derivedRawInputs.set(state, rawInput);
@@ -3052,11 +3052,10 @@ function getRecordedDerivedRawInput(state) {
     return state[derivedRawInputKey];
   return;
 }
-var effectfulSchedulingNodesKey = Symbol("@optique/core/dependency-runtime/effectfulSchedulingNodes");
-var sourceCollectionExpansionKey = Symbol("@optique/core/dependency-runtime/sourceCollectionExpansion");
-var staticSourceScopeKey = Symbol("@optique/core/dependency-runtime/staticSourceScope");
-var exclusiveSourceScopeKey = Symbol("@optique/core/dependency-runtime/exclusiveSourceScope");
-var guaranteedStaticSourceIdsKey = Symbol("@optique/core/dependency-runtime/guaranteedStaticSourceIds");
+var effectfulSchedulingNodesKey = /* @__PURE__ */ Symbol("@optique/core/dependency-runtime/effectfulSchedulingNodes");
+var sourceCollectionExpansionKey = /* @__PURE__ */ Symbol("@optique/core/dependency-runtime/sourceCollectionExpansion");
+var staticSourceScopeKey = /* @__PURE__ */ Symbol("@optique/core/dependency-runtime/staticSourceScope");
+var exclusiveSourceScopeKey = /* @__PURE__ */ Symbol("@optique/core/dependency-runtime/exclusiveSourceScope");
 function defineForwardedEffectfulSchedulingNodes(wrapper, inner, adaptState) {
   Object.defineProperty(wrapper, staticSourceScopeKey, {
     value: [inner],
@@ -3706,7 +3705,7 @@ function createInputTrace() {
 }
 
 // node_modules/@optique/core/dist/internal/parser.js
-var parseLanesKey = Symbol("parseLanes");
+var parseLanesKey = /* @__PURE__ */ Symbol("parseLanes");
 function createEffectfulCompletionSession(policy = "eager") {
   return {
     policy,
@@ -4723,7 +4722,7 @@ function retainConsumingFailure(current, failure, priority) {
     priority: Math.max(current?.priority ?? -Infinity, priority)
   };
 }
-var passThroughFailure = Symbol("passThroughFailure");
+var passThroughFailure = /* @__PURE__ */ Symbol("passThroughFailure");
 function getPassThroughFailure(context, capturePriority$1 = -Infinity) {
   const hinted = context;
   const hint = hinted[passThroughFailure];
@@ -4757,7 +4756,7 @@ function retainConsumingFailureHint(current, context, next) {
   const hint = getPassThroughFailure(next);
   return hint == null ? current : retainConsumingFailure(current, hint.failure, hint.priority);
 }
-var capturePriority = Symbol("capturePriority");
+var capturePriority = /* @__PURE__ */ Symbol("capturePriority");
 function hasPassThroughUsage(usage) {
   return usage.some((term) => term.type === "passthrough" || (term.type === "optional" || term.type === "multiple") && hasPassThroughUsage(term.terms) || term.type === "exclusive" && term.terms.some(hasPassThroughUsage));
 }
@@ -4804,7 +4803,7 @@ function matchesOptionToken(parser, token) {
   const shortName = token.slice(0, 2);
   return token.length > 2 && /^-[^-]$/.test(shortName) && parser.leadingNames.has(shortName) && hasFlagUsage(parser.usage, shortName);
 }
-var optionMatchKey = Symbol("optionMatch");
+var optionMatchKey = /* @__PURE__ */ Symbol("optionMatch");
 function defineOptionMatch(parser, match) {
   Object.defineProperty(parser, optionMatchKey, {
     value: {
@@ -4838,7 +4837,7 @@ function combineOptionMatches(matches) {
     continuesCommand: found.some((match) => match.continuesCommand)
   };
 }
-var knownCompletionKey = Symbol("knownCompletion");
+var knownCompletionKey = /* @__PURE__ */ Symbol("knownCompletion");
 function defineKnownCompletion(parser, value) {
   defineKnownCompletionLookup(parser, (state) => ({ value: value(state) }));
 }
@@ -4912,7 +4911,7 @@ function withChildContext(context, segment, state, usage) {
 }
 
 // node_modules/@optique/core/dist/phase2-seed.js
-var extractPhase2SeedKey = Symbol("@optique/core/extractPhase2Seed");
+var extractPhase2SeedKey = /* @__PURE__ */ Symbol("@optique/core/extractPhase2Seed");
 function phase2SeedFromValueResult(result) {
   return {
     value: unwrapInjectedAnnotationWrapper(result.value),
@@ -6838,8 +6837,8 @@ function fluent(parser) {
 }
 
 // node_modules/@optique/core/dist/internal/command-alias.js
-var allowDuplicateLeadingCommandNamesKey = Symbol("allowDuplicateLeadingCommandNames");
-var hiddenCommandAliasesKey = Symbol("hiddenCommandAliases");
+var allowDuplicateLeadingCommandNamesKey = /* @__PURE__ */ Symbol("allowDuplicateLeadingCommandNames");
+var hiddenCommandAliasesKey = /* @__PURE__ */ Symbol("hiddenCommandAliases");
 
 // node_modules/@optique/core/dist/suggestion.js
 function levenshteinDistance(source, target) {
@@ -7452,7 +7451,7 @@ function orderBeforePassThrough(pairs, context, getParser, getState, passThrough
     ...ordinary.slice(last + 1)
   ];
 }
-var fieldParsersKey = Symbol("fieldParsers");
+var fieldParsersKey = /* @__PURE__ */ Symbol("fieldParsers");
 function containsAnnotationView(value, seen = /* @__PURE__ */ new WeakSet) {
   if (value == null || typeof value !== "object")
     return false;
@@ -15671,21 +15670,7 @@ function longestMatchForMetaCommands(...parsers) {
   const options = { [allowDuplicateLeadingCommandNamesKey]: true };
   return longestMatch(...parsers, options);
 }
-var SuppressedErrorCtor = typeof SuppressedError === "function" ? SuppressedError : (() => {
-
-  class SuppressedErrorPolyfill extends Error {
-    error;
-    suppressed;
-    constructor(error, suppressed, message$1) {
-      super(message$1);
-      this.name = "SuppressedError";
-      this.error = error;
-      this.suppressed = suppressed;
-    }
-  }
-  return SuppressedErrorPolyfill;
-})();
-var effectfulSessionOptionsKey = Symbol("@optique/core/facade/effectfulSessionOptionsKey");
+var effectfulSessionOptionsKey = /* @__PURE__ */ Symbol("@optique/core/facade/effectfulSessionOptionsKey");
 function getEffectfulSessionOption(options) {
   return options[effectfulSessionOptionsKey];
 }
@@ -15743,7 +15728,7 @@ function createVersionParser(commandConfig, optionConfig) {
     versionOption
   };
 }
-var metaResultBrand = Symbol("@optique/core/facade/meta");
+var metaResultBrand = /* @__PURE__ */ Symbol("@optique/core/facade/meta");
 function createCompletionParser(programName, availableShells, commandConfig, optionConfig) {
   let completionCommand = null;
   let completionOption = null;

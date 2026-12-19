@@ -8,10 +8,12 @@ boundaries to exercise: a shared contract, the packages that consume it,
 handlers with proofs, and a map of who releases what.
 
 A stand-in's entry point reports which protocol it was built against. The
-workspace also contains the hosted hub contract in `protocol` (below) and the
-[independent recovery log](hub/README.md) in `hub`. When the other real entry
-points land (the hub server, the app, the dispatcher and the integration
-runtime, as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+workspace also contains the hosted hub contract in `protocol` (below), the
+[independent recovery log](hub/README.md), and the hub's first real core
+module, [source bindings](hub/src/core/source-bindings/README.md), in `hub`.
+When the other real entry points land (the hub server, the app, the
+dispatcher and the integration runtime,
+as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes them), they replace these directories one at a time and keep the
 names, the boundary map and the tasks, so the checks carry over.
 

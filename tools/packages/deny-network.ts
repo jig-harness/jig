@@ -17,6 +17,7 @@ import { appendFileSync } from "node:fs";
 import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
+import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import workerThreads from "node:worker_threads";
 
@@ -107,3 +108,4 @@ for (const name of [
   "fork",
 ])
   patch(childProcess, name, `child_process.${name}`);
+syncBuiltinESMExports();
