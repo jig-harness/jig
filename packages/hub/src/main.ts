@@ -1,5 +1,6 @@
-// Import the installed bundle to start the Hub with a verified configuration.
-// Direct execution reports and replays its protocol bindings for package checks.
+// Import the installed bundle to start the Hub with a verified configuration,
+// export its composable viewer feed, and replay its protocol bindings for
+// package checks.
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { admin } from "@jig/protocol/bindings/admin";
@@ -9,6 +10,23 @@ import { host } from "@jig/protocol/bindings/host";
 import { integration } from "@jig/protocol/bindings/integration";
 import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
 export * from "./server.ts";
+export {
+  applyRecoveredViewerRequest,
+  createSqliteViewerWorkStore,
+  type SqliteViewerWorkOptions,
+} from "./adapters/viewer/sqlite-work-store.ts";
+export { createViewerOperations } from "./viewer/operations.ts";
+export type {
+  ViewerAccess,
+  ViewerProjection,
+  ViewerTokenDirectory,
+  ViewerTokenTransaction,
+} from "./core/viewer/ports.ts";
+export { createWorkRequests } from "./core/viewer/work-requests.ts";
+export {
+  createPrivateViewerFeed,
+  type PrivateViewerFeedOptions,
+} from "./viewer/http.ts";
 
 // Every binding the hub answers on its listeners. Given the path of a file of
 // steps (packages/README.md), the installed program writes and reads those

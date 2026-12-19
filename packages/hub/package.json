@@ -5,6 +5,7 @@
   "type": "module",
   "main": "./src/main.ts",
   "exports": {
+    ".": "./src/main.ts",
     "./server": "./src/server.ts",
     "./storage": "./src/storage/index.ts",
     "./recovery-log": "./src/recovery-log/port.ts",

@@ -3,6 +3,7 @@
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
 import {
+  chmodSync,
   copyFileSync,
   realpathSync,
   mkdirSync,
@@ -43,6 +44,45 @@ export function artifactFiles(dir: string): string[] {
   return dir === "packages/app"
     ? ["main.js", "package.json", "relay.html", "relay.js", "styles.css"]
     : ["main.js", "package.json"];
+}
+
+/** Map declared command names to the bundled executable. */
+function binCommands(dir: string, bin: Record<string, string> | undefined) {
+  return Object.entries(bin ?? {}).map(([command, entry]) => {
+    if (entry !== "./src/main.ts")
+      throw new BuildError(
+        `${dir}: the ${command} executable does not use the packaged entry point`,
+      );
+    return [command, "./main.js"];
+  });
+}
+
+/** Write the dependency-free manifest and its command mapping. */
+function writeManifest(root: string, dir: string, out: string) {
+  const source: unknown = JSON.parse(
+    readFileSync(join(root, dir, "package.json"), "utf8"),
+  );
+  const { name, version, bin } = source as {
+    name: string;
+    version: string;
+    bin?: Record<string, string>;
+  };
+  const commands = binCommands(dir, bin);
+  if (commands.length > 0) chmodSync(join(out, "main.js"), 0o755);
+  writeFileSync(
+    join(out, "package.json"),
+    `${JSON.stringify(
+      {
+        name,
+        version,
+        type: "module",
+        main: "main.js",
+        ...(commands.length === 0 ? {} : { bin: Object.fromEntries(commands) }),
+      },
+      null,
+      2,
+    )}\n`,
+  );
 }
 
 /**
@@ -112,13 +152,6 @@ export async function buildPackage(
   }
   for (const file of assets)
     copyFileSync(join(root, dir, "src", file), join(out, file));
-  const source: unknown = JSON.parse(
-    readFileSync(join(root, dir, "package.json"), "utf8"),
-  );
-  const { name, version } = source as { name: string; version: string };
-  writeFileSync(
-    join(out, "package.json"),
-    `${JSON.stringify({ name, version, type: "module", main: "main.js" }, null, 2)}\n`,
-  );
+  writeManifest(root, dir, out);
   return { files: artifactFiles(dir), digest: artifactDigest(out) };
 }
