@@ -9,9 +9,9 @@ import { join } from "node:path";
 const SCANNED = ["packages", "plugin"];
 const SKIPPED = new Set(["node_modules", ".git", "generated", "dist"]);
 const CODE = /\.(?:[cm]?[jt]sx?)$/u;
-/** An import, re-export, dynamic import or require of one of the test-only modules. */
+/** An import, re-export, dynamic import or require of one of the test-only modules; a backtick counts only inside a call, since comments quote paths with it. */
 const TEST_ONLY =
-  /(?:from|import|require)\s*\(?\s*["'`][^"'`]*tools\/design\/(?:hub-controllers|hub-contract|verify-hub-controllers|verify-hub-contract-cases)[^"'`]*["'`]/u;
+  /(?:(?:from|import|require)\s*\(?\s*["']|(?:import|require)\s*\(\s*`)[^"'`]*tools\/design\/(?:hub-controllers|hub-contract|verify-hub-controllers|verify-hub-contract-cases)[^"'`]*["'`]/u;
 
 function* walk(dir: string): Generator<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

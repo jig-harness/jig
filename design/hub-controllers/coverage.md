@@ -44,7 +44,8 @@ How to read the columns:
   that does not exist, `not required` for risk class C and `deferred` for
   risk class D.
 - **Replay** is `owed` wherever the matrix requires replay. No Hub handler
-  exists, so nothing has been replayed; a row may not claim otherwise.
+  exists, so nothing has been replayed; a row may not claim otherwise. A
+  deferred row reads `deferred`.
 
 | ID | Operation or suboperation | v | Boundary | Status | Endpoints | Owner | Batch | Storage | Cases | Proof | Replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -157,9 +158,9 @@ How to read the columns:
 
 Each batch is a later pull request that replaces the skeleton's fixture
 handlers with production ones for its rows. A deferred batch builds
-post-cutover extensions. `E7` has no child issue yet: an epic of its own
-tracks it. No issue names `OP-EFF-06` yet; its route is the server's
-administration command line, which A6 builds.
+post-cutover extensions. `E7` is an epic of its own. `OP-EFF-06` is work for
+the same wave as A6, which builds the server's administration command line it
+is served on.
 
 | Batch | Issue | Subject |
 | --- | --- | --- |

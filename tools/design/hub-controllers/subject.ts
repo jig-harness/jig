@@ -14,9 +14,9 @@ import {
   type Invocation,
   standInHandlers,
 } from "../hub-contract/stand-in.ts";
-import { registryCodec } from "./codec.ts";
+import { registryCodec, SkeletonDefect } from "./codec.ts";
 import { failureCatalog, refusalIssues } from "./failures.ts";
-import { fixtureHandler, Skeleton, SkeletonDefect } from "./skeleton.ts";
+import { fixtureHandler, Skeleton } from "./skeleton.ts";
 import {
   hubEndpoints,
   methodAndPath,

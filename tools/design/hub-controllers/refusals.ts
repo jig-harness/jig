@@ -210,10 +210,13 @@ function refusedInProduction(
   else tally.add("productionRefused");
 }
 
-const deliveryIssue = (skeleton: Skeleton, u: Unit): string | undefined =>
-  skeleton.deliver(u.signature.key, u.endpoint.listener, CONTEXT).ok
-    ? "a delivery was written"
-    : undefined;
+function deliveryIssue(skeleton: Skeleton, u: Unit): string | undefined {
+  const sent = skeleton.deliver(u.signature.key, u.endpoint.listener, CONTEXT);
+  if (sent.ok) return "a delivery was written";
+  return sent.code === "not-found"
+    ? undefined
+    : `the delivery was refused ${sent.code}: ${sent.reason}`;
+}
 
 /** The same table mounted in production mode serves no success and advertises nothing. */
 export function exerciseProduction(rig: Rig, tally: Tally): void {

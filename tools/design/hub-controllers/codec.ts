@@ -64,6 +64,11 @@ export interface Codec {
 
 export const REQUEST_DIRECTIONS = ["client-to-hub", "source-to-hub"];
 
+/** The skeleton failed to build a message the contract accepts, or was handed parts it cannot use. */
+export class SkeletonDefect extends Error {
+  override name = "SkeletonDefect";
+}
+
 const refused = (code: string, reason: string): Refused => ({
   ok: false,
   code,
@@ -145,7 +150,9 @@ class BindingCodec implements Codec {
       .flatMap((b) => Object.values(b.routes))
       .flatMap((r) => r.replies)
       .find((m) => m.kind === "error");
-    this.error = frame?.check ?? (() => false);
+    if (!frame)
+      throw new SkeletonDefect("no generated binding declares an error reply");
+    this.error = frame.check;
   }
 
   read(wire: Wire, peer: Peer): Reading | Refused {
@@ -241,7 +248,7 @@ class RegistryCodec implements Codec {
           ? { ok: true, body: JSON.stringify(reply) }
           : refused(
               "invalid-reply",
-              `${signature.routeName}: the message is none of its replies`,
+              `${signature.routeName}: ${isRecord(reply) ? String(reply.kind) : "the message"} is none of its replies`,
             ),
     };
   }
@@ -331,7 +338,9 @@ export async function loadBindings(root: string): Promise<Bindings> {
       );
       const binding = isRecord(module) ? module[name] : undefined;
       if (!isRecord(binding))
-        throw new Error(`${BINDING_DIR}/${name}.ts does not export ${name}`);
+        throw new SkeletonDefect(
+          `${BINDING_DIR}/${name}.ts does not export ${name}`,
+        );
       return [name, binding as unknown as AudienceBinding] as const;
     }),
   );

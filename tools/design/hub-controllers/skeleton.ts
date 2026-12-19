@@ -27,7 +27,12 @@ import type {
 import { isRecord } from "../../../lib/record.ts";
 import type { Caller } from "../hub-contract/cases.ts";
 import type { Effect, HubState } from "../hub-contract/judge.ts";
-import type { Codec, Refused, Sent } from "./codec.ts";
+import {
+  type Codec,
+  type Refused,
+  type Sent,
+  SkeletonDefect,
+} from "./codec.ts";
 import {
   type Endpoint,
   hubEndpoints,
@@ -70,11 +75,6 @@ const FIXTURE_ANSWERS = new WeakSet<Handler["answer"]>();
 export function fixtureHandler(answer: (call: Call) => Answer): Handler {
   FIXTURE_ANSWERS.add(answer);
   return Object.freeze({ origin: "fixture" as const, answer });
-}
-
-/** The skeleton itself failed to build a message the contract accepts, or was handed parts it cannot use. */
-export class SkeletonDefect extends Error {
-  override name = "SkeletonDefect";
 }
 
 /** A handler that is a Hub's own. Later batches write these. Refuses a fixture's answer function. */
@@ -357,6 +357,12 @@ export class Skeleton {
       clockMs: ctx.clockMs,
       state: ctx.state,
     });
+    if (answer.status !== 200)
+      return {
+        ok: false,
+        code: "internal-defect",
+        reason: `${key}: the delivery handler answered ${answer.status}`,
+      };
     return this.codec.delivery(route.signature, route.endpoint, answer.reply);
   }
 }

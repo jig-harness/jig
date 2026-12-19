@@ -316,6 +316,26 @@ describe("the skeleton", () => {
     expect([403, 409, 200].map(statusFor)).toEqual([403, 409, 500]);
   });
 
+  test("writes no delivery for a handler that answers a failing status", () => {
+    const feed = rig.signatures.find(
+      (s) =>
+        s.key.startsWith("OP-HOST-") &&
+        hubEndpoints(s).some((e) => e.direction === "hub-to-client"),
+    );
+    if (!feed) throw new Error("no host delivery in the registry");
+    const reply = sampleOf(rig.samples, feed.requestSchemaRef);
+    const sent = (status: number) => {
+      const skeleton = buildSkeleton(rig, "test");
+      skeleton.mount(
+        feed.key,
+        fixtureHandler(() => ({ status, reply })),
+      );
+      return skeleton.deliver(feed.key, "host");
+    };
+    expect(sent(200).ok).toBe(true);
+    expect(sent(500)).toMatchObject({ ok: false, code: "internal-defect" });
+  });
+
   test("refuses a deferred, retired, non-Hub, wrong-listener or unknown mount in every mode", () => {
     for (const mode of ["test", "production"] as const) {
       const skeleton = buildSkeleton(rig, mode);
@@ -463,6 +483,18 @@ describe("the check", () => {
     expect(() => caseSubject(dir)).toThrow("internal-defect no status");
   });
 
+  test("stops the contract cases when a stand-in route cannot be mounted", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/registry.json");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replaceAll("POST /v1/epoch", "POST /v1/era"),
+    );
+    expect(() => caseSubject(dir)([])).toThrow(
+      "no registry signature serves POST /v1/epoch",
+    );
+  });
+
   test("finds a test-only import in a shipped package", () => {
     expect(isolationIssues(ROOT).issues).toEqual([]);
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
@@ -473,7 +505,10 @@ describe("the check", () => {
       join(dir, "packages/x/src/a.ts"),
       'import { Skeleton } from "../../../tools/design/hub-controllers/skeleton.ts";\n',
     );
-    writeFileSync(join(dir, "plugin/y/ok.ts"), 'import { x } from "./x.ts";\n');
+    writeFileSync(
+      join(dir, "plugin/y/ok.ts"),
+      '/** Statuses come from `tools/design/hub-contract/cases.ts`. */\nimport { x } from "./x.ts";\n',
+    );
     writeFileSync(
       join(dir, "plugin/y/template.ts"),
       "await import(`../../tools/design/hub-contract/stand-in.ts`);\n",

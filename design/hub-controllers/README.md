@@ -57,8 +57,9 @@ Routes come from the registry. From the catalog the check compares each
 operation's kind, scope, retry class and owner, not its route column. The
 catalog names some deferred routes the registry does not hold yet:
 `POST /v1/slot/end` and `POST /v1/slot/sync` (`OP-EXT-07`),
-`POST /auth/enroll/approve` (`OP-EXT-11`) and `POST /v1/inbox`
-(`OP-EXT-12`). The batch that builds each operation adds its route to the
+`POST /auth/logout`, `POST /auth/logout-all` and `POST /auth/hosts/revoke`
+(`OP-EXT-10`), `POST /auth/enroll/approve` and `POST /auth/enroll/deny`
+(`OP-EXT-11`), and `POST /v1/inbox` (`OP-EXT-12`). The batch that builds each operation adds its route to the
 registry first.
 
 ## The skeleton's rules
