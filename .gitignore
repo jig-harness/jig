@@ -25,3 +25,6 @@ design/prototypes/*/.handback-render/
 packages/*/generated/
 packages/*/.evidence/
 .turbo/
+
+# Scratch written under the test suite's stand-in Jig home while checks list the tree.
+/lib/fixtures/no-jig-home/tmp/
