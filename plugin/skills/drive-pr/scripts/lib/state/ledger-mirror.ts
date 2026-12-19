@@ -18,7 +18,11 @@ import { personStopFor } from "./person-stop.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { fenceOnForgeLimit } from "../../../../../shared/outbound/forge-limit-seen.ts";
-import { fail, printCliErr, writeCliStdout } from "../cli.ts";
+import {
+  fail,
+  printCliErr,
+  writeCliStdout,
+} from "../../../../../shared/drive/cli.ts";
 import { inspectLock, prLockName } from "../driver/locks.ts";
 import { type ForgeLimit, reportLimit, reportedLimit } from "../forge-limit.ts";
 import {

@@ -53,7 +53,7 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
 import {
   assertRemoteMutationAllowed,
   assertTreeMutationAllowed,

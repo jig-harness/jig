@@ -23,7 +23,7 @@ import { definedFields } from "../../../../shared/defined-fields.ts";
  */
 
 import { type PrLiveness, readPrLiveness } from "./gh-conditional.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 
 export type PrState = "OPEN" | "CLOSED" | "MERGED";
 

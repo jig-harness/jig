@@ -4,19 +4,19 @@
  * verdict-backed modes.
  */
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
-import type { IntegrationReader } from "../scripts/lib/epic-acceptance.ts";
-import type { ScopeAssessment } from "../scripts/lib/epic-sweep-plan.ts";
+import type { IntegrationReader } from "../../../shared/pickup/epic-acceptance.ts";
+import type { ScopeAssessment } from "../../../shared/pickup/epic-sweep-plan.ts";
 import {
   DEFAULT_VOCABULARY,
   type ReconcileVocabulary,
-} from "../scripts/reconcile_parent_status.ts";
+} from "../../../shared/pickup/epic-child.ts";
 import type {
   CanonicalState,
   CommentFact,
   Issue,
   IssueFact,
   IssueRelation,
-} from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 
 const REPO = "https://github.com/example/project";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";

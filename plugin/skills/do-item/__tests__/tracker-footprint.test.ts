@@ -7,7 +7,7 @@ import {
 import {
   adfToMarkdown,
   markdownToAdf,
-} from "../scripts/lib/tracker/jira/adf.ts";
+} from "../../../shared/tracker/jira/adf.ts";
 
 const record = {
   key: "#42",

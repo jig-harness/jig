@@ -9,7 +9,7 @@
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { waitBetweenPasses } from "./review-quota.ts";
-import { sleep } from "./../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { MAILBOX_POLL_SECONDS, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 import {
   type ForgeLimit,

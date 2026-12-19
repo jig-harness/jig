@@ -117,14 +117,19 @@
  */
 
 import { parseArgs } from "node:util";
-import { fail, isDigits, readStdinAll, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  readStdinAll,
+  runMain,
+} from "../../../shared/drive/cli.ts";
 import {
   ghCall,
   git,
   gitCallTimeoutSeconds,
   resolvePr,
   summaryAnswerReconcileTimeoutSeconds,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import {
   assertRemoteMutationAllowed,
   assertTreeMutationAllowed,
@@ -139,7 +144,7 @@ import {
   isOutcome,
   isFixDependentOutcome,
   type Outcome,
-} from "./lib/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import { SUMMARY_ANSWER_SEPARATOR } from "../../../shared/summary-answer-blocks.ts";
 
 interface Answer {

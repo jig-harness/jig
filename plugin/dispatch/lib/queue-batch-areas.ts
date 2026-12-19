@@ -1,11 +1,11 @@
 /** Catalog sensitivity flags apply before grouping, from the reviewed default branch. */
 import { isRecord } from "../../shared/guards.ts";
 import { matchOne } from "../../shared/rule-matcher.ts";
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
 import {
   areaOfLabel,
   parseAgentRouting,
-} from "../../skills/do-item/scripts/determine_agent.ts";
+} from "../../shared/pickup/agent-routing.ts";
 import { type CloneReads, clonedFile } from "./clone-reads.ts";
 import { heldRead, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget, WantedItem } from "./types.ts";

@@ -5,13 +5,13 @@
 // rendering as the blocks before the block and the lines from it as the
 // block and those after, kind for kind. Used by the lint's reader
 // (lint-structure.ts) to say where a finding points.
-import { fenced, heading } from "./markdown-blocks.ts";
+import { fenced, heading } from "../../../shared/changelog/markdown-blocks.ts";
 import {
   type Block,
   type Inline,
   parseBlocks,
   plain,
-} from "./markdown-tree.ts";
+} from "../../../shared/changelog/markdown-tree.ts";
 
 /** What kind of block `b` is: what a split must keep. */
 const shape = (b: Block | undefined): string =>

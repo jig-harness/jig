@@ -1,5 +1,5 @@
 /** Persist writes around a transport fixture so later batch reads see them. */
-import type { Issue, Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { Issue, Tracker } from "../../../shared/tracker/port.ts";
 
 export function persistedTracker(tracker: Tracker): Tracker {
   const written = new Map<string, Issue>();

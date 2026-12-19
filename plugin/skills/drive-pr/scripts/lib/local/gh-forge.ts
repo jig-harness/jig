@@ -13,8 +13,8 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { parseMs } from "../../../../../shared/time.ts";
-import { fail } from "../cli.ts";
-import { ghCall, git } from "../proc.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
+import { ghCall, git } from "../../../../../shared/drive/proc.ts";
 import { newerClaim } from "../state/ledger.ts";
 import {
   readLedgerSnapshot,

@@ -416,7 +416,7 @@ development and shipped as a version.
   owns changes. Where a repository names a `blocked` tracker state, the
   drive and the tick also move the items a pull request links to and out
   of it from the same projection (`shared/pr-labels/blocked.ts` decides,
-  `do-item/scripts/lib/blocked-move.ts` writes, `dispatch/lib/actions/blocked.ts`
+  `shared/pickup/blocked-move.ts` writes, `dispatch/lib/actions/blocked.ts`
   at the tick), each item read, and written only where it disagrees. Where a repository turns its
   [adoption rule](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   on, the tick arms a pull request with no ledger that the rule's author
@@ -809,12 +809,12 @@ development and shipped as a version.
 - **Deterministic.** Almost every skill reaches the issue tracker through
   `skills/do-item/scripts/tracker.ts` and the
   [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-  behind it (`skills/do-item/scripts/lib/tracker/`, with adapters for GitHub
+  behind it (`shared/tracker/`, with adapters for GitHub
   Issues, Linear and Jira); `skills/do-item/scripts/get_issue.ts` and
   `skills/do-item/scripts/list_comments.ts` read through the same interface.
   The forge is GitHub, reached through the signed-in `gh` client: each drive
   and dispatcher call goes through `ghCall` with a deadline
-  (`skills/drive-pr/scripts/lib/proc.ts`), and the dispatcher's reads either
+  (`shared/drive/proc.ts`), and the dispatcher's reads either
   answer in full or throw, so a population read in part is never planned
   from (`dispatch/lib/forge.ts`). Refuses: `get_issue.ts` exits 2 when the
   tracker cannot be reached; `list_comments.ts` never prints a partial list.
@@ -870,12 +870,12 @@ development and shipped as a version.
   and Jira, which hold one assignee and offer no conditional write, assign
   and then verify through the issue's history that the assignment replaced
   nobody, putting back anyone it did replace
-  (`skills/do-item/scripts/lib/tracker/assign-verified.ts`); either way a
+  (`shared/tracker/assign-verified.ts`); either way a
   detected race stands down. The mutex is machine-local, and two hosts
   claiming with the same identity write the same assignee and state, which
   the re-read cannot tell apart. With `do_item.claim_marker`, the claim
   marker is the token between hosts
-  (`skills/do-item/scripts/lib/claim-token.ts`): posted before the claim
+  (`shared/pickup/claim-token.ts`): posted before the claim
   writes, read back, and of the live markers on the item the earliest wins;
   the other claim withdraws its marker and refuses with nothing written to
   the item. Two read-backs that each lag past the other's post can still

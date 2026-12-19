@@ -2,7 +2,11 @@
 import type { DriveRoundContext } from "./round-context.ts";
 import { recordNotSettledStop } from "./not-settled-stop.ts";
 
-import { run, tsArgv, markReadyTimeoutSeconds } from "./../proc.ts";
+import {
+  run,
+  tsArgv,
+  markReadyTimeoutSeconds,
+} from "../../../../../shared/drive/proc.ts";
 
 import { markReady } from "./paths.ts";
 

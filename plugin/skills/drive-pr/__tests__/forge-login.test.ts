@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { fakeForge, SCRIPTS } from "./ledger-forge-fixtures.ts";
+import {
+  fakeForge,
+  SCRIPTS,
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 
 for (const budget of ["on", "off"]) {
   test(`a drive process reuses its login with the forge budget ${budget}`, async () => {
@@ -13,7 +16,7 @@ for (const budget of ["on", "off"]) {
         `
           import { setDefaultLedgerPath } from ${JSON.stringify(join(SCRIPTS, "../../../shared/outbound/ledger.ts"))};
           import { reuseForgeIdentity } from ${JSON.stringify(join(SCRIPTS, "../../../shared/outbound/github-budget.ts"))};
-          import { ghCall } from ${JSON.stringify(join(SCRIPTS, "lib/proc.ts"))};
+          import { ghCall } from ${JSON.stringify(join(import.meta.dir, "../../../shared/drive/proc.ts"))};
           import { resolveLogin } from ${JSON.stringify(join(SCRIPTS, "lib/state/ledger-forge.ts"))};
           setDefaultLedgerPath(${JSON.stringify(join(forge.dir, "budget.sqlite"))});
           reuseForgeIdentity();

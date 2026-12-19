@@ -7,9 +7,9 @@ import {
   renderConflictCoverage,
   replaySince,
   type ConflictDeps,
-  type ConflictEvidence,
   type ConflictObservation,
 } from "../scripts/lib/fractal-conflicts.ts";
+import type { ConflictEvidence } from "../../../shared/drive/conflict-evidence.ts";
 import { METRICS, withBaselines } from "../scripts/lib/fractal-baseline.ts";
 import type { PrSample } from "../scripts/lib/sample.ts";
 import { runScoreboard, type RunDeps } from "../scripts/fractal-metrics.ts";

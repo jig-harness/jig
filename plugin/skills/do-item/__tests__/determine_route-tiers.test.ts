@@ -18,8 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { deriveRoute, type RouteFacts } from "../scripts/determine_route.ts";
-import { parseRouting } from "../scripts/lib/routing.ts";
-import { parseWorkTypes } from "../scripts/lib/work-types.ts";
+import { parseRouting } from "../../../shared/pickup/routing.ts";
+import { parseWorkTypes } from "../../../shared/pickup/work-types.ts";
 
 const facts = (over: Partial<RouteFacts> = {}): RouteFacts => ({
   agent: "general-purpose",

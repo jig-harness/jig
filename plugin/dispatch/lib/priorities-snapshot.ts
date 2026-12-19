@@ -6,10 +6,7 @@
  * A facet the read did not carry is a gap: a missing priority is `null`,
  * never Low; relations the read could not take are a blockers gap.
  */
-import type {
-  PoolIssue,
-  QueueIssue,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, QueueIssue } from "../../shared/tracker/port.ts";
 import type {
   SnapshotFacet,
   SnapshotItem,

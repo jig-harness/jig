@@ -41,6 +41,9 @@ here reaches every repository at once.
 - **Shared code lives in `shared/`**, beside `skills/`: skills import it by
   relative path, and nothing in `shared/` imports from a skill. Move a module
   there (with `shared/__tests__/`) when a second skill needs it.
+  `scripts/check-skill-groups.ts` enforces it, and fails too when a skill's
+  scripts import another [move group](../GLOSSARY.md#move-group)'s scripts
+  (the groups are named in that script).
 - **A skill holds the templates and gates it uses.** Move them from the module
   into `templates/` or `scripts/` (with `__tests__/`), never copy, and link
   from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
@@ -149,4 +152,4 @@ first (`env $(env | grep -o '^DRIVE_PR_[A-Z_]*' | sed 's/^/-u /') bun test …`)
 Read [skills/drive-pr/references/consistency.md](skills/drive-pr/references/consistency.md)
 first—it holds the state-sync, test-root, protocol-chapter
 (`bun tools/protocol/generate.ts --check`), outbound-call deadline
-(`skills/drive-pr/scripts/lib/proc.ts`), and safe once-per-pass skip rules.
+(`shared/drive/proc.ts`), and safe once-per-pass skip rules.

@@ -18,7 +18,7 @@ import {
   launchClaim,
 } from "../../shared/records/launch-claims.ts";
 import type { LaunchDraft } from "../../shared/records/shared.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { readKeptReport } from "../lib/closing-report-store.ts";
 import { hostOf } from "../lib/shared-launches.ts";

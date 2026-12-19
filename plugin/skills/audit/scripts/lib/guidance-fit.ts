@@ -17,12 +17,12 @@ import {
   missingSkills,
   skillSearch,
 } from "../../../../shared/skill-resolve.ts";
-import { catalogPathFromOverlay } from "../../../do-item/scripts/determine_agent.ts";
+import { catalogPathFromOverlay } from "../../../../shared/pickup/agent-routing.ts";
 import {
   areaImplementation,
   parseGuidance,
-} from "../../../do-item/scripts/lib/guidance.ts";
-import { loadCatalogFile } from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../../shared/pickup/guidance.ts";
+import { loadCatalogFile } from "../../../../shared/change-areas/change-areas-catalog.ts";
 import type { Finding } from "./schema.ts";
 
 type Config = Record<string, unknown>;

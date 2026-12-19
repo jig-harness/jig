@@ -6,7 +6,7 @@
  * the page can tell "none" from "not known".
  */
 import { describe, expect, it } from "bun:test";
-import { teamKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import { teamKeys } from "../../shared/tracker/keys.ts";
 import type { BoardCard } from "../lib/board.ts";
 import { buildLine, type RepoLineInput } from "../lib/line.ts";
 import { lineInputOf } from "../lib/tick-line.ts";

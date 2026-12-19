@@ -1,4 +1,4 @@
-import { fail, isDigits } from "../cli.ts";
+import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
 import { UNSUPPORTED_CLI_EXIT } from "./settings.ts";
 
 interface DriverOptions {

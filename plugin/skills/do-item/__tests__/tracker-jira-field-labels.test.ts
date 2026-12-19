@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
-import { parseJiraSettings } from "../scripts/lib/tracker/jira/settings.ts";
-import { JiraApiError } from "../scripts/lib/tracker/jira/transport.ts";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
+import { parseJiraSettings } from "../../../shared/tracker/jira/settings.ts";
+import { JiraApiError } from "../../../shared/tracker/jira/transport.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
 import {
   type Call,
   issue,

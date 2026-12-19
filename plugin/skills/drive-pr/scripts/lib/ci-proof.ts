@@ -1,5 +1,5 @@
 /** What a CI proof read answers, and the stop a check-runs listing cut short ends it with. */
-import { fail } from "./cli.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
 import type { ListingCutShort } from "./paged-read.ts";
 import { DRIVE_EXIT } from "./status/terminal-states.ts";
 

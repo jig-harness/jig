@@ -9,12 +9,12 @@ import { describe, expect, it } from "bun:test";
 import {
   type AssigneeChange,
   checkAssignment,
-} from "../scripts/lib/tracker/assign-verified.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/assign-verified.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 import { type Call, FACTORY, issue, jira, MEMBER } from "./jira-fixtures.ts";
 
 const at = (s: number) =>

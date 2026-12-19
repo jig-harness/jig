@@ -83,8 +83,8 @@ import {
   overlayPath,
   reviewerSelection,
 } from "../../../shared/consumer.ts";
-import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { trackerProbeable } from "./lib/tracker-probe.ts";
 import { trackerFindings, reachTracker } from "./lib/tracker-fit.ts";
 import { ghCall } from "../../../shared/proc.ts";

@@ -4,7 +4,7 @@ import { parkArgs, parkRecord } from "./park-record-fixture.ts";
 import {
   copyScratchClean,
   copyScratchOther,
-} from "./scratch-repo-templates.ts";
+} from "../../../shared/__tests__/scratch-repo-templates.ts";
 import {
   scopedStateDir,
   linkedScratchTree,

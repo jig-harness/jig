@@ -24,7 +24,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, delimiter } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ghRepoEnv, gitIdentityEnv, resolvePr } from "../scripts/lib/proc.ts";
+import {
+  ghRepoEnv,
+  gitIdentityEnv,
+  resolvePr,
+} from "../../../shared/drive/proc.ts";
 import {
   gitDeps,
   labelRecord,

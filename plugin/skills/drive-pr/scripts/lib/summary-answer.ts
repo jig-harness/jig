@@ -1,4 +1,4 @@
-import { OUTCOMES } from "./outcome.ts";
+import { OUTCOMES } from "../../../../shared/drive/outcome.ts";
 
 const ANSWER_MARKER_NAMES = /^drive-pr-(?:summary-answer|addressed)\b/i;
 const COMMENT_OPENER = /<!--\s*/;

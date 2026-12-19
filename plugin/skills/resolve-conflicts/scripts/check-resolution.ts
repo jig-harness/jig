@@ -21,7 +21,7 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * catalog as they stand now classify a mapped path differently from the map
  * (its decision answered another requirement), or the catalog cannot be read.
  * Both, and the attributes, are read from the index, as the commit carries
- * them (lib/staged-config.ts), so a file changed on disk and not staged
+ * them (shared/conflicts/staged-config.ts), so a file changed on disk and not staged
  * decides nothing;
  * and when a side's change is dropped
  * without that being the recorded decision (the dropped-change check; see
@@ -62,7 +62,7 @@ import {
 import {
   type CatalogGenerated,
   catalogGeneratedEntries,
-} from "./lib/classify.ts";
+} from "../../../shared/conflicts/classify.ts";
 import { THROWAWAY_INDEX_CONFIG } from "./lib/attributes.ts";
 import { droppedLines } from "./lib/drops.ts";
 import { checkMigrations } from "./lib/migration-check.ts";
@@ -75,14 +75,14 @@ import {
   readBlob,
   splitNul,
   topLevel,
-} from "./lib/git.ts";
-import { markerLines } from "./lib/markers.ts";
+} from "../../../shared/conflicts/git.ts";
+import { markerLines } from "../../../shared/conflicts/markers.ts";
 import {
   obligationEntries,
   runObligations,
   type ObligationEntry,
   type ObligationResult,
-} from "./lib/obligations.ts";
+} from "../../../shared/conflicts/obligations.ts";
 import { provenanceProblems } from "./lib/provenance.ts";
 import {
   currentSnapshot,
@@ -91,7 +91,7 @@ import {
   NEEDS_REASON,
   type PathEntry,
   type Snapshot,
-} from "./lib/snapshot.ts";
+} from "../../../shared/conflicts/snapshot.ts";
 
 export interface Finding {
   path: string;

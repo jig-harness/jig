@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { gitHubModel } from "../scripts/lib/tracker/github/model.ts";
-import { GitHubApiError } from "../scripts/lib/tracker/github/transport.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { gitHubModel } from "../../../shared/tracker/github/model.ts";
+import { GitHubApiError } from "../../../shared/tracker/github/transport.ts";
 import {
   boardAnswer,
   conn,

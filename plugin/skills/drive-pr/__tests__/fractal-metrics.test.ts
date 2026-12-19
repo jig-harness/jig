@@ -61,7 +61,7 @@ import {
   withBaselines,
 } from "../scripts/lib/fractal-baseline.ts";
 import { ledgerContextOf } from "../scripts/lib/fractal-linear.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import type {
   PrSample,
   ReviewSample,

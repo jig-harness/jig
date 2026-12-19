@@ -10,7 +10,7 @@
  */
 import { matchesGlob } from "../../shared/glob.ts";
 import { parseMs } from "../../shared/time.ts";
-import type { ChangeAreaCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import type { LedgerRoundObservation } from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import type {
   ActivityInterval,

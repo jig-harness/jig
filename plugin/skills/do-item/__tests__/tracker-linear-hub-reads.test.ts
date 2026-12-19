@@ -2,12 +2,12 @@
 import { describe, expect, it } from "bun:test";
 import assert from "node:assert/strict";
 import { queueNodeFields } from "../../../shared/linear-queue-selection.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { DispatchSource } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { DispatchSource } from "../../../shared/tracker/port.ts";
 
 const conn = (
   nodes: unknown[],

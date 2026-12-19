@@ -12,7 +12,7 @@
  * drive in progress changes when the field appears. A value that is present
  * must be well-formed.
  */
-import { fail, failFrom } from "../cli.ts";
+import { fail, failFrom } from "../../../../../shared/drive/cli.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { isAccountHash } from "../identity.ts";
 import { isActorId } from "./actor.ts";

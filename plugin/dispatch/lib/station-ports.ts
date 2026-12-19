@@ -22,7 +22,7 @@ import {
   type Issue,
   type Tracker,
   type TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import { treeDrivers } from "../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
 import { conversationOf } from "../../skills/drive-pr/scripts/lib/driver/park-answers.ts";
 import { orcaCommandOrInstalled } from "../../shared/orca.ts";

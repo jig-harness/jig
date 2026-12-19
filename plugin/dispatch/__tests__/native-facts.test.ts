@@ -3,7 +3,7 @@ import { nativeFacts } from "../lib/sources/native-facts.ts";
 import type {
   DispatchRawIssue,
   DispatchSource,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 
 function row(identifier: string): DispatchRawIssue {
   return { identifier, value: {} };

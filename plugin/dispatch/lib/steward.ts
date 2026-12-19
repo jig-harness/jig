@@ -4,7 +4,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import { stateRoot } from "../receipts.ts";
 import { stateDb } from "./state.ts";
 import type { Action, DrivenPr } from "./types.ts";

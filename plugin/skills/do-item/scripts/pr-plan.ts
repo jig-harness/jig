@@ -54,23 +54,20 @@
  */
 
 import { formatJson } from "../../../shared/json-out.ts";
-import { parsePostMerge } from "./lib/post-merge.ts";
+import { parsePostMerge } from "../../../shared/pickup/post-merge.ts";
 import { readFileSync } from "node:fs";
 import {
   consumerRoot,
   readConfig,
   remoteName,
 } from "../../../shared/consumer.ts";
-import {
-  baseBranch,
-  reviewsDrafts,
-} from "../../drive-pr/scripts/lib/overlay.ts";
+import { baseBranch, reviewsDrafts } from "../../../shared/drive/overlay.ts";
 import {
   baseSource,
   type ChosenBase,
   chooseBase,
   detectTitleFormat,
-} from "../../drive-pr/scripts/lib/pr-conventions.ts";
+} from "../../../shared/drive/pr-conventions.ts";
 import {
   findCodeowners,
   findPrTemplates,
@@ -87,13 +84,13 @@ import {
   resolveOpenAs,
   type TitleFormat,
   walkChain,
-} from "../../drive-pr/scripts/lib/pr-policy.ts";
-import { ghCall, git } from "../../drive-pr/scripts/lib/proc.ts";
+} from "../../../shared/drive/pr-policy.ts";
+import { ghCall, git } from "../../../shared/drive/proc.ts";
 import { uniqueLogins } from "../../../shared/forge-logins.ts";
 import { renderTitle } from "../../../shared/title-pattern.ts";
 import { JigError } from "../../../shared/errors.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import { parseArgs, runEntry } from "./lib/cli.ts";
+import { parseArgs, runEntry } from "../../../shared/pickup/cli.ts";
 import {
   measureChange,
   type Uncounted,
@@ -102,12 +99,12 @@ import {
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
 import { lookup } from "../../../shared/rule-matcher.ts";
 import { linkKeyFor } from "./lib/link-key.ts";
-import { trackerConfigFrom } from "./lib/tracker/config.ts";
+import { trackerConfigFrom } from "../../../shared/tracker/config.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,
   issueKeysOf,
-} from "./lib/tracker/keys.ts";
+} from "../../../shared/tracker/keys.ts";
 
 /** Stands for the URL `gh pr create` prints for the new pull request. */
 const PR_PLACEHOLDER = "<PR URL>";

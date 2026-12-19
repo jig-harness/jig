@@ -6,11 +6,11 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import type { ChangeAreaCatalog } from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../../../shared/change-areas/change-areas-catalog.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/tracker/keys.ts";
 
 /**
  * The issue key `input` names, or `null` when it names an area or a path.

@@ -42,7 +42,7 @@ import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
-} from "./lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 import {
   priorityAfterSeverity,
   priorityReflectsSeverity,
@@ -63,8 +63,8 @@ import {
   scaffoldPortion,
 } from "./lib/batch-description.ts";
 
-import type { LinearClient } from "../../do-item/scripts/lib/tracker/linear-deferral.ts";
-export type { LinearClient } from "../../do-item/scripts/lib/tracker/linear-deferral.ts";
+import type { LinearClient } from "../../../shared/tracker/linear-deferral.ts";
+export type { LinearClient } from "../../../shared/tracker/linear-deferral.ts";
 /**
  * Bound the whole workflow, including retries and backoff. The adapter also
  * caps each request, while the workflow checks this signal before each call.

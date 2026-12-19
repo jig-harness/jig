@@ -184,7 +184,7 @@ instead. `commentsTruncated` refuses outright (exit 3) rather
 than guessing from a partial view (a reply past the 100-comment cap could
 supersede what's visible) — park the thread (§ 4) when it does. The full
 exit-code contract, and why the reconciliation predicate here is the same
-`lib/outcome.ts#qualifyingOutcome` + trusted-association check
+`shared/drive/outcome.ts#qualifyingOutcome` + trusted-association check
 `reconcile-replied-threads.ts`'s own standalone sweep uses (so the two can
 never disagree about what counts as a qualifying reply), are in the script's
 own header — read it there rather than a second copy of the reasoning here.

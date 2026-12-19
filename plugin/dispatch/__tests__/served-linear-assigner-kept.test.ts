@@ -11,9 +11,9 @@ import { poolScope } from "../lib/sources/served-reads.ts";
 import { freshPickup, readPickups } from "../lib/sources/tracker.ts";
 import { readTrackerAnswers } from "../lib/tracker-answers.ts";
 import type { DispatchSection } from "../lib/types.ts";
-import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { linearTracker } from "../../skills/do-item/scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { parseTrackerConfig } from "../../shared/tracker/config.ts";
+import { linearTracker } from "../../shared/tracker/linear.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { type FakeIssue, FakeLinear } from "./served-linear-fake.ts";
 
 const FACTORY = "factory@example.com";

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { planArms } from "../scripts/lib/arms.ts";
+import { planArms } from "../../../shared/followup/arms.ts";
 import type { Facts } from "../scripts/lib/facts.ts";
 import {
   type ItemInput,

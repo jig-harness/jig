@@ -34,7 +34,7 @@ import {
   refuse,
   requireOrigin,
 } from "./attach.ts";
-import { fetchTimeoutSeconds } from "./base-drift.ts";
+import { fetchTimeoutSeconds } from "../../../../shared/drive/base-drift.ts";
 import { peekCloneKey } from "./state/clone-key.ts";
 import { defaultStateRoot } from "./state/store.ts";
 import {
@@ -46,7 +46,7 @@ import {
   helperTimeoutSeconds,
   run,
   tsArgv,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 
 export interface PrRef {
   pr: string;

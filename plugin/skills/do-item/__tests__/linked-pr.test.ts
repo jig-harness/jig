@@ -14,8 +14,8 @@ import {
   pullNumbersIn,
   linkLineKey,
   readLinkedPr,
-} from "../scripts/lib/linked-pr.ts";
-import { numberKeys, teamKeys } from "../scripts/lib/tracker/keys.ts";
+} from "../../../shared/pickup/linked-pr.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 
 const REPO = "example-org/example-repo";
 const TRUNK = "main";

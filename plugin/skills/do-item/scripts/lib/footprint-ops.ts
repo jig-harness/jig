@@ -16,9 +16,12 @@ import { withOperation } from "../../../../shared/outbound/ledger.ts";
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import { openTracker } from "./tracker/index.ts";
-import { TrackerRequestError, type Tracker } from "./tracker/port.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import {
+  TrackerRequestError,
+  type Tracker,
+} from "../../../../shared/tracker/port.ts";
 import type { AttachmentOperation } from "./attachment-ops.ts";
 
 const MAX_INPUT_BYTES = 2_000_000;

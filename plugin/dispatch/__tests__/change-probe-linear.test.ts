@@ -32,12 +32,12 @@ import {
 } from "../../shared/outbound/probe-share.ts";
 import { closeDatabase } from "../../shared/records/db.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { queueOperations } from "../../skills/do-item/scripts/lib/tracker/linear-queue.ts";
+import { queueOperations } from "../../shared/tracker/linear-queue.ts";
 import {
   httpTransport,
   type LinearTransport,
-} from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
-import type { StateNames } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/linear-transport.ts";
+import type { StateNames } from "../../shared/tracker/port.ts";
 import { FIRST_WINDOW_MS } from "../lib/change-probe.ts";
 import {
   type LinearProbeDeps,
@@ -61,7 +61,7 @@ import { probeMain } from "../probe-command.ts";
 import { linearProbeJobSpec } from "../install.ts";
 import { recordLinearScopes } from "../lib/tick-trackers.ts";
 import type { ServedView } from "../lib/sources/served-reads.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 
 const T0 = parseMs("2026-11-30T10:00:00.000Z");
 const WEB = "/home/person/dev/web";

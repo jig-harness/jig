@@ -201,7 +201,7 @@
  *      own, is on the pull request (found at a round boundary), or a rival's
  *      claim on the same ledger generation came first. That clone drives now.
  */
-import { runMain } from "./lib/cli.ts";
+import { runMain } from "../../../shared/drive/cli.ts";
 import { span } from "../../../shared/trace.ts";
 import { main } from "./lib/driver/main.ts";
 import { driverRuntime } from "./lib/driver/runtime.ts";

@@ -17,7 +17,7 @@ import {
 } from "../../../shared/epic-pickup.ts";
 import { Defect } from "../../../shared/outcome.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
-import { AssignerUnknown } from "../../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
+import { AssignerUnknown } from "../../../shared/tracker/assigner-unknown.ts";
 import { readFailureOfError } from "../read-failures.ts";
 import {
   isRateLimited,
@@ -30,7 +30,7 @@ import type {
   PoolIssue,
   PoolQuery,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { queueHold, rankQueue } from "../queue-rank.ts";
 import { failureText } from "../../../shared/failure-text.ts";

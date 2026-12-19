@@ -35,8 +35,11 @@
 // Without a path: TAXONOMY, else the repository's `issue_tracker.taxonomy`,
 // else `label-taxonomy.yaml` at the repository root.
 import { existsSync } from "node:fs";
-import { taxonomyPath } from "./lib/config.ts";
-import { lintTaxonomyFile, type TaxonomyLint } from "./lib/taxonomy.ts";
+import { taxonomyPath } from "../../../shared/taxonomy/config.ts";
+import {
+  lintTaxonomyFile,
+  type TaxonomyLint,
+} from "../../../shared/taxonomy/taxonomy.ts";
 
 /** The lint of the taxonomy the command line names, or why it has none. */
 function lintInput(

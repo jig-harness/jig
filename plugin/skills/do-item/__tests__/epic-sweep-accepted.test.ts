@@ -3,13 +3,13 @@ import type { EpicVerdict } from "../../../shared/epic-closure.ts";
 import {
   formatVerdictComment,
   readAcceptance,
-} from "../scripts/lib/epic-acceptance.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
 import {
   type AcceptedContext,
   closeAccepted,
   settleFollowups,
 } from "../scripts/lib/epic-sweep-accepted.ts";
-import type { ScopeAssessment } from "../scripts/lib/epic-sweep-plan.ts";
+import type { ScopeAssessment } from "../../../shared/pickup/epic-sweep-plan.ts";
 import { prepareSweepTracker } from "../scripts/lib/epic-sweep-tracker.ts";
 import { issue, world } from "./epic-acceptance-world.ts";
 

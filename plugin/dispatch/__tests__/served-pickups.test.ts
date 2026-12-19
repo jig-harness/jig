@@ -1,13 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { freshServedPickup, readServedPickups } from "../lib/sources/served.ts";
 import { parkedOnPerson } from "../lib/sources/served-epics.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { rankQueue } from "../lib/queue-rank.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { issue } from "./served-fixtures.ts";
