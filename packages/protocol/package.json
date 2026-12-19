@@ -13,7 +13,8 @@
     "./bindings/cli": "./src/bindings/cli.ts",
     "./bindings/mcp": "./src/bindings/mcp.ts",
     "./bindings/worker": "./src/bindings/worker.ts",
-    "./bindings/admin": "./src/bindings/admin.ts"
+    "./bindings/admin": "./src/bindings/admin.ts",
+    "./binding-runtime": "./src/contract/binding-runtime.ts"
   },
   "scripts": {
     "generate": "bun scripts/generate.ts && bun ../../tools/packages/task.ts generate",

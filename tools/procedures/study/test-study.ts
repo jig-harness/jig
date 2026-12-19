@@ -12,6 +12,8 @@ import { dump } from "../../../plugin/shared/yaml.ts";
 import { modulesFor } from "../pilot/settings-closure.ts";
 import { grantPilot, settled } from "../pilot/test-pilot.ts";
 import { routedRepo } from "../pilot/test-routing.ts";
+import { STAGE_SCOPE_ENV } from "../staging.ts";
+import { newStageScope, removeStageScope } from "../test-confinement.ts";
 import { REPOSITORY, type TestHost, testHost } from "../test-host.ts";
 import { answer, type Provider } from "../test-judge.ts";
 import { scratch, type ScratchRepo, scratchRepo } from "../test-repo.ts";
@@ -204,11 +206,13 @@ export function start(
 ): { stop: () => void; kill: () => void; said: Promise<Said> } {
   const home = join(host.dir, "home");
   mkdirSync(home, { recursive: true });
+  const scope = newStageScope();
   const env: Record<string, string | undefined> = {
     ...withoutLeakyGitEnv(process.env),
     HOME: home,
     JIG_HOME: host.dir,
     NO_COLOR: "1",
+    [STAGE_SCOPE_ENV]: scope,
   };
   delete env.FORCE_COLOR;
   const child = Bun.spawn(
@@ -227,6 +231,7 @@ export function start(
       new Response(child.stderr).text(),
       child.exited,
     ]);
+    removeStageScope(scope);
     const last = stderr.trim().split("\n").at(-1) ?? "";
     return {
       exitCode,

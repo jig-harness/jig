@@ -7,12 +7,13 @@ checks (see [tools/packages](../tools/packages/README.md)) have real
 boundaries to exercise: a shared contract, the packages that consume it,
 handlers with proofs, and a map of who releases what.
 
-A stand-in's entry point reports which protocol it was built against. The
-workspace also contains the hosted hub contract in `protocol` (below), the
-[independent recovery log](hub/README.md), the hub's first real core
-module, [source bindings](hub/src/core/source-bindings/README.md), and the
-hub's portable core and adapters (both in `hub`). When the other real entry
-points land (the hub server, the app, the
+The command-line entry points are stand-ins that report which protocol they were
+built against. The workspace also contains the hosted hub contract in
+`protocol` (below), the [independent recovery log](hub/README.md), the
+hub's first real core module,
+[source bindings](hub/src/core/source-bindings/README.md), and the hub's
+portable core and adapters (both in `hub`). When the other real entry points
+land (the hub server, the app, the
 dispatcher and the integration runtime,
 as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes them), they replace these directories one at a time and keep the
@@ -23,7 +24,7 @@ names, the boundary map and the tasks, so the checks carry over.
 | `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The [standalone harness](#the-standalone-harness), the real program. | `harness-v` |
 | `hub` | Stand-in: the hub server. | `hub-v` |
-| `app` | Stand-in: the dashboard the hub serves. | `hub-v` |
+| `app` | Stand-in: the Relay dashboard the hub serves. | `hub-v` |
 | `dispatcher` | Stand-in: the dispatcher on each execution host. | `hub-v` |
 | `integration` | Stand-in: the private integration runtime. | `hub-v` |
 
@@ -51,7 +52,11 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   the root test run so CI executes each replay once).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The install test copies it to a fresh
+  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
+  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  `bun run --cwd packages/app build` from the repository root to produce
+  them. Only those browser files belong on the viewer origin. Keep `main.js`
+  for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
   The harness is the one package whose bundle may import `node:child_process`
