@@ -22,11 +22,18 @@
 # The machine file accepts `runtime: process` on Windows on the strength of
 # this verification.
 #
-# It runs on a pull request that changes what it checks, and on demand.
+# It runs on a pull request that changes what it checks, and on demand. A
+# pull request into hub-1.0, the hosted-Hub program's integration branch,
+# does not start it: the program accepts the small risk of a Windows-only
+# break there and relies on the pull request that takes hub-1.0 back to main.
+# GitHub evaluates only a bounded list of a large pull request's changed
+# files for that path filter, so run it by hand on the return candidate when
+# its pull request run does not start. A manual run on hub-1.0 checks sooner.
 name: windows process runtime
 
 on:
   pull_request:
+    branches-ignore: [hub-1.0]
     paths:
       - plugin/shared/**
       - plugin/dispatch/**
@@ -136,7 +143,8 @@ jobs:
           set PATH=$root\bun bin;%PATH%
           cd /d $root\repo
           bun test --timeout 240000 --reporter=junit --reporter-outfile="$root\native-junit.xml" ./plugin/dispatch/__tests__/process-runtime-windows.native.test.ts > "$root\native-output.txt" 2>&1
-          >"$root\native-exit.txt" echo %ERRORLEVEL%
+          >"$root\native-exit.tmp" echo %ERRORLEVEL%
+          move /y "$root\native-exit.tmp" "$root\native-exit.txt" >nul
           "@
           Set-Content -Path "$root\run-native.cmd" -Value $script -Encoding ASCII
           $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"$root\run-native.cmd`""
