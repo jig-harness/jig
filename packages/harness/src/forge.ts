@@ -106,9 +106,12 @@ export function githubReader(
     "X-GitHub-Api-Version": "2022-11-28",
     ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
   };
+  let end = apiBase.length;
+  while (end > 0 && apiBase.charAt(end - 1) === "/") end--;
+  const base = apiBase.slice(0, end);
   return {
     get: async (path) => {
-      const url = `${apiBase.replace(/\/+$/, "")}${path}`;
+      const url = `${base}${path}`;
       const first = await readOnce(url, headers, signal);
       return "unanswered" in first && !signal.aborted
         ? readOnce(url, headers, signal)

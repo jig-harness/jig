@@ -222,7 +222,7 @@ describe.skipIf(
     },
   );
 
-  test.each(["partial", "unexpected", "late-cancel"] as const)(
+  test.each(["partial", "unexpected", "cancel"] as const)(
     "validates the %s input at the proposal boundary",
     async (tail) => {
       planAgent(suite, planOf(WORK.review));
@@ -252,15 +252,15 @@ describe.skipIf(
       const remaining =
         tail === "partial"
           ? '{"kind":'
-          : `${JSON.stringify(tail === "late-cancel" ? matchingCancel : handshake(home, true))}\n`;
+          : `${JSON.stringify(tail === "cancel" ? matchingCancel : handshake(home, true))}\n`;
       const split = Math.floor(answer.length / 2);
       await session.raw(answer.slice(0, split));
       await session.raw(`${answer.slice(split)}\n${remaining}`);
       const received = await session.next();
       const ran = await session.ended();
-      if (tail === "late-cancel") {
-        expect(received?.kind).toBe("review.proposed");
-        expectSpawnExit(ran, 0, "a matching late cancel");
+      if (tail === "cancel") {
+        expect(received).toBeUndefined();
+        expectSpawnExit(ran, 10, "a matching cancel before the proposal");
       } else {
         expect(received?.kind).toBe("error");
         expectSpawnExit(ran, 2, "malformed input at the proposal boundary");

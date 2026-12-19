@@ -9,7 +9,8 @@ import { ok, type Outcome, refuse } from "./refusal.ts";
 
 const SEGMENT = "[A-Za-z0-9._-]+";
 /** An address with a scheme, up to the first character that ends one in text. */
-const WITH_SCHEME = /[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]*/giu;
+const WITH_SCHEME =
+  /(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]*/giu;
 /** `git@host:owner/repo`, and `host.example/owner/repo` without a scheme. */
 const SCP_LIKE = /(?<![^\s<>"'`(=])[^\s<>"'`()=/:@]+@[^\s/:]+:[^\s<>"'`]+/gu;
 const WITHOUT_SCHEME =
@@ -33,7 +34,9 @@ const bare = (name: string): string => name.replace(/\.git$/i, "");
 /** The repository at the start of an address's path; what follows it may be any page of the repository. */
 function repositoryIn(address: string): Remote | undefined {
   // Punctuation after an address in a sentence is the sentence's.
-  const written = address.replace(/[).,;:!?\]}]+$/, "");
+  let end = address.length;
+  while (end > 0 && ").,;:!?]}".includes(address.charAt(end - 1))) end--;
+  const written = address.slice(0, end);
   if (!URL.canParse(written)) return undefined;
   const url = new URL(written);
   if (!["https:", "http:", "ssh:", "git:"].includes(url.protocol))
@@ -54,7 +57,12 @@ function addressesIn(text: string): { found: string[]; rest: string } {
         found.push(whole(address));
         return " ";
       });
-  const withScheme = take(WITH_SCHEME, (address) => address);
+  const withScheme = (written: string): string =>
+    written.replace(WITH_SCHEME, (candidate) => {
+      const start = candidate.search(/[a-z]/i);
+      found.push(candidate.slice(start));
+      return `${candidate.slice(0, start)} `;
+    });
   const scpLike = take(
     SCP_LIKE,
     (address) => `ssh://${address.replace(/:\/?/, "/")}`,

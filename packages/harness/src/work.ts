@@ -102,26 +102,27 @@ function sessionProblem(isManaged: boolean): Refusal | undefined {
       );
 }
 
-/** The refresh answer closes input for a proposal. Only an already buffered matching late cancel is allowed. */
-function terminalProblem(order: Order, session: Session): Refusal | undefined {
+/** A matching cancel ends the attempt until the proposal is sent. */
+function proposalEnding(
+  order: Order,
+  session: Session,
+): { readonly exit: number } | Broken | undefined {
   const { inbox } = session;
   if (inbox.hasPartialFrame)
-    return refuse(
-      "invalid-request",
-      "the proposal boundary has a partial input frame",
-    );
+    return {
+      broken: refuse(
+        "invalid-request",
+        "the proposal boundary has a partial input frame",
+      ),
+    };
   for (
     let arrival = inbox.take();
     arrival !== undefined;
     arrival = inbox.take()
   ) {
     if (arrival.on === "closed") continue;
-    if (arrival.on === "stopped")
-      return refuse(
-        "dependency-unavailable",
-        "a stop signal cancelled the proposal",
-      );
-    if (arrival.on === "refused") return arrival.refusal;
+    if (arrival.on === "stopped") return { exit: EXIT.ended };
+    if (arrival.on === "refused") return { broken: arrival.refusal };
     const message = readIncoming(arrival.frame.body);
     if (
       message.ok &&
@@ -129,11 +130,13 @@ function terminalProblem(order: Order, session: Session): Refusal | undefined {
       message.value.payload.workId === order.payload.workId &&
       message.value.payload.attempt === order.payload.attempt
     )
-      continue;
-    return refuse(
-      "invalid-request",
-      "an unexpected frame preceded the proposal",
-    );
+      return { exit: EXIT.ended };
+    return {
+      broken: refuse(
+        "invalid-request",
+        "an unexpected frame preceded the proposal",
+      ),
+    };
   }
   return undefined;
 }
@@ -149,8 +152,8 @@ export async function runOrder(
   if ("exit" in outcome) return outcome.exit;
   if ("broken" in outcome) return outcome;
   if ("ok" in outcome) return sendRefusal(order, outcome, session);
-  const problem = terminalProblem(order, session);
-  if (problem !== undefined) return { broken: problem };
+  const ending = proposalEnding(order, session);
+  if (ending !== undefined) return "exit" in ending ? ending.exit : ending;
   session.inbox.seal();
   const sent = await session.write(
     ORDER_KINDS[order.kind].reply,
