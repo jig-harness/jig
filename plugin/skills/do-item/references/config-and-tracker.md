@@ -87,7 +87,7 @@ use a label never triggers its rule.
 ## Tracker operations
 
 The scripts reach the tracker through the tracker port in
-`<skill-dir>/scripts/lib/tracker/`, whose adapter the overlay's
+`<skill-dir>/../../shared/tracker/`, whose adapter the overlay's
 `issue_tracker.adapter` selects (`linear`, `github` or `jira`). Use the script
 forms: they work on every adapter and map the workflow states for you. A
 harness with a native integration for the same tracker may use it instead;

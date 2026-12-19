@@ -1,6 +1,6 @@
 /** Per-finding decline-ladder evidence, scoped to the current review round. */
 import { isVerdict } from "./ladder-verdict-model.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { reviewRound } from "./review-rounds.ts";
 import type { DriveState } from "./schema.ts";
 import type { StateStore } from "./store.ts";

@@ -948,7 +948,7 @@ everything that acts for a person on the personal key:
 | Every write: claims, starts and assignment changes, comments, issues created or updated, relations, attachments | the personal key |
 
 Every operation the adapter sends is named in one map
-(`skills/do-item/scripts/lib/tracker/linear-credential-routes.ts`), which a
+(`shared/tracker/linear-credential-routes.ts`), which a
 test holds to the adapter's documents, so a new operation must choose its
 credential; one it does not name goes on the personal key. The history
 reads judge whether the person who assigned an issue or moved its state is a

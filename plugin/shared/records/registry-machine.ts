@@ -471,7 +471,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "reflection-pending",
-    `${REFLECT}lib/journal.ts`,
+    "shared/reflection/journal.ts",
     "~/.jig/pending/<repo>-<hash>/<time>-<16 hex>.jsonl",
     1,
     "Findings of a worktree removed before `reflect` sent them, moved here so a later reflection in the same repository adopts and sends them.",

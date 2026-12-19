@@ -17,7 +17,7 @@
  * the record; the first gate's own sweep runs it again.
  */
 
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 
 import { accountHash, resolveAccountIdentity } from "./../identity.ts";
 

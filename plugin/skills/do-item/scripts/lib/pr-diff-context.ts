@@ -4,9 +4,9 @@ import {
   areasOf,
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import { changeAreasCatalogPath } from "../../../drive-pr/scripts/lib/overlay.ts";
-import { git } from "../../../drive-pr/scripts/lib/proc.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
+import { changeAreasCatalogPath } from "../../../../shared/drive/overlay.ts";
+import { git } from "../../../../shared/drive/proc.ts";
 import { REVIEWER, reviewerArg } from "../../../../shared/forge-logins.ts";
 
 /** Read failures stop planning rather than hide a foreign merge or an area's labels. */

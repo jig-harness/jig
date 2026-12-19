@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
+import { readArguments } from "../../../shared/pickup/start-command.ts";
 import { STATE_SECTIONS } from "../scripts/notebook.ts";
 
 const directory = resolve(import.meta.dir, "..");

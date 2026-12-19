@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { lintTaxonomyText } from "../scripts/lib/taxonomy.ts";
+import { lintTaxonomyText } from "../../../shared/taxonomy/taxonomy.ts";
 import {
   openCheck,
   type OpenCheckOptions,

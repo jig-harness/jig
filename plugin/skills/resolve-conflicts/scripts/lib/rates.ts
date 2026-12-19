@@ -30,7 +30,7 @@ import {
   directlyConflicted,
   historyConflicted,
   replayComplete,
-} from "../../../drive-pr/scripts/lib/fractal-conflicts.ts";
+} from "../../../../shared/drive/conflict-evidence.ts";
 import type { CohortListing, CohortPr } from "./cohort.ts";
 import type { Range } from "./report.ts";
 

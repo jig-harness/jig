@@ -18,8 +18,8 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../../../shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../drive-pr/scripts/lib/default-branch-labels.ts";
-import { driveLabelForge } from "../../../drive-pr/scripts/lib/driver/state-labels.ts";
+import { defaultBranchLabels } from "../../../../shared/pr-labels/default-branch.ts";
+import { labelForge } from "../../../../shared/pr-labels/forge.ts";
 
 /** How a follow-up ended, and so which state label it ends with. */
 export type FollowupOutcome = "done" | "failed";
@@ -67,7 +67,7 @@ export async function labelFollowupEnd(
       pr: end.pr,
       projected: { state: END_STATE[end.outcome] },
       writer: "followup",
-      forge: end.forge ?? driveLabelForge(end.slug),
+      forge: end.forge ?? labelForge(end.slug),
     });
     return { write, line: ownWriteLine(end.pr, write) };
   } catch (error) {

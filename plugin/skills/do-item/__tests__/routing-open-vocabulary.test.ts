@@ -11,8 +11,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadLayeredConfig } from "../../../shared/config-layers.ts";
 import { deriveRoute, type RouteFacts } from "../scripts/determine_route.ts";
-import { parseRouting, parseRoutingModels } from "../scripts/lib/routing.ts";
-import { parseWorkTypes } from "../scripts/lib/work-types.ts";
+import {
+  parseRouting,
+  parseRoutingModels,
+} from "../../../shared/pickup/routing.ts";
+import { parseWorkTypes } from "../../../shared/pickup/work-types.ts";
 import { useLayeredConfig } from "./layered-config-fixture.ts";
 
 const OUTSIDE = "z-ai/glm-5.3-flash";

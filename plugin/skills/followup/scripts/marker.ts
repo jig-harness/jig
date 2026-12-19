@@ -51,8 +51,8 @@ import type {
   SharedRecords,
 } from "../../../shared/records/shared.ts";
 import { forgeShared } from "../../../shared/records/shared-forge.ts";
-import { repoTarget } from "../../drive-pr/scripts/lib/default-branch.ts";
-import { resolveLogin } from "../../drive-pr/scripts/lib/state/ledger-forge.ts";
+import { repoTarget } from "../../../shared/drive/default-branch.ts";
+import { resolveLogin } from "../../../shared/drive/forge-login.ts";
 import {
   type FollowupLabel,
   labelFailed,

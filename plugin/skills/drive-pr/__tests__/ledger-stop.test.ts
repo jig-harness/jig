@@ -32,7 +32,12 @@ import {
   leaseRef,
 } from "../scripts/lib/state/lease.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import { SCRIPTS, forgeComment, ledgerBody } from "./ledger-forge-fixtures.ts";
+import {
+  SCRIPTS,
+  forgeComment,
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
+
 import { labelForge } from "./state-labels-forge.ts";
 import {
   driverRecordRow,

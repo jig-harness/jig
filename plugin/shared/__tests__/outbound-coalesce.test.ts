@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { coalesce } from "../outbound/coalesce.ts";
-import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { httpTransport } from "../tracker/linear-transport.ts";
 import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
 import { withLedgerWriter, type CallRecord } from "../outbound/ledger.ts";
 

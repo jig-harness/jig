@@ -1,6 +1,9 @@
 /** Preserve an indeterminate driver stop in the same channels as probe stops. */
-import { ExitError } from "../cli.ts";
-import { ciHoldTimeoutSeconds, type RunResult } from "../proc.ts";
+import { ExitError } from "../../../../../shared/drive/cli.ts";
+import {
+  ciHoldTimeoutSeconds,
+  type RunResult,
+} from "../../../../../shared/drive/proc.ts";
 import {
   READY_FAILURE_CI_HOLD,
   recordProbeStop,

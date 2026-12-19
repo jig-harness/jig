@@ -1,7 +1,7 @@
 /**
  * What a Linear queue read selects of each issue, kept in one place for the
  * two readers that must select the same: the tracker adapter's native queue
- * read (`skills/do-item/scripts/lib/tracker/linear-queue.ts`) and the hub's
+ * read (`shared/tracker/linear-queue.ts`) and the hub's
  * copy of that queue (`hub/core/world-linear.ts`), which a host takes apart
  * with the adapter's own parser. A field added here reaches both at once.
  *

@@ -23,7 +23,7 @@
  * The same write carries the projection's tracker output where the
  * repository names `issue_tracker.states.blocked`: a stop with only parked
  * work left moves the items the pull request links to `blocked`, and the
- * arm returns them to the state they left (`do-item/scripts/lib/blocked-move.ts`),
+ * arm returns them to the state they left (`shared/pickup/blocked-move.ts`),
  * under the same rules: best effort, only where the tracker disagrees,
  * never on a pull request carrying `hold` or `held`.
  */
@@ -45,7 +45,8 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../../../../shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../default-branch-labels.ts";
+import { defaultBranchLabels } from "../../../../../shared/pr-labels/default-branch.ts";
+import { labelForge } from "../../../../../shared/pr-labels/forge.ts";
 import {
   type ParkLike,
   parkCauses,
@@ -55,10 +56,10 @@ import {
   type BlockedPr,
   blockedLine,
   projectBlocked,
-} from "../../../../do-item/scripts/lib/blocked-move.ts";
-import { issueKeysOf } from "../../../../do-item/scripts/lib/tracker/keys.ts";
-import { openTracker } from "../../../../do-item/scripts/lib/tracker/index.ts";
-import { ownTrackerConfig } from "../../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../../shared/pickup/blocked-move.ts";
+import { issueKeysOf } from "../../../../../shared/tracker/keys.ts";
+import { openTracker } from "../../../../../shared/tracker/index.ts";
+import { ownTrackerConfig } from "../../../../../shared/tracker/config.ts";
 import { forge } from "../state/ledger-forge.ts";
 import { driveStopClass } from "../status/exit-classes.ts";
 import { DRIVE_EXIT, driveExitName } from "../status/terminal-states.ts";
@@ -91,58 +92,6 @@ export function ledgerAt(moment: DriveMoment): LedgerReading | null {
   if (moment.stopped === null)
     return moment.byPerson ? { class: "stopped-by-person" } : null;
   return driveStopClass(moment.stopped, moment.byPerson);
-}
-
-/** The labels and head of a pull request on `slug`, and their edit, through the drive's own `gh` chokepoint. */
-export function driveLabelForge(slug: string): OwnForge {
-  return {
-    async labels(pr) {
-      const r = await forge([
-        "pr",
-        "view",
-        String(pr),
-        "--repo",
-        slug,
-        "--json",
-        "labels,headRefOid",
-      ]);
-      if (!r.ok)
-        return failed("unreadable", `its labels did not read: ${r.why}`);
-      const parsed = attempt("unreadable", "its labels did not read", () =>
-        JSON.parse(r.stdout),
-      );
-      if (!parsed.ok) return parsed;
-      const value = parsed.value as { labels?: unknown; headRefOid?: unknown };
-      if (!Array.isArray(value.labels))
-        return failed("unreadable", "its labels did not read: no label list");
-      const names = value.labels.map(
-        (l) => (l as { name?: unknown } | null)?.name,
-      );
-      if (!names.every((n): n is string => typeof n === "string"))
-        return failed(
-          "unreadable",
-          "its labels did not read: a label has no name",
-        );
-      const labels = names;
-      return ok(
-        typeof value.headRefOid === "string"
-          ? { labels, head: value.headRefOid }
-          : { labels },
-      );
-    },
-    async edit(pr, add, remove) {
-      const r = await forge([
-        "pr",
-        "edit",
-        String(pr),
-        "--repo",
-        slug,
-        ...add.flatMap((l) => ["--add-label", l]),
-        ...remove.flatMap((l) => ["--remove-label", l]),
-      ]);
-      return r.ok ? ok(undefined) : failed("refused", r.why);
-    },
-  };
 }
 
 /** What the tracker output reads of the pull request: its description, labels and address. */
@@ -214,7 +163,7 @@ async function pullRequestFacts(
 
 const FORGE_SOURCE: LabelSource = {
   settings: () => defaultBranchLabels(process.cwd()),
-  forge: driveLabelForge,
+  forge: labelForge,
   items: checkoutItems,
   pullRequest: pullRequestFacts,
 };

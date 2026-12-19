@@ -22,7 +22,7 @@ import {
   type ProcessIdentity,
   thisHost,
 } from "../../../../../shared/liveness.ts";
-import { pidCheckCommand } from "../proc.ts";
+import { pidCheckCommand } from "../../../../../shared/drive/proc.ts";
 import { dbPathFor, driveDb, nextCount, peekImport } from "./db.ts";
 import {
   type Lease,

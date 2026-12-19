@@ -6,7 +6,6 @@ import { plain, type RecordKind } from "./registry-kind.ts";
 
 const DRIVE = "skills/drive-pr/scripts/";
 const STATE = `${DRIVE}lib/state/`;
-const REFLECT = "skills/reflect/scripts/";
 
 export const TREE: RecordKind[] = [
   {
@@ -99,7 +98,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "reflection-journal",
-    `${REFLECT}lib/journal.ts`,
+    "shared/reflection/journal.ts",
     "<git dir>/jig/reflection-journal.jsonl",
     1,
     "The worktree's journal of findings captured as they happen, before `reflect` sends them to the store; lines are only appended.",
@@ -107,7 +106,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "conflict-snapshot",
-    "skills/resolve-conflicts/scripts/lib/snapshot.ts",
+    "shared/conflicts/snapshot.ts",
     "<git dir>/jig/conflicts.json, jig/pending/<kind>-<head>-<incoming>.json",
     1,
     "The map of a stopped merge's conflicts, with each side's version and the resolver's record, so the check after resolution compares each resolved file with both sides.",

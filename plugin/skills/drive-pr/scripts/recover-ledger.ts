@@ -1,6 +1,6 @@
 /** Apply-only recovery of one confirmed-dead driver's ledger in the caller's repository. */
 import { recoverIdleStop } from "./lib/ledger-stop.ts";
-import { fail } from "./lib/cli.ts";
+import { fail } from "../../../shared/drive/cli.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
 
 const pr = process.argv[2] ?? "";

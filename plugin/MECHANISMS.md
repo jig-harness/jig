@@ -518,12 +518,12 @@ its own records (ledger, lease, mailbox), described below.
 - **Deterministic.** Almost every skill reaches the issue tracker through
   `skills/do-item/scripts/tracker.ts` and the
   [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-  behind it (`skills/do-item/scripts/lib/tracker/`, with adapters for GitHub
+  behind it (`shared/tracker/`, with adapters for GitHub
   Issues, Linear and Jira); `skills/do-item/scripts/get_issue.ts` and
   `skills/do-item/scripts/list_comments.ts` read through the same interface.
   The forge is GitHub, reached through the signed-in `gh` client: each drive
   call goes through `ghCall` with a deadline
-  (`skills/drive-pr/scripts/lib/proc.ts`). Refuses: `get_issue.ts` exits 2 when the
+  (`shared/drive/proc.ts`). Refuses: `get_issue.ts` exits 2 when the
   tracker cannot be reached; `list_comments.ts` never prints a partial list.
 - **Reasoned.** `file-issue`, `do-item`, `work-batch`, the deferral step and
   `reflect` decide what to file, label or comment; the scripts write it.
@@ -563,7 +563,7 @@ its own records (ledger, lease, mailbox), described below.
   claiming with the same identity write the same assignee and state, which
   the re-read cannot tell apart. With `do_item.claim_marker`, the claim
   marker is the token between hosts
-  (`skills/do-item/scripts/lib/claim-token.ts`): posted before the claim
+  (`shared/pickup/claim-token.ts`): posted before the claim
   writes, read back, and of the live markers on the item the earliest wins;
   the other claim withdraws its marker and refuses with nothing written to
   the item. Two read-backs that each lag past the other's post can still

@@ -30,7 +30,7 @@ import {
   FACET_STORES,
   FACET_TABLE,
   PRIORITIES,
-} from "../../../plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts";
+} from "../../../plugin/shared/tracker/facets/facet-values.ts";
 import { TERMINAL_STATES } from "../../../plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { CHAPTERS } from "../chapters.ts";
 import { ADDRESSES } from "../chapters/addresses.ts";

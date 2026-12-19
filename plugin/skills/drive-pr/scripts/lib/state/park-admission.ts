@@ -1,6 +1,6 @@
 import { ledgerDriverRecord } from "./ledger-render-context.ts";
 import { readLedgerSnapshot } from "./ledger-forge.ts";
-import { fail, failFrom } from "../cli.ts";
+import { fail, failFrom } from "../../../../../shared/drive/cli.ts";
 /** Admission against the exact redacted ledger renderer, under the state lock. */
 import {
   checkParkedDecision,

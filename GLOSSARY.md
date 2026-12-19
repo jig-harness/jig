@@ -2398,6 +2398,11 @@ make, use the entry's term instead.
   checklist, a migration workflow). The unit of codified "how we do this
   here." *Avoid*: command, slash command: `/jig:<name>` is how a skill is
   invoked, not what it is.
+- <a id="move-group"></a>**Move group** — a set of *skills* whose execution
+  scripts move together, one group per move: a skill's `scripts/` imports
+  another group's `scripts/` only through shared code, and nothing in
+  `plugin/shared/` imports a skill's `scripts/`. The groups are named in
+  `scripts/check-skill-groups.ts`.
 - **Skill variant** — an optional identifier that distinguishes one version
   of a *skill*'s procedure from another under the same plugin release. It
   lets usage records compare variants without treating a release as the

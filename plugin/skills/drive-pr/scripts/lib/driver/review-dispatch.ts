@@ -38,9 +38,9 @@ import {
   withPassRound,
 } from "./pass-round.ts";
 
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 
-import type { RunHandle } from "../proc.ts";
+import type { RunHandle } from "../../../../../shared/drive/proc.ts";
 
 import { runDriveState } from "../state/client.ts";
 
@@ -52,7 +52,7 @@ import { unpushedNoticeFor } from "./unpushed.ts";
 
 import { resolveStateDir } from "./../state/store.ts";
 
-import { fail } from "./../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import {
   passDeadlineUnderCap,
   stopAtCeiling,

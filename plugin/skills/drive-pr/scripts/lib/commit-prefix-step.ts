@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { swallow } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { prPolicy } from "./pr-policy.ts";
+import { prPolicy } from "../../../../shared/drive/pr-policy.ts";
 import {
   ghCall,
   git,
@@ -24,7 +24,7 @@ import {
   type RunHandle,
   run,
   tsArgv,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 import { lockHeartbeatMs } from "./state/lock.ts";
 import {
   assertTreeMutationAllowed,

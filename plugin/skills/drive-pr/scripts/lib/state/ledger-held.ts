@@ -1,5 +1,5 @@
 /** A ledger's held items, as a clone that resumes the drive takes them. */
-import { isFixDependentOutcome } from "../outcome.ts";
+import { isFixDependentOutcome } from "../../../../../shared/drive/outcome.ts";
 import type { LedgerHeld } from "./ledger-shapes.ts";
 import type { HeldItem } from "./schema.ts";
 

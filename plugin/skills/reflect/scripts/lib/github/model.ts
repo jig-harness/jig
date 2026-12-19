@@ -18,7 +18,7 @@ import {
   type ReflectionEvent,
   type Session,
   targetLabel,
-} from "../events.ts";
+} from "../../../../../shared/reflection/events.ts";
 import { changeEvents, changeTitle, decisionPlaces } from "../change-view.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { pageStatus, sessionLine } from "../notion/model.ts";

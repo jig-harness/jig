@@ -18,9 +18,9 @@ import {
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../../do-item/scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
-import type { NewIssue } from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import type { NewIssue } from "../../../shared/tracker/port.ts";
 import { deferInPr } from "../scripts/defer-in-pr.ts";
 import {
   entryFacets,
@@ -34,7 +34,7 @@ import {
   SECTION_START,
   withDeferredEntry,
   withFiledEntry,
-} from "../scripts/lib/deferred-section.ts";
+} from "../../../shared/review-threads/deferred-section.ts";
 import type { PrBody } from "../scripts/lib/pr-body.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 

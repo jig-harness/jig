@@ -24,14 +24,14 @@ import {
   type Outcome,
 } from "../../../../shared/outcome.ts";
 import { retryAttempts } from "../../../../shared/retry.ts";
-import { isGitSha } from "./cli.ts";
+import { isGitSha } from "../../../../shared/drive/cli.ts";
 import { forgeReadClass, type ForgeReadCode } from "./forge-read.ts";
 import {
   listingCutShort,
   type ListingCutShort,
   slurpCheckRuns,
 } from "./paged-read.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { readLogin } from "./state/ledger-forge.ts";
 import type { CiHoldState } from "./state/schema.ts";
 import { openStore } from "./state/store.ts";

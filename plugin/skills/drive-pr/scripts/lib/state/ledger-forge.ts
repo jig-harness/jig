@@ -16,21 +16,25 @@
  */
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import {
+  abortReason,
+  exitWhy,
+  forge,
+} from "../../../../../shared/drive/forge.ts";
+import {
+  readLogin,
+  resolveLogin,
+} from "../../../../../shared/drive/forge-login.ts";
+
+export { forge, readLogin, resolveLogin };
+import {
   type RepositoryAuthorTrust,
   repositoryAuthorTrust,
   verifyGitHubComments,
 } from "../../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { isGithubLogin } from "../../../../../shared/forge-logins.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import { failed, ok, type Outcome } from "../../../../../shared/outcome.ts";
-import {
-  forgeIdentityReused,
-  forgeLogin,
-} from "../../../../../shared/outbound/github-budget.ts";
 import { localWriter } from "../../../../../shared/records/writer.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall } from "../proc.ts";
 import {
   CLAIM_MARKER,
   FORGE_BODY_LIMIT,
@@ -46,51 +50,6 @@ import {
 } from "./ledger.ts";
 
 const WRITE_ATTEMPTS = 3;
-
-const abortReason = (signal: AbortSignal | undefined): string | null =>
-  signal?.aborted ? "the collector deadline passed" : null;
-
-/** One forge call's output, or why it failed: its exit and last error line. `timeoutSec` shortens the call's deadline. */
-export async function forge(
-  args: string[],
-  stdin?: string,
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<
-  { ok: true; stdout: string } | { ok: false; why: string; unsent?: true }
-> {
-  const aborted = abortReason(signal);
-  if (aborted !== null) return { ok: false, why: aborted, unsent: true };
-  // A signal that fires while the call runs ends the child, so the call does not outlive the caller's deadline.
-  let stop: (() => void) | undefined;
-  const r = await ghCall(args, {
-    stderr: "pipe",
-    ...(stdin === undefined ? {} : { stdin }),
-    ...(timeoutSec === undefined ? {} : { timeoutSec }),
-    ...(signal === undefined
-      ? {}
-      : {
-          onSpawn: (handle) => {
-            stop = () => void handle.stop();
-            if (signal.aborted) stop();
-            else signal.addEventListener("abort", stop, { once: true });
-          },
-        }),
-  });
-  if (stop !== undefined) signal?.removeEventListener("abort", stop);
-  if (r.code === 0) return { ok: true, stdout: r.stdout };
-  return {
-    ok: false,
-    why: exitWhy(r),
-    ...(r.held !== undefined || r.spawnFailed ? { unsent: true } : {}),
-  };
-}
-
-/** Why a forge call failed: its exit and last error line. */
-function exitWhy(r: { code: number; stderr: string }): string {
-  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
-  return `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`;
-}
 
 /**
  * Every page of the pull request's comment listing, read as a guarding read
@@ -129,91 +88,6 @@ function json(text: string, what: string): unknown {
     swallow(err, `${what} printed no JSON`);
     return undefined;
   }
-}
-
-type LoginRead = Outcome<string, "unreadable" | "malformed">;
-type DirectLoginRead = LoginRead & { unsent?: true };
-
-let directLogin: Promise<DirectLoginRead> | undefined;
-
-/** Let one collector stop waiting without cancelling the shared identity lookup. */
-async function whileActive<T>(
-  pending: Promise<T>,
-  signal: AbortSignal | undefined,
-  aborted: () => T,
-): Promise<T> {
-  if (signal === undefined) return pending;
-  if (signal.aborted) return aborted();
-  let stop: (() => void) | undefined;
-  const stopped = new Promise<T>((resolve) => {
-    stop = () => resolve(aborted());
-    signal.addEventListener("abort", stop, { once: true });
-  });
-  return Promise.race([pending, stopped]).finally(() => {
-    if (stop !== undefined) signal.removeEventListener("abort", stop);
-  });
-}
-
-/** Resolve the authenticated actor through the forge transport. */
-export async function readLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<LoginRead> {
-  if (signal?.aborted)
-    return failed("unreadable", "the collector deadline passed");
-  // Other commands use this reader too, including a dispatcher that can
-  // visit repositories routed to different accounts in the same process.
-  if (!forgeIdentityReused()) return readDirectLogin(timeoutSec, signal);
-  const login = await whileActive(
-    forgeLogin(timeoutSec === undefined ? undefined : timeoutSec * 1000),
-    signal,
-    () => undefined,
-  );
-  if (signal?.aborted)
-    return failed("unreadable", "the collector deadline passed");
-  if (login !== undefined)
-    return login.ok
-      ? login
-      : failed(
-          login.failure.code === "invalid" ? "malformed" : "unreadable",
-          login.failure.reason,
-        );
-  directLogin ??= readDirectLogin(timeoutSec, signal);
-  const attempt = directLogin;
-  const read = await attempt;
-  if (!read.ok && directLogin === attempt) directLogin = undefined;
-  return read;
-}
-
-/** Quota discovery is inactive for some credentials and when the budget is off. */
-async function readDirectLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<DirectLoginRead> {
-  const r = await forge(
-    ["api", "user", "--jq", ".login"],
-    undefined,
-    timeoutSec,
-    signal,
-  );
-  if (!r.ok)
-    return {
-      ...failed("unreadable", r.why),
-      ...(r.unsent ? { unsent: true } : {}),
-    };
-  const login = r.stdout.trim();
-  if (!isGithubLogin(login, { bot: true }))
-    return failed("malformed", "the answer names no login");
-  return ok(login);
-}
-
-/** The login the forge client is signed in as; `null` when it cannot say. */
-export async function resolveLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  const read = await readLogin(timeoutSec, signal);
-  return read.ok ? read.value : null;
 }
 
 function forgeComment(c: unknown): ForgeComment | null {

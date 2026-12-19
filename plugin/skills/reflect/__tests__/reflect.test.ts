@@ -29,12 +29,12 @@ import {
   adoptPending,
   appendLines,
   CLAIM_STALE_MS,
-} from "../scripts/lib/journal.ts";
+} from "../../../shared/reflection/journal.ts";
 import {
   computeState,
   type FindingEvent,
   newId,
-} from "../scripts/lib/events.ts";
+} from "../../../shared/reflection/events.ts";
 import { sampleFinding } from "../scripts/store-contract.ts";
 import { finding, Machine, Repo, toolFinding } from "./scratch.ts";
 

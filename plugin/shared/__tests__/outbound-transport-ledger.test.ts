@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { httpTransport as linearTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { httpTransport as linearTransport } from "../tracker/linear-transport.ts";
 import {
   budgetGovernor,
   credentialKey,
@@ -16,8 +16,8 @@ import {
   withLedgerWriter,
   type CallRecord,
 } from "../outbound/ledger.ts";
-import { httpTransport as githubTransport } from "../../skills/do-item/scripts/lib/tracker/github/transport.ts";
-import { httpTransport as jiraTransport } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
+import { httpTransport as githubTransport } from "../tracker/github/transport.ts";
+import { httpTransport as jiraTransport } from "../tracker/jira/transport.ts";
 import { ok } from "../outcome.ts";
 import { setForgeGovernor } from "../outbound/github-budget.ts";
 import { traceGhRunner } from "../trace.ts";

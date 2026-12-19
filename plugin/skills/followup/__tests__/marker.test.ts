@@ -19,7 +19,7 @@ import {
   type FakeForge,
   fakeForge,
   forgeComment,
-} from "../../drive-pr/__tests__/ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 import { guard } from "../scripts/lib/guard.ts";
 import { failedRunExit, parseMarkerArguments } from "../scripts/marker.ts";
 import { labelFailed, labelFollowupEnd } from "../scripts/lib/marker-label.ts";

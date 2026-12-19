@@ -6,11 +6,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { CORE_ARMS, planArms } from "../scripts/lib/arms.ts";
-import { ACTS, authorityTable } from "../scripts/lib/authority.ts";
+import { CORE_ARMS, planArms } from "../../../shared/followup/arms.ts";
+import { ACTS, authorityTable } from "../../../shared/followup/authority.ts";
 import { planItem } from "../scripts/lib/item-status.ts";
 import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
-import { parseFollowupSettings } from "../scripts/lib/settings.ts";
+import { parseFollowupSettings } from "../../../shared/followup/settings.ts";
 import { pendingArm, renderSettled, settle } from "../scripts/lib/settle.ts";
 import { factsOf } from "./helpers.ts";
 

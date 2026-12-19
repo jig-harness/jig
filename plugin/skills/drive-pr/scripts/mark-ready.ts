@@ -97,18 +97,18 @@ import {
   sleep,
   testDelaySeconds,
   writeCliStdout,
-} from "./lib/cli.ts";
+} from "../../../shared/drive/cli.ts";
 import {
   type MarkReady,
   markReadyDueAfterRound,
   prPolicy,
-} from "./lib/pr-policy.ts";
+} from "../../../shared/drive/pr-policy.ts";
 import {
   ghCall,
   helperTimeoutSeconds,
   resolvePr,
   type RunResult,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 
 function usage(): void {

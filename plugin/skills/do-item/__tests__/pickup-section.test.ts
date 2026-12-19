@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { startSection } from "../scripts/lib/tracker/pickup-section.ts";
+import { startSection } from "../../../shared/tracker/pickup-section.ts";
 
 const tracker = { states: {} } as Parameters<typeof startSection>[1];
 

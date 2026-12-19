@@ -47,7 +47,7 @@ import {
   fencedForgeLimit,
   noteForgeAnswer,
 } from "../../../../../shared/outbound/forge-limit-seen.ts";
-import { ExitError, fail } from "./../cli.ts";
+import { ExitError, fail } from "../../../../../shared/drive/cli.ts";
 import {
   rememberPendingExit,
   removeDriverRecord,
@@ -55,7 +55,7 @@ import {
 } from "./../ledger-stop.ts";
 import { resolveStateDir } from "./../state/store.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT, stallThresholdMs } from "./../doctor.ts";
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 import { resolveActor } from "./../state/actor.ts";
 import { readBack } from "../../../../../shared/records/forge-claims.ts";
 import {

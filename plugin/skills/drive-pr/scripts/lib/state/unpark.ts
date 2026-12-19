@@ -13,7 +13,7 @@
  * answered or provisional parks get a resolution receipt in the same
  * mutation.
  */
-import { fail, readStdinAll } from "../cli.ts";
+import { fail, readStdinAll } from "../../../../../shared/drive/cli.ts";
 import type { DriveState, ParkedItem } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 import {

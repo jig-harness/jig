@@ -46,10 +46,10 @@ import {
 import { consumerRoot, remoteName } from "../../../../shared/consumer.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { errnoCode } from "../../../../shared/errors.ts";
-import { fetchTimeoutSeconds } from "./base-drift.ts";
+import { fetchTimeoutSeconds } from "../../../../shared/drive/base-drift.ts";
 import { ownParentDriver } from "./claim.ts";
-import { fail } from "./cli.ts";
-import { setDrivenRemoteRef } from "./driven-branch.ts";
+import { fail } from "../../../../shared/drive/cli.ts";
+import { setDrivenRemoteRef } from "../../../../shared/drive/driven-branch.ts";
 import {
   acquire,
   type DriveLock,
@@ -63,8 +63,8 @@ import {
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   unconcludedGitOpMarker,
-} from "./proc.ts";
-import { repoOfUrl } from "./repo-url.ts";
+} from "../../../../shared/drive/proc.ts";
+import { repoOfUrl } from "../../../../shared/drive/repo-url.ts";
 import { type ForgeLimit, forgeLimitOf, limitLine } from "./forge-limit.ts";
 import {
   assertTreeMutationAllowed,

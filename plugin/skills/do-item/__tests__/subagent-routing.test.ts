@@ -3,7 +3,7 @@ import {
   parseRoutingModels,
   subagentModelCell,
   workBatchModelCell,
-} from "../scripts/lib/routing.ts";
+} from "../../../shared/pickup/routing.ts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

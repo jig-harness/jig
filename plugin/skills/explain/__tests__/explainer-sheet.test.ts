@@ -22,7 +22,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Window } from "happy-dom";
-import { gitIdentityEnv } from "../../drive-pr/scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { loadFigures } from "../scripts/explainer-sheet/explainer-sheet.ts";
 import {
   figureFile,

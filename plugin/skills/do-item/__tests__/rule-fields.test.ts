@@ -8,18 +8,19 @@ import { describe, expect, it } from "bun:test";
 import {
   chooseBase,
   parseBaseRules,
-} from "../../drive-pr/scripts/lib/pr-conventions.ts";
-import { parsePrPolicy } from "../../drive-pr/scripts/lib/pr-policy.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import {
-  determineAgents,
-  parseAgentRouting,
-} from "../scripts/determine_agent.ts";
+} from "../../../shared/drive/pr-conventions.ts";
+import { parsePrPolicy } from "../../../shared/drive/pr-policy.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
+import { determineAgents } from "../scripts/determine_agent.ts";
+import { parseAgentRouting } from "../../../shared/pickup/agent-routing.ts";
 import { deriveRoute, type RouteFacts } from "../scripts/determine_route.ts";
 import { issueSignals } from "../scripts/pr-plan.ts";
-import { parseGuidance, resolveGuidance } from "../scripts/lib/guidance.ts";
-import { parseRouting } from "../scripts/lib/routing.ts";
-import { parseWorkTypes } from "../scripts/lib/work-types.ts";
+import {
+  parseGuidance,
+  resolveGuidance,
+} from "../../../shared/pickup/guidance.ts";
+import { parseRouting } from "../../../shared/pickup/routing.ts";
+import { parseWorkTypes } from "../../../shared/pickup/work-types.ts";
 
 describe("pull_requests.base_rules", () => {
   const rules = parseBaseRules([

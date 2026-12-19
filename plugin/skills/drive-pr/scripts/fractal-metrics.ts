@@ -78,7 +78,7 @@ import { Defect } from "../../../shared/errors.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { calendarDate, type MergedPr, mergedPrs } from "./defect-escape.ts";
-import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
+import { fail, positiveIntArg, runMain } from "../../../shared/drive/cli.ts";
 import {
   readRecordedEscapeBaseline,
   renderEscapeAnchor,
@@ -111,7 +111,11 @@ import {
 } from "./lib/fleet-health-config.ts";
 import { fetchLinearSide, type LinearWindow } from "./lib/fractal-linear.ts";
 import { initiatingBotReviews } from "./lib/metrics.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "./lib/proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../shared/drive/proc.ts";
 import {
   type PrSample,
   type Repo,
@@ -482,9 +486,9 @@ async function loadLadder(): Promise<LadderShape> {
   // a drive-pr copy installed without its sibling skill must still run every
   // mode that does not need it. This one does — bands are what the round cut
   // is made of — so its absence is a loud refusal, not a default.
-  let mod: typeof import("../../resolve-review-comments/scripts/lib/ladder.ts");
+  let mod: typeof import("../../../shared/review-threads/ladder.ts");
   try {
-    mod = await import("../../resolve-review-comments/scripts/lib/ladder.ts");
+    mod = await import("../../../shared/review-threads/ladder.ts");
   } catch (err) {
     return fail(
       1,

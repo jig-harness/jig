@@ -492,7 +492,7 @@ outlives the session that spawned it, so its console is not where you look:
   `issue_tracker.states.blocked` is set, the same write moves each item the
   pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
   stop, with each park's class and reason, and back to the state it left
-  on `driving` (`do-item/scripts/lib/blocked-move.ts`), under the same
+  on `driving` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of

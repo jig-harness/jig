@@ -3,7 +3,7 @@
  * tracker, and the team suggestion a GitHub tracker never gets.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import { trackerTeamSuggestion } from "../scripts/lib/suggestions.ts";
 import { trackerProbeable } from "../scripts/lib/tracker-probe.ts";
 

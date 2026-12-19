@@ -2,12 +2,17 @@
 /** Shell-free operations whose ordering or filesystem checks belong to the drive. */
 import { closeSync, constants, fstatSync, openSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { fail, isGitSha, readStdinAll, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isGitSha,
+  readStdinAll,
+  runMain,
+} from "../../../shared/drive/cli.ts";
 import {
   gitCallTimeoutSeconds,
   helperTimeoutSeconds,
   run,
-} from "./lib/proc.ts";
+} from "../../../shared/drive/proc.ts";
 
 type Result = { code: number; stdout: string; stderr: string };
 type Runner = (argv: string[], stdin?: string) => Promise<Result>;

@@ -6,9 +6,9 @@ import { ledgerFromState, parseLedger } from "../scripts/lib/state/ledger.ts";
 import {
   fakeForge,
   forgeComment,
-  ledgerBody,
   SCRIPTS,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 test("ledger redaction publishes the stored digest unchanged", () => {
   const s = freshState(12);

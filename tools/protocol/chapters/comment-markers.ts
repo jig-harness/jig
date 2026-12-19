@@ -39,7 +39,7 @@ import {
   EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE,
   EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE,
 } from "../../../plugin/shared/records/marker-shapes.ts";
-import { REFLECTION_EVENT_SHAPE } from "../../../plugin/skills/reflect/scripts/lib/event-shapes.ts";
+import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
 import { LEDGER_PAYLOADS } from "../../../plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts";
 

@@ -33,7 +33,7 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
 import {
   holdAbortUnmarkedSentinel,
   PUSH_HELD_EXIT,

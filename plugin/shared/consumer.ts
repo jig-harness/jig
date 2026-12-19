@@ -29,7 +29,7 @@ const ADOPTION_DOC =
 /**
  * One `review.bots` entry written as a mapping: the login, and the markers
  * that make its follow-up after a held reply transparent (drive-pr's
- * `lib/bot-confirmation.ts`).
+ * `drive/bot-confirmation.ts`).
  */
 export interface ReviewBot {
   login: string;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hasPlannerStamp } from "../scripts/lib/execution-plan.ts";
+import { hasPlannerStamp } from "../../../shared/pickup/execution-plan.ts";
 import { syncPlanBlocks } from "../scripts/lib/plan-blocks.ts";
 
 const plan = readFileSync(

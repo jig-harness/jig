@@ -55,7 +55,7 @@ import {
 import { isRecord } from "../../../../shared/guards.ts";
 import { driveTs, drives } from "./driver/paths.ts";
 import type { HarnessName } from "../../../../shared/agent-harness/index.ts";
-import type { ArmDriveMode } from "./overlay.ts";
+import type { ArmDriveMode } from "../../../../shared/drive/overlay.ts";
 import { codexPermission, type PassArgs, permissionMode } from "./pass-args.ts";
 import { runTabEnv } from "../../../../shared/orca-tabs.ts";
 import {

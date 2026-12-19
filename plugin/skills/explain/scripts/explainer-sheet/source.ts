@@ -22,7 +22,7 @@ import {
   Checker,
   type SourcedClaim,
 } from "../../../decide/scripts/sheet-kit/source.ts";
-import { issueKeysOrNull } from "../../../do-item/scripts/lib/tracker/keys.ts";
+import { issueKeysOrNull } from "../../../../shared/tracker/keys.ts";
 import { LABEL } from "./labels.ts";
 
 export type { GlossaryEntry, SourcedClaim };

@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { parsePoolIssues } from "../../work-batch/scripts/lib/pool-input.ts";
 import { pacedWriter } from "../../file-issue/scripts/lib/pace.ts";
 import { sweep, sweepLines } from "../../file-issue/scripts/lib/sweep.ts";
-import { checkedTracker } from "../scripts/lib/tracker/facets/complete.ts";
+import { checkedTracker } from "../../../shared/tracker/facets/complete.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 import { TYPES } from "./jira-facet-fixtures.ts";
 import {

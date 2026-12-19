@@ -6,8 +6,12 @@
 
 import { formatJson } from "../../../shared/json-out.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
-import { classifyChildState } from "./get_issue.ts";
-import { failingAsError, parseArgs, runEntry } from "./lib/cli.ts";
+import { classifyChildState } from "../../../shared/pickup/child-state.ts";
+import {
+  failingAsError,
+  parseArgs,
+  runEntry,
+} from "../../../shared/pickup/cli.ts";
 import {
   acceptedRows,
   assessEpic,
@@ -18,14 +22,14 @@ import {
   type ReadEntry,
   type ScopeAssessment,
   type StatusEntry,
-} from "./lib/epic-sweep-plan.ts";
-import { epicKeyOf } from "./lib/epic-acceptance.ts";
+} from "../../../shared/pickup/epic-sweep-plan.ts";
+import { epicKeyOf } from "../../../shared/pickup/epic-acceptance.ts";
 import { closeAccepted, settleFollowups } from "./lib/epic-sweep-accepted.ts";
 import {
   fetchIntegrationHead,
   entriesAt,
   integrationEntries,
-} from "./lib/epic-sweep-branch.ts";
+} from "../../../shared/pickup/epic-sweep-branch.ts";
 import {
   listSweepEpics,
   prepareSweepTracker,
@@ -36,12 +40,12 @@ import {
 import {
   epicChildDisposition,
   type ReconcileVocabulary,
-} from "./reconcile_parent_status.ts";
-import type { Issue } from "./lib/tracker/port.ts";
-import { ownTrackerConfig } from "./lib/tracker/config.ts";
-import { openTracker } from "./lib/tracker/index.ts";
-import { issueKeysOf } from "./lib/tracker/keys.ts";
-import { statesForType } from "./lib/tracker/jira/state-maps.ts";
+} from "../../../shared/pickup/epic-child.ts";
+import type { Issue } from "../../../shared/tracker/port.ts";
+import { ownTrackerConfig } from "../../../shared/tracker/config.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { issueKeysOf } from "../../../shared/tracker/keys.ts";
+import { statesForType } from "../../../shared/tracker/jira/state-maps.ts";
 
 const USAGE =
   "Usage: epic-sweep.ts --propose --input <file> | --accept --input <file> --proposal <file> --reply <comment-url> | --close-accepted --epic <key> --input <file> [--reply <comment-url>] | --settle-followups --epic <key> --input <file> [--reply <comment-url>]";

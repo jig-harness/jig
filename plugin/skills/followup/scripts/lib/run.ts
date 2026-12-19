@@ -17,7 +17,7 @@ import {
 } from "../../../../shared/outcome.ts";
 import { FOLLOWUP_VERDICTS } from "../../../../shared/repo-command-shapes.ts";
 import { currentIso } from "../../../../shared/time.ts";
-import { type ArmPlan, repoArmOf } from "./arms.ts";
+import { type ArmPlan, repoArmOf } from "../../../../shared/followup/arms.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemPlan } from "./item-status.ts";
 import type { ArchiveReferenceFailure } from "./item-status.ts";

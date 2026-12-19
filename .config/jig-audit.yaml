@@ -270,7 +270,7 @@ criteria:
     evidence: ".config/change-areas.yaml is the one path-to-area map; gates.yml selects jobs by area name and its test legs by the matrix the resolution writes, never by globs; .config/jig.yaml drive.change_areas_catalog points drive-pr and do-item at it, and drive.validation_plan_command derives the validation plan from its profiles and own tests; scripts/gates.ts reads its separate suites from the catalog's validation.separateSuite; the remaining glob copies are in .config/ai-review.yaml"
   M3/catalog-schema-validated:   # lite, requires mechanical
     # A check validates the catalog's structure: area ids are well-formed, every implied-by reference names an existing area, and no area implies itself.
-    # prior: absent: No catalog file in Jig; plugin/skills/drive-pr/scripts/lib/change-areas-catalog.ts validates consumers' catalogs only
+    # prior: absent: No catalog file in Jig; plugin/shared/change-areas/change-areas-catalog.ts validates consumers' catalogs only
     score: mechanical
     evidence: "scripts/change-areas.ts checks ids, unknown fields, required fields, closed value sets and dangling impliedBy; checkChangeAreas runs in scripts/gates.ts under the required check; negative cases in scripts/change-areas.test.ts"
   M3/catalog-graph-validated:   # standard, requires mechanical
@@ -507,9 +507,9 @@ criteria:
     evidence: "plugin/skills/resolve-review-comments/SKILL.md defines moot as distinct from rejected and asks the reply to name what superseded the finding; the recent moot replies do; the tool checks the token, not that text"
   M7/verdict-declared-not-inferred:   # standard, requires convention
     # The author declares the terminal state in a machine-readable, anchored form at reply time, rather than leaving it to be reconstructed from prose.
-    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by plugin/skills/drive-pr/scripts/lib/outcome.ts into loop metrics, which count unparseable replies as unanswered
+    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by plugin/shared/drive/outcome.ts into loop metrics, which count unparseable replies as unanswered
     score: mechanical
-    evidence: "reply-to-thread.ts anchors a leading **(accepted|rejected|wont-fix|deferred|moot)** token; drive-pr/scripts/lib/outcome.ts counts anything else as unanswered; all 91 recent replies are tokenised"
+    evidence: "reply-to-thread.ts anchors a leading **(accepted|rejected|wont-fix|deferred|moot)** token; shared/drive/outcome.ts counts anything else as unanswered; all 91 recent replies are tokenised"
   M7/verdict-validated-at-write-time:   # strict, requires mechanical
     # The tool that posts thread replies validates the declared verdict as the reply is written, so a missing verdict fails immediately instead of becoming an unclassifiable row at export.
     # prior: mechanical: reply-to-thread.ts rejects a reply with a missing or bare verdict before posting; --no-outcome is the explicit opt-out; wired for Jig through .config/jig.yaml review.bots

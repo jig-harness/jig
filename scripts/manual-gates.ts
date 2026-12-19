@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
-import { deepestProfile } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import { deepestProfile } from "../plugin/shared/change-areas/catalog.ts";
 import {
   changedFilesFromWorktree,
   defaultGitRunner,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
 import {
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,

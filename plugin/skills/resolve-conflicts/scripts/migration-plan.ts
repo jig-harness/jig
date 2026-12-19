@@ -5,11 +5,11 @@ import {
   catalogGeneratedEntries,
   type GeneratedEntry,
   regenerateFor,
-} from "./lib/classify.ts";
+} from "../../../shared/conflicts/classify.ts";
 import type { MigrationPlan } from "./lib/migration-plan.ts";
-import { topLevel } from "./lib/git.ts";
+import { topLevel } from "../../../shared/conflicts/git.ts";
 import { migrationPlans } from "./lib/migration-plan.ts";
-import { currentSnapshot } from "./lib/snapshot.ts";
+import { currentSnapshot } from "../../../shared/conflicts/snapshot.ts";
 
 function commandsFor(plan: MigrationPlan, entries: readonly GeneratedEntry[]) {
   const { group, regenerate } = plan;

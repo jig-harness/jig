@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../scripts/lib/tracker/facets/config.ts";
-import { JiraApiError } from "../scripts/lib/tracker/jira/transport.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
+import { JiraApiError } from "../../../shared/tracker/jira/transport.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { PoolQuery, Tracker } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { PoolQuery, Tracker } from "../../../shared/tracker/port.ts";
 import { conn, gitHub, issueNode } from "./github-fixtures.ts";
 import {
   type Call,

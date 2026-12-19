@@ -121,7 +121,13 @@ import { driveRepository } from "./lib/drive-repository.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { diagLines, samePidNamespace } from "./lib/claim.ts";
-import { fail, isDigits, runMain, sleep, testPacing } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  runMain,
+  sleep,
+  testPacing,
+} from "../../../shared/drive/cli.ts";
 import {
   classifyDrive,
   type DoctorRow,
@@ -129,7 +135,11 @@ import {
 } from "./lib/doctor.ts";
 import { attachCiHold, unreleasedHold } from "./lib/ci-hold-doctor.ts";
 import { snapshotProcesses } from "./lib/pass-child.ts";
-import { git, gitCallTimeoutSeconds, pidAlive } from "./lib/proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  pidAlive,
+} from "../../../shared/drive/proc.ts";
 import { readStateSnapshot } from "./lib/state/snapshot.ts";
 import {
   type LockRow,

@@ -27,9 +27,9 @@ import {
   driverEnv,
   fakeForge,
   forgeComment,
-  ledgerBody,
   runScript,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 const CLONE = "clone-b";
 

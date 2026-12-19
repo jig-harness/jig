@@ -1,6 +1,6 @@
 /** The typed read-failure marker from a final CI child that exits 1. */
-import { fail } from "../cli.ts";
-import type { RunResult } from "../proc.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
+import type { RunResult } from "../../../../../shared/drive/proc.ts";
 
 const READ_FAILURE = "jig:final-ci:read-failed";
 

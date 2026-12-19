@@ -35,9 +35,9 @@
  */
 import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
-import { fail, shellQuote } from "./../cli.ts";
+import { fail, shellQuote } from "../../../../../shared/drive/cli.ts";
 
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 
 import {
   accountHash,

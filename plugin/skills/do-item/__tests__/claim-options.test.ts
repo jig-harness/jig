@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import {
   claimOptions,
   normalizeClaimOptions,
-} from "../scripts/lib/claim-options.ts";
+} from "../../../shared/pickup/claim-options.ts";
 
 const NO_LAUNCH = {};
 const parse = (args: string[], env: Record<string, string> = NO_LAUNCH) => {
