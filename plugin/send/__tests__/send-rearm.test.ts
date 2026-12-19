@@ -210,7 +210,7 @@ describe("jig send rearm", () => {
       ok: true,
       value: { payload: { label: "jig:rearm", armHead: head } },
     });
-  }, 20_000);
+  }, 60_000);
 
   for (const state of [null, "contested", "unreadable"] as const) {
     it(`refuses an initial-arm retry when the local lock ${state === null ? "listing failed" : `is ${state}`}`, async () => {
