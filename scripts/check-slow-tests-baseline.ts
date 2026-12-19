@@ -111,7 +111,10 @@ function mergeParent(
     ["rev-list", "--parents", "-n", "1", "HEAD"],
     env,
   );
-  if (!listed.ok) return null;
+  if (!listed.ok)
+    return {
+      error: `could not read HEAD's parents: ${listed.stderr || `git exited ${listed.code}`}`,
+    };
   const [, first, second, ...more] = listed.stdout.trim().split(" ");
   if (first === undefined || second !== head || more.length > 0) return null;
   const descends = gitOutput(

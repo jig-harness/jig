@@ -193,7 +193,7 @@ if (args.includes("get-url") && child.exitCode === 0) {
 }
 process.stdout.write(output);
 process.stderr.write(child.stderr);
-process.exit(child.exitCode);
+process.exit(child.exitCode ?? 1);
 `,
       posix: `#!/bin/sh
 for a in "$@"; do

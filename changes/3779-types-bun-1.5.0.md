@@ -8,4 +8,4 @@ release: patch
 
 ### Fixed
 
-- The `design-brief-builder` skill's `handback.ts` merge helper now treats a signal-killed or timed-out `git merge-file` (`exitCode === null`) as a failure instead of a clean merge.
+- The `design-brief-builder` skill's `handback.ts` merge helper aborts when a signal stops `git merge-file`, including on timeout, so partial output cannot be used as a merge result.

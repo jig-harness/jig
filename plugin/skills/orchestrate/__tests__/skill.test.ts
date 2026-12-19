@@ -228,11 +228,8 @@ describe("orchestrate's contract", () => {
         { cwd: resolve(directory, "../../.."), env: process.env },
       );
       // An unset identity is a valid config read (exit 2), not a parse failure.
-      const allowedCodes: readonly (number | null)[] = [0, 2];
-      expect(allowedCodes).toContain(result.exitCode);
+      expectSpawnExit(result, result.exitCode === 0 ? 0 : 2);
       expect(new TextDecoder().decode(result.stderr)).not.toContain("usage:");
-      if (result.exitCode === 0) expectSpawnExit(result, 0);
-      else expectSpawnExit(result, 2);
     }
   });
 

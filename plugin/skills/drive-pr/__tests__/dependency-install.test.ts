@@ -401,7 +401,7 @@ it("refuses an installer that stages a lockfile rewrite", () => {
     join(cwd, "install-fixture.ts"),
     `await Bun.write("bun.lock", "rewritten");
 const result = Bun.spawnSync(["git", "add", "bun.lock"]);
-process.exit(result.exitCode);`,
+process.exit(result.exitCode ?? 1);`,
   );
   const report = refresh(cwd, ["--before", before], 1);
   expect(report.reason).toContain("failed to preserve the merge tree");
@@ -490,7 +490,7 @@ it.skipIf(skipsOnWindows("file-system", "a FIFO is a POSIX file type"))(
       `import { rmSync } from "node:fs";
 rmSync("example.txt");
 const result = Bun.spawnSync(["mkfifo", "example.txt"]);
-process.exit(result.exitCode);`,
+process.exit(result.exitCode ?? 1);`,
     );
     const report = refresh(cwd, ["--before", before], 2);
     expect(report.outcome).toBe("error");

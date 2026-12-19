@@ -367,6 +367,25 @@ files:
     });
     expectSpawnExit(unmatched, 1, "without the merge, the event base remains");
   });
+
+  test("an unreadable HEAD on a pull request event exits 2", () => {
+    const root = initRepo("version: 1\nfiles: []\n");
+    const eventBase = gitOutput(root, ["rev-parse", "main"]);
+    const event = join(root, "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({
+        pull_request: { base: { sha: eventBase }, head: { sha: eventBase } },
+      }),
+    );
+    git(root, ["checkout", "--orphan", "unborn"]);
+    const result = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(result, 2);
+    expect(result.stderr.toString()).toContain("could not read HEAD's parents");
+  });
 });
 
 const ENTRY_A = `  - path: tests/a.test.ts

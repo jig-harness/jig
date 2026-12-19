@@ -14,6 +14,7 @@ import {
   unranked,
   type Counts,
 } from "./ratchet.ts";
+import { interpretCommandResult } from "./ratchet-fast.ts";
 import { scratch, sh } from "./ratchet-test-support.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -66,6 +67,26 @@ describe("parsers", () => {
     expect(parseJsonc('{"x": 1, /* why */ }')).toEqual({ x: 1 });
     expect(parseJsonc("[1, // why\n]")).toEqual([1]);
   });
+});
+
+describe("a command ended by a signal", () => {
+  test.each(["json", "biome-json", "tsc"] as const)(
+    "%s output written before the signal is not a measurement",
+    (format) => {
+      expect(() =>
+        interpretCommandResult(
+          { name: "cut-off", format, command: ["tool"] },
+          {
+            code: null,
+            stdout: "a.ts(1,1): error TS1005: ';' expected.\n",
+            stderr: "",
+          },
+          parseBiome,
+          parseTsc,
+        ),
+      ).toThrow("ended without a status");
+    },
+  );
 });
 
 describe("strictness and trailers", () => {

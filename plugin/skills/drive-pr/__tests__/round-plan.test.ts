@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gatesOnlyPlan } from "../scripts/round-plan.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 
@@ -242,7 +243,11 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
     mustGit("commit", "-q", "-am", "incoming change");
     mustGit("checkout", "-q", "main");
     // Conflicts by construction, leaving MERGE_HEAD in the git-dir.
-    expect(git("merge", "incoming").code).not.toBe(0);
+    const merge = git("merge", "incoming");
+    expectSpawnExit(
+      { exitCode: merge.code, stdout: merge.out, stderr: null },
+      1,
+    );
     const r = roundPlan();
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
@@ -270,7 +275,11 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
       mustGit("commit", "-q", "-m", "incoming change");
       mustGit("update-ref", "refs/remotes/origin/develop", "HEAD");
       mustGit("checkout", "-q", "main");
-      expect(git("merge", "origin/develop").code).not.toBe(0);
+      const merge = git("merge", "origin/develop");
+      expectSpawnExit(
+        { exitCode: merge.code, stdout: merge.out, stderr: null },
+        1,
+      );
       const unresolved = roundPlan("--json");
       expect(unresolved.code).toBe(1);
       expect(unresolved.stderr).toContain("some path is still unmerged");

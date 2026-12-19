@@ -15,6 +15,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   alreadyPushing,
   type GhRunner,
@@ -542,7 +543,10 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expect(merge.code).not.toBe(0);
+    expectSpawnExit(
+      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
+      1,
+    );
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("");
 
@@ -570,7 +574,10 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expect(merge.code).not.toBe(0);
+    expectSpawnExit(
+      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
+      1,
+    );
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("shared.txt");
 

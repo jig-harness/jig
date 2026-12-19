@@ -117,6 +117,11 @@ export function interpretCommandResult(
   parseBiome: ParseBiomeFn,
   parseTsc: ParseTscFn,
 ): Measured {
+  // Output written before a signal ended the command can parse, and undercounts.
+  if (r.code === null)
+    throw new CountsError(
+      `${c.name}: ${c.command.join(" ")} ended without a status`,
+    );
   if (c.format === "json") {
     if (r.code !== 0)
       throw new CountsError(
