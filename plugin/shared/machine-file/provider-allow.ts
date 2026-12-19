@@ -34,10 +34,10 @@ const VENDOR_PROVIDER: Record<string, string> = {
 };
 
 /** What a repository with no list admits: its subscription accounts of these providers. */
-export const DEFAULT_ALLOWED_PROVIDERS = ["anthropic", "openai"] as const;
+const DEFAULT_ALLOWED_PROVIDERS = ["anthropic", "openai"] as const;
 
 /** The refusal's reason code, which receipts and the dashboard line show. */
-export const PROVIDER_NOT_ALLOWED = "provider-not-allowed";
+const PROVIDER_NOT_ALLOWED = "provider-not-allowed";
 
 /** One repository's allow list, as a launch for it is checked against it. */
 export interface AllowList {

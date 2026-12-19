@@ -48,7 +48,7 @@ export type JiraCredential =
  * configured `JIRA_APP_IDENTITY` (or its words when absent), or a Bearer token. `null`
  * when the credential offers no identity.
  */
-export function jiraAppIdentity(credential: JiraCredential): string | null {
+function jiraAppIdentity(credential: JiraCredential): string | null {
   switch (credential.kind) {
     case "basic":
       return `basic:${credential.email.toLowerCase()}`;

@@ -141,55 +141,6 @@ export function trackerStateMaps(
 }
 
 /**
- * The states an item someone works on is in: `in_progress`, and `pr_open`
- * when the repository gives it a name of its own. The dispatcher's stall and
- * double-claim watch reads these. A `pr_open` named like `in_review` is left
- * out: merged items wait under that name too, and would read as stalled work.
- */
-export function workingStates(
-  tracker: Pick<Tracker, "stateName" | "stateMaps">,
-  context?: StateContext,
-): CanonicalState[] {
-  const maps =
-    context === undefined
-      ? trackerStateMaps(tracker)
-      : [
-          Object.fromEntries(
-            CANONICAL_STATES.map((state) => [
-              state,
-              tracker.stateName(state, context),
-            ]),
-          ) as StateMap,
-        ];
-  const working = new Set<CanonicalState>();
-  for (const map of maps) {
-    if (map.in_progress !== null) working.add("in_progress");
-    const prOpen = map.pr_open?.trim().toLowerCase();
-    const parked = [map.in_review, map.ops_pending].map((name) =>
-      name?.trim().toLowerCase(),
-    );
-    if (prOpen !== undefined && !parked.includes(prOpen))
-      working.add("pr_open");
-  }
-  return ["in_progress", "pr_open"].filter((state) =>
-    working.has(state as CanonicalState),
-  ) as CanonicalState[];
-}
-
-/** Whether this issue is actively worked in its own workflow. */
-export function isWorkingIssue(
-  tracker: Pick<Tracker, "stateName" | "stateMaps">,
-  issue: Pick<IssueSummary, "nativeType" | "state">,
-): boolean {
-  const context = issue.nativeType ?? null;
-  return workingStates(tracker, context).some(
-    (state) =>
-      tracker.stateName(state, context)?.trim().toLowerCase() ===
-      issue.state.name.trim().toLowerCase(),
-  );
-}
-
-/**
  * A workflow state as the tracker reports it: its display name and its
  * category. Categories follow the common tracker vocabulary: `triage`,
  * `backlog`, `unstarted`, `started`, `completed`, `canceled`, `duplicate`.

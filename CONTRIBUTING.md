@@ -146,18 +146,17 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run: it skips the heavy jobs, cancels no run, and its `gates` waits for the
    newest real run on the head and repeats its result, holding a runner while
    it waits. The label only saves CI: a drive adopts one it did not add, and
-   a person stops a running drive with `drives.ts --stop`. The dispatcher's
-   `jig:hold` label prevents new launches and re-arms. A drive that
+   a person stops a running drive with `drives.ts --stop`. A drive that
    stopped for good can leave the label behind; remove it by hand
    (`gh pr edit <PR> --remove-label ci:hold`), never by rerunning the held
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges
-   unless the dispatcher admits the head under
+   left unanswered, and the required checks are green. A person merges,
+   or the dispatcher on `main`'s release admits the head under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
-   ([followup](plugin/skills/followup/README.md)), or let the dispatcher
+   ([followup](plugin/skills/followup/README.md)), or let a scheduler
    start it: the plugin's core arms (the tracker item and deferred findings,
    the out-of-tree steps, the release tag, active scaffolding, live
    verification, the next step) and Jig's own repository arms, declared in
@@ -263,8 +262,7 @@ the signed-in `gh` command-line client.
 
 ## Where models write Jig's code
 
-At run time no model executes or changes Jig's implementation: the
-dispatcher, `jig gc`, the launcher and the drive's loop control are scripts,
+At run time no model executes or changes Jig's implementation: `jig gc`, the launcher and the drive's loop control are scripts,
 and the sessions they start write the consuming repository's code. Models do
 read Jig's skill instructions (a skill's description every session, the rest
 when the skill runs), and a running session does not modify the installed
@@ -275,7 +273,7 @@ Jig is built with its own tools:
 
 - an implementer building a step of a plan, picked up by `/jig:do-item`;
 - a drive pass fixing what a reviewer flagged, in whatever file the reviewer
-  flagged, the dispatcher's own code included;
+  flagged;
 - a follow-up session (`followup`) checking what a merge owes the status
   pages and the site's copy, and a site-update session (`website-update`)
   editing them in a pull request of its own.
@@ -284,7 +282,7 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `plugin/dispatch/`, `plugin/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Loop control and machine tools: `plugin/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
 | Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
@@ -352,15 +350,10 @@ for the whole set. The stages below are listed cheapest first.
    no origin references; plugin code reaching Linear only through the
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
-   `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
-   hosted-hub program retires (the dispatcher, chat, hub, `send`, `ask`,
-   `worker` and root dashboard, listed in `RETIRING_AREAS`:
-   `scripts/check-retiring-boundary.ts`, with the edges
-   that remain, each tagged with the item that removes it, in
-   `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
+   `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
-   (`scripts/check-records-registry.ts`); no throw in the dispatcher,
+   (`scripts/check-records-registry.ts`); no throw in
    resource collection but a defect, the usage exit or a rethrow
    (`scripts/check-throws.ts`,
    [ADR-0012](docs/adr/ADR-0012-failures-as-values.md)); nothing one runtime
@@ -1063,8 +1056,8 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`) each
-implement `plugin/runtime/component.ts` and are registered in `plugin/jig.ts`,
+The `jig` command's component (`plugin/gc/`)
+implements `plugin/runtime/component.ts` and is registered in `plugin/jig.ts`,
 beside `budget/`, a command with no job to install (a `CommandComponent`); the
 lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
@@ -1077,12 +1070,12 @@ that earlier releases wrote, so the following cross-release contracts keep
 their place and meaning:
 
 - `plugin/jig.ts`, `plugin/gc/bunfig.toml`, and the job command lines
-  (`gc --scheduled`, `dispatch --apply`).
+  (`gc --scheduled`).
 - `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
   `jig upgrade` invokes the new release's copy); a job is rewritten only from
   what `plugin/runtime/installed-job.ts` reads back from the form `jobFiles`
   writes—change one, change the other.
-- Before `gc --scheduled` and `dispatch --apply`, each launcher copy runs the
+- Before `gc --scheduled`, each launcher copy runs the
   installed copy's
   `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
   and passes the last line it prints—one JSON object with `outcome`, `detail`
@@ -1092,13 +1085,8 @@ their place and meaning:
   copy that is not a released one does (checked before the upgrade and again
   before the job).
 - The upgrade is skipped when `JIG_LAUNCHER_ROLE` is set (set by the `jig`
-  command script and a woken tick), and `jig upgrade --jobs-only` reads
+  command script), and `jig upgrade --jobs-only` reads
   `JIG_UPGRADE_SCHEDULED=1` as a timer's refresh.
-- A `dispatch` job reads its starter from `JIG_STARTED_BY` (`timer`, or the
-  launcher's role unless already set; the wake waiter sets the requesters of
-  the requests it takes, `wake` for one that names none; the local loop sets
-  `local`), which the tick records on its receipt (`timer` as `sweep`) and on
-  each launch record.
 
 ## Releasing the plugin
 

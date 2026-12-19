@@ -69,7 +69,7 @@ Under a drive at the `wide` autonomy level, an escalation of the class
 `escalated` with no recorded human decision behind it does not wait for a
 person: it gets a **provisional** `rejected`, `wont-fix` or `deferred`
 (the reply reads `**wont-fix** **provisional** — …`), never a fix, is
-resolved, and is listed first in the morning report. Comment on the thread
+resolved. Comment on the thread
 to reverse it; the drive then parks it for you. Unresolving the thread alone
 reverses nothing. `wide` is not yet validated
 ([configuration](../../CONFIGURATION.md#autonomy)).

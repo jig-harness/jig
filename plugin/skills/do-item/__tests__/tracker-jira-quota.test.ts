@@ -68,7 +68,7 @@ describe("the Jira transport's budget record", () => {
     const script = `
       const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
       const { currentMs } = await import(${JSON.stringify(time)});
-      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
       const store = sqliteBudgetStore();
       const base = currentMs() + 1000000;
       const record = (until) => ({
@@ -82,10 +82,10 @@ describe("the Jira transport's budget record", () => {
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
       store.update(keys.app, () => record(base + 100));
       store.update(legacy, () => record(base + 200));
-      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      admitJira(undefined, keys, false);
       const first = store.read(keys.app)?.limitedUntil;
       store.update(legacy, () => record(base + 400));
-      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      admitJira(undefined, keys, false);
       console.log(JSON.stringify([
         (first ?? 0) - base,
         (store.read(keys.app)?.limitedUntil ?? 0) - base,
@@ -115,7 +115,7 @@ describe("the Jira transport's budget record", () => {
     const script = `
       const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
       const { currentMs } = await import(${JSON.stringify(time)});
-      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
       const store = sqliteBudgetStore();
       const legacy = credentialKey("jira", "app quota");
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
@@ -125,7 +125,7 @@ describe("the Jira transport's budget record", () => {
         complexity: { limit: 100, remaining: 0, resetAt },
         limitedUntil: null, why: null, observedAt: 0,
       }));
-      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      admitJira(undefined, keys, false);
       const migrated = store.read(keys.app)?.complexity;
       console.log(JSON.stringify({
         limit: migrated?.limit,
@@ -163,7 +163,7 @@ describe("the Jira transport's budget record", () => {
     const script = `
       const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
       const { currentMs } = await import(${JSON.stringify(time)});
-      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
       const store = sqliteBudgetStore();
       const legacy = credentialKey("jira", "app quota");
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
@@ -173,7 +173,7 @@ describe("the Jira transport's budget record", () => {
         complexity: { limit: 100, remaining: 0, resetAt: now - 1000 },
         limitedUntil: now - 1000, why: null, observedAt: 0,
       }));
-      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      admitJira(undefined, keys, false);
       console.log(JSON.stringify(store.read(keys.app) === null));
     `;
     try {
@@ -204,7 +204,7 @@ describe("the Jira transport's budget record", () => {
     const script = `
       const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
       const { currentMs } = await import(${JSON.stringify(time)});
-      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
       const store = sqliteBudgetStore();
       const legacy = credentialKey("jira", "app quota");
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
@@ -215,7 +215,7 @@ describe("the Jira transport's budget record", () => {
         complexity: { limit: 100, remaining: 0, resetAt: now - 1000 },
         limitedUntil: until, why: "legacy hold", observedAt: 0,
       }));
-      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      admitJira(undefined, keys, false);
       const migrated = store.read(keys.app);
       console.log(JSON.stringify(migrated === null
         ? null

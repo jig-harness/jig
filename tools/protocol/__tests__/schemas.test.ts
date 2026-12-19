@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkedRecords } from "../../../plugin/shared/records/steward-record-check.ts";
 import {
   childWatermark,
   encodeEpicAcceptClaim,
@@ -28,14 +27,10 @@ import {
   readClaim,
 } from "../../../plugin/shared/records/forge-claims.ts";
 import {
-  endedClaim,
   FOLLOWUP_CLAIM,
-  LAUNCH_CLAIM,
-  launchClaim,
   manualClaim,
-  tickClaim,
-} from "../../../plugin/shared/records/launch-claims.ts";
-import type { LaunchDraft } from "../../../plugin/shared/records/shared.ts";
+} from "../../../plugin/shared/records/followup-claims.ts";
+import { tickClaim } from "../../../plugin/shared/__tests__/followup-marker-fixtures.ts";
 import {
   announcementDraft,
   headMarker,
@@ -165,7 +160,7 @@ describe("schema generation", () => {
       for (const { name, shape } of chapter.schemas ?? [])
         expect(schemaValidator(schemaOf(chapter, name, shape))).toBeFunction();
   });
-  test("accounts for every stable marker kind, and publishes the forge claims and the steward's records from their own chapters alone", () => {
+  test("accounts for every stable marker kind, and publishes the forge claims from their own chapter alone", () => {
     const kinds = [
       ...new Set(
         COMMENT_MARKERS.values()
@@ -180,23 +175,14 @@ describe("schema generation", () => {
       expect(reason.trim()).not.toBe("");
     for (const chapter of CHAPTERS)
       for (const schema of chapter.schemas ?? []) {
-        // A facet store's answer gets a schema only once the command store is built.
-        if (/facet/.test(schema.name))
-          expect(schema.name).toBe("steward-facet");
-        if (/takeover|launch-claim|merge-ready/.test(schema.name))
+        if (/takeover|merge-ready/.test(schema.name))
           expect(chapter.id).toBe("forge-claims");
-        if (/^steward-/.test(schema.name))
-          expect(chapter.id).toBe("steward-records");
       }
     expect(
       (CHAPTERS.find((c) => c.id === "forge-claims")?.schemas ?? []).map(
         (s) => s.name,
       ),
-    ).toEqual([
-      "drive-takeover-claim",
-      "dispatch-launch-claim",
-      "drive-merge-ready",
-    ]);
+    ).toEqual(["drive-takeover-claim", "drive-merge-ready"]);
   });
 });
 
@@ -237,7 +223,7 @@ describe("stable JSON writers", () => {
       properties: { kind: { type: "string" } },
     });
     expect(JSON.stringify(schema)).not.toMatch(
-      /drive-takeover-claim|dispatch-launch-claim|merge-ready/,
+      /drive-takeover-claim|merge-ready/,
     );
   });
   test("ledger writer and earlier ledger payloads fit the same published schema", () => {
@@ -407,8 +393,8 @@ describe("stable JSON writers", () => {
   test("tick, manual and completed follow-up claims fit their published forms", () => {
     for (const draft of [
       tickClaim("20260101T000000Z-01234567", { pr: 12, writer, at }),
-      manualClaim(false, { pr: 12, writer, at }),
-      manualClaim(true, { pr: 12, writer, at }),
+      manualClaim(12, writer),
+      manualClaim(12, writer, true),
     ]) {
       const json = markerJson(
         claimBody(FOLLOWUP_CLAIM, draft),
@@ -457,7 +443,7 @@ describe("the forge claims' writers", () => {
   /** A record's JSON fits its schema exactly when its reader reads the comment. */
   function agree(
     name: string,
-    kind: typeof LAUNCH_CLAIM,
+    kind: typeof MERGE_READY,
     body: string,
     reads: boolean,
   ) {
@@ -467,19 +453,6 @@ describe("the forge claims' writers", () => {
     if (reads) expectSchemaAccepts(published(name), json);
     else expectSchemaRejects(published(name), json);
   }
-  const record = "20260101T000000Z-01234567";
-  const draft: LaunchDraft = {
-    stage: "drive",
-    pr: 12,
-    run: "tick",
-    action: "rearm",
-    record,
-    host: "sha256:aaaaaaaaaaaaaaaa",
-    owner: true,
-    facts: "generation 3, exit 16",
-    writer,
-  };
-
   test("takeover claims, in the envelope and in the form before it, fit the takeover schema", () => {
     const body = renderClaim(
       { actor: "wt-bbbbbbbbbbbbbbbb", clone: "clone-b", generation: 4, at },
@@ -508,77 +481,6 @@ describe("the forge claims' writers", () => {
       ...legacy,
       kind: "drive-takeover-claim",
     });
-  });
-
-  test("launch claims, posted and with each end, fit the launch schema", () => {
-    const posted = launchClaim(
-      {
-        ...draft,
-        change: "head abc",
-        earlier: ["head 123"],
-        conflictStop: true,
-      },
-      2,
-      at,
-    );
-    const claim = {
-      key: posted.key,
-      generation: 2,
-      at,
-      writer,
-      payload: posted.payload,
-      legacy: false,
-    };
-    for (const d of [
-      launchClaim(draft, 1, at),
-      launchClaim(
-        { ...draft, action: "takeover", owner: null, facts: null },
-        1,
-        at,
-      ),
-      posted,
-      endedClaim(
-        "drive",
-        claim,
-        12,
-        { state: "ended", at, exit: 16, outcome: null },
-        writer,
-      ),
-      endedClaim(
-        "drive",
-        claim,
-        12,
-        {
-          state: "ended",
-          at,
-          exit: null,
-          outcome: null,
-          by: "agent",
-          cause: "needs-person",
-        },
-        writer,
-      ),
-      endedClaim(
-        "drive",
-        claim,
-        12,
-        { state: "died", at, reason: "gone", executed: false },
-        writer,
-      ),
-    ]) {
-      const body = claimBody(LAUNCH_CLAIM, d);
-      agree("dispatch-launch-claim", LAUNCH_CLAIM, body, true);
-      const json = markerJson(body, "jig-dispatch-launch-claim-data");
-      for (const broken of [
-        { ...json, action: "arm" },
-        { ...json, host: "" },
-        { ...json, end: { state: "running", at } },
-        { ...json, generation: 0 },
-      ])
-        expectSchemaRejects(published("dispatch-launch-claim"), broken);
-      const { pr: _pr, ...noPr } = json;
-      expectSchemaRejects(published("dispatch-launch-claim"), noPr);
-    }
   });
 
   test("a merge-ready announcement fits the merge-ready schema", () => {
@@ -697,90 +599,6 @@ describe("the decision record's writers", () => {
       if (isParkedDecision(value))
         expectSchemaAccepts(published("parked-decision"), value);
       else expectSchemaRejects(published("parked-decision"), value);
-  });
-});
-
-describe("the steward's records", () => {
-  const launch = "20261101T000000Z-0123abcd";
-  const reason = "the evidence shows it";
-  const records = [
-    {
-      kind: "rearm",
-      target: "PR #12",
-      facts: "recovery: generation 3, exit 16",
-      class: "network timeout",
-      reason,
-    },
-    { kind: "resume", record: launch, reason },
-    {
-      kind: "need",
-      target: "PR #12",
-      act: "Decide",
-      ask: "Choose the endpoint.",
-      reason,
-    },
-    {
-      kind: "facet",
-      target: "#34",
-      facet: "priority",
-      value: 2,
-      reason,
-    },
-    { kind: "facet", target: "#34", facet: "size", value: "S", reason },
-    { kind: "order", targets: ["#34", "#35"], reason },
-    {
-      kind: "cause",
-      record: launch,
-      cause: "crashed",
-      summary: "Wrote the migration; the transcript stops mid-test.",
-      reason,
-    },
-    { kind: "redrive", target: "PR #12", class: "flake", reason },
-  ] as const;
-
-  /** A record fits its kind's schema, and a submission of it the submission's, exactly when the reader reads it. */
-  function agree(record: Record<string, unknown>, reads: boolean) {
-    expect(checkedRecords([record]).ok).toBe(reads);
-    const schema = published(`steward-${String(record.kind)}`);
-    if (reads) {
-      expectSchemaAccepts(schema, record);
-      expectSchemaAccepts(published("steward-submission"), [record]);
-    } else {
-      expectSchemaRejects(published("steward-submission"), [record]);
-      expectSchemaRejects(schema, record);
-    }
-  }
-
-  test("every record the reader reads fits its kind's schema and the submission's", () => {
-    for (const record of records) agree(record, true);
-    expectSchemaAccepts(published("steward-submission"), [...records]);
-    expectSchemaAccepts(published("steward-submission"), []);
-  });
-
-  test("a record the reader refuses for its shape fits neither", () => {
-    const [rearm, resume, need, priority, size, order, cause, redrive] =
-      records;
-    for (const record of [
-      { ...rearm, target: "PR #0" },
-      { ...redrive, class: "stall" },
-      { ...redrive, facts: "untrusted facts" },
-      { ...rearm, model: "a model" },
-      { ...rearm, reason: " " },
-      { ...resume, record: "" },
-      { ...need, act: "Approve" },
-      { ...priority, value: 5 },
-      { ...priority, value: "2" },
-      { ...size, value: "v".repeat(101) },
-      { ...size, facet: "estimate" },
-      { ...order, targets: "#34" },
-      { ...cause, cause: "deadline" },
-      { ...cause, summary: "s".repeat(601) },
-    ])
-      agree(record, false);
-    expectSchemaRejects(
-      published("steward-submission"),
-      Array.from({ length: 101 }, () => resume),
-    );
   });
 });
 

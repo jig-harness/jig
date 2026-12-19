@@ -2,9 +2,8 @@
  * One component's SQLite database on the machine (`bun:sqlite`): how it is
  * opened, how its schema moves forward, and which plugin copies may read it.
  *
- * Each component that keeps machine records in SQLite (the dispatcher's
- * `dispatch/lib/state.ts`, the drive's `skills/drive-pr/scripts/lib/state/db.ts`)
- * opens its own database through `openDatabase`, never one shared by all, so a
+ * Each component that keeps machine records in SQLite (the drive's
+ * `skills/drive-pr/scripts/lib/state/db.ts`, say) opens its own database through `openDatabase`, never one shared by all, so a
  * component's migration never waits on another's. Every connection runs in
  * write-ahead-log mode, so a reader never waits on a writer; waits up to
  * `BUSY_MS` for another connection's transaction to end; and enforces foreign

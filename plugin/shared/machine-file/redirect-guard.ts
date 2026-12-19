@@ -8,25 +8,7 @@ import { CODEX_NAME } from "../agent-harness/codex.ts";
 import type { Harness, ProviderProtocol } from "./provider-environment.ts";
 
 /** How a launch directs its harness to the per-launch loopback forwarder. */
-export type RedirectGuardMode = "env" | "codex-config";
-
-type GuardSupportCheck = (
-  harness: Harness,
-  protocol?: ProviderProtocol,
-) => boolean;
-
-let guardSupportOverride: GuardSupportCheck | null = null;
-
-/** Test seam to exercise unguarded harness/protocol combinations; returns a restore function. */
-export function setRedirectGuardSupport(
-  override: GuardSupportCheck | null,
-): () => void {
-  const before = guardSupportOverride;
-  guardSupportOverride = override;
-  return () => {
-    guardSupportOverride = before;
-  };
-}
+type RedirectGuardMode = "env" | "codex-config";
 
 const PROTOCOL_GUARD_MODE: Readonly<
   Record<ProviderProtocol, { harness: Harness; mode: RedirectGuardMode }>
@@ -43,12 +25,10 @@ const BUILTIN_GUARD_MODE: Readonly<Record<Harness, RedirectGuardMode | null>> =
   };
 
 /** How Jig routes `(harness, protocol)` through the per-launch forwarder, or `null` when that route has no HTTP redirect-guarded path. */
-export function redirectGuardMode(
+function redirectGuardMode(
   harness: Harness,
   protocol?: ProviderProtocol,
 ): RedirectGuardMode | null {
-  if (guardSupportOverride !== null && !guardSupportOverride(harness, protocol))
-    return null;
   if (protocol === undefined) return BUILTIN_GUARD_MODE[harness] ?? null;
   const entry = PROTOCOL_GUARD_MODE[protocol];
   return entry?.harness === harness ? entry.mode : null;

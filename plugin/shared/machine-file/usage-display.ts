@@ -1,7 +1,7 @@
 import { parseMs } from "../time.ts";
 
 /** One usage window as a line shows it. */
-export interface UsageWindowDisplay {
+interface UsageWindowDisplay {
   /** `short` (Codex <=24h), `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
   /** `ok`, `reserved` (at or above declared reserve), `rate-limited` once the window is spent, or `reset` after the stored window ends. */

@@ -1,14 +1,13 @@
 /**
  * The closed values of the follow-up marker (`dispatch-followup`,
- * `launch-claims.ts`): the runs that take a merged pull request's follow-up,
- * the outcomes each run's marker carries, and the fields of the marker's
- * payload, each with what it means to a reader. The marker's writers and
- * readers take their types and checks from these tables, and the dispatcher's
- * outcome record (`dispatch/lib/followup-outcomes.ts`) its outcome; the Jig
+ * `followup-claims.ts`): the runs that take a merged pull request's
+ * follow-up, the outcomes each run's marker carries, and the fields of the
+ * marker's payload, each with what it means to a reader. The marker's writers
+ * and readers take their types and checks from these tables; the Jig
  * Protocol's chapter on the follow-up claim and its result
  * (`plugin/protocol/followup-claim.md`) is generated from them.
  *
- * The chapter's generator reads the tables without loading the dispatcher.
+ * The chapter's generator reads the tables without loading the skill.
  */
 
 import { SHARED_RELEASE_LIMIT } from "./release-tags.ts";
@@ -26,7 +25,7 @@ export const FOLLOWUP_RUNS = {
   },
   manual: {
     meaning:
-      "A person ran the follow-up, and its run posted the marker through `jig dispatch marker claim`: the run writes its own outcome onto it (`jig dispatch marker done`).",
+      "A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`marker.ts claim`): the run writes its own outcome onto it (`marker.ts done`).",
   },
 } as const satisfies Readonly<Record<string, FollowupValue>>;
 
@@ -41,27 +40,22 @@ export const FOLLOWUP_OUTCOMES = {
     },
     failed: {
       meaning:
-        "The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or the dispatcher's recovery releases it once, as for a rate-limit wait or a routine that failed.",
+        "The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or a dispatcher's recovery releases it once.",
     },
   },
   manual: {
     running: {
       meaning:
-        "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`jig dispatch marker failed`) until a person marks it done or deletes it, or the dispatcher releases a stale one once.",
+        "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it.",
     },
     done: {
       meaning:
-        "A person's run finished its last act (`jig dispatch marker done`): the follow-up is finished.",
+        "A person's run finished its last act (`marker.ts done`): the follow-up is finished.",
     },
   },
 } as const satisfies Readonly<
   Record<FollowupRun, Readonly<Record<string, FollowupValue>>>
 >;
-
-/** The outcome a tick's marker carries once its host wrote the end: the follow-up's answer. */
-export type TickOutcome = keyof (typeof FOLLOWUP_OUTCOMES)["tick"];
-/** The outcome a manual run's marker carries. */
-export type ManualOutcome = keyof (typeof FOLLOWUP_OUTCOMES)["manual"];
 
 /** Whether `value` is one of `run`'s outcomes. */
 export function isOutcomeOf<R extends FollowupRun>(
@@ -90,7 +84,7 @@ export interface FollowupField extends FollowupValue {
 
 /**
  * The fields of the marker's payload, beside the record envelope's. The
- * writers in `launch-claims.ts` write no other, and its tests hold each
+ * writers in `followup-claims.ts` write no other, and its tests hold each
  * run's markers to the fields this table says they carry.
  */
 export const FOLLOWUP_FIELDS = {
@@ -153,8 +147,3 @@ export const FOLLOWUP_FIELDS = {
       "Why the follow-up run fell short, from the closing report's closed list of causes, written by its host with the outcome when the report named one.",
   },
 } as const satisfies Readonly<Record<string, FollowupField>>;
-
-export type FollowupFieldName = keyof typeof FOLLOWUP_FIELDS;
-
-/** A follow-up marker's payload as its writers build it: only the fields the table lists. */
-export type FollowupPayload = { readonly [F in FollowupFieldName]?: unknown };

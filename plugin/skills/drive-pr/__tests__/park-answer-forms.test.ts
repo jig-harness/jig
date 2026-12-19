@@ -178,17 +178,6 @@ describe("one park interpretation for local state and the published ledger", () 
     expect(result.responded).toEqual([item]);
   });
 
-  it("settles an already-resolved thread without inventing a human verdict", async () => {
-    const result = await parkAnswers(12, [item], "example/repo", [], {
-      acceptResolvedThreads: true,
-      threadComments: async () => ({ comments: [], isResolved: true }),
-    });
-    if ("unreadable" in result) throw new Error("fixture unreadable");
-    expect(result.waiting).toEqual([]);
-    expect(result.answered).toEqual([]);
-    expect(result.resolved).toEqual([item]);
-  });
-
   it("keeps a resolved thread parked when it carries a condition without an answer", async () => {
     const result = await parkAnswers(
       12,
@@ -196,12 +185,10 @@ describe("one park interpretation for local state and the published ledger", () 
       "example/repo",
       [conversation("note PRRT_a: only after the migration")],
       {
-        acceptResolvedThreads: true,
         threadComments: async () => ({ comments: [], isResolved: true }),
       },
     );
     if ("unreadable" in result) throw new Error("fixture unreadable");
-    expect(result.resolved).toEqual([]);
     expect(result.waiting).toEqual([item]);
     expect(result.notes).toMatchObject([
       { author: "alice", note: "only after the migration" },
@@ -283,12 +270,10 @@ describe("one park interpretation for local state and the published ledger", () 
         ),
       ],
       {
-        acceptResolvedThreads: true,
         threadComments: async () => ({ comments: [], isResolved: true }),
       },
     );
     if ("unreadable" in result) throw new Error("fixture unreadable");
-    expect(result.resolved).toEqual([]);
     expect(result.waiting).toEqual([item]);
     expect(result.disputed).toHaveLength(1);
   });
@@ -299,17 +284,6 @@ describe("one park interpretation for local state and the published ledger", () 
     });
     if ("unreadable" in result) throw new Error("fixture unreadable");
     expect(result.waiting).toEqual([item]);
-    expect(result.resolved).toEqual([]);
-  });
-
-  it("reports missing resolution evidence when reading an explicit re-arm", async () => {
-    const result = await parkAnswers(12, [item], "example/repo", [], {
-      acceptResolvedThreads: true,
-      threadComments: async () => ({ comments: [], isResolved: null }),
-    });
-    expect(result).toEqual({
-      unreadable: "thread PRRT_a (GitHub did not report its resolution status)",
-    });
   });
 
   it("leaves disagreements waiting and agrees across raw and redacted decisions", async () => {

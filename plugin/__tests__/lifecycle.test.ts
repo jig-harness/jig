@@ -25,7 +25,7 @@ const onWindows = skipsOnWindows(
 );
 
 test.skipIf(onWindows).each(SCHEDULERS)(
-  "without the dispatcher's machine file, install writes collection's job and this repository's entry, and says why the dispatcher is skipped (%s)",
+  "install writes collection's job and this repository's entry, and uninstall --machine removes the job and the jig command (%s)",
   (variant) => {
     const m = machine(variant);
     const preview = m.jig(["install"]);
@@ -35,11 +35,7 @@ test.skipIf(onWindows).each(SCHEDULERS)(
 
     const result = m.jig(["install", "--yes"]);
     expectSpawnExit(result, 0);
-    const out = result.stdout.toString();
-    expect(out).toContain("dispatch: skipped: no machine file");
-    expect(out).toContain(join(m.home, ".jig", "dispatch.yaml"));
     expect(m.hasJob("jig-gc")).toBe(true);
-    expect(m.hasJob("jig-dispatch")).toBe(false);
     expect(
       load(readFileSync(join(m.home, ".jig", "jig.yaml"), "utf8")),
     ).toMatchObject({
@@ -52,48 +48,15 @@ test.skipIf(onWindows).each(SCHEDULERS)(
     expectSpawnExit(status, 0);
     expect(JSON.parse(status.stdout.toString())).toMatchObject([
       { component: "gc", installed: true, schedule: "daily at 04:00" },
-      {
-        component: "dispatch",
-        installed: false,
-        detail: expect.stringContaining("no machine file"),
-      },
     ]);
-  },
-);
-
-test.skipIf(onWindows).each(SCHEDULERS)(
-  "with the machine file, install also writes the dispatcher's timer, and uninstall --machine removes both jobs and the jig command (%s)",
-  (variant) => {
-    const m = machine(variant);
-    m.writeDispatchFile();
-    const installed = m.jig(["install", "--yes"]);
-    expectSpawnExit(installed, 0);
-    expect(installed.stdout.toString()).not.toContain("dispatch: skipped");
-    expect(m.hasJob("jig-gc")).toBe(true);
-    expect(m.hasJob("jig-dispatch")).toBe(true);
-    const status = m.jig(["status", "dispatch", "--json"]);
-    expectSpawnExit(status, 0);
-    expect(JSON.parse(status.stdout.toString())).toMatchObject([
-      { component: "dispatch", installed: true, schedule: "every 5 minutes" },
-    ]);
-
-    // Without --machine the jobs stay: the dispatcher's serves every
-    // repository its file lists, and collection's keeps machine policy.
-    const kept = m.jig(["uninstall", "dispatch", "--yes"]);
-    expectSpawnExit(kept, 0);
-    expect(m.hasJob("jig-dispatch")).toBe(true);
 
     const removed = m.jig(["uninstall", "--machine", "--yes"]);
     expectSpawnExit(removed, 0);
     expect(m.hasJob("jig-gc")).toBe(false);
-    expect(m.hasJob("jig-dispatch")).toBe(false);
     expect(existsSync(join(m.home, ".local", "bin", "jig"))).toBe(false);
-    for (const component of ["gc", "dispatch"])
-      expect(
-        existsSync(
-          join(m.home, ".local", "state", "jig", component, "launcher"),
-        ),
-      ).toBe(false);
+    expect(
+      existsSync(join(m.home, ".local", "state", "jig", "gc", "launcher")),
+    ).toBe(false);
     expect(existsSync(join(m.home, ".local", "state", "jig", "launcher"))).toBe(
       false,
     );

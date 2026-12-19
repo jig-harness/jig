@@ -191,25 +191,6 @@ function recovered(identity: string): void {
   noted.delete(identity);
 }
 
-/** What the process lacks now, one entry per system: the notes no later call recovered from, held or expired. A preflight refuses on these. */
-export function missingCredentials(): MissingCredential[] {
-  return bySystem([...noted.values()].map((n) => n.missing));
-}
-
-/** What the process noted it lacked since it last forgot, one entry per system, recovered from or not: what a tick's receipt lists. */
-export function notedMissingCredentials(): MissingCredential[] {
-  return bySystem([
-    ...history.values(),
-    ...[...noted.values()].map((n) => n.missing),
-  ]);
-}
-
-function bySystem(all: readonly MissingCredential[]): MissingCredential[] {
-  const out = new Map<string, MissingCredential>();
-  for (const m of all) if (!out.has(m.system)) out.set(m.system, m);
-  return [...out.values()];
-}
-
 /** Forget what was noted: a new run asks again. */
 export function forgetMissingCredentials(): void {
   noted.clear();

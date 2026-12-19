@@ -7,7 +7,7 @@ import { areasAt, examineChanges, type Subject } from "./examine.ts";
 
 const REPOSITORY = "example/app";
 const REFERENCE = "plugin/CONFIGURATION.md";
-const STEWARD = "plugin/dispatch/lib/steward-config.ts";
+const READER = "plugin/gc/config.ts";
 
 const defaults: Subject = {
   instance: "machine-defaults",
@@ -26,8 +26,8 @@ const reference = (enabled: string, every = "none; ignored") =>
     "",
     "| Setting | Default / meaning |",
     "| --- | --- |",
-    `| \`steward.enabled\` | ${enabled} |`,
-    `| \`steward.every\` | ${every} |`,
+    `| \`receipts\` | ${enabled} |`,
+    `| \`receipts_days\` | ${every} |`,
     "",
   ].join("\n");
 
@@ -62,7 +62,7 @@ async function eligibility(
 describe("a change for the procedure over machine settings", () => {
   const repo = scratchRepo();
   repo.write(REFERENCE, reference("`false`; whether it runs"));
-  repo.write(STEWARD, "export const on = false;\n");
+  repo.write(READER, "export const on = false;\n");
   repo.write("README.md", "one\n");
   const changes = changesOf(repo, [
     (at) => at.write("README.md", "two\n"),
@@ -70,8 +70,8 @@ describe("a change for the procedure over machine settings", () => {
     (at) =>
       at.write(REFERENCE, `${reference("`false`; whether it runs")}\nMore.\n`),
     (at) => at.write(REFERENCE, reference("`true`; whether it runs")),
-    (at) => at.write(STEWARD, "export const on = true;\n"),
-    (at) => at.git("mv", STEWARD, "plugin/dispatch/lib/moved.ts"),
+    (at) => at.write(READER, "export const on = true;\n"),
+    (at) => at.git("mv", READER, "plugin/gc/moved.ts"),
   ]);
 
   test("is out unless it edits a mapped setting's entry or reader, whatever else it edits", async () => {
@@ -91,14 +91,14 @@ describe("a change for the procedure over machine settings", () => {
       });
     expect(entry).toEqual({
       state: "eligible",
-      scope: "steward.enabled",
+      scope: "receipts",
       basis: "not-applicable",
       reason: null,
     });
     for (const one of [reader, moved])
       expect(one).toMatchObject({
         state: "eligible",
-        scope: "steward.enabled, steward.every",
+        scope: "receipts, receipts_days, hour",
       });
   });
 
