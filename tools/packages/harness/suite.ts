@@ -192,7 +192,7 @@ export async function startSuite(): Promise<Suite> {
   );
   const at = (name: string): string => {
     const dir = join(scratch, name);
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
   };
   const pluginRoot = at("plugin");
@@ -287,7 +287,7 @@ export function releaseWith(
   key: KeyObject = suite.key,
 ): string {
   const dir = join(suite.scratch, "releases", name);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   linkSync(join(suite.release, buildName()), join(dir, buildName()));
   writeFileSync(
     join(dir, "manifest.json"),
@@ -324,7 +324,7 @@ export interface Home {
 
 export function newHome(suite: Suite, name: string): Home {
   const home = join(suite.scratch, "homes", name);
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const recordFile = join(home, ".jig", "harness", "installation.json");
   return {
     home,

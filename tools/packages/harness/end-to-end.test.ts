@@ -434,7 +434,7 @@ describe.skipIf(
           workId: "w7",
           attempt: 3,
           evidenceRevision: 81,
-          expectedHeadSha: "a".repeat(40),
+          expectedHeadSha: HEAD,
           patchDigest: digest,
           artifacts: [
             {
@@ -795,6 +795,42 @@ describe.skipIf(
           return order;
         },
       ],
+      [
+        "a workspace with an untracked file",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          writeFileSync(
+            join(attempt.root, "worktrees", "w7-a3", "earlier.txt"),
+            "earlier work\n",
+          );
+          return order;
+        },
+      ],
+      [
+        "a workspace whose origin is another forge",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          writeFileSync(
+            join(attempt.root, "git", "config"),
+            '[remote "origin"]\n\turl = https://other.example/acme/app.git\n',
+          );
+          return order;
+        },
+      ],
+      [
+        "a workspace whose origin is a local path",
+        "stale-revision",
+        (attempt) => {
+          const order = attempt.order();
+          writeFileSync(
+            join(attempt.root, "git", "config"),
+            '[remote "origin"]\n\turl = /srv/repos/acme/app.git\n',
+          );
+          return order;
+        },
+      ],
     ])("%s starts nothing", async (name, code, make) => {
       const attempt = newAttempt(suite, `refused-${name.replaceAll(" ", "-")}`);
       const session = await begin(attempt, make(attempt));
@@ -873,7 +909,7 @@ describe.skipIf(
 
     test("never runs a program a release folder holds in place of the signed one", async () => {
       const release = join(suite.scratch, "releases", "swapped");
-      mkdirSync(release, { recursive: true });
+      mkdirSync(release, { recursive: true, mode: 0o700 });
       for (const file of ["manifest.json", "release.pub"])
         writeFileSync(
           join(release, file),

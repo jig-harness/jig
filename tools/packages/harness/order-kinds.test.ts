@@ -12,6 +12,7 @@ import {
   Dispatcher,
   handshake,
   HEAD,
+  MERGE,
   message,
   newAttempt,
   planAgent,
@@ -35,7 +36,6 @@ interface Work {
 }
 
 const PATCH = "diff --git a/x b/x\n";
-const MERGE = "d".repeat(40);
 const PULL = { prNumber: 7, headSha: HEAD };
 const PAGE = { inventoryDigest: digestOf("inventory"), offset: 0, total: 2 };
 const THREAD = { threadId: "t1", threadRevision: 2 };

@@ -105,7 +105,12 @@ export function prepare(order: Order, session: Session): Outcome<Prepared> {
   // more, last of all: the agent starts next.
   const drift = managedProblem(installed);
   if (drift !== undefined) return drift;
-  const checkout = checkoutProblem(workspace.value, order, snapshot.value);
+  const checkout = checkoutProblem(
+    workspace.value,
+    order,
+    snapshot.value,
+    installed.record.forges.map(({ host }) => host),
+  );
   if (checkout !== undefined) return checkout;
   return ok({
     workspace: workspace.value,

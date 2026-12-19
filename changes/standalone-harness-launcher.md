@@ -21,8 +21,9 @@ release: minor
   launcher too (`--release <folder> --trust-key <key file>`): it checks the
   signed manifest and the folder's program before that program's own installer
   runs. The harness in this release carries out work orders only: it checks
-  the prepared worktree against the order's repository and exact commits
-  before the agent starts, reads files through a directory-relative walk on
+  the prepared worktree against the order's repository on an installed
+  forge, its exact commit objects and a clean index and working tree before
+  the agent starts, reads files through a directory-relative walk on
   Linux, refuses managed Claude Code orders, advertises no owner duty without
   a typed output contract, and offers no local run; Windows and other
   platforms without that walk refuse managed reads. No release of the harness

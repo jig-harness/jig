@@ -122,10 +122,9 @@ Every start checks the set again, offline: the record and the manifest are
 the user's own regular files (or root's) that nobody else can write to,
 outside every repository checkout and the current directory; every folder
 above them belongs to this user or root, and cannot be written by its group
-or others unless an ancestor above it cannot be entered by group or others at
-all (a sticky folder protects the entries inside it); the manifest is the one
-the record names and its signature holds; and the running program has the
-digest the manifest gives for this platform. The program's digest and the
+or others unless its sticky bit protects the entries inside it; the manifest
+is the one the record names and its signature holds; and the running program
+has the digest the manifest gives for this platform. The program's digest and the
 folders above it are checked again right before the launcher starts it.
 So the harness does not start from the home directory itself, because the
 record is below it. Managed work also needs every installed agent plugin to
@@ -205,11 +204,14 @@ The agent's environment is a short list of names: the paths and locale a
 program needs, a proxy, and the model account's own variables. Tokens for a
 forge or a tracker, an SSH agent and variables that load code are not on it,
 and git and gh are pointed away from the person's configuration. Git may use
-no transport but local files (`GIT_ALLOW_PROTOCOL=file`), so a key file in the
-home folder cannot carry a push: the change leaves only as the proposal the
-harness reads. **Other credentials kept in files are the dispatcher's to withhold:** the harness
-does not isolate the file system, so a dispatcher runs it as a user, or in a
-container, whose home holds none.
+no transport but local files (`GIT_ALLOW_PROTOCOL=file`), so an ordinary
+command in the agent does not carry a push through a key file in the home
+folder. That variable is inherited, not enforced: an agent with shell access
+can unset it. **The boundary is the dispatcher's to set:** the harness does
+not isolate the file system or the network, so a dispatcher runs it as a
+user, or in a container, whose home holds no credentials and that reaches no
+forge; managed work runs on Codex, whose `workspace-write` sandbox denies
+network access.
 
 ### Without a hub
 

@@ -74,13 +74,11 @@ function placeProblem(path: string, cwd: string): string | null {
   return null;
 }
 
-interface Folder {
-  readonly at: string;
-  readonly mode: number;
-}
-
 /** Why `at` is not a folder this user or the administrator keeps, or its facts. */
-function folderOf(at: string, uid: number): Folder | string {
+function folderOf(
+  at: string,
+  uid: number,
+): { at: string; mode: number } | string {
   const stat = lstatSync(at);
   if (stat.isSymbolicLink())
     return `has a folder that is a symbolic link: ${at}`;
@@ -93,24 +91,18 @@ function folderOf(at: string, uid: number): Folder | string {
 /** Why a directory above the file may not be used for where it lies, or `null`. */
 function aboveProblem(path: string, uid: number | undefined): string | null {
   if (uid === undefined) return null;
-  const folders: Folder[] = [];
   let at = dirname(realpathSync(path));
   for (;;) {
     const folder = folderOf(at, uid);
     if (typeof folder === "string") return folder;
-    // No other user can enter this folder, so nothing below it can be changed.
-    if ((folder.mode & 0o011) === 0) return null;
-    folders.push(folder);
+    // A folder another user can write is one that can rename or refill what
+    // lies below it, unless its sticky bit protects the entries inside it.
+    if ((folder.mode & 0o022) !== 0 && (folder.mode & 0o1000) === 0)
+      return `has a folder that can be written by its group or by everyone (mode ${(folder.mode & 0o7777).toString(8)}): ${folder.at}`;
     const parent = dirname(at);
-    if (parent === at) break;
+    if (parent === at) return null;
     at = parent;
   }
-  const open = folders.find(
-    ({ mode }) => (mode & 0o022) !== 0 && (mode & 0o1000) === 0,
-  );
-  return open === undefined
-    ? null
-    : `has a folder that can be written by its group or by everyone (mode ${(open.mode & 0o7777).toString(8)}): ${open.at}`;
 }
 
 /** Why the open file itself may not be used, or `null`. */

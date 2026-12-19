@@ -4,6 +4,8 @@
 // process, and refuses a stale or foreign checkout before the agent starts.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { GitObjects } from "./git-objects.ts";
+import { worktreeProblem } from "./git-worktree.ts";
 import type { Order } from "./protocol.ts";
 import {
   errorName,
@@ -105,20 +107,34 @@ function headOf(
     : { commit, ref };
 }
 
-/** The path an origin URL addresses, on any of the forms git accepts. */
-function urlPath(written: string): string | undefined {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(written)) {
-    return URL.canParse(written) ? new URL(written).pathname : undefined;
-  }
-  const colon = written.indexOf(":");
-  return colon < 0 ? written : written.slice(colon + 1);
+interface Origin {
+  /** The host the URL names, lowercased with its port, when it names one. */
+  readonly host?: string | undefined;
+  /** The path the URL addresses. */
+  readonly path: string;
 }
 
-/** The `owner/name` an origin URL names, on any of the forms git accepts. */
-function repoOf(url: string): string | undefined {
-  const written = url.trim();
-  const path = written === "" ? undefined : urlPath(written);
-  if (path === undefined) return undefined;
+/** The host and path an origin URL addresses, on any of the forms git accepts. */
+function originOfUrl(written: string): Origin | undefined {
+  const text = written.trim();
+  if (text === "") return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    if (!URL.canParse(text)) return undefined;
+    const url = new URL(text);
+    const host = url.host.toLowerCase();
+    return { host: host === "" ? undefined : host, path: url.pathname };
+  }
+  const colon = text.indexOf(":");
+  if (colon < 0) return { path: text };
+  const before = text.slice(0, colon);
+  if (before.includes("/")) return { path: text };
+  const at = before.lastIndexOf("@");
+  const host = before.slice(at + 1).toLowerCase();
+  return { host: host === "" ? undefined : host, path: text.slice(colon + 1) };
+}
+
+/** The `owner/name` an origin path names. */
+function repoOf(path: string): string | undefined {
   const parts = path
     .replace(/^\/+|\/+$/g, "")
     .replace(/\.git$/i, "")
@@ -152,14 +168,6 @@ function originOf(commonDir: string): string | undefined {
   return config.ok ? configOrigin(config.value) : undefined;
 }
 
-/** Whether an object of `sha` is loose or the repository holds packed objects. */
-function hasObject(commonDir: string, sha: string): boolean {
-  return (
-    existsSync(join(commonDir, "objects", sha.slice(0, 2), sha.slice(2))) ||
-    existsSync(join(commonDir, "objects", "pack"))
-  );
-}
-
 /** The commit names each kind of order looks for, in order, in the order and the snapshot. */
 const COMMIT_FIELDS: Readonly<Record<Order["kind"], readonly string[]>> = {
   "pickup.execute": ["baseSha", "headSha"],
@@ -183,12 +191,21 @@ function expectedCommit(order: Order, snapshot: Snapshot): string | undefined {
 }
 
 /** Why the checkout's source is not the order's repository, or `undefined`. */
-function sourceProblem(dirs: GitDirs, repo: unknown): Refusal | undefined {
+function sourceProblem(
+  dirs: GitDirs,
+  repo: unknown,
+  forges: readonly string[],
+): Refusal | undefined {
   if (typeof repo !== "string")
     return stale("is not for a repository the order names");
   const url = originOf(dirs.commonDir);
   if (url === undefined) return stale(`has no origin to bind it to ${repo}`);
-  const found = repoOf(url);
+  const origin = originOfUrl(url);
+  if (origin?.host === undefined || !forges.includes(origin.host))
+    return stale(
+      `has an origin on ${origin?.host ?? "no forge"}, which is not an installed forge`,
+    );
+  const found = repoOf(origin.path);
   return found !== undefined && found.toLowerCase() === repo.toLowerCase()
     ? undefined
     : stale(`is a checkout of ${found ?? "another repository"}, not ${repo}`);
@@ -214,9 +231,9 @@ function headProblem(
   return undefined;
 }
 
-/** The commits the order names must be in the worktree's repository. */
+/** The commits the order names must be commits in the worktree's repository. */
 function commitsProblem(
-  dirs: GitDirs,
+  objects: GitObjects,
   order: Order,
   snapshot: Snapshot,
   commit: string,
@@ -231,30 +248,57 @@ function commitsProblem(
   const expected = expectedCommit(order, snapshot) ?? commit;
   const check: [string, string][] = [[expected, "checked-out"]];
   if (base !== undefined && base !== commit) check.push([base, "base"]);
-  const missing = check.find(([sha]) => !hasObject(dirs.commonDir, sha));
-  return missing === undefined
-    ? undefined
-    : stale(`does not hold the ${missing[1]} commit ${missing[0]}`);
+  for (const [sha, what] of check) {
+    const read = objects.read(sha);
+    if (!read.ok)
+      return stale(`cannot read the ${what} commit ${sha} (${read.problem})`);
+    if (read.object === undefined)
+      return stale(`does not hold the ${what} commit ${sha}`);
+    if (read.object.type !== "commit")
+      return stale(
+        `has a ${read.object.type} at the ${what} commit ${sha}, not a commit`,
+      );
+  }
+  return undefined;
 }
 
 /**
  * Why the workspace is not the checkout of the order's repository and exact
- * commits, or none when it is. It reads only the worktree's git files, and
- * refuses a checkout whose binding cannot be read.
+ * commits, or none when it is. It reads only the worktree's git files and
+ * the files on disk, and refuses a checkout whose binding cannot be read.
  */
 export function checkoutProblem(
   workspace: string,
   order: Order,
   snapshot: Snapshot,
+  forges: readonly string[],
 ): Refusal | undefined {
   const dirs = gitDirs(workspace);
   if ("ok" in dirs) return dirs;
   const payload = order.payload as Readonly<Record<string, unknown>>;
-  const source = sourceProblem(dirs, payload.repo);
+  const source = sourceProblem(dirs, payload.repo, forges);
   if (source !== undefined) return source;
   const head = headOf(dirs);
   if ("ok" in head) return head;
   const wrong = headProblem(order, snapshot, payload.branch, head);
   if (wrong !== undefined) return wrong;
-  return commitsProblem(dirs, order, snapshot, head.commit);
+  const objects = new GitObjects(dirs.commonDir);
+  const commits = commitsProblem(objects, order, snapshot, head.commit);
+  if (commits !== undefined) return commits;
+  const commit = objects.read(head.commit);
+  if (!commit.ok)
+    return stale(
+      `cannot read the checked-out commit ${head.commit} (${commit.problem})`,
+    );
+  if (commit.object === undefined || commit.object.type !== "commit")
+    return stale(
+      `has a ${commit.object?.type ?? "missing object"} at the checked-out commit ${head.commit}, not a commit`,
+    );
+  const worktree = worktreeProblem(
+    objects,
+    workspace,
+    dirs.gitDir,
+    commit.object.body,
+  );
+  return worktree === undefined ? undefined : stale(worktree);
 }

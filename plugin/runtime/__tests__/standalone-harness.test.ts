@@ -265,6 +265,20 @@ describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
     }
   });
 
+  test("a private folder below one its group can write is refused", async () => {
+    const exposed = mkdtempSync(join(realpathSync("/tmp"), "jig-exposed-"));
+    chmodSync(exposed, 0o775);
+    try {
+      const home = install({ parent: exposed });
+      await expectRefusal(
+        home,
+        /record .* has a folder that can be written by its group/,
+      );
+    } finally {
+      rmSync(exposed, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["that stands in a checkout", "clone/linked", "home/.jig", "clone"],
     ["into a checkout", "linked", "home/.jig", "home"],

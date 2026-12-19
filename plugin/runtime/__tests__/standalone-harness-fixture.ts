@@ -213,8 +213,11 @@ export class Installation {
     this.manifestPath = join(this.directory, "manifest.json");
     this.recordPath = join(state, "installation.json");
     const cwd = join(this.root, "work");
-    for (const directory of [this.directory, cwd])
-      mkdirSync(directory, { recursive: true });
+    // The person's home and the installer's directories are private to them,
+    // as `jig install` leaves them.
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    mkdirSync(cwd, { recursive: true });
     writeFileSync(
       this.binary,
       options.program ?? program(options.reply ?? READY),

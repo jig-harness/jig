@@ -1,8 +1,10 @@
 // Scope: the dispatcher's side of a `jig stdio` session, for the end-to-end
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
 import { processAlive } from "../../../plugin/shared/orca-workspace/process-start.ts";
@@ -28,8 +30,43 @@ const isMessage = (value: unknown): value is Message =>
   typeof value.id === "string" &&
   isRecord(value.payload);
 
-export const HEAD = "a".repeat(40);
-export const BASE = "b".repeat(40);
+/** The SHA-1 of a git object of kind and body, as its loose file names it. */
+function gitObjectSha(kind: string, body: Buffer): string {
+  return createHash("sha1")
+    .update(Buffer.concat([Buffer.from(`${kind} ${body.length}\0`), body]))
+    .digest("hex");
+}
+
+/** The empty tree object's SHA-1. */
+const EMPTY_TREE = gitObjectSha("tree", Buffer.alloc(0));
+
+/** A commit object with the empty tree, the given parents and message. */
+function commitOf(
+  parents: readonly string[],
+  message: string,
+): { readonly sha: string; readonly body: Buffer } {
+  const body = Buffer.from(
+    `tree ${EMPTY_TREE}\n` +
+      parents.map((parent) => `parent ${parent}\n`).join("") +
+      "author Jig <jig@example> 0 +0000\n" +
+      "committer Jig <jig@example> 0 +0000\n" +
+      `\n${message}\n`,
+    "utf8",
+  );
+  return { sha: gitObjectSha("commit", body), body };
+}
+
+const BASE_COMMIT = commitOf([], "base");
+const HEAD_COMMIT = commitOf([BASE_COMMIT.sha], "head");
+const MERGE_COMMIT = commitOf([HEAD_COMMIT.sha], "merge");
+export const BASE = BASE_COMMIT.sha;
+export const HEAD = HEAD_COMMIT.sha;
+export const MERGE = MERGE_COMMIT.sha;
+const COMMITS = new Map<string, Buffer>([
+  [BASE, BASE_COMMIT.body],
+  [HEAD, HEAD_COMMIT.body],
+  [MERGE, MERGE_COMMIT.body],
+]);
 const WAIT_MS = 20_000;
 
 /** A frame of `kind`. */
@@ -64,7 +101,29 @@ export interface Attempt {
   order(edit?: Fields, execution?: Fields): Frame;
 }
 
-const MERGE = "d".repeat(40);
+/** A loose object file of `sha` in the repository whose shared directory is `common`. */
+function writeLooseObject(
+  common: string,
+  sha: string,
+  kind: string,
+  body: Buffer,
+): void {
+  const dir = join(common, "objects", sha.slice(0, 2));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, sha.slice(2)),
+    deflateSync(Buffer.concat([Buffer.from(`${kind} ${body.length}\0`), body])),
+  );
+}
+
+/** An empty index file, header and its checksum. */
+function emptyIndex(): Buffer {
+  const header = Buffer.alloc(12);
+  header.write("DIRC", 0, "latin1");
+  header.writeUInt32BE(2, 4);
+  header.writeUInt32BE(0, 8);
+  return Buffer.concat([header, createHash("sha1").update(header).digest()]);
+}
 
 /** Binds an attempt's worktree to its source repository and one checked-out commit. */
 export function bindCheckout(
@@ -77,20 +136,19 @@ export function bindCheckout(
   const gitDir = join(common, "worktrees", "w7-a3");
   const workspace = join(root, "worktrees", "w7-a3");
   mkdirSync(gitDir, { recursive: true });
-  mkdirSync(join(common, "refs", "heads", "jig"), { recursive: true });
-  for (const sha of [HEAD, BASE, MERGE, "c".repeat(40), commit]) {
-    mkdirSync(join(common, "objects", sha.slice(0, 2)), { recursive: true });
-    writeFileSync(
-      join(common, "objects", sha.slice(0, 2), sha.slice(2)),
-      "commit\n",
-    );
-  }
+  mkdirSync(dirname(join(common, "refs", "heads", branch)), {
+    recursive: true,
+  });
+  writeLooseObject(common, EMPTY_TREE, "tree", Buffer.alloc(0));
+  for (const [sha, body] of COMMITS)
+    writeLooseObject(common, sha, "commit", body);
+  writeFileSync(join(gitDir, "index"), emptyIndex());
   writeFileSync(join(gitDir, "commondir"), "../..\n");
   writeFileSync(
     join(common, "config"),
     `[remote "origin"]\n\turl = https://forge.example/${repo}.git\n`,
   );
-  writeFileSync(join(common, "refs", "heads", "jig", "feat-7"), `${commit}\n`);
+  writeFileSync(join(common, "refs", "heads", branch), `${commit}\n`);
   writeFileSync(join(gitDir, "HEAD"), `ref: refs/heads/${branch}\n`);
   writeFileSync(join(workspace, ".git"), `gitdir: ${gitDir}\n`);
 }

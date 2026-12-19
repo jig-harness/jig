@@ -73,6 +73,7 @@ async function attemptOrder(
     prepared.value.workspace,
     order,
     prepared.value.snapshot,
+    session.installed.record.forges.map(({ host }) => host),
   );
   if (checkout !== undefined) return checkout;
   const startedAtMs = now();
