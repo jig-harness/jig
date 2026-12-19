@@ -1,667 +1,331 @@
 /**
  * The skeleton, its fixtures and the stand-in are test-only: no shipped file
- * under `packages/` or `plugin/` (a file outside `__tests__` and not a test
- * file) may import them, directly or through any resolved dependency, so a
- * fixture handler can never become part of a program that ships.
+ * under `packages/` or `plugin/` (one outside `__tests__` and not a test file)
+ * may import them, directly or through any file it loads, so a fixture
+ * handler can never become part of a program that ships.
  *
- * A specifier is resolved the way the runtime resolves it: relative and
- * absolute paths, file URLs, workspace package names through their exports,
- * configured path aliases and subpath imports from the importing file's
- * nearest package manifest. Overlapping `*` patterns pick the most specific
- * match, and a conditional mapping picks the first matching condition for
- * the load mode (`import` or `require`) in mapping order, inspecting each
- * runtime's condition set. A local dependency form the
- * gate cannot inspect, a computed runtime import, and a dependency it cannot
- * read or parse, is reported rather than skipped: an import graph with a
- * hole cannot show the boundary. A local dependency in an excluded
- * directory is still read and followed when the repository tracks it or the
- * build wrote it; one on generated or build output that is not there is
- * reported rather than taken as external. A `require` or `mock.module` call
- * is a module load unless an enclosing scope binds `require`, or binds `mock`
- * to a value known not to be Bun's test `mock` imported from `bun:test`
- * (imported under any alias, through a `bun:test` namespace member, or
- * copied through a binding); a parameter or any binding whose value cannot
- * be told may hold the loader, and a computed member of a known mock whose
- * key is not a constant string fails closed. A parameter initializer sees
- * the parameters, not the function body's hoisted `var`s, and a `switch`
- * discriminant is evaluated outside its cases' scope. Every file whose
- * transpiled source names `require` or `mock`, or calls `import(`, is parsed
- * and visited, so every member spelling (`mock.module`, `mock["module"]`,
- * `mock["\x6dodule"]`, ``mock[`module`]``) is read as a module load; a file
- * naming none of them can carry only static imports and re-exports.
+ * The check knows the loading forms shipped code uses and refuses the rest,
+ * so a new form is a finding until someone teaches it here:
+ *
+ * - `import … from`, `export … from` and `import(…)` with a literal path,
+ *   type-only ones included, are followed;
+ * - a path is relative, a built-in, an installed package, or a workspace
+ *   package's entry that its `exports` maps to one plain file. Subpath
+ *   imports (`#name`), path aliases, conditional or wildcard exports, URLs and
+ *   absolute paths are refused;
+ * - a computed path, `require` and `createRequire` under any receiver,
+ *   `import x = require(…)`, `new Worker(…)` and the modules in
+ *   `REFUSED_MODULES` are refused. `bun:test` is one of them, so shipped code
+ *   never holds the `mock` whose `module` method loads a file. A module's own
+ *   top-level `function require` is not the loader;
+ * - a string that names a test-only module is refused wherever it stands,
+ *   whatever call it is passed to;
+ * - a file that is missing, is a link or does not parse is refused.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { isAbsolute, join, posix, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { readRegularFile, repoFiles } from "../../../lib/files.ts";
+import { join, posix } from "node:path";
+import { parseSync } from "oxc-parser";
+import { repoFiles } from "../../../lib/files.ts";
 import { isRecord } from "../../../lib/record.ts";
-import { swallow } from "../../../plugin/shared/errors.ts";
+import { type AstNode, isNode } from "../../../scripts/check-throws.ts";
 import {
-  type LoadMode,
-  type RuntimeLoad,
-  runtimeImportsOf,
-} from "./isolation-scope.ts";
+  literalText,
+  resolveImport,
+  UnreadableSource,
+} from "../../../scripts/import-graph.ts";
 
 const SCANNED = ["packages", "plugin"];
-/** Directories that hold installed or version-control data, never repository source. */
-const EXTERNAL = new Set(["node_modules", ".git"]);
-/** Directories the repository treats as fixtures, generated or build output, not starting source. */
-const SKIPPED = new Set([
-  ...EXTERNAL,
-  "generated",
-  "dist",
-  "fixtures",
-  "fixture",
-]);
-const CODE = /\.(?:[cm]?[jt]sx?)$/u;
-/** The test-only modules and the import forms that name them. */
+const CODE = /\.[cm]?[jt]sx?$/u;
+/** The test-only modules, by repository path. */
 const TEST_ONLY =
   /^tools\/design\/(?:hub-controllers\/|hub-contract\/|verify-hub-controllers|verify-hub-contract-cases)/u;
-const EXTENSIONS = [
-  "",
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-];
+/** Text that names one of them, from any directory. */
+const NAMES_TEST_ONLY =
+  /\bhub-controllers\b|\bhub-contract\/|\bverify-hub-(?:controllers|contract-cases)\b/u;
 const BUILTINS = new Set(builtinModules);
+/** Built-ins that load a file by a path the check does not see. */
+const REFUSED_MODULES = new Set(["bun:test", "module", "vm", "worker_threads"]);
+const LOADER_NAMES = new Set(["require", "createRequire"]);
+const SOURCED = new Set([
+  "ImportDeclaration",
+  "ExportAllDeclaration",
+  "ExportNamedDeclaration",
+  "ImportExpression",
+  "TSImportType",
+]);
 
-/** The test-only path a specifier names, when it names one. */
-function testOnlyTarget(path: string): string | undefined {
-  return TEST_ONLY.test(path) ? path : undefined;
-}
+const TARGET = "imports a test-only Hub controller module";
+const NAMED = "names a test-only Hub controller module";
+const cannotInspect = (what: string): string =>
+  `${what}, which the gate cannot inspect`;
+const unreadable = (error: unknown): string =>
+  `could not be read or parsed: ${error instanceof Error ? error.message : String(error)}`;
 
-/** Whether a path is test code, which does not ship. */
-const isTestPath = (path: string): boolean =>
-  path.split("/").includes("__tests__") ||
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path);
+/** Whether a path is a shipped file under one of the scanned directories. */
+const isShipped = (path: string): boolean =>
+  SCANNED.some((top) => path.startsWith(`${top}/`)) &&
+  !path.split("/").includes("__tests__") &&
+  !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path);
 
-/** Whether a path is a shipped source file under one of the scanned directories. */
-const isScanned = (path: string): boolean =>
-  CODE.test(path) &&
-  !isTestPath(path) &&
-  !path.split("/").some((part) => SKIPPED.has(part)) &&
-  SCANNED.some((top) => path.startsWith(`${top}/`));
-
-interface Edge {
-  readonly to: string;
-  readonly target?: string;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-interface Workspace {
-  readonly name: string;
-  readonly dir: string;
-  readonly manifest: Record<string, unknown>;
-}
-
-interface ResolutionContext {
+interface Tree {
   readonly root: string;
   readonly files: ReadonlySet<string>;
-  readonly workspaces: readonly Workspace[];
-  readonly npm: ReadonlySet<string>;
-  readonly paths: Readonly<Record<string, readonly string[]>>;
-  readonly baseUrl: string;
-  readonly imports: Readonly<Record<string, unknown>>;
+  /** Each workspace package's directory and `exports`, by package name. */
+  readonly workspaces: ReadonlyMap<string, readonly [string, unknown]>;
+  readonly installed: ReadonlySet<string>;
 }
 
-type Resolution =
-  | { readonly kind: "external" }
-  | { readonly kind: "local"; readonly to: string }
-  | { readonly kind: "test-only"; readonly to: string }
-  | { readonly kind: "uninspectable"; readonly specifier: string };
+const isFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
-function readJson(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    swallow(error, `${path} is not readable JSON`);
-    return undefined;
-  }
+/** A file's text; one reached through a link is refused, because its imports resolve elsewhere. */
+function readSource(root: string, path: string): string {
+  const full = join(realpathSync(root), path);
+  if (!isFile(full) || realpathSync(full) !== full)
+    throw new UnreadableSource("a link, or not a regular file");
+  return readFileSync(full, "utf8");
 }
 
-function lockPackageNames(root: string): Set<string> {
-  try {
-    const doc: unknown = Bun.JSONC.parse(
-      readFileSync(join(root, "bun.lock"), "utf8"),
-    );
-    const packages =
-      isRecord(doc) && isRecord(doc.packages) ? doc.packages : {};
-    return new Set(Object.keys(packages).map(packageName));
-  } catch (error) {
-    swallow(error, "bun.lock is not a readable lockfile");
-    return new Set();
-  }
-}
+const readRecord = (root: string, path: string): Record<string, unknown> => {
+  const doc: unknown = Bun.JSONC.parse(readSource(root, path));
+  if (!isRecord(doc))
+    throw new UnreadableSource(`${path} does not hold an object`);
+  return doc;
+};
 
-/** The package a bare specifier names: `@scope/name` or `name`, without a subpath. */
-function packageName(specifier: string): string {
-  const parts = specifier.split("/");
-  return specifier.startsWith("@")
-    ? parts.slice(0, 2).join("/")
-    : (parts[0] ?? specifier);
-}
+/** The package a bare specifier names, without its subpath. */
+const packageName = (specifier: string): string =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
 
-function workspacesOf(root: string, files: ReadonlySet<string>): Workspace[] {
-  const found: Workspace[] = [];
+function treeOf(root: string): Tree {
+  const files = new Set(repoFiles(root));
+  const workspaces = new Map<string, readonly [string, unknown]>();
   for (const file of files) {
     if (!/^packages\/[^/]+\/package\.json$/u.test(file)) continue;
-    const doc = readJson(join(root, file));
-    if (!isRecord(doc) || typeof doc.name !== "string") continue;
-    found.push({ name: doc.name, dir: posix.dirname(file), manifest: doc });
+    const { name, exports } = readRecord(root, file);
+    if (typeof name === "string") workspaces.set(name, [file, exports]);
   }
-  return found;
-}
-
-function contextOf(
-  root: string,
-  files: ReadonlySet<string>,
-): ResolutionContext {
-  const tsconfig = readJson(join(root, "tsconfig.json"));
-  const options =
-    isRecord(tsconfig) && isRecord(tsconfig.compilerOptions)
-      ? tsconfig.compilerOptions
-      : {};
-  const rawPaths = options.paths;
-  const paths: Record<string, readonly string[]> = {};
-  if (isRecord(rawPaths))
-    for (const [pattern, targets] of Object.entries(rawPaths))
-      if (
-        Array.isArray(targets) &&
-        targets.every((target) => typeof target === "string")
-      )
-        paths[pattern] = targets;
-  const manifest = readJson(join(root, "package.json"));
+  const { packages } = files.has("bun.lock")
+    ? readRecord(root, "bun.lock")
+    : {};
+  const installed = isRecord(packages) ? Object.keys(packages) : [];
   return {
     root,
     files,
-    workspaces: workspacesOf(root, files),
-    npm: lockPackageNames(root),
-    paths,
-    baseUrl: typeof options.baseUrl === "string" ? options.baseUrl : ".",
-    imports:
-      isRecord(manifest) && isRecord(manifest.imports) ? manifest.imports : {},
+    workspaces,
+    installed: new Set(installed.map(packageName)),
   };
 }
 
-/** The known repository file `base` names, trying each implied extension. */
-function resolveKnown(
-  base: string,
-  files: ReadonlySet<string>,
-): string | undefined {
-  const normalized = posix.normalize(base);
-  if (normalized === ".." || normalized.startsWith("../")) return undefined;
-  for (const extension of EXTENSIONS) {
-    const candidate = `${normalized}${extension}`;
-    if (files.has(candidate)) return candidate;
-  }
-  for (const extension of EXTENSIONS.slice(1)) {
-    const candidate = `${normalized}/index${extension}`;
-    if (files.has(candidate)) return candidate;
-  }
-  return undefined;
+/** The repository file a relative path reaches, tracked or written by the build; a page can load scripts, so none. */
+function localFile(tree: Tree, from: string, path: string): string | undefined {
+  const base = posix.normalize(posix.join(posix.dirname(from), path));
+  if (TEST_ONLY.test(base)) return base;
+  if (base.startsWith("../") || base.endsWith(".html")) return undefined;
+  return (
+    resolveImport(from, path, tree.files) ??
+    (isFile(join(tree.root, base)) ? base : undefined)
+  );
 }
 
-function isSkipped(path: string): boolean {
-  return path.split("/").some((part) => SKIPPED.has(part));
-}
-
-function isExternal(path: string): boolean {
-  return path.split("/").some((part) => EXTERNAL.has(part));
-}
-
-/** Whether `path` is a regular file on disk. */
-function isFileOnDisk(root: string, path: string): boolean {
-  const target = statSync(join(root, path), { throwIfNoEntry: false });
-  return target?.isFile() ?? false;
-}
-
-/** The on-disk file an import into an excluded directory names, trying each implied extension. */
-function resolveOnDisk(base: string, root: string): string | undefined {
-  const normalized = posix.normalize(base);
-  if (normalized === ".." || normalized.startsWith("../")) return undefined;
-  for (const extension of EXTENSIONS) {
-    const candidate = `${normalized}${extension}`;
-    if (isFileOnDisk(root, candidate)) return candidate;
-  }
-  for (const extension of EXTENSIONS.slice(1)) {
-    const candidate = `${normalized}/index${extension}`;
-    if (isFileOnDisk(root, candidate)) return candidate;
-  }
-  return undefined;
-}
-
-function localResolution(path: string): Resolution {
-  const target = testOnlyTarget(path);
-  if (target !== undefined) return { kind: "test-only", to: target };
-  if (isExternal(path)) return { kind: "external" };
-  return { kind: "local", to: path };
-}
-
-/** The resolution of a lexical path under the repository root. */
-function targetResolution(
-  base: string,
-  specifier: string,
-  context: ResolutionContext,
-): Resolution {
-  if (
-    base === "" ||
-    base === ".." ||
-    base.startsWith("../") ||
-    posix.isAbsolute(base)
-  )
-    return { kind: "uninspectable", specifier };
-  const skipped = isSkipped(base);
-  const actual =
-    resolveKnown(base, context.files) ??
-    (skipped && !isExternal(base)
-      ? resolveOnDisk(base, context.root)
-      : undefined);
-  if (actual !== undefined) return localResolution(actual);
-  const lexical = testOnlyTarget(base);
-  if (lexical !== undefined) return { kind: "test-only", to: lexical };
-  if (isExternal(base)) return { kind: "external" };
-  return { kind: "uninspectable", specifier };
-}
-
-function relativeResolution(
+/** The repository file `specifier` loads, `null` for code from elsewhere, `undefined` when it cannot be told. */
+function resolveSpecifier(
+  tree: Tree,
   from: string,
   specifier: string,
-  context: ResolutionContext,
-): Resolution {
-  const clean = specifier.split(/[?#]/u)[0] ?? specifier;
-  const base = posix.normalize(posix.join(posix.dirname(from), clean));
-  return targetResolution(base, specifier, context);
-}
-
-/** The repository-relative path an absolute path names, when it is inside the root. */
-function localPathResolution(
-  path: string,
-  specifier: string,
-  context: ResolutionContext,
-): Resolution {
-  const rel = relative(resolve(context.root), resolve(path));
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel))
-    return { kind: "uninspectable", specifier };
-  return targetResolution(rel.replaceAll("\\", "/"), specifier, context);
-}
-
-function patternMatch(pattern: string, specifier: string): string | undefined {
-  const star = pattern.indexOf("*");
-  if (star < 0) return pattern === specifier ? "" : undefined;
-  const prefix = pattern.slice(0, star);
-  const suffix = pattern.slice(star + 1);
-  return specifier.startsWith(prefix) &&
-    specifier.endsWith(suffix) &&
-    specifier.length >= prefix.length + suffix.length
-    ? specifier.slice(prefix.length, specifier.length - suffix.length)
+): string | null | undefined {
+  if (/^\.{1,2}\//u.test(specifier)) return localFile(tree, from, specifier);
+  const builtin = specifier.replace(/^node:/u, "");
+  if (REFUSED_MODULES.has(builtin)) return undefined;
+  if (BUILTINS.has(builtin) || /^bun(?::|$)/u.test(specifier)) return null;
+  const name = packageName(specifier);
+  const workspace = tree.workspaces.get(name);
+  if (workspace === undefined)
+    return tree.installed.has(name) ? null : undefined;
+  const [manifest, exports] = workspace;
+  const entry = `.${specifier.slice(name.length)}`;
+  const target =
+    isRecord(exports) && Object.hasOwn(exports, entry)
+      ? exports[entry]
+      : undefined;
+  return typeof target === "string"
+    ? localFile(tree, manifest, target)
     : undefined;
 }
 
-/** The runtime's pattern order: the longer base before `*` wins, then the longer key. */
-function patternCompare(a: string, b: string): number {
-  const aStar = a.indexOf("*");
-  const bStar = b.indexOf("*");
-  const aBase = aStar === -1 ? a.length : aStar + 1;
-  const bBase = bStar === -1 ? b.length : bStar + 1;
-  if (aBase !== bBase) return bBase - aBase;
-  if (aStar === -1) return 1;
-  if (bStar === -1) return -1;
-  return b.length - a.length;
-}
-
-interface PatternMatch<T> {
-  readonly key: string;
-  readonly value: T;
-  readonly matched: string;
-}
-
-/** The exact or most specific wildcard key in `records` matching `specifier`. */
-function bestPattern<T>(
-  records: Readonly<Record<string, T>>,
-  specifier: string,
-): PatternMatch<T> | undefined {
-  if (Object.hasOwn(records, specifier))
-    return { key: specifier, value: records[specifier] as T, matched: "" };
-  let best: PatternMatch<T> | undefined;
-  for (const [key, value] of Object.entries(records)) {
-    if (key.indexOf("*") !== key.lastIndexOf("*")) continue;
-    const matched = patternMatch(key, specifier);
-    if (matched === undefined) continue;
-    if (best === undefined || patternCompare(key, best.key) < 0)
-      best = { key, value, matched };
-  }
-  return best;
-}
-
-function aliasResolution(
-  specifier: string,
-  context: ResolutionContext,
-): Resolution[] | undefined {
-  const found = bestPattern(context.paths, specifier);
-  if (found === undefined) return undefined;
-  for (const target of found.value) {
-    const base = posix.normalize(
-      posix.join(context.baseUrl, target.replaceAll("*", found.matched)),
-    );
-    const resolution = targetResolution(base, specifier, context);
-    if (resolution.kind !== "uninspectable") return [resolution];
-  }
-  return [{ kind: "uninspectable", specifier }];
-}
-
-/** The condition sets the runtimes this repository may load under use for a mode. */
-const CONDITION_SETS: Readonly<
-  Record<LoadMode, readonly ReadonlySet<string>[]>
-> = {
-  import: [new Set(["node", "import"]), new Set(["bun", "node", "import"])],
-  require: [new Set(["node", "require"]), new Set(["bun", "node", "require"])],
-};
-
-/** The target a conditional mapping selects for one set of active conditions, in key order. */
-function conditionTarget(
-  value: unknown,
-  conditions: ReadonlySet<string>,
-): string | undefined {
-  if (typeof value === "string") return value;
-  if (!isRecord(value)) return undefined;
-  for (const [key, entry] of Object.entries(value)) {
-    if (key !== "default" && !conditions.has(key)) continue;
-    const found = conditionTarget(entry, conditions);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
-/** The targets a conditional mapping selects, one per runtime condition set that applies. */
-function conditionTargets(value: unknown, mode: LoadMode): string[] {
-  const found = new Set<string>();
-  for (const conditions of CONDITION_SETS[mode]) {
-    const target = conditionTarget(value, conditions);
-    if (target !== undefined) found.add(target);
-  }
-  return [...found];
-}
-
-function exportTargets(
-  exportsField: unknown,
-  subpath: string,
-  mode: LoadMode,
-): string[] {
-  if (typeof exportsField === "string")
-    return subpath === "." ? [exportsField] : [];
-  if (!isRecord(exportsField)) return [];
-  const keyed = Object.keys(exportsField).some((key) => key.startsWith("."));
-  if (!keyed)
-    return subpath === "." ? conditionTargets(exportsField, mode) : [];
-  const found = bestPattern(exportsField, subpath);
-  if (found === undefined) return [];
-  const targets = conditionTargets(found.value, mode);
-  return found.key.includes("*")
-    ? targets.map((target) => target.replaceAll("*", found.matched))
-    : targets;
-}
-
-function workspaceResolution(
-  workspace: Workspace,
-  specifier: string,
-  context: ResolutionContext,
-  mode: LoadMode,
-): Resolution[] {
-  const sub =
-    specifier === workspace.name
-      ? ""
-      : specifier.slice(workspace.name.length + 1);
-  const subpath = sub === "" ? "." : `./${sub}`;
-  const exportsField = workspace.manifest.exports;
-  const targets =
-    exportsField === undefined
-      ? [
-          sub === ""
-            ? typeof workspace.manifest.main === "string"
-              ? workspace.manifest.main
-              : "./index.ts"
-            : `./${sub}`,
-        ]
-      : exportTargets(exportsField, subpath, mode);
-  if (targets.length === 0) return [{ kind: "uninspectable", specifier }];
-  return targets.map((target) =>
-    targetResolution(
-      posix.normalize(posix.join(workspace.dir, target)),
-      specifier,
-      context,
-    ),
+/** Whether the module declares its own top-level `function require`. */
+const declaresRequire = (program: AstNode): boolean =>
+  (program.body as AstNode[]).some(
+    (statement) =>
+      statement.type === "FunctionDeclaration" &&
+      isNode(statement.id) &&
+      statement.id.name === "require",
   );
-}
 
-/** The package scope `from` sits in: the nearest manifest above it and its `imports`. */
-function packageScopeOf(
-  from: string,
-  context: ResolutionContext,
-): { dir: string; imports: Readonly<Record<string, unknown>> } {
-  for (let dir = posix.dirname(from); ; dir = posix.dirname(dir)) {
-    const manifest = dir === "." ? "package.json" : `${dir}/package.json`;
-    if (context.files.has(manifest)) {
-      const doc = readJson(join(context.root, manifest));
-      const imports = isRecord(doc) && isRecord(doc.imports) ? doc.imports : {};
-      return { dir: dir === "." ? "" : dir, imports };
-    }
-    if (dir === ".") break;
-  }
-  return { dir: "", imports: context.imports };
-}
+/** Whether `node` is that function's name, at its declaration or a call. */
+const isOwnRequire = (node: AstNode, parent: AstNode | undefined): boolean =>
+  node.name === "require" &&
+  ((parent?.type === "FunctionDeclaration" && parent.id === node) ||
+    (parent?.type === "CallExpression" && parent.callee === node));
 
-/** The targets an `imports` map resolves for `specifier` in a load mode. */
-function importsTargets(
-  imports: Readonly<Record<string, unknown>>,
-  specifier: string,
-  mode: LoadMode,
-): string[] {
-  const found = bestPattern(imports, specifier);
-  if (found === undefined) return [];
-  const targets = conditionTargets(found.value, mode);
-  return found.key.includes("*")
-    ? targets.map((target) => target.replaceAll("*", found.matched))
-    : targets;
-}
-
-function subpathImportResolution(
-  from: string,
-  specifier: string,
-  context: ResolutionContext,
-  mode: LoadMode,
-): Resolution[] {
-  const scope = packageScopeOf(from, context);
-  const targets = importsTargets(scope.imports, specifier, mode);
-  if (targets.length === 0) return [{ kind: "uninspectable", specifier }];
-  const manifest =
-    scope.dir === "" ? "package.json" : `${scope.dir}/package.json`;
-  return targets.flatMap((target) => {
-    if (target.startsWith("./") || target.startsWith("../")) {
-      const base = posix.normalize(posix.join(scope.dir, target));
-      return [targetResolution(base, specifier, context)];
-    }
-    return resolveSpecifier(manifest, target, context, mode);
-  });
-}
-
-function isBuiltin(specifier: string): boolean {
+/** Whether `node` names a loader: an identifier, or a member read by a literal name. */
+function namesLoader(node: AstNode, parent: AstNode | undefined): boolean {
+  if (node.type === "Identifier") return LOADER_NAMES.has(String(node.name));
   return (
-    specifier.startsWith("node:") ||
-    specifier === "bun" ||
-    specifier.startsWith("bun:") ||
-    BUILTINS.has(packageName(specifier))
+    parent?.type === "MemberExpression" &&
+    parent.property === node &&
+    LOADER_NAMES.has(literalText(node) ?? "")
   );
 }
 
-function resolveSpecifier(
-  from: string,
-  specifier: string,
-  context: ResolutionContext,
-  mode: LoadMode,
-): Resolution[] {
-  if (/^\.{1,2}\//u.test(specifier))
-    return [relativeResolution(from, specifier, context)];
-  if (specifier.startsWith("file:")) {
-    try {
-      return [
-        localPathResolution(fileURLToPath(specifier), specifier, context),
-      ];
-    } catch (error) {
-      swallow(error, `${specifier} is not a usable file URL`);
-      return [{ kind: "uninspectable", specifier }];
-    }
-  }
-  if (specifier.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(specifier))
-    return [localPathResolution(specifier, specifier, context)];
-  if (isBuiltin(specifier)) return [{ kind: "external" }];
-  if (specifier.startsWith("#"))
-    return subpathImportResolution(from, specifier, context, mode);
-  const alias = aliasResolution(specifier, context);
-  if (alias !== undefined) return alias;
-  const workspace = context.workspaces
-    .filter((w) => specifier === w.name || specifier.startsWith(`${w.name}/`))
-    .sort((a, b) => b.name.length - a.name.length)[0];
-  if (workspace !== undefined)
-    return workspaceResolution(workspace, specifier, context, mode);
-  if (context.npm.has(packageName(specifier))) return [{ kind: "external" }];
-  return [{ kind: "uninspectable", specifier }];
+/** The loading form `node` is that the check does not follow, if it is one. */
+function refusedForm(
+  node: AstNode,
+  parent: AstNode | undefined,
+  ownRequire: boolean,
+): string | undefined {
+  if (node.type === "TSExternalModuleReference")
+    return cannotInspect("loads a module with require");
+  if (node.type === "NewExpression" && isNode(node.callee))
+    return node.callee.name === "Worker"
+      ? cannotInspect("starts a worker")
+      : undefined;
+  if (!namesLoader(node, parent) || (ownRequire && isOwnRequire(node, parent)))
+    return undefined;
+  return cannotInspect("uses require or createRequire");
 }
 
-interface Node {
-  readonly edges: readonly Edge[];
-  readonly testOnly?: string;
+const textOf = (node: AstNode): string =>
+  node.type === "TemplateElement"
+    ? String((node.value as { cooked?: unknown }).cooked)
+    : (literalText(node) ?? "");
+
+interface Source {
+  readonly loads: readonly string[];
   readonly problem?: string;
 }
 
-/** The imports of one source file, keeping what the gate could not inspect instead of dropping it. */
-function nodeOf(context: ResolutionContext, from: string): Node {
-  let loads: RuntimeLoad[];
-  try {
-    loads = runtimeImportsOf(from, readRegularFile(join(context.root, from)));
-  } catch (error) {
-    return {
-      edges: [],
-      problem: `could not be read or parsed: ${messageOf(error)}`,
-    };
-  }
-  const edges: Edge[] = [];
-  let testOnly: string | undefined;
+/** What one parsed file loads, and the first thing in it the check refuses. */
+function sourceOf(tree: Tree, from: string, program: AstNode): Source {
+  const loads: string[] = [];
   let problem: string | undefined;
-  for (const load of loads) {
-    if (load.problem !== undefined) {
-      problem ??= load.problem;
-      continue;
-    }
-    if (load.specifier === null) {
-      problem ??=
-        "imports a computed module specifier, which the gate cannot inspect";
-      continue;
-    }
-    const found = resolveSpecifier(from, load.specifier, context, load.mode);
-    for (const resolution of found) {
-      if (resolution.kind === "test-only") {
-        testOnly ??= resolution.to;
-        edges.push({ to: resolution.to, target: resolution.to });
-      } else if (resolution.kind === "local") {
-        edges.push({ to: resolution.to });
-      } else if (resolution.kind === "uninspectable") {
-        problem ??= `imports ${load.specifier}, which the gate cannot inspect`;
-      }
-    }
-  }
-  return {
-    edges,
-    ...(testOnly === undefined ? {} : { testOnly }),
-    ...(problem === undefined ? {} : { problem }),
+  const ownRequire = declaresRequire(program);
+  const load = (node: AstNode): void => {
+    if (!isNode(node.source)) return;
+    const specifier = literalText(node.source);
+    const to =
+      specifier === null ? undefined : resolveSpecifier(tree, from, specifier);
+    if (typeof to === "string") loads.push(to);
+    if (to === undefined)
+      problem ??= cannotInspect(
+        `imports ${specifier ?? "a computed module specifier"}`,
+      );
   };
+  const visit = (node: AstNode, parent?: AstNode): void => {
+    if (SOURCED.has(node.type)) load(node);
+    else {
+      problem ??= refusedForm(node, parent, ownRequire);
+      if (NAMES_TEST_ONLY.test(textOf(node))) problem ??= NAMED;
+    }
+    for (const [key, value] of Object.entries(node))
+      if (key !== "parent")
+        for (const child of Array.isArray(value) ? value : [value])
+          if (isNode(child)) visit(child, node);
+  };
+  visit(program);
+  return { loads, ...(problem === undefined ? {} : { problem }) };
 }
 
-type Reach =
-  | { readonly kind: "target" }
-  | {
-      readonly kind: "problem";
-      readonly path: string;
-      readonly problem: string;
-    };
+function readNode(tree: Tree, path: string): Source {
+  try {
+    const text = readSource(tree.root, path);
+    const parsed = parseSync(path, text, { sourceType: "unambiguous" });
+    if (parsed.errors.length > 0)
+      throw new UnreadableSource("it does not parse");
+    return sourceOf(tree, path, parsed.program as unknown as AstNode);
+  } catch (error) {
+    return { loads: [], problem: unreadable(error) };
+  }
+}
 
-/** What a chain of resolved imports from `start` reaches first. */
-function reachFrom(
+/** The first issue the files `start` loads hold, nearest first. */
+function issueFrom(
   start: string,
-  nodeAt: (file: string) => Node | undefined,
-): Reach | undefined {
-  const pending = [start];
-  const seen = new Set<string>([start]);
-  while (pending.length > 0) {
-    const file = pending.shift() as string;
-    const node = nodeAt(file);
-    if (node === undefined) continue;
-    if (node.testOnly !== undefined) return { kind: "target" };
-    if (node.problem !== undefined)
-      return { kind: "problem", path: file, problem: node.problem };
-    for (const edge of node.edges) {
-      if (edge.target !== undefined) return { kind: "target" };
-      if (seen.has(edge.to)) continue;
-      seen.add(edge.to);
-      pending.push(edge.to);
-    }
+  sourceAt: (path: string) => Source,
+): string | undefined {
+  const reached = new Set([start]);
+  for (const path of reached) {
+    if (!CODE.test(path)) continue;
+    const { loads, problem } = sourceAt(path);
+    if (loads.some((to) => TEST_ONLY.test(to))) return TARGET;
+    if (problem !== undefined)
+      return path === start ? problem : `reaches ${path}, which ${problem}`;
+    for (const to of loads) reached.add(to);
   }
   return undefined;
 }
 
+/** Why a compiler configuration would resolve a path the check does not follow. */
+function aliasIssue(root: string, path: string): string | undefined {
+  const { compilerOptions } = readRecord(root, path);
+  return isRecord(compilerOptions) &&
+    (compilerOptions.paths !== undefined ||
+      compilerOptions.baseUrl !== undefined)
+    ? cannotInspect("sets paths or baseUrl")
+    : undefined;
+}
+
+/** The issue of a shipped file that is not code. */
+function textIssue(root: string, path: string): string | undefined {
+  try {
+    return NAMES_TEST_ONLY.test(readSource(root, path)) ? NAMED : undefined;
+  } catch (error) {
+    return unreadable(error);
+  }
+}
+
+/** The issue of one shipped or configuration file, if it has one. */
+function issueOf(
+  tree: Tree,
+  path: string,
+  sourceAt: (path: string) => Source,
+): string | undefined {
+  if (/^tsconfig[^/]*\.json$/u.test(path)) return aliasIssue(tree.root, path);
+  if (!isShipped(path) || path.endsWith(".md")) return undefined;
+  if (/\/tsconfig[^/]*\.json$/u.test(path)) return aliasIssue(tree.root, path);
+  return CODE.test(path)
+    ? issueFrom(path, sourceAt)
+    : textIssue(tree.root, path);
+}
+
 /**
- * Each file under `packages/` or `plugin/` whose resolved imports reach a
- * test-only module directly or through any resolved dependency chain, whose
- * imports the gate cannot inspect, or through a dependency it cannot read or
- * parse. A directory that is not there is an issue too.
+ * Each shipped file that reaches a test-only module, or that loads something
+ * in a form the check does not follow, itself or through a file it loads. A
+ * scanned directory that is not there is an issue too. Throws when a package
+ * manifest, the lockfile or a compiler configuration cannot be read.
  */
 export function isolationIssues(root: string): {
   files: number;
   issues: string[];
 } {
-  const issues: string[] = [];
-  for (const top of SCANNED)
-    if (!existsSync(join(root, top)))
-      issues.push(`${top}/: not found, so its imports were not checked`);
-  const all = repoFiles(root).map((file) => file.replaceAll("\\", "/"));
-  const files = new Set(all);
-  const sources = all.filter((path) => CODE.test(path) && !isSkipped(path));
-  const context = contextOf(root, files);
-  const shipped = sources.filter(isScanned);
-  const nodes = new Map<string, Node>();
-  for (const source of sources) nodes.set(source, nodeOf(context, source));
-  // A reached dependency in an excluded directory is still read and followed.
-  const nodeAt = (file: string): Node | undefined => {
-    if (!CODE.test(file)) return undefined;
-    if (!files.has(file) && !(isSkipped(file) && isFileOnDisk(root, file)))
-      return undefined;
-    let node = nodes.get(file);
-    if (node === undefined) {
-      node = nodeOf(context, file);
-      nodes.set(file, node);
-    }
-    return node;
+  const issues = SCANNED.filter((top) => !existsSync(join(root, top))).map(
+    (top) => `${top}/: not found, so its imports were not checked`,
+  );
+  const tree = treeOf(root);
+  const sources = new Map<string, Source>();
+  const sourceAt = (path: string): Source => {
+    const source = sources.get(path) ?? readNode(tree, path);
+    sources.set(path, source);
+    return source;
   };
-  for (const start of shipped) {
-    const reached = reachFrom(start, nodeAt);
-    if (reached === undefined) continue;
-    if (reached.kind === "target")
-      issues.push(`${start}: imports a test-only Hub controller module`);
-    else if (reached.path === start)
-      issues.push(`${start}: ${reached.problem}`);
-    else
-      issues.push(
-        `${start}: reaches ${reached.path}, which ${reached.problem}`,
-      );
+  for (const path of tree.files) {
+    const issue = issueOf(tree, path, sourceAt);
+    if (issue !== undefined) issues.push(`${path}: ${issue}`);
   }
-  return { files: shipped.length, issues };
+  const shipped = [...tree.files].filter((p) => CODE.test(p) && isShipped(p));
+  return { files: shipped.length, issues: issues.sort() };
 }

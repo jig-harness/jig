@@ -134,7 +134,7 @@ function loaderOf(file: string): Bun.JavaScriptLoader | undefined {
 const transpilers = new Map<Bun.JavaScriptLoader, Bun.Transpiler>();
 
 /** The specifiers `source` loads at run time; throws when it does not parse. */
-export function scanSpecifiers(file: string, source: string): string[] {
+function scanSpecifiers(file: string, source: string): string[] {
   const loader = loaderOf(file);
   if (loader === undefined) return [];
   let transpiler = transpilers.get(loader);

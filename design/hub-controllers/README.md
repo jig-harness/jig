@@ -132,28 +132,31 @@ the readers cannot see fails.
 Two checks keep a fixture out of production: production mode mounts no
 handler that `productionHandler` did not make, and no shipped file under
 `packages/` or `plugin/` may import these modules, directly or through any
-resolved dependency. The isolation check resolves every local specifier form
-the runtime resolves, including subpath imports declared by the importing
-file's nearest package manifest, matching overlapping `*` patterns by runtime
-specificity and resolving a conditional mapping to its first matching
-condition for the load mode (`import` or `require`) in mapping order, and follows a dependency into an excluded
-directory when the repository tracks it or the build wrote it, and reports a
-local form or a computed runtime import it cannot inspect, or a dependency it
-cannot read or parse, that a shipped file reaches: a hole in the graph cannot
-pass as clean. A `require` or `mock.module` call, in any literal member
-spelling such as `mock["module"]`, is a module load unless an enclosing
-scope binds `require`, or binds `mock` to a value known not to be Bun's test
-`mock` imported from `bun:test` (imported under any alias, through a
-`bun:test` namespace member, or copied through a binding); a parameter or
-any binding whose value cannot be told may hold the loader, and a computed
-member of a known mock whose key is not a constant string fails closed. A
-parameter initializer sees the parameters, not the body's hoisted `var`
-bindings, and a `switch` discriminant is evaluated outside its cases' scope.
-The gate prepares the
-generated protocol bindings first, and a dependency on generated or build
-output that is not there is
-reported rather than taken as external. Test files under `__tests__` or named
-as tests do not ship and are not roots.
+file it loads. The isolation check
+(`tools/design/hub-controllers/isolation.ts`, also the gate
+`scripts/check-controller-isolation.ts`) does not model every way a runtime
+can load a module. It follows the forms shipped code uses, and refuses the
+rest:
+
+- **Followed:** `import … from`, `export … from` and `import(…)` with a
+  literal path that is relative, or a workspace package's entry whose
+  `exports` names one plain file. Built-in and installed packages end the
+  walk. Generated files are followed when the build has written them; the gate
+  prepares the protocol bindings first.
+- **Refused:** a computed path; `require` and `createRequire`, whatever they
+  are read from; `new Worker(…)`; importing `bun:test`, `node:module`,
+  `node:vm` or `node:worker_threads`; a `#name` subpath, path alias,
+  conditional or wildcard export, URL, absolute path or HTML page; and a
+  file that is missing, is a link or does not parse.
+- **Refused wherever it stands:** a string in shipped code, or text in a
+  shipped file other than Markdown, that names a test-only module.
+
+A batch that needs a refused form teaches the check that form, with a test,
+in the same pull request. The check reads names, so it cannot see a loader
+reached by a name built at run time, or another program a shipped file starts
+whose own imports reach these modules; review covers those. Test files under
+`__tests__` or named as tests do not ship and are not roots.
+
 The code cannot tell whether a new handler merely repeats a sample, so each
 batch's own contract cases and review must show its handler does the work.
 
