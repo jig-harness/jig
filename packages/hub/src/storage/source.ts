@@ -342,9 +342,11 @@ export function sourceEvidenceMatches(
 }
 
 function latestRefreshHint(tx: Queries, partition: string, target: string) {
-  const hint = first<{ watermark: bigint }>(
+  const hint = first<{ watermark: bigint; kind: string; entity: string }>(
     tx,
-    sql`SELECT i.watermark FROM source_fence AS f JOIN invalidation AS i
+    sql`SELECT i.watermark, json_extract(i.delta,'$.kind') AS kind,
+      json_extract(i.delta,'$.entity') AS entity
+    FROM source_fence AS f JOIN invalidation AS i
       ON i.p=f.p AND i.target=f.target AND i.watermark=f.latest
     WHERE f.p=${partition} AND f.target=${target}
       AND CASE WHEN json_valid(i.delta) THEN
@@ -352,10 +354,45 @@ function latestRefreshHint(tx: Queries, partition: string, target: string) {
         OR json_extract(i.delta,'$.trust')='connector'
       END`,
   );
-  return hint && safeInteger(hint.watermark, "refresh hint watermark", 1);
+  return (
+    hint && {
+      watermark: safeInteger(hint.watermark, "refresh hint watermark", 1),
+      kind: hint.kind,
+      entity: hint.entity,
+    }
+  );
 }
 
 export function sourceOperations(db: Queries, mutate: Mutate) {
+  const refreshCaptures = new WeakMap<SourcePosition, number>();
+  function matchesRefresh(
+    tx: Queries,
+    refresh: SourcePosition,
+    observation: Pick<SourcePosition, "partition" | "target"> & {
+      entity: string;
+      kind: SourceObservation["kind"];
+      trust: string;
+      observedAtMs: number;
+    },
+  ) {
+    const { partition, target, kind, entity, trust, observedAtMs } =
+      observation;
+    const capturedAt = refreshCaptures.get(refresh);
+    if (
+      capturedAt === undefined ||
+      observedAtMs <= capturedAt ||
+      trust !== "trusted" ||
+      refresh.partition !== partition ||
+      refresh.target !== target
+    )
+      return false;
+    const hint = latestRefreshHint(tx, partition, target);
+    return (
+      hint?.watermark === refresh.watermark &&
+      (hint.kind === "delivery" ||
+        (hint.kind === kind && hint.entity === entity))
+    );
+  }
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
@@ -374,16 +411,21 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       );
     },
 
-    // Capture before the trusted source read, including for an already applied hint.
+    // Capture before reading and pass the same object back to this adapter.
     pendingSourceRefresh(
       binding: Pick<SourcePosition, "partition" | "target">,
     ): SourcePosition | undefined {
       const partition = checkSourcePartition(binding.partition);
       const target = identifier(binding.target);
-      const watermark = latestRefreshHint(db, partition, target);
-      return watermark === undefined
-        ? undefined
-        : { partition, target, watermark };
+      const hint = latestRefreshHint(db, partition, target);
+      if (!hint) return undefined;
+      const position = Object.freeze({
+        partition,
+        target,
+        watermark: hint.watermark,
+      });
+      refreshCaptures.set(position, Temporal.Now.instant().epochMilliseconds);
+      return position;
     },
 
     recordSourceObservation(
@@ -438,23 +480,50 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         trust,
         coverage,
       };
+      type PriorObservation = {
+        revision: bigint;
+        details: string;
+        same_content: bigint;
+        observed_ms: bigint;
+      };
+      function recordRepeat(tx: Queries, prior: PriorObservation) {
+        if (
+          safeInteger(prior.revision, "observation.revision", 1) !==
+          sourceRevision
+        )
+          return unchanged;
+        if (trust !== "trusted" || prior.same_content !== 1n)
+          return prior.details === body
+            ? unchanged
+            : refuse("revision-conflict");
+        if (!refresh) return unchanged;
+        if (
+          observedAtMs <=
+          safeInteger(prior.observed_ms, "observation.observed_ms")
+        )
+          return refuse("stale-evidence");
+        addInvalidation(
+          tx,
+          partition,
+          target,
+          canonicalJson({ ...delta, observedAtMs }),
+        );
+        return changed;
+      }
       return mutate(partition, [], (tx) => {
         if (
           refresh &&
-          (trust !== "trusted" ||
-            refresh.partition !== partition ||
-            refresh.target !== target ||
-            safeInteger(refresh.watermark, "refresh hint watermark", 1) !==
-              latestRefreshHint(tx, partition, target))
+          !matchesRefresh(tx, refresh, {
+            partition,
+            target,
+            ...delta,
+            observedAtMs,
+          })
         )
-          return unchanged;
-        const prior = first<{
-          revision: bigint;
-          details: string;
-          same_content: bigint;
-        }>(
+          return refuse("stale-evidence");
+        const prior = first<PriorObservation>(
           tx,
-          sql`SELECT revision,details,
+          sql`SELECT revision,details,observed_ms,
             CASE WHEN json_valid(details) THEN
               json_remove(details,'$.observation.observedAtMs') =
               json_remove(${body},'$.observation.observedAtMs')
@@ -465,27 +534,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
               AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))
           ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
         );
-        if (prior) {
-          const revision = safeInteger(
-            prior.revision,
-            "observation.revision",
-            1,
-          );
-          if (revision !== sourceRevision) return unchanged;
-          if (trust === "trusted" && prior.same_content === 1n) {
-            if (!refresh) return unchanged;
-            addInvalidation(
-              tx,
-              partition,
-              target,
-              canonicalJson({ ...delta, observedAtMs }),
-            );
-            return changed;
-          }
-          return prior.details === body
-            ? unchanged
-            : refuse("revision-conflict");
-        }
+        if (prior) return recordRepeat(tx, prior);
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)
