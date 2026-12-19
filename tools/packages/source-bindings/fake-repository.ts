@@ -13,6 +13,8 @@ export interface FakeFile {
   text: string;
   binary?: boolean;
   truncated?: boolean;
+  /** A commit of another repository, which this one does not hold. */
+  submodule?: boolean;
 }
 
 export interface FakeCommit {
@@ -122,6 +124,18 @@ export class FakeRepository {
       waiting.push(...commit.parents);
     }
     return [...found.values()];
+  }
+
+  /** Whether commit `oid` adds, changes or removes what its first parent holds at `path`, a submodule included. */
+  changed(oid: string, path: string): boolean {
+    const at = (commit: FakeCommit | undefined) =>
+      JSON.stringify(
+        commit === undefined ? null : this.tree(commit.tree)?.get(path),
+      );
+    const commit = this.commit(oid);
+    const parent = commit?.parents[0];
+    const before = parent === undefined ? undefined : this.commit(parent);
+    return at(commit) !== (before === undefined ? undefined : at(before));
   }
 
   addRuleset(

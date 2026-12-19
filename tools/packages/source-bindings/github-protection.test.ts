@@ -280,14 +280,11 @@ describe("the protection of the branch", () => {
 
   test("a rule missing from the ruleset detail cannot count even if the branch still lists it", async () => {
     const registry = githubRegistry();
-    registry.fake.hook = (request, serve) => {
-      if (!request.route.endsWith("rulesets/70")) return serve();
-      registry.repository.editRuleset(70, { rules: [{ type: "deletion" }] });
+    registry.fake.hook = async (request, serve) => {
       const answer = serve();
-      registry.repository.editRuleset(70, {
-        rules: [{ type: "deletion" }, { type: "non_fast_forward" }],
-      });
-      return answer;
+      if (!request.route.endsWith("rulesets/70")) return answer;
+      const ruleset = (await answer.json()) as object;
+      return Response.json({ ...ruleset, rules: [{ type: "deletion" }] });
     };
     expect(await protection(registry)).toEqual({
       nonFastForwardBlocked: false,
@@ -309,6 +306,21 @@ describe("the protection of the branch", () => {
     };
     expect(await protection(registry)).toEqual(NEITHER);
   });
+
+  for (const as of ["admin", "reader"] as const)
+    test(`a bypass added after the ruleset was read protects nothing, for ${as === "admin" ? "an administrator" : "a reader"}`, async () => {
+      const registry = githubRegistry();
+      const attestations = attested(registry);
+      let lists = 0;
+      registry.fake.hook = (request, serve) => {
+        const answer = serve();
+        // The second list of the branch's rules is asked for after the detail.
+        if (request.route.includes("/rules/branches/") && ++lists === 2)
+          registry.repository.editRuleset(70, { bypass_actors: [ADMINS] });
+        return answer;
+      };
+      expect(await protection(registry, { as, attestations })).toEqual(NEITHER);
+    });
 
   test("the rules of every page count", async () => {
     const registry = githubRegistry({ protected: false });

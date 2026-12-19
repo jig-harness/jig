@@ -87,11 +87,15 @@ const SCHEMA: Schema = {
     oid: scalar,
     tree: { type: "Tree" },
     parents: connection("CommitConnection"),
-    history: connection("CommitHistoryConnection"),
+    history: {
+      type: "CommitHistoryConnection",
+      args: { first: "Int", path: "String" },
+    },
   },
   CommitConnection: { totalCount: scalar, nodes: { type: "Commit" } },
   CommitHistoryConnection: { totalCount: scalar, nodes: { type: "Commit" } },
-  Tree: { oid: scalar },
+  Tree: { oid: scalar, entries: { type: "TreeEntry" } },
+  TreeEntry: { name: scalar, type: scalar },
   Blob: {
     oid: scalar,
     text: scalar,
@@ -137,7 +141,10 @@ function commitSource(repository: FakeRepository, commit: FakeCommit): Source {
   return {
     __typename: "Commit",
     oid: commit.oid,
-    tree: { __typename: "Tree", oid: commit.tree },
+    tree: {
+      ...treeSource(repository.tree(commit.tree) ?? new Map(), ""),
+      oid: commit.tree,
+    },
     parents: (args: Args) =>
       page(
         commit.parents.map((oid) =>
@@ -146,11 +153,44 @@ function commitSource(repository: FakeRepository, commit: FakeCommit): Source {
         args,
       ),
     history: (args: Args) =>
-      page(repository.history(commit.oid).map(source), args),
+      page(
+        repository
+          .history(commit.oid)
+          .filter(
+            ({ oid }) =>
+              args.path === undefined ||
+              repository.changed(oid, String(args.path)),
+          )
+          .map(source),
+        args,
+      ),
   };
 }
 
-/** What `<commit>:<path>` names: a file, a directory, or nothing. */
+/** The directory at `path` ("" for the root) of a tree of `files`, with the entries git lists in it. */
+function treeSource(
+  files: ReadonlyMap<string, FakeFile>,
+  path: string,
+): Source {
+  const prefix = path === "" ? "" : `${path}/`;
+  const entries = new Map<string, Source>();
+  for (const [name, file] of files) {
+    if (!name.startsWith(prefix)) continue;
+    const [entry = "", ...below] = name.slice(prefix.length).split("/");
+    const kind = file.submodule === true ? "commit" : "blob";
+    entries.set(entry, {
+      name: entry,
+      type: below.length > 0 ? "tree" : kind,
+    });
+  }
+  return {
+    __typename: "Tree",
+    oid: NO_OBJECT,
+    entries: [...entries.values()],
+  };
+}
+
+/** What `<commit>:<path>` names: a file, a directory, or nothing. GitHub has no object for a submodule, so it answers as for nothing. */
 function objectAt(repository: FakeRepository, expression: string): unknown {
   const match = /^([0-9a-f]{40}):([^:]+)$/.exec(expression);
   if (match === null)
@@ -160,9 +200,10 @@ function objectAt(repository: FakeRepository, expression: string): unknown {
   if (files === undefined) return null;
   const path = match[2] as string;
   const file = files.get(path);
-  if (file !== undefined) return blobSource(file);
+  if (file !== undefined)
+    return file.submodule === true ? null : blobSource(file);
   return [...files.keys()].some((name) => name.startsWith(`${path}/`))
-    ? { __typename: "Tree", oid: NO_OBJECT }
+    ? treeSource(files, path)
     : null;
 }
 

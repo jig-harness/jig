@@ -72,6 +72,25 @@ export function filesDocument(commits: number, files: number): string {
   );
 }
 
+/**
+ * What tells a file that is absent from a submodule, for which GitHub answers
+ * null as well: the commit's own entries, those of the file's directory, and
+ * how many commits up to this one ever touched the path.
+ */
+export const ABSENCE = registryQuery(
+  "JigRegistryAbsence",
+  ", $oid: GitObjectID!, $path: String!, $directory: String!",
+  `object(oid: $oid) {
+      ... on Commit {
+        tree { entries { name } }
+        history(first: 1, path: $path) { totalCount }
+      }
+    }
+    directory: object(expression: $directory) {
+      ... on Tree { entries { name } }
+    }`,
+);
+
 /** Moves refs, each only while it still points at its `beforeOid`. */
 export const UPDATE_REFS = `mutation JigRegistryUpdate($input: UpdateRefsInput!) {
   updateRefs(input: $input) { clientMutationId }

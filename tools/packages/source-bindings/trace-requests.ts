@@ -25,7 +25,7 @@ export interface TracedRequest {
 const KEPT_FIELDS = new Set([
   ...["data", "repository", "databaseId", "owner", "id", "name"],
   ...["ref", "target", "object", "__typename", "oid", "sha", "tree"],
-  ...["history", "nodes", "parents", "totalCount"],
+  ...["history", "nodes", "parents", "totalCount", "directory", "entries"],
   ...["text", "isBinary", "isTruncated", "byteSize"],
   ...["updateRefs", "errors", "type", "message", "status"],
   ...["ruleset_id", "ruleset_source_type", "source_type", "enforcement"],

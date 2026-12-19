@@ -273,6 +273,60 @@ describe("an answer that is partial or out of shape", () => {
       );
   });
 
+  const submodule: FakeFile = { mode: "160000", text: "", submodule: true };
+  const README_FILE = { "README.md": "Source bindings.\n" };
+  const odd: [string, string, Record<string, FakeFile | string>][] = [
+    [
+      "at the record's path",
+      "repos/1001.json",
+      { "repos/1001.json": submodule },
+    ],
+    [
+      "in place of the records' directory",
+      "repos/1001.json",
+      { repos: submodule },
+    ],
+    [
+      "at the declaration's path",
+      "org-default.json",
+      { "org-default.json": submodule },
+    ],
+  ];
+  for (const [name, path, files] of odd)
+    test(`a submodule ${name} is an error, never a missing file`, async () => {
+      const registry = githubRegistry();
+      const oids = seed(registry.repository, [
+        { ...README_FILE, ...files },
+        { ...README_FILE, ...files, "other.json": "{}\n" },
+      ]);
+      const store = registry.store();
+      for (const oid of oids)
+        await expect(store.readFile(oid, path)).rejects.toBeInstanceOf(
+          RegistryOperationError,
+        );
+    });
+
+  test("a file is absent before it was added and after it was removed, whatever stood there between", async () => {
+    const registry = githubRegistry();
+    const oids = seed(registry.repository, [
+      README_FILE,
+      { ...README_FILE, "a.json": submodule },
+      README_FILE,
+      { ...README_FILE, "a.json": "{}\n" },
+      README_FILE,
+    ]);
+    const store = registry.store();
+    for (const oid of oids.toReversed()) await store.readCommit(oid);
+    const read = (at: number) => store.readFile(oids[at] as string, "a.json");
+    expect([
+      await read(0),
+      await read(2),
+      await read(3),
+      await read(4),
+    ]).toEqual([null, null, "{}\n", null]);
+    await expect(read(1)).rejects.toBeInstanceOf(RegistryOperationError);
+  });
+
   test("an object a write did not name is an error", async () => {
     const registry = seeded();
     const write = () =>

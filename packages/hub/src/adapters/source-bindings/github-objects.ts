@@ -8,7 +8,7 @@ import { isOid } from "../../core/source-bindings/reader.ts";
 import { ORG_DEFAULT_PATH } from "../../core/source-bindings/subjects.ts";
 import { type Fields, fieldsOf } from "./answer-fields.ts";
 import type { RegistryCalls } from "./github-calls.ts";
-import { filesDocument, HISTORY } from "./github-documents.ts";
+import { ABSENCE, filesDocument, HISTORY } from "./github-documents.ts";
 
 /** The commits whose files one query asks for. Asked for 100 at once, GitHub took 2 to 3 seconds; asked for 25, less than one, so queries of 25 run side by side. */
 const COMMITS_PER_QUERY = 25;
@@ -91,6 +91,14 @@ function blobProblem(blob: Fields): string | null {
     : "did not arrive as the bytes it has";
 }
 
+/** The names a directory of an answer lists, or null when there is no such directory. */
+function namesIn(directory: unknown): unknown[] | null {
+  const entries = fieldsOf(directory)?.entries;
+  return Array.isArray(entries)
+    ? entries.map((entry) => fieldsOf(entry)?.name)
+    : null;
+}
+
 function fileOf(value: unknown): FileRead {
   if (value === null) return { text: null };
   const blob = fieldsOf(value);
@@ -105,6 +113,8 @@ export class RegistryObjects {
     MOST_TEXT,
     (key, text) => key.length + (text?.length ?? 0),
   );
+  /** The files GitHub gave nothing for that are proven to be no submodule. */
+  readonly #absent = new Held<true>(MOST_COMMITS, () => 1);
   /** For each commit walked to, the one the walk came from: the next on the branch. */
   readonly #next = new Held<string>(MOST_COMMITS, () => 1);
 
@@ -133,13 +143,79 @@ export class RegistryObjects {
     path: string,
   ): Promise<string | null> {
     const held = this.#files.get(fileKey(oid, path));
-    if (held !== undefined) return held;
-    const read = await this.#readFiles(calls, oid, path);
+    const read =
+      held === undefined
+        ? await this.#readFiles(calls, oid, path)
+        : { text: held };
     if ("problem" in read)
       throw new RegistryOperationError(
         `${path} in commit ${oid} ${read.problem}`,
       );
+    if (read.text === null) await this.#proveAbsent(calls, oid, path);
     return read.text;
+  }
+
+  /**
+   * Proves that `path`, which GitHub gave nothing for in commit `oid`, is
+   * absent there. The last of the commits after it that lack the file too is
+   * asked first: where no commit up to that one ever touched the path, one
+   * answer proves them all.
+   */
+  async #proveAbsent(
+    calls: RegistryCalls,
+    oid: string,
+    path: string,
+  ): Promise<void> {
+    if (this.#absent.get(fileKey(oid, path)) === true) return;
+    const run: string[] = [];
+    let at: string | undefined = oid;
+    while (at !== undefined && this.#files.get(fileKey(at, path)) === null) {
+      run.push(at);
+      at = this.#next.get(at);
+    }
+    const last = run.at(-1) ?? oid;
+    const proof = await this.#absence(calls, last, path);
+    if (proof.listed === null && proof.touched === 0) {
+      for (const commit of run) this.#absent.set(fileKey(commit, path), true);
+      return;
+    }
+    const { listed } =
+      last === oid ? proof : await this.#absence(calls, oid, path);
+    if (listed !== null)
+      throw new RegistryOperationError(
+        `${listed} in commit ${oid} is an entry GitHub gives no content for, such as a submodule`,
+      );
+    this.#absent.set(fileKey(oid, path), true);
+  }
+
+  /** What commit `oid` lists at `path`, or above it where its directory should be (null: nothing), and how many commits up to it touched `path`. */
+  async #absence(
+    calls: RegistryCalls,
+    oid: string,
+    path: string,
+  ): Promise<{ listed: string | null; touched: number }> {
+    const slash = path.lastIndexOf("/");
+    const directory = slash === -1 ? null : path.slice(0, slash);
+    const answer = await calls.repository(ABSENCE, {
+      oid,
+      path,
+      directory: fileKey(oid, directory ?? path),
+    });
+    const commit = fieldsOf(answer.object);
+    const root = namesIn(commit?.tree);
+    const touched = fieldsOf(commit?.history)?.totalCount;
+    if (root === null || typeof touched !== "number")
+      throw new RegistryOperationError(
+        `GitHub did not say what commit ${oid} holds at ${path}`,
+      );
+    if (!root.includes(directory ?? path)) return { listed: null, touched };
+    if (directory === null) return { listed: path, touched };
+    const names = namesIn(answer.directory);
+    if (names === null) return { listed: directory, touched };
+    return {
+      listed: names.includes(path.slice(slash + 1)) ? path : null,
+      touched,
+    };
   }
 
   async #readHistory(calls: RegistryCalls, oid: string): Promise<void> {

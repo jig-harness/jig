@@ -92,15 +92,17 @@ describe("reading the history", () => {
         Object.entries(counts).map(([name, all]) => [name, all?.length]),
       ),
     ).toEqual({
-      // Its identity, the rules on the branch and their one ruleset.
+      // Its identity, and the rules on the branch between two readings of their one ruleset.
       JigRegistryIdentity: 1,
       "GET repos/example-owner/.jig-hub-authority/rules/branches/main": 2,
-      "GET repos/example-owner/.jig-hub-authority/rulesets/70": 1,
+      "GET repos/example-owner/.jig-hub-authority/rulesets/70": 2,
       JigRegistryRef: 1,
       // 350 commits in pages of 100.
       JigRegistryHistory: 4,
       // 350 commits in queries of 25, the record and the declaration together.
       JigRegistryFiles: 14,
+      // No record in the first commit, and no declaration in any.
+      JigRegistryAbsence: 2,
     });
   });
 
@@ -121,6 +123,8 @@ describe("reading the history", () => {
       "GET repos/example-owner/.jig-hub-authority/rules/branches/main",
       "GET repos/example-owner/.jig-hub-authority/rules/branches/main",
       "GET repos/example-owner/.jig-hub-authority/rulesets/70",
+      "GET repos/example-owner/.jig-hub-authority/rulesets/70",
+      "JigRegistryAbsence",
       "JigRegistryFiles",
       "JigRegistryHistory",
       "JigRegistryIdentity",

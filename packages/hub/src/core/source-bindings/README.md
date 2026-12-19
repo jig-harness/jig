@@ -224,10 +224,11 @@ What the adapter proves before it answers:
   not see proves nothing.
 - **The branch can only grow.** A rule counts only when it comes from an
   active [ruleset](../../../../../GLOSSARY.md#ruleset), of the repository or
-  of its organization, that nobody may bypass. The adapter checks that the
-  ruleset contains the rule and that GitHub lists it for this branch both
-  before and after the adapter reads the ruleset. The older kind of branch
-  protection is not read.
+  of its organization, that nobody may bypass. The adapter reads the
+  ruleset, lists the branch's rules, and reads the ruleset again: a rule
+  counts only when that list holds it and the ruleset was not edited between
+  the two readings, so a bypass added in the meantime is seen. The older kind
+  of branch protection is not read.
 - **Updates are conditional.** GitHub moves the branch only from the commit
   the update expects, and the adapter never forces a move. Only an explicit
   success from GitHub counts as `updated`. After an operation error, the
@@ -238,9 +239,12 @@ What the adapter proves before it answers:
   It can therefore check its own commit and binding by reading them back,
   even when the answer was lost.
 - **A missing file is missing.** GitHub answers the same for a file that does
-  not exist and for a commit it does not have, so each commit is asked for
-  beside its files. A directory, a binary file, or a text that arrives cut
-  short is an error.
+  not exist, for a commit it does not have and for a submodule. So each commit
+  is asked for beside its files, and a file GitHub gives nothing for counts as
+  absent only once the commit's own list of entries shows nothing at its path.
+  Where no commit up to that one ever touched the path, one such answer covers
+  them all. A submodule, a directory, a binary file, or a text that arrives
+  cut short is an error.
 
 ### Who may bypass the ruleset
 
@@ -297,9 +301,6 @@ on from what the first one read.
   adding administrators to the list changed the timestamp and the adapter
   reported no protection until the ruleset was restored. A bypass added
   without a timestamp change could still go undetected.
-- A submodule entry at a record's path reads as an absent file, because GitHub
-  answers the same for both. One that replaces a record is refused as a
-  deletion.
 - The adapter requires `forgeId` to be `github.com`. It rejects any other
   forge before sending a request. GitHub Enterprise Server is not supported.
 

@@ -83,6 +83,34 @@ function blocked(verdicts: readonly Verdict[]): boolean {
   return false;
 }
 
+/** A ruleset as one request gave it. */
+interface Reading {
+  verdict: Verdict;
+  types: ReadonlySet<unknown>;
+  updatedAt: unknown;
+}
+
+async function readRulesets(
+  calls: RegistryCalls,
+  rules: readonly Rule[],
+  attestations: readonly RulesetAttestation[],
+): Promise<ReadonlyMap<number, Reading>> {
+  const ids = [...new Set(rules.map(({ rulesetId }) => rulesetId))];
+  const readings = ids.map(async (id): Promise<[number, Reading]> => {
+    const detail = await calls.read(`rulesets/${id}`);
+    const listed = Array.isArray(detail.rules) ? detail.rules : [];
+    return [
+      id,
+      {
+        verdict: verdictOn(detail, id, attestations),
+        types: new Set(listed.map((rule) => fieldsOf(rule)?.type)),
+        updatedAt: detail.updated_at,
+      },
+    ];
+  });
+  return new Map(await Promise.all(readings));
+}
+
 export async function readProtection(
   calls: RegistryCalls,
   branch: string,
@@ -97,28 +125,16 @@ export async function readProtection(
   const rules = listed
     .map(ruleOf)
     .filter(({ type }) => type === "non_fast_forward" || type === "deletion");
-  const ids = [...new Set(rules.map(({ rulesetId }) => rulesetId))];
-  const details = new Map(
-    await Promise.all(
-      ids.map(async (id) => {
-        const detail = await calls.read(`rulesets/${id}`);
-        const verdict = verdictOn(detail, id, attestations);
-        const types = new Set(
-          Array.isArray(detail.rules)
-            ? detail.rules.map((rule) => fieldsOf(rule)?.type)
-            : [],
-        );
-        return [id, { verdict, types }] as const;
-      }),
-    ),
-  );
-  // A ruleset can lose a rule or change targets between requests. Count
-  // only rules present in its detail and in both lists for this branch.
+  const before = await readRulesets(calls, rules, attestations);
   const candidates = rules.filter(({ rulesetId, type }) => {
-    const detail = details.get(rulesetId);
-    return detail?.types.has(type) && detail.verdict !== false;
+    const reading = before.get(rulesetId);
+    return reading?.types.has(type) && reading.verdict !== false;
   });
+  // No single request says both which rules are on the branch and who may
+  // bypass them. A ruleset that reads the same, its last edit included, on
+  // both sides of a list of the branch's rules was so when they were listed.
   const current = candidates.length ? (await calls.list(path)).map(ruleOf) : [];
+  const after = await readRulesets(calls, candidates, attestations);
   const verdictsFor = (type: string) =>
     candidates
       .filter(
@@ -129,7 +145,13 @@ export async function readProtection(
               entry.type === type && entry.rulesetId === rule.rulesetId,
           ),
       )
-      .map(({ rulesetId }) => details.get(rulesetId)?.verdict ?? false);
+      .map(({ rulesetId }): Verdict => {
+        const reading = after.get(rulesetId);
+        return reading?.types.has(type) &&
+          reading.updatedAt === before.get(rulesetId)?.updatedAt
+          ? reading.verdict
+          : false;
+      });
   return {
     nonFastForwardBlocked: blocked(verdictsFor("non_fast_forward")),
     deletionBlocked: blocked(verdictsFor("deletion")),
