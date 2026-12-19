@@ -51,13 +51,25 @@ function found(dir: string, scope: PortabilityScope = CORE) {
 
 describe("the negative fixtures each fail", () => {
   test.each([
-    ["bun-import", "plugin/portable/core/store.ts:1 portability:runtime-module"],
-    ["node-import", "plugin/portable/core/files.ts:1 portability:runtime-module"],
+    [
+      "bun-import",
+      "plugin/portable/core/store.ts:1 portability:runtime-module",
+    ],
+    [
+      "node-import",
+      "plugin/portable/core/files.ts:1 portability:runtime-module",
+    ],
     ["transitive", "plugin/shared/paths.ts:1 portability:runtime-module"],
     ["bare-bun", "plugin/portable/core/files.ts:1 portability:runtime-global"],
-    ["bare-process", "plugin/portable/core/env.ts:1 portability:runtime-global"],
+    [
+      "bare-process",
+      "plugin/portable/core/env.ts:1 portability:runtime-global",
+    ],
     ["bare-deno", "plugin/portable/core/args.ts:1 portability:runtime-global"],
-    ["global-alias", "plugin/portable/core/alias.ts:1 portability:runtime-global"],
+    [
+      "global-alias",
+      "plugin/portable/core/alias.ts:1 portability:runtime-global",
+    ],
   ])("%s", (fixture, finding) => {
     const dir = join(fixtures, fixture);
     expect(found(dir)).toEqual([finding]);

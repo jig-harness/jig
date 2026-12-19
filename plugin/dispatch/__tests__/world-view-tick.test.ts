@@ -414,4 +414,3 @@ describe("each forge fact's freshness class", () => {
     ]);
   });
 });
-

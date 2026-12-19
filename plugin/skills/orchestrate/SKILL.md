@@ -245,9 +245,8 @@ safe. These recoveries are mechanical:
 
 - re-arming a drive that stopped for a transient cause (a deadline, a usage
   limit, a tool or environment failure) and that the line itself lists as
-  re-armable, with `/jig:drive-pr`, once the drive doctor
-  (`drives.ts --doctor`) shows its driver gone, no launch holding it and no
-  stop a person recorded;
+  re-armable, with `/jig:drive-pr`, once drive-pr's doctor shows its driver
+  gone, no launch holding it and no stop a person recorded;
 - releasing a stale claim by choosing its need's **Release the claim**
   option, when the need itself recommends it: the dispatcher recommends and
   carries it out only when no session holds the item and no pull request

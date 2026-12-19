@@ -55,17 +55,17 @@ const MAY_RUN: ReadonlySet<LedgerClass> = new Set<LedgerClass>([
 ]);
 
 /** Whether a hold of unknown process on a drive of this class is raised only once its processes are proved gone: its class says its driver may run, or its ledger records the driver running (`running`). */
-export function needsProof(cls: LedgerClass, running: boolean): boolean {
+function needsProof(cls: LedgerClass, running: boolean): boolean {
   return running || MAY_RUN.has(cls);
 }
 
 /** Whether a launch holding a drive of this class is what keeps it from going on; any other hold keeps only its account's slot. */
-export function heldUpByLaunch(cls: LedgerClass): boolean {
+function heldUpByLaunch(cls: LedgerClass): boolean {
   return HELD_UP.has(cls);
 }
 
 /** Since when a launch from `heldFrom` has held a drive whose ledger last beat at `stoppedAt`; `NaN` when no time reads. A ledger that records its driver running (`running`, a silent one included) has not stopped, so the launch alone counts. */
-export function heldStopSinceMs(
+function heldStopSinceMs(
   heldFrom: string,
   stoppedAt: string,
   running: boolean,
@@ -76,9 +76,7 @@ export function heldStopSinceMs(
 }
 
 /** Whether every process of a record of unknown state was judged, and none runs. */
-export function provedGone(
-  state: Extract<LaunchState, { kind: "unknown" }>,
-): boolean {
+function provedGone(state: Extract<LaunchState, { kind: "unknown" }>): boolean {
   return state.liveProcess === undefined && state.unjudged !== true;
 }
 

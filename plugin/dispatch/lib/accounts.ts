@@ -456,7 +456,7 @@ function unrecordedAccounts(
 const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
 
 /** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
-export function effectiveAccountWall(
+function effectiveAccountWall(
   account: MachineAccount,
   nowMs: number,
   root: string | undefined,

@@ -521,9 +521,7 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   const [leg] = testsOf(matrix);
   const paths = leg?.paths?.split(" ") ?? [];
   expect(paths).toContain("./plugin/dispatch/");
-  expect(paths).toContain(
-    "./plugin/gc/__tests__/integration.test.ts",
-  );
+  expect(paths).toContain("./plugin/gc/__tests__/integration.test.ts");
   // Nothing already under a listed directory is listed again.
   expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
     "./plugin/dispatch/",

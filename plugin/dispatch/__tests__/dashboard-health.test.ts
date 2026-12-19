@@ -198,5 +198,3 @@ describe("GET /health on a host", () => {
     );
   });
 });
-
-

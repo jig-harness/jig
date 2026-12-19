@@ -386,7 +386,7 @@ async function listedInWindow(
  * time: a listing holds at most the forge's result cap, which one listing
  * across every day since the oldest owed merge could pass.
  */
-export async function listOwed(
+async function listOwed(
   reads: Pick<ForgeReads, "pool" | "bound">,
   slug: string,
   window: FollowupWindow,

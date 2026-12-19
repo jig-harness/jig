@@ -27,15 +27,7 @@
  * `JIG_WAKE_COMMAND`, a JSON array, names the command a test runs in place
  * of the tick's launcher; the tick's arguments follow it.
  */
-import { spawn } from "node:child_process";
-import {
-  appendFileSync,
-  closeSync,
-  mkdirSync,
-  openSync,
-  statSync,
-  truncateSync,
-} from "node:fs";
+import { appendFileSync, statSync, truncateSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -354,54 +346,8 @@ const logPath = (dir: string) => join(dir, "last-run.log");
 /** The size past which a waiter starts the log over. */
 const LOG_BYTES = 256 * 1024;
 
-/** Start the waiter for the repository at `path`, detached, in a session of its own, its output to the wake's log. */
-function startWaiter(path: string, dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const log = openSync(logPath(dir), "a", 0o600);
-  try {
-    const child = spawn(
-      process.execPath,
-      ["--no-env-file", `--config=${BUNFIG}`, import.meta.path, path],
-      {
-        cwd: homedir(),
-        detached: true,
-        stdio: ["ignore", log, log],
-        env: environment(LINE_VARIABLE),
-        windowsHide: true,
-      },
-    );
-    child.on("error", (error) => {
-      // A waiter that does not start leaves the request pending for the next wake or sweep.
-      appendFileSync(logPath(dir), `the waiter did not start: ${error}\n`);
-    });
-    child.unref();
-  } finally {
-    closeSync(log);
-  }
-}
-
 /**
- * Ask for a tick of the machine-file repository at `path` soon, saying who
- * asks and why (`reason`, which the waiter's log names): when it can start,
- * when idle and no sooner than a minute after the last start; or why the
- * request could not be recorded.
- */
-export function wakeTick(
-  path: string,
-  reason: string,
-  requester: string = WAKE_STARTER,
-): Outcome<"now" | "soon", "failed"> {
-  const dir = tickWakeDir(path);
-  return attempt("failed", "the wake did not record", () => {
-    const requested = requestWake(dir, undefined, reason, requester);
-    if (requested.startWaiter) startWaiter(path, dir);
-    return requested.when;
-  });
-}
-
-/**
- * Ask for a tick of the machine-file repository at `path`, as `wakeTick`
- * does, and when no live waiter holds the wake be its waiter in this
+ * Ask for a tick of the machine-file repository at `path` and, when no live waiter holds the wake be its waiter in this
  * process, returning once it ends: for a caller a scheduler runs, which ends
  * every process a job leaves behind (systemd stops the job's whole control
  * group), so a detached waiter would not outlive it. `elsewhere` when another
@@ -419,7 +365,7 @@ export async function wakeTickHere(
 }
 
 /** Record a wake here, then let its caller run any waiter after releasing its own lock. */
-export function requestTickHere(
+function requestTickHere(
   path: string,
   reason: string,
   by: string,

@@ -40,7 +40,7 @@ function fallbackService(system: string): FallbackService | null {
 }
 
 /** Whether `value` is a count of hosts: a whole number of at least one. */
-export function validHostCount(value: unknown): value is number {
+function validHostCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 

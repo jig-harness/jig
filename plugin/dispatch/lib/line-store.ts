@@ -456,7 +456,9 @@ export function readLine(
 export function stateAnswer(
   nowMs: number,
   root = stateRoot(),
-  workerRoot: string | null = root === stateRoot() ? defaultWorkerStateRoot() : null,
+  workerRoot: string | null = root === stateRoot()
+    ? defaultWorkerStateRoot()
+    : null,
 ): Outcome<StateAnswer, "line-unreadable"> {
   const line = readLine(root);
   if (!line.ok) return line;

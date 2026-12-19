@@ -146,7 +146,9 @@ function withoutWorkers(report: CapacitySnapshot): CapacitySnapshot {
 
 describe("the capacity report's worker section", () => {
   it("reads beside the dispatcher's state directory, where the worker writes", () => {
-    expect(join(dirname(stateRoot()), "workers")).toBe(defaultWorkerStateRoot());
+    expect(join(dirname(stateRoot()), "workers")).toBe(
+      defaultWorkerStateRoot(),
+    );
   });
 
   it("totals mixed roles, models, outcomes and partial usage, never counting a brief twice", () => {

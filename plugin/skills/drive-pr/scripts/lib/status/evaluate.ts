@@ -437,13 +437,13 @@ async function evaluateFresh(
   // reading is reused; a failed or unusable answer falls back to one full
   // read, and a read that still fails is INDETERMINATE, retried by the caller.
   const snapshot = await readPrSnapshot(
-      ctx.owner,
-      ctx.repo,
-      ctx.pr,
-      "snapshot",
-      undefined,
-      ctx.budgetLeftSec,
-    );
+    ctx.owner,
+    ctx.repo,
+    ctx.pr,
+    "snapshot",
+    undefined,
+    ctx.budgetLeftSec,
+  );
   if (!snapshot.ok) {
     if (snapshot.budgetSpent)
       return terminal(report, "POLL_BUDGET_SPENT", snapshot.reason);

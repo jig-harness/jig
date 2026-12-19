@@ -685,7 +685,6 @@ describe("outside-consumer quota-failure channel", () => {
     );
     expect("admitted" in afterBackoff).toBe(true);
   });
-
 });
 
 describe("jig dispatch line --json output for Codex usage and reserve", () => {

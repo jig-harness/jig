@@ -7,12 +7,7 @@
  * this release does not carry; `merge` refused as a person's act.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import {
-  appendFileSync,
-  existsSync,
-  mkdtempSync,
-  rmSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok } from "../../shared/outcome.ts";
@@ -319,4 +314,3 @@ describe("the guard", () => {
     ).toBe(403);
   });
 });
-

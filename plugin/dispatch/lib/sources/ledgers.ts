@@ -228,7 +228,7 @@ const NO_FACTS: PrFacts = { head: null, mergeable: null };
  * head the drive verified, `done` when neither, and `unplaced` while
  * either cannot be told.
  */
-export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
+function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   const verified = ledger.verifiedSha;
   const unplaced = (why: string): Classified => ({
     class: "unplaced",

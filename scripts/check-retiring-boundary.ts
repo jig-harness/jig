@@ -48,13 +48,7 @@ export const RETIRING_AREAS = [
 ];
 
 /** The items that remove an allowed edge, by the area or the untangle step they belong to. */
-export const REMOVING_ITEMS = [
-  "#3651",
-  "#3652",
-  "#3653",
-  "#3656",
-  "#3657",
-];
+export const REMOVING_ITEMS = ["#3651", "#3652", "#3653", "#3656", "#3657"];
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const EXTENSIONS = [

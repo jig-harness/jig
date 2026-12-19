@@ -1759,10 +1759,7 @@ async function main(
         }
         const fits = intervalFits();
         if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
-        if (
-          !fits ||
-          !(await waitBeforePoll(pollPacing, report, deadline))
-        ) {
+        if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
           report.reason = `${report.reason} (gave up after ${timeout}s)`;
           await emit(4, false);
           return 4;

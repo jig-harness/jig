@@ -109,9 +109,7 @@ test("jig --help loads only pure command definitions and zero component implemen
   expect(loaded).toContain("plugin/runtime/verb-commands.ts");
   expect(
     loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|budget)\/(component|cli)\.ts$/.test(
-        file,
-      ),
+      /^plugin\/(gc|dispatch|budget)\/(component|cli)\.ts$/.test(file),
     ),
   ).toEqual([]);
   expect(loaded.length).toBeLessThanOrEqual(22);
@@ -145,8 +143,6 @@ test("withheld jig upgrade --scheduled loads no components, harness, or upgrade 
   expect(loaded).not.toContain("plugin/runtime/harness.ts");
   expect(loaded).not.toContain("plugin/runtime/upgrade.ts");
   expect(
-    loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|budget)\//.test(file),
-    ),
+    loaded.filter((file) => /^plugin\/(gc|dispatch|budget)\//.test(file)),
   ).toEqual([]);
 });

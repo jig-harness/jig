@@ -33,7 +33,5 @@ export function checkOutput(directory: string) {
     },
   ]);
 
-  console.log(
-    "Interleaved contexts, structured stderr and stdout passed.",
-  );
+  console.log("Interleaved contexts, structured stderr and stdout passed.");
 }
