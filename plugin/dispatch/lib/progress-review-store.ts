@@ -207,26 +207,6 @@ export function lastReviewed(db: Database, repo: string): ReviewRun | null {
   return row === null ? null : runOf(row);
 }
 
-/**
- * Whether a scheduled review of the ranking `ranking` read the tracker whole:
- * `false` when none computed one. An on-demand review is no evidence: it only
- * repeats what a scheduled one recorded.
- */
-export function scheduledTrackerWhole(
-  db: Database,
-  repo: string,
-  ranking: string,
-): boolean {
-  const row = db
-    .query<RunRow, [string, string]>(
-      `SELECT * FROM progress_review_run WHERE repo = ? AND trigger = 'scheduled' AND digest IS NOT NULL
-         AND json_extract(digest, '$.ranking') = ? ORDER BY started_at_ms DESC, rowid DESC LIMIT 1`,
-    )
-    .get(repo, ranking);
-  const digest = row === null ? null : runOf(row).digest;
-  return digest?.sources.find((s) => s.name === "tracker")?.complete === true;
-}
-
 /** How many reviews (not reuses) started on the host since `sinceMs`: the rolling hour's starts. */
 export function startsSince(db: Database, sinceMs: number): number {
   return (
@@ -419,21 +399,6 @@ export function keepDraft(
     JSON.stringify(draft.checks),
     atMs,
     atMs,
-  );
-}
-
-/** The fingerprint of the finding `repo`'s draft of that id proposes a fix for; `null` when it holds none. */
-export function draftFinding(
-  db: Database,
-  repo: string,
-  id: string,
-): string | null {
-  return (
-    db
-      .query<{ finding: string }, [string, string]>(
-        "SELECT finding FROM file_draft WHERE repo = ? AND id = ?",
-      )
-      .get(repo, id)?.finding ?? null
   );
 }
 

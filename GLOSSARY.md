@@ -980,6 +980,13 @@ make, use the entry's term instead.
   current and every required fact reaches its reader, every stored record
   kind is registered, no conflict is open and the regression cases hold.
   See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
+- <a id="independent-contract-case"></a>**Independent contract case** — a
+  black-box expectation for one protocol operation, written by hand from the
+  protocol and workflow documents rather than produced by the contract
+  generator: the request and caller, the expected reply, the state change and
+  the effects that must not happen. Because it shares nothing with the
+  generator, it can catch a mistake the generator repeats. See
+  [the hosted hub's contract cases](design/hub-contract-cases/README.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in

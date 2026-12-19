@@ -31,48 +31,11 @@ tools/procedures/judge.ts -> plugin/dispatch/lib/credential-env.ts #3651
 tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
-plugin/__tests__/jig-entry.test.ts -> plugin/dispatch/install.ts #3653
-plugin/__tests__/upgrade-doctor.test.ts -> plugin/dispatch/receipts.ts #3653
-plugin/gc/__tests__/dispatch-state.test.ts -> plugin/dispatch/lib/state-retention.ts #3653
-plugin/gc/__tests__/dispatch-state.test.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/gc/__tests__/dispatch-state.test.ts -> plugin/dispatch/lib/steward.ts #3653
-plugin/gc/__tests__/worktree-fixture.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/gc/install.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/gc/kinds/dispatch-state.ts -> plugin/dispatch/lib/state-retention.ts #3653
-plugin/gc/kinds/dispatch-state.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/gc/kinds/dispatch-state.ts -> plugin/dispatch/receipts.ts #3653
-plugin/gc/process-worktrees.ts -> plugin/dispatch/lib/launch-supervision.ts #3653
-plugin/gc/process-worktrees.ts -> plugin/dispatch/lib/launches.ts #3653
-plugin/gc/process-worktrees.ts -> plugin/dispatch/lib/state.ts #3653
 plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653
 plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/dashboard-install.ts #3653
 plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/install.ts #3653
 plugin/shared/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
-plugin/shared/__tests__/gc-lock-admission.test.ts -> plugin/dispatch/lib/state-storage-need.ts #3653
-plugin/shared/__tests__/github-logins.test.ts -> plugin/dispatch/lib/serve-config.ts #3653
-plugin/shared/__tests__/question-group.test.ts -> plugin/dispatch/lib/dashboard-contract.ts #3653
-plugin/shared/__tests__/question-group.test.ts -> plugin/dispatch/lib/line-decision.ts #3653
 plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
-plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/__tests__/progress-review-fixtures.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/allocation-store.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/progress-review-config.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/progress-review-findings.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/progress-review-store.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/progress-review.ts #3653
-plugin/skills/priorities/__tests__/review-lib.test.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/allocation-store.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/machine-config.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review-config.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review-digest.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review-findings.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review-store.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review-tick.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/progress-review.ts #3653
-plugin/skills/priorities/scripts/lib/review.ts -> plugin/dispatch/lib/state.ts #3653
-plugin/skills/priorities/scripts/priorities.ts -> plugin/dispatch/lib/allocation-store.ts #3653
-plugin/skills/priorities/scripts/priorities.ts -> plugin/dispatch/lib/priorities-read.ts #3653
-plugin/skills/priorities/scripts/priorities.ts -> plugin/dispatch/lib/state.ts #3653
 
 # #3657: The dispatcher, and the managed-only drive-pr, do-item, steward and capacity code and tests that read its records (launch records, pickup claims, served queues, round sessions, morning report). Deleting the dispatcher and that machinery removes these edges.
 plugin/jig.ts -> plugin/dispatch/command.ts #3657

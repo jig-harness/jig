@@ -1,7 +1,7 @@
 /**
  * The priorities skill's script, run as a subprocess: record validation, the
- * weights file's report, the shortlist diff against the dispatcher's newest
- * ranking, and the hand-off of batchable signals to work-batch.
+ * weights file's report, the individual priorities file's checks, and the
+ * hand-off of batchable signals to work-batch.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import {
@@ -16,12 +16,6 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { privateTempDir } from "../../../../lib/test-helpers/private-dir.ts";
 import { dump } from "../../../shared/yaml.ts";
-import { rank } from "../../../shared/priorities/ranker.ts";
-import {
-  epic,
-  input,
-  item,
-} from "../../../shared/__tests__/priorities-fixtures.ts";
 
 const script = join(import.meta.dir, "..", "scripts", "priorities.ts");
 const scratch = mkdtempSync(join(tmpdir(), "jig-priorities-"));
@@ -200,44 +194,6 @@ describe("weights", () => {
   });
 });
 
-/** Save a dispatcher ranking of acme/widgets under `home`: #101 under the core epic #100 proposed, #201 under the tactical epic #200 behind it. */
-function seedRanking(home: string): void {
-  const root = join(home, ".local", "state", "jig", "dispatch");
-  mkdirSync(root, { recursive: true });
-  const ranked = input({
-    snapshot: {
-      readAt: "2026-11-17T06:00:00.000Z",
-      items: [
-        epic("#100"),
-        item("#101", { parent: "#100" }),
-        epic("#200"),
-        item("#201", { parent: "#200" }),
-      ],
-    },
-    capacity: { starts: 1 },
-  });
-  const output = rank(ranked);
-  const seed = join(scratch, `seed-${n++}.ts`);
-  const plugin = join(import.meta.dir, "..", "..", "..");
-  writeFileSync(
-    seed,
-    [
-      `import { stateDb } from ${JSON.stringify(join(plugin, "dispatch/lib/state.ts"))};`,
-      `import { ALLOCATION_TABLES_SQL, saveRanking } from ${JSON.stringify(join(plugin, "dispatch/lib/allocation-store.ts"))};`,
-      `const db = stateDb(${JSON.stringify(root)});`,
-      `if (db.query("SELECT 1 FROM sqlite_master WHERE name = 'allocation_ranking'").get() === null) db.exec(ALLOCATION_TABLES_SQL);`,
-      `saveRanking(db, "acme/widgets", ${JSON.stringify(ranked)}, ${JSON.stringify(output)}, {}, 1);`,
-      "db.close();",
-    ].join("\n"),
-  );
-  const seeded = Bun.spawnSync([process.execPath, seed], {
-    env: env(home),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(seeded, 0, "seed");
-}
-
 /** A home the host-file reader trusts, with its individual priorities file holding `value`; the file's path. */
 function localHome(value: unknown): { home: string; path: string } {
   const home = privateTempDir("jig-priorities-local-");
@@ -307,128 +263,8 @@ describe.skipIf(process.platform === "win32")(
       expectSpawnExit(unsafe, 1);
       expect(unsafe.out).toContain("writable by its group or by everyone");
     });
-
-    test("shortlist --local previews the file against the dispatcher's newest shortlist", () => {
-      const { home } = localHome(INDIVIDUAL);
-      seedRanking(home);
-      const result = run(
-        ["shortlist", "--repo", "acme/widgets", "--local", "--json"],
-        home,
-      );
-      expectSpawnExit(result, 0);
-      expect(result.stderr.toString()).toContain(
-        "overrides the repository's record",
-      );
-      const diff = JSON.parse(result.stdout.toString()).diff;
-      expect(diff.removed.map((r: { key: string }) => r.key)).toEqual(["#101"]);
-      expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
-    });
-
-    test("shortlist --local-file previews a proposed file before it is put in place", () => {
-      const { home } = localHome(null);
-      const proposed = join(home, ".jig", "priorities.proposed.yaml");
-      writeFileSync(proposed, dump(INDIVIDUAL), { mode: 0o600 });
-      seedRanking(home);
-      const valid = run(
-        ["validate", "--local", "--file", proposed],
-        home,
-        "",
-        checkoutWithOrigin(),
-      );
-      expectSpawnExit(valid, 0);
-      const result = run(
-        [
-          "shortlist",
-          "--repo",
-          "acme/widgets",
-          "--local-file",
-          proposed,
-          "--json",
-        ],
-        home,
-        "",
-        checkoutWithOrigin(),
-      );
-      expectSpawnExit(result, 0);
-      const diff = JSON.parse(result.stdout.toString()).diff;
-      expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
-    });
-
-    test("shortlist --local refuses a file the dispatcher would refuse", () => {
-      const { home } = localHome("level: [individual\n");
-      seedRanking(home);
-      const result = run(
-        ["shortlist", "--repo", "acme/widgets", "--local"],
-        home,
-      );
-      expectSpawnExit(result, 1);
-      expect(result.out).toContain("would block objective allocation");
-    });
   },
 );
-
-describe("shortlist", () => {
-  test("with no dispatcher ranking it says so", () => {
-    const result = run(
-      ["shortlist", "--repo", "acme/widgets"],
-      join(scratch, "empty-home"),
-    );
-    expectSpawnExit(result, 0);
-    expect(result.out).toContain("no dispatcher ranking for acme/widgets");
-  });
-
-  test("with no dispatcher ranking a proposal that does not read still fails", () => {
-    const broken = file("lanes: [core: 1\n");
-    const result = run(
-      ["shortlist", "--repo", "acme/widgets", "--weights", broken],
-      join(scratch, "empty-home"),
-    );
-    expectSpawnExit(result, 1);
-    expect(result.out).toContain("is not YAML");
-  });
-
-  test("shows how a proposed weights file changes the dispatcher's newest shortlist", () => {
-    const home = join(scratch, "ranked-home");
-    seedRanking(home);
-    const same = run(["shortlist", "--repo", "acme/widgets"], home);
-    expectSpawnExit(same, 0);
-    expect(same.out).toContain("leaves the shortlist as it is");
-    const changed = run(
-      [
-        "shortlist",
-        "--repo",
-        "acme/widgets",
-        "--weights",
-        file("lanes:\n  core: 0\n"),
-        "--json",
-      ],
-      home,
-    );
-    expectSpawnExit(changed, 0);
-    const diff = JSON.parse(changed.stdout.toString()).diff;
-    expect(diff.removed.map((r: { key: string }) => r.key)).toEqual(["#101"]);
-    expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
-    expect(
-      diff.shares.find((s: { lane: string }) => s.lane === "core"),
-    ).toMatchObject({ from: 0.5, to: 0 });
-    expect(JSON.parse(changed.stdout.toString()).problems).toEqual([]);
-    const broken = file("lanes: [core: 1\n");
-    const refused = run(
-      ["shortlist", "--repo", "acme/widgets", "--weights", broken, "--json"],
-      home,
-    );
-    expectSpawnExit(refused, 1);
-    expect(JSON.parse(refused.stdout.toString()).problems[0]).toContain(
-      "is not YAML",
-    );
-    const printed = run(
-      ["shortlist", "--repo", "acme/widgets", "--weights", broken],
-      home,
-    );
-    expectSpawnExit(printed, 1);
-    expect(printed.out).toContain("problem:");
-  });
-});
 
 describe("batchable", () => {
   test("hands the issues to work-batch's eligibility mode and returns its exit", () => {
