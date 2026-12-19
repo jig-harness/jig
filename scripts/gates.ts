@@ -1,11 +1,14 @@
 // Jig's gate set, stated once: the ordered stages `bun run gates` runs.
 //
-// Cheapest first. The always-loaded context budget, format, lint, types and
-// the repository checks take seconds and run before the minutes the tests and
-// build take, so a broken link is reported at the start of a run, not after
-// the suite. `--fast` runs only those stages, for the pre-push hook
-// (lefthook.yml); CI runs them all, as two parts at once (`JIG_GATES_PART`):
-// every stage but the tests, and the tests.
+// Cheapest first. Each run prepares the shared protocol, then the
+// always-loaded context budget, format, lint, types and the repository
+// checks take seconds before the minutes the tests and build take, so a
+// broken link is reported at the start of a run, not after the suite.
+// `--fast` runs the protocol preparation and those fast stages, for the
+// pre-push hook (lefthook.yml); CI runs the full set as two parts at once
+// (`JIG_GATES_PART`): `checks` runs the fast checks and the remaining
+// stages such as build. The `tests` part runs the test stage. Both parts
+// prepare the shared protocol first.
 //
 // Every stage reports. The stages are independent, so a failing one does not
 // end the run: each remaining stage still runs, the run ends with the list of
@@ -40,7 +43,8 @@ import { checkLicences } from "./check-licences.ts";
 import { checkChangelog } from "./check-changelog.ts";
 import { checkAuditFit } from "./check-audit-fit.ts";
 import { checkChangeAreas, validDocument } from "./change-areas.ts";
-import { separateSuites, TEST_PATH } from "./area-validation.ts";
+import { narrowSuites, separateSuites, TEST_PATH } from "./area-validation.ts";
+import { effectiveSkipped } from "./gates-narrow.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import {
   GENERATED_STAGE,
@@ -289,12 +293,15 @@ export function testStage(
   skipped: string[],
   ignores: () => string[],
   shard: () => string[] = () => [],
+  narrowable: string[] = [],
 ): Stage {
   let configured: string[] = [];
   let part: string[];
+  let effective = skipped;
   try {
-    if (skipped.length) configured = ignores();
     part = shard();
+    effective = effectiveSkipped(skipped, narrowable, part);
+    if (effective.length) configured = ignores();
   } catch (error: unknown) {
     return {
       name: command("run", "test").name,
@@ -303,7 +310,7 @@ export function testStage(
       },
     };
   }
-  return command(...testArgs(skipped, configured, part));
+  return command(...testArgs(effective, configured, part));
 }
 
 const auditStage = command("run", "audit");
@@ -311,8 +318,8 @@ const changedRatchetStage = command("run", "quality", "--changed-only");
 const packagesStage = command("run", "packages");
 
 /**
- * The protocol's derived file, which its ignored entry imports: prepared
- * before the scanners (Fallow deadcode and audit) read it.
+ * The protocol's generated files are inputs to tests, type checking and
+ * the scanners (Fallow deadcode and audit).
  */
 const protocolGenerate = command(
   "run",
@@ -335,8 +342,9 @@ export function heavyStages(test: Stage): Stage[] {
 }
 
 /**
- * Which part of the gate set a run takes: `checks` is every stage but the
- * test stage, `tests` is the test stage alone. Unset runs both, as a local
+ * Which part of the gate set a run takes: both parts prepare the shared
+ * protocol first; `checks` then runs every stage but the test stage and
+ * `tests` runs the test stage. Unset runs both, as a local
  * `bun run gates` does. CI runs the two as parallel jobs (the matrix of
  * `.github/workflows/gates.yml`'s `gate-set` job), since the test stage is
  * most of the minutes and the rest reports in a couple. Under `--fast` the
@@ -364,14 +372,16 @@ export function partOf(
 }
 
 /**
- * What a run executes, in order: the stages that take seconds (the context
- * budget first, as in CI, where it runs before dependencies are installed;
- * then format, lint, types and the repository checks), and in a full run the
- * heavy stages after them. A part leaves out the other half: `tests` runs the
- * test stage alone, `checks` everything else.
+ * What a run executes, in order: the shared protocol preparation first in
+ * every part, then the stages that take seconds (the context budget first,
+ * as in CI, where it runs before dependencies are installed; then format,
+ * lint, types and the repository checks), and in a full run the heavy
+ * stages after them. The `tests` part then runs the test stage and the
+ * `checks` part runs every other stage.
  */
 export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   const quick: Stage[] = [
+    protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
     command("run", "lint"),
@@ -380,10 +390,9 @@ export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
     ...CHECKS,
   ];
   if (fast) return quick;
-  if (part === "tests") return [test];
+  if (part === "tests") return [protocolGenerate, test];
   const heavy = heavyStages(test);
   return [
-    protocolGenerate,
     ...quick,
     ...(part === "checks" ? heavy.filter((s) => s !== test) : heavy),
   ];
@@ -452,9 +461,10 @@ export interface DispatchPlanOptions {
 }
 
 /**
- * A dispatched pass's stages: the fast ones, the protocol's generate step,
- * the change-scoped audit, the changed-file ratchet, the package gate when
- * packages or the package toolchain changed, and the reach-selected tests.
+ * A dispatched pass's stages: the fast ones (which include the shared
+ * protocol preparation), the change-scoped audit, the changed-file ratchet,
+ * the package gate when packages or the package toolchain changed, and the
+ * reach-selected tests.
  * The tests run through the suite's own runner with bounded parallelism and a
  * share of the host's test lock sized to their workers.
  */
@@ -476,7 +486,6 @@ export function dispatchPlan(
     env: dispatchTestEnv(env, workers),
   };
   return [
-    protocolGenerate,
     ...plan(true, targeted),
     auditStage,
     changedRatchetStage,
@@ -570,6 +579,34 @@ function isManual(env: Record<string, string | undefined>): boolean {
   );
 }
 
+/**
+ * What the test step leaves out, as the command it builds does: a narrowable
+ * suite whose listed test files run is named apart from the skipped ones. A
+ * malformed path list leaves the notice as configured; the test stage
+ * reports it.
+ */
+export function skipNotes(
+  skipped: string[],
+  narrowable: string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  let effective = skipped;
+  try {
+    effective = effectiveSkipped(skipped, narrowable, testPaths(env));
+  } catch {
+    // The test stage turns the malformed list into its own failure.
+  }
+  const notes = effective.length
+    ? [`test step skips (see scripts/gates.ts): ${effective.join(" ")}`]
+    : [];
+  const listed = skipped.filter((p) => !effective.includes(p));
+  if (listed.length)
+    notes.push(
+      `test step runs only the listed test files of: ${listed.join(" ")}`,
+    );
+  return notes;
+}
+
 /** The run these arguments and this environment ask for. */
 export function gateRun(
   fast: boolean,
@@ -585,19 +622,22 @@ export function gateRun(
   // stage could not check (the change-areas stage reports why), and every
   // other stage still runs.
   let unreadable: unknown;
+  let narrowable: string[] = [];
   const skipped = fast
     ? []
     : skippedSuites(process.platform, env, () => {
         try {
-          return separateSuitesOf(repository);
+          const doc = validDocument(repository);
+          narrowable = narrowSuites(doc);
+          return separateSuites(doc);
         } catch (error: unknown) {
           unreadable = error;
           return [];
         }
       });
-  const notes = skipped.length
-    ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
-    : [];
+  if (process.platform === "win32")
+    narrowable = narrowable.filter((p) => !POSIX_ONLY_SUITES.includes(p));
+  const notes = skipNotes(skipped, narrowable, env);
   let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
@@ -606,10 +646,12 @@ export function gateRun(
   }
   const test: Stage =
     unreadable === undefined
-      ? testStage(skipped, configuredIgnores, () => [
-          ...shardArgs(env),
-          ...testPaths(env),
-        ])
+      ? testStage(
+          skipped,
+          configuredIgnores,
+          () => [...shardArgs(env), ...testPaths(env)],
+          narrowable,
+        )
       : {
           name: command("run", "test").name,
           check: () => {

@@ -1,0 +1,135 @@
+import { expect } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
+import {
+  type ExclusiveTarget,
+  type HubStorage,
+  repoPartition,
+  type SourcePosition,
+  trackerPartition,
+  type WorkClaim,
+} from "../../packages/hub/src/storage/index.ts";
+
+export const instance = {
+  instanceId: "sample",
+  generation: 1,
+  manifestDigest: "manifest",
+};
+
+export function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-storage-"));
+  const config = { databasePath: join(dir, "hub.sqlite"), instance };
+  const db = new Database(config.databasePath, { create: true });
+  migrateHub(db);
+  db.exec(`
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),
+      ('work','work',0,NULL,NULL),
+      ('host:runner','host',0,NULL,NULL),('tracker:tracker','tracker',0,NULL,NULL)`);
+  db.query("INSERT INTO partition_head VALUES (?, 'repo', 0, NULL, NULL)").run(
+    repoPartition("forge", "repository"),
+  );
+  return {
+    config,
+    db,
+    dir,
+    [Symbol.dispose]() {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+export const observation = {
+  sourceInstanceId: "tracker",
+  itemId: "item",
+  sourceRevision: 1,
+  observedAtMs: 100,
+  state: "open",
+} as const;
+
+export const trusted = { trust: "trusted", coverage: "complete" } as const;
+
+export const accepted = { ok: true, changed: true } as const;
+export const unchanged = { ok: true, changed: false } as const;
+export const host = {
+  hostId: "runner",
+  boot: "boot",
+  grantRevision: 1,
+  nowMs: 200,
+};
+export const grant = {
+  subject: host.hostId,
+  revision: host.grantRevision,
+  incarnation: host.boot,
+  enabled: true,
+  expiresAtMs: 10_000,
+  scopeDigest: "scope",
+  scope: ["target"],
+  destinations: ["work", "host:runner"],
+  actor: "admin",
+  recordedAtMs: 100,
+};
+export const branch = {
+  kind: "branch",
+  sourceInstanceId: "forge",
+  repositoryId: "repository",
+  ref: "refs/heads/topic",
+} as const;
+export const assignment = {
+  kind: "tracker-assignment",
+  sourceInstanceId: "tracker",
+  workspaceId: "workspace",
+  itemId: "item",
+} as const;
+
+export function propagate(store: HubStorage, destination: string) {
+  const input = {
+    subject: grant.subject,
+    revision: grant.revision,
+    destination,
+  };
+  expect(store.applyDirectoryGrant(input)).toEqual(accepted);
+  expect(store.confirmDirectoryGrant(input, 110)).toEqual(accepted);
+}
+
+export function sourcePosition(store: HubStorage): SourcePosition {
+  expect(
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
+  ).toEqual(accepted);
+  const position = store.nextSourceInvalidation(
+    trackerPartition(observation.sourceInstanceId),
+  );
+  if (!position)
+    throw new TypeError("expected the recorded source invalidation");
+  expect(store.applySourceInvalidation(position)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(position, 110)).toEqual(accepted);
+  return position;
+}
+
+export function offer(
+  store: HubStorage,
+  id: string,
+  position: SourcePosition,
+  target: ExclusiveTarget,
+) {
+  return store.recordWorkOffer({
+    ...host,
+    workId: id,
+    offerId: id,
+    target: id,
+    evaluation: 1,
+    evidenceRevision: 1,
+    remaining: 1,
+    expiresAtMs: 500,
+    targets: [target],
+    inputs: [position],
+  });
+}
+
+export function claimInput(id: string): WorkClaim {
+  return { ...host, offerId: id, leaseId: `lease-${id}`, expiresAtMs: 400 };
+}

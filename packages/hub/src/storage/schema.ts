@@ -1,15 +1,14 @@
-// Disposable design databases only. The independent recovery log has its own store.
+/// <reference path="./schema-assets.d.ts" />
+// Versioned local Hub schema. The independent recovery log has its own store.
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import authority from "./migrations/0001_authority.sql" with { type: "text" };
+import inventory from "./migrations/0002_inventory.sql" with { type: "text" };
 
 const applicationId = 0x4a485542; // JHUB
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [
-  "migrations/0001_authority.sql",
-  "migrations/0002_inventory.sql",
-].map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
+const migrations = [authority, inventory];
 
 function schema(db: Database) {
   return JSON.stringify(
@@ -30,6 +29,17 @@ const expected = (() => {
     return schema(db);
   });
 })();
+
+export function requireHubSchema(db: Database) {
+  const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
+  const version = db.query("PRAGMA main.user_version").values()[0]?.[0];
+  assert(Number(id) === applicationId, "foreign SQLite database");
+  assert(
+    Number(version) === migrations.length,
+    "unsupported Hub schema version",
+  );
+  assert(schema(db) === expected.at(-1), "Hub schema mismatch");
+}
 
 export function migrateHub(db: Database, beforeCommit?: () => void) {
   db.exec("PRAGMA foreign_keys = ON");

@@ -650,9 +650,10 @@ function inspect(
   );
   for (const [program, dist] of dists) {
     failures.push(
-      ...artifactProblems(dist, { forbiddenPaths: [root] }).map(
-        (p) => `${program}: ${p}`,
-      ),
+      ...artifactProblems(dist, {
+        forbiddenPaths: [root],
+        ...(program === HUB ? { expectedPackage: "@jig/hub" } : {}),
+      }).map((p) => `${program}: ${p}`),
     );
     if (program !== HUB)
       failures.push(...foreignProblems(plan, program, texts));

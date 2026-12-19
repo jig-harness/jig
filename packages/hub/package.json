@@ -5,11 +5,14 @@
   "type": "module",
   "main": "./src/main.ts",
   "exports": {
+    "./server": "./src/server.ts",
+    "./storage": "./src/storage/index.ts",
     "./recovery-log": "./src/recovery-log/port.ts",
     "./recovery-log/postgres": "./src/recovery-log/postgres.ts"
   },
   "dependencies": {
-    "@jig/protocol": "workspace:*"
+    "@jig/protocol": "workspace:*",
+    "drizzle-orm": "0.45.4"
   },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
