@@ -15,6 +15,7 @@ import { isOrder, ORDER_KINDS } from "./orders.ts";
 import {
   type Handshake,
   type Incoming,
+  type Order,
   readIncoming,
   replyBody,
 } from "./protocol.ts";
@@ -156,7 +157,38 @@ async function converse(
     root: realpathSync.native(place.caller.cwd),
     say: (line) => process.stderr.write(`jig: ${line}\n`),
   });
-  return typeof end === "number" ? end : fail(write, end.broken, order.id);
+  if (typeof end !== "number") return fail(write, end.broken, order.id);
+  return trailingExit(inbox, order) ?? end;
+}
+
+/**
+ * The exit code when the input carried more than the session read: anything
+ * but the end of the input, or a late cancel for the attempt just answered,
+ * is input no session may carry.
+ */
+function trailingExit(inbox: Inbox, order: Order): number | undefined {
+  for (let left = inbox.take(); left !== undefined; left = inbox.take()) {
+    if (left.on === "closed") continue;
+    const problem =
+      left.on === "refused" ? left.refusal : extraFrame(left.frame.body, order);
+    if (problem === undefined) continue;
+    process.stderr.write(guidance(problem));
+    return exitCodeOf(problem.code);
+  }
+  return undefined;
+}
+
+/** Why a frame after the answer is not a late cancel for the answered attempt. */
+function extraFrame(body: string, order: Order): Refusal | undefined {
+  const read = readIncoming(body);
+  const isLateCancel =
+    read.ok &&
+    read.value.kind === "worker.cancel" &&
+    read.value.payload.workId === order.payload.workId &&
+    read.value.payload.attempt === order.payload.attempt;
+  return isLateCancel
+    ? undefined
+    : refuse("invalid-request", "a frame came after the session's answer");
 }
 
 /** Runs the session and returns its exit code. */

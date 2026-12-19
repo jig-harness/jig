@@ -43,6 +43,7 @@ import {
 } from "./shape.ts";
 import { takeStdout } from "./stdout.ts";
 import { argumentTargets } from "./targets.ts";
+import { now } from "./time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "./tools.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
 
@@ -249,15 +250,33 @@ function refused(refusal: Refusal): number {
   return exitCodeOf(refusal.code);
 }
 
-/** The one request on standard input. */
+/** Why the input did not end right after the request, or nothing when it did. */
+async function trailingProblem(
+  inbox: Inbox,
+  until: number,
+): Promise<Refusal | undefined> {
+  const after = await inbox.next(until - now());
+  if (after?.on === "closed") return undefined;
+  if (after?.on === "refused") return after.refusal;
+  return malformed(
+    after === undefined
+      ? "the input did not end after the request"
+      : "the input holds more than the one request",
+  );
+}
+
+/** The one request on standard input, which must end after it. */
 async function requested(): Promise<
   Outcome<{ id: string; cwd: string; run: LocalRun }>
 > {
   const inbox = new Inbox(process.stdin, FRAME_BYTES);
+  const until = now() + REQUEST_MS;
   try {
     const arrival = await inbox.next(REQUEST_MS);
     if (arrival?.on === "refused") return arrival.refusal;
     if (arrival?.on !== "frame") return malformed("no request came");
+    const trailing = await trailingProblem(inbox, until);
+    if (trailing !== undefined) return trailing;
     const read = parseJson(arrival.frame.body, REQUEST, "request");
     if (!read.ok) return malformed(`${read.at} is not valid`);
     const { schema: _, id, cwd, ...asked } = read.value;

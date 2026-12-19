@@ -183,6 +183,12 @@ describe.skipIf(
           2,
         ],
         ["", null, "invalid-request", 2],
+        [
+          `${JSON.stringify(request)}\n${JSON.stringify(request)}`,
+          null,
+          "invalid-request",
+          2,
+        ],
       ] as const) {
         const ran = await jig(installed, ["run", "--request"], `${input}\n`);
         expectRefused(ran, exitCode, `jig: ${code}: `);
@@ -473,6 +479,25 @@ describe.skipIf(
       await over.raw(padded(order, 64 * 1024 + 1));
       expect((await over.next())?.payload.code).toBe("invalid-request");
       expectRefused(await over.ended(), 2, "larger than 65536 bytes");
+    });
+
+    test("a frame after the session's answer ends it as malformed input", async () => {
+      const attempt = newAttempt(suite, "trailing");
+      const order = attempt.order();
+      const session = new Dispatcher(suite, installed, attempt.root);
+      await session.send(handshake(installed, false));
+      await session.next();
+      const extra = handshake(installed, false);
+      await session.raw(`${JSON.stringify(order)}\n${JSON.stringify(extra)}\n`);
+      expect(await session.next()).toMatchObject({
+        kind: "worker.refused",
+        replyTo: order.id,
+      });
+      expectRefused(
+        await session.ended(),
+        2,
+        "a frame came after the session's answer",
+      );
     });
 
     test.each([
