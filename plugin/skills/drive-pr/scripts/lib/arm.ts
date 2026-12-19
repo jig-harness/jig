@@ -515,9 +515,9 @@ export interface ArmReport {
  * What an arm says of the targeted local checks. `drive` is the choice a live
  * drive's own claim shows: the one this arm's tab started, or the one that
  * already held the pull request (the request did not apply). It is `null`
- * where this arm has seen no drive: a request it only forwards takes effect
- * when its driver holds the pull request, and is refused with that driver
- * when another drive does.
+ * where no claim has shown one, which a driver's does only once it has
+ * started: a request this arm only forwards takes effect with its driver, and
+ * is refused with that driver when another drive holds the pull request.
  */
 export interface TargetedChecksReport {
   asked: "opt-in" | "withdraw" | null;
@@ -534,7 +534,7 @@ export function targetedAsked(
 }
 
 /** When a forwarded request takes effect. */
-const ONCE_HELD = "taken up by the driver once it holds the pull request";
+const ONCE_HELD = "taken up by the driver as it starts";
 
 /** The report's targeted-checks part for a request that has not met a live drive. */
 function askedTargetedChecks(forward: readonly string[]): TargetedChecksReport {
@@ -575,7 +575,7 @@ function liveTargetedChecks(
     drive: drive.targetedChecks,
     source:
       drive.targetedChecks === null
-        ? "the live drive records no choice; this request did not apply to it"
+        ? "the live drive's claim shows no choice; this request did not apply to it"
         : "the live drive's own record; this request did not apply to it",
   };
 }

@@ -587,7 +587,7 @@ the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates, and
-the passes of a drive that opted in to the manual selection.
+an opted-in drive's passes to the manual selection.
 
 ### Integration branches start light
 

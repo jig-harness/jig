@@ -14,8 +14,8 @@ A drive armed by hand can opt in to a repository's targeted local checks.
   and a takeover from another clone keep it. Without either flag a drive keeps
   what it recorded, else off. `drives.ts` lists the choice, the driver log
   names it and its source, and the arm's report says what was asked for and,
-  for an arm in a tab, the choice on the drive's own claim: the live drive's
-  when the pull request already had one.
+  for an arm in a tab, the choice once the drive's own claim shows it: the
+  live drive's when the pull request already had one.
 - `JIG_TARGETED_CHECKS`: the driver sets it to `1` in every pass of an opted-in
   drive and removes it from every other drive's passes. It is the drive's own
   choice and never a launch record: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM`

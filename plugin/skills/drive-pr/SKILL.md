@@ -169,7 +169,8 @@ The full procedure, with every exit, is in
    (start `command` in the background; in Claude Code with a `timeout` of
    `28800000`), `print` or `failed`. Forward the invocation's drive flags
    (`--keep-draft`, `--max-rounds N`, `--handoff-at …`, `--pass-model M`,
-   `--pass-args "W"`, `--targeted-checks`) to it.
+   `--pass-args "W"`, `--targeted-checks`,
+   `--no-targeted-checks`) to it.
 5. **Check the spawn once, a few seconds later.** On
    exit `11` (single-instance lock), a drive is already live: report the
    holder and do not retry; a `WEDGED` holder or your own session's lease

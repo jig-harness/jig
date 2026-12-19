@@ -93,8 +93,7 @@ describe("the arm and the targeted-checks flags", () => {
     expect(tab.report.targetedChecks).toEqual({
       asked: "opt-in",
       drive: null,
-      source:
-        "--targeted-checks, taken up by the driver once it holds the pull request",
+      source: "--targeted-checks, taken up by the driver as it starts",
     });
     const background = await arm(
       inputs(forward, "auto", CLAUDE),
@@ -123,8 +122,7 @@ describe("the arm and the targeted-checks flags", () => {
     expect(withdraw.report.targetedChecks).toEqual({
       asked: "withdraw",
       drive: null,
-      source:
-        "--no-targeted-checks, taken up by the driver once it holds the pull request",
+      source: "--no-targeted-checks, taken up by the driver as it starts",
     });
     const none = await arm(inputs([], "auto", CLAUDE), deps(null, null));
     expect(ARGS(none.report)).not.toContain("--targeted-checks");
@@ -151,13 +149,21 @@ describe("the arm and the targeted-checks flags", () => {
   });
 
   it("reports the claim's word on a drive it started once the claim shows one", async () => {
-    const { report } = await arm(
-      inputs([], "tab", IN_ORCA),
-      deps(null, live(true)),
-    );
-    expect(report.status).toBe("armed");
-    expect(report.targetedChecks.drive).toBe(true);
-    expect(report.targetedChecks.source).toContain("the drive's own claim");
+    for (const [forward, asked] of [
+      [[], null],
+      [["--targeted-checks"], "opt-in"],
+    ] as const) {
+      const { report } = await arm(
+        inputs([...forward], "tab", IN_ORCA),
+        deps(null, live(true)),
+      );
+      expect(report.status).toBe("armed");
+      expect(report.targetedChecks).toEqual({
+        asked,
+        drive: true,
+        source: "the drive's own claim",
+      });
+    }
   });
 
   it("reads a live drive's choice from drives.ts --json", () => {
@@ -233,7 +239,7 @@ describe("arm-drive.ts command line", () => {
     expect(ARGS(report)).toContain("--targeted-checks");
     expect(report.targetedChecks.asked).toBe("opt-in");
     expect(run.stderr).toContain(
-      "targeted checks: opt-in asked, the drive's choice not seen yet (--targeted-checks, taken up by the driver once it holds the pull request)",
+      "targeted checks: opt-in asked, the drive's choice not seen yet (--targeted-checks, taken up by the driver as it starts)",
     );
   });
 });
