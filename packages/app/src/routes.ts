@@ -1,5 +1,10 @@
-export type Section = "work" | "merge" | "epic";
-export type Route = { section: Section; epicId?: string; workId?: string };
+export type Section = "work" | "merge" | "epic" | "health";
+export type Route = {
+  section: Section;
+  epicId?: string;
+  workId?: string;
+  hostId?: string;
+};
 
 function subject(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -11,6 +16,10 @@ function subject(value: string | undefined): string | undefined {
 
 export function relayRoute(hash: string): Route {
   const [view, second, third] = hash.replace(/^#/, "").split("/");
+  if (view === "health") {
+    const hostId = subject(second);
+    return { section: view, ...(hostId ? { hostId } : {}) };
+  }
   const section = view === "epic" || view === "merge" ? view : "work";
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
@@ -19,6 +28,10 @@ export function relayRoute(hash: string): Route {
     ...(epicId ? { epicId } : {}),
     ...(workId ? { workId } : {}),
   };
+}
+
+export function hostHref(hostId?: string): string {
+  return hostId ? `#health/${encodeURIComponent(hostId)}` : "#health";
 }
 
 export function relayHref(

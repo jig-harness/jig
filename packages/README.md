@@ -83,8 +83,8 @@ one program behind Jig's local work: `jig`, a single executable that a person
 installs once, apart from any agent plugin. In this release it carries out
 one *work order* for a dispatcher: it checks the order, its checkout and its
 evidence, starts the agent tool, checks what the tool left and returns a
-proposal. It publishes nothing itself, needs no dispatcher or hub to run and
-reads no network. Local runs with a person's own credentials are not part of
+proposal. A work order publishes nothing itself and reads no network; only
+`jig hub` talks to a hub. Local runs with a person's own credentials are not part of
 this release; installing and verifying the set are. No release of it is
 published yet, and no skill starts it yet.
 
@@ -163,12 +163,17 @@ One session carries one order:
    worktree is bound to the order's repository and exact commits: its origin
    names the order's repository, its checked-out commit is the order's head
    commit, and the commits the order names are in its object store. The
-   harness checks the checkout when preparing the order and again right
-   before the agent starts; a stale or foreign checkout launches nothing.
-   The snapshot must be read-only and have the order's digest, revision,
-   generation and commits. Last, right before the agent starts, the agent
-   plugins are compared with the lockfile once more; one that changed since
-   the handshake refuses the order and ends the session with exit code 4.
+   harness verifies the checkout once before launch, reading its git files
+   through bounded non-blocking regular-file reads that stop at a
+   cancellation or the order's deadline. In one synchronous step right
+   before the agent starts, it compares the order's tool and plugin with the
+   lockfile once more and rechecks that the checkout is still the one it
+   verified. A stale, foreign or changed checkout launches nothing; a tool or
+   plugin that changed since the handshake also refuses the order, and ends
+   the session with exit code 4. The check does not lock the checkout: the
+   dispatcher keeps every other writer out of a worktree it hands over. The
+   snapshot must be read-only and have the order's digest, revision,
+   generation and commits.
 3. The agent tool that runs the order's model gets the instructions on its
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. It runs
@@ -247,7 +252,8 @@ governed forge transport that boundary needs.
 ```sh
 bun tools/plugin/artifact.ts <artifact>
 bun tools/packages/harness/release.ts --key <private key file> --sequence <n> \
-  --out <directory> --tool claude-code=<artifact>/plugin
+  --out <directory> --tool codex=<artifact>/plugin \
+  --tool claude-code=<artifact>/plugin
 ```
 
 The first command writes the plugin as a machine installs it. The repository's
@@ -496,7 +502,11 @@ replay fails on any file its tests import outside them (it runs under
 package under
 `node_modules` is allowed when the package, or a workspace package it bundles,
 lists it in `dependencies`, and so is any package `bun.lock` records beneath
-one that is listed; an import of a registry package nobody lists fails. No package has its own
+one that is listed; an import of a registry package nobody lists fails. Code
+from outside `packages/` reaches a package only through its caller: the hub's
+GitHub registry adapter is handed the governed transport of `plugin/`, and the
+tests that join the two are in
+[tools/packages](../tools/packages/README.md#source-bindings-on-github). No package has its own
 `turbo.json`, and the root `workspaces` stays `["packages/*"]`.
 
 ## Changing the packages

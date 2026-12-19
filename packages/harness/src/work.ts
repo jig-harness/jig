@@ -11,7 +11,7 @@ import {
   createAntigravitySettingsFile,
   redactOAuthText,
 } from "./antigravity.ts";
-import { checkoutProblem } from "./checkout.ts";
+import { verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
@@ -21,6 +21,7 @@ import { type Order, readIncoming, replyBody } from "./protocol.ts";
 import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
+import { verifyLaunch } from "./verify.ts";
 import {
   type Broken,
   type Ending,
@@ -128,18 +129,18 @@ async function verifyReadOnlyWorkspace(
   hadFailure: boolean,
 ): Promise<Ending | undefined> {
   if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
-  const mutated = await checkoutProblem(
+  const checked = await verifyCheckout(
     prepared.workspace,
     order,
     prepared.snapshot,
     session.installed.record.forges.map(({ host }) => host),
     checkpoint,
   );
-  if (mutated === undefined) return undefined;
-  if (!("ok" in mutated)) return mutated;
+  if (!("ok" in checked)) return checked;
+  if (checked.ok) return undefined;
   return refuse(
     "effect-forbidden",
-    `read-only ${prepared.tool.id} attempt modified the workspace (${mutated.reason})`,
+    `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
   );
 }
 
@@ -156,18 +157,20 @@ async function attemptOrder(
   if (!("ok" in prepared) || !prepared.ok) return prepared;
   const afterPrepare = checkpoint();
   if (afterPrepare !== undefined) return afterPrepare;
-  // The worktree is checked once more right before the worker starts.
-  const checkout = await checkoutProblem(
-    prepared.value.workspace,
+  const verified = await verifyLaunch(
     order,
-    prepared.value.snapshot,
-    session.installed.record.forges.map(({ host }) => host),
+    prepared.value,
+    session.installed,
     checkpoint,
   );
-  if (checkout !== undefined) return checkout;
+  if (!("ok" in verified) || !verified.ok) return verified;
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  // The handoff revalidates what the scan captured after the last yield and
+  // starts the agent in the same turn, with no await in between.
+  const drift = verified.value.confirm(checkpoint);
+  if (drift !== undefined) return drift;
   const startedAtMs = now();
   const end = await runWatchedAgent(order, prepared.value, session);
   if (!("stdout" in end)) return end;

@@ -249,7 +249,7 @@ export function renderSettled(s: Settled): string {
   return lines.join("\n");
 }
 
-/** The longest arm text `jig dispatch result … --arm` takes. */
+/** The longest arm text `jig dispatch result … --arm` (on `main`'s release) takes. */
 const ARM_MAX = 200;
 
 /** A workflow run's link on the forge, as a deploy arm carries it. */
@@ -327,13 +327,13 @@ function endingLines(s: Settled): string[] {
       return [
         "End: done.",
         `- Run by hand, with the marker this run claimed: ${markerDone}`,
-        "- Started by the dispatcher: record done with the `jig dispatch result` command your prompt names.",
+        "- Started by the dispatcher (`main`'s release): record done with the `jig dispatch result` command your prompt names.",
       ];
     case "wait":
       return [
         `End: a wait, on ${s.because.join(", ")} (each settles by itself; the follow-up looks again later).`,
         `- Run by hand: report each pending arm and leave the marker open: it keeps the claim, and a done marker would hold against the later run. Once the arm can settle, run the follow-up again with this marker (${marker}) instead of claiming a new one, and end it as the settled ending says`,
-        `- Started by the dispatcher: report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
+        `- Started by the dispatcher (\`main\`'s release): report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
       ];
     case "failed": {
       const unread = s.rows.some((r) => r.verdict === "unread");
@@ -343,7 +343,7 @@ function endingLines(s: Settled): string[] {
       return [
         `End: failed, on ${s.because.join(", ")} (${why}).`,
         `- Run by hand: ${markerFailed}, and say what could not be read`,
-        "- Started by the dispatcher: record failed with the `jig dispatch result` command your prompt names",
+        "- Started by the dispatcher (`main`'s release): record failed with the `jig dispatch result` command your prompt names",
       ];
     }
   }

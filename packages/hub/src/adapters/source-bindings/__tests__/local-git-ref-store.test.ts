@@ -1,20 +1,21 @@
+// Scope: the local Git registry keeps the registry port's contract, and what
+// only Git can get wrong in it: replacement objects, a shallow repository,
+// revision syntax, and a ref that cannot be read.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { VerifiedBinding } from "../../../core/source-bindings/binding.ts";
 import {
   BRANCH,
   LOCATION,
   manualClock,
   REPO,
-  racing,
   refused,
   START_MS,
   service,
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
+import { gitRefStoreContract } from "../../../core/source-bindings/__tests__/ref-store-contract.ts";
 import { RegistryOperationError } from "../../../core/source-bindings/git-ref-store.ts";
-import { isRefusal } from "../../../core/source-bindings/refusals.ts";
 import { LocalGitRefStore } from "../local-git-ref-store.ts";
 
 const created: string[] = [];
@@ -51,7 +52,7 @@ async function managedRegistry(): Promise<{
   head: string;
   root: string;
 }> {
-  const dir = await bareRegistry(true);
+  const dir = await startedRegistry();
   const root = git(["--git-dir", dir, "rev-parse", BRANCH]);
   expect(
     await service(new LocalGitRefStore(dir)).activate(REPO, {
@@ -62,14 +63,20 @@ async function managedRegistry(): Promise<{
   return { dir, head: git(["--git-dir", dir, "rev-parse", BRANCH]), root };
 }
 
-/** A bare registry repository with one commit on `main`, protected when asked. */
-async function bareRegistry(protect: boolean): Promise<string> {
+/** A bare registry repository with no commits, protected when asked. */
+function emptyRegistry(protect: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-source-bindings-"));
   created.push(dir);
   git(["init", "--bare", "--quiet", dir]);
   if (protect)
     for (const key of ["receive.denyNonFastForwards", "receive.denyDeletes"])
       git(["--git-dir", dir, "config", key, "true"]);
+  return dir;
+}
+
+/** A protected registry with one commit on `main`. */
+async function startedRegistry(): Promise<string> {
+  const dir = emptyRegistry(true);
   const store = new LocalGitRefStore(dir);
   const root = await store.writeCommit({
     parent: null,
@@ -81,48 +88,13 @@ async function bareRegistry(protect: boolean): Promise<string> {
   return dir;
 }
 
+gitRefStoreContract("the local Git registry", async (options) => ({
+  store: new LocalGitRefStore(emptyRegistry(options.protected)),
+  location: LOCATION,
+  nowMs: manualClock().nowMs,
+}));
+
 describe("local Git registry", () => {
-  test("an unconfigured repository reports no protection, and activation refuses", async () => {
-    const store = new LocalGitRefStore(await bareRegistry(false));
-    expect(await store.protection(BRANCH)).toEqual({
-      nonFastForwardBlocked: false,
-      deletionBlocked: false,
-    });
-    expect(
-      await service(store).activate(REPO, {
-        instanceId: "hub-a",
-        unresolvedSends: 0,
-      }),
-    ).toMatchObject({
-      status: 403,
-      reason: expect.stringContaining("registry-unprotected"),
-    });
-  });
-
-  test("update-ref is a compare-and-swap, and absent files and branches read as null", async () => {
-    const dir = await bareRegistry(true);
-    const store = new LocalGitRefStore(dir);
-    expect(await store.protection(BRANCH)).toEqual({
-      nonFastForwardBlocked: true,
-      deletionBlocked: true,
-    });
-    const head = (await store.readRef(BRANCH)) as string;
-    expect(await store.readRef("missing")).toBeNull();
-    expect(await store.readFile(head, "repos/1001.json")).toBeNull();
-    expect(await store.readFile(head, "README.md")).toBe("Source bindings.\n");
-    const child = await store.writeCommit({
-      parent: head,
-      files: { "repos/1001.json": "{}\n" },
-      message: "Add a record",
-      timeMs: START_MS + 1_000,
-    });
-    expect(await store.readCommit(child)).toEqual({ parents: [head] });
-    expect(await store.updateRef(BRANCH, child, null)).toBe("conflict");
-    expect(await store.updateRef(BRANCH, child, head)).toBe("updated");
-    expect(await store.updateRef(BRANCH, head, head)).toBe("conflict");
-    expect(await store.readFile(child, "README.md")).toBe("Source bindings.\n");
-  });
-
   test("a replacement object cannot stand in for the protected head", async () => {
     const { dir, head, root } = await managedRegistry();
     // A parentless commit with the tree from before the record existed.
@@ -159,47 +131,11 @@ describe("local Git registry", () => {
   });
 
   test("a branch git cannot read is an error, never an absent branch", async () => {
-    const dir = await bareRegistry(true);
+    const dir = await startedRegistry();
     writeFileSync(join(dir, "refs", "heads", BRANCH), "not an object ID\n");
     await expect(
       new LocalGitRefStore(dir).readRef(BRANCH),
     ).rejects.toBeInstanceOf(RegistryOperationError);
     expect(await new LocalGitRefStore(dir).readRef("missing")).toBeNull();
-  });
-
-  test("two concurrent first activations race real compare-and-swaps: exactly one winner, the loser observes it", async () => {
-    const dir = await bareRegistry(true);
-    const clock = manualClock();
-    // Both contenders verify absence before either runs `git update-ref`.
-    const gated = racing(new LocalGitRefStore(dir), 2);
-    const results = await Promise.all(
-      ["hub-a", "hub-b"].map((instanceId) =>
-        service(gated, clock).activate(REPO, {
-          instanceId,
-          unresolvedSends: 0,
-        }),
-      ),
-    );
-    const winners = results.filter(
-      (result): result is VerifiedBinding => !isRefusal(result),
-    );
-    expect(winners).toHaveLength(1);
-    const winner = winners[0];
-    if (winner?.mode !== "managed")
-      throw new Error("the winner is not managed");
-    expect(results.filter(isRefusal)).toEqual([
-      expect.objectContaining({
-        status: 409,
-        code: "stale-generation",
-        reason: expect.stringContaining("lost-activation"),
-        observed: expect.objectContaining({
-          pinnedInstanceId: winner.pinnedInstanceId,
-          authorityGeneration: 1,
-        }),
-      }),
-    ]);
-    expect(await service(new LocalGitRefStore(dir)).verify(REPO)).toMatchObject(
-      { mode: "managed", pinnedInstanceId: winner.pinnedInstanceId },
-    );
   });
 });

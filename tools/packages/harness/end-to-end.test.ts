@@ -883,7 +883,7 @@ describe.skipIf(
           `--config=${join(runtime, "bunfig.toml")}`,
           join(runtime, "standalone-harness.ts"),
           ...named,
-          "--require",
+          "--operation",
           "harness.handshake",
           "--",
           ...args,

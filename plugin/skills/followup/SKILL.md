@@ -545,15 +545,16 @@ Then end as `settle` says:
 
 | Ending | When | Run by hand | Started by the dispatcher |
 |---|---|---|---|
-| done | every arm settled | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
-| wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
+| done | every arm settled | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names (on `main`'s release) |
+| wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (on `main`'s release; the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
 | failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and
 the ending is done. A wait leaves it open. In a session the dispatcher started, the wrapper
 ends the marker; record only what the table's last column says. Its closing
-report comes last, with the `jig dispatch report` command its prompt names,
+report comes last, with the `jig dispatch report` command its prompt names
+(on `main`'s release),
 and names each merged item `settle` lists as left open, with its state: a
 run that leaves one open never reads as a plain settled merge.
 

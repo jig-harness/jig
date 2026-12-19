@@ -2,37 +2,53 @@
 // it prepared to its source repository and to the order's exact commits; this
 // reads that binding from the worktree's own git files, never through a
 // process, and refuses a stale or foreign checkout before the agent starts.
-import { existsSync, readFileSync, statSync } from "node:fs";
+// The handoff reads the binding again and rechecks the scanned files'
+// identities, synchronously after the last yield, right before launch.
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { readRegularSync } from "./bounded.ts";
 import { GitObjects } from "./git-objects.ts";
-import { worktreeProblem } from "./git-worktree.ts";
+import { verifyWorktree } from "./git-worktree.ts";
 import type { Order } from "./protocol.ts";
-import {
-  errorName,
-  ok,
-  type Outcome,
-  refuse,
-  type Refusal,
-} from "./refusal.ts";
+import { ok, type Outcome, refuse, type Refusal } from "./refusal.ts";
 import type { Snapshot } from "./snapshot.ts";
-import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
+import { type Checkpoint, checkPoint, endingOf, yieldInput } from "./time.ts";
 import type { Ending } from "./watch.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
-const GITDIR = /^gitdir:\s*(.+)$/;
 const IS_SHA = (value: unknown): value is string =>
   typeof value === "string" && SHA.test(value);
+
+/** The largest metadata file a verification reads. */
+const SMALL_BYTES = 4096;
+const PACKED_REFS_BYTES = 16 << 20;
+const CONFIG_BYTES = 1 << 20;
 
 /** The stale checkout refusal: the prepared worktree is not what the order names. */
 const stale = (problem: string): Refusal =>
   refuse("stale-revision", `the workspace ${problem}`);
 
-function readAt(path: string, what: string): Outcome<string> {
-  try {
-    return ok(readFileSync(path, "utf8"));
-  } catch (error) {
-    return stale(`cannot read ${what} (${errorName(error)})`);
-  }
+/** Reads a metadata file the binding needs. */
+function readMeta(
+  path: string,
+  what: string,
+  most: number,
+  checkpoint?: Checkpoint,
+): Outcome<Buffer> {
+  const read = readRegularSync(path, what, most, false, checkpoint);
+  return read.ok ? ok(read.bytes) : stale(read.problem);
+}
+
+/** Reads an optional metadata file; absent is not a problem. */
+function maybeMeta(
+  path: string,
+  what: string,
+  most: number,
+  checkpoint?: Checkpoint,
+): Outcome<Buffer | undefined> {
+  const read = readRegularSync(path, what, most, false, checkpoint);
+  if (read.ok) return ok(read.bytes);
+  return read.missing === true ? ok(undefined) : stale(read.problem);
 }
 
 function isDirectory(path: string): boolean {
@@ -45,30 +61,51 @@ interface GitDirs {
 }
 
 /** Where `.git` points: its directory, when it is one, else the gitdir line. */
-function gitDirOf(workspace: string, dotGit: string): Outcome<string> {
+function gitDirOf(
+  workspace: string,
+  dotGit: string,
+  checkpoint?: Checkpoint,
+): Outcome<string> {
   if (isDirectory(dotGit)) return ok(dotGit);
-  const written = readAt(dotGit, "the worktree's .git");
+  const written = readMeta(
+    dotGit,
+    "the worktree's .git",
+    SMALL_BYTES,
+    checkpoint,
+  );
   if (!written.ok) return written;
-  const match = GITDIR.exec(written.value.trim());
-  if (match?.[1] === undefined) return stale("is not a git checkout");
-  const gitDir = resolve(workspace, match[1].trim());
+  const text = written.value.toString("utf8").trim();
+  const lines = text.split(/\r?\n/);
+  const first = lines[0];
+  if (lines.length !== 1 || first === undefined || !first.startsWith("gitdir:"))
+    return stale("is not a git checkout");
+  const line = first.slice("gitdir:".length).trim();
+  if (line === "") return stale("is not a git checkout");
+  const gitDir = resolve(workspace, line);
   return isDirectory(gitDir)
     ? ok(gitDir)
     : stale(`has no git directory at ${gitDir}`);
 }
 
 /** The worktree's git directory and the repository it shares, from `.git`. */
-function gitDirs(workspace: string): GitDirs | Refusal {
+function gitDirs(workspace: string, checkpoint?: Checkpoint): Outcome<GitDirs> {
   const dotGit = join(workspace, ".git");
   if (!existsSync(dotGit)) return stale("is not a git checkout");
-  const gitDir = gitDirOf(workspace, dotGit);
+  const gitDir = gitDirOf(workspace, dotGit, checkpoint);
   if (!gitDir.ok) return gitDir;
-  const common = readAt(join(gitDir.value, "commondir"), "commondir");
-  const commonDir = common.ok
-    ? resolve(gitDir.value, common.value.trim())
-    : gitDir.value;
+  const common = maybeMeta(
+    join(gitDir.value, "commondir"),
+    "commondir",
+    SMALL_BYTES,
+    checkpoint,
+  );
+  if (!common.ok) return common;
+  const commonDir =
+    common.value === undefined
+      ? gitDir.value
+      : resolve(gitDir.value, common.value.toString("utf8").trim());
   return isDirectory(commonDir)
-    ? { gitDir: gitDir.value, commonDir }
+    ? ok({ gitDir: gitDir.value, commonDir })
     : stale(`has no shared git directory at ${commonDir}`);
 }
 
@@ -82,31 +119,56 @@ function packedCommit(packed: string, ref: string): string | undefined {
 }
 
 /** The commit `ref` names in the worktree or the repository it shares. */
-function refCommit(dirs: GitDirs, ref: string): string | undefined {
+function refCommit(
+  dirs: GitDirs,
+  ref: string,
+  checkpoint?: Checkpoint,
+): Outcome<string | undefined> {
   for (const at of [join(dirs.gitDir, ref), join(dirs.commonDir, ref)]) {
-    const read = readAt(at, `the ref ${ref}`);
-    const written = read.ok ? read.value.trim() : undefined;
-    if (IS_SHA(written)) return written;
+    const read = maybeMeta(at, `the ref ${ref}`, SMALL_BYTES, checkpoint);
+    if (!read.ok) return read;
+    const written =
+      read.value === undefined ? undefined : read.value.toString("utf8").trim();
+    if (IS_SHA(written)) return ok(written);
   }
-  const packed = readAt(join(dirs.commonDir, "packed-refs"), "packed-refs");
-  return packed.ok ? packedCommit(packed.value, ref) : undefined;
+  const packed = maybeMeta(
+    join(dirs.commonDir, "packed-refs"),
+    "packed-refs",
+    PACKED_REFS_BYTES,
+    checkpoint,
+  );
+  if (!packed.ok) return packed;
+  return ok(
+    packed.value === undefined
+      ? undefined
+      : packedCommit(packed.value.toString("utf8"), ref),
+  );
 }
 
 /** The commit the worktree has checked out, and its symbolic ref when it has one. */
 function headOf(
   dirs: GitDirs,
-): { readonly commit: string; readonly ref?: string } | Refusal {
-  const read = readAt(join(dirs.gitDir, "HEAD"), "HEAD");
+  checkpoint?: Checkpoint,
+): Outcome<{ readonly commit: string; readonly ref?: string }> {
+  const read = readMeta(
+    join(dirs.gitDir, "HEAD"),
+    "HEAD",
+    SMALL_BYTES,
+    checkpoint,
+  );
   if (!read.ok) return read;
-  const head = read.value.trim();
-  if (SHA.test(head)) return { commit: head };
-  const symbolic = /^ref:\s*(.+)$/.exec(head);
-  if (symbolic?.[1] === undefined) return stale("has no readable HEAD");
-  const ref = symbolic[1].trim();
-  const commit = refCommit(dirs, ref);
-  return commit === undefined
+  const head = read.value.toString("utf8").trim();
+  if (head.includes("\n") || head.includes("\r"))
+    return stale("has no readable HEAD");
+  if (SHA.test(head)) return ok({ commit: head });
+  if (!head.startsWith("ref:")) return stale("has no readable HEAD");
+  const ref = head.slice("ref:".length).trim();
+  if (ref === "") return stale("has no readable HEAD");
+  const commit = refCommit(dirs, ref, checkpoint);
+  if (!commit.ok) return commit;
+  return commit.value === undefined
     ? stale(`is on ${ref}, which names no commit`)
-    : { commit, ref };
+    : ok({ commit: commit.value, ref });
 }
 
 interface Origin {
@@ -152,22 +214,37 @@ function configOrigin(config: string): string | undefined {
   for (const raw of config.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
-    const header = /^\[(.+)\]$/.exec(line);
-    if (header?.[1] !== undefined) {
-      section = header[1].trim().toLowerCase();
+    if (line.startsWith("[") && line.endsWith("]") && line.length > 2) {
+      section = line.slice(1, -1).trim().toLowerCase();
       continue;
     }
     if (section !== 'remote "origin"') continue;
-    const entry = /^url\s*=\s*(.+)$/i.exec(line);
-    if (entry?.[1] !== undefined) url = entry[1].trim();
+    if (line.length < 4 || line.slice(0, 3).toLowerCase() !== "url") continue;
+    let rest = line.slice(3).trimStart();
+    if (!rest.startsWith("=")) continue;
+    rest = rest.slice(1).trim();
+    url = rest;
   }
   return url;
 }
 
 /** The origin URL the shared repository's config names. */
-function originOf(commonDir: string): string | undefined {
-  const config = readAt(join(commonDir, "config"), "the repository's config");
-  return config.ok ? configOrigin(config.value) : undefined;
+function originOf(
+  commonDir: string,
+  checkpoint?: Checkpoint,
+): Outcome<string | undefined> {
+  const config = maybeMeta(
+    join(commonDir, "config"),
+    "the repository's config",
+    CONFIG_BYTES,
+    checkpoint,
+  );
+  if (!config.ok) return config;
+  return ok(
+    config.value === undefined
+      ? undefined
+      : configOrigin(config.value.toString("utf8")),
+  );
 }
 
 /** The commit names each kind of order looks for, in order, in the order and the snapshot. */
@@ -197,6 +274,7 @@ function sourceProblem(
   dirs: GitDirs,
   repo: unknown,
   forges: readonly string[],
+  checkpoint?: Checkpoint,
 ): Refusal | undefined {
   if (typeof repo !== "string")
     return stale("is not for a repository the order names");
@@ -207,9 +285,11 @@ function sourceProblem(
         ? `has no installed forge to bind its origin to ${repo}`
         : `has more than one installed forge (${forges.join(", ")}), so the order's repository ${repo} names no one forge`,
     );
-  const url = originOf(dirs.commonDir);
-  if (url === undefined) return stale(`has no origin to bind it to ${repo}`);
-  const origin = originOfUrl(url);
+  const config = originOf(dirs.commonDir, checkpoint);
+  if (!config.ok) return config;
+  if (config.value === undefined)
+    return stale(`has no origin to bind it to ${repo}`);
+  const origin = originOfUrl(config.value);
   if (origin?.host === undefined || origin.host !== forge)
     return stale(
       `has an origin on ${origin?.host ?? "no forge"}, which is not the installed forge ${forge}`,
@@ -260,7 +340,7 @@ function commitsProblem(
   if (base !== undefined && base !== commit) check.push([base, "base"]);
   for (const [sha, what] of check) {
     checkPoint(checkpoint);
-    const read = objects.read(sha);
+    const read = objects.read(sha, checkpoint);
     if (!read.ok)
       return stale(`cannot read the ${what} commit ${sha} (${read.problem})`);
     if (read.object === undefined)
@@ -273,62 +353,93 @@ function commitsProblem(
   return undefined;
 }
 
+/** What binds a workspace to its repository and commit. */
+interface Binding extends GitDirs {
+  readonly commit: string;
+  readonly ref?: string;
+}
+
+/** The binding the worktree's git files give, when it is for the order's repository. */
+function bindingOf(
+  workspace: string,
+  order: Order,
+  forges: readonly string[],
+  checkpoint?: Checkpoint,
+): Outcome<Binding> {
+  const dirs = gitDirs(workspace, checkpoint);
+  if (!dirs.ok) return dirs;
+  const { repo } = order.payload as Readonly<Record<string, unknown>>;
+  const source = sourceProblem(dirs.value, repo, forges, checkpoint);
+  if (source !== undefined) return source;
+  const head = headOf(dirs.value, checkpoint);
+  return head.ok ? ok({ ...dirs.value, ...head.value }) : head;
+}
+
+/** Why the workspace is bound to something else than it was, or `undefined`. */
+function bindingDrift(was: Binding, is: Binding): Refusal | undefined {
+  if (is.gitDir !== was.gitDir || is.commonDir !== was.commonDir)
+    return stale("has changed its git directory since it was verified");
+  if (is.commit !== was.commit || is.ref !== was.ref)
+    return stale(
+      `is now at ${is.commit} on ${is.ref ?? "no branch"}, not the verified ${was.commit} on ${was.ref ?? "no branch"}`,
+    );
+  return undefined;
+}
+
+/** A verified checkout whose identity can be rechecked synchronously. */
+export interface CheckoutVerified {
+  /** Why the checkout is no longer the verified one, or `undefined`. */
+  confirm(checkpoint?: Checkpoint): Ending | undefined;
+}
+
 /**
  * Why the workspace is not the checkout of the order's repository and exact
- * commits, or none when it is. It reads only the worktree's git files and
- * the files on disk, and refuses a checkout whose binding cannot be read.
- * Its scan yields to pending input and stops at the checkpoint's deadline or
- * cancellation before the agent starts.
+ * commits, or the verified checkout whose handoff rechecks its identity. It
+ * reads only the worktree's git files and the files on disk through bounded
+ * non-blocking reads, refuses a checkout whose binding cannot be read, and
+ * checks the checkpoint before every read and scan piece.
  */
-export async function checkoutProblem(
+export async function verifyCheckout(
   workspace: string,
   order: Order,
   snapshot: Snapshot,
   forges: readonly string[],
   checkpoint?: Checkpoint,
-): Promise<Ending | undefined> {
+): Promise<Outcome<CheckoutVerified> | Ending> {
   try {
-    checkPoint(checkpoint);
-    const dirs = gitDirs(workspace);
-    if ("ok" in dirs) return dirs;
-    const payload = order.payload as Readonly<Record<string, unknown>>;
-    const source = sourceProblem(dirs, payload.repo, forges);
-    if (source !== undefined) return source;
-    const head = headOf(dirs);
-    if ("ok" in head) return head;
-    const wrong = headProblem(order, snapshot, payload.branch, head);
+    const bound = bindingOf(workspace, order, forges, checkpoint);
+    if (!bound.ok) return bound;
+    const { gitDir, commonDir, commit } = bound.value;
+    const { branch } = order.payload as Readonly<Record<string, unknown>>;
+    const objects = new GitObjects(commonDir);
+    const wrong =
+      headProblem(order, snapshot, branch, bound.value) ??
+      commitsProblem(objects, order, snapshot, commit, checkpoint);
     if (wrong !== undefined) return wrong;
-    const objects = new GitObjects(dirs.commonDir);
-    const commits = commitsProblem(
-      objects,
-      order,
-      snapshot,
-      head.commit,
-      checkpoint,
-    );
-    if (commits !== undefined) return commits;
-    checkPoint(checkpoint);
-    const commit = objects.read(head.commit);
-    if (!commit.ok)
-      return stale(
-        `cannot read the checked-out commit ${head.commit} (${commit.problem})`,
-      );
-    if (commit.object === undefined || commit.object.type !== "commit")
-      return stale(
-        `has a ${commit.object?.type ?? "missing object"} at the checked-out commit ${head.commit}, not a commit`,
-      );
     await yieldInput();
-    checkPoint(checkpoint);
-    const worktree = await worktreeProblem(
+    const worktree = await verifyWorktree(
       objects,
       workspace,
-      dirs.gitDir,
-      commit.object.body,
+      gitDir,
+      commit,
       checkpoint,
     );
-    return worktree === undefined ? undefined : stale(worktree);
+    if (!worktree.ok) return stale(worktree.problem);
+    return ok({
+      confirm: (at?: Checkpoint): Ending | undefined => {
+        try {
+          const again = bindingOf(workspace, order, forges, at);
+          if (!again.ok) return again;
+          const drift = bindingDrift(bound.value, again.value);
+          if (drift !== undefined) return drift;
+          const changed = worktree.value.confirm(at);
+          return changed === undefined ? undefined : stale(changed);
+        } catch (error) {
+          return endingOf(error);
+        }
+      },
+    });
   } catch (error) {
-    if (error instanceof Stopped) return error.ending;
-    throw error;
+    return endingOf(error);
   }
 }

@@ -21,7 +21,7 @@ import {
   parseCase,
 } from "./hub-contract/cases.ts";
 import { changes, judge, match } from "./hub-contract/judge.ts";
-import { standIn } from "./hub-contract/stand-in.ts";
+import { caseSubject } from "./hub-controllers/subject.ts";
 import {
   CASES_DIR,
   runCase,
@@ -39,6 +39,7 @@ afterEach(() => {
 
 const loaded = loadCases(join(ROOT, CASES_DIR));
 const protocol = loadProtocol(ROOT);
+const subjects = caseSubject(ROOT);
 
 function caseNamed(id: string): ContractCase {
   const found = loaded.cases.find((c) => c.id === id);
@@ -74,7 +75,7 @@ describe("the independent contract cases", () => {
       });
   });
 
-  test("pass against the stand-in, and every deliberate fault fails the cases that name it", () => {
+  test("pass against the skeleton subject, and every deliberate fault fails the cases that name it", () => {
     const summary = verifyHubContractCases({ root: ROOT });
     expect(summary.failures).toEqual([]);
     expect(summary.firstFailureMs).toBeNull();
@@ -98,8 +99,8 @@ describe("the independent contract cases", () => {
     test(`a changed ${fault} fails its matching case`, () => {
       const [id, why] = fails[fault];
       const c = caseNamed(id);
-      expect(runCase(c, standIn(), protocol)).toEqual([]);
-      const issues = runCase(c, standIn([fault]), protocol);
+      expect(runCase(c, subjects([]), protocol)).toEqual([]);
+      const issues = runCase(c, subjects([fault]), protocol);
       expect(issues.join("\n")).toMatch(why);
     });
   }
@@ -107,7 +108,7 @@ describe("the independent contract cases", () => {
   test("a refused transaction that kept its writes is named in the state change", () => {
     const issues = runCase(
       caseNamed("consume-stale-revision"),
-      standIn(["transaction"]),
+      subjects(["transaction"]),
       protocol,
     );
     expect(issues).toContainEqual(
@@ -120,7 +121,7 @@ describe("the independent contract cases", () => {
   test("a subject that ignores the faults leaves each fault's cases passing, and the verifier says so", () => {
     const summary = verifyHubContractCases({
       root: ROOT,
-      subject: () => standIn(),
+      subject: () => subjects([]),
     });
     for (const fault of FAULTS) expect(summary.faults[fault]).toEqual([]);
     expect(summary.failures).toContain(
@@ -144,9 +145,9 @@ describe("the independent contract cases", () => {
 
   test("refuses a reservation at its expiry", () => {
     const c = caseNamed("consume-expired-reservation");
-    expect(runCase(c, standIn(), protocol)).toEqual([]);
+    expect(runCase(c, subjects([]), protocol)).toEqual([]);
     expect(
-      runCase({ ...c, clockMs: 1765900059999 }, standIn(), protocol),
+      runCase({ ...c, clockMs: 1765900059999 }, subjects([]), protocol),
     ).toContain("status: expected 409, got 200");
   });
 
@@ -166,9 +167,9 @@ describe("the independent contract cases", () => {
   for (const id of ["consume-expired-reservation", "consume-past-expiry"]) {
     test(`${id} refuses as reservation-expired, not already-consumed`, () => {
       const c = caseNamed(id);
-      expect(runCase(c, standIn(), protocol)).toEqual([]);
+      expect(runCase(c, subjects([]), protocol)).toEqual([]);
       expect(
-        runCase(expectingCode(c, "already-consumed"), standIn(), protocol),
+        runCase(expectingCode(c, "already-consumed"), subjects([]), protocol),
       ).toContain(
         'reply.payload.code: expected "already-consumed", got "reservation-expired"',
       );
@@ -181,7 +182,7 @@ describe("the independent contract cases", () => {
       leases: { w7: { expiresAtMs: number } };
     };
     given.leases.w7.expiresAtMs = c.clockMs;
-    expect(runCase({ ...c, given }, standIn(), protocol)).toEqual([]);
+    expect(runCase({ ...c, given }, subjects([]), protocol)).toEqual([]);
   });
 
   test("refuses every retired legacy route", () => {
@@ -192,7 +193,7 @@ describe("the independent contract cases", () => {
           item.request.route === `POST ${route}`,
       );
       if (!c) throw new Error(`no retired case for ${route}`);
-      expect({ route, issues: runCase(c, standIn(), protocol) }).toEqual({
+      expect({ route, issues: runCase(c, subjects([]), protocol) }).toEqual({
         route,
         issues: [],
       });
@@ -318,7 +319,7 @@ describe("the judge", () => {
 
   test("fails a grant whose stored lease is not the one the reply names", () => {
     const c = caseNamed("claim-granted");
-    const honest = standIn();
+    const honest = subjects([]);
     const observation = honest.invoke({
       route: "POST /v1/work/claim",
       clockMs: c.clockMs,

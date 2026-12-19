@@ -2,21 +2,24 @@
 // commit: its index and working tree match the commit's tree, with nothing
 // staged, changed, missing or untracked. Reads the worktree's git files and
 // the files on disk, never a process, and refuses anything it cannot read.
+// The scan captures one identity of every path it read, and its confirmation
+// rechecks that identity synchronously before the agent starts.
 import { createHash } from "node:crypto";
 import {
   closeSync,
-  constants,
   fstatSync,
   lstatSync,
-  openSync,
-  readFileSync,
   readSync,
   readdirSync,
   readlinkSync,
+  type BigIntStats,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
+import { openRegularFile, readRegular, readRegularSync } from "./bounded.ts";
+import { digestOf } from "./digest.ts";
 import type { GitObjects } from "./git-objects.ts";
+import { Malformed } from "./malformed.ts";
 import { errorName } from "./refusal.ts";
 import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
 
@@ -33,9 +36,6 @@ type Problem = { readonly ok: false; readonly problem: string };
 type TreeRead =
   | { readonly ok: true; readonly files: ReadonlyMap<string, TreeEntry> }
   | Problem;
-type IndexRead =
-  | { readonly ok: true; readonly entries: readonly IndexEntry[] }
-  | Problem;
 
 const problem = (text: string): Problem => ({ ok: false, problem: text });
 
@@ -46,33 +46,42 @@ const SYMLINK = 0o120000;
 const DIRECTORY = 0o40000;
 const FILE_MODES = new Set([0o100644, 0o100755]);
 
-/** A varint as the index version 4's prefix length writes it. */
-function varint(bytes: Buffer, cursor: { at: number }): number {
-  let value = 0;
-  let scale = 1;
-  for (;;) {
-    const byte = bytes[cursor.at++];
-    if (byte === undefined) throw new Error("the index ends early");
-    value += (byte & 0x7f) * scale;
-    if ((byte & 0x80) === 0) return value;
-    scale *= 128;
-    if (scale > 2 ** 49) throw new Error("the index entry is too large");
-  }
+/** What one path looked like when the scan verified it. */
+interface Identity {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly mode: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
 }
 
-/** The index file's bytes, or its problem. */
-function readIndexBytes(
-  path: string,
-): { readonly ok: true; readonly bytes: Buffer } | Problem {
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile())
-      return problem("has an index that is not a regular file");
-    if (stat.size > MAX_INDEX_BYTES)
-      return problem("has an index larger than this harness reads");
-    return { ok: true, bytes: readFileSync(path) };
-  } catch (error) {
-    return problem(`has no readable index (${errorName(error)})`);
+const identityOf = (stat: BigIntStats): Identity => ({
+  dev: stat.dev,
+  ino: stat.ino,
+  mode: stat.mode,
+  size: stat.size,
+  mtimeNs: stat.mtimeNs,
+  ctimeNs: stat.ctimeNs,
+});
+
+const sameIdentity = (a: Identity, b: Identity): boolean =>
+  a.dev === b.dev &&
+  a.ino === b.ino &&
+  a.mode === b.mode &&
+  a.size === b.size &&
+  a.mtimeNs === b.mtimeNs &&
+  a.ctimeNs === b.ctimeNs;
+
+/** The number of bytes a version 4 entry drops from the path before it, in git's offset encoding. */
+function stripLength(bytes: Buffer, cursor: { at: number }): number {
+  let value = -1;
+  for (;;) {
+    const byte = bytes[cursor.at++];
+    if (byte === undefined) throw new Malformed("the index ends early");
+    value = (value + 1) * 128 + (byte & 0x7f);
+    if ((byte & 0x80) === 0) return value;
+    if (value > 2 ** 40) throw new Malformed("the index entry is too large");
   }
 }
 
@@ -113,19 +122,17 @@ function indexPathV4(
   const cursor = { at };
   let strip: number;
   try {
-    strip = varint(bytes, cursor);
+    strip = stripLength(bytes, cursor);
   } catch {
     return problem("has a truncated index");
   }
   const nulAt = bytes.indexOf(0, cursor.at);
-  if (nulAt < 0 || strip > previous.length)
+  const before = Buffer.from(previous, "utf8");
+  if (nulAt < 0 || strip > before.length)
     return problem("has a truncated index");
-  const suffix = bytes.toString("utf8", cursor.at, nulAt);
-  return {
-    ok: true,
-    path: `${previous.slice(0, previous.length - strip)}${suffix}`,
-    next: nulAt + 1,
-  };
+  const kept = before.subarray(0, before.length - strip);
+  const path = Buffer.concat([kept, bytes.subarray(cursor.at, nulAt)]);
+  return { ok: true, path: path.toString("utf8"), next: nulAt + 1 };
 }
 
 /** One entry's path and the position after its padding. */
@@ -183,23 +190,40 @@ function indexEntry(
   };
 }
 
-/** The file modes and paths in the index at `path`. */
-function readIndex(path: string): IndexRead {
-  const read = readIndexBytes(path);
-  if (!read.ok) return read;
+interface IndexRead {
+  readonly ok: true;
+  readonly entries: readonly IndexEntry[];
+  readonly digest: string;
+}
+
+/** The file modes, paths and digest of the index at `path`. */
+async function readIndex(
+  path: string,
+  checkpoint?: Checkpoint,
+): Promise<IndexRead | Problem> {
+  const read = await readRegular(
+    path,
+    "the index",
+    MAX_INDEX_BYTES,
+    false,
+    checkpoint,
+  );
+  if (!read.ok) return problem(read.problem);
   const header = indexHeader(read.bytes);
   if (!header.ok) return header;
   const entries: IndexEntry[] = [];
   let at = 12;
   let previous = "";
   for (let index = 0; index < header.count; index += 1) {
+    checkPoint(checkpoint);
+    if (index > 0 && index % 128 === 0) await yieldInput();
     const step = indexEntry(read.bytes, header.version, at, previous);
     if (!step.ok) return step;
     entries.push(step.entry);
     at = step.next;
     previous = step.entry.path;
   }
-  return { ok: true, entries };
+  return { ok: true, entries, digest: digestOf(read.bytes) };
 }
 
 interface TreeStep {
@@ -223,7 +247,7 @@ function treeStep(body: Buffer, at: number, tree: string): TreeStep | Problem {
     return problem(`the tree ${tree} is malformed`);
   return {
     ok: true,
-    mode: parseInt(text, 8),
+    mode: Number.parseInt(text, 8),
     name,
     sha: body.subarray(nul + 1, nul + 21).toString("hex"),
     next: nul + 21,
@@ -268,7 +292,7 @@ async function treeEntries(
 ): Promise<TreeRead> {
   if (depth > MAX_TREE_DEPTH) return problem("the tree is nested too deep");
   checkPoint(checkpoint);
-  const read = objects.read(sha);
+  const read = objects.read(sha, checkpoint);
   if (!read.ok)
     return problem(`the tree ${sha} cannot be read (${read.problem})`);
   if (read.object === undefined) return problem(`the tree ${sha} is missing`);
@@ -313,25 +337,24 @@ const blobSha1 = (bytes: Buffer): string =>
     .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
     .digest("hex");
 
+interface FileDigest {
+  readonly digest?: string;
+  readonly problem?: string;
+  readonly identity?: Identity;
+}
+
 /** The SHA-1 of a file's bytes, read without following a symbolic link. */
 async function fileSha1(
   path: string,
+  what: string,
   checkpoint?: Checkpoint,
-): Promise<{ digest?: string; problem?: string }> {
-  let fd: number;
+): Promise<FileDigest> {
+  checkPoint(checkpoint);
+  const opened = openRegularFile(path, what, undefined, false);
+  if (!opened.ok) return { problem: opened.problem };
   try {
-    fd = openSync(
-      path,
-      constants.O_RDONLY |
-        (constants.O_NOFOLLOW ?? 0) |
-        (constants.O_NONBLOCK ?? 0),
-    );
-  } catch (error) {
-    return { problem: errorName(error) };
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return { problem: "not a regular file" };
+    const stat = opened.stat;
+    const big = fstatSync(opened.fd, { bigint: true });
     const hash = createHash("sha1");
     hash.update(`blob ${stat.size}\0`);
     const chunk = Buffer.allocUnsafe(64 * 1024);
@@ -340,18 +363,21 @@ async function fileSha1(
     for (;;) {
       if (++reads % 16 === 0) await yieldInput();
       checkPoint(checkpoint);
-      const read = readSync(fd, chunk, 0, chunk.length, null);
+      const read = readSync(opened.fd, chunk, 0, chunk.length, null);
       if (read === 0) break;
       total += read;
+      if (total > stat.size)
+        return { problem: `cannot read ${what} (it grew while read)` };
       hash.update(chunk.subarray(0, read));
     }
-    if (total !== stat.size) return { problem: "its size changed while read" };
-    return { digest: hash.digest("hex") };
+    if (total !== stat.size)
+      return { problem: `cannot read ${what} (its size changed while read)` };
+    return { digest: hash.digest("hex"), identity: identityOf(big) };
   } catch (error) {
     if (error instanceof Stopped) throw error;
-    return { problem: errorName(error) };
+    return { problem: `cannot read ${what} (${errorName(error)})` };
   } finally {
-    closeSync(fd);
+    closeSync(opened.fd);
   }
 }
 
@@ -359,10 +385,12 @@ async function fileSha1(
 function stagedProblem(
   entries: readonly IndexEntry[],
   files: ReadonlyMap<string, TreeEntry>,
+  checkpoint?: Checkpoint,
 ): string | undefined {
   if (entries.length !== files.size)
     return "does not match its checked-out commit";
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
+    if (index > 0 && index % 256 === 0) checkPoint(checkpoint);
     const expected = files.get(entry.path);
     if (expected === undefined)
       return `has ${entry.path} staged, which its checked-out commit does not hold`;
@@ -372,32 +400,32 @@ function stagedProblem(
   return undefined;
 }
 
-interface Walk {
-  readonly byPath: ReadonlyMap<string, IndexEntry>;
-  readonly seen: Set<string>;
-  readonly stack: { readonly dir: string; readonly prefix: string }[];
+interface EntryCheck {
+  readonly problem?: string;
+  readonly identity?: Identity;
+  readonly target?: string;
 }
 
-/** Why a symbolic link entry differs from the file on disk, or `undefined`. */
+/** Why a symbolic link entry differs from the file on disk, or its target. */
 function symlinkProblem(
   full: string,
   path: string,
   entry: IndexEntry,
   stat: Stats,
   checkpoint?: Checkpoint,
-): string | undefined {
+): EntryCheck {
   checkPoint(checkpoint);
   if (!stat.isSymbolicLink())
-    return `has ${path} changed from its checked-out commit`;
+    return { problem: `has ${path} changed from its checked-out commit` };
   let target: string;
   try {
     target = readlinkSync(full);
   } catch (error) {
-    return `cannot read ${path} (${errorName(error)})`;
+    return { problem: `cannot read ${path} (${errorName(error)})` };
   }
   return blobSha1(Buffer.from(target, "utf8")) === entry.sha
-    ? undefined
-    : `has ${path} changed from its checked-out commit`;
+    ? { target }
+    : { problem: `has ${path} changed from its checked-out commit` };
 }
 
 /** Why a file entry differs from the file on disk, or `undefined`. */
@@ -406,20 +434,33 @@ async function fileEntryProblem(
   path: string,
   entry: IndexEntry,
   stat: Stats,
+  identity: Identity,
   checkpoint?: Checkpoint,
-): Promise<string | undefined> {
+): Promise<EntryCheck> {
   if (entry.mode === SYMLINK)
     return symlinkProblem(full, path, entry, stat, checkpoint);
   if (!FILE_MODES.has(entry.mode) || !stat.isFile())
-    return `has ${path} changed from its checked-out commit`;
+    return { problem: `has ${path} changed from its checked-out commit` };
   if (((stat.mode & 0o100) !== 0) !== (entry.mode === 0o100755))
-    return `has ${path} changed from its checked-out commit`;
-  const read = await fileSha1(full, checkpoint);
+    return { problem: `has ${path} changed from its checked-out commit` };
+  const read = await fileSha1(full, `the file ${path}`, checkpoint);
   if (read.digest === undefined)
-    return `cannot read ${path} (${read.problem ?? "unknown error"})`;
+    return {
+      problem: read.problem ?? `cannot read ${path} (unknown error)`,
+    };
+  if (read.identity === undefined || !sameIdentity(read.identity, identity))
+    return { problem: `has ${path} changed from its checked-out commit` };
   return read.digest === entry.sha
-    ? undefined
-    : `has ${path} changed from its checked-out commit`;
+    ? { identity: read.identity }
+    : { problem: `has ${path} changed from its checked-out commit` };
+}
+
+interface Walk {
+  readonly byPath: ReadonlyMap<string, IndexEntry>;
+  readonly seen: Set<string>;
+  readonly identities: Map<string, Identity>;
+  readonly links: Map<string, string>;
+  readonly stack: { readonly dir: string; readonly prefix: string }[];
 }
 
 /** Checks one directory entry of the working tree. */
@@ -435,13 +476,16 @@ async function visitEntry(
   if (path === ".git") return undefined;
   const full = join(dir, name);
   let stat: Stats;
+  let identity: Identity;
   try {
     stat = lstatSync(full);
+    identity = identityOf(lstatSync(full, { bigint: true }));
   } catch (error) {
     return `cannot read ${path} (${errorName(error)})`;
   }
   const entry = walk.byPath.get(path);
   if (stat.isDirectory()) {
+    walk.identities.set(path, identity);
     if (entry === undefined) {
       walk.stack.push({ dir: full, prefix: path });
       return undefined;
@@ -455,24 +499,54 @@ async function visitEntry(
   if (entry === undefined) return `has an untracked file ${path}`;
   if (entry.mode === GITLINK)
     return `has a file at ${path}, where its checked-out commit holds a directory`;
-  const problem = await fileEntryProblem(full, path, entry, stat, checkpoint);
-  if (problem === undefined) walk.seen.add(path);
-  return problem;
+  const checked = await fileEntryProblem(
+    full,
+    path,
+    entry,
+    stat,
+    identity,
+    checkpoint,
+  );
+  if (checked.problem !== undefined) return checked.problem;
+  walk.identities.set(path, checked.identity ?? identity);
+  if (checked.target !== undefined) walk.links.set(path, checked.target);
+  walk.seen.add(path);
+  return undefined;
 }
 
-/** Why the working tree files are not the index's, or `undefined`. */
+interface WalkResult {
+  readonly problem?: string;
+  readonly identities: ReadonlyMap<string, Identity>;
+  readonly links: ReadonlyMap<string, string>;
+}
+
+/** Why the working tree files are not the index's, and what the walk saw. */
 async function workingTreeProblem(
   workspace: string,
   entries: readonly IndexEntry[],
   checkpoint?: Checkpoint,
-): Promise<string | undefined> {
+): Promise<WalkResult> {
+  const identities = new Map<string, Identity>();
+  const links = new Map<string, string>();
   const walk: Walk = {
     byPath: new Map(entries.map((entry) => [entry.path, entry])),
     seen: new Set(),
+    identities,
+    links,
     stack: [{ dir: workspace, prefix: "" }],
   };
+  try {
+    identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
+  } catch (error) {
+    return {
+      problem: `cannot be read (${errorName(error)})`,
+      identities,
+      links,
+    };
+  }
   let visited = 0;
   while (walk.stack.length > 0) {
+    checkPoint(checkpoint);
     const at = walk.stack.pop() as {
       readonly dir: string;
       readonly prefix: string;
@@ -481,36 +555,224 @@ async function workingTreeProblem(
     try {
       names = readdirSync(at.dir);
     } catch (error) {
-      return `cannot be read (${errorName(error)})`;
+      return {
+        problem: `cannot be read (${errorName(error)})`,
+        identities,
+        links,
+      };
     }
     for (const name of names) {
       if (++visited % 32 === 0) await yieldInput();
       const found = await visitEntry(walk, at.dir, at.prefix, name, checkpoint);
-      if (found !== undefined) return found;
+      if (found !== undefined) return { problem: found, identities, links };
     }
   }
   const missing = entries.find((entry) => !walk.seen.has(entry.path));
   return missing === undefined
-    ? undefined
-    : `is missing ${missing.path} from its working tree`;
+    ? { identities, links }
+    : {
+        problem: `is missing ${missing.path} from its working tree`,
+        identities,
+        links,
+      };
 }
 
-/** Why the worktree is not exactly the checked-out commit `commit`, or `undefined`. */
-export async function worktreeProblem(
+/** What the scan verified about the working tree and its index. */
+interface WorktreeIdentity {
+  readonly indexDigest: string;
+  readonly identities: ReadonlyMap<string, Identity>;
+  readonly links: ReadonlyMap<string, string>;
+}
+
+/** A verified worktree, whose identity can be rechecked synchronously. */
+export interface WorktreeVerified {
+  /** Why the worktree is no longer the one the scan verified, or `undefined`. */
+  confirm(checkpoint?: Checkpoint): string | undefined;
+}
+
+interface ConfirmedDir {
+  readonly dir: string;
+  readonly prefix: string;
+}
+
+/** Why the index is no longer the scan's, or `undefined`. */
+function confirmIndex(
+  gitDir: string,
+  identity: WorktreeIdentity,
+  checkpoint?: Checkpoint,
+): string | undefined {
+  checkPoint(checkpoint);
+  const index = readRegularSync(
+    join(gitDir, "index"),
+    "the index",
+    MAX_INDEX_BYTES,
+    false,
+    checkpoint,
+  );
+  if (!index.ok) return index.problem;
+  return digestOf(index.bytes) === identity.indexDigest
+    ? undefined
+    : "has changed its index since it was verified";
+}
+
+/** The identity of the entry at `path` as it is now, and whether it is a directory. */
+function identityAt(path: string):
+  | {
+      readonly ok: true;
+      readonly identity: Identity;
+      readonly isDirectory: boolean;
+    }
+  | Problem {
+  try {
+    const stat = lstatSync(path, { bigint: true });
+    return {
+      ok: true,
+      identity: identityOf(stat),
+      isDirectory: stat.isDirectory(),
+    };
+  } catch (error) {
+    return problem(`cannot read ${path} (${errorName(error)})`);
+  }
+}
+
+function pathBelow(at: ConfirmedDir, name: string): string {
+  return at.prefix === "" ? name : `${at.prefix}/${name}`;
+}
+
+/** One entry's identity against the scan's, and whether it is a directory to walk. */
+function confirmEntry(
+  identity: WorktreeIdentity,
+  seen: Set<string>,
+  at: ConfirmedDir,
+  name: string,
+  checkpoint?: Checkpoint,
+): { readonly problem?: string; readonly descend?: ConfirmedDir } {
+  checkPoint(checkpoint);
+  const path = pathBelow(at, name);
+  if (path === ".git") return {};
+  const full = join(at.dir, name);
+  const read = identityAt(full);
+  if (!read.ok) return read;
+  const recorded = identity.identities.get(path);
+  if (recorded === undefined || !sameIdentity(recorded, read.identity))
+    return { problem: `has ${path} changed since it was verified` };
+  seen.add(path);
+  if (read.isDirectory) return { descend: { dir: full, prefix: path } };
+  const target = identity.links.get(path);
+  if (target === undefined) return {};
+  let link: string;
+  try {
+    link = readlinkSync(full);
+  } catch (error) {
+    return { problem: `cannot read ${path} (${errorName(error)})` };
+  }
+  return link === target
+    ? {}
+    : { problem: `has ${path} changed since it was verified` };
+}
+
+/** Why one visited directory no longer matches the scan, or `undefined`. */
+function confirmDir(
+  identity: WorktreeIdentity,
+  seen: Set<string>,
+  at: ConfirmedDir,
+  stack: ConfirmedDir[],
+  checkpoint?: Checkpoint,
+): string | undefined {
+  checkPoint(checkpoint);
+  let names: string[];
+  try {
+    names = readdirSync(at.dir);
+  } catch (error) {
+    return `cannot be read (${errorName(error)})`;
+  }
+  for (const name of names) {
+    const checked = confirmEntry(identity, seen, at, name, checkpoint);
+    if (checked.problem !== undefined) return checked.problem;
+    if (checked.descend !== undefined) stack.push(checked.descend);
+  }
+  return undefined;
+}
+
+/** Why the working tree is no longer the scan's, or `undefined`. */
+function confirmTree(
+  workspace: string,
+  identity: WorktreeIdentity,
+  checkpoint?: Checkpoint,
+): string | undefined {
+  const root = identityAt(workspace);
+  if (!root.ok) return root.problem;
+  const recorded = identity.identities.get("");
+  if (recorded === undefined || !sameIdentity(recorded, root.identity))
+    return "has changed its workspace since it was verified";
+  const seen = new Set<string>();
+  const stack: ConfirmedDir[] = [{ dir: workspace, prefix: "" }];
+  while (stack.length > 0) {
+    const at = stack.pop();
+    if (at === undefined) break;
+    const changed = confirmDir(identity, seen, at, stack, checkpoint);
+    if (changed !== undefined) return changed;
+  }
+  const missing = [...identity.identities.keys()].find(
+    (path) => path !== "" && !seen.has(path),
+  );
+  return missing === undefined
+    ? undefined
+    : `is missing ${missing} since it was verified`;
+}
+
+/** The tree the commit `commit` names, or the problem. */
+function treeOf(
+  objects: GitObjects,
+  commit: string,
+  checkpoint?: Checkpoint,
+): { readonly ok: true; readonly tree: string } | Problem {
+  const read = objects.read(commit, checkpoint);
+  if (!read.ok)
+    return problem(
+      `cannot read the checked-out commit ${commit} (${read.problem})`,
+    );
+  if (read.object?.type !== "commit")
+    return problem(
+      `has a ${read.object?.type ?? "missing object"} at the checked-out commit ${commit}, not a commit`,
+    );
+  const tree = treeShaOf(read.object.body);
+  return tree === undefined
+    ? problem("has a checked-out commit with no tree")
+    : { ok: true, tree };
+}
+
+/** Why the worktree is not exactly the checked-out commit `commit`, or the verified worktree. */
+export async function verifyWorktree(
   objects: GitObjects,
   workspace: string,
   gitDir: string,
-  commit: Buffer,
+  commit: string,
   checkpoint?: Checkpoint,
-): Promise<string | undefined> {
-  const tree = treeShaOf(commit);
-  if (tree === undefined) return "has a checked-out commit with no tree";
-  const files = await treeEntries(objects, tree, "", 0, checkpoint);
-  if (!files.ok) return `cannot read its checked-out commit (${files.problem})`;
+): Promise<{ readonly ok: true; readonly value: WorktreeVerified } | Problem> {
+  const named = treeOf(objects, commit, checkpoint);
+  if (!named.ok) return named;
+  const files = await treeEntries(objects, named.tree, "", 0, checkpoint);
+  if (!files.ok)
+    return problem(`cannot read its checked-out commit (${files.problem})`);
   checkPoint(checkpoint);
-  const index = readIndex(join(gitDir, "index"));
-  if (!index.ok) return index.problem;
-  const staged = stagedProblem(index.entries, files.files);
-  if (staged !== undefined) return staged;
-  return workingTreeProblem(workspace, index.entries, checkpoint);
+  const index = await readIndex(join(gitDir, "index"), checkpoint);
+  if (!index.ok) return index;
+  const staged = stagedProblem(index.entries, files.files, checkpoint);
+  if (staged !== undefined) return problem(staged);
+  const walked = await workingTreeProblem(workspace, index.entries, checkpoint);
+  if (walked.problem !== undefined) return problem(walked.problem);
+  const identity: WorktreeIdentity = {
+    indexDigest: index.digest,
+    identities: walked.identities,
+    links: walked.links,
+  };
+  return {
+    ok: true,
+    value: {
+      confirm: (at) =>
+        confirmIndex(gitDir, identity, at) ??
+        confirmTree(workspace, identity, at),
+    },
+  };
 }

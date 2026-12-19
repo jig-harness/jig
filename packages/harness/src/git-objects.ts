@@ -3,19 +3,14 @@
 // points at. Reads the worktree's own repository files, loose objects and
 // pack index and files, never a process; a delta is followed to its base,
 // and a missing, corrupt or unreadable object is a refusal.
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-  statSync,
-} from "node:fs";
+import { closeSync, readSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { constants as zlib, inflateSync } from "node:zlib";
+import { openRegularFile, readRegularSync } from "./bounded.ts";
 import { errorName } from "./refusal.ts";
+import { Malformed } from "./malformed.ts";
+import { type Checkpoint, checkPoint, Stopped } from "./time.ts";
 
 export type GitObjectType = "commit" | "tree" | "blob" | "tag";
 
@@ -38,6 +33,8 @@ const failed = (problem: string): ObjectRead => ({ ok: false, problem });
 const MAX_OBJECT_BYTES = 64 << 20;
 /** A pack index a check reads is no larger than this. */
 const MAX_INDEX_BYTES = 64 << 20;
+/** No pack file a check opens is larger than this. */
+const MAX_PACK_BYTES = 64 * 1024 ** 3;
 /** A delta chain longer than this is refused rather than followed. */
 const MAX_DEPTH = 64;
 /** The pack index's own magic for version 2. */
@@ -83,9 +80,11 @@ function readAt(
   buffer: Buffer,
   length: number,
   position: number,
+  checkpoint?: Checkpoint,
 ): number {
   let got = 0;
   while (got < length) {
+    checkPoint(checkpoint);
     const read = readSync(fd, buffer, got, length - got, position + got);
     if (read === 0) break;
     got += read;
@@ -105,7 +104,7 @@ function inflatePacked(chunk: Buffer, size: number): Buffer {
     if (!overflowed(error)) throw error;
   }
   if (out === undefined || out.length > size)
-    throw new Error("the packed object is larger than its header says");
+    throw new Malformed("the packed object is larger than its header says");
   return out;
 }
 
@@ -115,20 +114,22 @@ function inflateFrom(
   start: number,
   end: number,
   size: number,
+  checkpoint?: Checkpoint,
 ): Buffer {
-  if (start >= end) throw new Error("the packed object is empty");
+  if (start >= end) throw new Malformed("the packed object is empty");
   let length = 4096;
   for (;;) {
+    checkPoint(checkpoint);
     const at = Math.min(start + length, end);
     const chunk = Buffer.allocUnsafe(at - start);
-    const got = readAt(fd, chunk, chunk.length, start);
+    const got = readAt(fd, chunk, chunk.length, start, checkpoint);
     const out = inflatePacked(chunk.subarray(0, got), size);
     if (out.length === size) return out;
     if (got < chunk.length || at >= end)
-      throw new Error("the packed object is not complete");
+      throw new Malformed("the packed object is not complete");
     length *= 2;
     if (length > MAX_OBJECT_BYTES * 2)
-      throw new Error("the packed object is too large");
+      throw new Malformed("the packed object is too large");
   }
 }
 
@@ -156,23 +157,17 @@ function splitObject(sha: string, inflated: Buffer): ObjectRead {
 /** The bytes of the pack index at `path`, or its problem. */
 function readIndexFile(
   path: string,
+  name: string,
+  checkpoint?: Checkpoint,
 ): { readonly ok: true; readonly bytes: Buffer } | Problem {
-  try {
-    const stat = statSync(path);
-    if (!stat.isFile()) return problem("is not a regular file");
-    if (stat.size > MAX_INDEX_BYTES)
-      return problem("is larger than this harness reads");
-    const fd = openSync(path, constants.O_RDONLY);
-    try {
-      const bytes = Buffer.allocUnsafe(stat.size);
-      const got = readAt(fd, bytes, stat.size, 0);
-      return { ok: true, bytes: bytes.subarray(0, got) };
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    return problem(errorName(error));
-  }
+  const read = readRegularSync(
+    path,
+    `the pack index ${name}`,
+    MAX_INDEX_BYTES,
+    false,
+    checkpoint,
+  );
+  return read.ok ? { ok: true, bytes: read.bytes } : problem(read.problem);
 }
 
 interface IndexShape {
@@ -209,7 +204,7 @@ function fanoutRange(
 ):
   | { readonly ok: true; readonly low: number; readonly high: number }
   | Problem {
-  const first = parseInt(sha.slice(0, 2), 16);
+  const first = Number.parseInt(sha.slice(0, 2), 16);
   const low =
     first === 0 ? 0 : bytes.readUInt32BE(shape.fanoutAt + (first - 1) * 4);
   const high = bytes.readUInt32BE(shape.fanoutAt + first * 4);
@@ -286,11 +281,11 @@ function deltaVarint(delta: Buffer, cursor: { at: number }): number {
   let scale = 1;
   for (;;) {
     const byte = delta[cursor.at++];
-    if (byte === undefined) throw new Error("the delta ends early");
+    if (byte === undefined) throw new Malformed("the delta ends early");
     value += (byte & 0x7f) * scale;
     if ((byte & 0x80) === 0) return value;
     scale *= 128;
-    if (scale > 2 ** 49) throw new Error("the delta is too large");
+    if (scale > 2 ** 49) throw new Malformed("the delta is too large");
   }
 }
 
@@ -315,7 +310,7 @@ function copySpan(
   if ((command & 0x10) !== 0) length += next();
   if ((command & 0x20) !== 0) length += next() * 2 ** 8;
   if ((command & 0x40) !== 0) length += next() * 2 ** 16;
-  if (cursor.at > delta.length) throw new Error("the delta ends early");
+  if (cursor.at > delta.length) throw new Malformed("the delta ends early");
   return {
     span: { offset, length: length === 0 ? 0x10000 : length },
     at: cursor.at,
@@ -335,7 +330,7 @@ function copyDelta(
   cursor.at = copied.at;
   const { offset, length } = copied.span;
   if (offset + length > base.length || written + length > out.length)
-    throw new Error("the delta copies past its bounds");
+    throw new Malformed("the delta copies past its bounds");
   base.copy(out, written, offset, offset + length);
   return written + length;
 }
@@ -349,7 +344,7 @@ function insertDelta(
   written: number,
 ): number {
   if (cursor.at + command > delta.length || written + command > out.length)
-    throw new Error("the delta inserts past its bounds");
+    throw new Malformed("the delta inserts past its bounds");
   delta.copy(out, written, cursor.at, cursor.at + command);
   cursor.at += command;
   return written + command;
@@ -369,7 +364,7 @@ function writeDelta(
       written = copyDelta(base, delta, cursor, command, out, written);
     else if (command !== 0)
       written = insertDelta(delta, cursor, command, out, written);
-    else throw new Error("the delta has an empty instruction");
+    else throw new Malformed("the delta has an empty instruction");
   }
   return written;
 }
@@ -380,12 +375,12 @@ function applyDelta(base: Buffer, delta: Buffer): Buffer {
   const source = deltaVarint(delta, cursor);
   const target = deltaVarint(delta, cursor);
   if (source !== base.length)
-    throw new Error("the delta's base does not fit its source size");
-  if (target > MAX_OBJECT_BYTES) throw new Error("the delta is too large");
+    throw new Malformed("the delta's base does not fit its source size");
+  if (target > MAX_OBJECT_BYTES) throw new Malformed("the delta is too large");
   const out = Buffer.allocUnsafe(target);
   const written = writeDelta(base, delta, cursor, out);
   if (written !== target)
-    throw new Error("the delta writes other than its target size");
+    throw new Malformed("the delta writes other than its target size");
   return out;
 }
 
@@ -425,11 +420,12 @@ function readPackHead(
   fd: number,
   offset: number,
   end: number,
+  checkpoint?: Checkpoint,
 ): { readonly ok: true; readonly head: PackHead } | Problem {
   if (offset < 12 || offset >= end)
     return problem("a pack offset lies outside its pack");
   const bytes = Buffer.allocUnsafe(32);
-  const got = readAt(fd, bytes, Math.min(32, end - offset), offset);
+  const got = readAt(fd, bytes, Math.min(32, end - offset), offset, checkpoint);
   return parsePackHead(bytes, got);
 }
 
@@ -462,18 +458,19 @@ export class GitObjects {
   }
 
   /** The object named `sha`, or `undefined` when the repository holds none. */
-  read(sha: string): ObjectRead {
+  read(sha: string, checkpoint?: Checkpoint): ObjectRead {
     const known = this.#objects.get(sha);
     if (known !== undefined) return known;
-    const read = this.#read(sha, 0);
+    const read = this.#read(sha, 0, checkpoint);
     if (read.ok) this.#objects.set(sha, read);
     return read;
   }
 
   /** The pack index file names in the repository, sorted, or the reason none can be read. */
-  #indexNames():
-    | { readonly ok: true; readonly names: readonly string[] }
-    | Problem {
+  #indexNames(
+    checkpoint?: Checkpoint,
+  ): { readonly ok: true; readonly names: readonly string[] } | Problem {
+    checkPoint(checkpoint);
     try {
       const names = readdirSync(join(this.#commonDir, "objects", "pack"))
         .filter((name) => name.endsWith(".idx"))
@@ -489,34 +486,45 @@ export class GitObjects {
   #indexBytes(
     index: string,
     name: string,
+    checkpoint?: Checkpoint,
   ): { readonly ok: true; readonly bytes: Buffer } | Problem {
     const known = this.#indexes.get(index);
     if (known !== undefined) return { ok: true, bytes: known };
-    const read = readIndexFile(index);
-    if (!read.ok)
-      return problem(`the pack index ${name} cannot be read (${read.problem})`);
+    const read = readIndexFile(index, name, checkpoint);
+    if (!read.ok) return read;
     this.#indexes.set(index, read.bytes);
     return read;
   }
 
   /** The object `sha` in the pack index `name`, or `undefined` when it is in another. */
-  #inPack(name: string, sha: string, depth: number): ObjectRead | undefined {
+  #inPack(
+    name: string,
+    sha: string,
+    depth: number,
+    checkpoint?: Checkpoint,
+  ): ObjectRead | undefined {
     const index = join(this.#commonDir, "objects", "pack", name);
-    const bytes = this.#indexBytes(index, name);
+    const bytes = this.#indexBytes(index, name, checkpoint);
     if (!bytes.ok) return failed(bytes.problem);
     const found = offsetInIndex(bytes.bytes, sha);
     if (!found.ok)
       return failed(`the pack index ${name} cannot be read (${found.problem})`);
     if (found.offset === undefined) return undefined;
-    return this.#packed(`${index.slice(0, -4)}.pack`, found.offset, depth);
+    return this.#packed(
+      `${index.slice(0, -4)}.pack`,
+      found.offset,
+      depth,
+      checkpoint,
+    );
   }
 
-  #read(sha: string, depth: number): ObjectRead {
+  #read(sha: string, depth: number, checkpoint?: Checkpoint): ObjectRead {
+    checkPoint(checkpoint);
     if (depth > MAX_DEPTH)
       return failed("a delta chain is longer than this harness follows");
     if (!/^[0-9a-f]{40}$/.test(sha))
       return failed(`the object name ${sha} is not a commit name`);
-    const found = this.#locate(sha, depth);
+    const found = this.#locate(sha, depth, checkpoint);
     if (!found.ok || found.object === undefined) return found;
     const actual = gitObjectSha(found.object.type, found.object.body);
     return actual === sha
@@ -524,72 +532,61 @@ export class GitObjects {
       : failed(`the object ${sha} is corrupt (its bytes are ${actual})`);
   }
 
-  #locate(sha: string, depth: number): ObjectRead {
-    const loose = this.#loose(sha);
+  #locate(sha: string, depth: number, checkpoint?: Checkpoint): ObjectRead {
+    checkPoint(checkpoint);
+    const loose = this.#loose(sha, checkpoint);
     if (loose !== undefined) return loose;
-    const indexes = this.#indexNames();
+    const indexes = this.#indexNames(checkpoint);
     if (!indexes.ok) return failed(indexes.problem);
     for (const name of indexes.names) {
-      const found = this.#inPack(name, sha, depth);
+      const found = this.#inPack(name, sha, depth, checkpoint);
       if (found !== undefined) return found;
     }
     return okObject(undefined);
   }
 
   /** A loose object of `sha`, or `undefined` when the repository holds none. */
-  #loose(sha: string): ObjectRead | undefined {
-    let fd: number;
+  #loose(sha: string, checkpoint?: Checkpoint): ObjectRead | undefined {
     const path = join(
       this.#commonDir,
       "objects",
       sha.slice(0, 2),
       sha.slice(2),
     );
+    const read = readRegularSync(
+      path,
+      `the loose object ${sha}`,
+      MAX_OBJECT_BYTES,
+      false,
+      checkpoint,
+    );
+    if (!read.ok)
+      return read.missing === true ? undefined : failed(read.problem);
+    let inflated: Buffer;
     try {
-      fd = openSync(
-        path,
-        constants.O_RDONLY |
-          (constants.O_NOFOLLOW ?? 0) |
-          (constants.O_NONBLOCK ?? 0),
-      );
+      inflated = inflateSync(read.bytes, {
+        maxOutputLength: MAX_OBJECT_BYTES + 64,
+      });
     } catch (error) {
-      if (errorName(error) === "ENOENT") return undefined;
-      return failed(`the object ${sha} cannot be read (${errorName(error)})`);
-    }
-    try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile())
-        return failed(`the loose object ${sha} is not a regular file`);
-      if (stat.size > MAX_OBJECT_BYTES)
+      if (overflowed(error))
         return failed(
           `the object ${sha} is larger than ${MAX_OBJECT_BYTES} bytes`,
         );
-      const compressed = Buffer.allocUnsafe(stat.size);
-      const got = readAt(fd, compressed, stat.size, 0);
-      let inflated: Buffer;
-      try {
-        inflated = inflateSync(compressed.subarray(0, got), {
-          maxOutputLength: MAX_OBJECT_BYTES + 64,
-        });
-      } catch (error) {
-        if (overflowed(error))
-          return failed(
-            `the object ${sha} is larger than ${MAX_OBJECT_BYTES} bytes`,
-          );
-        return failed(
-          `the object ${sha} is not readable as a git object (${problemOf(error)})`,
-        );
-      }
-      return splitObject(sha, inflated);
-    } catch (error) {
-      return failed(`the object ${sha} cannot be read (${problemOf(error)})`);
-    } finally {
-      closeSync(fd);
+      return failed(
+        `the object ${sha} is not readable as a git object (${problemOf(error)})`,
+      );
     }
+    return splitObject(sha, inflated);
   }
 
   /** A delta entry's base object, its kind and bytes, or the problem. */
-  #base(base: ObjectRead, delta: Buffer, missing: string): ObjectRead {
+  #base(
+    base: ObjectRead,
+    delta: Buffer,
+    missing: string,
+    checkpoint?: Checkpoint,
+  ): ObjectRead {
+    checkPoint(checkpoint);
     if (!base.ok) return base;
     if (base.object === undefined) return failed(missing);
     try {
@@ -598,6 +595,7 @@ export class GitObjects {
         body: applyDelta(base.object.body, delta),
       });
     } catch (error) {
+      if (error instanceof Stopped) throw error;
       return failed(`a pack delta cannot be applied (${problemOf(error)})`);
     }
   }
@@ -610,12 +608,23 @@ export class GitObjects {
     end: number,
     head: PackHead,
     depth: number,
+    checkpoint?: Checkpoint,
   ): ObjectRead {
     const base = offsetDelta(head);
     if (!base.ok) return failed(base.problem);
-    const delta = inflateFrom(fd, offset + base.at, end, head.size);
-    const found = this.#packed(pack, offset - base.distance, depth + 1);
-    return this.#base(found, delta, "a pack delta's base is missing");
+    const delta = inflateFrom(fd, offset + base.at, end, head.size, checkpoint);
+    const found = this.#packed(
+      pack,
+      offset - base.distance,
+      depth + 1,
+      checkpoint,
+    );
+    return this.#base(
+      found,
+      delta,
+      "a pack delta's base is missing",
+      checkpoint,
+    );
   }
 
   /** A REF_DELTA entry of the open pack `fd`. */
@@ -625,44 +634,70 @@ export class GitObjects {
     end: number,
     head: PackHead,
     depth: number,
+    checkpoint?: Checkpoint,
   ): ObjectRead {
     if (head.at + 20 > head.got) return failed("a pack delta has no base name");
     const baseSha = head.bytes.subarray(head.at, head.at + 20).toString("hex");
-    const delta = inflateFrom(fd, offset + head.at + 20, end, head.size);
-    const found = this.#read(baseSha, depth + 1);
+    const delta = inflateFrom(
+      fd,
+      offset + head.at + 20,
+      end,
+      head.size,
+      checkpoint,
+    );
+    const found = this.#read(baseSha, depth + 1, checkpoint);
     return this.#base(
       found,
       delta,
       `a pack delta's base ${baseSha} is missing`,
+      checkpoint,
     );
   }
 
   /** The object at `offset` in the pack at `pack`, its delta followed to its base. */
-  #packed(pack: string, offset: number, depth: number): ObjectRead {
+  #packed(
+    pack: string,
+    offset: number,
+    depth: number,
+    checkpoint?: Checkpoint,
+  ): ObjectRead {
+    checkPoint(checkpoint);
     if (depth > MAX_DEPTH)
       return failed("a delta chain is longer than this harness follows");
-    let fd: number;
+    const opened = openRegularFile(pack, "the pack", MAX_PACK_BYTES, false);
+    if (!opened.ok) return failed(opened.problem);
+    const fd = opened.fd;
     try {
-      fd = openSync(pack, constants.O_RDONLY);
-    } catch (error) {
-      return failed(`the pack cannot be read (${errorName(error)})`);
-    }
-    try {
-      const end = fstatSync(fd).size;
-      const parsed = readPackHead(fd, offset, end);
+      const end = opened.stat.size;
+      const parsed = readPackHead(fd, offset, end, checkpoint);
       if (!parsed.ok) return failed(parsed.problem);
       const simple = TYPES[parsed.head.kind];
       if (simple !== undefined)
         return okObject({
           type: simple,
-          body: inflateFrom(fd, offset + parsed.head.at, end, parsed.head.size),
+          body: inflateFrom(
+            fd,
+            offset + parsed.head.at,
+            end,
+            parsed.head.size,
+            checkpoint,
+          ),
         });
       if (parsed.head.kind === 6)
-        return this.#offsetDelta(fd, pack, offset, end, parsed.head, depth);
+        return this.#offsetDelta(
+          fd,
+          pack,
+          offset,
+          end,
+          parsed.head,
+          depth,
+          checkpoint,
+        );
       if (parsed.head.kind === 7)
-        return this.#refDelta(fd, offset, end, parsed.head, depth);
+        return this.#refDelta(fd, offset, end, parsed.head, depth, checkpoint);
       return failed(`a pack entry has an unknown kind ${parsed.head.kind}`);
     } catch (error) {
+      if (error instanceof Stopped) throw error;
       return failed(`the pack cannot be read (${problemOf(error)})`);
     } finally {
       closeSync(fd);

@@ -23,6 +23,12 @@ export class Stopped extends Error {
   }
 }
 
+/** The ending a scan was stopped with; any other error is thrown again. */
+export function endingOf(error: unknown): Ending {
+  if (error instanceof Stopped) return error.ending;
+  throw error;
+}
+
 /** Stops the current scan when `checkpoint` returns an ending. */
 export const checkPoint = (checkpoint?: Checkpoint): void => {
   const ending = checkpoint?.();

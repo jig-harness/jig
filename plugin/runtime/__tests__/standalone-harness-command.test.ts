@@ -54,16 +54,24 @@ describe("the command line", () => {
   test.each<[string, string[], string[], string[]]>([
     [
       "the launcher's options from the harness's arguments",
-      ["--require", "a.b,c.d", "--require=e.f", "--", "run", "--", "--harness"],
+      [
+        "--operation",
+        "a.b,c.d",
+        "--operation=e.f",
+        "--",
+        "run",
+        "--",
+        "--harness",
+      ],
       ["a.b", "c.d", "e.f"],
       ["run", "--", "--harness"],
     ],
     ["a line of harness arguments alone", ["--", "run"], [], ["run"]],
     [
       "a line whose separator Bun kept",
-      ["run", "--", "--require"],
+      ["run", "--", "--operation"],
       [],
-      ["run", "--", "--require"],
+      ["run", "--", "--operation"],
     ],
   ])("reads %s", (_what, argv, required, args) => {
     expect(parseLaunch(argv)).toEqual({ ok: true, value: { required, args } });
@@ -82,18 +90,18 @@ describe("the command line", () => {
 
   test.each([
     ["nothing", []],
-    ["no harness arguments", ["--require", "a.b", "--"]],
-    ["options and no --", ["--require", "a.b"]],
+    ["no harness arguments", ["--operation", "a.b", "--"]],
+    ["options and no --", ["--operation", "a.b"]],
     ["an option the launcher does not have", ["--shell", "sh", "--", "run"]],
-    ["an argument among its options", ["--require", "a.b", "x", "--", "run"]],
+    ["an argument among its options", ["--operation", "a.b", "x", "--", "run"]],
     ["a harness without its digest", [...named.slice(2).flat(), "--", "run"]],
     ["two harnesses", [...named.flat(), "--harness", "/i", "--", "run"]],
     [
       "a digest that is none",
       [...named.flat().map((v) => (v === digest ? "x" : v)), "--", "run"],
     ],
-    ["an empty operation", ["--require", "a.b,,c.d", "--", "run"]],
-    ["an operation that is none", ["--require", "RUN", "--", "run"]],
+    ["an empty operation", ["--operation", "a.b,,c.d", "--", "run"]],
+    ["an operation that is none", ["--operation", "RUN", "--", "run"]],
   ])("with %s is malformed", (_what, argv) => {
     expect(parseLaunch(argv)).toMatchObject({
       ok: false,
@@ -123,7 +131,7 @@ describe.skipIf(ON_WINDOWS)("the command", () => {
   test("gives the harness's output, diagnostics and exit code apart", () => {
     const home = install();
     const result = command(home, [
-      "--require",
+      "--operation",
       "harness.handshake",
       "--",
       "run",
@@ -214,7 +222,7 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
 
   test("exits 2 with its usage for a malformed command line", () => {
     const home = install();
-    const result = command(home, ["--require", "harness.handshake"]);
+    const result = command(home, ["--operation", "harness.handshake"]);
     expectSpawnExit(result, 2);
     expect(result.stdout.toString()).toBe("");
     expect(result.stderr.toString()).toMatch(

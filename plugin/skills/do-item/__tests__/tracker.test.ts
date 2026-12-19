@@ -25,6 +25,19 @@ import { processTable } from "../../../shared/process-table.ts";
 import { expectSpawnExited } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 /**
+ * The pid a process writes to `path`, or 0 when none is there within `ms`.
+ * The file exists before it holds the pid, so the wait is for the pid.
+ */
+async function pidWrittenTo(path: string, ms: number): Promise<number> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const pid = existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
+    if (pid > 0 || Date.now() >= deadline) return pid;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
  * Whether a process has ended within `ms`: gone from the process table, or
  * a zombie, which a host whose PID 1 does not reap leaves behind after a
  * successful kill.
@@ -185,10 +198,7 @@ describe("Linear transport", () => {
       let pid = 0,
         started = 0;
       const cancelling = (async () => {
-        const deadline = Date.now() + 15_000;
-        while (!existsSync(ready) && Date.now() < deadline)
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        pid = Number(readFileSync(ready, "utf8"));
+        pid = await pidWrittenTo(ready, 15_000);
         started = Date.now();
         controller.abort(new Error("deadline"));
       })();
@@ -281,10 +291,7 @@ describe("Linear transport", () => {
         stderr: "pipe",
       });
       try {
-        const deadline = Date.now() + 15_000;
-        while (!existsSync(pidFile) && Date.now() < deadline)
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        const pid = Number(readFileSync(pidFile, "utf8"));
+        const pid = await pidWrittenTo(pidFile, 15_000);
         expect(pid).toBeGreaterThan(0);
         if (mode === "file") writeFileSync(request, "stop");
         else child.kill("SIGTERM");

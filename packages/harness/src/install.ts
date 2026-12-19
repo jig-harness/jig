@@ -199,7 +199,9 @@ function holdsRelease(
   caller: Caller,
 ): boolean {
   const manifest = readTrusted(join(target, "manifest.json"), "-", caller);
-  const program = withTrusted(join(target, "jig"), "-", caller, digestOfOpen);
+  const program = withTrusted(join(target, "jig"), "-", caller, (fd) =>
+    digestOfOpen(fd),
+  );
   return (
     manifest.ok &&
     manifest.value.equals(release.bytes) &&

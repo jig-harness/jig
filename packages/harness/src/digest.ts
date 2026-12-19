@@ -3,6 +3,7 @@
 // whitespace), the form a release signature covers.
 import { createHash } from "node:crypto";
 import { readSync } from "node:fs";
+import { type Checkpoint, checkPoint } from "./time.ts";
 
 export const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
@@ -15,10 +16,11 @@ export const hexOf = (digest: string): string => digest.slice("sha256:".length);
 const READ_SIZE = 1 << 20;
 
 /** The digest of everything in the open file, read in pieces. */
-export function digestOfOpen(fd: number): string {
+export function digestOfOpen(fd: number, checkpoint?: Checkpoint): string {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(READ_SIZE);
   for (let at = 0; ; ) {
+    checkPoint(checkpoint);
     const size = readSync(fd, buffer, 0, buffer.length, at);
     if (size === 0) return `sha256:${hash.digest("hex")}`;
     hash.update(buffer.subarray(0, size));

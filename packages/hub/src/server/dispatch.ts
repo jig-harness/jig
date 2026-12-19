@@ -476,6 +476,7 @@ async function runRequest(
     context.now(),
     timeoutMs,
     async (scope) => {
+      correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
       const { request, prepared } = await authenticateRequest(
         context,
         listener,

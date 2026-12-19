@@ -270,7 +270,7 @@ nothing to install. The plugin carries the launcher that will start it:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
-  <plugin>/runtime/standalone-harness.ts [--require <operation,...>] -- <harness arguments...>
+  <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
 - **How it finds the program.** Through the installation record the harness's
@@ -287,11 +287,11 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   record, the signed release manifest and the program belong to this user or
   the administrator and nobody else can write to those files; that every
   folder above them belongs to this user or the administrator and cannot be
-  written by its group or everyone, unless an ancestor above it cannot be
-  entered by them at all (a sticky folder protects the entries inside it);
+  written by its group or everyone (a sticky folder protects the entries
+  inside it);
   that they lie outside every checkout and outside the folder it is started
   in; that the signature and the digests match; that the release has this
-  platform and every operation that the plugin and `--require` need. Then it
+  platform and every operation that the plugin and `--operation` need. Then it
   asks the program to confirm the same. The program's digest and the folders
   above it are checked again right before it is started.
 - **What the folders above it need.** The installer keeps the harness's own

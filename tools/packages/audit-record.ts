@@ -10,6 +10,7 @@ import { swallow } from "../../plugin/shared/errors.ts";
 import type { Evidence } from "./evidence.ts";
 import { AUDIT_PRODUCER_ENV, AUDIT_RESULTS_ENV } from "./audit-env.ts";
 import { type EvidenceKey, keyId } from "./select.ts";
+import type { TaskExecution } from "./turbo.ts";
 
 export { AUDIT_PRODUCER_ENV, AUDIT_RESULTS_ENV };
 
@@ -44,8 +45,9 @@ function isTurboSummary(finding: Finding): boolean {
 
 /**
  * Whether a task ran and recorded its own failure: a package task exits
- * non-zero only after writing a failed record, so only such a record explains
- * a non-zero turbo exit. A task with no record explains nothing.
+ * non-zero only after writing a failed record, so such a record explains a
+ * non-zero turbo exit. A task with no record explains nothing unless turbo's
+ * run summary shows that it failed.
  */
 function isFailedRun(record: Evidence): boolean {
   return record.status !== "passed";
@@ -132,6 +134,76 @@ function collectUnpassedRequired(
   }
 }
 
+/** A task turbo's run summary shows failing is a failed task, required or not. */
+function collectFailedExecutions(input: PackageRun, add: AddFailure): void {
+  if (input.ranStatus === 0) return;
+  for (const execution of input.executions ?? [])
+    if (execution.failed)
+      add({
+        package: execution.package,
+        task: execution.task,
+        rule: "task-failed",
+        problem: `${keyId(execution)} failed in turbo's run (its execution exited non-zero)`,
+      });
+}
+
+/** The ids of the tasks that failed: by a failed record or by a failed execution. */
+function failedTaskIds(input: PackageRun): Set<string> {
+  return new Set([
+    ...input.evidence.filter(isFailedRun).map((e) => keyId(e)),
+    ...(input.executions ?? []).filter((e) => e.failed).map((e) => keyId(e)),
+  ]);
+}
+
+/** Whether a failed task is among the planned dependencies, direct or not, of `id`. */
+function dependsOnFailure(
+  id: string,
+  failed: ReadonlySet<string>,
+  dependencies: PackageRun["dependencies"],
+): boolean {
+  const seen = new Set<string>();
+  const pending = [...(dependencies?.[id] ?? [])];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (failed.has(next)) return true;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    pending.push(...(dependencies?.[next] ?? []));
+  }
+  return false;
+}
+
+/**
+ * Required tasks whose outcome the run cannot show: no evidence record and no
+ * execution result. A task turbo never started because a dependency failed is
+ * explained by that failure; a task it started whose result is unreadable is
+ * not. Without readable executions a missing record is always a gap.
+ */
+function collectUnshownRequired(
+  input: PackageRun,
+  unparsed: Set<string>,
+): void {
+  if (input.ranStatus === 0) return;
+  const { executions } = input;
+  const shown = new Set([
+    ...input.evidence.map((e) => keyId(e)),
+    ...(executions ?? [])
+      .filter((e) => e.failed !== undefined)
+      .map((e) => keyId(e)),
+  ]);
+  const failed = failedTaskIds(input);
+  const skipped = (id: string): boolean =>
+    executions !== undefined &&
+    !executions.some((e) => keyId(e) === id) &&
+    dependsOnFailure(id, failed, input.dependencies);
+  for (const key of input.required) {
+    const id = keyId(key);
+    if (shown.has(id) || skipped(id)) continue;
+    unparsed.add(
+      `${id} has no evidence record and no execution result (turbo exited ${input.ranStatus})`,
+    );
+  }
+}
+
 /**
  * Derive failed `{ package, task }` entries from a package-check run's
  * findings, evidence records and required task list.
@@ -148,13 +220,22 @@ interface PackageRun {
   evidence: readonly Evidence[];
   required: readonly EvidenceKey[];
   ranStatus: number;
+  /**
+   * How each task turbo started ended, from its run summary; undefined when the
+   * summary was not read, so a task with no record has no result to show.
+   */
+  executions?: readonly TaskExecution[] | undefined;
+  /** The task ids each planned task depends on, by task id. */
+  dependencies?: Readonly<Record<string, readonly string[]>>;
 }
 
 /**
  * The failed tasks of a package-check run, and the task failures it reported
  * that no task could be read from: each of those is a failure the audit cannot
  * compare, so it is recorded rather than dropped. Turbo's exit summary is one
- * of them unless a task's failed record explains the non-zero exit.
+ * of them unless a task's failed record or failed execution explains the
+ * non-zero exit, and a required task whose outcome the run cannot show is
+ * another.
  */
 export function extractPackageRun(input: PackageRun): {
   packages: PackageTaskFailure[];
@@ -177,8 +258,14 @@ export function extractPackageRun(input: PackageRun): {
     if ("unparsed" in failure) unparsed.add(failure.unparsed);
     else add(failure);
   }
+  collectFailedExecutions(input, add);
   collectUnpassedRequired(input.evidence, input.required, input.ranStatus, add);
-  if (input.ranStatus !== 0 && !input.evidence.some(isFailedRun)) {
+  collectUnshownRequired(input, unparsed);
+  if (
+    input.ranStatus !== 0 &&
+    !input.evidence.some(isFailedRun) &&
+    !input.executions?.some((e) => e.failed)
+  ) {
     const summary = summaries[0] ?? turboFailedFinding(input.ranStatus);
     unparsed.add(`${summary.rule}: ${summary.problem}`);
   }

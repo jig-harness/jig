@@ -1,13 +1,12 @@
 // Scope: what an order needs before anything is started for it: an operation
 // this release offers, time left, places of its own, evidence that is still
-// what the dispatcher froze, an installed tool that runs its model, and agent
-// plugins that are still the tested ones.
+// what the dispatcher froze, and an installed tool that runs its model.
+// The checks that depend on bytes on disk at launch belong to verify.ts.
 import { join } from "node:path";
 import { agentEnv } from "./agent-env.ts";
 import { checkAntigravityPolicy, probeAntigravityCli } from "./antigravity.ts";
-import { checkoutProblem } from "./checkout.ts";
 import type { Inbox } from "./inbox.ts";
-import { type Installed, managedProblem, programProblem } from "./installed.ts";
+import { type Installed, programProblem } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
 import { directoryBelow, emptyDirectoryBelow, overlaps } from "./paths.ts";
 import type { Order } from "./protocol.ts";
@@ -16,7 +15,7 @@ import { ok, type Outcome, type Refusal, refuse } from "./refusal.ts";
 import { reviewTargets, type ReviewTargets } from "./review.ts";
 import { readSnapshot, type Snapshot } from "./snapshot.ts";
 import type { WriteFrame } from "./stdout.ts";
-import { type Checkpoint, now } from "./time.ts";
+import { type Checkpoint, checkPoint, endingOf, now } from "./time.ts";
 import { TOOLS, toolFor } from "./tools.ts";
 import type { Ending } from "./watch.ts";
 
@@ -109,75 +108,71 @@ export async function prepare(
 ): Promise<Outcome<Prepared> | Ending> {
   const { installed, root } = session;
   const { execution, snapshot: delivery } = order.payload;
-  const early =
-    operationProblem(installed.manifest, order.kind) ??
-    (execution.deadlineAtMs <= now()
-      ? refuse("deadline-passed", "the order's deadline has passed")
-      : scaffoldingProblem(order));
-  if (early !== undefined) return early;
-  const snapshot = readSnapshot(root, delivery, order);
-  if (!snapshot.ok) return snapshot;
-  const targets =
-    order.kind === "review.respond"
-      ? reviewTargets(order.payload, snapshot.value)
-      : ok({ threads: [], findings: [] });
-  if (!targets.ok) return targets;
-  const tool = toolOf(order, installed);
-  if (!tool.ok) return tool;
-  const workspace = directoryBelow(
-    root,
-    execution.workspaceRef,
-    "the workspace",
-  );
-  if (!workspace.ok) return workspace;
-  const outputDir = emptyDirectoryBelow(
-    root,
-    execution.outputDir,
-    "the output directory",
-  );
-  if (!outputDir.ok) return outputDir;
-  const snapshotPath = join(root, delivery.snapshotRef);
-  const places = [workspace.value, outputDir.value];
-  if (
-    overlaps(workspace.value, outputDir.value) ||
-    places.some((dir) => overlaps(dir, snapshotPath))
-  )
-    return refuse(
-      "invalid-request",
-      "the workspace, the output directory and the snapshot are not apart",
+  try {
+    checkPoint(checkpoint);
+    const early =
+      operationProblem(installed.manifest, order.kind) ??
+      (execution.deadlineAtMs <= now()
+        ? refuse("deadline-passed", "the order's deadline has passed")
+        : scaffoldingProblem(order));
+    if (early !== undefined) return early;
+    const snapshot = readSnapshot(root, delivery, order);
+    checkPoint(checkpoint);
+    if (!snapshot.ok) return snapshot;
+    const targets =
+      order.kind === "review.respond"
+        ? reviewTargets(order.payload, snapshot.value)
+        : ok({ threads: [], findings: [] });
+    if (!targets.ok) return targets;
+    const tool = toolOf(order, installed);
+    if (!tool.ok) return tool;
+    const workspace = directoryBelow(
+      root,
+      execution.workspaceRef,
+      "the workspace",
     );
-  const policyProblem = toolPolicyPrecheck(
-    order,
-    tool.value,
-    workspace.value,
-    outputDir.value,
-    snapshotPath,
-  );
-  if (policyProblem !== undefined) return policyProblem;
-  // An order may come long after the handshake, so the plugins are read once
-  // more, last of all: the agent starts next.
-  const drift = managedProblem(installed);
-  if (drift !== undefined) return drift;
-  const checkout = await checkoutProblem(
-    workspace.value,
-    order,
-    snapshot.value,
-    installed.record.forges.map(({ host }) => host),
-    checkpoint,
-  );
-  if (checkout !== undefined) return checkout;
-  const probeProblem = await toolProbePrecheck(
-    order,
-    tool.value,
-    session,
-    checkpoint,
-  );
-  if (probeProblem !== undefined) return probeProblem;
-  return ok({
-    workspace: workspace.value,
-    outputDir: outputDir.value,
-    snapshot: snapshot.value,
-    tool: tool.value,
-    targets: targets.value,
-  });
+    if (!workspace.ok) return workspace;
+    const outputDir = emptyDirectoryBelow(
+      root,
+      execution.outputDir,
+      "the output directory",
+    );
+    if (!outputDir.ok) return outputDir;
+    const snapshotPath = join(root, delivery.snapshotRef);
+    const places = [workspace.value, outputDir.value];
+    if (
+      overlaps(workspace.value, outputDir.value) ||
+      places.some((dir) => overlaps(dir, snapshotPath))
+    )
+      return refuse(
+        "invalid-request",
+        "the workspace, the output directory and the snapshot are not apart",
+      );
+    const policyProblem = toolPolicyPrecheck(
+      order,
+      tool.value,
+      workspace.value,
+      outputDir.value,
+      snapshotPath,
+    );
+    if (policyProblem !== undefined) return policyProblem;
+    checkPoint(checkpoint);
+    const probeProblem = await toolProbePrecheck(
+      order,
+      tool.value,
+      session,
+      checkpoint,
+    );
+    if (probeProblem !== undefined) return probeProblem;
+    checkPoint(checkpoint);
+    return ok({
+      workspace: workspace.value,
+      outputDir: outputDir.value,
+      snapshot: snapshot.value,
+      tool: tool.value,
+      targets: targets.value,
+    });
+  } catch (error) {
+    return endingOf(error);
+  }
 }
