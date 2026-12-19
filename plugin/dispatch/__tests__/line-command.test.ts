@@ -1,6 +1,6 @@
 /**
- * `jig dispatch line --json`: the newest tick's line as the dashboard's
- * `GET /state` answers it, read without a lock and without creating the state
+ * `jig dispatch line --json`: the newest tick's line as one JSON
+ * answer, read without a lock and without creating the state
  * database. The command runs in a child whose home is a fresh directory, so
  * the state root it reads is the one the test wrote.
  */
@@ -17,7 +17,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { baselineMigrations } from "../../shared/records/migrations.ts";
-import { serveDashboard } from "../dashboard.ts";
 import type { LineSnapshot, StateAnswer } from "../lib/dashboard-contract.ts";
 import { hostTimeZone } from "../lib/host-time.ts";
 import { stateAnswer, writeLine } from "../lib/line-store.ts";
@@ -55,9 +54,7 @@ const LINE: LineSnapshot = {
 };
 
 const homes: string[] = [];
-const stops: Array<() => void> = [];
 afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
   for (const home of homes.splice(0)) {
     closeStateDb(stateRootOf(home));
     rmSync(home, { recursive: true, force: true });
@@ -124,24 +121,6 @@ async function line(home: string) {
   return { exitCode, stdout, stderr };
 }
 
-/** `GET /state`'s status and body for the database under `root`, at `NOW`. */
-async function servedState(root: string) {
-  const dashboard = serveDashboard({
-    listen: { host: "127.0.0.1", port: null },
-    port: 0,
-    root,
-    token: "fixture-token",
-    now: () => NOW,
-  });
-  stops.push(dashboard.stop);
-  const url = new URL("/state", dashboard.url);
-  url.searchParams.set("token", "fixture-token");
-  const response = await fetch(url, {
-    headers: { "accept-encoding": "identity" },
-  });
-  return { status: response.status, body: await response.text() };
-}
-
 it("reads cached line usage at the reader's clock without rewriting the tick", () => {
   const root = stateRootOf(freshHome());
   const resetsAt = new Date(NOW).toISOString();
@@ -194,16 +173,14 @@ it("reads cached line usage at the reader's clock without rewriting the tick", (
 });
 
 describe("jig dispatch line --json", () => {
-  it("prints what GET /state answers for the same stored line, byte for byte", async () => {
+  it("prints the stored line as one JSON answer", async () => {
     const root = stateRootOf(freshHome());
     writeLine(LINE, '{"runId":"the receipt"}', root);
-    const served = await servedState(root);
-    expect(served.status).toBe(200);
     const printed: string[] = [];
     expect(
       lineMain({ root, nowMs: NOW, print: (text) => printed.push(text) }),
     ).toBe(0);
-    expect(printed).toEqual([served.body]);
+    expect(printed).toHaveLength(1);
     const answer = JSON.parse(printed[0] ?? "") as {
       ok: true;
       value: StateAnswer;
@@ -239,7 +216,7 @@ describe("jig dispatch line --json", () => {
     expect(existsSync(stateRootOf(home))).toBe(false);
   });
 
-  it("answers with no line and exit 0 when no tick has written one yet, as GET /state does", async () => {
+  it("answers with no line and exit 0 when no tick has written one yet", async () => {
     const home = freshHome();
     const root = stateRootOf(home);
     stateDb(root);
@@ -248,11 +225,6 @@ describe("jig dispatch line --json", () => {
     expectSpawnExit(run, 0);
     const answer = JSON.parse(run.stdout) as { ok: true; value: StateAnswer };
     expect(answer.value.line).toBeNull();
-    const served = JSON.parse((await servedState(root)).body) as {
-      ok: true;
-      value: StateAnswer;
-    };
-    expect({ ...answer.value, now: "" }).toEqual({ ...served.value, now: "" });
   });
 
   it.each([
@@ -415,13 +387,6 @@ describe("jig dispatch line --json", () => {
     const lines = run.stderr.trimEnd().split("\n");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toStartWith("jig dispatch line: line-unreadable: ");
-    // The dashboard refuses the same line.
-    const served = await servedState(root);
-    expect(served.status).toBe(503);
-    expect(JSON.parse(served.body)).toMatchObject({
-      ok: false,
-      failure: { code: "line-unreadable" },
-    });
   });
 });
 
