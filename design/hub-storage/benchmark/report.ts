@@ -3,6 +3,7 @@
 // accepted the run.
 import { cpus, freemem, loadavg, release, totalmem } from "node:os";
 import { readFileSync } from "node:fs";
+import { isRecord } from "../../../lib/record.ts";
 import type { Raw } from "./layouts.ts";
 import { type Stats, stats } from "./workload.ts";
 
@@ -104,6 +105,17 @@ const settings = {
   ],
 } as const;
 
+/** Environment values with bigint pragmas as numbers, so JSON can print them. */
+function plain(value: unknown): unknown {
+  if (typeof value === "bigint") return Number(value);
+  if (Array.isArray(value)) return value.map(plain);
+  if (isRecord(value))
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, plain(entry)]),
+    );
+  return value;
+}
+
 /** Hardware, engine version, settings and the traffic mix of a run. */
 export function environment(raw: Raw, mix: Record<string, number | string>) {
   const version =
@@ -130,11 +142,7 @@ export function environment(raw: Raw, mix: Record<string, number | string>) {
     os: `${process.platform} ${release()}`,
     bun: Bun.version,
     engine: version,
-    settings: JSON.parse(
-      JSON.stringify(pragmas, (_, v) =>
-        typeof v === "bigint" ? Number(v) : v,
-      ),
-    ) as Record<string, unknown>,
+    settings: plain(pragmas),
     mix,
   };
 }

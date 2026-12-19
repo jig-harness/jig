@@ -3,6 +3,8 @@
 // SQL: every page and feed batch is judged against the state at its pinned
 // work sequence. Faults are named by kind.
 import { isDeepStrictEqual } from "node:util";
+import { isRecord, isString } from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { View } from "./layouts.ts";
 import {
   type ItemState,
@@ -134,7 +136,7 @@ function applyEvent(world: World, event: JournalEvent) {
 
 function pullSummary(world: World, n: number) {
   const p = world.items.get(pullId(n));
-  if (!p) throw new Error(`unknown pull ${n}`);
+  if (!p) throw new Defect(`unknown pull ${n}`);
   const repoId = repoSlug(pullRepo(n));
   return {
     forgeId: "fg",
@@ -162,7 +164,7 @@ function expectedBody(
   scope: Scope,
 ): Record<string, unknown> {
   const item = world.items.get(id);
-  if (!item) throw new Error(`unknown item ${id}`);
+  if (!item) throw new Defect(`unknown item ${id}`);
   const repoId = repoSlug(item.repo);
   const common = {
     workId: id,
@@ -661,4 +663,95 @@ export function expectedRows(
     id: e.id,
     body: expectedBody(world, e.id, scope),
   }));
+}
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isWindow = (value: unknown): value is Window =>
+  isRecord(value) && isNumber(value.from) && isNumber(value.to);
+const isRow = (value: unknown): value is { id: string; body: unknown } =>
+  isRecord(value) && isString(value.id);
+const isItemState = (value: unknown): value is ItemState =>
+  isRecord(value) &&
+  isString(value.id) &&
+  (value.kind === "issue" || value.kind === "pull") &&
+  isNumber(value.n) &&
+  isNumber(value.repo) &&
+  isNumber(value.rev) &&
+  isNumber(value.priority) &&
+  isNumber(value.labelShift) &&
+  isNumber(value.mergeable) &&
+  isNumber(value.unresolved) &&
+  typeof value.draft === "boolean";
+const isPageEvent = (value: unknown): value is PageEvent =>
+  isRecord(value) &&
+  value.k === "page" &&
+  isNumber(value.viewer) &&
+  (value.view === "work" || value.view === "merge") &&
+  (value.part === 1 || value.part === 2) &&
+  isNumber(value.snapshot) &&
+  isNumber(value.position) &&
+  isNumber(value.grantRev) &&
+  isWindow(value.window) &&
+  typeof value.emitted === "boolean" &&
+  (value.reason === undefined || isString(value.reason)) &&
+  Array.isArray(value.rows) &&
+  value.rows.every(isRow) &&
+  isNumber(value.total);
+const isFeedEvent = (value: unknown): value is FeedEvent =>
+  isRecord(value) &&
+  value.k === "feed" &&
+  isNumber(value.viewer) &&
+  isNumber(value.from) &&
+  isNumber(value.to) &&
+  isNumber(value.grantRev) &&
+  isWindow(value.window) &&
+  Array.isArray(value.deltas) &&
+  value.deltas.every(
+    (delta) => isRecord(delta) && isNumber(delta.seq) && isString(delta.id),
+  );
+
+const isGrantEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.viewer) &&
+  isNumber(value.rev) &&
+  Array.isArray(value.repos) &&
+  value.repos.every(isNumber) &&
+  isNumber(value.seq) &&
+  isWindow(value.record) &&
+  isWindow(value.apply);
+const isPurgeEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.seq) && isString(value.id) && isWindow(value.window);
+const isContendEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.round) &&
+  isString(value.id) &&
+  (value.outcome === "won" ||
+    value.outcome === "lost" ||
+    value.outcome === "gave-up");
+const isItemEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.seq) && isItemState(value.item);
+const isClaimEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.seq) && isString(value.id);
+const isSeedEvent = (value: Record<string, unknown>): boolean =>
+  isNumber(value.seq);
+
+const EVENT_GUARDS: Record<
+  string,
+  (value: Record<string, unknown>) => boolean
+> = {
+  seed: isSeedEvent,
+  offer: isSeedEvent,
+  item: isItemEvent,
+  claim: isClaimEvent,
+  grant: isGrantEvent,
+  purge: isPurgeEvent,
+  contend: isContendEvent,
+  page: isPageEvent,
+  feed: isFeedEvent,
+};
+
+/** A journal line, narrowed to the event union the oracle replays. */
+export function isJournalEvent(value: unknown): value is JournalEvent {
+  if (!isRecord(value)) return false;
+  const guard = isString(value.k) ? EVENT_GUARDS[value.k] : undefined;
+  return guard?.(value) === true;
 }

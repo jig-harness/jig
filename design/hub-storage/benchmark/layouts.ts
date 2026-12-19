@@ -3,11 +3,14 @@
 //   pin:  a snapshot stores (sort_tuple, stable_id, version) and points at an
 //         immutable version row written when the item changed.
 // Both start from the same relational tables and build the same row bodies.
+import { isRecord, decodeJson } from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { bodyOf, mergeMember, mergeTuple, workTuple } from "./rowsql.ts";
 
 export type Engine = "sqlite" | "postgres";
 export type View = "work" | "merge";
-export type Fault = "stale" | "duplicate" | "unauthorized" | "newer";
+export const faults = ["stale", "duplicate", "unauthorized", "newer"] as const;
+export type Fault = (typeof faults)[number];
 export type Row = Record<string, unknown>;
 /** (watermark, sort_tuple, stable_id) of one snapshot row. */
 export type RowKey = [number, string, string];
@@ -148,7 +151,9 @@ const copyLayout: Layout = {
   name: "copy",
   tables: sharedTables,
   ddl: () => ["CREATE INDEX read_scope ON source_item(source_kind,repo,item)"],
-  writeVersions() {},
+  writeVersions() {
+    // Copy snapshots keep no version rows.
+  },
   writeDeltas(r, seq, ids) {
     for (const id of ids)
       r.run(
@@ -204,9 +209,17 @@ const rowKey = "p='work' AND watermark=? AND sort_tuple=? AND stable_id=?";
 
 /** A body one revision older or newer than the stored one. */
 function reviseBody(stored: unknown, fault: "stale" | "newer"): string {
-  const body = JSON.parse(String(stored)) as { evidenceRevision: number };
+  const body = decodeJson(String(stored), isRevisionBody, "stored body");
   body.evidenceRevision += fault === "stale" ? -1 : 1;
   return JSON.stringify(body);
+}
+
+function isRevisionBody(value: unknown): value is { evidenceRevision: number } {
+  return (
+    isRecord(value) &&
+    typeof value.evidenceRevision === "number" &&
+    Number.isFinite(value.evidenceRevision)
+  );
 }
 
 const syntheticVersion = { stale: 0, newer: 2 ** 40 } as const;
@@ -352,7 +365,7 @@ export function corrupt(
   snapshot: Snapshot,
 ) {
   const first = keyOf(r, snapshot.watermark);
-  if (!first) throw new Error("no snapshot row to corrupt");
+  if (!first) throw new Defect("no snapshot row to corrupt");
   const key: RowKey = [
     snapshot.watermark,
     String(first.sort_tuple),

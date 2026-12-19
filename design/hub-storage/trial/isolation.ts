@@ -17,12 +17,13 @@ export async function finishAll(tasks: Promise<unknown>[]) {
   if (failures.length) throw combined(failures);
 }
 
-export async function withCleanup(
-  work: () => Promise<void>,
+export async function withCleanup<T>(
+  work: () => Promise<T>,
   cleanup: () => void | Promise<void>,
-) {
+): Promise<T> {
+  let value: T;
   try {
-    await work();
+    value = await work();
   } catch (failure) {
     try {
       await cleanup();
@@ -32,6 +33,7 @@ export async function withCleanup(
     throw failure;
   }
   await cleanup();
+  return value;
 }
 
 export const docker = (...args: string[]) =>
@@ -57,6 +59,14 @@ function waitForServer(target: string) {
     assert.ok(Date.now() < deadline, "PostgreSQL initialization timeout");
   }
   waitForReadiness(target, deadline);
+}
+
+/** Docker published no loopback port for the container's 5432/tcp. */
+class PortUnpublished extends Error {
+  override name = "PortUnpublished";
+  constructor(target: string, output: string) {
+    super(`Docker published no port for ${target}/5432/tcp: ${output}`);
+  }
 }
 
 class ReadinessTimeout extends Error {
@@ -121,6 +131,17 @@ function containerArgs(mode: "trial" | "bench", name: string, secret: string) {
   ];
 }
 
+/** The host port Docker published for `target`'s 5432/tcp, validated. */
+function publishedPort(target: string): string {
+  const output = docker("port", target, "5432/tcp");
+  for (const line of output.split("\n")) {
+    const port = line.trim().split(":").at(-1) ?? "";
+    const number = Number(port);
+    if (/^\d+$/.test(port) && number > 0 && number <= 65535) return port;
+  }
+  throw new PortUnpublished(target, output);
+}
+
 /** Run `work` against a disposable PostgreSQL container. The trial mode has no
  * network; the benchmark mode also receives a loopback connection URL. */
 export async function isolatedPostgres(
@@ -135,14 +156,11 @@ export async function isolatedPostgres(
     async () => {
       id = docker(...containerArgs(mode, name, secret));
       waitForServer(name);
-      const port =
+      const url =
         mode === "bench"
-          ? docker("port", name, "5432/tcp").split("\n")[0]?.split(":").at(-1)
+          ? `postgres://postgres:${secret}@127.0.0.1:${publishedPort(name)}/postgres`
           : "";
-      await run(
-        name,
-        `postgres://postgres:${secret}@127.0.0.1:${port}/postgres`,
-      );
+      await run(name, url);
     },
     () => {
       // A timed-out client may have created a container without returning its ID.

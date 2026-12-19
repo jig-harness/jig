@@ -3,7 +3,8 @@
 // printed, then measures the copy layout against the pin layout.
 //
 //   bun design/hub-storage/benchmark/run.ts [--engine sqlite|postgres]
-//     [--seconds N | --smoke] [--reverse] [--inject stale|duplicate|unauthorized|newer]
+//     [--seconds N | --smoke] [--layout copy|pin] [--reverse]
+//     [--inject stale|duplicate|unauthorized|newer]
 import {
   mkdirSync,
   mkdtempSync,
@@ -16,10 +17,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { strictOptions } from "../../../lib/cli.ts";
+import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { isolatedPostgres, withCleanup } from "../trial/isolation.ts";
 import type { ActorConfig } from "./actor.ts";
-import type { Engine, Fault } from "./layouts.ts";
+import { BenchmarkError } from "./errors.ts";
+import { type Engine, type Fault, faults } from "./layouts.ts";
 import {
+  isJournalEvent,
   type JournalEvent,
   OracleFault,
   verifyCoverage,
@@ -46,14 +51,13 @@ import {
 import { checkRebuilt } from "./rebuilt.ts";
 import { clock } from "./workload.ts";
 
-export interface Options {
+interface Options {
   readonly engines: Engine[];
   readonly layouts: readonly ("copy" | "pin")[];
   readonly seconds: number;
   readonly inject: Fault | undefined;
 }
 
-const faults = ["stale", "duplicate", "unauthorized", "newer"] as const;
 const usage =
   "bun design/hub-storage/benchmark/run.ts [--engine sqlite|postgres] [--seconds N | --smoke] [--layout copy|pin] [--reverse] [--inject stale|duplicate|unauthorized|newer]";
 
@@ -65,11 +69,11 @@ function choice<T extends string>(
 ): T | undefined {
   if (value === undefined) return undefined;
   const found = allowed.find((a) => a === value);
-  if (!found) throw new Error(`unknown ${name}\n${usage}`);
+  if (!found) throw new BenchmarkError("usage", `unknown ${name}\n${usage}`);
   return found;
 }
 
-export function parseOptions(argv: string[]): Options {
+function parseOptions(argv: string[]): Options {
   const { values } = strictOptions(
     {
       args: argv,
@@ -84,6 +88,16 @@ export function parseOptions(argv: string[]): Options {
     },
     usage,
   );
+  if (values.layout !== undefined && values.reverse)
+    throw new BenchmarkError(
+      "usage",
+      `--reverse cannot be combined with --layout\n${usage}`,
+    );
+  if (values.smoke && values.seconds !== undefined)
+    throw new BenchmarkError(
+      "usage",
+      `--smoke cannot be combined with --seconds\n${usage}`,
+    );
   const engine = choice(
     values.engine,
     ["sqlite", "postgres"] as const,
@@ -93,7 +107,10 @@ export function parseOptions(argv: string[]): Options {
   const inject = choice(values.inject, faults, "fault");
   const seconds = Number(values.seconds ?? (values.smoke ? 10 : 60));
   if (!Number.isInteger(seconds) || seconds < 2)
-    throw new Error(`--seconds needs an integer of at least 2\n${usage}`);
+    throw new BenchmarkError(
+      "usage",
+      `--seconds needs an integer of at least 2\n${usage}`,
+    );
   const both = values.reverse
     ? (["pin", "copy"] as const)
     : (["copy", "pin"] as const);
@@ -125,7 +142,11 @@ function spawnActor(cfg: ActorConfig): Child {
 async function nextLine(child: Child, prefix: string): Promise<string> {
   for (;;) {
     const line = await child.lines.next();
-    if (line.done) throw new Error(`an actor ended before sending ${prefix}`);
+    if (line.done)
+      throw new BenchmarkError(
+        "actor-ended",
+        `an actor ended before sending ${prefix}`,
+      );
     if (line.value.startsWith(prefix)) return line.value;
   }
 }
@@ -150,7 +171,7 @@ function readJournal(dir: string): JournalEvent[] {
       readFileSync(join(dir, f), "utf8")
         .split("\n")
         .filter(Boolean)
-        .map((l) => JSON.parse(l) as JournalEvent),
+        .map((l) => decodeJson(l, isJournalEvent, `journal ${f}`)),
     );
 }
 
@@ -171,7 +192,11 @@ function prepare(
     provisionSqlite(location);
     return { target: { engine, location }, drop: () => undefined };
   }
-  if (!env.pgUrl) throw new Error("PostgreSQL is not running");
+  if (!env.pgUrl)
+    throw new BenchmarkError(
+      "postgres-unavailable",
+      "PostgreSQL is not running",
+    );
   const admin = openBridge(env.pgUrl);
   const location = env.pgUrl.replace(/\/postgres$/, `/${name}`);
   try {
@@ -234,62 +259,92 @@ async function runOne(
   mkdirSync(dir);
   const { target, drop } = prepare(engine, env, name);
   const children: Child[] = [];
-  try {
-    const base = {
-      target,
-      layout: layoutName,
-      dir,
-      seconds: opts.seconds,
-      inject: opts.inject,
-    };
-    children.push(...actorConfigs(base).map(spawnActor));
-    for (const child of children) await nextLine(child, "ready");
-    const store = openStore(target, layoutName);
-    try {
-      for (const statement of store.layout.ddl()) store.raw.run(statement);
-      const seeded = seed(store);
-      // Autovacuum would gather these within a minute; do not time without them.
-      if (engine === "postgres") store.raw.run("ANALYZE");
-      const lsn =
-        engine === "postgres"
-          ? String(
-              store.raw.all("SELECT pg_current_wal_lsn()::text AS lsn")[0]?.lsn,
-            )
-          : undefined;
-      const baseKiB = store.sizeKiB();
-      const begin = Date.now() + 2000;
-      for (const child of children) {
-        const sink = child.proc.stdin as {
-          write(text: string): unknown;
-          flush(): unknown;
-        };
-        sink.write(`go ${begin}\n`);
-        sink.flush();
-      }
-      const results = await Promise.all(
-        children.map(
-          async (c) =>
-            JSON.parse((await nextLine(c, "RESULT ")).slice(7)) as ActorResult,
-        ),
-      );
-      const codes = await Promise.all(children.map((c) => c.proc.exited));
-      if (codes.some((code) => code !== 0)) throw new Error("an actor failed");
-      return await verifyAndMeasure(store, results, {
-        seeded,
-        lsn,
-        baseKiB,
+  return await withCleanup(
+    async () => {
+      const base = {
+        target,
+        layout: layoutName,
         dir,
-        engine,
-        layoutName,
         seconds: opts.seconds,
-      });
-    } finally {
-      store.close();
-    }
-  } finally {
-    for (const child of children) child.proc.kill();
-    drop();
-  }
+        inject: opts.inject,
+      };
+      children.push(...actorConfigs(base).map(spawnActor));
+      for (const child of children) await nextLine(child, "ready");
+      const store = openStore(target, layoutName);
+      return await withCleanup(
+        async () => {
+          for (const statement of store.layout.ddl()) store.raw.run(statement);
+          const seeded = seed(store);
+          // Autovacuum would gather these within a minute; do not time without them.
+          if (engine === "postgres") store.raw.run("ANALYZE");
+          const lsn =
+            engine === "postgres"
+              ? String(
+                  store.raw.all("SELECT pg_current_wal_lsn()::text AS lsn")[0]
+                    ?.lsn,
+                )
+              : undefined;
+          const baseKiB = store.sizeKiB();
+          const begin = Date.now() + 2000;
+          for (const child of children) {
+            const sink = child.proc.stdin as {
+              write(text: string): unknown;
+              flush(): unknown;
+            };
+            sink.write(`go ${begin}\n`);
+            sink.flush();
+          }
+          const results = await Promise.all(
+            children.map(async (c) =>
+              decodeJson(
+                (await nextLine(c, "RESULT ")).slice(7),
+                isActorResult,
+                "actor result",
+              ),
+            ),
+          );
+          const codes = await Promise.all(children.map((c) => c.proc.exited));
+          if (codes.some((code) => code !== 0))
+            throw new BenchmarkError("actor-failed", "an actor failed");
+          return await verifyAndMeasure(store, results, {
+            seeded,
+            lsn,
+            baseKiB,
+            dir,
+            engine,
+            layoutName,
+            seconds: opts.seconds,
+          });
+        },
+        () => store.close(),
+      );
+    },
+    () => {
+      for (const child of children) child.proc.kill();
+      drop();
+    },
+  );
+}
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+function isActorResult(value: unknown): value is ActorResult {
+  if (!isRecord(value)) return false;
+  const { timed, extra, busy, written } = value;
+  return (
+    isNumber(busy) &&
+    isNumber(written) &&
+    isRecord(extra) &&
+    Object.values(extra).every(isNumber) &&
+    isRecord(timed) &&
+    Object.values(timed).every(
+      (entry) =>
+        isRecord(entry) &&
+        Array.isArray(entry.sample) &&
+        entry.sample.every(isNumber),
+    )
+  );
 }
 
 interface Facts {
@@ -382,7 +437,7 @@ async function runAll(
 }
 
 /** Run the benchmark; the report is printed only after every run passed the oracle. */
-export async function benchmark(opts: Options) {
+async function benchmark(opts: Options) {
   const dir = mkdtempSync(join(homedir(), ".jig-bench-"));
   let out: { reports: RunReport[]; environments: unknown[] } | undefined;
   await withCleanup(
@@ -395,16 +450,18 @@ export async function benchmark(opts: Options) {
     },
     () => rmSync(dir, { recursive: true, force: true }),
   );
-  if (!out) throw new Error("the benchmark produced no report");
+  if (!out) throw new Defect("the benchmark produced no report");
   for (const report of out.reports) console.log(JSON.stringify(report));
   for (const env of out.environments)
     console.log(JSON.stringify({ environment: env }));
   console.log(markdown(out.reports));
 }
 
-if (import.meta.main) {
+/** Run the benchmark as a command line: 1 for an oracle fault, 2 for any other. */
+export async function benchmarkCli(argv: string[]): Promise<number> {
   try {
-    await benchmark(parseOptions(process.argv.slice(2)));
+    await benchmark(parseOptions(argv));
+    return 0;
   } catch (error) {
     console.error(
       error instanceof OracleFault
@@ -413,6 +470,9 @@ if (import.meta.main) {
           ? error.message
           : String(error),
     );
-    process.exit(error instanceof OracleFault ? 1 : 2);
+    return error instanceof OracleFault ? 1 : 2;
   }
 }
+
+if (import.meta.main)
+  process.exitCode = await benchmarkCli(process.argv.slice(2));

@@ -391,14 +391,15 @@ from seven-day closed forge evidence.
 
 ### Choosing a snapshot representation
 
-**Use copied snapshot rows.** When a snapshot is published, join the
-relational tables scope-first and copy each authorized row body into
-`query_row`. Later pages read only that table. The existing snapshot tables
+**Use [copied snapshot rows](../../GLOSSARY.md#copied-snapshot-rows).** When a
+snapshot is published, join the relational tables scope-first and copy each
+authorized row body into `query_row`. Later pages read only that table. The existing snapshot tables
 need no change. Publication needs an index on
 `source_item(source_kind, repo, item)`.
 
 The [comparison](benchmark/README.md#results-on-2026-12-19) ran copies and
-pinned immutable versions through the real storage operations at Team size.
+[pinned immutable versions](../../GLOSSARY.md#pinned-immutable-versions)
+through the real storage operations at Team size.
 Both passed every correctness check, including a grant narrowed between reading
 a page and sending it. Pins had to lower the 95th percentile of both page 1 and
 admission in every SQLite pair to replace the simpler baseline. They did in the

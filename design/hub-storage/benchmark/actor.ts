@@ -5,9 +5,16 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import {
+  decodeJson,
+  isRecord,
+  isString,
+} from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { grantViewer } from "./grants.ts";
 import type { Decision } from "../../../packages/hub/src/storage/connection.ts";
-import type { Fault } from "./layouts.ts";
+import { BenchmarkError } from "./errors.ts";
+import { faults, type Fault } from "./layouts.ts";
 import type { JournalEvent } from "./oracle.ts";
 import { maintainClaim, maintainPurge, maintainSource } from "./project.ts";
 import { runReader } from "./reader.ts";
@@ -53,7 +60,10 @@ function ok(
 ): asserts result is { ok: true; changed: boolean } {
   const decision = result as { ok: boolean; changed?: boolean };
   if (!decision.ok)
-    throw new Error(`${label} was refused: ${JSON.stringify(decision)}`);
+    throw new BenchmarkError(
+      "refused",
+      `${label} was refused: ${JSON.stringify(decision)}`,
+    );
 }
 
 async function writer(store: Store, cfg: ActorConfig, start: number) {
@@ -80,13 +90,13 @@ async function writer(store: Store, cfg: ActorConfig, start: number) {
         ops.recordSourceObservation(obs as never),
       ).result;
       if (!repeat.ok || repeat.changed)
-        throw new Error("a duplicate receipt must be reported unchanged");
+        throw new Defect("a duplicate receipt must be reported unchanged");
       duplicates++;
     }
     const partition =
       next.kind === "issue" ? trackerPartition : pullPartition(next.n);
     const pos = store.ops.nextSourceInvalidation(partition);
-    if (!pos) throw new Error("the recorded invalidation is missing");
+    if (!pos) throw new Defect("the recorded invalidation is missing");
     const applied = store.act(
       maintainSource(store.layout, pos.partition, pos.target),
       (ops) => ops.applySourceInvalidation(pos),
@@ -183,7 +193,7 @@ function claimIssue(
   const id = issueId(n);
   for (let attempt = 0; attempt <= 2; attempt++) {
     const watermark = watermarkOf(c.store, n);
-    if (watermark === undefined) throw new Error(`${id} has no evidence`);
+    if (watermark === undefined) throw new Defect(`${id} has no evidence`);
     const { offer, offerId, host } = offerWork(c, n, branch, watermark);
     if (staleEvidence(offer.result)) {
       c.retries++;
@@ -341,6 +351,7 @@ async function main(cfg: ActorConfig) {
       break;
     }
   }
+  lines.close();
   const before = writtenBytes();
   const done = await roles[cfg.role](store, cfg, start);
   // Taken before the journal is written, which is no part of the load.
@@ -356,8 +367,33 @@ async function main(cfg: ActorConfig) {
     `RESULT ${JSON.stringify({ timed: summary, extra: done.extra, busy: store.busy, written })}`,
   );
   store.close();
-  process.exit(0);
+}
+
+const roleNames = ["writer", "admission", "reader", "maintenance"] as const;
+const layouts = ["copy", "pin"] as const;
+const engines = ["sqlite", "postgres"] as const;
+const includes = <T extends string>(
+  list: readonly T[],
+  value: unknown,
+): value is T => isString(value) && (list as readonly string[]).includes(value);
+
+function isActorConfig(value: unknown): value is ActorConfig {
+  if (!isRecord(value)) return false;
+  const { role, index, target, layout, dir, seconds, inject } = value;
+  return (
+    includes(roleNames, role) &&
+    typeof index === "number" &&
+    isRecord(target) &&
+    includes(engines, target.engine) &&
+    isString(target.location) &&
+    includes(layouts, layout) &&
+    isString(dir) &&
+    typeof seconds === "number" &&
+    (inject === undefined || includes(faults, inject))
+  );
 }
 
 if (import.meta.main)
-  await main(JSON.parse(process.argv[2] ?? "{}") as ActorConfig);
+  await main(
+    decodeJson(process.argv[2] ?? "{}", isActorConfig, "actor config"),
+  );

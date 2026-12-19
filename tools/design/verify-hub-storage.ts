@@ -21,21 +21,20 @@ async function runChecks(values: {
   benchmark?: boolean;
   reverse?: boolean;
   smoke?: boolean;
-}): Promise<void> {
+}): Promise<number> {
   await checkStorage();
   checkAuthority();
   if (values.trial) await import("../../design/hub-storage/trial/run.ts");
   if (values.benchmark) {
-    const { benchmark, parseOptions } = await import(
+    const { benchmarkCli } = await import(
       "../../design/hub-storage/benchmark/run.ts"
     );
-    await benchmark(
-      parseOptions([
-        ...(values.smoke ? ["--smoke"] : []),
-        ...(values.reverse ? ["--reverse"] : []),
-      ]),
-    );
+    return await benchmarkCli([
+      ...(values.smoke ? ["--smoke"] : []),
+      ...(values.reverse ? ["--reverse"] : []),
+    ]);
   }
+  return 0;
 }
 
 async function main(): Promise<number> {
@@ -55,8 +54,7 @@ async function main(): Promise<number> {
     console.error(error);
     return 2;
   }
-  await runChecks(values);
-  return 0;
+  return await runChecks(values);
 }
 
 if (import.meta.main) cli(main);

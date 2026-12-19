@@ -1,7 +1,7 @@
 // A reader process serves two viewers once per second: finish the previous
 // snapshot's second page, publish a new snapshot and read its first page, then
 // read the feed since the cursor. Every emission rechecks the grant.
-import { checkReply, recheck, restrictLinks, scopeRepos } from "./emit.ts";
+import { recheck, restrictLinks, scopeRepos } from "./emit.ts";
 import { grantViewer } from "./grants.ts";
 import {
   corrupt,
@@ -12,6 +12,8 @@ import {
   type View,
 } from "./layouts.ts";
 import type { JournalEvent, PageEvent } from "./oracle.ts";
+import { checkReply } from "./reply.ts";
+import { currentGrant, publish } from "./snapshot.ts";
 import type { Store } from "./store.ts";
 import {
   clock,
@@ -20,6 +22,9 @@ import {
   until,
   viewerScope,
 } from "./workload.ts";
+
+const viewOf = (viewer: number, tick: number): View =>
+  (viewer + tick) % 2 === 0 ? "work" : "merge";
 
 export interface ReaderConfig {
   readonly viewers: number[];
@@ -45,65 +50,6 @@ interface Pending {
 interface ViewerState {
   pending: Pending | undefined;
   cursor: number | undefined;
-}
-
-const snapshotLifeMs = 2500;
-const viewOf = (viewer: number, tick: number): View =>
-  (viewer + tick) % 2 === 0 ? "work" : "merge";
-
-function currentGrant(
-  store: Store,
-  subject: string,
-): { grant: Grant; head: number } | undefined {
-  const row = store.raw.all(
-    "SELECT h.applied_seq AS head,a.grant_rev,a.scope_digest,a.enabled FROM partition_head h,access_revision a WHERE h.p='work' AND a.p='work' AND a.subject=?",
-    [subject],
-  )[0];
-  if (!row || Number(row.enabled) !== 1) return undefined;
-  return {
-    grant: {
-      subject,
-      grantRev: Number(row.grant_rev),
-      scopeDigest: String(row.scope_digest),
-    },
-    head: Number(row.head),
-  };
-}
-
-/** Publish a snapshot in one transaction; the position is the work head it read. */
-export function publish(
-  store: Store,
-  viewer: number,
-  view: View,
-  tick: number,
-): { snapshot: Snapshot; position: number } | undefined {
-  return store.transaction(true, (r) => {
-    const found = currentGrant(store, `u${viewer}`);
-    if (!found) return undefined;
-    const position = found.head;
-    const watermark =
-      position * 1_000_000 +
-      viewer * 10_000 +
-      (view === "merge" ? 5_000 : 0) +
-      (tick % 5_000);
-    const snapshot: Snapshot = { watermark, view, grant: found.grant };
-    r.run(
-      `INSERT INTO query_snapshot(p,principal,grant_rev,scope_digest,audience,operation,query_digest,watermark,stream_heads,valid_until)
-       VALUES ('work',?,?,?,'viewer',?,?,?,?,?)`,
-      [
-        found.grant.subject,
-        found.grant.grantRev,
-        found.grant.scopeDigest,
-        view === "work" ? "work.list" : "viewer.snapshot",
-        view,
-        watermark,
-        String(position),
-        Date.now() + snapshotLifeMs,
-      ],
-    );
-    store.layout.publish(r, snapshot);
-    return { snapshot, position };
-  });
 }
 
 function emitted(store: Store, grant: Grant, rows: PageRow[]) {

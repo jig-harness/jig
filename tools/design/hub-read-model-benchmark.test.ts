@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import {
-  expectSpawnExit,
-  expectSpawnExitNot,
-} from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   expectedRows,
   type FaultKind,
@@ -365,15 +362,23 @@ onLinux("short runs on SQLite drive the real operations", () => {
     const cases = layouts.flatMap((layout) =>
       injections.map((fault) => ({ layout, fault })),
     );
-    const results = await Promise.all(
-      cases.map(({ layout, fault }) =>
-        run(["--layout", layout, "--inject", fault]),
-      ),
-    );
+    const results: Awaited<ReturnType<typeof run>>[] = [];
+    // Two runs at a time: each starts nine actors, so eight at once would put
+    // about 72 Bun processes on a small runner.
+    for (let i = 0; i < cases.length; i += 2)
+      results.push(
+        ...(await Promise.all(
+          cases
+            .slice(i, i + 2)
+            .map(({ layout, fault }) =>
+              run(["--layout", layout, "--inject", fault]),
+            ),
+        )),
+      );
     for (const [i, result] of results.entries()) {
       const { layout, fault } = cases[i] as (typeof cases)[number];
       const label = `${layout} ${fault}`;
-      expectSpawnExitNot(result, 0, label);
+      expectSpawnExit(result, 1, label);
       expect(result.stdout, label).toBe("");
       const want = {
         stale: "stale",

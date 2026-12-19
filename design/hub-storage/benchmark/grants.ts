@@ -1,5 +1,6 @@
 // Grants through the real directory operations: record, apply (which writes
 // the viewer's scope rows in the same transaction), confirm.
+import { BenchmarkError } from "./errors.ts";
 import type { JournalEvent } from "./oracle.ts";
 import { maintainGrant } from "./project.ts";
 import type { Store } from "./store.ts";
@@ -13,7 +14,10 @@ function expectChanged(
   result: { ok: boolean; changed?: boolean },
 ) {
   if (!result.ok || !result.changed)
-    throw new Error(`${label} was refused: ${JSON.stringify(result)}`);
+    throw new BenchmarkError(
+      "refused",
+      `${label} was refused: ${JSON.stringify(result)}`,
+    );
 }
 
 interface Spec {

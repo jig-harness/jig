@@ -23,6 +23,7 @@
 // is settled by tracing the check again; the audit vouches for what the runs
 // it sees read, not for every possible run of the check.
 import {
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -547,11 +548,24 @@ export interface Violation {
 /** Answers whether a repository path not in the tree is one git ignores. */
 export type IgnoredBy = (paths: string[]) => Set<string>;
 
+/** The repository path of the first symbolic link on `path`, if any. */
+function linkOn(root: string, path: string): string | undefined {
+  let at = root;
+  let prefix = "";
+  for (const part of path.split("/")) {
+    at = join(at, part);
+    prefix = prefix === "" ? part : `${prefix}/${part}`;
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (stat === undefined) return undefined;
+    if (stat.isSymbolicLink()) return prefix;
+  }
+  return undefined;
+}
+
 /** Git's answer for `paths` in the repository at `root`. */
 export function gitIgnored(root: string): IgnoredBy {
-  return (paths) => {
-    if (!paths.length) return new Set();
-    const result = Bun.spawnSync(
+  const answer = (paths: string[]) =>
+    Bun.spawnSync(
       // The repository's ignore files only, as the scope planner reads
       // them: a user's global exclude file is no part of any checkout.
       [
@@ -571,11 +585,40 @@ export function gitIgnored(root: string): IgnoredBy {
         stderr: "pipe",
       },
     );
-    if (result.exitCode !== 0 && result.exitCode !== 1)
-      throw new TraceError(
-        `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
+  return (paths) => {
+    if (!paths.length) return new Set();
+    // Git refuses a path beyond a symbolic link (`node_modules/<workspace
+    // link>/...`); ask for the link's own path instead, which an ignore
+    // pattern can match.
+    const links = new Map<string, string>();
+    const plain: string[] = [];
+    for (const path of paths) {
+      const link = linkOn(root, path);
+      if (link === undefined) plain.push(path);
+      else links.set(path, link);
+    }
+    const ignored = new Set<string>();
+    const collect = (result: ReturnType<typeof answer>, names: string[]) => {
+      if (result.exitCode !== 0 && result.exitCode !== 1)
+        throw new TraceError(
+          `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
+        );
+      const found = new Set(
+        result.stdout.toString().split("\0").filter(Boolean),
       );
-    return new Set(result.stdout.toString().split("\0").filter(Boolean));
+      for (const name of names) if (found.has(name)) ignored.add(name);
+    };
+    if (plain.length) collect(answer(plain), plain);
+    for (const [path, link] of links) {
+      const result = answer([link]);
+      if (result.exitCode !== 0 && result.exitCode !== 1)
+        throw new TraceError(
+          `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
+        );
+      if (result.stdout.toString().split("\0").includes(link))
+        ignored.add(path);
+    }
+    return ignored;
   };
 }
 

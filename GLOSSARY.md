@@ -3813,6 +3813,19 @@ make, use the entry's term instead.
   directory have separate partitions. The [hosted proposal](design/hub-data.md#storage-and-retention)
   keeps all coordinated work for one instance in a shared work partition.
   Each operation runs in one partition, even if several share a database.
+- <a id="copied-snapshot-rows"></a>**Copied snapshot rows** — one way a
+  *hub* keeps a published snapshot stable: when a snapshot is published, the
+  read model joins the relational tables scope-first and copies each
+  authorized row body into `query_row`, and later pages read only that table.
+  The [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  keeps it as the default over [pinned immutable versions](#pinned-immutable-versions).
+- <a id="pinned-immutable-versions"></a>**Pinned immutable versions** — the
+  other way: a snapshot stores the sort key, the row's identifier and its
+  version, and
+  a change writes a version row (typed sort keys and the body, version = work
+  sequence) that stays until the last snapshot pointing at it expires. The
+  [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  compares it with [copied snapshot rows](#copied-snapshot-rows).
 - **In-flight read** — the row that lets one unit of the *hub*'s work at a
   time read a target (a pull request, an issue) through from its source: a
   unit takes it before reading, with a deadline 30 seconds away, and

@@ -2,6 +2,11 @@
 // transaction as the real decision that advanced the work partition, and
 // reads only stored data (observations, attempts, grants), so a rebuild from
 // the stored observations reaches the same rows.
+import {
+  decodeJson,
+  isRecord,
+  isStringArray,
+} from "../../../plugin/shared/guards.ts";
 import type { Layout, Raw } from "./layouts.ts";
 import {
   issueId,
@@ -19,6 +24,10 @@ interface StoredObservation {
   readonly observation: Record<string, unknown>;
 }
 
+function isStoredObservation(value: unknown): value is StoredObservation {
+  return isRecord(value) && isRecord(value.observation);
+}
+
 const sourceColumns = `p,item,source_kind,source_state,repo,issue_key,pr_number,family_revision,evidence_rev,title,
   workflow,priority,author,draft,comments,unresolved,mergeable_state,additions,deletions,changed_files,head_sha,base_sha,presence`;
 
@@ -32,7 +41,8 @@ function stored(
     [partition, target],
   )[0];
   return row
-    ? (JSON.parse(String(row.details)) as StoredObservation).observation
+    ? decodeJson(String(row.details), isStoredObservation, "stored observation")
+        .observation
     : undefined;
 }
 
@@ -192,6 +202,10 @@ export const maintainPurge =
   (r) =>
     layout.purge(r, id);
 
+function isScopeBody(value: unknown): value is { scope: string[] } {
+  return isRecord(value) && isStringArray(value.scope);
+}
+
 /** After a grant reaches the work partition: write the viewer's scope rows. */
 export const maintainGrant =
   (subject: string): Hook =>
@@ -201,8 +215,11 @@ export const maintainGrant =
       [subject],
     )[0];
     if (!row) return;
-    const scope = (JSON.parse(String(row.scope_body)) as { scope: string[] })
-      .scope;
+    const scope = decodeJson(
+      String(row.scope_body),
+      isScopeBody,
+      "scope body",
+    ).scope;
     for (const repo of scope)
       r.run(
         "INSERT INTO scope_member(p,subject,grant_rev,scope_digest,facet,resource) VALUES ('directory',?,?,?,'repo',?) ON CONFLICT DO NOTHING",

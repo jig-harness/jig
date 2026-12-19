@@ -22,6 +22,26 @@ import { sql } from "drizzle-orm/sql";
 
 export type Row = Record<string, unknown>;
 
+/** A statement against PostgreSQL timed out; the bridge is unusable after. */
+class PostgresTimeout extends Error {
+  override name = "PostgresTimeout";
+}
+
+/** The bridge cannot take another statement after a timeout or a close. */
+class BridgeClosed extends Error {
+  override name = "BridgeClosed";
+}
+
+/** The rollback failed as well; both errors are kept in the aggregate. */
+class RollbackFailure extends AggregateError {
+  override name = "RollbackFailure";
+}
+
+/** The hub schema the adapter builds has no SQLite trigger to strip. */
+class SchemaShapeError extends Error {
+  override name = "SchemaShapeError";
+}
+
 /** Statement timeout of the blocked caller; the server limit is lower. */
 const clientTimeoutMs = 15_000;
 const dialect = new PgDialect();
@@ -67,14 +87,22 @@ export function openBridge(url: string): Bridge {
     workerData: { url, port: port2, signal },
     transferList: [port2],
   });
+  // Why no statement can be sent any more: a timeout leaves a late reply that
+  // must not answer the next statement, and a close ends the worker.
+  let closed: string | undefined;
   return {
     exec(text, params = []) {
+      if (closed !== undefined)
+        throw new BridgeClosed(`PostgreSQL bridge is closed: ${closed}`);
       Atomics.store(flag, 0, 0);
       port1.postMessage({ text, params });
       if (Atomics.wait(flag, 0, 0, clientTimeoutMs) === "timed-out") {
+        closed = `statement timed out: ${text.slice(0, 80)}`;
         // A late reply must not answer the next statement.
         void worker.terminate();
-        throw new Error(`PostgreSQL statement timed out: ${text.slice(0, 80)}`);
+        throw new PostgresTimeout(
+          `PostgreSQL statement timed out: ${text.slice(0, 80)}`,
+        );
       }
       const message = receiveMessageOnPort(port1)?.message as {
         rows?: Row[];
@@ -87,7 +115,10 @@ export function openBridge(url: string): Bridge {
         );
       return bigints(message.rows ?? []);
     },
-    close: () => void worker.terminate(),
+    close: () => {
+      closed ??= "closed";
+      void worker.terminate();
+    },
   };
 }
 
@@ -105,7 +136,7 @@ export function undo(rollback: () => void, cause: unknown): never {
   try {
     rollback();
   } catch (failure) {
-    throw new AggregateError(
+    throw new RollbackFailure(
       [cause, failure],
       `${String(cause)}; the rollback failed too: ${String(failure)}`,
     );
@@ -164,6 +195,6 @@ export function postgresSchema(): string {
     .join("\n");
   const stripped = ddl.replace(/CREATE TRIGGER[\s\S]*?END;/, "");
   if (stripped === ddl)
-    throw new Error("expected the SQLite trigger in the hub schema");
+    throw new SchemaShapeError("expected the SQLite trigger in the hub schema");
   return `${stripped}\n${shims}`;
 }

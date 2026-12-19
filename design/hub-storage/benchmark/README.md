@@ -35,7 +35,9 @@ bun design/hub-storage/benchmark/run.ts --engine sqlite --seconds 20 --layout pi
 
 `--engine` limits the run to `sqlite` (no Docker) or `postgres`; `--layout`
 limits it to `copy` or `pin`; `--inject stale|duplicate|unauthorized|newer`
-corrupts one stored snapshot while the run is live (see below).
+corrupts one stored snapshot while the run is live (see below). A flag that
+would do nothing is refused: `--reverse` with `--layout`, or `--seconds` with
+`--smoke`.
 
 The runner keeps each run's SQLite file or PostgreSQL database separate, in a
 `~/.jig-bench-*` directory and an isolated `jig-bench-*` Docker container
@@ -208,32 +210,32 @@ row covers 60 seconds: 600 first pages, 581 to 584 second pages, 1,200 source
 changes and 215 or 216 claims. Timing columns show the 95th percentile in
 milliseconds, except Rebuild, which is one measurement.
 
-| Run | Engine | Layout | Page 1 | Page 1 after lock | Page 2 | Writer wait | Admission | Feed lag | Prune | Rebuild | Written MiB | Live KiB |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | SQLite | Copy | 26.59 | 6.28 | 0.87 | 0.09 | 34.12 | 11.00 | 12.86 | 15.09 | 689 | 11,148 |
-| A | PostgreSQL | Copy | 40.17 | 36.28 | 4.45 | 4.97 | 93.36 | 49.00 | 6.48 | 290.86 | 165 | 105,424 |
-| A | SQLite | Pin | 23.95 | 6.67 | 0.94 | 0.08 | 33.47 | 12.00 | 20.90 | 28.93 | 564 | 2,656 |
-| A | PostgreSQL | Pin | 10.01 | 9.76 | 2.59 | 3.45 | 21.36 | 9.00 | 6.18 | 336.85 | 61 | 21,688 |
-| B | SQLite | Pin | 21.16 | 5.15 | 0.89 | 0.09 | 30.64 | 12.00 | 22.86 | 34.98 | 561 | 2,640 |
-| B | PostgreSQL | Pin | 10.94 | 10.80 | 2.82 | 3.62 | 22.72 | 9.00 | 6.43 | 447.98 | 61 | 19,560 |
-| B | SQLite | Copy | 65.42 | 15.99 | 1.36 | 0.13 | 72.41 | 24.00 | 30.69 | 14.90 | 697 | 11,140 |
-| B | PostgreSQL | Copy | 138.75 | 138.50 | 4.30 | 8.00 | 306.32 | 508.00 | 18.76 | 735.59 | 164 | 129,200 |
-| C | SQLite | Copy | 58.65 | 15.70 | 0.54 | 0.09 | 115.63 | 19.00 | 27.91 | 14.70 | 701 | 11,136 |
-| C | PostgreSQL | Copy | 39.29 | 39.02 | 2.26 | 4.77 | 88.51 | 33.00 | 8.48 | 285.50 | 165 | 110,248 |
-| C | SQLite | Pin | 58.28 | 12.94 | 1.56 | 0.13 | 67.68 | 21.00 | 45.84 | 62.35 | 566 | 2,660 |
-| C | PostgreSQL | Pin | 45.58 | 41.67 | 9.41 | 11.59 | 135.76 | 244.00 | 29.77 | 383.93 | 60 | 24,000 |
-| D | SQLite | Pin | 28.11 | 6.44 | 0.84 | 0.08 | 28.64 | 13.00 | 23.27 | 41.66 | 563 | 2,644 |
-| D | PostgreSQL | Pin | 195.57 | 195.37 | 3.75 | 6.01 | 231.49 | 888.00 | 308.83 | 436.49 | 61 | 20,864 |
-| D | SQLite | Copy | 70.06 | 11.83 | 0.52 | 0.10 | 130.89 | 119.00 | 100.93 | 22.82 | 700 | 11,112 |
-| D | PostgreSQL | Copy | 196.67 | 196.46 | 2.22 | 7.18 | 278.56 | 431.00 | 204.73 | 327.49 | 163 | 146,536 |
-| E | SQLite | Copy | 86.52 | 23.97 | 1.19 | 0.10 | 89.71 | 92.00 | 65.85 | 24.69 | 705 | 10,956 |
-| E | SQLite | Pin | 54.25 | 10.18 | 1.57 | 0.10 | 87.77 | 35.00 | 115.32 | 37.10 | 559 | 2,660 |
-| F | SQLite | Pin | 120.94 | 19.17 | 1.41 | 0.15 | 135.07 | 1432.00 | 109.72 | 56.80 | 568 | 2,904 |
-| F | SQLite | Copy | 101.53 | 16.32 | 1.13 | 0.12 | 145.92 | 83.00 | 51.82 | 25.89 | 702 | 10,972 |
-| G | SQLite | Copy | 55.18 | 11.51 | 1.22 | 0.11 | 55.14 | 49.00 | 27.97 | 15.71 | 701 | 11,476 |
-| G | SQLite | Pin | 76.35 | 13.76 | 1.45 | 0.11 | 83.21 | 48.00 | 60.58 | 53.74 | 561 | 2,648 |
-| H | SQLite | Pin | 43.59 | 9.95 | 1.64 | 0.10 | 55.85 | 22.00 | 55.54 | 41.60 | 561 | 2,640 |
-| H | SQLite | Copy | 26.42 | 6.11 | 0.45 | 0.09 | 30.15 | 8.00 | 12.67 | 16.52 | 695 | 11,152 |
+| Run | Engine | Layout | Page 1 | Page 1 after lock | Page 2 | Writer wait | Admission | Feed lag | Prune | Rebuild | Live KiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | SQLite | Copy | 26.59 | 6.28 | 0.87 | 0.09 | 34.12 | 11.00 | 12.86 | 15.09 | 11,148 |
+| A | PostgreSQL | Copy | 40.17 | 36.28 | 4.45 | 4.97 | 93.36 | 49.00 | 6.48 | 290.86 | 105,424 |
+| A | SQLite | Pin | 23.95 | 6.67 | 0.94 | 0.08 | 33.47 | 12.00 | 20.90 | 28.93 | 2,656 |
+| A | PostgreSQL | Pin | 10.01 | 9.76 | 2.59 | 3.45 | 21.36 | 9.00 | 6.18 | 336.85 | 21,688 |
+| B | SQLite | Pin | 21.16 | 5.15 | 0.89 | 0.09 | 30.64 | 12.00 | 22.86 | 34.98 | 2,640 |
+| B | PostgreSQL | Pin | 10.94 | 10.80 | 2.82 | 3.62 | 22.72 | 9.00 | 6.43 | 447.98 | 19,560 |
+| B | SQLite | Copy | 65.42 | 15.99 | 1.36 | 0.13 | 72.41 | 24.00 | 30.69 | 14.90 | 11,140 |
+| B | PostgreSQL | Copy | 138.75 | 138.50 | 4.30 | 8.00 | 306.32 | 508.00 | 18.76 | 735.59 | 129,200 |
+| C | SQLite | Copy | 58.65 | 15.70 | 0.54 | 0.09 | 115.63 | 19.00 | 27.91 | 14.70 | 11,136 |
+| C | PostgreSQL | Copy | 39.29 | 39.02 | 2.26 | 4.77 | 88.51 | 33.00 | 8.48 | 285.50 | 110,248 |
+| C | SQLite | Pin | 58.28 | 12.94 | 1.56 | 0.13 | 67.68 | 21.00 | 45.84 | 62.35 | 2,660 |
+| C | PostgreSQL | Pin | 45.58 | 41.67 | 9.41 | 11.59 | 135.76 | 244.00 | 29.77 | 383.93 | 24,000 |
+| D | SQLite | Pin | 28.11 | 6.44 | 0.84 | 0.08 | 28.64 | 13.00 | 23.27 | 41.66 | 2,644 |
+| D | PostgreSQL | Pin | 195.57 | 195.37 | 3.75 | 6.01 | 231.49 | 888.00 | 308.83 | 436.49 | 20,864 |
+| D | SQLite | Copy | 70.06 | 11.83 | 0.52 | 0.10 | 130.89 | 119.00 | 100.93 | 22.82 | 11,112 |
+| D | PostgreSQL | Copy | 196.67 | 196.46 | 2.22 | 7.18 | 278.56 | 431.00 | 204.73 | 327.49 | 146,536 |
+| E | SQLite | Copy | 86.52 | 23.97 | 1.19 | 0.10 | 89.71 | 92.00 | 65.85 | 24.69 | 10,956 |
+| E | SQLite | Pin | 54.25 | 10.18 | 1.57 | 0.10 | 87.77 | 35.00 | 115.32 | 37.10 | 2,660 |
+| F | SQLite | Pin | 120.94 | 19.17 | 1.41 | 0.15 | 135.07 | 1432.00 | 109.72 | 56.80 | 2,904 |
+| F | SQLite | Copy | 101.53 | 16.32 | 1.13 | 0.12 | 145.92 | 83.00 | 51.82 | 25.89 | 10,972 |
+| G | SQLite | Copy | 55.18 | 11.51 | 1.22 | 0.11 | 55.14 | 49.00 | 27.97 | 15.71 | 11,476 |
+| G | SQLite | Pin | 76.35 | 13.76 | 1.45 | 0.11 | 83.21 | 48.00 | 60.58 | 53.74 | 2,648 |
+| H | SQLite | Pin | 43.59 | 9.95 | 1.64 | 0.10 | 55.85 | 22.00 | 55.54 | 41.60 | 2,640 |
+| H | SQLite | Copy | 26.42 | 6.11 | 0.45 | 0.09 | 30.15 | 8.00 | 12.67 | 16.52 | 11,152 |
 
 | Environment | Value |
 | --- | --- |
@@ -245,11 +247,8 @@ milliseconds, except Rebuild, which is one measurement.
 
 What held across the runs:
 
-- **Pins store and write less.** On SQLite they held about a quarter of the
-  live storage and wrote about a fifth fewer bytes. The SQLite figures in
-  this table also include the journal files, which both layouts write and
-  which are not part of the load. The runner's own "bytes written" excludes
-  them, so a repeat prints a smaller number.
+- **Pins store less.** On SQLite they held about a quarter of the live
+  storage.
 - **Pins do less work per first page on SQLite, but not enough to show.** The
   median after the lock was lower in seven of eight pairs, by 0.9 to 2.1 ms.
   Waiting for the writer dominated the tail in both layouts. The medians are in

@@ -2,6 +2,7 @@
 // Team profile, then the grants and observations through the real operations.
 import { Database } from "bun:sqlite";
 import { migrateHub } from "../../../packages/hub/src/storage/schema.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { grantHost, grantViewer } from "./grants.ts";
 import type { Raw } from "./layouts.ts";
 import { maintainSource, seedEdges } from "./project.ts";
@@ -58,7 +59,7 @@ export function seed(store: Store): number {
       item.kind === "issue" ? trackerPartition : pullPartition(item.n);
     store.act(undefined, (ops) => ops.recordSourceObservation(obs as never));
     const pos = store.ops.nextSourceInvalidation(partition);
-    if (!pos) throw new Error("seed invalidation missing");
+    if (!pos) throw new Defect("seed invalidation missing");
     store.act(maintainSource(store.layout, pos.partition, pos.target), (ops) =>
       ops.applySourceInvalidation(pos),
     );
