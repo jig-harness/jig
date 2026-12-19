@@ -253,11 +253,6 @@ export class HubActions {
           `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
         ),
         act("Repeat the same request", () => this.#submitIntent(intent)),
-        act("Start over", () => {
-          this.#intents.delete(intent.workId);
-          this.#task.stop();
-          this.#paint();
-        }),
       ];
     return [
       h("p", "", `${name}: ${outcomes[intent.state] ?? words(intent.state)}`),

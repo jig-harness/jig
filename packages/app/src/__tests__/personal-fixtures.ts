@@ -304,6 +304,7 @@ export async function writesFixture(page: Partial<PageConditions> = {}) {
     phone: () => true,
     present: () => true,
     locks: undefined,
+    storage: fixture.storage,
     ...page,
   });
   writes.bind(hello);

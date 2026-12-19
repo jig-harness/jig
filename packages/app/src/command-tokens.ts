@@ -13,6 +13,7 @@ import {
   replaceWithFocus,
   timestamp,
 } from "./dom.ts";
+import type { StorageLike } from "./credential-vault.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
 import {
@@ -26,10 +27,35 @@ type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 const PAGES_MAX = 10;
+const PENDING_KEY = "jig-relay-pending-token";
+
+interface Pending {
+  readonly v: 1;
+  readonly instanceId: string;
+  readonly principalId: string;
+  readonly clientCorrelationId: string;
+}
+
+function pendingOf(value: unknown): Pending | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const read = value as Record<string, unknown>;
+  return read.v === 1 &&
+    typeof read.instanceId === "string" &&
+    typeof read.principalId === "string" &&
+    typeof read.clientCorrelationId === "string"
+    ? {
+        v: 1,
+        instanceId: read.instanceId,
+        principalId: read.principalId,
+        clientCorrelationId: read.clientCorrelationId,
+      }
+    : undefined;
+}
 
 export class CommandTokens {
   readonly root = h("section", "account-panel");
   readonly #viewer: LiveViewer;
+  readonly #storage: StorageLike | undefined;
   readonly #label = h("input");
   readonly #use = h(
     "select",
@@ -63,8 +89,9 @@ export class CommandTokens {
   #epoch: number;
   #live = false;
 
-  constructor(viewer: LiveViewer) {
+  constructor(viewer: LiveViewer, storage?: StorageLike) {
     this.#viewer = viewer;
+    this.#storage = storage;
     this.#epoch = viewer.state.scopeEpoch;
     this.#label.type = "text";
     this.#label.required = true;
@@ -108,7 +135,7 @@ export class CommandTokens {
     if (live === this.#live && this.#tokens) return;
     this.#live = live;
     if (live && !this.#tokens && !this.#task.message)
-      this.#task.run((signal) => this.#load(signal));
+      this.#task.run((signal) => this.#load(signal, true));
     this.#paint();
   }
 
@@ -118,19 +145,84 @@ export class CommandTokens {
     this.#status.replaceChildren();
   }
 
-  async #load(signal: AbortSignal): Promise<readonly Listed[]> {
+  async #fetchTokens(signal: AbortSignal): Promise<readonly Listed[]> {
     const tokens: Listed[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < PAGES_MAX; page += 1) {
       const part = await this.#viewer.tokens(cursor, signal);
       tokens.push(...part.items);
-      if (part.page.nextCursor === null) {
-        this.#tokens = tokens;
-        return tokens;
-      }
+      if (part.page.nextCursor === null) return tokens;
       cursor = part.page.nextCursor;
     }
     throw new ViewerError("payload-too-large");
+  }
+
+  async #load(
+    signal: AbortSignal,
+    reconcile = false,
+  ): Promise<readonly Listed[]> {
+    let tokens = await this.#fetchTokens(signal);
+    if (reconcile) tokens = await this.#reconcilePending(tokens, signal);
+    this.#tokens = tokens;
+    return tokens;
+  }
+
+  #pending(): Pending | undefined {
+    if (!this.#storage) return undefined;
+    try {
+      const raw = this.#storage.getItem(PENDING_KEY);
+      return raw === null ? undefined : pendingOf(JSON.parse(raw));
+    } catch (error) {
+      void error;
+      return undefined;
+    }
+  }
+
+  #keepPending(id: string | undefined): void {
+    if (!this.#storage) return;
+    try {
+      if (id === undefined) {
+        this.#storage.removeItem(PENDING_KEY);
+        return;
+      }
+      const authority = this.#viewer.state.authority;
+      if (!authority) return;
+      const pending: Pending = {
+        v: 1,
+        instanceId: authority.instanceId,
+        principalId: authority.principalId,
+        clientCorrelationId: id,
+      };
+      this.#storage.setItem(PENDING_KEY, JSON.stringify(pending));
+    } catch {
+      // Storage unavailable; only this page can look for the token.
+    }
+  }
+
+  /** Revokes the token an earlier visit's lost answer left, when the Hub lists it. */
+  async #reconcilePending(
+    tokens: readonly Listed[],
+    signal: AbortSignal,
+  ): Promise<readonly Listed[]> {
+    const pending = this.#pending();
+    const authority = this.#viewer.state.authority;
+    if (
+      !pending ||
+      !authority ||
+      authority.instanceId !== pending.instanceId ||
+      authority.principalId !== pending.principalId
+    )
+      return tokens;
+    const orphan = tokens.find(
+      ({ clientCorrelationId }) =>
+        clientCorrelationId === pending.clientCorrelationId,
+    );
+    if (!orphan) return tokens;
+    await this.#revoke(orphan.tokenId, signal);
+    this.#keepPending(undefined);
+    this.#notice =
+      "The Hub token whose answer was lost was revoked, so you can try again.";
+    return await this.#fetchTokens(signal);
   }
 
   async #create(signal: AbortSignal): Promise<void> {
@@ -140,6 +232,7 @@ export class CommandTokens {
     const asked: readonly Capability[] =
       this.#access.value === "operate" ? [...READS, "work.operate"] : READS;
     const clientCorrelationId = `relay-${randomHex(16)}`;
+    this.#keepPending(clientCorrelationId);
     try {
       const issued = await this.#viewer.change(
         "viewer.token.issue",
@@ -154,10 +247,14 @@ export class CommandTokens {
         },
         signal,
       );
+      this.#keepPending(undefined);
       this.#secret = issued.token;
       this.#label.value = "";
     } catch (error) {
-      if (error instanceof ViewerRefusal) throw error;
+      if (error instanceof ViewerRefusal) {
+        this.#keepPending(undefined);
+        throw error;
+      }
       signal.throwIfAborted();
       const lost = diagnostic(error, "The Hub's answer was lost.");
       this.#notice = `${lost} If a token you did not see appears here, revoke it.`;
@@ -173,8 +270,10 @@ export class CommandTokens {
     const orphan = tokens.find(
       ({ clientCorrelationId }) => clientCorrelationId === id,
     );
-    if (orphan) await this.#revoke(orphan.tokenId, signal);
-    return orphan !== undefined;
+    if (!orphan) return false;
+    await this.#revoke(orphan.tokenId, signal);
+    this.#keepPending(undefined);
+    return true;
   }
 
   async #revoke(tokenId: string, signal: AbortSignal): Promise<void> {

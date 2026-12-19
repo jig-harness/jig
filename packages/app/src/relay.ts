@@ -219,7 +219,7 @@ function mountRelay(
       content = view;
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "account") {
-      const tokens = new CommandTokens(viewer);
+      const tokens = new CommandTokens(viewer, storage);
       refresh = () => {
         credentials.update();
         tokens.update(state);

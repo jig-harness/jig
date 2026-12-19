@@ -41,6 +41,7 @@ export interface ViewerIdentity {
   readonly instanceId: string;
   readonly principalId: string;
 }
+export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Stored =
   | (ViewerIdentity & { v: 1; kind: "plain"; credentials: unknown })
   | (ViewerIdentity & { v: 1; kind: "sealed"; handle: UnlockHandle } & Sealed);
@@ -88,7 +89,7 @@ export interface NewCredential {
   readonly cannotMerge: boolean;
 }
 export interface VaultHost {
-  readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  readonly storage: StorageLike;
   readonly unlock: LocalUnlock;
   readonly phone: () => boolean;
   readonly address: () => { protocol: string; hostname: string };

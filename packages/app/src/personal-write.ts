@@ -12,10 +12,12 @@ import type {
 import type {
   Account,
   CredentialVault,
+  StorageLike,
   ViewerIdentity,
 } from "./credential-vault.ts";
 import { isPhone, type PageAddress, transportFault } from "./device.ts";
 import {
+  CONFIRM_RESERVE,
   GitHubError,
   type GitHubTarget,
   gitHubReason,
@@ -38,6 +40,8 @@ import { utcText } from "./wall-time.ts";
 
 /** Comments this much older than the question are still read, to warn about one. */
 const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
+/** Saved uncertain attempts, so a reload reads them back before another send. */
+const OUTCOMES_KEY = "jig-relay-outcomes";
 
 export class WriteRefusal extends Error {}
 
@@ -69,6 +73,94 @@ export interface PreparedDispatch extends Prepared {
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
+interface StoredOutcomes {
+  readonly v: 1;
+  readonly instanceId: string;
+  readonly principalId: string;
+  readonly attempts: readonly unknown[];
+}
+
+function isSender(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const who = value as Record<string, unknown>;
+  return (
+    typeof who.login === "string" &&
+    typeof who.dispatchTo === "string" &&
+    typeof who.revision === "string"
+  );
+}
+
+function isPick(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const pick = value as Record<string, unknown>;
+  return typeof pick.optionId === "string" && typeof pick.note === "string";
+}
+
+function isPrepared(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.subject === "string" &&
+    typeof value.target === "string" &&
+    typeof value.write === "string" &&
+    typeof value.requests === "number" &&
+    (value.warning === undefined || typeof value.warning === "string") &&
+    isSender(value.sender)
+  );
+}
+
+function isAnswerAttempt(read: Record<string, unknown>): boolean {
+  return (
+    typeof read.item === "object" && read.item !== null && isPick(read.pick)
+  );
+}
+
+function isAttempt(value: unknown): value is PreparedWrite {
+  if (typeof value !== "object" || value === null) return false;
+  const read = value as Record<string, unknown>;
+  if (!isPrepared(read)) return false;
+  if (read.kind === "answer") return isAnswerAttempt(read);
+  return (
+    read.kind === "dispatch" &&
+    typeof read.row === "object" &&
+    read.row !== null
+  );
+}
+
+function identityParts(identity: string): [string, string] | undefined {
+  try {
+    const value: unknown = JSON.parse(identity);
+    return Array.isArray(value) &&
+      typeof value[0] === "string" &&
+      typeof value[1] === "string"
+      ? [value[0], value[1]]
+      : undefined;
+  } catch (error) {
+    void error;
+    return undefined;
+  }
+}
+
+function readOutcomes(raw: string): StoredOutcomes | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return undefined;
+    const read = value as Record<string, unknown>;
+    return read.v === 1 &&
+      typeof read.instanceId === "string" &&
+      typeof read.principalId === "string" &&
+      Array.isArray(read.attempts)
+      ? {
+          v: 1,
+          instanceId: read.instanceId,
+          principalId: read.principalId,
+          attempts: read.attempts,
+        }
+      : undefined;
+  } catch (error) {
+    void error;
+    return undefined;
+  }
+}
+
 export type Outcome = { readonly attempt: PreparedWrite } & (
   | { readonly state: "sending" }
   | { readonly state: "unknown" }
@@ -85,6 +177,16 @@ export interface PageConditions {
   readonly phone: () => boolean;
   readonly present: () => boolean;
   readonly locks: LockManager | undefined;
+  readonly storage?: StorageLike | undefined;
+}
+
+function pageStorage(): StorageLike | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch (error) {
+    void error;
+    return undefined;
+  }
 }
 
 const thisPage: PageConditions = {
@@ -92,6 +194,7 @@ const thisPage: PageConditions = {
   phone: isPhone,
   present: () => navigator.onLine && document.visibilityState === "visible",
   locks: globalThis.navigator?.locks,
+  storage: pageStorage(),
 };
 
 const stopped = {
@@ -234,7 +337,53 @@ export class PersonalWrites {
     if (!subject.startsWith(this.#subject(""))) return;
     if (outcome) this.#outcomes.set(subject, outcome);
     else this.#outcomes.delete(subject);
+    this.#persist();
     for (const listener of this.#listeners) listener();
+  }
+
+  /** Keeps uncertain attempts for the next visit to read back before sending. */
+  #persist(): void {
+    const storage = this.#page.storage;
+    if (!storage) return;
+    const parts = this.#identity && identityParts(this.#identity);
+    try {
+      const attempts = parts
+        ? [...this.#outcomes.values()]
+            .filter(({ state }) => state === "unknown" || state === "sending")
+            .map(({ attempt }) => attempt)
+        : [];
+      if (!parts || attempts.length === 0) {
+        storage.removeItem(OUTCOMES_KEY);
+        return;
+      }
+      const stored: StoredOutcomes = {
+        v: 1,
+        instanceId: parts[0],
+        principalId: parts[1],
+        attempts,
+      };
+      storage.setItem(OUTCOMES_KEY, JSON.stringify(stored));
+    } catch {
+      // Storage refused or is damaged; the outcome still holds on this page.
+    }
+  }
+
+  #restore(): void {
+    const storage = this.#page.storage;
+    const parts = this.#identity && identityParts(this.#identity);
+    if (!storage || !parts) return;
+    let raw: string | null;
+    try {
+      raw = storage.getItem(OUTCOMES_KEY);
+    } catch {
+      return;
+    }
+    const stored = raw === null ? undefined : readOutcomes(raw);
+    if (stored?.instanceId !== parts[0] || stored.principalId !== parts[1])
+      return;
+    for (const attempt of stored.attempts)
+      if (isAttempt(attempt))
+        this.#outcomes.set(attempt.subject, { state: "unknown", attempt });
   }
 
   outcome(subject: string): Outcome | undefined {
@@ -261,15 +410,17 @@ export class PersonalWrites {
     return isSettled(this.outcome(this.answerSubject(item)));
   }
 
-  /** Outcomes outlast a reconnect, and end with the person or Hub they belong to. */
+  /** Outcomes outlast a reconnect and a reload, and end with their person or Hub. */
   bind(viewer: ViewerIdentity | undefined): void {
     const identity =
       viewer && JSON.stringify([viewer.instanceId, viewer.principalId]);
     if (identity !== this.#identity) {
       this.#outcomes.clear();
       this.#taken.clear();
-    }
-    this.#identity = identity;
+      this.#identity = identity;
+      this.#restore();
+      this.#persist();
+    } else this.#identity = identity;
     this.vault.bind(viewer);
   }
 
@@ -348,13 +499,14 @@ export class PersonalWrites {
     item: ViewerInboxItem,
     pick: Pick,
     signal: AbortSignal,
+    confirm = false,
   ): Promise<PreparedAnswer> {
     const subject = this.answerSubject(item);
     const { decision, place } = this.#question(item, pick);
     const account = this.#account(place.repo);
     account.door.takeCount();
     await this.#currentQuestion(item, signal);
-    await this.#actor(account);
+    await this.#actor(account, confirm);
     await this.#answerTarget(decision, place, account);
     const { earlier } = await this.#earlier(
       item,
@@ -419,8 +571,10 @@ export class PersonalWrites {
     if (stable(seen) !== pinned) refuse(changed);
   }
 
-  async #actor(account: Account): Promise<void> {
-    await account.door.admit();
+  async #actor(account: Account, confirm = false): Promise<void> {
+    await account.door.admit(
+      confirm ? { fresh: true, reserve: CONFIRM_RESERVE } : undefined,
+    );
     const live = await account.door.account();
     if (live.id !== account.accountId || !sameLogin(live.login, account.login))
       refuse("The token now signs in as another account. Add it again.");
@@ -468,13 +622,14 @@ export class PersonalWrites {
         (a, b) =>
           Number(a.writtenAt > b.writtenAt) - Number(a.writtenAt < b.writtenAt),
       );
-    // The latest answer is the one a station counts.
-    const asked = utcText(item.createdAtMs);
+    // GitHub writes a comment's time to the second, so compare on that
+    // precision. A comment in the question's own second is treated as before
+    // it, as a station reads only what was written strictly after the ask.
+    const asked = `${utcText(item.createdAtMs).slice(0, 19)}Z`;
     for (const { body, url, writtenAt } of mine.reverse()) {
       const earlier = earlierAnswer(body, decision, pick);
       if (earlier === "none") continue;
-      // A station reads only what was written after the question was asked.
-      return writtenAt < asked ? { earlier: "before" } : { earlier, url };
+      return writtenAt <= asked ? { earlier: "before" } : { earlier, url };
     }
     return { earlier: "none" };
   }
@@ -482,6 +637,7 @@ export class PersonalWrites {
   async #checkDispatch(
     row: ViewerRowUpdate,
     signal: AbortSignal,
+    confirm = false,
   ): Promise<PreparedDispatch> {
     const subject = this.dispatchSubject(row);
     const place = this.#eligible(row, row);
@@ -492,7 +648,7 @@ export class PersonalWrites {
     account.door.takeCount();
     const { row: fresh } = await this.#viewer.show(row.workId, signal);
     this.#eligible(fresh, row);
-    await this.#actor(account);
+    await this.#actor(account, confirm);
     const live = await this.#target(place, account);
     if (!live.open) refuse("This issue is closed.");
     if (live.assignees.length)
@@ -559,8 +715,8 @@ export class PersonalWrites {
   ): Promise<number> {
     const again =
       prepared.kind === "answer"
-        ? await this.#checkAnswer(prepared.item, prepared.pick, signal)
-        : await this.#checkDispatch(prepared.row, signal);
+        ? await this.#checkAnswer(prepared.item, prepared.pick, signal, true)
+        : await this.#checkDispatch(prepared.row, signal, true);
     signal.throwIfAborted();
     if (
       again.target !== prepared.target ||
@@ -627,10 +783,12 @@ export class PersonalWrites {
           url: found.url,
           requests,
         });
-      else {
-        this.#record(subject, undefined);
-        refuse("GitHub does not have it, so you can send it again.");
-      }
+      // A write whose answer was lost may still be arriving, so one read that
+      // does not show it is not proof that nothing was written.
+      else
+        refuse(
+          "GitHub does not show it yet. It may still be on its way, so check again.",
+        );
     }, "It is still unknown whether this was sent.");
   }
 

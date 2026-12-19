@@ -14,6 +14,9 @@ const BALANCE_MS = 5 * 60_000;
 const BALANCE_FLOOR = 0.1;
 const PAGE_SIZE = 100;
 const PAGES_MAX = 5;
+/** The most requests one confirmed act makes after its admission: the account,
+ * the target, a full list and the write. */
+export const CONFIRM_RESERVE = 2 + PAGES_MAX + 1;
 
 export type GitHubFailure =
   | "unreachable"
@@ -60,7 +63,7 @@ export interface GitHubComment {
   readonly author: string;
   readonly body: string;
   readonly url: string;
-  /** When it was last edited, in UTC to the second, so it sorts as text beside `utcText`. */
+  /** When it was last edited, in UTC to the second, the precision GitHub keeps. */
   readonly writtenAt: string;
 }
 interface Balance {
@@ -263,10 +266,17 @@ export class GitHubDoor {
     };
   }
 
-  /** Refuses an act unless this credential's own fresh balance can carry it. */
-  async admit(): Promise<void> {
+  /**
+   * Refuses an act unless this credential's own balance can carry it and
+   * `reserve` more requests. `fresh` rereads the balance rather than reusing
+   * one read earlier.
+   */
+  async admit(
+    options: { fresh?: boolean; reserve?: number } = {},
+  ): Promise<void> {
+    const { fresh = false, reserve = 0 } = options;
     let balance = this.#balance;
-    if (!balance || performance.now() - balance.readAt > BALANCE_MS) {
+    if (fresh || !balance || performance.now() - balance.readAt > BALANCE_MS) {
       this.#balance = undefined;
       const answer = record(await this.#call("GET", "/rate_limit"));
       const core = record(record(answer?.resources)?.core);
@@ -274,7 +284,7 @@ export class GitHubDoor {
       balance = this.#balance;
     }
     if (!balance) throw new GitHubError("invalid");
-    if (balance.remaining <= balance.limit * BALANCE_FLOOR)
+    if (balance.remaining - reserve <= balance.limit * BALANCE_FLOOR)
       throw new GitHubError("rate-limited", { retryAtMs: balance.resetMs });
   }
 

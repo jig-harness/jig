@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { GitHubDoor } from "../github.ts";
-import { dispatchFault, WriteRefusal } from "../personal-write.ts";
-import { NOW } from "./fixtures.ts";
+import {
+  dispatchFault,
+  PersonalWrites,
+  WriteRefusal,
+} from "../personal-write.ts";
+import { hello, NOW } from "./fixtures.ts";
 import {
   FakeGitHub,
   issue,
@@ -41,7 +45,7 @@ test("an answer is one comment with exactly the confirmed text", async () => {
   ]);
   expect(github.comments[0]?.body).toBe(prepared.write);
   // The preview's checks, the same checks again and the write.
-  expect(github.calls).toHaveLength(2 * prepared.requests);
+  expect(github.calls).toHaveLength(2 * prepared.requests + 1);
   expect(writes.outcome(prepared.subject)).toMatchObject({
     state: "sent",
     requests: github.calls.length,
@@ -121,6 +125,25 @@ test("the answer edited last is the one that counts", async () => {
   github.comments.push(answer("choose Include", 5), answer("approve", 20));
   const prepared = await writes.prepareAnswer(question, wait, signal);
   expect(prepared.warning).toContain("replaces your earlier answer");
+});
+
+test("an answer in the question's own second does not count as after it", async () => {
+  const decision = question.decision;
+  if (!decision) throw new Error("Missing answer");
+  const { writes, github } = await writesFixture();
+  const at = second(question.createdAtMs);
+  const answer = (name: string) => ({
+    user: { login: "Person" },
+    body: `answer scope: choose ${name} [${decision.framingDigest}]`,
+    updated_at: at,
+  });
+  github.comments.push(answer("Wait"));
+  const same = await writes.prepareAnswer(question, wait, signal);
+  expect(same.warning).toContain("came before this question was asked");
+  github.comments.length = 0;
+  github.comments.push(answer("Include"));
+  const different = await writes.prepareAnswer(question, include, signal);
+  expect(different.warning).toContain("came before this question was asked");
 });
 
 test("a confirmed send stopped before its write says so", async () => {
@@ -256,9 +279,62 @@ test("a lost reply blocks another send until GitHub is read back", async () => {
   };
   await refusal(missed.writes.send(again, signal));
   expect(await refusal(missed.writes.reconcile(again.subject))).toContain(
-    "GitHub does not have it",
+    "does not show it yet",
   );
-  expect(missed.writes.outcome(again.subject)).toBeUndefined();
+  expect(missed.writes.outcome(again.subject)?.state).toBe("unknown");
+  expect(
+    await refusal(missed.writes.prepareAnswer(question, wait, signal)),
+  ).toContain("Check whether");
+});
+
+test("an uncertain write is restored on the next page and blocks another send", async () => {
+  const fixture = await writesFixture();
+  const { writes, github } = fixture;
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(true);
+  const next = new PersonalWrites(fixture.viewer, fixture.vault, {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: undefined,
+    storage: fixture.storage,
+  });
+  next.bind(hello);
+  expect(next.outcome(prepared.subject)).toMatchObject({
+    state: "unknown",
+    attempt: { subject: prepared.subject, target: prepared.target },
+  });
+  expect(await refusal(next.prepareAnswer(question, wait, signal))).toContain(
+    "Check whether",
+  );
+  // A positive read-back settles it and drops the saved attempt.
+  await next.reconcile(prepared.subject);
+  expect(next.outcome(prepared.subject)?.state).toBe("sent");
+  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(false);
+});
+
+test("an uncertain dispatch also survives a reload and blocks another send", async () => {
+  const fixture = await writesFixture();
+  const { writes, github } = fixture;
+  const prepared = await writes.prepareDispatch(issue, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  const next = new PersonalWrites(fixture.viewer, fixture.vault, {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: undefined,
+    storage: fixture.storage,
+  });
+  next.bind(hello);
+  expect(next.outcome(prepared.subject)?.state).toBe("unknown");
+  expect(await refusal(next.prepareDispatch(issue, signal))).toContain(
+    "Check whether",
+  );
 });
 
 test("a second tab cannot send the same answer at the same time", async () => {
@@ -339,6 +415,21 @@ test("a write needs room in the token's own fresh limit", async () => {
   expect(await refusal(writes.prepareAnswer(question, wait, signal))).toContain(
     "request limit is too low",
   );
+  expect(github.calls.map(({ url }) => new URL(url).pathname)).toEqual([
+    "/rate_limit",
+  ]);
+});
+
+test("the final admission rereads the limit and reserves the rest of the act", async () => {
+  const { writes, github } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  // Another client spends the token after the preview.
+  github.balance.remaining = 505;
+  github.calls.length = 0;
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "request limit is too low",
+  );
+  expect(github.writes).toEqual([]);
   expect(github.calls.map(({ url }) => new URL(url).pathname)).toEqual([
     "/rate_limit",
   ]);

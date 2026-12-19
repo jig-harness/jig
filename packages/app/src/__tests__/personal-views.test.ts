@@ -347,15 +347,27 @@ test("a lost reply repeats the same Hub request rather than asking twice", async
   await until(() => !!actions.root.textContent?.includes("Hold: applied."));
 });
 
-test("a lost Hub request never keeps the person from asking again", async () => {
+test("a lost Hub request keeps its key and never asks twice", async () => {
   const fixture = await writesFixture();
-  const answers: unknown[] = [
-    new TypeError("connection lost"),
-    new ViewerRefusal("stale-revision"),
-    new TypeError("connection lost"),
+  const sent: unknown[] = [];
+  const reply = {
+    ...scope,
+    requestId: "req-1",
+    requestRevision: 1,
+    state: "recorded",
+    recordedAtMs: NOW,
+  };
+  const answers = [
+    () => Promise.reject(new TypeError("connection lost")),
+    () => Promise.reject(new ViewerRefusal("stale-revision")),
+    () => Promise.reject(new TypeError("connection lost")),
+    () => Promise.resolve(reply),
   ];
   Object.defineProperty(fixture.viewer, "change", {
-    value: () => Promise.reject(answers.shift()),
+    value: (_kind: string, payload: unknown) => {
+      sent.push(payload);
+      return answers.shift()?.();
+    },
   });
   const actions = new HubActions(fixture.viewer);
   actions.update(fixture.state, issue);
@@ -370,9 +382,14 @@ test("a lost Hub request never keeps the person from asking again", async () => 
   expect(find(actions.root, "Repeat the same request")).toBeUndefined();
   expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
   submit(actions.root);
-  await until(() => !!find(actions.root, "Start over"));
-  press(actions.root, "Start over");
-  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
+  await until(() => !!find(actions.root, "Repeat the same request"));
+  expect(find(actions.root, "Start over")).toBeUndefined();
+  expect(find(actions.root, "Ask the Hub")?.disabled).toBe(true);
+  press(actions.root, "Repeat the same request");
+  await until(() => !!find(actions.root, "Check outcome"));
+  expect(sent).toHaveLength(4);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[3]).toEqual(sent[2]);
 });
 
 test("a Hub token lost in transit is found and revoked, never issued again", async () => {
@@ -429,4 +446,57 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
   submit(tokens.root);
   await until(() => !!tokens.root.textContent?.includes("outside-scope"));
   expect(sent).toHaveLength(4);
+});
+
+test("a Hub token lost while leaving the Account page is revoked next visit", async () => {
+  const fixture = await writesFixture();
+  const { viewer } = fixture;
+  const tokenId = "cd".repeat(16);
+  const sent: { kind: string; payload: Record<string, unknown> }[] = [];
+  const items: Record<string, unknown>[] = [];
+  Object.defineProperties(viewer, {
+    tokens: {
+      value: async () => ({
+        items: [...items],
+        page: snapshot.page,
+        serverTimeMs: NOW,
+      }),
+    },
+    change: {
+      value: (
+        kind: string,
+        payload: Record<string, unknown>,
+        signal: AbortSignal,
+      ) => {
+        sent.push({ kind, payload });
+        if (kind === "viewer.token.revoke") {
+          items.length = 0;
+          return Promise.resolve({});
+        }
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            items.push({ ...payload, tokenId, revokedAtMs: null });
+            reject(signal.reason);
+          });
+        });
+      },
+    },
+  });
+  const tokens = new CommandTokens(viewer, fixture.storage);
+  tokens.update(fixture.state);
+  await until(
+    () => !!tokens.root.textContent?.includes("No active Hub tokens"),
+  );
+  submit(tokens.root);
+  await until(() => sent.some(({ kind }) => kind === "viewer.token.issue"));
+  tokens.dispose();
+  const next = new CommandTokens(viewer, fixture.storage);
+  next.update(fixture.state);
+  await until(() => sent.some(({ kind }) => kind === "viewer.token.revoke"));
+  await until(() => !!next.root.textContent?.includes("revoked"));
+  expect(sent.map(({ kind }) => kind)).toEqual([
+    "viewer.token.issue",
+    "viewer.token.revoke",
+  ]);
+  expect(sent[1]?.payload.tokenId).toBe(tokenId);
 });
