@@ -429,7 +429,7 @@ export function bindingModule(binding: PlannedBinding): string {
     ...r.deliveries,
   ]);
   const imports = [...new Set(refs.map((r) => r.schemaRef))]
-    .sort()
+    .sort((a, b) => a.localeCompare(b, "en"))
     .map((schemaRef) => {
       const def = definitionOf(schemaRef);
       return `import { Check as ${checkName(schemaRef)} } from "../validators/${def.doc}/${def.name}.js";`;
