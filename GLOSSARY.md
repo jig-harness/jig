@@ -1761,6 +1761,13 @@ make, use the entry's term instead.
   and round state that survives between invocations. It stops in exactly one
   *terminal state* and never merges. Jig ships it as the `drive-pr`
   skill, and the `do-item` skill starts it when it opens a pull request.
+- <a id="round-task"></a>**Round task** — one unit of work a *PR drive loop*
+  runs on a pull request between two reads of it: conflict repair, CI repair
+  or answering review comments. Each takes a work order naming the exact head
+  it applies to and returns a proposal (a patch, review replies) or a typed
+  refusal; it never pushes or posts itself, so whatever schedules it (a person's
+  local loop, a dispatcher or a hub) publishes the result. One implementation
+  serves every scheduler.
 - **Attach (a pull request)** — putting a *worktree* on a pull request's head
   before a *PR drive loop* drives it from there: its head branch checked out
   when no other worktree of the clone holds that branch, otherwise its head
