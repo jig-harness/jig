@@ -1,0 +1,253 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type {
+  ViewerBatchReply,
+  ViewerHelloReply,
+  ViewerSnapshotReply,
+  WatchRecord,
+} from "../../packages/protocol/src/contract/entry.ts";
+
+const now = 1_800_000_000_000;
+const scope = {
+  grantRevision: 7,
+  grantExpiresAtMs: now + 60_000,
+  scopeDigest: `sha256:${"a".repeat(64)}`,
+  serverTimeMs: now,
+};
+const hello = {
+  ...scope,
+  instanceId: "test-hub",
+  principalId: "viewer-1",
+  principalKind: "human",
+  fleetScope: "none",
+  capabilities: ["work.read", "work.operate"],
+} satisfies ViewerHelloReply["payload"];
+
+function frame<T extends { kind: string; payload: unknown }>(
+  kind: T["kind"],
+  payload: T["payload"],
+  replyTo: string,
+) {
+  return { kind, payload, replyTo, v: 1, id: "response" };
+}
+
+function fixture(
+  respond: (
+    path: string,
+    value: Record<string, unknown>,
+    id: string,
+  ) => Response,
+) {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      expect(request.headers.get("authorization")).toBe("Bearer fixture-token");
+      const { payload, id } = (await request.json()) as {
+        id: string;
+        payload: Record<string, unknown>;
+      };
+      const { pathname } = new URL(request.url);
+      if (pathname === "/feed/hello")
+        return Response.json(
+          frame<ViewerHelloReply>("viewer.hello", hello, id),
+        );
+      expect(request.headers.get("x-jig-instance-id")).toBe("test-hub");
+      return respond(pathname, payload, id);
+    },
+  });
+}
+
+async function jig(url: URL, args: string[], expected: number, label: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      `--config=${join(import.meta.dir, "../../packages/bunfig.toml")}`,
+      join(import.meta.dir, "../../packages/harness/src/main.ts"),
+      "hub",
+      ...args,
+    ],
+    {
+      env: { JIG_HUB_URL: url.origin, JIG_HUB_TOKEN: "fixture-token" },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 4_000,
+    },
+  );
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expectSpawnExit({ exitCode, stdout, stderr }, expected, label);
+  return { stdout, stderr };
+}
+
+test("the harness sends a versioned operator request and distinguishes its receipt from completion", async () => {
+  const server = fixture((path, payload, id) => {
+    expect(path).toBe("/feed/requests/retry");
+    expect(payload).toEqual({
+      workId: "work-7",
+      expectedEvidenceRevision: 42,
+      idempotencyKey: "retry-work-7",
+    });
+    return Response.json(
+      frame(
+        "request.recorded",
+        {
+          grantRevision: scope.grantRevision,
+          grantExpiresAtMs: scope.grantExpiresAtMs,
+          serverTimeMs: scope.serverTimeMs,
+          requestId: "request-9",
+          requestRevision: 1,
+          state: "recorded",
+          recordedAtMs: now,
+        },
+        id,
+      ),
+    );
+  });
+  try {
+    const args = [
+      "work",
+      "retry",
+      "work-7",
+      "--expected-revision",
+      "42",
+      "--key",
+      "retry-work-7",
+    ];
+    for (const format of ["--json", "--jsonl"]) {
+      const { stdout } = await jig(server.url, [...args, format], 0, format);
+      expect(stdout.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(stdout)).toMatchObject({
+        kind: "request.recorded",
+        v: 1,
+        payload: { requestId: "request-9", state: "recorded" },
+      });
+    }
+    const invalid = await jig(
+      server.url,
+      ["work", "retry", "work-7", "--expected-revision", "42", "--json"],
+      2,
+      "missing stable key",
+    );
+    expect(JSON.parse(invalid.stdout)).toMatchObject({
+      v: 1,
+      payload: { code: "invalid-request" },
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("watch reloads an expired cursor and withholds an interrupted split batch on revocation", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jig-viewer-watch-"));
+  const saved = join(directory, "work.cursor");
+  await writeFile(saved, "old-cursor\n");
+  const observed: unknown[] = [];
+  const server = fixture((path, payload, id) => {
+    observed.push([path, payload]);
+    if (path === "/feed/snapshot")
+      return Response.json(
+        frame<ViewerSnapshotReply>(
+          "viewer.snapshot",
+          {
+            ...scope,
+            cursor: "fresh-cursor",
+            streamSeq: 10,
+            page: {
+              hasMore: false,
+              nextCursor: null,
+              limit: 200,
+              totalEstimate: 0,
+              watermarkRevision: 10,
+            },
+            rows: [],
+            inbox: [],
+            health: {
+              quarantineActive: false,
+              activeHosts: 0,
+              degradedSources: [],
+              escalatedEffects: 0,
+            },
+          },
+          id,
+        ),
+      );
+    if (payload.cursor === "old-cursor")
+      return Response.json(
+        frame(
+          "error",
+          { code: "cursor-expired", reason: "Cursor expired." },
+          id,
+        ),
+        { status: 410 },
+      );
+    if (payload.partIndex === 2)
+      return Response.json(
+        frame("error", { code: "token-revoked", reason: "Token revoked." }, id),
+        { status: 401 },
+      );
+    return Response.json(
+      frame<ViewerBatchReply>(
+        "viewer.batch",
+        {
+          ...scope,
+          cursor: null,
+          batchId: "1".repeat(32),
+          batchPart: 1,
+          batchTotal: 2,
+          streamSeq: 11,
+          updates: [],
+          removals: ["withdrawn-work"],
+        },
+        id,
+      ),
+    );
+  });
+  try {
+    const { stdout, stderr } = await jig(
+      server.url,
+      ["watch", "--repo", "sample/widgets", "--cursor-file", saved, "--jsonl"],
+      3,
+      "revoked watch",
+    );
+    const records = stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as WatchRecord);
+    expect(records.map((record) => record.kind)).toEqual([
+      "watch.reset",
+      "watch.snapshot",
+    ]);
+    expect(stderr).toContain("token-revoked");
+    expect(observed).toEqual([
+      ["/feed/changes", { cursor: "old-cursor", waitMs: 30_000 }],
+      [
+        "/feed/snapshot",
+        { views: ["work"], repoFilter: "sample/widgets", limit: 200 },
+      ],
+      ["/feed/changes", { cursor: "fresh-cursor", waitMs: 30_000 }],
+      [
+        "/feed/changes",
+        {
+          cursor: "fresh-cursor",
+          batchId: "1".repeat(32),
+          partIndex: 2,
+          waitMs: 0,
+        },
+      ],
+    ]);
+    await expect(readFile(saved, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await server.stop(true);
+    await rm(directory, { force: true, recursive: true });
+  }
+});

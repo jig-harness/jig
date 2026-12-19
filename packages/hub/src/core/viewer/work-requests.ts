@@ -1,0 +1,246 @@
+import type {
+  RequestRecordedReply,
+  RequestStatusReply,
+  WorkHoldRequest,
+  WorkReleaseRequest,
+  WorkRetryRequest,
+  WorkStopRequest,
+} from "@jig/protocol/contract";
+import { sha256 } from "./authority.ts";
+import {
+  type Awaitable,
+  refuse,
+  succeed,
+  type ViewerAccess,
+  type ViewerResult,
+} from "./ports.ts";
+
+export type WorkRequest =
+  | WorkRetryRequest
+  | WorkHoldRequest
+  | WorkReleaseRequest
+  | WorkStopRequest;
+
+export type RequestReceipt = Pick<
+  RequestRecordedReply["payload"],
+  "requestId" | "requestRevision" | "state" | "recordedAtMs"
+>;
+export type RequestStatus = Pick<
+  RequestStatusReply["payload"],
+  | "requestId"
+  | "requestRevision"
+  | "verb"
+  | "targetId"
+  | "state"
+  | "recordedAtMs"
+  | "updatedAtMs"
+>;
+
+export interface ScopedWork {
+  repoId: string;
+  evidenceRevision: number;
+  activeAttempt: number | null;
+  held: boolean;
+  humanStopped: boolean;
+  remainingRetries: number;
+}
+
+export interface RequestKey {
+  instanceId: string;
+  principalId: string;
+  operation: WorkRequest["kind"];
+  key: string;
+}
+
+export interface AcceptedWorkRequest {
+  key: RequestKey;
+  payloadDigest: string;
+  request: WorkRequest;
+  repoId: string;
+  receipt: RequestReceipt;
+  attempt: number | null;
+}
+
+export interface WorkRequestTransaction {
+  /** Includes retained work identity so accepted requests stay replayable as work advances. */
+  work(workId: string): Awaitable<ViewerResult<ScopedWork>>;
+  replay(key: RequestKey): Awaitable<
+    ViewerResult<
+      | {
+          payloadDigest: string;
+          repoId: string;
+          receipt: RequestReceipt;
+        }
+      | undefined
+    >
+  >;
+  /** Append to recovery first, commit control, replay and work state together. */
+  record(decision: AcceptedWorkRequest): Awaitable<ViewerResult<undefined>>;
+}
+
+export interface ViewerWorkStore {
+  /** Owns directory and work writer locks and rechecks the grant under those locks. */
+  write<T>(
+    access: ViewerAccess,
+    signal: AbortSignal,
+    decide: (transaction: WorkRequestTransaction) => Awaitable<ViewerResult<T>>,
+  ): Promise<ViewerResult<T>>;
+  findRequest(
+    requestId: string,
+    signal: AbortSignal,
+  ): Awaitable<ViewerResult<RequestStatus & { repoId: string }>>;
+}
+
+/** Operator argument objects are flat. Hash the sorted payload independently of the envelope. */
+export const canonicalWorkArguments = (
+  payload: WorkRequest["payload"],
+): string =>
+  JSON.stringify(
+    payload,
+    Object.keys(payload)
+      .filter((key) => key !== "idempotencyKey")
+      .sort(),
+  );
+
+function precondition(request: WorkRequest, work: ScopedWork, now: number) {
+  if (
+    "expectedEvidenceRevision" in request.payload &&
+    request.payload.expectedEvidenceRevision !== work.evidenceRevision
+  )
+    return refuse(
+      "stale-revision",
+      "The work evidence changed. Read the current work before making a new request.",
+    );
+  if (request.kind === "work.retry") {
+    if (work.held || work.humanStopped)
+      return refuse("work-stopped", "The work is held or stopped.");
+    if (work.remainingRetries <= 0)
+      return refuse(
+        "budget-exhausted",
+        "The work has no remaining retry budget.",
+      );
+  }
+  if (
+    request.kind === "work.hold" &&
+    request.payload.holdUntilAtMs !== undefined &&
+    request.payload.holdUntilAtMs <= now
+  )
+    return refuse(
+      "invalid-request",
+      "The hold deadline must be in the future.",
+    );
+  if (
+    request.kind === "work.stop" &&
+    ((request.payload.attempt !== undefined &&
+      request.payload.attempt !== work.activeAttempt) ||
+      (request.payload.scope === "attempt" && work.activeAttempt === null))
+  )
+    return refuse(
+      "stale-revision",
+      "The requested attempt is no longer active.",
+    );
+  return undefined;
+}
+
+export function createWorkRequests(
+  store: ViewerWorkStore,
+  nowMs: () => number,
+) {
+  return {
+    async record(
+      access: ViewerAccess,
+      request: WorkRequest,
+      signal: AbortSignal,
+    ): Promise<ViewerResult<RequestReceipt>> {
+      if (
+        !access.capabilities.includes("work.operate") ||
+        ((request.kind === "work.stop" || request.kind === "work.release") &&
+          access.principalKind !== "human")
+      )
+        return refuse(
+          "outside-scope",
+          "The operator request is outside the viewer's grant.",
+        );
+      const { payload } = request;
+      if (
+        Object.values(payload).some(
+          (value) => typeof value === "string" && !value.isWellFormed(),
+        )
+      )
+        return refuse(
+          "invalid-request",
+          "The request arguments must contain well-formed Unicode.",
+        );
+      const key: RequestKey = {
+        instanceId: access.instanceId,
+        principalId: access.principalId,
+        operation: request.kind,
+        key: payload.idempotencyKey,
+      };
+      const payloadDigest = await sha256(canonicalWorkArguments(payload));
+      return store.write(access, signal, async (transaction) => {
+        const work = await transaction.work(payload.workId);
+        if (!work.ok) return work;
+        if (!access.repositories.includes(work.value.repoId))
+          return refuse("not-found", "No such work is visible to the viewer.");
+        const prior = await transaction.replay(key);
+        if (!prior.ok) return prior;
+        if (prior.value !== undefined) {
+          if (!access.repositories.includes(prior.value.repoId))
+            return refuse(
+              "not-found",
+              "No such request is visible to the viewer.",
+            );
+          return prior.value.payloadDigest === payloadDigest
+            ? succeed(prior.value.receipt)
+            : refuse(
+                "key-reused",
+                "This idempotency key already records a different request.",
+              );
+        }
+        const now = nowMs();
+        const problem = precondition(request, work.value, now);
+        if (problem !== undefined) return problem;
+        if (signal.aborted)
+          return refuse(
+            "deadline-passed",
+            "No new request was recorded before the deadline.",
+          );
+        const receipt: RequestReceipt = {
+          requestId: crypto.randomUUID(),
+          requestRevision: 1,
+          state: "recorded",
+          recordedAtMs: now,
+        };
+        const recorded = await transaction.record({
+          key,
+          payloadDigest,
+          request,
+          repoId: work.value.repoId,
+          receipt,
+          attempt: work.value.activeAttempt,
+        });
+        return recorded.ok ? succeed(receipt) : recorded;
+      });
+    },
+    async show(
+      access: ViewerAccess,
+      requestId: string,
+      signal: AbortSignal,
+    ): Promise<ViewerResult<RequestStatus>> {
+      if (!access.capabilities.includes("work.read"))
+        return refuse(
+          "outside-scope",
+          "The viewer grant does not include work.read.",
+        );
+      const found = await store.findRequest(requestId, signal);
+      if (!found.ok) return found;
+      const { repoId, ...status } = found.value;
+      return access.repositories.includes(repoId)
+        ? succeed(status)
+        : refuse("not-found", "No such request is visible to the viewer.");
+    },
+  };
+}
+
+export type WorkRequests = ReturnType<typeof createWorkRequests>;

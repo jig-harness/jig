@@ -99,3 +99,36 @@ A missing head pauses recovery.
 separate writer and local anchor processes with a disposable anchor
 database. It exercises the port across process crashes, fence advances,
 concurrent appends and damaged recovery evidence.
+
+## Private viewer ingress
+
+The Hub package exports `createPrivateViewerFeed` for the private HTTPS
+viewer listener. Mount the returned request handler on that ingress with a
+connection timeout that allows the 30-second viewer poll. It serves the
+[harness command line](../harness/README.md) on the generated feed routes
+and private Model Context Protocol tools on `POST /mcp`. MCP discovery
+advertises only the generated tool arguments that the caller can use.
+Calls return the same versioned result as the feed routes. MCP uses
+stateless JSON responses over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+Provide the live `ViewerProjection` and `ViewerTokenDirectory` for the
+instance. The projection applies repository and fleet visibility before
+paging, filtering or counting. It authenticates and expires feed cursors
+using the effective scope in each request. The directory indexes hashed
+viewer credentials, projects live membership at the intersection of token
+scope and grant and signals withdrawals to held feed requests. Supply an
+instance-specific HMAC-SHA-256 key for token metadata paging. The optional
+browser token session callback belongs on the trusted browser listener and
+verifies both Origin and the session's anti-forgery token for writes.
+Serve `/mcp` on the bearer-only private ingress.
+
+Use `createSqliteViewerWorkStore` with the Hub's migrated authority database,
+the independent recovery log and the shared directory-then-work writer
+coordinator. Supply the work state lookup and a local apply function that
+updates control state, invalidates affected offers and schedules evaluation
+in the same SQLite transaction. The store appends the accepted decision to
+the independent log before committing that work state and its replay
+receipt. A lost or ambiguous append closes admission until fenced recovery.
+The recovery coordinator can apply verified viewer decisions using
+`applyRecoveredViewerRequest`. The browser's shared viewer operations can
+use the same store to replay the same receipt across clients.

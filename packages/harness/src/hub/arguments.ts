@@ -1,0 +1,328 @@
+import { parseArgs } from "node:util";
+import {
+  cli,
+  type CliCalls,
+  isJsonObject,
+  VIEWER_BODY_BYTES,
+  viewerError,
+  writeRequest,
+} from "@jig/protocol/bindings/cli";
+import type { ErrorEnvelope } from "@jig/protocol/contract";
+
+export const HUB_USAGE = `Usage: jig hub <command> [options]
+
+  hello | health
+  snapshot [--repo <repo>] [--views work,merge,inbox,health]
+  changes --cursor <cursor> [--wait-ms <ms>]
+  watch [--repo <repo>] [--cursor-file <path>] [--start-cursor <cursor>] --jsonl
+  work list [--repo <repo>]
+  work show <workId>
+  work retry <workId> --expected-revision <revision> --key <key> [--reason <reason>]
+  work hold <workId> --expected-revision <revision> --key <key> --reason <reason>
+  work release <workId> --expected-revision <revision> --key <key> [--reason <reason>]
+  work stop <workId> --scope <attempt|drive|stage> --key <key> --reason <reason>
+      [--attempt <number>] [--stage <pickup|drive|followup|steward>]
+  receipt get <workId> <receiptId>
+  thread get <workId> <threadId>
+  request show <requestId>
+  fleet hosts
+  token list | token revoke <tokenId> --key <key>
+
+Commands accept --json or --jsonl. Paged commands accept --limit and --page-cursor.
+Use --payload '<object>' in place of a command's arguments to send a typed protocol payload.
+Set JIG_HUB_URL and JIG_HUB_TOKEN in the process environment.
+`;
+
+const outputFlags = {
+  json: { type: "boolean" },
+  jsonl: { type: "boolean" },
+} as const;
+const options = {
+  ...outputFlags,
+  help: { type: "boolean", short: "h" },
+  payload: { type: "string" },
+  repo: { type: "string" },
+  views: { type: "string" },
+  limit: { type: "string" },
+  "page-cursor": { type: "string" },
+  cursor: { type: "string" },
+  "wait-ms": { type: "string" },
+  "batch-id": { type: "string" },
+  "part-index": { type: "string" },
+  "start-cursor": { type: "string" },
+  "cursor-file": { type: "string" },
+  "expected-revision": { type: "string" },
+  key: { type: "string" },
+  reason: { type: "string" },
+  "hold-until": { type: "string" },
+  scope: { type: "string" },
+  stage: { type: "string" },
+  attempt: { type: "string" },
+} as const;
+
+type Route = keyof CliCalls;
+type Flag = keyof typeof options;
+type Payload = Record<string, unknown>;
+type ParsedArgs = ReturnType<
+  typeof parseArgs<{
+    options: typeof options;
+    allowPositionals: true;
+    tokens: true;
+  }>
+>;
+
+const page = { limit: "limit", "page-cursor": "pageCursor" } as const;
+const revise = {
+  "expected-revision": "expectedEvidenceRevision",
+  key: "idempotencyKey",
+  reason: "reason",
+} as const;
+const commands: Readonly<Record<string, Command>> = {
+  hello: { route: "viewer.hello" },
+  health: { route: "health.check" },
+  snapshot: {
+    route: "viewer.snapshot",
+    flags: { ...page, repo: "repoFilter", views: "views" },
+  },
+  changes: {
+    route: "viewer.changes",
+    flags: {
+      cursor: "cursor",
+      "wait-ms": "waitMs",
+      "batch-id": "batchId",
+      "part-index": "partIndex",
+    },
+  },
+  "work list": { route: "work.list", flags: { ...page, repo: "repoIds" } },
+  "work show": { route: "work.show", positionals: ["workId"] },
+  "work retry": { route: "work.retry", positionals: ["workId"], flags: revise },
+  "work hold": {
+    route: "work.hold",
+    positionals: ["workId"],
+    flags: { ...revise, "hold-until": "holdUntilAtMs" },
+  },
+  "work release": {
+    route: "work.release",
+    positionals: ["workId"],
+    flags: revise,
+  },
+  "work stop": {
+    route: "work.stop",
+    positionals: ["workId"],
+    flags: {
+      scope: "scope",
+      stage: "stage",
+      attempt: "attempt",
+      key: "idempotencyKey",
+      reason: "reason",
+    },
+  },
+  "receipt get": { route: "receipt.get", positionals: ["workId", "receiptId"] },
+  "thread get": { route: "thread.get", positionals: ["workId", "threadId"] },
+  "request show": { route: "request.show", positionals: ["requestId"] },
+  "fleet hosts": { route: "host.capacity", flags: page },
+  "token list": { route: "viewer.token.list", flags: page },
+  "token revoke": {
+    route: "viewer.token.revoke",
+    positionals: ["tokenId"],
+    flags: { key: "idempotencyKey" },
+  },
+};
+
+interface Command {
+  route: Route;
+  positionals?: string[];
+  flags?: Partial<Record<Flag, string>>;
+}
+
+export interface WatchOptions {
+  repo?: string;
+  startCursor?: string;
+  cursorFile?: string;
+}
+
+export type Invocation =
+  | { kind: "help" }
+  | { kind: "invalid"; error: ErrorEnvelope }
+  | { kind: "watch"; options: WatchOptions }
+  | { kind: "call"; route: Route; request: unknown };
+
+const NUMBER_FLAGS = new Set([
+  "limit",
+  "wait-ms",
+  "part-index",
+  "expected-revision",
+  "hold-until",
+  "attempt",
+]);
+const CURSOR = /^[A-Za-z0-9_-]{1,4096}$/;
+
+export const validCursor = (cursor: string): boolean => CURSOR.test(cursor);
+
+function invalid(reason: string): Invocation {
+  return { kind: "invalid", error: viewerError("invalid-request", reason) };
+}
+
+/** Leave every field's value, bound and combination to the generated validator. */
+export function cliRequest(route: Route, payload: Payload): unknown {
+  return route === "health.check"
+    ? undefined
+    : { kind: route, v: 1, id: crypto.randomUUID(), payload };
+}
+
+export function requestProblem(
+  route: Route,
+  request: unknown,
+): ErrorEnvelope | undefined {
+  const peer = {
+    versions: [1],
+    capabilities: cli.routes[route]?.capabilities ?? [],
+  };
+  const written = writeRequest(cli, route, request, peer, { listener: "feed" });
+  if (!written.ok) return viewerError("invalid-request", written.reason);
+  if (
+    new TextEncoder().encode(written.wire.body).byteLength > VIEWER_BODY_BYTES
+  )
+    return viewerError("payload-too-large", "The Hub request exceeds 16 KiB.");
+  return undefined;
+}
+
+function fieldValue(flag: string, value: string): unknown {
+  if (NUMBER_FLAGS.has(flag)) return /^\d+$/.test(value) ? Number(value) : null;
+  if (flag === "views") return value.split(",");
+  return value;
+}
+
+function parseWatch(
+  flags: Record<string, unknown>,
+  words: string[],
+): Invocation {
+  const {
+    repo,
+    "start-cursor": startCursor,
+    "cursor-file": cursorFile,
+    jsonl,
+  } = flags;
+  const allowed = new Set(["repo", "start-cursor", "cursor-file", "jsonl"]);
+  if (
+    words.length ||
+    jsonl !== true ||
+    Object.keys(flags).some((flag) => !allowed.has(flag))
+  )
+    return invalid(
+      "Use jig hub watch --jsonl with optional --repo, --start-cursor or --cursor-file.",
+    );
+  if (typeof startCursor === "string" && !validCursor(startCursor))
+    return invalid(
+      "The start cursor must be an opaque Hub cursor of at most 4096 characters.",
+    );
+  if (cursorFile === "") return invalid("The cursor file path is empty.");
+  const watch = {
+    ...(typeof repo === "string" ? { repo } : {}),
+    ...(typeof startCursor === "string" ? { startCursor } : {}),
+    ...(typeof cursorFile === "string" ? { cursorFile } : {}),
+  };
+  const snapshot = cliRequest("viewer.snapshot", {
+    views: ["work"],
+    ...(watch.repo === undefined ? {} : { repoFilter: watch.repo }),
+  });
+  const error = requestProblem("viewer.snapshot", snapshot);
+  return error ? { kind: "invalid", error } : { kind: "watch", options: watch };
+}
+
+function checkedCall(route: Route, payload: Payload): Invocation {
+  const request = cliRequest(route, payload);
+  const error = requestProblem(route, request);
+  return error ? { kind: "invalid", error } : { kind: "call", route, request };
+}
+
+function jsonCall(route: Route, raw: string): Invocation {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isJsonObject(value))
+      return invalid("The --payload value must be a JSON object.");
+    return checkedCall(route, value);
+  } catch {
+    return invalid("The --payload value must be valid JSON.");
+  }
+}
+
+function flagCall(
+  command: Command,
+  args: string[],
+  flags: ParsedArgs["values"],
+): Invocation {
+  const fields = command.positionals ?? [];
+  if (args.length !== fields.length)
+    return invalid(
+      "The Hub command has missing or extra arguments. See jig hub --help.",
+    );
+  const payload: Payload = Object.fromEntries(
+    fields.map((field, i) => [field, args[i]]),
+  );
+  for (const [option, field] of Object.entries(command.flags ?? {})) {
+    const value = flags[option as Flag];
+    if (typeof value !== "string") continue;
+    if (field === "repoIds") payload.filter = { repoIds: [value] };
+    else payload[field] = fieldValue(option, value);
+  }
+  if (command.route === "viewer.snapshot") payload.views ??= ["work"];
+  if (command.route === "viewer.hello")
+    Object.assign(payload, { clientKind: "cli", protocolVersions: [1] });
+  return checkedCall(command.route, payload);
+}
+
+function parseCall(words: string[], flags: ParsedArgs["values"]): Invocation {
+  const sub = words.slice(0, 2).join(" ");
+  const name = Object.hasOwn(commands, sub) ? sub : (words[0] ?? "");
+  const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
+  if (command === undefined)
+    return invalid("Unknown Hub command. See jig hub --help.");
+
+  const args = words.slice(name.includes(" ") ? 2 : 1);
+  const flagsForCommand = command.flags ?? {};
+  const inputOptions = Object.keys(flags).filter(
+    (flag) => flag !== "json" && flag !== "jsonl" && flag !== "payload",
+  );
+  if (inputOptions.some((flag) => !Object.hasOwn(flagsForCommand, flag)))
+    return invalid(
+      "This Hub command does not accept one of the supplied options.",
+    );
+  if (flags.payload !== undefined) {
+    if (args.length || inputOptions.length || command.route === "health.check")
+      return invalid(
+        "The --payload option replaces the command's positional arguments and payload options.",
+      );
+    return jsonCall(command.route, flags.payload);
+  }
+  return flagCall(command, args, flags);
+}
+
+export function parseHubArgs(argv: readonly string[]): Invocation {
+  let parsed: ParsedArgs;
+  try {
+    parsed = parseArgs({
+      args: [...argv],
+      options,
+      allowPositionals: true,
+      tokens: true,
+    });
+  } catch {
+    return invalid(
+      "Unknown option or missing option value. See jig hub --help.",
+    );
+  }
+  const { values: flags, positionals: words, tokens } = parsed;
+  if (flags.help || words[0] === "help" || argv.length === 0)
+    return { kind: "help" };
+  const names = tokens.flatMap((token) =>
+    token.kind === "option" ? [token.name] : [],
+  );
+  if (new Set(names).size !== names.length || (flags.json && flags.jsonl))
+    return invalid(
+      "Provide each option once and choose a single output format.",
+    );
+  return words[0] === "watch"
+    ? parseWatch(flags, words.slice(1))
+    : parseCall(words, flags);
+}

@@ -17,6 +17,7 @@ import {
   jsonText,
   pascal,
 } from "./json.ts";
+import { mcpToolModule } from "./mcp-tools.ts";
 
 export { ContractError } from "./json.ts";
 import { typesModule } from "./types.ts";
@@ -132,11 +133,17 @@ export function contractOutputs(
     outputs.set(`contract/validators/${path}`, text);
   outputs.set("contract/validators.ts", validatorsIndex(docs));
   outputs.set("contract/types.ts", typesModule(docs));
-  for (const binding of plan.bindings)
+  for (const binding of plan.bindings) {
     outputs.set(
       `contract/bindings/${binding.declaration.name}.ts`,
       bindingModule(binding),
     );
+    if (binding.declaration.name === "mcp")
+      outputs.set(
+        "contract/bindings/mcp-tools.ts",
+        mcpToolModule(binding, docs),
+      );
+  }
   outputs.set(
     "contract/index.ts",
     `${HEADER}export * from "./types.ts";\nexport * from "./validators.ts";\n`,

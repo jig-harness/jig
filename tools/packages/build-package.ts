@@ -2,7 +2,13 @@
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { artifactDigest, listPackages, npmAllowed } from "./evidence.ts";
 import {
@@ -87,10 +93,32 @@ export async function buildPackage(
   const source: unknown = JSON.parse(
     readFileSync(join(root, dir, "package.json"), "utf8"),
   );
-  const { name, version } = source as { name: string; version: string };
+  const { name, version, bin } = source as {
+    name: string;
+    version: string;
+    bin?: Record<string, string>;
+  };
+  const commands = Object.entries(bin ?? {}).map(([command, entry]) => {
+    if (entry !== "./src/main.ts")
+      throw new BuildError(
+        `${dir}: the ${command} executable does not use the packaged entry point`,
+      );
+    return [command, "./main.js"];
+  });
+  if (commands.length > 0) chmodSync(join(out, "main.js"), 0o755);
   writeFileSync(
     join(out, "package.json"),
-    `${JSON.stringify({ name, version, type: "module", main: "main.js" }, null, 2)}\n`,
+    `${JSON.stringify(
+      {
+        name,
+        version,
+        type: "module",
+        main: "main.js",
+        ...(commands.length === 0 ? {} : { bin: Object.fromEntries(commands) }),
+      },
+      null,
+      2,
+    )}\n`,
   );
   return { files: ["main.js", "package.json"], digest: artifactDigest(out) };
 }

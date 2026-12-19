@@ -1,0 +1,69 @@
+import {
+  cli,
+  type Endpoint,
+  readRequest,
+  writeReply,
+} from "@jig/protocol/bindings/cli";
+import type { CliCalls } from "@jig/protocol/bindings/cli";
+import { refuse, type ViewerResult } from "../core/viewer/ports.ts";
+import type { TokenActor, ViewerTokens } from "../core/viewer/tokens.ts";
+import { feedError, jsonResponse } from "./responses.ts";
+
+type TokenMessage = CliCalls[
+  | "viewer.token.issue"
+  | "viewer.token.refresh"
+  | "viewer.token.list"
+  | "viewer.token.revoke"]["request"];
+
+function outcome(
+  tokens: ViewerTokens,
+  actor: TokenActor,
+  request: TokenMessage,
+): Promise<ViewerResult<object>> {
+  if (request.kind === "viewer.token.list")
+    return tokens.list(actor, request.payload);
+  if (request.kind === "viewer.token.revoke")
+    return tokens.revoke(actor, request.payload);
+  if (!("session" in actor))
+    return Promise.resolve(
+      refuse(
+        "outside-scope",
+        "Token issue and refresh require a human browser session.",
+      ),
+    );
+  return request.kind === "viewer.token.issue"
+    ? tokens.issue(actor.session, request.payload)
+    : tokens.refresh(actor.session, request.payload);
+}
+
+export async function serveTokenRequest(
+  tokens: ViewerTokens,
+  route: { name: string; endpoint: Endpoint },
+  body: string,
+  actor: TokenActor,
+): Promise<Response> {
+  const read = readRequest(cli, { ...route.endpoint, body }, { versions: [1] });
+  if (!read.ok)
+    return feedError(
+      refuse(
+        read.code === "version-incompatible" ? read.code : "invalid-request",
+        "The request does not match the token operation schema.",
+      ),
+    );
+  const request = read.message as TokenMessage;
+  const result = await outcome(tokens, actor, request);
+  if (!result.ok) return feedError(result, request.id);
+  const reply = writeReply(cli, route.name, {
+    kind: cli.routes[route.name]?.replies[0]?.kind,
+    v: 1,
+    id: crypto.randomUUID(),
+    replyTo: request.id,
+    payload: result.value,
+  });
+  return reply.ok
+    ? jsonResponse(reply.body)
+    : feedError(
+        refuse("internal-defect", "The Hub produced an invalid token result."),
+        request.id,
+      );
+}
