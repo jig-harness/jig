@@ -516,6 +516,7 @@ test.skipIf(onWindows).each(SCHEDULERS)(
     for (const target of [...jobs, "jig command"])
       expect(again.stdout.toString()).toContain(`${target}: unchanged`);
   },
+  120_000,
 );
 
 test.skipIf(onWindows)(

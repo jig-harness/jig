@@ -124,7 +124,7 @@ Lean-covered operations from
 `EVENT_SHAPES` in `formal/hub-admission-types.ts`, and has no replay
 reader yet. A batch that records replay evidence, or adds a proof, a case
 shape, an owner or a storage entry the readers do not yet see, extends
-`tools/design/hub-controllers/evidence.ts` (and `expectedFor`,
+`tools/design/hub-controllers/controller-evidence.ts` (and `expectedFor`,
 `proofFor`, `casesCell` or `replayIssues` in `inventory.ts` when the rule
 changes) in the same pull request; until then a row that claims evidence
 the readers cannot see fails.

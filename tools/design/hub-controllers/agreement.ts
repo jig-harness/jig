@@ -12,7 +12,7 @@ import {
   parseCatalogRows,
   parseSubCatalogSections,
 } from "../hub-protocol-anchors.ts";
-import type { Evidence } from "./evidence.ts";
+import type { Evidence } from "./controller-evidence.ts";
 import type { Signature } from "./signatures.ts";
 
 const CASES_DIR = "design/hub-contract-cases/cases";

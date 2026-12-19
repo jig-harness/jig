@@ -14,7 +14,7 @@ import {
   type CoverageRow,
   rowKey,
 } from "./coverage.ts";
-import { type Evidence, readEvidence } from "./evidence.ts";
+import { type Evidence, readEvidence } from "./controller-evidence.ts";
 import {
   type Endpoint,
   formatEndpoint,

@@ -196,6 +196,41 @@ function variableNames(node: AstNode, into: Set<string>): void {
     patternNames(declarator.id, into);
 }
 
+/** The declarations whose `id` binds a name directly in its own scope. */
+const NAMED_DECLARATIONS = new Set([
+  "FunctionDeclaration",
+  "ClassDeclaration",
+  "TSEnumDeclaration",
+  "TSModuleDeclaration",
+  "TSImportEqualsDeclaration",
+]);
+
+/** The export declarations that continue through their `declaration`. */
+const EXPORTED_DECLARATIONS = new Set([
+  "ExportNamedDeclaration",
+  "ExportDefaultDeclaration",
+]);
+
+/** The runtime names an import declaration binds. */
+function importNames(node: AstNode, into: Set<string>): void {
+  if (node.importKind === "type") return;
+  for (const specifier of (node.specifiers as AstNode[]) ?? [])
+    if (specifier.importKind !== "type") patternNames(specifier.local, into);
+}
+
+/** The runtime names a declaration binds directly in its own scope. */
+function declaredNames(node: AstNode, into: Set<string>): void {
+  if (node.declare === true || node.importKind === "type") return;
+  if (NAMED_DECLARATIONS.has(node.type)) patternNames(node.id, into);
+  else if (node.type === "VariableDeclaration" && node.kind !== "var")
+    variableNames(node, into);
+}
+
+/** The runtime names `node` declares, including an export's declaration. */
+function exportNames(node: AstNode, into: Set<string>): void {
+  if (isNode(node.declaration)) statementNames([node.declaration], into);
+}
+
 /** The runtime names a statement list binds directly in its own scope. */
 function statementNames(
   statements: readonly unknown[],
@@ -203,31 +238,10 @@ function statementNames(
 ): void {
   for (const statement of statements) {
     if (!isNode(statement)) continue;
-    switch (statement.type) {
-      case "ImportDeclaration":
-        if (statement.importKind === "type") break;
-        for (const specifier of (statement.specifiers as AstNode[]) ?? [])
-          if (specifier.importKind !== "type")
-            patternNames(specifier.local, into);
-        break;
-      case "VariableDeclaration":
-        if (statement.declare !== true && statement.kind !== "var")
-          variableNames(statement, into);
-        break;
-      case "FunctionDeclaration":
-      case "ClassDeclaration":
-      case "TSEnumDeclaration":
-      case "TSModuleDeclaration":
-      case "TSImportEqualsDeclaration":
-        if (statement.declare !== true && statement.importKind !== "type")
-          patternNames(statement.id, into);
-        break;
-      case "ExportNamedDeclaration":
-      case "ExportDefaultDeclaration":
-        if (isNode(statement.declaration))
-          statementNames([statement.declaration], into);
-        break;
-    }
+    if (statement.type === "ImportDeclaration") importNames(statement, into);
+    else if (EXPORTED_DECLARATIONS.has(statement.type))
+      exportNames(statement, into);
+    else declaredNames(statement, into);
   }
 }
 
@@ -250,67 +264,92 @@ function hoistedNames(node: AstNode, into: Set<string>): void {
   for (const [, child] of runtimeChildren(node)) hoistedNames(child, into);
 }
 
+type ScopeBuilder = (node: AstNode, parent: Scope | undefined) => Scope;
+
+/** The scope a program or static block opens: its statements and hoisted `var`s. */
+function bodyScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  statementNames((node.body as unknown[]) ?? [], names);
+  hoistedNames(node, names);
+  return { names, parent };
+}
+
+/** The scope a block opens from its statements. */
+function blockScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  statementNames((node.body as unknown[]) ?? [], names);
+  return { names, parent };
+}
+
+/** The scope a function opens: its name, parameters and hoisted `var`s. */
+function functionScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  if (node.type === "FunctionExpression") patternNames(node.id, names);
+  for (const param of (node.params as unknown[]) ?? [])
+    patternNames(param, names);
+  if (isNode(node.body)) hoistedNames(node.body, names);
+  return { names, parent };
+}
+
+/** The scope a catch clause opens with its parameter. */
+function catchScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  patternNames(node.param, names);
+  return { names, parent };
+}
+
+/** The scope a loop opens with a non-`var` declaration in its head. */
+function loopScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  const declaration = node.type === "ForStatement" ? node.init : node.left;
+  if (
+    isNode(declaration) &&
+    declaration.type === "VariableDeclaration" &&
+    declaration.declare !== true &&
+    declaration.kind !== "var"
+  )
+    variableNames(declaration, names);
+  return { names, parent };
+}
+
+/** The scope a switch opens from its cases' statements. */
+function switchScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  for (const switchCase of (node.cases as AstNode[]) ?? [])
+    statementNames((switchCase.consequent as unknown[]) ?? [], names);
+  return { names, parent };
+}
+
+/** The scope a class expression opens with its name. */
+function classScope(node: AstNode, parent: Scope | undefined): Scope {
+  const names = new Set<string>();
+  patternNames(node.id, names);
+  return { names, parent };
+}
+
+const SCOPE_BUILDERS: Readonly<Record<string, ScopeBuilder>> = {
+  Program: bodyScope,
+  StaticBlock: bodyScope,
+  BlockStatement: blockScope,
+  TSModuleBlock: blockScope,
+  FunctionDeclaration: functionScope,
+  FunctionExpression: functionScope,
+  ArrowFunctionExpression: functionScope,
+  CatchClause: catchScope,
+  ForStatement: loopScope,
+  ForInStatement: loopScope,
+  ForOfStatement: loopScope,
+  SwitchStatement: switchScope,
+  ClassExpression: classScope,
+};
+
 /** The scope `node` opens inside `parent`, or `parent` when it opens none. */
 function childScope(
   node: AstNode,
   parent: Scope | undefined,
 ): Scope | undefined {
-  switch (node.type) {
-    case "Program":
-    case "StaticBlock": {
-      const names = new Set<string>();
-      statementNames((node.body as unknown[]) ?? [], names);
-      hoistedNames(node, names);
-      return { names, parent };
-    }
-    case "BlockStatement":
-    case "TSModuleBlock": {
-      const names = new Set<string>();
-      statementNames((node.body as unknown[]) ?? [], names);
-      return { names, parent };
-    }
-    case "FunctionDeclaration":
-    case "FunctionExpression":
-    case "ArrowFunctionExpression": {
-      const names = new Set<string>();
-      if (node.type === "FunctionExpression") patternNames(node.id, names);
-      for (const param of (node.params as unknown[]) ?? [])
-        patternNames(param, names);
-      if (isNode(node.body)) hoistedNames(node.body, names);
-      return { names, parent };
-    }
-    case "CatchClause": {
-      const names = new Set<string>();
-      patternNames(node.param, names);
-      return { names, parent };
-    }
-    case "ForStatement":
-    case "ForInStatement":
-    case "ForOfStatement": {
-      const names = new Set<string>();
-      const declaration = node.type === "ForStatement" ? node.init : node.left;
-      if (
-        isNode(declaration) &&
-        declaration.type === "VariableDeclaration" &&
-        declaration.declare !== true &&
-        declaration.kind !== "var"
-      )
-        variableNames(declaration, names);
-      return { names, parent };
-    }
-    case "SwitchStatement": {
-      const names = new Set<string>();
-      for (const switchCase of (node.cases as AstNode[]) ?? [])
-        statementNames((switchCase.consequent as unknown[]) ?? [], names);
-      return { names, parent };
-    }
-    case "ClassExpression": {
-      const names = new Set<string>();
-      patternNames(node.id, names);
-      return { names, parent };
-    }
-  }
-  return parent;
+  const build = SCOPE_BUILDERS[node.type];
+  return build === undefined ? parent : build(node, parent);
 }
 
 function propertyName(node: unknown): string | null {
