@@ -41,6 +41,9 @@ test("one viewer holds at most 24 slots, whatever its requests are", () => {
   expect(admit("viewer", true)).toMatchObject(limited);
   admitted(admit("viewer"));
   expect(admit("viewer")).toMatchObject(limited);
+
+  held[0]?.();
+  admitted(admit("viewer", true));
 });
 
 test("a request refused for want of a slot does not spend the minute budget", () => {

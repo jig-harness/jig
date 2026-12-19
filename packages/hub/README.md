@@ -275,14 +275,14 @@ for failures at the viewer boundary, including late failures from abandoned
 work that settle after the response deadline.
 
 The viewer feed admits 128 active requests in total. One viewer, counted
-across all its tokens, holds at most 24 of them and sends at most 240 requests
-a minute. Change polls can be held for 30 seconds, so they have their own
-bounds: 96 in total and 8 for one viewer. The other 32 slots serve every other
-request, operator requests included. A viewer over its share gets
-`rate-limited`, and a request that finds the shared slots taken gets
-`hub-busy`. Both carry a `retryMs` of 2,000, and neither counts toward the
-viewer's 240. A slot is freed only when the request's work settles, which can
-be after its response.
+across all its tokens, holds at most 24 of them and sends at most 240
+requests a minute. Change polls can be held for 30 seconds, so they have
+their own bounds: 96 in total and 8 for one viewer. The other 32 slots serve
+every other request, operator requests included. A viewer's own reads and
+operator requests share its 24. A viewer over its share gets `rate-limited`,
+and a request that finds the shared slots taken gets `hub-busy`. Both carry
+a `retryMs` of 2,000, and neither counts toward the viewer's 240. A slot is
+freed only when the request's work settles, which can be after its response.
 
 Use `createSqliteViewerWorkStore` with a migrated database that
 `recoverHubStorage` has not opened, because the store refuses one

@@ -150,7 +150,7 @@ async function watchScript(
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line) as WatchRecord),
-      file: (await readFile(saved, "utf8")).trim(),
+      file: (await readFile(saved, "utf8").catch(() => "")).trim(),
       error,
       cursors,
     };
@@ -213,7 +213,19 @@ const single = (streamSeq: number, extra: Partial<Part> = {}): Part => {
 };
 
 for (const [name, next] of [
-  ["changes at the committed sequence", single(1402)],
+  ["row changes at the committed sequence", single(1402)],
+  [
+    "a removal at the committed sequence",
+    single(1402, { updates: [], removals: ["w7"] }),
+  ],
+  [
+    "an inbox change at the committed sequence",
+    single(1402, { updates: [], inboxRemovals: ["inb-w7-q1"] }),
+  ],
+  [
+    "a health change at the committed sequence",
+    single(1402, { updates: [], healthDelta: appSnapshot.health }),
+  ],
   ["a reply below the committed sequence", single(1401, { updates: [] })],
 ] as const)
   test(`both clients refuse ${name}`, async () => {
@@ -226,6 +238,15 @@ for (const [name, next] of [
     const view = commit([part1, part2]);
     expect(() => commit([next], view)).toThrow("feed-sequence");
   });
+
+test("jig hub watch reports a changed grant before a sequence problem", async () => {
+  const next = single(1401, {
+    updates: [],
+    grantRevision: part1.grantRevision + 1,
+  });
+  const result = await watchScript([[part1, part2], [next]]);
+  expect(result.error).toMatchObject({ payload: { code: "grant-changed" } });
+});
 
 test("both clients accept an empty reply at the committed sequence", async () => {
   const empty = single(1402, { updates: [] });

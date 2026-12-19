@@ -270,21 +270,6 @@ async function recoverPoll(
   return true;
 }
 
-type BatchPayload = Extract<WatchRecord, { kind: "watch.batch" }>["payload"];
-
-/** A new revision starts above the committed sequence; only an empty reply may repeat it. */
-function followsCommitted(
-  watch: Watch,
-  first: BatchPayload,
-  parts: number,
-): boolean {
-  const empty =
-    parts === 1 && first.updates.length === 0 && first.removals.length === 0;
-  return empty
-    ? first.streamSeq >= watch.streamSeq
-    : first.streamSeq > watch.streamSeq;
-}
-
 async function publishBatch(
   watch: Watch,
   batch: Extract<CompleteBatch, { kind: "complete" }>,
@@ -301,7 +286,11 @@ async function publishBatch(
       "grant-changed",
       "The change batch no longer matches the authorized watch.",
     );
-  if (!followsCommitted(watch, first, batch.records.length))
+  // A new revision starts above the committed sequence. A reply without changes may repeat it.
+  if (
+    first.streamSeq < watch.streamSeq ||
+    (batch.changed && first.streamSeq === watch.streamSeq)
+  )
     throw problem(
       "internal-defect",
       "The Hub returned an inconsistent watch batch.",
