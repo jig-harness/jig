@@ -1,30 +1,50 @@
 // Scope: one verification of one subject (`OP-ID-11` `mode.verify`): check
-// the registry's protection, read its head, walk its whole history, and turn
-// the subject's record and the namespace declaration into a verified
-// binding or a refusal. Nothing is cached: every call reads again.
+// the registry's protection, read its head and latest signed checkpoint (if
+// any), verify checkpoint authority and continuity, walk only the commits
+// since that checkpoint (or from root when none exists), and turn the
+// subject's record and namespace declaration into a verified binding or a
+// refusal. Nothing is cached: every call reads again.
 import type { UnmanagedProof, VerifiedBinding } from "./binding.ts";
+import {
+  CHECKPOINT_PATH,
+  type Checkpoint,
+  parseCheckpoint,
+  verifyCheckpointAuthority,
+  verifyCheckpointProgression,
+} from "./checkpoint.ts";
+import { sha256Hex } from "./digest.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import {
   type Continuity,
-  firstParentChain,
-  verifyDeclarationHistory,
-  verifyModeHistory,
+  type DeclarationBaseline,
+  firstParentSegment,
+  type ModeBaseline,
+  verifyDeclarationHistoryFrom,
+  verifyModeHistoryFrom,
   versionsOf,
 } from "./history.ts";
-import type { ModeRecord } from "./mode-record.ts";
 import {
+  type ModeRecord,
+  serializeModeRecord,
+  serializeOrgDefault,
+} from "./mode-record.ts";
+import {
+  isBoolean,
+  isCommit,
   isOidOrNull,
   isProtection,
+  isTextOrNull,
   type Pass,
   read,
   startPass,
 } from "./reader.ts";
+import { refuse } from "./refusals.ts";
 import {
   coverageProblem,
   locationProblem,
   type RegistryLocation,
 } from "./registry-location.ts";
-import { refuse } from "./refusals.ts";
+import { type CheckpointPublicKey, checkpointKeysProblem } from "./signing.ts";
 import {
   ORG_DEFAULT_PATH,
   registryPath,
@@ -32,13 +52,32 @@ import {
   subjectProblem,
 } from "./subjects.ts";
 
-/** The registry one service reads, with its clock, deadline and memory of the last verified head. */
+/** The registry one service reads, with its clock, deadline, authority keys and memory of the last verified head. */
 export interface Registry {
   store: GitRefStore;
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs: number;
+  checkpointKeys: readonly CheckpointPublicKey[];
   continuity: Continuity;
+}
+
+/** A verified checkpoint loaded from the branch head. */
+export interface LoadedCheckpoint {
+  checkpoint: Checkpoint;
+  text: string;
+  digest: string;
+  commitOid: string;
+}
+
+/** The verified branch head and the bounded segment to walk. */
+export interface LoadedHead {
+  head: string;
+  /** Oldest-first commit chain: `[root, ..., head]` without a checkpoint, or `[atCommit, checkpointCommit, ..., head]` with one. */
+  chain: readonly string[];
+  /** Commits to walk for file changes (`[checkpointCommit, ..., head]` when checkpointed, else full `chain`). */
+  walkCommits: readonly string[];
+  checkpoint: LoadedCheckpoint | null;
 }
 
 /** A verified subject: its binding, and what a change to its record builds on. */
@@ -47,6 +86,7 @@ export interface SubjectState {
   path: string;
   head: string;
   chain: readonly string[];
+  checkpoint: LoadedCheckpoint | null;
   latest: ModeRecord | null;
   /** The digest of the record's latest version, null when it never existed. */
   recordDigest: string | null;
@@ -55,21 +95,28 @@ export interface SubjectState {
   neverEnrolled: boolean;
 }
 
-export function newPass(registry: Registry): Pass {
+export function newPass(registry: Registry, deadlineMs?: number): Pass {
   return startPass(
     registry.store,
     registry.location.branch,
     registry.nowMs,
-    registry.deadlineMs,
+    deadlineMs ?? registry.deadlineMs,
   );
+}
+
+/** Checks that the registry location and configured checkpoint authority keys are valid. */
+export function checkRegistryConfig(registry: Registry): void {
+  const locationIssue = locationProblem(registry.location);
+  if (locationIssue !== null)
+    refuse(`registry-location-invalid: ${locationIssue}`);
+  const keysIssue = checkpointKeysProblem(registry.checkpointKeys);
+  if (keysIssue !== null) refuse(`checkpoint-keys-invalid: ${keysIssue}`);
 }
 
 function checkScope(registry: Registry, subject: SourceSubject): void {
   const subjectIssue = subjectProblem(subject);
   if (subjectIssue !== null) refuse(`invalid-subject: ${subjectIssue}`);
-  const locationIssue = locationProblem(registry.location);
-  if (locationIssue !== null)
-    refuse(`registry-location-invalid: ${locationIssue}`);
+  checkRegistryConfig(registry);
   const outside = coverageProblem(registry.location, subject);
   if (outside !== null) refuse(`outside-registry: ${outside}`);
 }
@@ -100,19 +147,350 @@ async function protectedHead(pass: Pass): Promise<string> {
   return head;
 }
 
+/** Verifies the `priorCheckpoint` link against `prevText` stored at `checkpoint.atCommit`. */
+async function verifyPriorLink(
+  registry: Registry,
+  pass: Pass,
+  checkpoint: Checkpoint,
+  prevText: string | null,
+): Promise<void> {
+  if (prevText === null) {
+    if (checkpoint.priorCheckpoint !== null)
+      refuse(
+        `checkpoint-disputed: checkpoint ${checkpoint.sequence} links a prior checkpoint, yet ${CHECKPOINT_PATH} was absent at ${checkpoint.atCommit}`,
+      );
+    return;
+  }
+  if (checkpoint.priorCheckpoint === null)
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} omits its prior checkpoint, yet ${CHECKPOINT_PATH} existed at ${checkpoint.atCommit}`,
+    );
+  if ((await sha256Hex(prevText)) !== checkpoint.priorCheckpoint.digest)
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} priorCheckpoint digest disagrees with ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
+    );
+  const priorParsed = parseCheckpoint(prevText);
+  if (!priorParsed.ok)
+    refuse(
+      `checkpoint-corrupt: prior ${CHECKPOINT_PATH} at ${checkpoint.atCommit} ${priorParsed.problem}`,
+    );
+  const prior = priorParsed.value;
+  verifyCheckpointProgression(
+    prior,
+    checkpoint.priorCheckpoint.commitOid,
+    checkpoint,
+  );
+  const priorCommitOid = checkpoint.priorCheckpoint.commitOid;
+  const priorCommit = await read(
+    pass,
+    `reading prior checkpoint commit ${priorCommitOid}`,
+    () => pass.store.readCommit(priorCommitOid),
+    isCommit,
+    "history-unreadable",
+  );
+  if (
+    priorCommit.parents.length !== 1 ||
+    priorCommit.parents[0] !== prior.atCommit
+  )
+    refuse(
+      `checkpoint-disputed: prior checkpoint commit ${priorCommitOid} does not have ${prior.atCommit} as its sole parent`,
+    );
+  const textAtPriorCommit = await read(
+    pass,
+    `reading ${CHECKPOINT_PATH} at ${priorCommitOid}`,
+    () => pass.store.readFile(priorCommitOid, CHECKPOINT_PATH),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  if (textAtPriorCommit !== prevText)
+    refuse(
+      `checkpoint-disputed: ${CHECKPOINT_PATH} at prior commit ${priorCommitOid} disagrees with ${checkpoint.atCommit}`,
+    );
+  if (priorCommitOid !== checkpoint.atCommit) {
+    const descends = await read(
+      pass,
+      `checking whether ${checkpoint.atCommit} descends from prior checkpoint ${priorCommitOid}`,
+      () => pass.store.isAncestor(priorCommitOid, checkpoint.atCommit),
+      isBoolean,
+      "history-unreadable",
+    );
+    if (!descends)
+      refuse(
+        `checkpoint-disputed: ${checkpoint.atCommit} does not descend from prior checkpoint commit ${priorCommitOid}`,
+      );
+  }
+  if (
+    registry.checkpointKeys.some((key) => key.keyId === prior.authority.keyId)
+  )
+    await verifyCheckpointAuthority(
+      prior,
+      registry.location,
+      registry.checkpointKeys,
+    );
+}
+
+async function verifyNoDeletedCheckpoint(
+  pass: Pass,
+  chain: readonly string[],
+): Promise<void> {
+  for (const oid of chain.slice(0, -1)) {
+    const earlier = await read(
+      pass,
+      `reading ${CHECKPOINT_PATH} at ${oid}`,
+      () => pass.store.readFile(oid, CHECKPOINT_PATH),
+      isTextOrNull,
+      "history-unreadable",
+    );
+    if (earlier !== null)
+      refuse(
+        `history-disputed: ${CHECKPOINT_PATH} was deleted after commit ${oid}`,
+      );
+  }
+}
+
+async function verifyCheckpointDeclaration(
+  checkpoint: Checkpoint,
+): Promise<void> {
+  if (checkpoint.declaration === null) return;
+  const expectedDeclDigest = await sha256Hex(
+    serializeOrgDefault(checkpoint.declaration.record),
+  );
+  if (expectedDeclDigest !== checkpoint.declaration.digest)
+    refuse(
+      `checkpoint-corrupt: checkpoint ${checkpoint.sequence} has a mismatched declaration digest`,
+    );
+  for (const [subjectPath, entry] of Object.entries(checkpoint.subjects)) {
+    if (subjectPath.startsWith("repos/") && entry.everManaged)
+      refuse(
+        `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet ${subjectPath} was managed`,
+      );
+  }
+}
+
+async function verifyCheckpointCommitShape(
+  pass: Pass,
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const root = await read(
+    pass,
+    `reading root commit ${checkpoint.rootCommit}`,
+    () => pass.store.readCommit(checkpoint.rootCommit),
+    isCommit,
+    "history-unreadable",
+  );
+  if (root.parents.length !== 0)
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} rootCommit ${checkpoint.rootCommit} has parents`,
+    );
+  if (checkpoint.commitHeight === 1) return;
+  const atCommitObj = await read(
+    pass,
+    `reading checkpoint target commit ${checkpoint.atCommit}`,
+    () => pass.store.readCommit(checkpoint.atCommit),
+    isCommit,
+    "history-unreadable",
+  );
+  if (atCommitObj.parents.length !== 1)
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} target commit ${checkpoint.atCommit} must have exactly one parent`,
+    );
+  if (
+    checkpoint.commitHeight === 2 &&
+    atCommitObj.parents[0] !== checkpoint.rootCommit
+  )
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} claims commitHeight 2, yet ${checkpoint.atCommit}'s parent is not rootCommit ${checkpoint.rootCommit}`,
+    );
+}
+
+async function verifyCheckpointAlongWalk(
+  pass: Pass,
+  checkpoint: Checkpoint,
+  checkpointText: string,
+  walkCommits: readonly string[],
+  head: string,
+): Promise<string | null> {
+  const prevText = await read(
+    pass,
+    `reading ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
+    () => pass.store.readFile(checkpoint.atCommit, CHECKPOINT_PATH),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  if (prevText === checkpointText)
+    refuse(
+      `checkpoint-disputed: ${CHECKPOINT_PATH} already matched head at ${checkpoint.atCommit}`,
+    );
+  for (const oid of walkCommits.slice(0, -1)) {
+    const atOid = await read(
+      pass,
+      `reading ${CHECKPOINT_PATH} at ${oid}`,
+      () => pass.store.readFile(oid, CHECKPOINT_PATH),
+      isTextOrNull,
+      "history-unreadable",
+    );
+    if (atOid === null)
+      refuse(
+        `history-disputed: ${CHECKPOINT_PATH} was deleted or absent at commit ${oid}`,
+      );
+    if (atOid !== checkpointText)
+      refuse(
+        `checkpoint-disputed: ${CHECKPOINT_PATH} at commit ${oid} disagrees with head ${head}`,
+      );
+  }
+  return prevText;
+}
+
+/**
+ * Loads the protected head and verifies either the latest checkpoint and the
+ * bounded segment after it, or the full uncheckpointed chain to root.
+ */
+export async function loadVerifiedHead(
+  registry: Registry,
+  pass: Pass,
+): Promise<LoadedHead> {
+  const head = await protectedHead(pass);
+  const checkpointText = await read(
+    pass,
+    `reading ${CHECKPOINT_PATH} at ${head}`,
+    () => pass.store.readFile(head, CHECKPOINT_PATH),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  if (checkpointText === null) {
+    const chain = await firstParentSegment(pass, head, null);
+    await verifyNoDeletedCheckpoint(pass, chain);
+    return { head, chain, walkCommits: chain, checkpoint: null };
+  }
+
+  const parsed = parseCheckpoint(checkpointText);
+  if (!parsed.ok)
+    refuse(
+      `checkpoint-corrupt: ${CHECKPOINT_PATH} at ${head} ${parsed.problem}`,
+    );
+  const checkpoint = parsed.value;
+  await verifyCheckpointAuthority(
+    checkpoint,
+    registry.location,
+    registry.checkpointKeys,
+  );
+  await verifyCheckpointDeclaration(checkpoint);
+
+  const chain = await firstParentSegment(pass, head, checkpoint.atCommit);
+  if (chain.length < 2)
+    refuse(
+      `checkpoint-disputed: checkpoint ${checkpoint.sequence} at ${head} names its own commit as atCommit`,
+    );
+  const checkpointCommit = chain[1] as string;
+  const walkCommits = chain.slice(1);
+
+  await verifyCheckpointCommitShape(pass, checkpoint);
+  const prevText = await verifyCheckpointAlongWalk(
+    pass,
+    checkpoint,
+    checkpointText,
+    walkCommits,
+    head,
+  );
+  await verifyPriorLink(registry, pass, checkpoint, prevText);
+
+  return {
+    head,
+    chain,
+    walkCommits,
+    checkpoint: {
+      checkpoint,
+      text: checkpointText,
+      digest: await sha256Hex(checkpointText),
+      commitOid: checkpointCommit,
+    },
+  };
+}
+
+/** Verifies `path` at `checkpoint.atCommit` matches `checkpoint.subjects[path]` and returns its baseline. */
+export async function baselineForSubject(
+  pass: Pass,
+  loaded: LoadedCheckpoint | null,
+  path: string,
+): Promise<ModeBaseline | null> {
+  if (loaded === null) return null;
+  const cp = loaded.checkpoint;
+  const actual = await read(
+    pass,
+    `reading ${path} at ${cp.atCommit}`,
+    () => pass.store.readFile(cp.atCommit, path),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  const entry = Object.hasOwn(cp.subjects, path)
+    ? cp.subjects[path]
+    : undefined;
+  if (entry === undefined) {
+    if (actual !== null)
+      refuse(
+        `checkpoint-disputed: checkpoint ${cp.sequence} omits ${path}, which exists at ${cp.atCommit}`,
+      );
+    return null;
+  }
+  const expectedText = serializeModeRecord(entry.record);
+  if (actual !== expectedText)
+    refuse(
+      `checkpoint-disputed: checkpoint ${cp.sequence} disagrees with ${path} at ${cp.atCommit}`,
+    );
+  if ((await sha256Hex(expectedText)) !== entry.digest)
+    refuse(
+      `checkpoint-corrupt: checkpoint ${cp.sequence} has a mismatched digest for ${path}`,
+    );
+  return {
+    text: expectedText,
+    digest: entry.digest,
+    record: entry.record,
+    everManaged: entry.everManaged,
+  };
+}
+
+/** Verifies `org-default.json` at `checkpoint.atCommit` matches `checkpoint.declaration` and returns its baseline. */
+export async function baselineForDeclaration(
+  pass: Pass,
+  loaded: LoadedCheckpoint | null,
+): Promise<DeclarationBaseline | null> {
+  if (loaded === null) return null;
+  const cp = loaded.checkpoint;
+  const actual = await read(
+    pass,
+    `reading ${ORG_DEFAULT_PATH} at ${cp.atCommit}`,
+    () => pass.store.readFile(cp.atCommit, ORG_DEFAULT_PATH),
+    isTextOrNull,
+    "history-unreadable",
+  );
+  if (cp.declaration === null) {
+    if (actual !== null)
+      refuse(
+        `checkpoint-disputed: checkpoint ${cp.sequence} omits ${ORG_DEFAULT_PATH}, which exists at ${cp.atCommit}`,
+      );
+    return null;
+  }
+  const expectedText = serializeOrgDefault(cp.declaration.record);
+  if (actual !== expectedText)
+    refuse(
+      `checkpoint-disputed: checkpoint ${cp.sequence} disagrees with ${ORG_DEFAULT_PATH} at ${cp.atCommit}`,
+    );
+  return {
+    text: expectedText,
+    digest: cp.declaration.digest,
+    record: cp.declaration.record,
+  };
+}
+
 /** The binding the subject's records and the namespace declaration prove. */
 function bindingOf(
   subject: SourceSubject,
-  records: readonly ModeRecord[],
+  latest: ModeRecord | null,
+  everManaged: boolean,
   declared: boolean,
   facts: { head: string; verifiedAtMs: number },
 ): VerifiedBinding {
-  const latest = records.at(-1);
-  if (
-    declared &&
-    subject.kind === "repository" &&
-    records.some((record) => record.mode === "managed")
-  )
+  if (declared && subject.kind === "repository" && everManaged)
     refuse(
       `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet this repository was managed`,
     );
@@ -131,7 +509,7 @@ function bindingOf(
     authorityGeneration: latest?.authorityGeneration ?? 0,
     ...facts,
   });
-  if (latest !== undefined) return unmanaged("explicit-record");
+  if (latest !== null) return unmanaged("explicit-record");
   if (!declared) return unmanaged("verified-absence");
   if (subject.kind === "repository")
     return unmanaged("namespace-never-enrolled");
@@ -140,35 +518,57 @@ function bindingOf(
   );
 }
 
-/** Verifies `subject` against the whole registry history, or throws its refusal. */
+/** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
 export async function readSubject(
   registry: Registry,
   subject: SourceSubject,
 ): Promise<SubjectState> {
   checkScope(registry, subject);
-  const descends = registry.continuity.begin();
+  const continuity = registry.continuity.begin();
   const pass = newPass(registry);
-  const head = await protectedHead(pass);
-  const chain = await firstParentChain(pass, head);
-  descends(head, chain);
+  const loaded = await loadVerifiedHead(registry, pass);
+  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
+  await continuity.verify(pass, loaded.head, loaded.chain, atCommit);
+
   const path = await registryPath(subject);
-  const recordVersions = await versionsOf(pass, chain, path);
-  const records = verifyModeHistory(path, recordVersions);
-  const declarationVersions = await versionsOf(pass, chain, ORG_DEFAULT_PATH);
-  const declared = verifyDeclarationHistory(declarationVersions) !== null;
-  const binding = bindingOf(subject, records, declared, {
-    head,
-    verifiedAtMs: registry.nowMs(),
-  });
-  registry.continuity.record(head, chain);
+  const modeBaseline = await baselineForSubject(pass, loaded.checkpoint, path);
+  const recordVersions = await versionsOf(
+    pass,
+    loaded.walkCommits,
+    path,
+    modeBaseline?.text ?? null,
+  );
+  const modeHistory = verifyModeHistoryFrom(path, modeBaseline, recordVersions);
+
+  const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
+  const declarationVersions = await versionsOf(
+    pass,
+    loaded.walkCommits,
+    ORG_DEFAULT_PATH,
+    declBaseline?.text ?? null,
+  );
+  const declaration = verifyDeclarationHistoryFrom(
+    declBaseline,
+    declarationVersions,
+  );
+
+  const binding = bindingOf(
+    subject,
+    modeHistory.latest,
+    modeHistory.everManaged,
+    declaration.latest !== null,
+    { head: loaded.head, verifiedAtMs: registry.nowMs() },
+  );
+  await continuity.record(pass, loaded.head, loaded.chain, atCommit);
   return {
     binding,
     path,
-    head,
-    chain,
-    latest: records.at(-1) ?? null,
-    recordDigest: recordVersions.at(-1)?.digest ?? null,
-    declarationDigest: declarationVersions.at(-1)?.digest ?? null,
-    neverEnrolled: declared,
+    head: loaded.head,
+    chain: loaded.chain,
+    checkpoint: loaded.checkpoint,
+    latest: modeHistory.latest,
+    recordDigest: modeHistory.digest,
+    declarationDigest: declaration.digest,
+    neverEnrolled: declaration.latest !== null,
   };
 }

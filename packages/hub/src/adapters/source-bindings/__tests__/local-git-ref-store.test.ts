@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { VerifiedBinding } from "../../../core/source-bindings/binding.ts";
 import {
   BRANCH,
+  FORK,
   LOCATION,
   manualClock,
   REPO,
@@ -13,8 +14,11 @@ import {
   START_MS,
   service,
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
+import { CHECKPOINT_PATH } from "../../../core/source-bindings/checkpoint.ts";
 import { RegistryOperationError } from "../../../core/source-bindings/git-ref-store.ts";
 import { isRefusal } from "../../../core/source-bindings/refusals.ts";
+import { createSourceBindings } from "../../../core/source-bindings/service.ts";
+import { generateCheckpointKeyPair } from "../../../core/source-bindings/signing.ts";
 import { LocalGitRefStore } from "../local-git-ref-store.ts";
 
 const created: string[] = [];
@@ -200,6 +204,153 @@ describe("local Git registry", () => {
     ]);
     expect(await service(new LocalGitRefStore(dir)).verify(REPO)).toMatchObject(
       { mode: "managed", pinnedInstanceId: winner.pinnedInstanceId },
+    );
+  });
+
+  test("listFiles and isAncestor enforce first-parent linear history and reject invalid OIDs", async () => {
+    const dir = await bareRegistry(true);
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const child = await store.writeCommit({
+      parent: root,
+      files: { "repos/1001.json": "{}\n" },
+      message: "child",
+      timeMs: START_MS + 1_000,
+    });
+    const grandchild = await store.writeCommit({
+      parent: child,
+      files: { "repos/2002.json": "{}\n" },
+      message: "grandchild",
+      timeMs: START_MS + 2_000,
+    });
+    expect(await store.listFiles(grandchild)).toEqual([
+      "README.md",
+      "repos/1001.json",
+      "repos/2002.json",
+    ]);
+    expect(await store.isAncestor(root, root)).toBe(true);
+    expect(await store.isAncestor(root, grandchild)).toBe(true);
+    expect(await store.isAncestor(grandchild, root)).toBe(false);
+    // An absent/pruned OID is not an ancestor (false, not an error).
+    expect(await store.isAncestor("0".repeat(40), grandchild)).toBe(false);
+
+    // A merge commit whose second parent is `side` is NOT a valid first-parent ancestor.
+    const side = await store.writeCommit({
+      parent: root,
+      files: { "repos/side.json": "{}\n" },
+      message: "side",
+      timeMs: START_MS + 1_500,
+    });
+    const merge = git([
+      "--git-dir",
+      dir,
+      "commit-tree",
+      `${child}^{tree}`,
+      "-p",
+      child,
+      "-p",
+      side,
+      "-m",
+      "merge",
+    ]);
+    expect(await store.isAncestor(side, merge)).toBe(false);
+    expect(await store.isAncestor(child, merge)).toBe(false);
+
+    // Flag or revision-syntax inputs are rejected before git runs.
+    await expect(store.listFiles("--all")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.isAncestor("HEAD~1", grandchild)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+  });
+
+  test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {
+    const dir = await bareRegistry(true);
+    const store = new LocalGitRefStore(dir);
+    const clock = manualClock(START_MS);
+    const trusted = await generateCheckpointKeyPair("owner-k1");
+    const bindings = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
+
+    expect(
+      await bindings.activate(REPO, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+    expect(await bindings.verify(REPO)).toMatchObject({ mode: "managed" });
+    const preCheckpointHead = (await store.readRef(BRANCH)) as string;
+
+    clock.advance(5_000);
+    const cp = await bindings.checkpoint({ signer: trusted.signer });
+    expect(cp).toMatchObject({
+      sequence: 1,
+      atCommit: preCheckpointHead,
+      subjectCount: 1,
+      keyId: "owner-k1",
+    });
+
+    // Reader that remembered preCheckpointHead advances cleanly across the checkpoint and mutates subjects.
+    clock.advance(5_000);
+    expect(
+      await bindings.transfer(REPO, {
+        fromInstanceId: "hub-a",
+        toInstanceId: "hub-b",
+        expectedGeneration: 1,
+        drained: true,
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-b",
+      authorityGeneration: 2,
+    });
+    expect(
+      await bindings.activate(FORK, {
+        instanceId: "hub-b",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+
+    // A fresh reader without the trusted key refuses the checkpointed registry.
+    expect(await service(store, clock).verify(REPO)).toMatchObject(
+      refused("checkpoint-untrusted"),
+    );
+
+    // Force-rewriting the bare ref to an alternate checkpointed fork is caught by the reader that remembered the prior head.
+    const root = git(["--git-dir", dir, "rev-list", "--max-parents=0", BRANCH]);
+    const altCommit = await store.writeCommit({
+      parent: root,
+      files: { [CHECKPOINT_PATH]: "" },
+      message: "rewritten",
+      timeMs: START_MS + 20_000,
+    });
+    git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, altCommit]);
+    // Re-point to a clean alternate history with a validly signed checkpoint.
+    const cleanAlt = await store.writeCommit({
+      parent: root,
+      files: { "README.md": "Source bindings.\n" },
+      message: "clean alt",
+      timeMs: START_MS + 21_000,
+    });
+    git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, cleanAlt]);
+    const altBuilder = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
+    clock.advance(5_000);
+    expect(
+      isRefusal(await altBuilder.checkpoint({ signer: trusted.signer })),
+    ).toBe(false);
+    expect(await bindings.verify(REPO)).toMatchObject(
+      refused("history-rewritten"),
     );
   });
 });

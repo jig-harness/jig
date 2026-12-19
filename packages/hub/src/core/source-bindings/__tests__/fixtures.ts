@@ -137,6 +137,9 @@ export function delegate(
     readRef: (branch) => store.readRef(branch),
     readCommit: (oid) => store.readCommit(oid),
     readFile: (oid, path) => store.readFile(oid, path),
+    listFiles: (oid) => store.listFiles(oid),
+    isAncestor: (ancestor, descendant) =>
+      store.isAncestor(ancestor, descendant),
     writeCommit: (input) => store.writeCommit(input),
     updateRef: (branch, next, expected) =>
       store.updateRef(branch, next, expected),

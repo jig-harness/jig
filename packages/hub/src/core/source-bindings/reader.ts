@@ -30,6 +30,11 @@ export const isOidOrNull = (value: unknown): value is string | null =>
   value === null || isOid(value);
 export const isTextOrNull = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
+export const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+export const isPathList = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.every((item) => typeof item === "string" && item.length > 0);
 export const isProtection = (value: unknown): value is BranchProtection =>
   typeof value === "object" &&
   value !== null &&

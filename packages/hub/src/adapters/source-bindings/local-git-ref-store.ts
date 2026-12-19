@@ -52,6 +52,14 @@ function tail(text: string): string {
   return text.trim().slice(-400);
 }
 
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Rejects anything other than a raw 40- or 64-hex Git object ID so flags or revision syntax never reach git. */
+function requireOid(oid: string): void {
+  if (!OID.test(oid))
+    throw new RegistryOperationError(`invalid object ID: ${oid}`);
+}
+
 /** Whether a lookup found nothing: exit 1 and no output at all. Anything else git says is an error. */
 function nothingFound(run: Run): boolean {
   return run.exitCode === 1 && run.stdout === "" && run.stderr === "";
@@ -109,6 +117,98 @@ export class LocalGitRefStore implements GitRefStore {
       await this.#git(["cat-file", "blob", match[1] as string]),
       "cat-file blob",
     );
+  }
+
+  async listFiles(commitOid: string): Promise<string[]> {
+    requireOid(commitOid);
+    const listing = this.#output(
+      await this.#git([
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        `${commitOid}^{commit}`,
+      ]),
+      "ls-tree",
+    );
+    if (listing === "") return [];
+    const paths: string[] = [];
+    for (const entry of listing.split("\0")) {
+      if (entry === "") continue;
+      const match = /^([0-9]+) ([a-z]+) ([0-9a-f]+)\t(.*)$/s.exec(entry);
+      if (match === null)
+        throw new RegistryOperationError(
+          `malformed ls-tree entry in commit ${commitOid}`,
+        );
+      const [, mode, kind, , path] = match;
+      const entryPath = path as string;
+      const registryManaged =
+        entryPath.startsWith("repos/") ||
+        entryPath.startsWith("trackers/") ||
+        entryPath === "org-default.json" ||
+        entryPath === "checkpoint.json";
+      if (mode !== "100644" || kind !== "blob") {
+        if (registryManaged)
+          throw new RegistryOperationError(
+            `${entryPath} is not a regular file`,
+          );
+        continue;
+      }
+      paths.push(entryPath);
+    }
+    return paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
+  async isAncestor(
+    ancestorOid: string,
+    descendantOid: string,
+  ): Promise<boolean> {
+    requireOid(ancestorOid);
+    requireOid(descendantOid);
+    const descType = this.#output(
+      await this.#git(["cat-file", "-t", descendantOid]),
+      "cat-file -t",
+    ).trim();
+    if (descType !== "commit")
+      throw new RegistryOperationError(`${descendantOid} is not a commit`);
+    if (ancestorOid === descendantOid) return true;
+    const anc = await this.#git([
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `${ancestorOid}^{commit}`,
+    ]);
+    if (nothingFound(anc)) return false;
+    this.#output(anc, "rev-parse");
+    const check = await this.#git([
+      "merge-base",
+      "--is-ancestor",
+      ancestorOid,
+      descendantOid,
+    ]);
+    if (check.exitCode === 1 && check.stderr === "") return false;
+    if (check.exitCode !== 0)
+      throw new RegistryOperationError(
+        `git merge-base exited ${check.exitCode}: ${tail(check.stderr)}`,
+      );
+    const walk = this.#output(
+      await this.#git([
+        "rev-list",
+        "--first-parent",
+        "--parents",
+        descendantOid,
+        `^${ancestorOid}`,
+      ]),
+      "rev-list",
+    ).trim();
+    if (walk === "") return false;
+    const lines = walk.split("\n");
+    for (const line of lines) {
+      const parts = line.split(" ");
+      if (parts.length !== 2) return false;
+    }
+    const lastParts = (lines.at(-1) as string).split(" ");
+    return lastParts[1] === ancestorOid;
   }
 
   async writeCommit(input: CommitInput): Promise<string> {
@@ -204,17 +304,27 @@ export class LocalGitRefStore implements GitRefStore {
       throw new RegistryOperationError(
         "the registry repository is shallow, so its history is incomplete",
       );
-    const child = Bun.spawn(["git", `--git-dir=${this.#gitDir}`, ...args], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        ...IDENTITY,
-        ...options.env,
-        ...SAFETY,
+    const child = Bun.spawn(
+      [
+        "git",
+        "-c",
+        "advice.graftFileDeprecated=false",
+        `--git-dir=${this.#gitDir}`,
+        ...args,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH ?? "",
+          ...IDENTITY,
+          ...options.env,
+          ...SAFETY,
+        },
+        stdin:
+          options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
+        stdout: "pipe",
+        stderr: "pipe",
       },
-      stdin: options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    );
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),

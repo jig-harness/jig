@@ -1,0 +1,372 @@
+// Scope: writing a signed registry checkpoint (`checkpoint.json`): verifies
+// every subject and `org-default.json` from the previous checkpoint (or root)
+// to head, checks authority and time monotonicity, signs the canonical
+// payload through the caller's signer, verifies the signature before
+// committing, swaps the branch conditionally, and settles by reading back.
+import { MAX_SWAPS, swapFiles } from "./changes.ts";
+import {
+  byCodeUnit,
+  CHECKPOINT_PATH,
+  type Checkpoint,
+  type CheckpointInput,
+  type CheckpointPayload,
+  type CheckpointSubjectEntry,
+  checkpointSigningBytes,
+  isSubjectPath,
+  serializeCheckpoint,
+  type VerifiedCheckpoint,
+} from "./checkpoint.ts";
+import { sha256Hex } from "./digest.ts";
+import {
+  descendsFrom,
+  verifyDeclarationHistoryFrom,
+  verifyModeHistoryFrom,
+  versionsOf,
+} from "./history.ts";
+import { isCount, type OrgDefault } from "./mode-record.ts";
+import { isPathList, type Pass, read } from "./reader.ts";
+import { messageOf, refuse } from "./refusals.ts";
+import {
+  ED25519_SIGNATURE_BYTES,
+  encodeBase64Url,
+  verifyEd25519Signature,
+} from "./signing.ts";
+import { idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
+import {
+  baselineForDeclaration,
+  baselineForSubject,
+  checkRegistryConfig,
+  type LoadedHead,
+  loadVerifiedHead,
+  newPass,
+  type Registry,
+} from "./verify.ts";
+
+function isManagedRecordDir(path: string): boolean {
+  return path.startsWith("repos/") || path.startsWith("trackers/");
+}
+
+async function listValidSubjectFiles(
+  pass: Pass,
+  oid: string,
+): Promise<string[]> {
+  const files = await read(
+    pass,
+    `listing files at ${oid}`,
+    () => pass.store.listFiles(oid),
+    isPathList,
+    "history-unreadable",
+  );
+  const subjects: string[] = [];
+  for (const file of files) {
+    if (!isManagedRecordDir(file)) continue;
+    if (!isSubjectPath(file))
+      refuse(
+        `record-corrupt: ${file} at commit ${oid} is not a valid subject record path`,
+      );
+    subjects.push(file);
+  }
+  return subjects;
+}
+
+/** Collects every `repos/*` and `trackers/*` path present at any commit in the segment (plus prior checkpoint). */
+async function collectSegmentSubjects(
+  pass: Pass,
+  loaded: LoadedHead,
+): Promise<string[]> {
+  const paths = new Set<string>();
+  if (loaded.checkpoint !== null) {
+    const cp = loaded.checkpoint.checkpoint;
+    for (const key of Object.keys(cp.subjects)) paths.add(key);
+    for (const file of await listValidSubjectFiles(pass, cp.atCommit)) {
+      if (!Object.hasOwn(cp.subjects, file))
+        refuse(
+          `checkpoint-disputed: checkpoint ${cp.sequence} omits ${file}, which exists at ${cp.atCommit}`,
+        );
+    }
+  }
+  for (const oid of loaded.walkCommits) {
+    for (const file of await listValidSubjectFiles(pass, oid)) paths.add(file);
+  }
+  return [...paths].sort(byCodeUnit);
+}
+
+async function verifySegmentSubjects(
+  pass: Pass,
+  loaded: LoadedHead,
+  subjectPaths: readonly string[],
+): Promise<{
+  subjects: Record<string, CheckpointSubjectEntry>;
+  maxUpdatedAtMs: number;
+}> {
+  const subjects: Record<string, CheckpointSubjectEntry> = {};
+  let maxUpdatedAtMs = 0;
+  for (const path of subjectPaths) {
+    const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
+    const versions = await versionsOf(
+      pass,
+      loaded.walkCommits,
+      path,
+      baseline?.text ?? null,
+    );
+    const verified = verifyModeHistoryFrom(path, baseline, versions);
+    if (verified.latest === null || verified.digest === null) continue;
+    if (verified.latest.updatedAtMs > maxUpdatedAtMs)
+      maxUpdatedAtMs = verified.latest.updatedAtMs;
+    subjects[path] = {
+      digest: verified.digest,
+      record: verified.latest,
+      everManaged: verified.everManaged,
+    };
+  }
+  return { subjects, maxUpdatedAtMs };
+}
+
+function checkDeclarationConsistency(
+  declaration: OrgDefault | null,
+  subjects: Readonly<Record<string, CheckpointSubjectEntry>>,
+): void {
+  if (declaration === null) return;
+  for (const [path, entry] of Object.entries(subjects)) {
+    if (path.startsWith("repos/") && entry.everManaged)
+      refuse(
+        `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet ${path} was managed`,
+      );
+  }
+}
+
+function requireMonotonicClock(
+  registry: Registry,
+  loaded: LoadedHead,
+  maxRecordTime: number,
+): number {
+  const createdAtMs = registry.nowMs();
+  if (!isCount(createdAtMs))
+    refuse("invalid-input: clock did not return a safe integer >= 0");
+  const priorTime = loaded.checkpoint?.checkpoint.createdAtMs ?? 0;
+  const floorMs = Math.max(maxRecordTime, priorTime);
+  if (createdAtMs < floorMs)
+    refuse(
+      `clock-behind-registry: this clock reads ${createdAtMs}, before the registry's ${floorMs}`,
+    );
+  return createdAtMs;
+}
+
+function nextCheckpointCoordinates(loaded: LoadedHead): {
+  sequence: number;
+  commitHeight: number;
+  rootCommit: string;
+  priorCheckpoint: CheckpointPayload["priorCheckpoint"];
+} {
+  const prev = loaded.checkpoint;
+  const sequence = prev === null ? 1 : prev.checkpoint.sequence + 1;
+  const commitHeight =
+    prev === null
+      ? loaded.chain.length
+      : prev.checkpoint.commitHeight + (loaded.chain.length - 1);
+  if (!Number.isSafeInteger(sequence) || !Number.isSafeInteger(commitHeight))
+    refuse("checkpoint-exhausted: sequence or commitHeight is not safe");
+  return {
+    sequence,
+    commitHeight,
+    rootCommit:
+      prev === null ? (loaded.chain[0] as string) : prev.checkpoint.rootCommit,
+    priorCheckpoint:
+      prev === null
+        ? null
+        : {
+            sequence: prev.checkpoint.sequence,
+            commitOid: prev.commitOid,
+            atCommit: prev.checkpoint.atCommit,
+            digest: prev.digest,
+          },
+  };
+}
+
+/** Builds the verified checkpoint payload at `loaded.head`, checking every subject and `org-default.json`. */
+async function buildPayload(
+  registry: Registry,
+  pass: Pass,
+  loaded: LoadedHead,
+): Promise<CheckpointPayload> {
+  const subjectPaths = await collectSegmentSubjects(pass, loaded);
+  const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
+  const declVersions = await versionsOf(
+    pass,
+    loaded.walkCommits,
+    ORG_DEFAULT_PATH,
+    declBaseline?.text ?? null,
+  );
+  const declaration = verifyDeclarationHistoryFrom(declBaseline, declVersions);
+  const { subjects, maxUpdatedAtMs } = await verifySegmentSubjects(
+    pass,
+    loaded,
+    subjectPaths,
+  );
+  checkDeclarationConsistency(declaration.latest, subjects);
+  const maxRecordTime = Math.max(
+    declaration.latest?.updatedAtMs ?? 0,
+    maxUpdatedAtMs,
+  );
+  const createdAtMs = requireMonotonicClock(registry, loaded, maxRecordTime);
+  const coords = nextCheckpointCoordinates(loaded);
+  return {
+    schemaVersion: 1,
+    sequence: coords.sequence,
+    registry: {
+      forgeId: registry.location.forgeId,
+      ownerId: registry.location.ownerId,
+      repository: registry.location.repository,
+      branch: registry.location.branch,
+    },
+    rootCommit: coords.rootCommit,
+    atCommit: loaded.head,
+    commitHeight: coords.commitHeight,
+    createdAtMs,
+    priorCheckpoint: coords.priorCheckpoint,
+    declaration:
+      declaration.latest === null || declaration.digest === null
+        ? null
+        : { digest: declaration.digest, record: declaration.latest },
+    subjects,
+  };
+}
+
+/** Signs `payload`, verifies the signature against `publicKey`, and returns the serialized checkpoint. */
+async function signAndVerify(
+  payload: CheckpointPayload,
+  signer: CheckpointInput["signer"],
+  publicKey: string,
+): Promise<{ checkpoint: Checkpoint; text: string; digest: string }> {
+  const bytes = checkpointSigningBytes(payload, signer.keyId, "ed25519");
+  let rawSig: Uint8Array;
+  try {
+    rawSig = await signer.sign(bytes);
+  } catch (error) {
+    refuse(`checkpoint-sign-failed: ${messageOf(error)}`);
+  }
+  if (
+    !(rawSig instanceof Uint8Array) ||
+    rawSig.length !== ED25519_SIGNATURE_BYTES
+  )
+    refuse(
+      `checkpoint-sign-failed: signer did not return a ${ED25519_SIGNATURE_BYTES}-byte Ed25519 signature`,
+    );
+  const signature = encodeBase64Url(rawSig);
+  const checked = await verifyEd25519Signature(publicKey, signature, bytes);
+  if (!checked.ok)
+    refuse(
+      `checkpoint-untrusted: signer ${signer.keyId} signature could not be verified (${checked.problem})`,
+    );
+  if (!checked.valid)
+    refuse(
+      `checkpoint-untrusted: signer ${signer.keyId} produced a signature that does not verify against its trusted public key`,
+    );
+  const checkpoint: Checkpoint = {
+    ...payload,
+    authority: { keyId: signer.keyId, algorithm: "ed25519", signature },
+  };
+  const text = serializeCheckpoint(checkpoint);
+  return { checkpoint, text, digest: await sha256Hex(text) };
+}
+
+function summarizeCheckpoint(
+  checkpoint: Checkpoint,
+  commitOid: string,
+  digest: string,
+): VerifiedCheckpoint {
+  return {
+    sequence: checkpoint.sequence,
+    commitOid,
+    atCommit: checkpoint.atCommit,
+    rootCommit: checkpoint.rootCommit,
+    commitHeight: checkpoint.commitHeight,
+    createdAtMs: checkpoint.createdAtMs,
+    subjectCount: Object.keys(checkpoint.subjects).length,
+    hasDeclaration: checkpoint.declaration !== null,
+    keyId: checkpoint.authority.keyId,
+    digest,
+  };
+}
+
+/** Creates, signs, commits, and verifies a registry checkpoint at the current verified head. */
+export async function applyCheckpoint(
+  registry: Registry,
+  input: CheckpointInput,
+): Promise<VerifiedCheckpoint> {
+  checkRegistryConfig(registry);
+  if (input.deadlineMs !== undefined && !isCount(input.deadlineMs))
+    refuse("invalid-input: deadlineMs is not a safe integer >= 0");
+  const keyIdIssue = idProblem(input.signer?.keyId);
+  if (keyIdIssue !== null)
+    refuse(`invalid-input: checkpoint signer keyId ${keyIdIssue}`);
+  const trusted = registry.checkpointKeys.find(
+    (key) => key.keyId === input.signer.keyId,
+  );
+  if (trusted === undefined)
+    refuse(
+      `checkpoint-untrusted: signer key ${input.signer.keyId} is not a trusted checkpoint authority`,
+    );
+
+  let lastFailure: string | null = null;
+  for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
+    const pass = newPass(registry, input.deadlineMs);
+    const continuity = registry.continuity.begin();
+    const loaded = await loadVerifiedHead(registry, pass);
+    await continuity.verify(
+      pass,
+      loaded.head,
+      loaded.chain,
+      loaded.checkpoint?.checkpoint.atCommit ?? null,
+    );
+
+    const payload = await buildPayload(registry, pass, loaded);
+    const { checkpoint, text, digest } = await signAndVerify(
+      payload,
+      input.signer,
+      trusted.publicKey,
+    );
+    const message = `checkpoint ${checkpoint.sequence}: at ${checkpoint.atCommit} (height ${checkpoint.commitHeight})\n\nAttempt: ${crypto.randomUUID()}`;
+    const { commit, answer: outcome } = await swapFiles(registry, pass, {
+      parent: loaded.head,
+      files: { [CHECKPOINT_PATH]: text },
+      message,
+    });
+    lastFailure = typeof outcome === "object" ? outcome.failed : null;
+
+    const verifyPass = newPass(registry, input.deadlineMs);
+    const afterContinuity = registry.continuity.begin();
+    const after = await loadVerifiedHead(registry, verifyPass);
+    const afterAtCommit = after.checkpoint?.checkpoint.atCommit ?? null;
+    await afterContinuity.verify(
+      verifyPass,
+      after.head,
+      after.chain,
+      afterAtCommit,
+    );
+    if (
+      outcome !== "conflict" &&
+      (await descendsFrom(verifyPass, commit, after.chain, afterAtCommit))
+    ) {
+      await afterContinuity.record(
+        verifyPass,
+        after.head,
+        after.chain,
+        afterAtCommit,
+      );
+      return summarizeCheckpoint(checkpoint, commit, digest);
+    }
+    if (outcome === "updated")
+      refuse(
+        "readback-mismatch: the checkpoint update landed but could not be verified on readback",
+      );
+  }
+
+  if (lastFailure !== null)
+    refuse(
+      `registry-update-failed: ${MAX_SWAPS} checkpoint updates did not land, the last without an answer (last: ${lastFailure})`,
+    );
+  return refuse(
+    `registry-contended: ${MAX_SWAPS} checkpoint updates lost to concurrent registry writes`,
+  );
+}

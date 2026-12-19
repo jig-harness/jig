@@ -1,8 +1,8 @@
-// Scope: the whole history of one registry file, read on every verification:
-// the first-parent chain from the branch head to its root, each distinct
-// version of the file along it, and the rules that make that history
-// append-only. Anything unreadable, deleted, unlinked or going backwards
-// fails closed.
+// Scope: the append-only history of a registry segment, from the latest
+// verified checkpoint (or the root when none exists) to the branch head:
+// the first-parent commit segment, each distinct version of a file along it,
+// the append-only rules across checkpoints, and head continuity that catches
+// a rewritten branch even when a checkpoint landed after the remembered head.
 import { sha256Hex } from "./digest.ts";
 import {
   type ModeRecord,
@@ -10,33 +10,66 @@ import {
   parseModeRecord,
   parseOrgDefault,
 } from "./mode-record.ts";
-import { isCommit, isTextOrNull, type Pass, read } from "./reader.ts";
+import {
+  isBoolean,
+  isCommit,
+  isTextOrNull,
+  type Pass,
+  read,
+} from "./reader.ts";
 import { refuse } from "./refusals.ts";
 import { ORG_DEFAULT_PATH } from "./subjects.ts";
 
-/** A bound for an adapter whose chain never reaches a root. */
-const MAX_CHAIN_COMMITS = 10_000;
+/**
+ * Bound on one uncheckpointed segment so an adapter whose chain never reaches
+ * a checkpoint or root still fails closed. Checkpoints remove any lifetime cap
+ * on total registry commits.
+ */
+const MAX_SEGMENT_COMMITS = 10_000;
 
 export interface Version {
   text: string;
   digest: string;
 }
 
-/** The first-parent chain from `head` back to its root, oldest first. */
-export async function firstParentChain(
+/** The verified state of a subject's record at a checkpoint's `atCommit`. */
+export interface ModeBaseline {
+  text: string;
+  digest: string;
+  record: ModeRecord;
+  everManaged: boolean;
+}
+
+/** The verified state of `org-default.json` at a checkpoint's `atCommit`. */
+export interface DeclarationBaseline {
+  text: string;
+  digest: string;
+  record: OrgDefault;
+}
+
+/**
+ * The first-parent commit chain from `head` back to `stopAt` (when non-null)
+ * or to the root (when null), oldest first. Refuses merge commits, cycles,
+ * missing `stopAt`, and uncheckpointed segments beyond `MAX_SEGMENT_COMMITS`.
+ */
+export async function firstParentSegment(
   pass: Pass,
   head: string,
+  stopAt: string | null,
 ): Promise<string[]> {
   const chain: string[] = [];
   const seen = new Set<string>();
   let oid: string | undefined = head;
   while (oid !== undefined) {
-    if (seen.has(oid) || chain.length >= MAX_CHAIN_COMMITS)
+    if (seen.has(oid) || chain.length >= MAX_SEGMENT_COMMITS)
       refuse(
-        `history-unreadable: the chain from ${head} does not reach a root within ${MAX_CHAIN_COMMITS} distinct commits`,
+        stopAt === null
+          ? `history-unreadable: the chain from ${head} does not reach a root within ${MAX_SEGMENT_COMMITS} distinct commits`
+          : `history-unreadable: the chain from ${head} does not reach checkpoint commit ${stopAt} within ${MAX_SEGMENT_COMMITS} distinct commits`,
       );
     seen.add(oid);
     chain.push(oid);
+    if (stopAt !== null && oid === stopAt) return chain.reverse();
     const current: string = oid;
     const commit = await read(
       pass,
@@ -51,17 +84,26 @@ export async function firstParentChain(
       );
     oid = commit.parents[0];
   }
+  if (stopAt !== null)
+    refuse(
+      `checkpoint-disputed: checkpoint commit ${stopAt} is not on the first-parent history of ${head}`,
+    );
   return chain.reverse();
 }
 
-/** Each distinct version of `path` along `chain`, oldest first; a deletion is disputed. */
+/**
+ * Each distinct version of `path` along `chain`, oldest first, starting from
+ * `initialText` (the verified bytes at the checkpoint's `atCommit`, or null
+ * before the root). A deletion is disputed.
+ */
 export async function versionsOf(
   pass: Pass,
   chain: readonly string[],
   path: string,
+  initialText: string | null = null,
 ): Promise<Version[]> {
   const versions: Version[] = [];
-  let current: string | null = null;
+  let current: string | null = initialText;
   for (const oid of chain) {
     const text = await read(
       pass,
@@ -79,14 +121,16 @@ export async function versionsOf(
   return versions;
 }
 
-/** Each version must carry the digest of the one before it, and the first none. */
+/** Each version must carry the digest of the one before it (or `initialDigest` for the first). */
 function checkLinks(
   path: string,
   versions: readonly Version[],
   priorDigests: readonly (string | null)[],
+  initialDigest: string | null,
 ): void {
   priorDigests.forEach((prior, index) => {
-    const expected = index === 0 ? null : versions[index - 1]?.digest;
+    const expected =
+      index === 0 ? initialDigest : (versions[index - 1]?.digest ?? null);
     if (prior !== expected)
       refuse(
         `history-disputed: version ${index + 1} of ${path} does not carry the digest of the version before it`,
@@ -135,11 +179,31 @@ const TRANSITION_RULES: readonly Rule[] = [
   },
 ];
 
-/** The records of a subject's file once its whole history holds every rule, oldest first. */
-export function verifyModeHistory(
+/** Why a direct transition from `previous` to `next` breaks an append-only rule, or null when valid. */
+export function modeTransitionProblem(
+  previous: ModeRecord,
+  next: ModeRecord,
+): string | null {
+  return (
+    TRANSITION_RULES.find((candidate) => candidate.broken(previous, next))
+      ?.problem ?? null
+  );
+}
+
+/**
+ * Verifies post-baseline versions of a subject's record against `baseline`
+ * (null when verifying from root) and returns the resulting latest state.
+ */
+export function verifyModeHistoryFrom(
   path: string,
+  baseline: ModeBaseline | null,
   versions: readonly Version[],
-): ModeRecord[] {
+): {
+  records: ModeRecord[];
+  latest: ModeRecord | null;
+  digest: string | null;
+  everManaged: boolean;
+} {
   const records = versions.map((version, index) => {
     const parsed = parseModeRecord(version.text);
     if (!parsed.ok)
@@ -152,27 +216,34 @@ export function verifyModeHistory(
     path,
     versions,
     records.map((record) => record.priorDigest),
+    baseline?.digest ?? null,
   );
   records.forEach((next, index) => {
-    const previous = records[index - 1];
-    const rule =
-      previous === undefined
-        ? undefined
-        : TRANSITION_RULES.find((candidate) =>
-            candidate.broken(previous, next),
-          );
-    if (rule !== undefined)
-      refuse(
-        `history-disputed: version ${index + 1} of ${path} ${rule.problem}`,
-      );
+    const previous = index === 0 ? baseline?.record : records[index - 1];
+    const problem =
+      previous === undefined ? null : modeTransitionProblem(previous, next);
+    if (problem !== null)
+      refuse(`history-disputed: version ${index + 1} of ${path} ${problem}`);
   });
-  return records;
+  const everManaged =
+    (baseline?.everManaged ?? false) ||
+    records.some((record) => record.mode === "managed");
+  return {
+    records,
+    latest: records.at(-1) ?? baseline?.record ?? null,
+    digest: versions.at(-1)?.digest ?? baseline?.digest ?? null,
+    everManaged,
+  };
 }
 
-/** The namespace declaration in force, once every version of it was a never-enrolled declaration; null when there never was one. */
-export function verifyDeclarationHistory(
+/**
+ * Verifies post-baseline versions of `org-default.json` against `baseline`
+ * (null when verifying from root) and returns the active declaration and digest.
+ */
+export function verifyDeclarationHistoryFrom(
+  baseline: DeclarationBaseline | null,
   versions: readonly Version[],
-): OrgDefault | null {
+): { latest: OrgDefault | null; digest: string | null } {
   const declarations = versions.map((version, index) => {
     const parsed = parseOrgDefault(version.text);
     if (!parsed.ok)
@@ -185,38 +256,90 @@ export function verifyDeclarationHistory(
     ORG_DEFAULT_PATH,
     versions,
     declarations.map((declaration) => declaration.priorDigest),
+    baseline?.digest ?? null,
   );
   declarations.forEach((next, index) => {
-    const previous = declarations[index - 1];
+    const previous = index === 0 ? baseline?.record : declarations[index - 1];
     if (previous !== undefined && next.updatedAtMs < previous.updatedAtMs)
       refuse(
         `history-disputed: version ${index + 1} of ${ORG_DEFAULT_PATH} moves the update time back`,
       );
   });
-  return declarations.at(-1) ?? null;
+  return {
+    latest: declarations.at(-1) ?? baseline?.record ?? null,
+    digest: versions.at(-1)?.digest ?? baseline?.digest ?? null,
+  };
+}
+
+/** Whether `head` descends from `target`, using `chain` first and `store.isAncestor` when bounded by a checkpoint. */
+export async function descendsFrom(
+  pass: Pass,
+  target: string,
+  chain: readonly string[],
+  checkpointAtCommit: string | null,
+): Promise<boolean> {
+  if (chain.includes(target)) return true;
+  if (checkpointAtCommit === null) return false;
+  return read(
+    pass,
+    `checking whether ${checkpointAtCommit} descends from ${target}`,
+    () => pass.store.isAncestor(target, checkpointAtCommit),
+    isBoolean,
+    "history-unreadable",
+  );
+}
+
+/** One pass's continuity check and commit-recording handle. */
+export interface ContinuityPass {
+  verify(
+    pass: Pass,
+    head: string,
+    chain: readonly string[],
+    checkpointAtCommit: string | null,
+  ): Promise<void>;
+  record(
+    pass: Pass,
+    head: string,
+    chain: readonly string[],
+    checkpointAtCommit: string | null,
+  ): Promise<void>;
 }
 
 /**
  * The head this reader verified last. A pass holds its own head against the
- * one known when it started: the new head must descend from it, or the
- * branch was rewritten (reset to an ancestor included). A slower pass that
- * read an older head never moves the record back.
+ * one known when it started: the new head must descend from it (through the
+ * walked segment or via `isAncestor` before a checkpoint), or the branch was
+ * rewritten (reset to an ancestor included). A slower pass that read an older
+ * head never moves the record back.
  */
 export class Continuity {
   #head: string | null = null;
 
-  /** The check for a pass starting now. */
-  begin(): (head: string, chain: readonly string[]) => void {
+  /** The check and record handle for a pass starting now. */
+  begin(): ContinuityPass {
     const known = this.#head;
-    return (head, chain) => {
-      if (known !== null && !chain.includes(known))
-        refuse(
-          `history-rewritten: the registry head ${head} does not descend from ${known}, which this reader verified before`,
-        );
+    let verified = false;
+    return {
+      verify: async (pass, head, chain, checkpointAtCommit) => {
+        if (known !== null) {
+          const ok = await descendsFrom(pass, known, chain, checkpointAtCommit);
+          if (!ok)
+            refuse(
+              `history-rewritten: the registry head ${head} does not descend from ${known}, which this reader verified before`,
+            );
+        }
+        verified = true;
+      },
+      record: async (pass, head, chain, checkpointAtCommit) => {
+        if (!verified) return;
+        const current = this.#head;
+        if (current === null || current === known) {
+          this.#head = head;
+          return;
+        }
+        if (await descendsFrom(pass, current, chain, checkpointAtCommit))
+          this.#head = head;
+      },
     };
-  }
-
-  record(head: string, chain: readonly string[]): void {
-    if (this.#head === null || chain.includes(this.#head)) this.#head = head;
   }
 }

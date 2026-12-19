@@ -7,6 +7,7 @@
 // reread found).
 import type { VerifiedBinding } from "./binding.ts";
 import { RegistryDeniedError } from "./git-ref-store.ts";
+import { descendsFrom } from "./history.ts";
 import {
   type DrainedRemoval,
   type ModeRecord,
@@ -51,10 +52,10 @@ export interface Change {
   plan(state: SubjectState, nowMs: number): ModeRecord;
 }
 
-const MAX_SWAPS = 3;
+export const MAX_SWAPS = 3;
 
 /** A conditional update's answer, or the error of one that failed without an answer. */
-type SwapAnswer = "updated" | "conflict" | { failed: string };
+export type SwapAnswer = "updated" | "conflict" | { failed: string };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
 function nextRecord(
@@ -183,39 +184,27 @@ function unchanged(before: SubjectState, after: SubjectState): boolean {
   );
 }
 
-/** Writes `next` as one commit on the verified head, without moving the branch. */
-async function writeRecord(
+/** Writes `files` as one commit on `parent` and swaps the branch conditionally. */
+export async function swapFiles(
   registry: Registry,
   pass: Pass,
-  state: SubjectState,
-  next: ModeRecord,
-  message: string,
-): Promise<string> {
+  input: { parent: string; files: Record<string, string>; message: string },
+): Promise<{ commit: string; answer: SwapAnswer }> {
   const written = await write(pass, () =>
     registry.store.writeCommit({
-      parent: state.head,
-      files: { [state.path]: serializeModeRecord(next) },
-      message,
+      parent: input.parent,
+      files: input.files,
+      message: input.message,
       timeMs: registry.nowMs(),
     }),
   );
-  if (written.ok && isOid(written.value)) return written.value;
-  return refuse(
-    `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
-  );
-}
-
-/** Writes `next` on the verified head and swaps the branch to it: the swap's answer, or why it gave none. */
-async function swap(
-  registry: Registry,
-  state: SubjectState,
-  next: ModeRecord,
-  message: string,
-): Promise<{ commit: string; answer: SwapAnswer }> {
-  const pass = newPass(registry);
-  const commit = await writeRecord(registry, pass, state, next, message);
+  if (!written.ok || !isOid(written.value))
+    refuse(
+      `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
+    );
+  const commit = written.value;
   const swapped = await write(pass, () =>
-    registry.store.updateRef(pass.branch, commit, state.head),
+    registry.store.updateRef(pass.branch, commit, input.parent),
   );
   if (!swapped.ok) {
     if (swapped.error instanceof RegistryDeniedError)
@@ -229,6 +218,20 @@ async function swap(
       ? swapped.value
       : { failed: "a malformed answer" };
   return { commit, answer };
+}
+
+/** Writes `next` on the verified head and swaps the branch to it: the swap's answer, or why it gave none. */
+function swap(
+  registry: Registry,
+  state: SubjectState,
+  next: ModeRecord,
+  message: string,
+): Promise<{ commit: string; answer: SwapAnswer }> {
+  return swapFiles(registry, newPass(registry), {
+    parent: state.head,
+    files: { [state.path]: serializeModeRecord(next) },
+    message,
+  });
 }
 
 /** Applies `change` to `subject`, verified before and read back after. */
@@ -250,12 +253,15 @@ export async function applyChange(
     );
     lastFailure = typeof outcome === "object" ? outcome.failed : null;
     const after = await readSubject(registry, subject);
-    if (
+    const commitLanded =
       outcome !== "conflict" &&
-      after.chain.includes(commit) &&
-      landed(after.binding, next)
-    )
-      return after.binding;
+      (await descendsFrom(
+        newPass(registry),
+        commit,
+        after.chain,
+        after.checkpoint?.checkpoint.atCommit ?? null,
+      ));
+    if (commitLanded && landed(after.binding, next)) return after.binding;
     if (outcome === "updated")
       refuse(
         "readback-mismatch: the update landed but the binding read back differs",
