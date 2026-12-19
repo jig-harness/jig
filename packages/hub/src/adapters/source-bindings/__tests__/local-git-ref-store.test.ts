@@ -28,7 +28,7 @@ afterAll(() => {
 });
 
 /** Runs git with no inherited configuration and returns its trimmed output; throws when it fails. */
-function git(args: string[]): string {
+function git(args: string[], stdin?: string): string {
   const result = Bun.spawnSync(["git", ...args], {
     env: {
       PATH: process.env.PATH ?? "",
@@ -39,6 +39,7 @@ function git(args: string[]): string {
       GIT_COMMITTER_NAME: "Registry owner",
       GIT_COMMITTER_EMAIL: "owner@example.invalid",
     },
+    stdin: stdin === undefined ? undefined : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -263,6 +264,81 @@ describe("local Git registry", () => {
     await expect(store.isAncestor("HEAD~1", grandchild)).rejects.toBeInstanceOf(
       RegistryOperationError,
     );
+    await expect(store.readCommit("--all")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readCommit("HEAD~1")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readFile("--all", "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readFile("HEAD~1", "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+  });
+
+  test("listFiles rejects symlinks at root subject paths and under repos/", async () => {
+    const dir = await bareRegistry(true);
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const targetBlob = git(
+      ["--git-dir", dir, "hash-object", "-w", "--stdin"],
+      "../README.md",
+    );
+
+    const commitTree = (entries: string): string => {
+      const tree = git(["--git-dir", dir, "mktree"], entries);
+      return git([
+        "--git-dir",
+        dir,
+        "commit-tree",
+        tree,
+        "-p",
+        root,
+        "-m",
+        "symlink tree",
+      ]);
+    };
+
+    // Symlink at exact path `repos`.
+    const rootSymlinkCommit = commitTree(`120000 blob ${targetBlob}\trepos\n`);
+    await expect(store.listFiles(rootSymlinkCommit)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+
+    // Symlink inside `repos/` directory at `repos/1001.json`.
+    const reposSubtree = git(
+      ["--git-dir", dir, "mktree"],
+      `120000 blob ${targetBlob}\t1001.json\n`,
+    );
+    const nestedSymlinkCommit = commitTree(
+      `040000 tree ${reposSubtree}\trepos\n`,
+    );
+    await expect(store.listFiles(nestedSymlinkCommit)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+  });
+
+  test("isAncestor traverses linear chains accurately even with skewed commit timestamps", async () => {
+    const dir = await bareRegistry(true);
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const mid = await store.writeCommit({
+      parent: root,
+      files: { "repos/1001.json": "{}\n" },
+      message: "skewed back",
+      timeMs: START_MS - 1_000_000,
+    });
+    const tip = await store.writeCommit({
+      parent: mid,
+      files: { "repos/2002.json": "{}\n" },
+      message: "still behind root clock",
+      timeMs: START_MS - 500_000,
+    });
+    expect(await store.isAncestor(root, tip)).toBe(true);
+    expect(await store.isAncestor(mid, tip)).toBe(true);
+    expect(await store.isAncestor(tip, root)).toBe(false);
   });
 
   test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {

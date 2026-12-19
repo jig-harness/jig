@@ -143,7 +143,8 @@ interface Rule {
   broken: (previous: ModeRecord, next: ModeRecord) => boolean;
 }
 
-function sameDrainedRemoval(
+/** Whether two optional `drainedRemoval` records are identical. */
+export function sameDrainedRemoval(
   a: ModeRecord["drainedRemoval"],
   b: ModeRecord["drainedRemoval"],
 ): boolean {

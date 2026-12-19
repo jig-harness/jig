@@ -249,7 +249,7 @@ async function signAndVerify(
   try {
     rawSig = await signer.sign(bytes);
   } catch (error) {
-    refuse(`checkpoint-sign-failed: ${messageOf(error)}`);
+    refuse(`checkpoint-sign-failed: ${messageOf(error)}`, error);
   }
   if (
     !(rawSig instanceof Uint8Array) ||
@@ -263,6 +263,7 @@ async function signAndVerify(
   if (!checked.ok)
     refuse(
       `checkpoint-untrusted: signer ${signer.keyId} signature could not be verified (${checked.problem})`,
+      checked.cause,
     );
   if (!checked.valid)
     refuse(

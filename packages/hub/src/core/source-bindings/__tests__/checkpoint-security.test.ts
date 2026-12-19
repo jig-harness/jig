@@ -517,7 +517,10 @@ describe("checkpoint authority and continuity checks fail closed", () => {
       await append(store, { [CHECKPOINT_PATH]: badCp2 }, START_MS + 100);
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject(refused("checkpoint-disputed"));
+      ).toMatchObject({
+        ...refused("checkpoint-corrupt"),
+        reason: expect.stringContaining("without a drained removal"),
+      });
     }
   });
 

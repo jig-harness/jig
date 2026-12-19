@@ -91,6 +91,7 @@ export class LocalGitRefStore implements GitRefStore {
   }
 
   async readCommit(oid: string): Promise<{ parents: string[] }> {
+    requireOid(oid);
     const text = this.#output(
       await this.#git(["cat-file", "commit", oid]),
       "cat-file commit",
@@ -105,6 +106,7 @@ export class LocalGitRefStore implements GitRefStore {
   }
 
   async readFile(commitOid: string, path: string): Promise<string | null> {
+    requireOid(commitOid);
     const listing = this.#output(
       await this.#git(["ls-tree", "-z", "--full-tree", commitOid, "--", path]),
       "ls-tree",

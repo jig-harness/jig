@@ -2,7 +2,7 @@
 // and serialization, domain-separated Ed25519 authority verification bound to
 // one registry and branch, and continuity verification from one checkpoint to
 // the next.
-import { modeTransitionProblem } from "./history.ts";
+import { modeTransitionProblem, sameDrainedRemoval } from "./history.ts";
 import {
   canonicalModeRecord,
   canonicalOrgDefault,
@@ -267,6 +267,43 @@ const TOP_LEVEL_CHECKS = {
   },
 };
 
+function subjectDrainRulesProblem(
+  path: string,
+  record: ModeRecord,
+  everManaged: boolean,
+): string | null {
+  const drained = record.drainedRemoval;
+  if (!everManaged && (record.mode === "managed" || drained !== undefined))
+    return `subject ${path} requires everManaged to be true`;
+  if (everManaged && record.mode === "unmanaged" && drained === undefined)
+    return `subject ${path} was managed and is unmanaged without a drained removal`;
+  if (
+    record.priorDigest === null &&
+    record.mode === "unmanaged" &&
+    (everManaged || drained !== undefined)
+  )
+    return `subject ${path} first unmanaged version cannot be everManaged or carry a drained removal`;
+  return drained !== undefined && drained.drainedAtMs > record.updatedAtMs
+    ? `subject ${path} drainedAtMs is after updatedAtMs`
+    : null;
+}
+
+function subjectRecordRulesProblem(
+  path: string,
+  record: ModeRecord,
+  everManaged: boolean,
+  commitHeight: number,
+  createdAtMs: number,
+): string | null {
+  const drainProblem = subjectDrainRulesProblem(path, record, everManaged);
+  if (drainProblem !== null) return drainProblem;
+  if (record.updatedAtMs > createdAtMs)
+    return `subject ${path} updatedAtMs is after checkpoint createdAtMs`;
+  return commitHeight === 1 && record.priorDigest !== null
+    ? `subject ${path} at commitHeight 1 carries a priorDigest`
+    : null;
+}
+
 function subjectEntryProblem(
   path: string,
   rawEntry: unknown,
@@ -283,15 +320,13 @@ function subjectEntryProblem(
     everManaged: (v) => typeof v === "boolean",
   });
   if (problem !== null) return `subject ${path} ${problem}`;
-  const record = entry.record as ModeRecord;
-  const everManaged = entry.everManaged as boolean;
-  if (!everManaged && (record.mode === "managed" || record.drainedRemoval))
-    return `subject ${path} requires everManaged to be true`;
-  if (record.updatedAtMs > createdAtMs)
-    return `subject ${path} updatedAtMs is after checkpoint createdAtMs`;
-  if (commitHeight === 1 && record.priorDigest !== null)
-    return `subject ${path} at commitHeight 1 carries a priorDigest`;
-  return null;
+  return subjectRecordRulesProblem(
+    path,
+    entry.record as ModeRecord,
+    entry.everManaged as boolean,
+    commitHeight,
+    createdAtMs,
+  );
 }
 
 function subjectsProblem(
@@ -428,6 +463,7 @@ export async function verifyCheckpointAuthority(
   if (!checked.ok)
     refuse(
       `checkpoint-untrusted: checkpoint ${checkpoint.sequence} could not verify signature for key ${checkpoint.authority.keyId} (${checked.problem})`,
+      checked.cause,
     );
   if (!checked.valid)
     refuse(
@@ -435,13 +471,12 @@ export async function verifyCheckpointAuthority(
     );
 }
 
-function checkDrainedTransition(
+function requireDrainWindow(
   path: string,
   prev: ModeRecord,
   next: ModeRecord,
   nextSeq: number,
 ): void {
-  if (prev.mode !== "managed" || next.mode !== "unmanaged") return;
   const drain = next.drainedRemoval;
   if (drain === undefined)
     refuse(
@@ -454,6 +489,29 @@ function checkDrainedTransition(
     refuse(
       `checkpoint-disputed: checkpoint ${nextSeq} records a drain outside the binding transition on ${path}`,
     );
+}
+
+function checkDrainedTransition(
+  path: string,
+  prev: ModeRecord,
+  next: ModeRecord,
+  nextSeq: number,
+): void {
+  if (prev.mode === "managed" && next.mode === "unmanaged") {
+    requireDrainWindow(path, prev, next, nextSeq);
+    return;
+  }
+  if (
+    prev.mode === "unmanaged" &&
+    next.mode === "unmanaged" &&
+    !sameDrainedRemoval(prev.drainedRemoval, next.drainedRemoval)
+  ) {
+    if (next.authorityGeneration < prev.authorityGeneration + 2)
+      refuse(
+        `checkpoint-disputed: checkpoint ${nextSeq} alters drained removal on ${path} without an intervening managed generation`,
+      );
+    requireDrainWindow(path, prev, next, nextSeq);
+  }
 }
 
 function checkChangedSubject(
@@ -517,6 +575,10 @@ function checkSubjectProgression(
       `checkpoint-disputed: checkpoint ${nextSeq} clears everManaged on ${path}`,
     );
   if (next.digest === prev.digest) {
+    if (next.everManaged !== prev.everManaged)
+      refuse(
+        `checkpoint-disputed: checkpoint ${nextSeq} changes everManaged on ${path} while keeping the same digest`,
+      );
     if (serializeModeRecord(next.record) !== serializeModeRecord(prev.record))
       refuse(
         `checkpoint-disputed: checkpoint ${nextSeq} alters ${path} while keeping the same digest`,

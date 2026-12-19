@@ -109,6 +109,21 @@ walked segment directly, or `isAncestor` against the checkpoint's `atCommit`
 when a checkpoint landed since the remembered head—which catches a rewritten
 branch even across checkpoints.
 
+A managed record proves who may publish. A source is proven unmanaged in one
+of these ways:
+
+- an explicit `unmanaged` record;
+- the declaration, for a repository with no record of its own. A namespace
+  that declares itself never enrolled refuses every managed activation, so
+  the declaration stays true for as long as the registry lives, and it
+  contradicts any repository record that was ever managed;
+- verified absence: a readable, protected registry branch where neither the
+  subject's record nor the declaration ever existed.
+
+A tracker namespace with no record under a declaration proves nothing: the
+declaration covers repositories only. A missing registry branch, a denied
+lookup or an unprotected registry never proves absence.
+
 ## Checkpoints: authority and continuity proof
 
 Because any hub instance with write access to the registry branch can append
@@ -146,8 +161,9 @@ before a checkpoint still contradicts a later `org-default.json`). The
 domain-separated UTF-8 bytes
 `` `jig-source-binding-checkpoint-v1\n${keyId}\ned25519\n${canonicalPayload}` ``.
 
-**Continuity proof.** Two sides together ensure a reader starting from a
-checkpoint reaches the same binding as a reader that walked from the root:
+**Continuity proof.** Writing and verifying together ensure a reader starting
+from a checkpoint reaches the same binding as a reader that walked from the
+root:
 
 - **When writing (`checkpoint`).** Before signing, the authority verifies the
   entire registry from the previous verifiable checkpoint (or the root) to
@@ -183,21 +199,6 @@ checkpoint reaches the same binding as a reader that walked from the root:
      state; and
   7. any previously verified head remembered by this service is on the walked
      segment or proven a first-parent ancestor of `atCommit` via `isAncestor`.
-
-A managed record proves who may publish. A source is proven unmanaged in one
-of these ways:
-
-- an explicit `unmanaged` record;
-- the declaration, for a repository with no record of its own. A namespace
-  that declares itself never enrolled refuses every managed activation, so
-  the declaration stays true for as long as the registry lives, and it
-  contradicts any repository record that was ever managed;
-- verified absence: a readable, protected registry branch where neither the
-  subject's record nor the declaration ever existed.
-
-A tracker namespace with no record under a declaration proves nothing: the
-declaration covers repositories only. A missing registry branch, a denied
-lookup or an unprotected registry never proves absence.
 
 ## Operations
 

@@ -175,6 +175,7 @@ async function verifyPriorLink(
       `checkpoint-corrupt: prior ${CHECKPOINT_PATH} at ${checkpoint.atCommit} ${priorParsed.problem}`,
     );
   const prior = priorParsed.value;
+  await verifyCheckpointDeclaration(prior);
   verifyCheckpointProgression(
     prior,
     checkpoint.priorCheckpoint.commitOid,
