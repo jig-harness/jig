@@ -387,3 +387,44 @@ test("the Relay app refuses a split that reuses the committed sequence", () => {
     commit([withSeq(part1, 1402), withSeq(part2, 1403)], view),
   ).toThrow("feed-sequence");
 });
+
+test("jig hub watch refuses parts served out of order and keeps its cursor", async () => {
+  const result = await watchScript([[part2, part1]]);
+  expect(result.error).toMatchObject({ payload: { code: "internal-defect" } });
+  expect(result.records).toEqual([]);
+  expect(result.file).toBe(START);
+});
+
+test("the Relay app refuses parts added out of order", () => {
+  expect(() => commit([part2, part1])).toThrow("feed-sequence");
+});
+
+test("jig hub watch that loses a part restarts the batch and emits each part once", async () => {
+  const lost = await watchScript([[part1]]);
+  expect(lost.records).toEqual([]);
+  expect(lost.file).toBe(START);
+  const resumed = await watchScript([[part1, part2]], lost.file);
+  expect(resumed.error).toBeUndefined();
+  expect(resumed.records.map(sequenceOf)).toEqual([1401, 1402]);
+  expect(resumed.file).toBe(COMMITTED);
+  const next = await watchScript([[single(1403)]], resumed.file);
+  expect(next.error).toBeUndefined();
+  expect(next.cursors[0]).toBe(COMMITTED);
+  expect(next.records.map(sequenceOf)).toEqual([1403]);
+});
+
+test("the Relay app drops a half-read batch on reconnect and applies each part once", () => {
+  const dropped = new BatchAssembly(base());
+  dropped.add(part1);
+  const view = commit([part1, part2]);
+  expect(view.streamSeq).toBe(1402);
+  expect(view.cursor).toBe(COMMITTED);
+  const again = commit(
+    [
+      withSeq(part1, 1403),
+      withSeq(part2, 1404, { cursor: "cur_view_bob_g11_s1404" }),
+    ],
+    view,
+  );
+  expect(again.streamSeq).toBe(1404);
+});
