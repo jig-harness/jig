@@ -28,6 +28,9 @@ export async function resolutionFollowUp(): Promise<TransparentResolutionFollowU
     failFrom(error, 1, "resolve-thread: cannot inspect drive follow-up proof");
   }
   try {
+    // The sibling skill's presence opts the repository in; its scripts
+    // directory missing means a broken integration.
+    lstatSync(join(drive, "scripts"));
     const [confirmation, outcome] = await Promise.all([
       import(
         pathToFileURL(join(import.meta.dirname, "../drive/bot-confirmation.ts"))
