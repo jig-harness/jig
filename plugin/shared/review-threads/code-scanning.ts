@@ -21,7 +21,7 @@ import { isRecord } from "../guards.ts";
 import { codeScanningSeverities } from "./code-scanning-severity.ts";
 
 /** The account GitHub posts code scanning alerts from (GraphQL login). */
-export const CODE_SCANNING_LOGIN = "github-advanced-security";
+const CODE_SCANNING_LOGIN = "github-advanced-security";
 
 /** A login compared the way GitHub does: case-insensitively, `[bot]` optional. */
 export function isCodeScanningLogin(login: string | null | undefined): boolean {
@@ -131,7 +131,7 @@ export function summarizeAlert(number: number, raw: unknown): AlertSummary {
   };
 }
 
-export function unreadableAlert(number: number, why: string): AlertSummary {
+function unreadableAlert(number: number, why: string): AlertSummary {
   return {
     number,
     state: null,
@@ -144,7 +144,7 @@ export function unreadableAlert(number: number, why: string): AlertSummary {
 }
 
 /** The tail of a failed `gh` call, for a one-line reason. */
-export function ghFailure(r: RunResult): string {
+function ghFailure(r: RunResult): string {
   if (r.timedOut) return "gh timed out";
   const last = r.stderr.trim().split("\n").at(-1) ?? "";
   return last === "" ? `gh exited ${r.code}` : last;

@@ -802,7 +802,7 @@ export function facetValueOf(
 }
 
 /** The configuration line that names the store a facet is in now. */
-export function pinLine(f: ResolvedFacet): string {
+function pinLine(f: ResolvedFacet): string {
   const field = f.store === "field" ? `, field: ${f.field}` : "";
   return `issue_tracker.facets.${f.facet}: { store: ${f.store}${field} }`;
 }

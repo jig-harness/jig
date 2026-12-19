@@ -23,7 +23,7 @@ export const EVENT_TIME_SHAPE = s.string({
 export const EVENT_CLASS_SHAPE = s.string({
   pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
 });
-export const SESSION_SHAPE = s.object({
+const SESSION_SHAPE = s.object({
   jig_version: nullableText(),
   skills: s.array(text()),
   harness: s.nullable(
@@ -38,13 +38,13 @@ export const SESSION_SHAPE = s.object({
   mode: nullableText(),
   stated: s.array(s.string()),
 });
-export const CHANGE_SHAPE = s.object({
+const CHANGE_SHAPE = s.object({
   repository: text(),
   branch: nullableText(),
   pull_request: s.nullable(count()),
   issue: nullableText(),
 });
-export const TARGET_SHAPE = s.union([
+const TARGET_SHAPE = s.union([
   s.object({ scope: s.literal("repository"), name: text() }),
   s.object({ scope: s.literal("tool"), tool: text(), name: text() }),
 ]);
@@ -54,7 +54,7 @@ const base = {
   at: EVENT_TIME_SHAPE,
   session: SESSION_SHAPE,
 };
-export const FINDING_EVENT_SHAPE = s.object({
+const FINDING_EVENT_SHAPE = s.object({
   ...base,
   type: s.literal("finding"),
   change: CHANGE_SHAPE,
@@ -75,7 +75,7 @@ const decision = {
   commit: s.optional(text()),
   pull_request: s.optional(s.nullable(count())),
 };
-export const DECISION_EVENT_SHAPE = s.union([
+const DECISION_EVENT_SHAPE = s.union([
   s.object({
     ...decision,
     decision: s.enum(["approved", "implemented", "deferred", "dismissed"]),

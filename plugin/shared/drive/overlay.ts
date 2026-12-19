@@ -135,7 +135,7 @@ export function reviewerCheckPattern(): string {
 }
 
 /** The posting reviewer's check-run name where the repository names no pattern and no known app. */
-export const DEFAULT_REVIEWER_CHECK = "^ai[ _-]?review(\\s*\\(.+\\))?$";
+const DEFAULT_REVIEWER_CHECK = "^ai[ _-]?review(\\s*\\(.+\\))?$";
 
 /** The ceiling for a drive's reviewer polling back-off, in whole seconds. */
 export function reviewerPollMaxSeconds(): number {

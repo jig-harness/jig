@@ -23,7 +23,7 @@ const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const LEGACY_MARKER =
   /<!-- jig:related ([A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*) -->/g;
 
-export interface LegacyComment {
+interface LegacyComment {
   id: string;
   body: string;
   trusted: boolean;
@@ -39,7 +39,7 @@ export function legacyTargets(body: string): string[] {
  * markers becomes a superseded one, which is no longer read, and everything
  * else in the comment (another link's marker, a person's words) stays.
  */
-export function supersededBody(body: string, converted: string[]): string {
+function supersededBody(body: string, converted: string[]): string {
   return body.replace(LEGACY_MARKER, (marker, target: string) =>
     converted.includes(target)
       ? `<!-- jig:related-superseded ${target} -->`

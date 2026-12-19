@@ -41,25 +41,20 @@ const TYPE_NAME = /^[a-z][a-z0-9_-]*$/;
  * A work-type setting the loading rules refuse. The message opens with the
  * field at fault, so a caller can name the file or variable that set it.
  */
-export class WorkTypesError extends Error {
+class WorkTypesError extends Error {
   readonly code = "work_types_config";
 }
 
 /** The pre-scouts a row may name: the pattern pre-scout, the linked spec. */
-export const PRE_SCOUTS = ["pattern", "spec"] as const;
+const PRE_SCOUTS = ["pattern", "spec"] as const;
 /** Strictest first. */
-export const TEST_FIRST = [
-  "required",
-  "new_behaviour",
-  "as_needed",
-  "none",
-] as const;
-export const REVIEW_TIERS = [1, 2, 3] as const;
-export const CHANGE_NOTE = ["required", "not_required"] as const;
+const TEST_FIRST = ["required", "new_behaviour", "as_needed", "none"] as const;
+const REVIEW_TIERS = [1, 2, 3] as const;
+const CHANGE_NOTE = ["required", "not_required"] as const;
 /** Strictest first. */
-export const BATCHABLE = ["no", "within_batch_sizes", "yes"] as const;
+const BATCHABLE = ["no", "within_batch_sizes", "yes"] as const;
 /** Strictest first. */
-export const AUTONOMY = ["hitl", "full"] as const;
+const AUTONOMY = ["hitl", "full"] as const;
 
 /**
  * `review_skip_lines`: the most changed lines at which the review is skipped,
@@ -79,7 +74,7 @@ export interface DepthRow {
   pr_body_sections: string[];
 }
 
-export const DEPTH_FIELDS = [
+const DEPTH_FIELDS = [
   "pre_scouts",
   "test_first",
   "review_tiers",

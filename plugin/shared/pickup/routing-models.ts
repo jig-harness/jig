@@ -88,7 +88,7 @@ export type Stage = (typeof STAGES)[number];
 export type StageModels = Record<string, Record<string, Partial<ModelRow>>>;
 
 /** Each runtime with known families, and the family each tier runs on by default. */
-export const DEFAULT_MODELS: Readonly<Record<string, Readonly<ModelRow>>> = {
+const DEFAULT_MODELS: Readonly<Record<string, Readonly<ModelRow>>> = {
   "claude-code": { simple: "sonnet", standard: "sonnet", complex: "opus" },
   codex: { simple: "terra", standard: "terra", complex: "sol" },
 };

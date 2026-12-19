@@ -113,7 +113,7 @@ const RELATIONS = `
     }
   }`;
 
-export const M = {
+const M = {
   comment: `mutation TrackerComment($subjectId: ID!, $body: String!) {
     addComment(input: { subjectId: $subjectId, body: $body }) { clientMutationId }
   }`,

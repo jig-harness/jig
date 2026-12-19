@@ -71,7 +71,7 @@ import {
 } from "./linear-transport.ts";
 
 /** Whether the application token can see a team: any node is a yes. */
-export const TEAM_VISIBLE_QUERY = `
+const TEAM_VISIBLE_QUERY = `
 query ${TEAM_VISIBLE_OPERATION}($key: String!) {
   teams(filter: { key: { eq: $key } }, first: 1) { nodes { id } }
 }`;
@@ -295,7 +295,7 @@ function teamNodes(data: unknown): number | null {
  * `credential_command`, as provider accounts' references are. Loaded only
  * when a token must be obtained.
  */
-export function machineResolver(
+function machineResolver(
   env: Record<string, string | undefined>,
   root?: string,
 ): ReferenceResolver {

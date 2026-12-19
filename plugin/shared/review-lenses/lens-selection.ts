@@ -189,7 +189,7 @@ export function proposedLens(path: string): LensResult {
   };
 }
 
-export function lensLabel(result: LensResult): string {
+function lensLabel(result: LensResult): string {
   return result.id === null ? result.file : `${result.id}@${result.version}`;
 }
 

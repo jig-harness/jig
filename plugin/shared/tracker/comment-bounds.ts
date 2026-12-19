@@ -4,7 +4,7 @@ import { OutboundError } from "../outbound/failure.ts";
 
 const scope = new AsyncLocalStorage<{ left: number }>();
 /** Existing adapters page comments in at most 100 nodes; ten pages bound the whole read. */
-export const FOOTPRINT_MAX_PAGES = 10;
+const FOOTPRINT_MAX_PAGES = 10;
 export function withCommentBound<T>(fn: () => T): T {
   return scope.run({ left: FOOTPRINT_MAX_PAGES }, fn);
 }

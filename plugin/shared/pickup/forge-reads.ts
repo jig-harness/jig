@@ -6,7 +6,7 @@ import type { Tracker } from "../tracker/port.ts";
 import type { LinkedPrReads, PullFact } from "./linked-pr.ts";
 
 /** The most pull requests one search reads; a full page counts as unreadable. */
-export const SEARCH_LIMIT = 100;
+const SEARCH_LIMIT = 100;
 
 const PULL_FIELDS = "number,url,state,baseRefName";
 

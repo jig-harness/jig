@@ -5,8 +5,6 @@
  * concerns live under `state/`.
  */
 
-import { fstatSync, statSync } from "node:fs";
-
 // The exit plumbing and the command-line boundary are the plugin's shared
 // ones, so a failure thrown by shared code (`proc.ts`'s refusals) exits with
 // its own code here too, and `JIG_LOG=debug` reports every failure's stack
@@ -29,7 +27,6 @@ export {
   printCliErr,
   runCliInProcess,
   type InProcessCliOptions,
-  type InProcessCliResult,
 } from "../cli.ts";
 
 /** The value after an argv flag, or a usage error naming that flag. */
@@ -129,27 +126,6 @@ export async function testStall(seconds: number): Promise<void> {
   const signal = cliScopeSignal();
   await sleep(seconds, signal);
   if (signal?.aborted === true) throw new ExitError(124);
-}
-
-/**
- * Is this process's OWN stderr the null device? The delivery-aware orphan
- * warning must not claim its once-only marker for a warning written into the
- * void — the bash original tested `[ /dev/fd/2 -ef /dev/null ]`, comparing
- * device and inode so any spelling of the redirect is recognised. `fstat(2)`
- * against `/dev/null`'s stat is the same comparison.
- *
- * Anything unanswerable — no `/dev/null` (Windows), an unstattable fd —
- * reads as "deliverable": when "never duplicate" and "never lose" conflict,
- * this fails toward warning again, exactly as the original did.
- */
-export function stderrIsDevNull(): boolean {
-  try {
-    const fd = fstatSync(2);
-    const nul = statSync("/dev/null");
-    return fd.dev === nul.dev && fd.ino === nul.ino;
-  } catch {
-    return false;
-  }
 }
 
 /**

@@ -11,7 +11,7 @@
 //
 // A module used by several groups lives under `plugin/shared/`; a module used
 // by one group lives in that group's own `scripts/`. There is no allow list.
-// The retiring group (`steward`, `capacity`, `operator`) neither imports nor is
+// The retiring group (`steward`, `capacity`) neither imports nor is
 // imported by the others, so deleting it later touches nothing else.
 //
 // Only the importing file's place decides: a skill's tests, outside its
@@ -63,7 +63,7 @@ export const SKILL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     "jig",
     "orchestrate",
   ],
-  retiring: ["steward", "capacity", "operator"],
+  retiring: ["steward", "capacity"],
 };
 
 /** Directories outside `plugin/skills/` that form one group of their own. */
@@ -100,39 +100,52 @@ export function placeOf(path: string): string | null {
     : (GROUP_OF_SKILL.get(skill) ?? `skill:${skill}`);
 }
 
-/** The findings for the edges that cross a group boundary. */
+/** What a finding says of an importer and how to clear it, by the importer's place. */
+function advice(from: string): { importer: string; remedy: string } {
+  if (from === "shared")
+    return {
+      importer: "plugin shared code",
+      remedy:
+        "move what shared code needs out of the skill's scripts/ into plugin/shared/, and import it from there",
+    };
+  if (from === "gc")
+    return {
+      importer: "jig gc / jig budget code",
+      remedy:
+        "move what gc or budget needs into plugin/shared/ and import it from there",
+    };
+  return {
+    importer: `a ${from} script`,
+    remedy:
+      "move the module into plugin/shared/ when several groups use it, or into the importing group's own scripts/ when only that group does",
+  };
+}
+
+/** The finding for an edge that crosses a group boundary, or `null`. */
+function judgeEdge(edge: Edge): Finding | null {
+  const skill = skillScriptsOf(edge.to);
+  const from = placeOf(edge.from);
+  const to = placeOf(edge.to);
+  if (skill === null || from === null || from === to) return null;
+  const { importer, remedy } = advice(from);
+  return {
+    rule: RULE,
+    file: edge.from,
+    line: edge.line,
+    problem: `${importer} imports ${edge.to}, a script of the ${skill} skill (${to} group)`,
+    remedy,
+  };
+}
+
+/** The findings for the edges that cross a group boundary, one for each importer and target. */
 export function judgeEdges(edges: readonly Edge[]): Finding[] {
-  const findings: Finding[] = [];
-  const reported = new Set<string>();
+  const findings = new Map<string, Finding>();
   for (const edge of edges) {
-    const target = skillScriptsOf(edge.to);
-    if (target === null) continue;
-    const from = placeOf(edge.from);
-    if (from === null) continue;
-    const to = placeOf(edge.to);
-    if (from === to) continue;
     const key = `${edge.from} -> ${edge.to}`;
-    if (reported.has(key)) continue;
-    reported.add(key);
-    const shared = from === "shared";
-    const plugin = from === "gc";
-    findings.push({
-      rule: RULE,
-      file: edge.from,
-      line: edge.line,
-      problem: shared
-        ? `plugin shared code imports ${edge.to}, a script of the ${target} skill`
-        : plugin
-          ? `jig gc / jig budget code imports ${edge.to}, a script of the ${target} skill`
-          : `a ${from} script imports ${edge.to}, a script of the ${to} group (${target} skill)`,
-      remedy: shared
-        ? "move what shared code needs out of the skill's scripts/ into plugin/shared/, and import it from there"
-        : plugin
-          ? "move what gc or budget needs into plugin/shared/ and import it from there"
-          : "move the module into plugin/shared/ when several groups use it, or into the importing group's own scripts/ when only that group does",
-    });
+    const finding = findings.has(key) ? null : judgeEdge(edge);
+    if (finding !== null) findings.set(key, finding);
   }
-  return findings;
+  return [...findings.values()];
 }
 
 /** A finding for each skill with a `scripts/` directory the group table does not name. */

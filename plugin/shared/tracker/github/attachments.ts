@@ -50,7 +50,7 @@ query TrackerAttachmentComments($owner: String!, $name: String!, $number: Int!, 
   }
 }`;
 
-export const ATTACH_COMMENT = `mutation TrackerAttachComment($subjectId: ID!, $body: String!) {
+const ATTACH_COMMENT = `mutation TrackerAttachComment($subjectId: ID!, $body: String!) {
   addComment(input: { subjectId: $subjectId, body: $body }) {
     commentEdge { node { id url createdAt } }
   }
@@ -77,7 +77,7 @@ interface Marker {
 }
 
 /** Media types whose files are text a comment can carry. */
-export function isTextType(contentType: string): boolean {
+function isTextType(contentType: string): boolean {
   const type = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   return (
     type.startsWith("text/") ||
@@ -161,7 +161,7 @@ export function linkBody(file: AttachmentFile, url: string): string {
 }
 
 /** The comment that holds `file`, or why GitHub Issues cannot hold it. */
-export function attachmentBody(file: AttachmentFile): string {
+function attachmentBody(file: AttachmentFile): string {
   if (file.url !== undefined) {
     let url: URL;
     try {
@@ -220,7 +220,7 @@ export function markerOf(body: string): Marker | null {
 }
 
 /** The file a carrying comment holds; throws when the comment changed since. */
-export function carriedBytes(body: string, marker: Marker): Uint8Array {
+function carriedBytes(body: string, marker: Marker): Uint8Array {
   const openAt = body.search(/^`{3,}/m);
   const fence = openAt === -1 ? null : /^`+/.exec(body.slice(openAt));
   const close = fence === null ? -1 : body.lastIndexOf(`\n${fence[0]}\n`);

@@ -566,7 +566,7 @@ export function mergeTree(
 const DEFAULT_MARKER_SIZE = 7;
 
 /** The first git that reads a marker size as a whole integer; before it, as C's `atoi`. */
-export const STRICT_MARKER_SIZE_GIT: readonly [number, number] = [2, 48];
+const STRICT_MARKER_SIZE_GIT: readonly [number, number] = [2, 48];
 
 const INT_MAX = 2 ** 31 - 1;
 const LEADING_INTEGER = /^[\t\n\v\f\r ]*([+-]?\d+)/;

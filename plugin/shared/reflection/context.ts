@@ -35,7 +35,7 @@ import { currentMs } from "../time.ts";
 const GIT_TIMEOUT_MS = 60_000;
 
 /** A git call that did not finish within `GIT_TIMEOUT_MS`. */
-export class GitTimeoutError extends Error {
+class GitTimeoutError extends Error {
   override name = "GitTimeoutError";
   readonly code = "git-timeout";
 }
@@ -157,7 +157,7 @@ export function currentChange(root = consumerRoot()): Change {
 }
 
 /** The worktree's own git directory, absolute. */
-export function gitDir(root = consumerRoot()): string {
+function gitDir(root = consumerRoot()): string {
   const dir = git(["rev-parse", "--absolute-git-dir"], root);
   if (dir === null) throw new Error(`not a git repository: ${root}`);
   return dir;
@@ -240,7 +240,7 @@ export function pendingDir(repository: string): string {
 }
 
 /** The plugin's version, from its own manifest beside the skills. */
-export function jigVersion(scriptDir: string): string | null {
+function jigVersion(scriptDir: string): string | null {
   let dir = scriptDir;
   for (let i = 0; i < 6; i++) {
     for (const manifest of [".claude-plugin", ".codex-plugin"]) {

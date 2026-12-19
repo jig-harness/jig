@@ -19,7 +19,7 @@ import {
 import { readIndexFile } from "./index-files.ts";
 
 /** A declaration that cannot be read from the index. */
-export class StagedDeclarationError extends Error {}
+class StagedDeclarationError extends Error {}
 
 /** A declaration the index holds only as conflict stages. */
 export class UnmergedDeclarationError extends StagedDeclarationError {}

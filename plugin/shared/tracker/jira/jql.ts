@@ -183,7 +183,7 @@ function split(
 }
 
 /** The issues carrying `label`. */
-export function hasLabel(
+function hasLabel(
   label: string,
   fields: ReadonlyArray<FieldLabel> = [],
 ): string {

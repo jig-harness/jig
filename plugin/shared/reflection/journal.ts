@@ -65,7 +65,7 @@ export interface ParkedLine {
  * part-way leaves a line no reader takes, so an adoption lands whole or not
  * at all.
  */
-export interface AdoptedLine {
+interface AdoptedLine {
   type: "adopted";
   from: string;
   at: string;

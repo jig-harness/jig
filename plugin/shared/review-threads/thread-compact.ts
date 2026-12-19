@@ -592,7 +592,7 @@ export function summarizeResolvedThread(
 }
 
 /** Format one comment for the full thread stream (stripping bot boilerplate unless `rawBodies`). */
-export function formatThreadComment(
+function formatThreadComment(
   c: SummarizableComment,
   historyOnly: boolean,
   rawBodies: boolean,

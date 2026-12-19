@@ -5,7 +5,7 @@ import { doItemSection } from "./overlay.ts";
 export const FIELD = "do_item.preflight_command";
 
 /** The `do_item` section holds a preflight setting that is not a command. */
-export class PreflightConfigError extends JigError<"invalid-preflight-command"> {
+class PreflightConfigError extends JigError<"invalid-preflight-command"> {
   constructor(reason: string) {
     super("invalid-preflight-command", reason);
   }

@@ -35,7 +35,7 @@ import { run } from "../../drive/proc.ts";
 import { runClient } from "../graphql.ts";
 
 /** How long `JIRA_TOKEN_COMMAND` may run before it is stopped. */
-export const JIRA_TOKEN_COMMAND_TIMEOUT_MS = 30_000;
+const JIRA_TOKEN_COMMAND_TIMEOUT_MS = 30_000;
 
 export type JiraCredential =
   | { kind: "basic"; email: string; token: string }

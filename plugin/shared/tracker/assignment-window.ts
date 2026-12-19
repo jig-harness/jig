@@ -31,19 +31,6 @@ export const LINEAR_CREATION_QUIET_MS = 180_000;
  */
 export const WINDOW_MARGIN_MS = 10_000;
 
-/** The window, in words, for a message: `null` when the tracker has none. */
-export function windowWords(
-  tracker: TrackerAssignmentWindow & { adapter: string },
-): string | null {
-  const ms = tracker.creationQuietMs ?? 0;
-  if (ms <= 0) return null;
-  const minutes = ms / 60_000;
-  const span = Number.isInteger(minutes)
-    ? `${minutes} minute${minutes === 1 ? "" : "s"}`
-    : `${ms / 1000} seconds`;
-  return `${tracker.adapter}'s history leaves out changes made in an issue's first ${span}, so an assignment made then is never seen by the dispatcher`;
-}
-
 /**
  * The earliest time, in milliseconds since the epoch, at which an
  * assignment of an issue created at `createdAt` is written so that its

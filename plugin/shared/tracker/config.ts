@@ -114,7 +114,7 @@ export function defaultStateNames(): StateNames {
 }
 
 /** A team key as issue identifiers carry it. */
-export const TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]*$/;
+const TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]*$/;
 
 /**
  * States that may share one tracker name: each group reads the same way

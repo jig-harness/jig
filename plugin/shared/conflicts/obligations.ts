@@ -19,7 +19,7 @@ export interface ObligationResult {
 }
 
 /** A malformed repository obligation declaration. */
-export class ObligationConfigError extends Error {
+class ObligationConfigError extends Error {
   override name = "ObligationConfigError";
 }
 

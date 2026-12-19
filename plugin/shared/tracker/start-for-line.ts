@@ -72,7 +72,7 @@ export function startDeadlineMs(wait: boolean, quietMs: number): number {
 }
 
 /** The first usable dispatch state, unless the issue is already in one. */
-export function lineMove(
+function lineMove(
   tracker: Pick<StartTracker, "stateName">,
   issue: StateOf,
   states: readonly CanonicalState[],
@@ -127,13 +127,6 @@ function stateRefusal(
   return (OPEN_STATE_TYPES as readonly string[]).includes(type)
     ? null
     : `the tracker did not identify ${name} as an open state`;
-}
-
-export function startStateRefusal(
-  tracker: Pick<StartTracker, "stateName">,
-  { nativeType, state }: StateOf,
-): string | null {
-  return stateRefusal(tracker, nativeType, state);
 }
 
 export interface StartOptions {

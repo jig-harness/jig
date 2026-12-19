@@ -130,7 +130,7 @@ function rowDescription(
 }
 
 /** Adapt the native project fields to the ordinary issue parser's selected field. */
-export function projectStatus(
+function projectStatus(
   raw: Record<string, unknown>,
   client: Client,
 ): Record<string, unknown> {

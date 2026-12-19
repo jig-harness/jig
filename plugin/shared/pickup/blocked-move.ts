@@ -109,7 +109,7 @@ function canonicalOf(
 }
 
 /** Why the projection leaves this pull request's items as they are; `null` to project them. */
-export function standsAside(
+function standsAside(
   tracker: Pick<Tracker, "stateName" | "stateMaps">,
   labels: LabelConfig,
   pr: Pick<BlockedPr, "labels" | "projected">,

@@ -29,10 +29,10 @@ import {
 import { gitRaw, resolveCommit } from "./git.ts";
 
 /** The query reading the pull request's base changes, as the cost ledger names it. */
-export const RETARGET_QUERY_NAME = "EarlierBaseRetarget";
+const RETARGET_QUERY_NAME = "EarlierBaseRetarget";
 
 /** The query reading the merged pull request that landed the earlier base, as the cost ledger names it. */
-export const LANDING_QUERY_NAME = "EarlierBaseLanding";
+const LANDING_QUERY_NAME = "EarlierBaseLanding";
 
 /** Base changes read: a pull request is retargeted a few times at most. */
 const RETARGETS = 10;
@@ -115,7 +115,7 @@ export function earlierRef(answer: unknown, base: string): string | null {
 }
 
 /** The latest retarget onto `base`: the branch left and when. */
-export function earlierRetarget(
+function earlierRetarget(
   answer: unknown,
   base: string,
 ): { ref: string; at: string | null } | null {

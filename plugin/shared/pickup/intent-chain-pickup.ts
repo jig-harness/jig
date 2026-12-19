@@ -27,7 +27,7 @@ import { ANY_KEY_SOURCE } from "../tracker/keys.ts";
 import { currentMs } from "../time.ts";
 
 export const PICKUP_MAX_BYTES = 64 * 1024;
-export const PICKUP_TOKEN_RE = /^[a-f0-9]{64}$/;
+const PICKUP_TOKEN_RE = /^[a-f0-9]{64}$/;
 /** A work item's key of any tracker (`ENG-12` in any case, `#12`): the
  * identifier grammar of the snapshot writer and the pickup archive. */
 export const IDENTIFIER_RE = new RegExp(`^${ANY_KEY_SOURCE}$`, "i");

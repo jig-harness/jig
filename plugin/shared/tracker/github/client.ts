@@ -28,7 +28,6 @@ import {
   type Board,
   type GhIssue,
   issueFields,
-  onePage,
   PAGE,
   parseIssue,
   poolCountFields,
@@ -518,11 +517,4 @@ export function gitHubClient(opts: ClientOptions): Client {
     },
   };
   return client;
-}
-
-/** Label nodes of a one-page connection, as names. */
-export function labelNamesOf(v: unknown, where: string): string[] {
-  return onePage(v, where).map((l, i) =>
-    str(record(l, `${where}[${i}]`).name, `${where}[${i}].name`),
-  );
 }

@@ -104,20 +104,20 @@ const FIELDS = [
 /** The issue type a new issue gets when none is configured. */
 export const DEFAULT_ISSUE_TYPE = "Task";
 
-export const DEFAULT_PRIORITIES: Record<PriorityName, string> = {
+const DEFAULT_PRIORITIES: Record<PriorityName, string> = {
   urgent: "Highest",
   high: "High",
   medium: "Medium",
   low: "Low",
 };
 
-export const DEFAULT_RESOLUTIONS: Record<ResolvedState, string> = {
+const DEFAULT_RESOLUTIONS: Record<ResolvedState, string> = {
   done: "Done",
   canceled: "Won't Do",
   duplicate: "Duplicate",
 };
 
-export const DEFAULT_LINK_TYPES: Record<LinkedRelation, string> = {
+const DEFAULT_LINK_TYPES: Record<LinkedRelation, string> = {
   blocks: "Blocks",
   related: "Relates",
   duplicate: "Duplicate",

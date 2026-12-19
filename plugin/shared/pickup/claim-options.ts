@@ -104,7 +104,7 @@ function optionValue(
 }
 
 /** Why `--override-blockers` cannot be taken here; `null` when it can. */
-export function overrideRefusal(
+function overrideRefusal(
   options: ClaimOptions,
   workBatch: boolean,
   env: Record<string, string | undefined> = process.env,

@@ -79,7 +79,7 @@ function resolveTarget(
   );
 }
 
-export function startExit(results: readonly StartResult[]): number {
+function startExit(results: readonly StartResult[]): number {
   const rate = results.find((result) => result.failure === "rate-limited");
   if (rate !== undefined) {
     console.error(

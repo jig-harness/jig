@@ -39,8 +39,6 @@ import {
 
 import { statesForType, jiraStateMaps } from "./state-maps.ts";
 
-export { STATE_TYPES };
-
 /** A status as an issue carries it. */
 export interface JiraStatus {
   id: string;

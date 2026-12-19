@@ -9,7 +9,7 @@ import { type GuidanceEntry, parseGuidance } from "./guidance.ts";
 import { doItemSection } from "./overlay.ts";
 
 /** The agent used when the consumer declares none. */
-export const DEFAULT_AGENT = "general-purpose";
+const DEFAULT_AGENT = "general-purpose";
 
 export interface AgentRouting {
   default: string;
@@ -78,7 +78,7 @@ export function agentOfLabel(
 }
 
 const CODEAREA_AREAS = "do_item.agents.codearea_areas";
-export const AGENT_LABELS = "do_item.agents.labels";
+const AGENT_LABELS = "do_item.agents.labels";
 export const TITLE_KEYWORDS = "do_item.agents.title_keywords";
 
 /** Validate `do_item.agents` and `do_item.scouts` from a parsed overlay. */

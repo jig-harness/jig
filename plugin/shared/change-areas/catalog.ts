@@ -23,7 +23,7 @@ import { load as loadYaml } from "../yaml.ts";
 import { globProblem } from "../glob.ts";
 
 /** Kebab-case area ids and `impliedBy` references. */
-export const AREA_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const AREA_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 // A profile name starts with a letter: a name made of digits only would be
 // reordered by the JavaScript object holding it, and declared order is what
@@ -40,7 +40,7 @@ export const OUTPUT_PATH_RE =
   /^(?!\/)(?!.*\/\/)(?!.*\/$)(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._/-]+$/;
 
 /** The vocabularies a catalog may close, each naming the field it governs. */
-export const VOCABULARY_KEYS = [
+const VOCABULARY_KEYS = [
   "category",
   "deployTier",
   "agent",

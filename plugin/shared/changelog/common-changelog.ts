@@ -51,7 +51,7 @@ function referenceText(
  * note's front matter, after the note's own Markdown was checked, so every
  * character that could start markup or HTML is escaped.
  */
-export const literalName = (name: string): string =>
+const literalName = (name: string): string =>
   name
     .replace(/\s+/g, " ")
     .trim()

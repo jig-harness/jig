@@ -117,7 +117,7 @@ function addUsers(
  * offset without a snapshot; `usersPage` walks back to the first user it has
  * not seen and retries the page once when a deletion moved its edge.
  */
-export async function searchUsers(
+async function searchUsers(
   get: Get,
   who: string,
   signal?: AbortSignal,

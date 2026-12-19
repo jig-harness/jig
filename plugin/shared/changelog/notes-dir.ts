@@ -57,7 +57,7 @@ export function noteName(branch: string): string {
 }
 
 /** The note files, by name. */
-export function noteFiles(config: NotesConfig): string[] {
+function noteFiles(config: NotesConfig): string[] {
   const dir = join(config.root, config.notes);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
@@ -130,7 +130,7 @@ export function landings(
 }
 
 /** Each commit on the branch's first-parent line, by its position from the root. */
-export function mergeOrder(root: string): Map<string, number> {
+function mergeOrder(root: string): Map<string, number> {
   const commits = (
     tryGit(root, ["rev-list", "--first-parent", "--reverse", "HEAD"]) ?? ""
   )

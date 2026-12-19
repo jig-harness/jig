@@ -45,7 +45,7 @@ export type TitleFormat = (typeof TITLE_FORMATS)[number];
 export const DEFAULT_BRANCH_PATTERN = "{key_lower}-{slug}";
 
 /** The placeholders a branch-name pattern may use. */
-export const BRANCH_PLACEHOLDERS = ["key", "key_lower", "slug"] as const;
+const BRANCH_PLACEHOLDERS = ["key", "key_lower", "slug"] as const;
 
 /** The longest title slug a branch name carries, in characters. */
 export const SLUG_MAX = 40;
@@ -129,7 +129,7 @@ function positiveInt(
 }
 
 /** Throws unless `pattern` is a usable branch-name pattern. */
-export function validateBranchPattern(pattern: string): void {
+function validateBranchPattern(pattern: string): void {
   const placeholders = [...pattern.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]);
   for (const name of placeholders)
     if (!(BRANCH_PLACEHOLDERS as readonly string[]).includes(name ?? ""))

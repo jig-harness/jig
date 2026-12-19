@@ -18,6 +18,7 @@ import { readSignal } from "../../../../shared/tracker/facets/bounds.ts";
 import type { FacetReadOptions } from "../../../../shared/tracker/port.ts";
 import { TrackerConfigError } from "../../../../shared/tracker/config-error.ts";
 import { TrackerRequestError } from "../../../../shared/tracker/port.ts";
+import type { RetryAfter } from "../../../../shared/tracker/unavailable.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 /** What pacing reads the time from, and how it waits; tests pass their own. */
@@ -46,7 +47,7 @@ export class WriteRefused extends Error {}
 
 /** The seconds a failure's `Retry-After` asked for, or `null`. */
 function retryAfterOf(err: unknown): number | null {
-  const v = (err as { retryAfterSec?: unknown } | null)?.retryAfterSec;
+  const v = (err as Partial<RetryAfter> | null)?.retryAfterSec;
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 

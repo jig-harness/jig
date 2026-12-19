@@ -72,7 +72,7 @@ import {
 import { currentMs } from "../time.ts";
 import { admitProbeRequest } from "../outbound/probe-share.ts";
 
-export const LINEAR_API = "https://api.linear.app/graphql";
+const LINEAR_API = "https://api.linear.app/graphql";
 export const LINEAR_TIMEOUT_MS = 30_000;
 /** How long Linear's rate limits take to refill from empty. */
 const LINEAR_REFILL_MS = 3_600_000;
@@ -157,7 +157,7 @@ export function resolveLinearToken(
 }
 
 /** Whether a response body is Linear's rate-limit refusal. */
-export function rateLimitedBody(body: unknown): boolean {
+function rateLimitedBody(body: unknown): boolean {
   return (
     isRecord(body) &&
     Array.isArray(body.errors) &&
@@ -297,7 +297,7 @@ export interface LinearAllowances {
 }
 
 /** A personal key's allowances, which every key of one person shares. */
-export const PERSONAL_ALLOWANCES: LinearAllowances = {
+const PERSONAL_ALLOWANCES: LinearAllowances = {
   requests: LINEAR_HOURLY_REQUESTS,
   points: LINEAR_HOURLY_POINTS,
 };

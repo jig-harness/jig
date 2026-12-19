@@ -51,7 +51,7 @@ export interface Evidence {
 }
 
 /** The store the rules select from `evidence`, or a conflict. */
-export function wouldSelect(evidence: Evidence): FacetStoreKind | "conflict" {
+function wouldSelect(evidence: Evidence): FacetStoreKind | "conflict" {
   const native = evidence.candidate?.store ?? "native";
   if (evidence.labelEvidence && evidence.nativeEvidence) return "conflict";
   if (evidence.labelEvidence) return "label";

@@ -931,7 +931,7 @@ function report(result: ConvertResult, dryRun: boolean): void {
 }
 
 /** Convert and report; the exit status for the command line. */
-export function runConvert(
+function runConvert(
   root: string,
   explicitBase: string | null,
   dryRun: boolean,

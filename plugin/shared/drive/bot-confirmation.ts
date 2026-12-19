@@ -162,7 +162,7 @@ export interface ConfirmationCandidate {
  * backtick-run length. Code is displayed text, never hidden markup or a
  * marker, so the replacement stays visible to every later check.
  */
-export function maskCode(body: string): string {
+function maskCode(body: string): string {
   const out: string[] = [];
   const state: BlockState = { fence: null, prevBlank: true, indented: false };
   for (const line of body.split(/\r\n|[\n\r]/u))
@@ -223,7 +223,7 @@ function carriesOutcome(
 }
 
 /** Does any line of `body` carry a severity line `login`'s formats read? */
-export function carriesFindingShape(
+function carriesFindingShape(
   body: string,
   login: string,
   formats?: readonly SeverityFormat[],
@@ -322,7 +322,7 @@ function acknowledgementProse(
  * generated marker alone is deliberately insufficient: CodeRabbit uses it for
  * findings as well as acknowledgements.
  */
-export function carriesAcknowledgement(
+function carriesAcknowledgement(
   body: string,
   qualifyingOutcome: (body: string) => unknown = () => null,
 ): boolean {

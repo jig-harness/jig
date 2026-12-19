@@ -27,7 +27,7 @@ interface Stated {
 const NOT_STARTED = ["triage", "backlog", "unstarted"];
 
 /** Not started and outside the tracker's `blocked` state: what a release can lift. */
-export function notStarted(tracker: StateNames, item: Stated): boolean {
+function notStarted(tracker: StateNames, item: Stated): boolean {
   return (
     NOT_STARTED.includes(item.state.type) &&
     blockedStateRefusal(
@@ -54,7 +54,7 @@ export function releasable(tracker: StateNames, child: Stated): boolean {
 }
 
 /** Whether an epic's own state releases its not-started children. */
-export function releasesChildren(
+function releasesChildren(
   tracker: StateNames,
   epic: Stated,
   claimFrom: readonly CanonicalState[] | null,

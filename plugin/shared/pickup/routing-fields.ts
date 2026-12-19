@@ -28,9 +28,7 @@ export type Effort = (typeof EFFORTS)[number];
  * A routing setting the loading rules refuse. The message opens with the
  * field at fault, so a caller can name the file or variable that set it.
  */
-export class RoutingError extends Error {
-  readonly code = "routing_config";
-}
+export class RoutingError extends Error {}
 
 /** The tier `value` names, a legacy name included, or `undefined`. */
 export function tierNamed(value: unknown): Tier | undefined {
@@ -53,10 +51,10 @@ export const MODEL_TOKEN_PATTERN =
   /^(?!-)[^\p{Cc}\p{Cs}\p{Bidi_Control}\s,;=]+$/u;
 
 /** A declared model name, which need not itself be an argv operand. */
-export const DECLARATION_TOKEN_PATTERN = /^[^\p{Cs}\s,;=\0]+$/u;
+const DECLARATION_TOKEN_PATTERN = /^[^\p{Cs}\s,;=\0]+$/u;
 
 /** The declaration grammar `routing.family_tiers` has always had: surrogates are not refused. */
-export const LEGACY_DECLARATION_TOKEN_PATTERN = /^[^\s,;=]+$/;
+const LEGACY_DECLARATION_TOKEN_PATTERN = /^[^\s,;=]+$/;
 
 export function oneOf<T extends string>(
   value: unknown,

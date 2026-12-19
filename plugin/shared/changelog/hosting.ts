@@ -24,7 +24,7 @@ export type Gh = (args: string[], cwd: string) => string | null;
 const GH_TIMEOUT_MS = 30_000;
 
 /** `gh`, with a deadline; null when it is missing, signed out or fails. */
-export const runGh: Gh = (args, cwd) => {
+const runGh: Gh = (args, cwd) => {
   const result = spawnSync("gh", args, {
     cwd,
     env: gitEnv(),

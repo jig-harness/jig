@@ -195,22 +195,6 @@ export async function foreignHoldingClaimMarker(
   );
 }
 
-/** Whether this pickup launch left a live tracker marker for the claim it is replaying. */
-export async function holdingClaimMarkerForLaunch(
-  tracker: TokenTracker,
-  key: string,
-  launch: string,
-): Promise<boolean> {
-  const claims = await view(tracker, key);
-  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
-  return claims.markers.some(
-    (marker) =>
-      marker.createdAt >= cutoff &&
-      !released(claims, marker.attempt) &&
-      marker.session === launch,
-  );
-}
-
 /**
  * The recorded result of this launch's still-visible marker. A marker alone
  * only proves that a claim was about to be attempted; `claimed` is the

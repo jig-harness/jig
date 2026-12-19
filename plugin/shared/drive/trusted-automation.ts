@@ -30,13 +30,7 @@ import { failed, ok, type Outcome } from "../outcome.ts";
 import { LOCKFILE_NAMES } from "../detect/lockfiles.ts";
 
 /** The update types a manifest diff can show, from the smallest change to the largest. */
-export const UPDATE_TYPES = [
-  "lockfile",
-  "pin",
-  "patch",
-  "minor",
-  "major",
-] as const;
+const UPDATE_TYPES = ["lockfile", "pin", "patch", "minor", "major"] as const;
 export type UpdateType = (typeof UPDATE_TYPES)[number];
 
 /** The manifests whose diff tells an update's type. */
@@ -664,7 +658,7 @@ function fileUpdateTypes(
  * manifest, a range that is not a version, a dependency added or removed, a
  * manifest with no diff) does not read.
  */
-export function updateTypeSetOf(
+function updateTypeSetOf(
   files: readonly AutomationFile[],
 ): Outcome<Set<UpdateType>, "unread"> {
   const lockfiles = new Set(LOCKFILE_NAMES);

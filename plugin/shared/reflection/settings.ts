@@ -15,7 +15,6 @@ import { isMapping, jigHome } from "../config-layers.ts";
 import { notionId } from "./notion/ids.ts";
 import { classSeedSources, type ClassSeedSource } from "./class-seeds.ts";
 import { SettingError } from "./setting-error.ts";
-export { SettingError } from "./setting-error.ts";
 
 export const STORE_KINDS = [
   "filesystem",
@@ -89,7 +88,7 @@ export function expandPathWith(
 }
 
 /** `expandPathWith` for this machine: its home directory and path rules. */
-export function expandPath(raw: string, root = consumerRoot()): string {
+function expandPath(raw: string, root = consumerRoot()): string {
   return expandPathWith(raw, root, homedir());
 }
 
@@ -133,7 +132,7 @@ function oneOf<T extends string>(
  * The longest store deadline, in seconds: `list` and `diagnose` get five
  * times it, and a timer longer than about 24.8 days fires at once.
  */
-export const MAX_TIMEOUT_SEC = 86_400;
+const MAX_TIMEOUT_SEC = 86_400;
 
 function positiveWhole(
   value: unknown,

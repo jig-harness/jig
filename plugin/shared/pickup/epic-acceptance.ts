@@ -38,8 +38,8 @@ import type {
   Tracker,
 } from "../tracker/port.ts";
 
-export const PLAN_PATH = "design/plan.md";
-export const ROADMAP_PATH = "ROADMAP.md";
+const PLAN_PATH = "design/plan.md";
+const ROADMAP_PATH = "ROADMAP.md";
 
 /** Where the snapshot's status-page entries came from. */
 export type StatusSource = "derived" | "scope" | "none" | "ambiguous";
@@ -451,7 +451,7 @@ export function verdictConflicts(
 }
 
 /** The report a session wrote, refused when empty or carrying a reserved marker. */
-export function checkedReport(report: string): string {
+function checkedReport(report: string): string {
   const text = report.replace(/\r\n?/g, "\n").trim();
   if (text === "") throw new EpicSweepError("the acceptance report is empty");
   const reserved = RESERVED_MARKERS.find((marker) => text.includes(marker));
@@ -463,7 +463,7 @@ export function checkedReport(report: string): string {
 }
 
 /** The metadata the verdict comment carries, from the snapshot it records. */
-export function acceptanceMeta(
+function acceptanceMeta(
   snapshot: AcceptanceSnapshot,
   verdict: EpicVerdict,
 ): EpicAcceptanceMetaPayload {
@@ -549,7 +549,7 @@ export function scopeDigest(scope: ScopeAssessment): string {
 }
 
 /** The digest of everything a confirmation authorizes. */
-export function bindingDigest(binding: ClosureBinding): string {
+function bindingDigest(binding: ClosureBinding): string {
   return sha256(
     JSON.stringify({
       mode: binding.mode,

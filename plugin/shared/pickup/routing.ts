@@ -69,14 +69,12 @@ import {
 export {
   EFFORTS,
   type Effort,
-  LEGACY_TIERS,
   RoutingError,
   TIERS,
   type Tier,
   tierNamed,
 } from "./routing-fields.ts";
 export {
-  DEFAULT_MODELS,
   type ModelCell,
   type ModelRow,
   modelCell,
@@ -95,7 +93,7 @@ export interface RouteRow {
   effort: Effort;
 }
 
-export const ROUTE_FIELDS = ["tier", "effort"] as const;
+const ROUTE_FIELDS = ["tier", "effort"] as const;
 
 /**
  * M0's ladder applied to the default types: the *what* of a bug, an
@@ -165,7 +163,7 @@ export const TIER_TABLE: Readonly<
 };
 
 /** The labels that make an item complex at any size: the sensitivity names `decide` uses. */
-export const DEFAULT_COMPLEX_FLAGS = [
+const DEFAULT_COMPLEX_FLAGS = [
   "has-migration",
   "api-change",
   "dpa-relevant",

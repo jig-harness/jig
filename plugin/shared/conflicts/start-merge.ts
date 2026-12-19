@@ -64,7 +64,7 @@ import {
   topLevel,
 } from "./git.ts";
 
-export const START_MERGE_SCHEMA = "start-merge/v1";
+const START_MERGE_SCHEMA = "start-merge/v1";
 
 export interface StartMergeInput {
   root: string;

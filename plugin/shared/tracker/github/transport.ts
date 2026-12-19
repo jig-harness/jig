@@ -24,6 +24,7 @@
  * or `server-fault`, inside the call's deadline (`shared/outbound/retry.ts`).
  */
 
+import type { RetryAfter } from "../unavailable.ts";
 import { type RunResult, ghCall } from "../../drive/proc.ts";
 import { ghRepoEnvFor } from "../../gh-repo-env.ts";
 import { unheldForm } from "../../trace.ts";
@@ -56,7 +57,7 @@ import { recordAttempt, type Attempt } from "../../outbound/record-attempt.ts";
 import { pager, postGraphQL, runClient } from "../graphql.ts";
 import { currentMs } from "../../time.ts";
 
-export const GITHUB_TIMEOUT_MS = 30_000;
+const GITHUB_TIMEOUT_MS = 30_000;
 
 /**
  * A GraphQL request; resolves to the response's `data`. An aborted `signal`
@@ -79,7 +80,7 @@ export type GitHubTransport = (
  * `unavailable` a class that clears by waiting (no answer, a rate limit, a
  * server fault), which a caller may report as "try later".
  */
-export class GitHubApiError extends OutboundError {
+export class GitHubApiError extends OutboundError implements RetryAfter {
   override name = "GitHubApiError";
   // Declared fields, not parameter properties: the repository's TypeScript
   // settings allow erasable syntax only.
@@ -501,7 +502,7 @@ export function credentialOf(env = process.env): string {
 }
 
 /** The token for the HTTPS transport, or `null`. */
-export function resolveGitHubToken(env = process.env): string | null {
+function resolveGitHubToken(env = process.env): string | null {
   return env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || null;
 }
 

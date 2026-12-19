@@ -36,11 +36,11 @@ const NETWORK_PATH = /^\s*[\\/]{2}/;
 const NT_UNC = /^\s*\\\?\?\\UNC\\/i;
 const MAX_LINK_HOPS = 40;
 /** The vocabulary file and entry bounds keep gather's output reviewable. */
-export const MAX_CLASS_FILE_BYTES = 256 * 1024;
-export const MAX_CLASS_ENTRIES = 500;
+const MAX_CLASS_FILE_BYTES = 256 * 1024;
+const MAX_CLASS_ENTRIES = 500;
 
 /** A configured list's entries, named by the field that supplied it. */
-export function classEntries(value: unknown, field: string): SeededClass[] {
+function classEntries(value: unknown, field: string): SeededClass[] {
   if (!Array.isArray(value))
     throw new SettingError(`${field} must be a list of class entries`);
   if (value.length > MAX_CLASS_ENTRIES)
@@ -83,7 +83,7 @@ export function classEntries(value: unknown, field: string): SeededClass[] {
 }
 
 /** A local class-vocabulary path, before it is expanded for this machine. */
-export function classFilePath(value: unknown): string {
+function classFilePath(value: unknown): string {
   if (
     typeof value !== "string" ||
     value.trim() === "" ||

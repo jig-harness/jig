@@ -60,7 +60,7 @@ function teamMembership(nodes: unknown[], team: string): boolean | null {
  * - `false`: verified non-writer (guest, non-member, integration / deleted account)
  * - `null`: membership cannot be established (fail closed -> `unverifiedAuthority`)
  */
-export function authorTrust(u: unknown, team: string): boolean | null {
+function authorTrust(u: unknown, team: string): boolean | null {
   if (u === null) return false;
   if (!isRecord(u)) return null;
   if (u.guest === true) return false;
@@ -75,7 +75,7 @@ export function authorTrust(u: unknown, team: string): boolean | null {
  * verified non-member of `team` is `NONE`, and a comment with no user or
  * unreadable membership is `UNKNOWN`.
  */
-export function associationOf(u: unknown, team: string): string {
+function associationOf(u: unknown, team: string): string {
   const authority = authorTrust(u, team);
   if (authority === true) return "MEMBER";
   if (isRecord(u) && u.guest === true) return "GUEST";
@@ -84,7 +84,7 @@ export function associationOf(u: unknown, team: string): string {
 }
 
 /** The user a comment names, or `null` for one an integration wrote or whose account is gone. */
-export function authorOf(u: unknown): TrackerUser | null {
+function authorOf(u: unknown): TrackerUser | null {
   if (!isRecord(u) || typeof u.id !== "string" || u.id === "") return null;
   return {
     id: u.id,

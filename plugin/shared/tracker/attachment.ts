@@ -101,7 +101,7 @@ export interface AttachResult {
 }
 
 /** Whether an older attachment is one the new one replaces. */
-export function replacedBy(
+function replacedBy(
   newer: IssueAttachment,
   older: IssueAttachment,
   titlePrefix?: string,

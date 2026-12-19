@@ -22,7 +22,7 @@ import { executionPlanBlock } from "./execution-plan-block.ts";
 import type { ClaimOptions } from "./claim-options.ts";
 
 /** The `do_item` section holds a claim setting the claim cannot use. */
-export class ClaimSettingsError extends JigError<"invalid-claim-setting"> {
+class ClaimSettingsError extends JigError<"invalid-claim-setting"> {
   constructor(reason: string) {
     super("invalid-claim-setting", reason);
   }

@@ -125,7 +125,7 @@ const KEY = /^([A-Za-z][A-Za-z0-9_]*)-(\d+)$/;
  * `number` clause of an element that holds a bare `{ team, number }` and
  * matches the whole team, which a batch read would then page through.
  */
-export function keyGroups(
+function keyGroups(
   keys: ReadonlyArray<string>,
 ): Array<Record<string, unknown>> {
   const byTeam = new Map<string, number[]>();

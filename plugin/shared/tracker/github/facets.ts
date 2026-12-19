@@ -215,7 +215,7 @@ function oneLine(message: string): string {
  * A failed read or write as one line of at most 300 characters: what was
  * read, the credential and GitHub's status, never a body or a header.
  */
-export function facetFailure(
+function facetFailure(
   what: string,
   credential: string,
   err: unknown,

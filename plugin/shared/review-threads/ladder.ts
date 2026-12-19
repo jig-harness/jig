@@ -44,7 +44,6 @@ export {
   acceptancePriority,
   SEVERITY_UNKNOWN,
   type SeverityMapping,
-  type SeverityMappingEntry,
 } from "./severity-mapping.ts";
 
 /**
@@ -56,7 +55,7 @@ export {
  * `$JIG_REVIEW_TRIAGE_CONFIG` trial never gets attributed to the
  * canonical source it did not use.
  */
-export const LADDER_CONFIG_RELPATH = ".config/review-triage.yaml";
+const LADDER_CONFIG_RELPATH = ".config/review-triage.yaml";
 
 export const CATEGORY_UNKNOWN = "unknown";
 

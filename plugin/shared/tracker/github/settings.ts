@@ -66,7 +66,7 @@ const PROJECT_URL =
 const field = (name: string) => `issue_tracker.github.${name}`;
 
 /** A priority label's default: `priority: urgent` and so on. */
-export function defaultPriorityLabel(name: PriorityName): string {
+function defaultPriorityLabel(name: PriorityName): string {
   return `priority: ${name}`;
 }
 

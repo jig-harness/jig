@@ -20,7 +20,7 @@ import { JiraApiError, type JiraTransport } from "./transport.ts";
 const path = (key: string) => `issue/${encodeURIComponent(key)}`;
 
 /** An attachment as Jira answers it. */
-export function attachmentOfJira(v: unknown, where: string): IssueAttachment {
+function attachmentOfJira(v: unknown, where: string): IssueAttachment {
   if (!isRecord(v) || (typeof v.id !== "string" && typeof v.id !== "number"))
     throw new JiraApiError(`${where}: an attachment without an id`);
   const filename = typeof v.filename === "string" ? v.filename : "";

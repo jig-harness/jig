@@ -73,11 +73,7 @@ import { checkPatch, checkPriority, requireTitle } from "./requests.ts";
 
 export {
   cliTransport,
-  defaultTransport,
   httpTransport,
-  LINEAR_API,
-  LINEAR_TIMEOUT_MS,
-  resolveLinearToken,
   unwrapResponse,
 } from "./linear-transport.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
@@ -85,8 +81,6 @@ export { LinearApiError, type LinearTransport };
 import { ARCHIVE_STATUS_QUERY, issueOrNull } from "./linear-issue-read.ts";
 import { isoFromMs, parseMs } from "../time.ts";
 // ── Shape helpers ──────────────────────────────────────────────────────────
-
-export { labelNames } from "./linear-shapes.ts";
 
 /**
  * Read every page of one connection (`pager`): a node is told apart by its
@@ -130,7 +124,7 @@ function summaryOf(v: unknown, where: string): IssueSummary {
   };
 }
 
-export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
+function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
   const n = record(v, "issue");
   const where = `issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
   const children = record(n.children, `${where}.children`);
@@ -351,7 +345,7 @@ query TrackerLedgerResources($label: String!, $project: String!, $withProject: B
   }
 }`;
 
-export function parseLedgerNode(raw: unknown): LedgerIssue {
+function parseLedgerNode(raw: unknown): LedgerIssue {
   const n = record(raw, "ledger issue");
   const where = `ledger issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
   const labels = labelPage(n.labels, where);
@@ -450,7 +444,7 @@ query TrackerLabelled($teamKey: String!, $label: String!, $after: String) {
  * or an explicit null: an absent or malformed one would read as "no owner
  * marker" and let reflection file a duplicate of an issue it could not read.
  */
-export function parseLabelledNode(
+function parseLabelledNode(
   raw: unknown,
   withDescription = false,
 ): LabelledIssueState {

@@ -29,7 +29,7 @@ import {
   type DecisionEvent,
   type ReflectionEvent,
 } from "./event-shapes.ts";
-export { EVENT_VERSION, KINDS, SEVERITIES, DECISIONS };
+export { KINDS, SEVERITIES };
 export type {
   Session,
   Change,
@@ -38,7 +38,6 @@ export type {
   DecisionEvent,
   ReflectionEvent,
 };
-export type Kind = (typeof KINDS)[number];
 export type Severity = (typeof SEVERITIES)[number];
 export type DecisionKind = (typeof DECISIONS)[number];
 export type Status = "open" | DecisionKind;
@@ -119,7 +118,7 @@ export function derivedId(fact: readonly string[]): string {
   return `drv-${digest.slice(0, 32)}`;
 }
 
-export function isId(value: unknown): value is string {
+function isId(value: unknown): value is string {
   return matches(EVENT_ID_SHAPE, value);
 }
 
@@ -445,13 +444,8 @@ export function computeState(
   return { findings, orphanDecisions };
 }
 
-/** Open: no decision yet, or approved but not yet merged. */
-export function isOpen(status: Status): boolean {
-  return status === "open" || status === "approved";
-}
-
 /** A class recurs while its findings are open or deferred. */
-export function countsTowardRecurrence(status: Status): boolean {
+function countsTowardRecurrence(status: Status): boolean {
   return status === "open" || status === "deferred";
 }
 

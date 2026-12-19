@@ -8,7 +8,7 @@
  * a machine that updated before the repository renamed its section.
  */
 
-export const RENAMED_SECTION_MESSAGE =
+const RENAMED_SECTION_MESSAGE =
   "the do_issue section of .config/jig.yaml is now called do_item: rename the section (its fields are unchanged) and run again";
 
 /** Throws with the rename instruction when the overlay still has `do_issue`. */

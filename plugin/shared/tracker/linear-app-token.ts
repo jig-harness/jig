@@ -71,7 +71,7 @@ import type { LinearAppSettings } from "./linear-settings.ts";
 
 export const LINEAR_TOKEN_URL = "https://api.linear.app/oauth/token";
 /** The longest a token request may take. */
-export const TOKEN_TIMEOUT_MS = 15_000;
+const TOKEN_TIMEOUT_MS = 15_000;
 /** The ledger's operation name for a token request. */
 export const TOKEN_OPERATION = "LinearAppToken";
 /** An application's own hourly allowances: requests, and complexity points. */
@@ -263,7 +263,7 @@ export function cachedAppCredentials(dir: string): Set<string> {
 }
 
 /** Whether `token` may still be used at `now`: more than the renewal margin of its lifetime is left. */
-export function fresh(token: AppToken, now: number): boolean {
+function fresh(token: AppToken, now: number): boolean {
   return (
     token.expiresAt - now > renewalMarginMs(token.expiresAt - token.obtainedAt)
   );

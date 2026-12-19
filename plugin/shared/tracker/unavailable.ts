@@ -1,6 +1,11 @@
 import { clearsByWaiting, failureOf } from "../outbound/failure.ts";
 import { FacetReadStopped } from "./facets/bounds.ts";
 
+/** A tracker failure that carries the seconds its `Retry-After` asked for. */
+export interface RetryAfter {
+  readonly retryAfterSec: number | null;
+}
+
 /**
  * Whether a failure says the tracker could not be asked or answered, not
  * that a request was wrong: its failure class (`shared/outbound/failure.ts`)

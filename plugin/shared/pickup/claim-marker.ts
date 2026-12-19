@@ -48,15 +48,14 @@ import {
   CLAIM_OUTCOME_PAYLOAD_SHAPE,
   type CLAIM_OUTCOMES,
 } from "../records/marker-shapes.ts";
-export { CLAIM_OUTCOMES } from "../records/marker-shapes.ts";
 
-export const CLAIM_MARKER = "<!-- jig-claim -->";
+const CLAIM_MARKER = "<!-- jig-claim -->";
 const CLAIM_DATA = "jig-claim-data";
 /** The marker's kind in the records registry. */
-export const CLAIM_MARKER_KIND = "tracker-claim-marker";
-export const CLAIM_MARKER_VERSION = 1;
+const CLAIM_MARKER_KIND = "tracker-claim-marker";
+const CLAIM_MARKER_VERSION = 1;
 /** What a claim marker claims: the item it is on. */
-export const CLAIM_MARKER_KEY = "claim";
+const CLAIM_MARKER_KEY = "claim";
 
 export interface ClaimMarkerFacts {
   /**

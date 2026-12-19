@@ -273,7 +273,7 @@ const RAW = "\u0001";
  * Throws unless this Bun ships `Bun.markdown`: the structural check needs it,
  * and a check that skipped for want of it would pass what it never read.
  */
-export function requireMarkdown(): void {
+function requireMarkdown(): void {
   if (typeof Bun.markdown?.render !== "function")
     throw new MarkdownUnavailable(
       `Bun.markdown is missing from this Bun (${Bun.version}): the change-note check needs Bun ${MARKDOWN_BUN}, the version Jig tests with (mise install)`,

@@ -113,7 +113,7 @@ export function baseSource(chosen: ChosenBase): string {
 // ---------------------------------------------------------------------------
 
 /** The placeholders `pull_requests.commit_prefix` may use. */
-export const COMMIT_PREFIX_PLACEHOLDERS = ["key"] as const;
+const COMMIT_PREFIX_PLACEHOLDERS = ["key"] as const;
 
 /** Throws unless `pattern` uses each of `allowed` and nothing else, its braces balance, and it is one line. */
 function checkPlaceholders(
@@ -180,10 +180,10 @@ export function parseConventions(
 // ---------------------------------------------------------------------------
 
 /** A Conventional Commits subject: `type(scope)!: description`. */
-export const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^()\s][^()]*\))?!?: \S/;
+const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^()\s][^()]*\))?!?: \S/;
 
 /** Share of recent trunk subjects that must be conventional to infer the convention. */
-export const CONVENTIONAL_SHARE = 0.8;
+const CONVENTIONAL_SHARE = 0.8;
 
 /**
  * Which title convention recent trunk history follows. Merge commits are

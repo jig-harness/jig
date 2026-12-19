@@ -25,6 +25,7 @@
  * inside the call's deadline (`shared/outbound/retry.ts`); a write never is.
  */
 
+import type { RetryAfter } from "../unavailable.ts";
 import {
   answerClass,
   type FailureClass,
@@ -72,7 +73,7 @@ export const JIRA_CREDENTIAL_HELP =
  * The scopes a scoped or OAuth token needs to read the account it acts as
  * (`myself`), which the adapter does before any issue or search read.
  */
-export const JIRA_ACCOUNT_SCOPE_HELP =
+const JIRA_ACCOUNT_SCOPE_HELP =
   "A scoped API token or an OAuth access token also needs the classic read:jira-user scope, or all of the granular read:application-role:jira, read:group:jira, read:user:jira and read:avatar:jira scopes, to read the account it acts as.";
 
 export const JIRA_TIMEOUT_MS = 30_000;
@@ -114,7 +115,7 @@ export type JiraTransport = (
  * caller may report as "try later". `errorMessages` and `errors` are Jira's
  * own error body, also carried in the message.
  */
-export class JiraApiError extends OutboundError {
+export class JiraApiError extends OutboundError implements RetryAfter {
   override name = "JiraApiError";
   // Declared fields, not parameter properties: the repository's TypeScript
   // settings allow erasable syntax only.
@@ -177,7 +178,7 @@ export function abortedError(signal: AbortSignal, sent = false): JiraApiError {
 }
 
 /** The address of a request, its query encoded. */
-export function requestUrl(base: string, request: JiraRequest): string {
+function requestUrl(base: string, request: JiraRequest): string {
   const url = new URL(`${base}/rest/api/3/${request.path}`);
   for (const [k, v] of Object.entries(request.query ?? {}))
     url.searchParams.set(k, String(v));

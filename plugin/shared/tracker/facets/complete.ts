@@ -116,7 +116,7 @@ export function listed(items: string[]): string {
 }
 
 /** Why an incomplete filing is refused, naming what it lacks. */
-export function incompleteRefusal(missing: string[]): string {
+function incompleteRefusal(missing: string[]): string {
   const facets = missing.filter((m) =>
     ["type", "priority", "size"].includes(m),
   );

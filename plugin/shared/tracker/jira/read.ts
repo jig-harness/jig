@@ -107,7 +107,7 @@ export interface JiraIssue {
 
 const STATUS_CATEGORIES = ["new", "indeterminate", "done"];
 
-export function statusOf(v: unknown, where: string): JiraStatus {
+function statusOf(v: unknown, where: string): JiraStatus {
   const s = record(v, where);
   const category = isRecord(s.statusCategory) ? s.statusCategory.key : null;
   if (typeof category !== "string" || !STATUS_CATEGORIES.includes(category))
@@ -134,7 +134,7 @@ export function stateInputOf(v: unknown): StateInput {
   };
 }
 
-export function userOf(v: unknown, where: string): JiraUser | null {
+function userOf(v: unknown, where: string): JiraUser | null {
   if (v === null || v === undefined) return null;
   const u = record(v, where);
   return {
@@ -244,7 +244,7 @@ function numberText(n: number): string {
  * whitespace; an option whose value carries a space is still selected by its
  * exact value in JQL, so a query by the trimmed label misses it.
  */
-export function fieldValues(v: unknown, where: string): string[] {
+function fieldValues(v: unknown, where: string): string[] {
   if (v === null || v === undefined) return [];
   if (Array.isArray(v))
     return v.flatMap((x, i) => fieldValues(x, `${where}[${i}]`));

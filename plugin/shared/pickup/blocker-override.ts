@@ -45,7 +45,7 @@ import {
 } from "../tracker/port.ts";
 
 /** The hidden marker each blocker-override comment carries for idempotency. */
-export const OVERRIDE_MARKER = "jig:blocker-override";
+const OVERRIDE_MARKER = "jig:blocker-override";
 
 const OVERRIDE_MARKER_LINE =
   /<!--\s*jig:blocker-override\s+(\{[^\n]*?\})\s*-->/g;
@@ -199,10 +199,7 @@ const named = (b: OpenBlocker) =>
     : `${plain(b.key)} (${plain(b.state)})`;
 
 /** The refusal of a plain claim of an item with open blockers: nothing was written. */
-export function blockersRefusal(
-  key: string,
-  blockers: OpenBlocker[],
-): ClaimResult {
+function blockersRefusal(key: string, blockers: OpenBlocker[]): ClaimResult {
   return {
     outcome: "refused",
     issue: key,

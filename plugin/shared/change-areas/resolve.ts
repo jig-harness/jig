@@ -145,7 +145,7 @@ export type GitRunner = (args: string[]) => string;
  * network, and a remote or credential helper that never answers would
  * otherwise hold a gate open with nothing to end it.
  */
-export const GIT_TIMEOUT_MS = 120_000;
+const GIT_TIMEOUT_MS = 120_000;
 
 /**
  * git in the working directory, with the variables that reroute it removed,

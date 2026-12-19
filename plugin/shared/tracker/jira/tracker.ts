@@ -89,7 +89,7 @@ const same = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Refuse a label Jira would reject or split. */
-export function checkLabels(labels: ReadonlyArray<string>): void {
+function checkLabels(labels: ReadonlyArray<string>): void {
   const bad = labels.filter((l) => !LABEL.test(l));
   if (bad.length > 0)
     throw new TrackerRequestError(
@@ -98,7 +98,7 @@ export function checkLabels(labels: ReadonlyArray<string>): void {
     );
 }
 
-export function summaryOf(issue: JiraIssue, client: Client): IssueSummary {
+function summaryOf(issue: JiraIssue, client: Client): IssueSummary {
   return {
     identifier: issue.key,
     title: issue.title,

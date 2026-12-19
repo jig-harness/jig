@@ -14,13 +14,13 @@ import type { CanonicalState, IssueSummary } from "../port.ts";
 
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
-export function shapeError(message: string): GitHubApiError {
+function shapeError(message: string): GitHubApiError {
   return new GitHubApiError(message);
 }
 
 const readers = shapeReaders(shapeError);
-export const { record, str, optStr, timestamp } = readers;
-const { optTimestamp } = readers;
+export const { record, str } = readers;
+const { optStr, timestamp, optTimestamp } = readers;
 
 /** The nodes of a nested connection read in one page; more pages throw. */
 export function onePage(v: unknown, where: string): unknown[] {

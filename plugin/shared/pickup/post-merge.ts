@@ -39,7 +39,7 @@ export const DEFAULT_POST_MERGE: PostMergePolicy = {
 };
 
 /** A post-merge policy the configuration cannot hold; the message names the field. */
-export class PostMergeConfigError extends JigError<"invalid-post-merge"> {
+class PostMergeConfigError extends JigError<"invalid-post-merge"> {
   override name = "PostMergeConfigError";
   constructor(reason: string) {
     super("invalid-post-merge", reason);

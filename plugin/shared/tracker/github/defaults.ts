@@ -37,7 +37,7 @@ export interface DefaultedGitHubOptions {
 }
 
 /** The facets the configuration leaves to the adapter's default. */
-export function unnamedFacets(facets: Facets) {
+function unnamedFacets(facets: Facets) {
   return FACETS.filter((f) => {
     const slot = facets[f];
     return usable(slot) && slot.why !== "configured";

@@ -45,7 +45,6 @@ import { isRecord } from "../guards.ts";
 export type { Facets } from "./facets/config.ts";
 export type {
   CoreIssue,
-  CorePoolIssue,
   CoreTracker,
 } from "./facets/tracker.ts";
 

@@ -150,7 +150,6 @@ export function isProvisionalReply(body: string): boolean {
 export {
   hasLeaveOpenMarker,
   hasNoOutcomeMarker,
-  hasProvisionalMarker,
   LEAVE_OPEN_MARKER,
   LEAVE_OPEN_MARKER_PRODUCER_ENV,
   NO_OUTCOME_MARKER,

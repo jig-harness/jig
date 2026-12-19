@@ -20,19 +20,19 @@ import { codeSpans } from "./markdown-blocks.ts";
 import { parseBlocks, plain, prose } from "./markdown-tree.ts";
 
 /** How strongly an action asks: the repository is wrong until it acts, or better for acting. */
-export const STRENGTHS = ["required", "advised"] as const;
+const STRENGTHS = ["required", "advised"] as const;
 export type Strength = (typeof STRENGTHS)[number];
 
 /** Where a consumer acts, in the order an id lists them. */
-export const LEVELS = ["machine", "configuration", "instructions"] as const;
+const LEVELS = ["machine", "configuration", "instructions"] as const;
 export type Level = (typeof LEVELS)[number];
 
 /** The kinds of hint a `**Detect:**` list holds. */
-export const HINT_KINDS = ["config", "text", "file", "plugin-source"] as const;
+const HINT_KINDS = ["config", "text", "file", "plugin-source"] as const;
 export type HintKind = (typeof HINT_KINDS)[number];
 
 /** The kinds of plugin source a `plugin-source:` hint names. */
-export const PLUGIN_SOURCES = ["old", "path", "project-scope"] as const;
+const PLUGIN_SOURCES = ["old", "path", "project-scope"] as const;
 
 /** The longest instruction, in characters, after whitespace is collapsed. */
 export const INSTRUCTION_MAX = 400;
@@ -97,7 +97,7 @@ const NEAR_DECLARATION = new RegExp(
 );
 
 /** An action's id: a released version, `#` and eight hexadecimal digits. */
-export const ACTION_ID = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?#[0-9a-f]{8}$/;
+const ACTION_ID = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?#[0-9a-f]{8}$/;
 
 /** A configuration key in dotted form, optionally after `!`. */
 const CONFIG_KEY = /^(!?)([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)$/;
@@ -437,7 +437,7 @@ function strictProblem(entry: string): string | null {
 }
 
 /** A hint as written, `kind:value`, for an id. */
-export const hintText = (hint: Hint): string =>
+const hintText = (hint: Hint): string =>
   `${hint.kind}:${hint.absent ? "!" : ""}${hint.value}`;
 
 /** What an action's id is computed from: its description and its normalized declaration. */

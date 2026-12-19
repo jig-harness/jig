@@ -26,7 +26,7 @@ import {
 } from "./linear-transport.ts";
 
 /** The host Linear stores uploaded files on; only it is sent the API key. */
-export const LINEAR_UPLOAD_HOST = "uploads.linear.app";
+const LINEAR_UPLOAD_HOST = "uploads.linear.app";
 
 /** The hosts, and their subdomains, a signed upload address may name. */
 const LINEAR_STORAGE_HOSTS = ["storage.googleapis.com", "linear.app"];
@@ -35,7 +35,7 @@ const PAGE = 100;
 
 const ATTACHMENT_FIELDS = "id title subtitle url createdAt metadata";
 
-export const ATTACHMENTS_QUERY = `
+const ATTACHMENTS_QUERY = `
 query TrackerAttachments($id: String!, $after: String) {
   issue(id: $id) {
     attachments(first: ${PAGE}, after: $after) {
@@ -45,7 +45,7 @@ query TrackerAttachments($id: String!, $after: String) {
   }
 }`;
 
-export const FILE_UPLOAD_MUTATION = `
+const FILE_UPLOAD_MUTATION = `
 mutation TrackerFileUpload($contentType: String!, $filename: String!, $size: Int!) {
   fileUpload(contentType: $contentType, filename: $filename, size: $size) {
     success
@@ -53,7 +53,7 @@ mutation TrackerFileUpload($contentType: String!, $filename: String!, $size: Int
   }
 }`;
 
-export const ATTACHMENT_CREATE_MUTATION = `
+const ATTACHMENT_CREATE_MUTATION = `
 mutation TrackerAttachmentCreate($input: AttachmentCreateInput!) {
   attachmentCreate(input: $input) {
     success
@@ -61,7 +61,7 @@ mutation TrackerAttachmentCreate($input: AttachmentCreateInput!) {
   }
 }`;
 
-export const ATTACHMENT_DELETE_MUTATION = `
+const ATTACHMENT_DELETE_MUTATION = `
 mutation TrackerAttachmentDelete($id: String!) {
   attachmentDelete(id: $id) { success }
 }`;
@@ -176,7 +176,7 @@ function succeeded(payload: unknown, what: string): Record<string, unknown> {
 }
 
 /** An attachment node as Linear answers it. */
-export function attachmentOfNode(v: unknown, where: string): IssueAttachment {
+function attachmentOfNode(v: unknown, where: string): IssueAttachment {
   const n = record(v, where);
   const url = typeof n.url === "string" ? n.url : null;
   const meta = isRecord(n.metadata) ? n.metadata : {};
