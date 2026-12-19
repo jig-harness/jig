@@ -29,7 +29,7 @@ export async function ownedCheckoutProof(
         "identity-missing",
         "the process owner has no checkout identity",
       );
-    const idle = await processWorktreeIdle(path, repository, seen.value);
+    const idle = await processWorktreeIdle(repository, seen.value);
     if (!idle.ok) return idle;
   }
   const result = await worktreeProof(

@@ -14,7 +14,6 @@ import {
 import { canonicalPath, cloneCheckouts, primaryCheckout } from "./checkout.ts";
 import { orcaCommand } from "../shared/orca.ts";
 import { baseDeclaration } from "./git.ts";
-import { dispatchStateKind } from "./kinds/dispatch-state.ts";
 import { orcaTerminalsKind } from "./kinds/orca-terminals.ts";
 import { receiptsKind } from "./kinds/receipts.ts";
 import { stateRoot } from "./receipts.ts";
@@ -309,8 +308,6 @@ function machineKinds(machine: MachineConfig): CollectionKind[] {
     !machine.disabled.includes("orca-terminals")
   )
     kinds.push(orcaTerminalsKind(orca, machine.orca.terminal_idle_hours));
-  if (!machine.disabled.includes("dispatch-state"))
-    kinds.push(dispatchStateKind());
   return kinds;
 }
 /**
@@ -328,9 +325,7 @@ export async function collectionPlan(options: {
   const selected = options.repository ? resolve(options.repository) : undefined;
   // Machine kinds are machine-local: planning them must not fetch any base.
   const chosen =
-    options.kind === "receipts" ||
-    options.kind === "orca-terminals" ||
-    options.kind === "dispatch-state"
+    options.kind === "receipts" || options.kind === "orca-terminals"
       ? []
       : selected
         ? await selection(selected, options.collect, machine)

@@ -80,6 +80,12 @@ from the same versioned declarations. Type-check each replay adapter
 against `packages/protocol` and validate its inputs and results at runtime.
 Keep the model's decision independent of the production function.
 A shared implementation could agree with its own bug.
+The same holds for tests of the contract itself. The
+[independent contract cases](hub-contract-cases/README.md) are written
+by hand from the protocol and workflow documents, not generated. Each
+states the request, caller, expected reply, state change and forbidden
+effects, and the suite shows that a deliberately changed grant, field
+type, refusal or transaction outcome fails its matching case.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
