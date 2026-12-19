@@ -897,3 +897,96 @@ test.each([true, false])(
     });
   },
 );
+
+test("scope commitments compare authorized repository aliases before storing claims", async () => {
+  await withIntake(async ({ report, db }) => {
+    const send = (other: string) =>
+      report({
+        kind: "tracker.observed",
+        observations: [
+          {
+            ...tracker,
+            deliveryHistory: {
+              coverage: "partial",
+              events: [
+                {
+                  eventKind: "scope",
+                  eventId: "scope",
+                  revision: 1,
+                  occurredAtMs: CLOCK_MS,
+                  criteriaDigest: `sha256:${"a".repeat(64)}`,
+                  requiredPulls: ["owner/old-name", other].map((repo) => ({
+                    forgeId: "forge",
+                    repo,
+                    prNumber: 1,
+                  })),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    refused(await send("owner/repository"), 400, "invalid-request");
+    accepted(await send("owner/other"));
+    expect(
+      db
+        .query(
+          "SELECT json_extract(body,'$.requiredPulls[0].repo') FROM event_record WHERE family='connector-history'",
+        )
+        .values(),
+    ).toEqual([["owner/old-name"]]);
+  });
+});
+
+test("merge corrections retain one identity or dispute the pull", async () => {
+  await withIntake(async ({ report, db }) => {
+    const send = (
+      sourceRevision: number,
+      eventId: string,
+      revision: number,
+      occurredAtMs = CLOCK_MS,
+    ) =>
+      report({
+        kind: "forge.observed",
+        observations: [
+          {
+            ...forge,
+            state: "merged",
+            sourceRevision,
+            landed: {
+              eventId,
+              revision,
+              occurredAtMs,
+              beforeSha: forge.baseSha,
+              afterSha: forge.headSha,
+            },
+          },
+        ],
+      });
+    accepted(await send(1, "landed", 1));
+    accepted(await send(2, "landed", 2, CLOCK_MS - 1));
+    refused(await send(3, "landed", 2), 400, "invalid-request");
+    expect(
+      db
+        .query(
+          "SELECT COUNT(*) FROM event_record WHERE family='connector-dispute'",
+        )
+        .values(),
+    ).toEqual([[0]]);
+    accepted(await send(3, "other", 1));
+    expect(
+      db
+        .query(
+          "SELECT COUNT(*) FROM event_record WHERE family='connector-dispute'",
+        )
+        .values(),
+    ).toEqual([[1]]);
+    expect(
+      db
+        .query(
+          "SELECT json_extract(details,'$.observation.landed.eventId') FROM observation ORDER BY revision",
+        )
+        .values(),
+    ).toEqual([["landed"], ["landed"], ["other"]]);
+  });
+});

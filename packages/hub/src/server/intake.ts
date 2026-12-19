@@ -82,6 +82,17 @@ function bindingFor(
   sourceInstanceId: string,
   scope: string | undefined,
 ): IntegrationSourceBinding {
+  const binding = visibleBinding(grant, kind, sourceInstanceId, scope);
+  if (!binding) throw new RequestRefusal("outside-scope");
+  return binding;
+}
+
+function visibleBinding(
+  grant: IntegrationIntakeGrant,
+  kind: FactFamily,
+  sourceInstanceId: string,
+  scope: string | undefined,
+): IntegrationSourceBinding | undefined {
   const [binding, ...ambiguous] = grant.sourceBindings.filter(
     (binding) =>
       binding.sourceInstanceId === sourceInstanceId &&
@@ -90,7 +101,7 @@ function bindingFor(
         scope === binding.scope ||
         binding.aliases?.includes(scope)),
   );
-  if (!binding || ambiguous.length) throw new RequestRefusal("outside-scope");
+  if (ambiguous.length) throw new RequestRefusal("outside-scope");
   return binding;
 }
 
@@ -123,6 +134,29 @@ function checkTrackerFamilies(
     throw new RequestRefusal("outside-scope");
 }
 
+// Resolve only relationships visible through both grants. Leave the tracker
+// claim intact, including references the credential cannot resolve.
+function checkScopePulls(
+  grant: IntegrationIntakeGrant,
+  observation: TrackerObservation,
+) {
+  for (const event of observation.deliveryHistory?.events ?? []) {
+    if (event.eventKind !== "scope") continue;
+    const seen = new Set<string>();
+    for (const { forgeId, repo, prNumber } of event.requiredPulls) {
+      const id = visibleBinding(grant, "forge", forgeId, repo)?.repositoryId;
+      const key = JSON.stringify([
+        forgeId,
+        id ? "id" : "slug",
+        id ?? repo,
+        prNumber,
+      ]);
+      if (seen.has(key)) throw new RequestRefusal("invalid-request");
+      seen.add(key);
+    }
+  }
+}
+
 interface BoundObservation {
   readonly source: SourceObservation;
   readonly binding: IntegrationSourceBinding;
@@ -150,6 +184,7 @@ function bindObservations(
           namespace,
         );
         checkTrackerFamilies(binding, observation);
+        checkScopePulls(grant, observation);
         return {
           binding,
           source: {

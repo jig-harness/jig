@@ -1,5 +1,10 @@
 import { sql } from "drizzle-orm/sql";
-import { first, HubStorageError, type Queries } from "./connection.ts";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 import type { SourceObservation } from "./source.ts";
 
@@ -55,6 +60,51 @@ function compareHistory(
   return regression ? "disputed" : "consistent";
 }
 
+// A pull has one merge. Keep distinct claims for reconciliation, but never
+// let an equal correction revision rewrite a previously recorded event.
+function mergeClaim(
+  tx: Queries,
+  p: string,
+  target: string,
+  input: SourceObservation,
+) {
+  const landed = input.kind === "forge" ? input.observation.landed : undefined;
+  if (!landed) return undefined;
+  const entity = canonicalJson([target, landed.eventId]);
+  const body = canonicalJson(landed);
+  const other = first(
+    tx,
+    sql`SELECT 1 FROM event_record WHERE p=${p} AND family='connector-merge'
+ AND binding=${target} AND entity<>${entity} LIMIT 1`,
+  );
+  const prior = first<{ revision: bigint }>(
+    tx,
+    sql`SELECT revision FROM event_record
+ WHERE p=${p} AND family='connector-merge' AND entity=${entity} ORDER BY revision DESC LIMIT 1`,
+  );
+  const latest = prior ? storedInteger(prior.revision, "merge revision", 1) : 0;
+  return {
+    disputed: !!other || latest > landed.revision,
+    record() {
+      if (latest >= landed.revision) {
+        const same = first<{ body: string }>(
+          tx,
+          sql`SELECT body FROM event_record
+ WHERE p=${p} AND family='connector-merge' AND entity=${entity} AND revision=${landed.revision}`,
+        );
+        if (same && same.body !== body)
+          throw new HubStorageError(
+            "invalid-input",
+            "conflicting merge correction",
+          );
+        return;
+      }
+      tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+ VALUES (${p},'connector-merge',${entity},${landed.revision},${target},${landed.occurredAtMs},${body})`);
+    },
+  };
+}
+
 // Preserve the source's claim in the nested observation. Only authoritative
 // reconciliation can clear a dispute, even if a connector later repeats it.
 export function checkHistory(
@@ -65,7 +115,8 @@ export function checkHistory(
 ) {
   if (input.kind === "ci") return { effective: input, record: () => undefined };
   const entity = canonicalJson([input.kind, target]);
-  const check = compareHistory(tx, p, input);
+  const merge = mergeClaim(tx, p, target, input);
+  const check = merge?.disputed ? "disputed" : compareHistory(tx, p, input);
   const prior = first(
     tx,
     sql`SELECT 1 FROM event_record WHERE p=${p}
@@ -81,6 +132,7 @@ export function checkHistory(
           "invalid-input",
           "missing retained workflow transition",
         );
+      merge?.record();
       if (check !== "disputed" || prior) return;
       const { sourceRevision, observedAtMs } = input.observation;
       tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
