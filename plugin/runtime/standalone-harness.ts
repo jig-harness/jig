@@ -32,7 +32,7 @@
  * plugin's own `jig` command and scheduled jobs.
  *
  *   bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
- *     <plugin>/runtime/standalone-harness.ts [--require <operation,…>] \
+ *     <plugin>/runtime/standalone-harness.ts [--operation <operation,…>] \
  *     [--harness <path> --digest <sha256:…> --manifest <path> --key <base64>
  *      | --release <folder> --trust-key <key file>] \
  *     -- <harness arguments…>
@@ -76,7 +76,7 @@ const EXIT = {
 type LaunchFailure = Failure<"invalid-request"> | StartFailure;
 
 const USAGE =
-  "usage: standalone-harness.ts [--require <operation,…>] [--harness <path> --digest <sha256:…> --manifest <path> --key <base64> | --release <folder> --trust-key <key file>] -- <harness arguments…>";
+  "usage: standalone-harness.ts [--operation <operation,…>] [--harness <path> --digest <sha256:…> --manifest <path> --key <base64> | --release <folder> --trust-key <key file>] -- <harness arguments…>";
 const REINSTALL =
   "jig: to repair it, reinstall the tested set from a downloaded release folder: standalone-harness.ts --release <release folder> --trust-key <key file> -- install --release <release folder> --trust-key <key file> --git <git program> --tool <claude-code|codex>=<plugin folder>,<its program>";
 
@@ -140,7 +140,7 @@ function options(argv: readonly string[]) {
       key: text,
       release: text,
       "trust-key": text,
-      require: text,
+      operation: text,
     },
     strict: true,
     allowPositionals: false,
@@ -213,12 +213,14 @@ export function parseLaunch(
   if (!named.ok) return named;
   const release = releaseFolder(parsed.value, named.value);
   if (!release.ok) return release;
-  const required = (parsed.value.require ?? []).flatMap((list) =>
+  const required = (parsed.value.operation ?? []).flatMap((list) =>
     list.split(","),
   );
   const unknown = required.find((operation) => !OPERATION.test(operation));
   if (unknown !== undefined)
-    return invalid(`--require names no operation: ${JSON.stringify(unknown)}`);
+    return invalid(
+      `--operation names no operation: ${JSON.stringify(unknown)}`,
+    );
   return ok({
     ...(named.value === undefined ? {} : { named: named.value }),
     ...(release.value === undefined ? {} : { release: release.value }),
