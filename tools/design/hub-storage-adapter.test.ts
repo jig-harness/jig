@@ -437,59 +437,45 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     ok: false,
     code: "stale-evidence",
   });
-  expect(store.pendingSourceRefresh(hint)).toEqual(hint);
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
-  const refresh = store.pendingSourceRefresh(hint);
-  expect(refresh).toEqual(hint);
-  if (!refresh) throw new Error("missing refresh capture");
-  expect(
-    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
-  ).toEqual(unchanged);
-  expect(
-    store.recordSourceObservation(
-      {
-        ...trusted,
-        kind: "tracker",
-        observation,
-      },
-      refresh,
-    ),
-  ).toEqual({ ok: false, code: "stale-evidence" });
-  const observedAtMs = Date.now() + 1;
-  expect(
-    store.recordSourceObservation(
-      {
+  for (const observedAtMs of [
+    observation.observedAtMs - 50,
+    observation.observedAtMs,
+    Date.now() - 1000,
+    Date.now(),
+    Date.now() + 1,
+  ]) {
+    expect(
+      store.recordSourceObservation({
         ...trusted,
         kind: "tracker",
         observation: { ...observation, observedAtMs },
-      },
-      refresh,
-    ),
-  ).toEqual(accepted);
-  expect(
-    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
-  ).toEqual(unchanged);
+      }),
+    ).toEqual(unchanged);
+  }
   expect(store.applySourceInvalidation(confirmation)).toEqual({
     ok: false,
     code: "stale-evidence",
   });
   expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
-  expect(store.applySourceInvalidation(confirmation)).toEqual(accepted);
-  expect(offer(store, "pending", confirmation, branch)).toEqual({
+  expect(
+    f.db
+      .query("SELECT latest FROM source_fence WHERE p=? AND target=?")
+      .get(position.partition, position.target),
+  ).toEqual({ latest: 2 });
+  expect(store.applySourceInvalidation(confirmation)).toEqual({
     ok: false,
     code: "stale-evidence",
   });
-  expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual(accepted);
-  expect(store.confirmSourceInvalidation(confirmation, 190)).toEqual(unchanged);
+  expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
   expect(store.confirmSourceInvalidation(hint, 195)).toEqual(unchanged);
-  expect(offer(store, "confirmed", confirmation, branch)).toEqual(accepted);
-  expect(
-    f.db
-      .query(
-        "SELECT json_extract(delta, '$.observedAtMs') AS observed FROM invalidation WHERE watermark=3",
-      )
-      .get(),
-  ).toEqual({ observed: observedAtMs });
+  expect(offer(store, "pending", hint, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
   expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
 
@@ -726,17 +712,17 @@ test("records forge and CI observations in the canonical repository partition", 
       observation: { ...ciObservation, checkName: "build" },
     }),
   ).toEqual(accepted);
-  const refresh = store.pendingSourceRefresh(position);
-  if (!refresh) throw new Error("missing CI refresh capture");
   expect(
-    store.recordSourceObservation(
-      {
-        ...ci,
-        observation: { ...ciObservation, observedAtMs: Date.now() + 1 },
-      },
-      refresh,
-    ),
-  ).toEqual({ ok: false, code: "stale-evidence" });
+    store.recordSourceObservation({
+      ...ci,
+      observation: { ...ciObservation, observedAtMs: Date.now() + 1 },
+    }),
+  ).toEqual(unchanged);
+  expect(store.applySourceInvalidation(position)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
+  expect(
+    store.nextSourceInvalidation(repoPartition("forge", "repository")),
+  ).toEqual({ ...position, watermark: 2 });
 });
 
 test("trusted source revisions can confirm equal or newer connector hints", () => {
@@ -774,29 +760,46 @@ test("trusted source revisions can confirm equal or newer connector hints", () =
         },
       }),
     ).toEqual(accepted);
-    expect(store.recordSourceObservation(confirmation)).toEqual(unchanged);
+    for (const observedAtMs of [
+      observation.observedAtMs - 50,
+      observation.observedAtMs,
+      125,
+      Date.now() - 1000,
+      Date.now(),
+      Date.now() + 1,
+    ]) {
+      expect(
+        store.recordSourceObservation({
+          ...confirmation,
+          observation: { ...observation, observedAtMs },
+        }),
+      ).toEqual(unchanged);
+    }
+    const pendingHint = { ...hint, watermark: 3 };
     expect(
-      store.recordSourceObservation({
-        ...confirmation,
-        observation: { ...observation, observedAtMs: 126 },
-      }),
-    ).toEqual(unchanged);
-    expect(store.recordSourceObservation(confirmation, hint)).toEqual({
+      store.nextSourceInvalidation(
+        trackerPartition(observation.sourceInstanceId),
+      ),
+    ).toEqual(pendingHint);
+    expect(store.applySourceInvalidation(pendingHint)).toEqual(accepted);
+    expect(store.confirmSourceInvalidation(pendingHint, 130)).toEqual(accepted);
+    expect(offer(store, "hint", pendingHint, branch)).toEqual({
       ok: false,
       code: "stale-evidence",
     });
-    const refresh = store.pendingSourceRefresh(hint);
-    expect(refresh).toEqual({ ...hint, watermark: 3 });
-    if (!refresh) throw new Error("missing refresh capture");
     const reread = {
       ...confirmation,
-      observation: { ...observation, observedAtMs: Date.now() + 1 },
+      observation: {
+        ...observation,
+        sourceRevision: connectorRevision + 1,
+        observedAtMs: 140,
+      },
     };
-    expect(store.recordSourceObservation(reread, refresh)).toEqual(accepted);
-    expect(store.recordSourceObservation(reread, refresh)).toEqual({
-      ok: false,
-      code: "stale-evidence",
-    });
+    expect(store.recordSourceObservation(reread)).toEqual(accepted);
+    const confirmed = { ...hint, watermark: 4 };
+    expect(store.applySourceInvalidation(confirmed)).toEqual(accepted);
+    expect(store.confirmSourceInvalidation(confirmed, 140)).toEqual(accepted);
+    expect(offer(store, "confirmed-hint", confirmed, branch)).toEqual(accepted);
   }
 });
 
