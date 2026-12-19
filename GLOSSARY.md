@@ -4282,7 +4282,7 @@ make, use the entry's term instead.
   a missing facet, a queue order or a run's cause), the kind's own fields,
   and a reason in the steward's words. The tick checks each against what it
   reads itself before acting on it, and refuses one whose facts no longer
-  hold ([plugin/protocol/steward-records.md](plugin/protocol/steward-records.md)).
+  hold ([plugin/protocol/steward-records.md](https://github.com/jig-harness/jig/blob/main/plugin/protocol/steward-records.md)).
 - **Priority lane** (lane, in the priorities design) — one kind of work that
   competes for starts: Urgent issues first, then High-priority bugs, then the
   weighted lanes (other bugs and the core, tactical and peripheral objectives)

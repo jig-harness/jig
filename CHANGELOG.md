@@ -3874,7 +3874,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 
 ### Added
 
-- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](plugin/protocol/steward-records.md). **Consumer action:** none.
+- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](https://github.com/jig-harness/jig/blob/main/plugin/protocol/steward-records.md). **Consumer action:** none.
 
 ## [0.346.0] - 2026-12-02
 
@@ -6943,7 +6943,7 @@ be told this tick` and waits for the next run, as the drives already did;
   generated from, and reads every record it read before.
   **Consumer action:** none.
 - The Jig Protocol has a provisional chapter on steward records
-  ([plugin/protocol/steward-records.md](plugin/protocol/steward-records.md)):
+  ([plugin/protocol/steward-records.md](https://github.com/jig-harness/jig/blob/main/plugin/protocol/steward-records.md)):
   the closed records a steward pass submits for the dispatcher's next tick
   to check and apply. It gives each kind (`rearm`, `resume`, `need`,
   `facet`, `order` and `cause`) with what the tick does with it, every
