@@ -57,6 +57,30 @@ Formalizing these models surfaced concrete constraints that prose alone hid:
   callbacks) guarantees bounded revocation even when an offline client resumes
   with an unreachable front.
 
+## Replacing a test with a proof
+
+A proof covers the model. A replay must also exercise the production branch
+that the retired assertion checked. Keep tests with distinct coverage and
+follow [Which tests can go](../design/hub-verification.md#which-tests-can-go).
+
+Before retiring an assertion, add its theorem to the
+[register](JigFormal/Obligations.lean). Give the expected statement as an
+independent proposition. List the allowed axioms and the exact project
+constants the statement and proof use directly. The compiled check compares
+the elaborated statement and these dependencies, then checks axioms through
+the entire dependency graph. A missing theorem or empty register fails.
+The dead verdict example registers an existing guarantee and retires no tests.
+
+For each assertion add a [retirement record](../GLOSSARY.md#retirement-record)
+under its theorem. Identify the old case and expected result, the production
+replay case and branch, and the deliberate [mutation](../GLOSSARY.md)
+with commands and evidence showing it failed both before and after the
+replacement. The checker rejects empty fields and fields containing only
+Unicode whitespace. Keep the assertion and replay paths in the
+[change-area catalog](../.config/change-areas.yaml) so edits to either trigger
+proof review. Reviewers verify the evidence and check that any change to
+the register preserves coverage.
+
 ## Running locally
 
 Contributors without Lean 4 still run the drive lease conformance suite
