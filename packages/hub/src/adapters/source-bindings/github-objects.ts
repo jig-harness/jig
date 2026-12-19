@@ -97,12 +97,16 @@ function blobProblem(blob: Fields): string | null {
     : "did not arrive as the bytes it has";
 }
 
-/** The names a directory of an answer lists, or null when there is no such directory. */
-function namesIn(directory: unknown): unknown[] | null {
+/** The names a directory of an answer lists, or null when there is no such directory. An entry without one could be the file looked for, so it fails the read. */
+function namesIn(directory: unknown): string[] | null {
   const entries = fieldsOf(directory)?.entries;
-  return Array.isArray(entries)
-    ? entries.map((entry) => fieldsOf(entry)?.name)
-    : null;
+  if (!Array.isArray(entries)) return null;
+  return entries.map((entry) => {
+    const name = fieldsOf(entry)?.name;
+    if (typeof name !== "string" || name === "")
+      throw new RegistryOperationError("a directory lists an entry of no name");
+    return name;
+  });
 }
 
 function fileOf(value: unknown): FileRead {
