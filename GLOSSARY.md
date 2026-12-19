@@ -3416,8 +3416,9 @@ make, use the entry's term instead.
   to it still to make, keeps its existing handling and is not reported as
   carried.
 - **Dispatch dashboard** — the page a person watches and steers the
-  execution line from, and the process that serves it. Today
-  `jig dispatch dashboard` serves one host's *dispatcher*: what is safe to
+  execution line from, and the process that serves it. Its
+  source and `jig dispatch dashboard` have left the `hub-1.0` branch; the
+  page showed one host's *dispatcher*: what is safe to
   merge, what waits on the person, what runs and what is queued. Planned:
   each *piece of work* on a card, a page per piece of work with its thread,
   and a chat with the *operator* that explains and drafts and never sends.
@@ -3453,10 +3454,8 @@ make, use the entry's term instead.
   in one place on every card of a view, and a tap anywhere on the card that
   is not a link, a button or a field.
 - **QR code** (quick response code) — a square barcode a phone camera can
-  scan to open an address. `jig dispatch dashboard --access` draws one of
-  the *dispatch dashboard*'s private, token-free front address
-  ([plugin/phone-access.md](plugin/phone-access.md)); scanning transfers the
-  address and does not authenticate the reader.
+  scan to open an address; scanning transfers the address and does not
+  authenticate the reader.
 - **Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the

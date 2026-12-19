@@ -4,9 +4,6 @@
  * never pull in Optique.
  */
 
-/** Default HTTP port for `jig dispatch dashboard`. */
-export const DEFAULT_PORT = 8765;
-
 /** Services accepted by `jig dispatch probe --service`. */
 export const PROBE_COMMAND_SERVICES = ["forge", "linear"] as const;
 

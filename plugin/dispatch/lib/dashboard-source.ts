@@ -18,7 +18,6 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { workersDirectory } from "./capacity-workers.ts";
 import type {
-  LineHost,
   LineSnapshot,
   RowsAnswer,
   StateAnswer,
@@ -258,7 +257,7 @@ const PICKUP_LOOKBACK_DAYS = 14;
 const MAX_ROWS = 50_000;
 
 /** What one request for the figures asks. */
-export interface HealthQuery {
+interface HealthQuery {
   window: HealthWindow;
   days: HealthDaySpan[];
   /** The span of the rows to read, which reaches before the window for the pickups. */
@@ -267,7 +266,7 @@ export interface HealthQuery {
 }
 
 /** The query a request names: 7 days unless it names another window. */
-export function healthQuery(
+function healthQuery(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,
@@ -358,39 +357,5 @@ function localHealth(
       : {
           hostsUnread: `this host's newest line could not be read: ${line.failure.reason}`,
         }),
-  });
-}
-
-/** `GET /health` of the hosts a hub let its viewer read, narrowed to one host when the request names it. */
-export function hubHealthFigures(input: {
-  query: HealthQuery;
-  rows: readonly LogRow[];
-  truncated: boolean;
-  rowsUnread?: number;
-  hosts: readonly Pick<
-    LineHost,
-    "host" | "name" | "health" | "capacity" | "lastReportAt"
-  >[];
-  host: string | null;
-  /** Whether the viewer may read what the hosts run. */
-  fleet: boolean;
-}): LineHealth {
-  const { query, rows, truncated, rowsUnread, host, fleet } = input;
-  return lineHealth({
-    ...query,
-    rows,
-    truncated,
-    ...(rowsUnread === undefined ? {} : { rowsUnread }),
-    capacityWithheld: !fleet,
-    hosts: input.hosts
-      .filter((entry) => host === null || entry.host === host)
-      .map((entry) => ({
-        host: entry.host,
-        name: entry.name,
-        current: entry.health === "green",
-        busy: entry.capacity?.busy ?? null,
-        slots: entry.capacity?.slots ?? null,
-        lastReportAt: entry.lastReportAt,
-      })),
   });
 }
