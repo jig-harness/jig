@@ -3,14 +3,12 @@
  * Installed command entry point: bun <plugin>/jig.ts <command> …, and what
  * the `jig` command on `PATH` runs.
  *
- * It registers the components, resource collection (`gc/component.ts`),
- * the dispatcher (`dispatch/component.ts`) and the hub (`hub/component.ts`):
- * each defines its own command beside its code, and the lifecycle verbs
- * (`runtime/verbs.ts`: install, uninstall, upgrade, doctor, status, receipts,
- * run) act on them through one interface. Beside them it registers the
- * commands that run and exit with nothing to install, `jig ask`
- * (`ask/component.ts`), `jig send` (`send/component.ts`), `jig budget`
- * (`budget/component.ts`) and `jig worker` (`worker/component.ts`).
+ * It registers the components, resource collection (`gc/component.ts`) and
+ * the dispatcher (`dispatch/component.ts`): each defines its own command
+ * beside its code, and the lifecycle verbs (`runtime/verbs.ts`: install,
+ * uninstall, upgrade, doctor, status, receipts, run) act on them through one
+ * interface. Beside them it registers `jig budget` (`budget/component.ts`),
+ * a command that runs and exits with nothing to install.
  *
  * Command parsers (`command.ts` / `runtime/verb-commands.ts`) and component
  * implementations (`component.ts`) are loaded lazily by top-level subcommand
@@ -24,17 +22,11 @@ import { ExitError, runMain } from "./shared/cli.ts";
 import type { Parser } from "./shared/vendor/optique.mjs";
 
 /** The lifecycle components, in the order the verbs act on them. */
-const LIFECYCLE_COMPONENTS = ["gc", "dispatch", "hub"] as const;
+const LIFECYCLE_COMPONENTS = ["gc", "dispatch"] as const;
 type LifecycleComponentName = (typeof LIFECYCLE_COMPONENTS)[number];
 
 /** Every command beside the verbs: the components', then the ones the verbs never act on. */
-const COMMAND_NAMES = [
-  ...LIFECYCLE_COMPONENTS,
-  "ask",
-  "send",
-  "budget",
-  "worker",
-] as const;
+const COMMAND_NAMES = [...LIFECYCLE_COMPONENTS, "budget"] as const;
 type CommandName = (typeof COMMAND_NAMES)[number];
 
 const VERB_NAMES = [
@@ -62,16 +54,8 @@ async function loadCommandParser(name: CommandName): Promise<AnyCommandParser> {
       return (await import("./gc/command.ts")).gcCommand;
     case "dispatch":
       return (await import("./dispatch/command.ts")).dispatchCommand;
-    case "hub":
-      return (await import("./hub/command.ts")).hubCommand;
-    case "ask":
-      return (await import("./ask/command.ts")).askCommand;
-    case "send":
-      return (await import("./send/command.ts")).sendCommand;
     case "budget":
       return (await import("./budget/command.ts")).budgetCommand;
-    case "worker":
-      return (await import("./worker/command.ts")).workerCommand;
   }
 }
 
@@ -84,8 +68,6 @@ async function loadLifecycleComponent(
     case "dispatch":
       return (await import("./dispatch/component.ts"))
         .dispatchComponent as Component;
-    case "hub":
-      return (await import("./hub/component.ts")).hubComponent as Component;
   }
 }
 
@@ -95,20 +77,10 @@ async function loadCommandComponent(
   switch (name) {
     case "gc":
     case "dispatch":
-    case "hub":
       return loadLifecycleComponent(name);
-    case "ask":
-      return (await import("./ask/component.ts"))
-        .askComponent as CommandComponent;
-    case "send":
-      return (await import("./send/component.ts"))
-        .sendComponent as CommandComponent;
     case "budget":
       return (await import("./budget/component.ts"))
         .budgetComponent as CommandComponent;
-    case "worker":
-      return (await import("./worker/component.ts"))
-        .workerComponent as CommandComponent;
   }
 }
 
@@ -133,7 +105,7 @@ async function runOptique<T>(
     import("./shared/command-line.ts"),
   ]);
   return runParser(parser, "jig", argv, {
-    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, asking a station of the line where it stands, telling it what to do, and running isolated one-shot worker briefs.`,
+    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, and the provider budget report.`,
     showChoices: true,
     help: {
       command: true,

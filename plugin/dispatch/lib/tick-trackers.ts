@@ -31,7 +31,7 @@ import {
 } from "./linear-scopes.ts";
 
 /** The same adapter serves preloading and the repository's later interpretation. */
-export function trackerFor(opened: OpenedRepo): Tracker {
+function trackerFor(opened: OpenedRepo): Tracker {
   opened.tracker ??= openTracker(
     trackerConfigOf(opened.values, opened.repo.slug),
     opened.repo.path,
@@ -47,7 +47,7 @@ function servedPeople(repo: OpenedRepo, context: Pick<TickContext, "options">) {
 }
 
 /** Whether a repository reads a tracker queue this tick: it picks up for people, or names its own identity. */
-export function readsQueue(
+function readsQueue(
   repo: OpenedRepo,
   context: Pick<TickContext, "options">,
 ): boolean {

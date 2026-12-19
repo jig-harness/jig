@@ -1,2 +1,0 @@
-ALTER TABLE `world_targets` ADD `read_retry_delay` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
-CREATE INDEX `hub_reports_receipt_time` ON `hub_reports` (`partition`,`reported_at`) WHERE "hub_reports"."kind" = 'receipt';

@@ -17,7 +17,10 @@ import {
 } from "../../shared/outbound/provider-budget.ts";
 import { closeDatabase } from "../../shared/records/db.ts";
 import { parseMs } from "../../shared/time.ts";
-import { leasesDir, type WorkerLeaseRecord } from "../../worker/leases.ts";
+import {
+  type WorkerLease as WorkerLeaseRecord,
+  workerLeasesDirectory as leasesDir,
+} from "../../shared/worker-leases.ts";
 import type { LineAccount } from "../lib/dashboard-contract.ts";
 import { localDashboardSource } from "../lib/dashboard-source.ts";
 import { readLine, stateAnswer, writeLine } from "../lib/line-store.ts";

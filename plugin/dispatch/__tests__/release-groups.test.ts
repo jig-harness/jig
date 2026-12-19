@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { waitingAnswer } from "../../ask/lib/waiting.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { issueNode } from "../../skills/do-item/__tests__/github-fixtures.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
@@ -77,12 +76,6 @@ function releaseCards(w: World): LineNeed[] {
     : [];
 }
 
-function waitingReleases(w: World) {
-  return waitingAnswer(dispatchState(w)).waiting.filter((entry) =>
-    entry.reason.includes("owed"),
-  );
-}
-
 const questionOf = (need: LineNeed | undefined) =>
   need?.decisions[0]?.question ?? "";
 const optionsOf = (need: LineNeed | undefined) =>
@@ -118,20 +111,6 @@ describe("untagged releases of one repository on the line", () => {
     ]);
   });
 
-  it("count as one waiting need in jig ask --waiting", async () => {
-    const w = fixture();
-    oweAll(w);
-    await applyTick(w, false);
-    const waiting = waitingReleases(w);
-    expect(waiting).toHaveLength(1);
-    expect(waiting[0]).toMatchObject({
-      address: `pickup@${SLUG}#${NEWEST_ITEM_NUMBER}`,
-      target: NEWEST_ITEM,
-      act: "answer",
-    });
-    expect(waiting[0]?.reason).toContain(IN_VERSION_ORDER);
-  });
-
   it("drop each version as it is tagged, and the need with the last", async () => {
     const w = fixture();
     oweAll(w);
@@ -150,11 +129,9 @@ describe("untagged releases of one repository on the line", () => {
     expect(cards[0]?.decisions[0]?.digest).not.toBe(
       first?.decisions[0]?.digest,
     );
-    expect(waitingReleases(w)).toHaveLength(1);
     recordTagged(SLUG, ["v1.10.0", "v1.11.0", "v1.12.0"], dispatchState(w));
     await applyTick(w, false);
     expect(releaseCards(w)).toHaveLength(0);
-    expect(waitingReleases(w)).toHaveLength(0);
   });
 
   it("keep the need's age when the release it is answered on is tagged", async () => {

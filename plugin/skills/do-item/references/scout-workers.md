@@ -16,7 +16,7 @@ absolute path yourself. The commands run the plugin's own `jig` command
 through Bun, so they need no `jig` on `PATH`.
 
 A host can run read-only scouts on another of its accounts through
-[`jig worker`](../../../README.md#running-isolated-workers), so the session
+[`jig worker`](https://github.com/jig-harness/jig/blob/main/plugin/README.md#running-isolated-workers), so the session
 running the pickup does not spend its own tokens on them. Using a worker is
 optional: the scouts gather the same findings whichever way they run, and
 a scout the worker does not answer runs the native way (the harness's

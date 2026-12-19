@@ -63,17 +63,13 @@ import { type AstNode, isNode } from "./check-throws.ts";
 const RULE = "portability";
 
 /** The directories every file of which must be portable. */
-export const PORTABLE_ROOTS: readonly string[] = [
-  "plugin/hub/core/",
-  "plugin/hub/storage/",
-];
+export const PORTABLE_ROOTS: readonly string[] = [];
 
 /**
  * Roots of the hosted hub's packages that are read once their directory
  * exists (design/hub-interfaces.md, HTTP and reconnects: "Keep framework
  * imports outside the core."). The core of the hub's workspace packages is
- * `packages/hub/src/core/`, the counterpart of `plugin/hub/core/`; `packages/hub/src/main.ts`
- * and the other packages' sources are adapters, the protocol is a contract
+ * `packages/hub/src/core/`; `packages/hub/src/main.ts` and the other packages' sources are adapters, the protocol is a contract
  * package that imports its schema library, and none of them is core. A
  * missing planned root is not an error, because the package's core does not
  * exist yet; a missing `PORTABLE_ROOTS` entry still is.
@@ -134,17 +130,9 @@ export const ALLOWED_PACKAGES: readonly string[] = [];
 /**
  * Vendored bundles whose references to a runtime's globals the check
  * accepts; their imports are still followed and checked. Each is checked to
- * run on every platform first. Drizzle's portable entry and its shared
- * chunk are SQLite's dialect and query builder, which Drizzle's Durable
- * Object and D1 drivers run in a worker; the chunk's `Buffer` references
- * sit in the mapping of blob columns, some behind a check that `Buffer`
- * exists and some not, and the hub's schema declares no blob column.
- * Drizzle's `bun:sqlite` entry is the process adapter's and is not listed.
+ * run on every platform first.
  */
-export const ALLOWED_VENDORED: readonly string[] = [
-  "plugin/shared/vendor/drizzle.mjs",
-  "plugin/shared/vendor/drizzle-shared.mjs",
-];
+export const ALLOWED_VENDORED: readonly string[] = [];
 
 /** The globals one runtime gives without an import. */
 const RUNTIME_GLOBALS = new Set([
@@ -665,11 +653,11 @@ function reason(error: unknown): string {
 
 const REMEDY: Record<string, string> = {
   "runtime-module":
-    "reach the platform through a port of the hub's core (plugin/hub/core/ports.ts), whose adapter holds the runtime module",
+    "reach the platform through a port of the hub's core (packages/hub/src/core/), whose adapter holds the runtime module",
   "package-import":
     'use a relative, portable module, or add the package to ALLOWED_PACKAGES in scripts/check-portability.ts once it runs on every platform (design/hub-interfaces.md: "Keep framework imports outside the core.")',
   "runtime-global":
-    "take what the global gave through a port of the hub's core (plugin/hub/core/ports.ts) or an injected function",
+    "take what the global gave through a port of the hub's core (packages/hub/src/core/) or an injected function",
   "unfollowed-import":
     "import a literal path to a script, or pass what the file holds in through a port",
 };
@@ -826,7 +814,7 @@ export function checkPortability(
     return 1;
   }
   console.log(
-    `${RULE}: OK — ${read.files.length} files from ${roots.join(" and ")} and the shared modules declared portable; no runtime module, package or runtime global`,
+    `${RULE}: OK — ${read.files.length} files from ${[...roots, "the shared modules declared portable"].join(" and ")}; no runtime module, package or runtime global`,
   );
   return 0;
 }

@@ -1,23 +1,15 @@
 /**
  * The act log, `dashboard/acts.jsonl` under the state root: one JSON line
  * for every act the dashboard's act route ran (`jig send` without
- * `--dry-run`) and for every act request it refused (`dashboard-acts.ts`).
+ * `--dry-run`) and for every act request it refused.
  * A plan that succeeds is not logged, since a dry run writes nothing. The
  * directory is created 0700 and the file 0600, so only the reader's user
  * (and root) reads who acted. The file moves to `acts.jsonl.1` (replacing the
  * one before) past 4 MiB, so the log holds at most about two files, and
  * `GET /acts` reads only the last 256 KiB. `GET /acts` serves its newest lines.
  */
-import {
-  appendFileSync,
-  closeSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  renameSync,
-  statSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { ActQuestion } from "./line-evidence-contract.ts";
@@ -28,10 +20,10 @@ import type {
 } from "./dashboard-relay-contract.ts";
 
 /** How one act ended: `started` (written before `jig send` runs; a send with no later line did not finish or was not recorded), `jig send` ran and exited 0, ran and did not, or the route refused the request. */
-export type ActOutcome = "started" | "sent" | "failed" | "refused";
+type ActOutcome = "started" | "sent" | "failed" | "refused";
 
 /** One line of the act log. */
-export interface ActLine {
+interface ActLine {
   /** When, in UTC to the millisecond. */
   at: string;
   /** The route asked: `plan` (a dry run) or `send`. */
@@ -72,35 +64,16 @@ export interface ActLine {
 /** The most lines `GET /acts` answers with. */
 const SHOWN_ACTS = 200;
 
-/** The log is moved to `acts.jsonl.1`, replacing the one before, when it passes this size. */
-const ROTATE_BYTES = 4 * 1024 * 1024;
 /** `GET /acts` reads at most this many bytes from the end of the log. */
 const TAIL_BYTES = 256 * 1024;
 
 /** Where the act log of the state root `root` lives. */
-export function actLogPath(root: string): string {
+function actLogPath(root: string): string {
   return join(root, "dashboard", "acts.jsonl");
 }
 
-/** Append `line` to the act log at `path`, creating its directory 0700 and the file 0600. */
-export function appendAct(
-  path: string,
-  line: ActLine,
-): Outcome<void, "act-log-unwritable"> {
-  return attempt(
-    "act-log-unwritable",
-    `the act log (${path}) cannot be written`,
-    () => {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      const size = attempt("no-file", "", () => statSync(path).size);
-      if (size.ok && size.value >= ROTATE_BYTES) renameSync(path, `${path}.1`);
-      appendFileSync(path, `${JSON.stringify(line)}\n`, { mode: 0o600 });
-    },
-  );
-}
-
 /** The act log's newest lines, newest last, at most `limit`; a line that does not read as one is skipped and counted. */
-export function readActs(
+function readActs(
   path: string,
   limit = SHOWN_ACTS,
 ): Outcome<{ acts: ActLine[]; skipped: number }, "act-log-unreadable"> {

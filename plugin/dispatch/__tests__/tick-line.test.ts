@@ -327,17 +327,7 @@ describe("the line a tick leaves", () => {
       expect.objectContaining({
         target: "PR #7",
         cause: "needs-person",
-      }),
-    );
-    const waiting = await w.dispatch(
-      ["ask", "--waiting", "--json"],
-      resolve(import.meta.dir, "../../jig.ts"),
-    );
-    expectSpawnExit(waiting, 0);
-    expect(JSON.parse(waiting.stdout).waiting).toContainEqual(
-      expect.objectContaining({
-        address: "drive@example-org/example-repo#7",
-        act: "re-arm",
+        pr: 7,
       }),
     );
     const second = await tick(w);
@@ -394,14 +384,6 @@ describe("the line a tick leaves", () => {
         outcome: "left",
         by: "facts",
       }),
-    );
-    const asked = await w.dispatch(
-      ["ask", "--settled", "--json"],
-      resolve(import.meta.dir, "../../jig.ts"),
-    );
-    expectSpawnExit(asked, 0);
-    expect(JSON.parse(asked.stdout).settled).toContainEqual(
-      expect.objectContaining({ targets: ["PR #7"], by: "facts" }),
     );
     // One tick's absence leaves the need open in the log; a second closes it.
     expect(needRows(w)).toEqual([
