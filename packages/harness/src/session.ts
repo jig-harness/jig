@@ -87,7 +87,7 @@ function messageOf(arrival: Arrival | undefined): Outcome<Incoming> {
       "invalid-request",
       `no handshake came within ${HANDSHAKE_MS} ms`,
     );
-  if (arrival.on === "closed")
+  if (arrival.on === "closed" || arrival.on === "stopped")
     return refuse("invalid-request", "the input ended before a handshake");
   return arrival.on === "refused"
     ? arrival.refusal
@@ -138,6 +138,7 @@ async function converse(
   await inbox.arrived();
   const next = inbox.take();
   if (next === undefined || next.on === "closed") return EXIT.done;
+  if (next.on === "stopped") return EXIT.ended;
   const message = messageOf(next);
   if (!message.ok) return fail(write, message);
   const order = message.value;
@@ -168,7 +169,7 @@ async function converse(
  */
 function trailingExit(inbox: Inbox, order: Order): number | undefined {
   for (let left = inbox.take(); left !== undefined; left = inbox.take()) {
-    if (left.on === "closed") continue;
+    if (left.on === "closed" || left.on === "stopped") continue;
     const problem =
       left.on === "refused" ? left.refusal : extraFrame(left.frame.body, order);
     if (problem === undefined) continue;
@@ -193,8 +194,8 @@ function extraFrame(body: string, order: Order): Refusal | undefined {
 
 /** Runs the session and returns its exit code. */
 export async function stdio(place: Place): Promise<number> {
-  const write = takeStdout();
   const inbox = new Inbox(process.stdin, HANDSHAKE_BYTES);
+  const write = takeStdout(inbox.signal);
   try {
     return await converse(inbox, write, place);
   } finally {

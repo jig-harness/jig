@@ -18,12 +18,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { isRecord } from "../../../lib/record.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -165,7 +166,7 @@ function freshFolder(out: string): void {
     throw new ReleaseError(
       `${out} is not empty; a release is written into a new or empty folder`,
     );
-  mkdirSync(out, { recursive: true });
+  mkdirSync(dirname(out), { recursive: true });
 }
 
 /** Compiles the harness into `program`, bundling it in a folder of its own that is removed after. */
@@ -185,30 +186,40 @@ export async function makeRelease(
 ): Promise<ReleaseManifest> {
   const { root, out, key, sequence, tools } = request;
   freshFolder(out);
-  generateProtocol(root);
-  const program = join(out, buildName());
-  await compileInto(root, program);
-  const manifest: ReleaseManifest = {
-    sequence,
-    protocolVersion: PROTOCOL,
-    harness: {
-      version: textField(join(root, PACKAGE, "package.json"), "version"),
-      operations: [...OPERATIONS],
-      builds: [
-        { platform: hostPlatform(), digest: digestOf(readFileSync(program)) },
-      ],
-    },
-    tools,
-  };
-  // Nobody but the maker may change what a launcher checks before it runs.
-  chmodSync(program, 0o755);
-  writeFileSync(join(out, "manifest.json"), signedManifest(manifest, key), {
-    mode: 0o644,
-  });
-  writeFileSync(join(out, "release.pub"), `${signerOf(key).text}\n`, {
-    mode: 0o644,
-  });
-  return manifest;
+  const staged = mkdtempSync(join(dirname(out), ".jig-release-"));
+  try {
+    generateProtocol(root);
+    const program = join(staged, buildName());
+    await compileInto(root, program);
+    const manifest: ReleaseManifest = {
+      sequence,
+      protocolVersion: PROTOCOL,
+      harness: {
+        version: textField(join(root, PACKAGE, "package.json"), "version"),
+        operations: [...OPERATIONS],
+        builds: [
+          { platform: hostPlatform(), digest: digestOf(readFileSync(program)) },
+        ],
+      },
+      tools,
+    };
+    // Nobody but the maker may change what a launcher checks before it runs.
+    chmodSync(program, 0o755);
+    writeFileSync(
+      join(staged, "manifest.json"),
+      signedManifest(manifest, key),
+      {
+        mode: 0o644,
+      },
+    );
+    writeFileSync(join(staged, "release.pub"), `${signerOf(key).text}\n`, {
+      mode: 0o644,
+    });
+    renameSync(staged, out);
+    return manifest;
+  } finally {
+    rmSync(staged, { recursive: true, force: true });
+  }
 }
 
 function toolFrom(written: string): LockedTool {

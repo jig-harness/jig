@@ -6,7 +6,7 @@
 import childProcess, { type ChildProcess } from "node:child_process";
 import { endMarked, killMarked, newMark } from "./marked.ts";
 import { errorName } from "./refusal.ts";
-import { within } from "./time.ts";
+import { now, within } from "./time.ts";
 
 export interface AgentLaunch {
   readonly program: string;
@@ -23,12 +23,13 @@ export interface AgentEnd {
   readonly stdout: string;
   /** Why the program could not be started. */
   readonly failure?: string;
+  readonly cleanupConfirmed?: boolean;
 }
 
 export interface Agent {
   readonly ended: Promise<AgentEnd>;
-  /** Asks the group to end, and kills what is left after `graceMs`. */
-  stop(graceMs: number): Promise<void>;
+  /** Ends the group within the shared cleanup deadline and reports confirmation. */
+  stop(graceMs: number, cleanupDeadlineAtMs: number): Promise<boolean>;
 }
 
 /** The end of the program's output that is kept. */
@@ -93,7 +94,7 @@ export function startAgent(launch: AgentLaunch): Agent {
   };
   process.on(ENDING, atExit);
   const stdout = tail(child.stdout);
-  child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
+  child.stderr.pipe(process.stderr, { end: false });
   // A program that ends without reading its input closes the pipe first.
   child.stdin.on("error", (error) =>
     process.stderr.write(
@@ -105,28 +106,40 @@ export function startAgent(launch: AgentLaunch): Agent {
   const closed = new Promise<void>((resolve) =>
     child.once("close", () => resolve()),
   );
+  let cleanupDeadline = Number.POSITIVE_INFINITY;
   /** Ends what the program left behind, which may not go on writing. */
   const afterOwnEnd = async (): Promise<AgentEnd> => {
     const end = await own;
     signalGroup(child, "SIGKILL");
-    await endMarked(mark, CLOSING_MS);
-    process.off(ENDING, atExit);
-    if (child.pid !== undefined) await within(CLOSING_MS, closed, undefined);
+    const until = Math.min(now() + CLOSING_MS, cleanupDeadline);
+    const cleanupConfirmed = await endMarked(mark, until);
+    if (cleanupConfirmed) process.off(ENDING, atExit);
+    if (child.pid !== undefined)
+      await within(Math.min(until, cleanupDeadline) - now(), closed, undefined);
     // A process that could not be ended may still hold a pipe; nobody reads it any more.
     for (const pipe of child.stdio) pipe?.destroy();
-    return { ...end, stdout: stdout() };
+    return { ...end, stdout: stdout(), cleanupConfirmed };
   };
   // A throw in there rejects `ended`, so whoever waits for the agent meets it.
   const ended = afterOwnEnd();
   return {
     ended,
-    stop: async (graceMs) => {
-      if (
-        signalGroup(child, "SIGTERM") &&
-        (await within(graceMs, ended, "late")) === "late"
-      )
+    stop: async (graceMs, until) => {
+      cleanupDeadline = Math.min(cleanupDeadline, until);
+      if (signalGroup(child, "SIGTERM")) {
+        const graceful = await within(
+          Math.min(graceMs, cleanupDeadline - now()),
+          ended,
+          undefined,
+        );
+        if (graceful !== undefined) return graceful.cleanupConfirmed === true;
         signalGroup(child, "SIGKILL");
-      await within(CLOSING_MS, ended, undefined);
+      }
+      const result = await within(cleanupDeadline - now(), ended, undefined);
+      if (result !== undefined) return result.cleanupConfirmed === true;
+      for (const pipe of child.stdio) pipe?.destroy();
+      child.unref();
+      return false;
     },
   };
 }

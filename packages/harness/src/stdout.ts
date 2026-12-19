@@ -3,11 +3,13 @@
 // `console.log` included, goes to standard error instead.
 import { frameLine } from "./frames.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
+import { now } from "./time.ts";
 
 /** Writes one frame; a frame over its cap is refused and nothing is written. */
 export type WriteFrame = (
   kind: string,
   body: string,
+  deadlineAtMs?: number,
 ) => Promise<Outcome<undefined>>;
 
 const PRINTING = ["log", "info", "debug", "table", "dir", "group"] as const;
@@ -31,18 +33,38 @@ export function outliveReaders(): void {
 }
 
 /** Takes standard output for frames, for the rest of the process. */
-export function takeStdout(): WriteFrame {
+export function takeStdout(signal?: AbortSignal): WriteFrame {
   const print = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(
     process.stderr,
   ) as typeof process.stdout.write;
   for (const name of PRINTING) console[name] = console.error;
-  return async (kind, body) => {
+  let unavailable = false;
+  return async (kind, body, deadlineAtMs = now() + 5_000) => {
+    if (unavailable || signal?.aborted || deadlineAtMs <= now())
+      return refuse("dependency-unavailable", "standard output is unavailable");
     const line = frameLine(kind, body);
     if (!line.ok) return line;
     return new Promise((resolve) => {
+      const settle = (outcome: Outcome<undefined>): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+        resolve(outcome);
+      };
+      const stop = (): void => {
+        unavailable = true;
+        process.stdout.destroy();
+        settle(
+          refuse("dependency-unavailable", "standard output write was stopped"),
+        );
+      };
+      const timer = setTimeout(
+        stop,
+        Math.min(5_000, Math.max(0, deadlineAtMs - now())),
+      );
+      signal?.addEventListener("abort", stop, { once: true });
       print(line.value, (error) =>
-        resolve(
+        settle(
           error
             ? refuse(
                 "dependency-unavailable",

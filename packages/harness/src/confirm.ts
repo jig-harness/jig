@@ -62,13 +62,30 @@ export async function confirm(
     knownEvidenceRevision: snapshot.evidenceRevision,
   });
   if (!asked.ok) return asked;
-  const sent = await session.write("worker.evidence.refresh", asked.value);
+  const sent = await session.write(
+    "worker.evidence.refresh",
+    asked.value,
+    execution.deadlineAtMs,
+  );
   if (!sent.ok) return sent;
-  const until = Math.min(now() + REFRESH_MS, execution.deadlineAtMs);
+  return awaitRefresh(id, order, prepared, session);
+}
+
+async function awaitRefresh(
+  id: string,
+  order: Order,
+  prepared: Prepared,
+  session: Session,
+): Promise<Ending | undefined> {
+  const until = Math.min(
+    now() + REFRESH_MS,
+    order.payload.execution.deadlineAtMs,
+  );
   while (now() < until) {
     const arrival = await session.inbox.next(until - now());
     if (arrival === undefined) continue;
-    if (arrival.on === "closed") return { exit: EXIT.ended };
+    if (arrival.on === "closed" || arrival.on === "stopped")
+      return { exit: EXIT.ended };
     if (arrival.on === "refused") return { broken: arrival.refusal };
     if (arrival.frame.kind !== "worker.cancel")
       return refreshed(arrival.frame.body, id, order, prepared, session.root);

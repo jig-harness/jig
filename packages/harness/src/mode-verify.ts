@@ -218,19 +218,20 @@ function failedReads(sights: readonly Sight[]): string {
 async function remoteProblem(
   { host, owner, name }: Remote,
   forge: ForgeReader,
+  shared: ForgeReader,
 ): Promise<Refusal | undefined> {
   const where = `${host}/${owner}/${name}`;
   const { answer, found } = await repositoryAt(forge, owner, name);
   if (found === undefined)
     return unverified(`${where}: the forge did not show it (${told(answer)})`);
-  const registry = await repositoryAt(forge, owner, REGISTRY);
+  const registry = await repositoryAt(shared, owner, REGISTRY);
   if (registry.found !== undefined)
-    return registryProblem(forge, owner, where, found.id);
+    return registryProblem(shared, owner, where, found.id);
   if (statusOf(registry.answer) !== 404)
     return unverified(
       `${where}: its owner's registry could not be read (${told(registry.answer)})`,
     );
-  const sights = await sightsOf(forge, owner, found.isOrganization);
+  const sights = await sightsOf(shared, owner, found.isOrganization);
   return sights.some(({ isFull }) => isFull)
     ? undefined
     : unverified(
@@ -243,15 +244,31 @@ export async function unmanagedProblem(
   remotes: readonly Remote[],
   readerFor: (host: string) => ForgeReader | undefined,
 ): Promise<Refusal | undefined> {
-  const problems = await Promise.all(
-    remotes.map((remote) => {
-      const forge = readerFor(remote.host);
-      return forge === undefined
-        ? unverified(
-            `${remote.host} is not a forge this harness was installed for`,
-          )
-        : remoteProblem(remote, forge);
-    }),
-  );
-  return problems.find((problem) => problem !== undefined);
+  const scoped = new Map<string, ForgeReader>();
+  for (const remote of remotes) {
+    const { host, owner } = remote;
+    const forge = readerFor(host);
+    if (forge === undefined)
+      return unverified(
+        `${host} is not a forge this harness was installed for`,
+      );
+    const scope = `${host}/${owner.toLowerCase()}`;
+    let shared = scoped.get(scope);
+    if (shared === undefined) {
+      const reads = new Map<string, Promise<Answer>>();
+      shared = {
+        get(path) {
+          const prior = reads.get(path);
+          if (prior !== undefined) return prior;
+          const asked = forge.get(path);
+          reads.set(path, asked);
+          return asked;
+        },
+      };
+      scoped.set(scope, shared);
+    }
+    const problem = await remoteProblem(remote, forge, shared);
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
 }

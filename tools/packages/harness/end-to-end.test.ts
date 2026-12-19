@@ -316,7 +316,7 @@ describe.skipIf(
       const ran = await run(home);
       expectRefused(ran, 4, "the running harness is not the installed one");
       expect(ran.stderr).toContain(
-        "jig: install the tested set again: jig install --release <directory> --trust-key <file> --git <program>",
+        "jig: install the tested set again: use the plugin launcher with --release <directory> --trust-key <file> -- install",
       );
       // The same for a dispatcher: an error frame, and nothing else.
       const session = new Dispatcher(suite, home, suite.checkout);
@@ -578,6 +578,46 @@ describe.skipIf(
           Temporal.Now.instant().epochMilliseconds + cleanupMs,
         ...edit,
       });
+
+    test.each(["partial", "unexpected", "late-cancel"] as const)(
+      "validates the %s input at the proposal boundary",
+      async (tail) => {
+        planAgent(suite, conflictPlan());
+        const attempt = newAttempt(suite, `proposal-boundary-${tail}`);
+        const session = await begin(attempt);
+        const asked = await session.next();
+        expect(asked?.kind).toBe("worker.evidence.refresh");
+        const answer = JSON.stringify({
+          ...message("worker.evidence.updated", {
+            workId: "w7",
+            attempt: 3,
+            snapshot: attempt.deliver("boundary.json", {
+              evidenceRevision: 82,
+            }),
+          }),
+          replyTo: asked?.id,
+        });
+        const remaining =
+          tail === "partial"
+            ? '{"kind":'
+            : `${JSON.stringify(tail === "late-cancel" ? cancel(1_000) : handshake(installed, true))}\n`;
+        const split = Math.floor(answer.length / 2);
+        await session.raw(answer.slice(0, split));
+        await session.raw(`${answer.slice(split)}\n${remaining}`);
+        const received = await session.next();
+        const ran = await session.ended();
+        if (tail === "late-cancel") {
+          expect(received?.kind).toBe("conflict.proposed");
+          expectSpawnExit(ran, 0, "a matching late cancel");
+        } else {
+          expect(received?.kind).toBe("error");
+          expectSpawnExit(ran, 2, "malformed input at the proposal boundary");
+          expect(ran.stderr).toContain(
+            tail === "partial" ? "partial input frame" : "unexpected frame",
+          );
+        }
+      },
+    );
 
     test("goes from a verified snapshot to a proposal the harness measured", async () => {
       planAgent(suite, { ...conflictPlan(), leaves: "a marked process" });
@@ -918,7 +958,11 @@ describe.skipIf(
         kind: "worker.refused",
         payload: { code },
       });
-      expectRefused(await session.ended(), 1, `jig: ${code}: `);
+      expectRefused(
+        await session.ended(),
+        code === "invalid-request" ? 2 : 1,
+        `jig: ${code}: `,
+      );
     });
   });
 

@@ -10,7 +10,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   realpathSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -115,9 +115,21 @@ export function fileBelow(
       return misplaced(what, "is not a regular file of its own");
     if (rules.isReadOnly === true && (stat.mode & 0o222) !== 0)
       return misplaced(what, "is not read-only");
-    return stat.size > rules.most
-      ? misplaced(what, `is larger than ${rules.most} bytes`)
-      : ok(readFileSync(fd));
+    const tooLarge = () =>
+      misplaced(what, `is larger than ${rules.most} bytes`);
+    if (stat.size > rules.most) return tooLarge();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    while (size <= rules.most) {
+      const chunk = Buffer.allocUnsafe(
+        Math.min(64 * 1024, rules.most + 1 - size),
+      );
+      const count = readSync(fd, chunk, 0, chunk.length, null);
+      if (count === 0) return ok(Buffer.concat(chunks, size));
+      chunks.push(chunk.subarray(0, count));
+      size += count;
+    }
+    return tooLarge();
   } catch (error) {
     return misplaced(what, `cannot be read (${errorName(error)})`);
   } finally {

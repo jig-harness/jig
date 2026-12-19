@@ -72,15 +72,12 @@ function pullProblem(
 ): Refusal | undefined {
   const named: Readonly<Record<string, unknown>> = { ...order.payload };
   const seen: Readonly<Record<string, unknown>> = { ...found.pr };
-  if (found.pr === undefined || named.prNumber === undefined) return undefined;
   const other = PULL_FACTS.find(
-    (fact) =>
-      named[fact] !== undefined &&
-      seen[fact] !== undefined &&
-      named[fact] !== seen[fact],
+    (fact) => named[fact] !== undefined && named[fact] !== seen[fact],
   );
-  return other === undefined
-    ? undefined
+  if (other === undefined) return undefined;
+  return seen[other] === undefined
+    ? stale(`does not establish the order's ${other}`)
     : stale(`has another ${other} than the order`);
 }
 

@@ -103,7 +103,9 @@ export interface LaunchPlace {
 export async function launch(
   request: LaunchRequest,
   place: LaunchPlace,
-): Promise<{ ok: true; value: number } | { ok: false; failure: StartFailure }> {
+): Promise<
+  { ok: true; value: number } | { ok: false; failure: LaunchFailure }
+> {
   const { named, release, required, args } = request;
   const session = {
     cwd: place.cwd,
@@ -111,7 +113,9 @@ export async function launch(
     handshakeMs: place.handshakeMs ?? HANDSHAKE_MS,
   };
   if (release !== undefined) {
-    const checked = verifyRelease(release, place.cwd);
+    if (args[0] !== "install")
+      return invalid("--release can only start the install command");
+    const checked = verifyRelease(release, place.cwd, required);
     return checked.ok ? invoke(checked.value, args, session) : checked;
   }
   const harness = verifyHarness(named, required, place.env, place.cwd);

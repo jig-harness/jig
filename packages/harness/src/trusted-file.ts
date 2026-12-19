@@ -48,7 +48,8 @@ export function placeProblem(dir: string, caller: Caller): string | undefined {
 
 function fileProblem(stat: Stats, caller: Caller): string | undefined {
   if (!stat.isFile()) return "is not a regular file";
-  if (caller.uid === undefined) return undefined;
+  if (caller.uid === undefined)
+    return "has no verifiable ownership and write protection on this platform";
   if (stat.uid !== caller.uid && stat.uid !== 0)
     return "belongs to another user";
   return (stat.mode & 0o022) === 0

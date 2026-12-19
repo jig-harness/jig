@@ -108,11 +108,13 @@ the program's digest before it starts a release's own installer
 program swapped into a downloaded folder never runs. `jig install` checks the
 signature against the public key it is given again, copies the release into
 `~/.jig/harness/<manifest digest>/` and writes the
-[installation record](../GLOSSARY.md#installation-record) last, so an install
-that stops half way changes nothing. A release with a lower sequence number
+[installation record](../GLOSSARY.md#installation-record) last. Its rename
+activates the new set. A failure before that rename leaves the previous record
+in force. A directory sync or cleanup failure after it can leave the new
+record active. A release with a lower sequence number
 than the installed one is refused, and so is another release with the same
 number, or one signed with another key; installing the same release again
-repairs it and removes nothing. A record that cannot be read is never
+stages repairs in a separate directory before switching the record. A record that cannot be read is never
 replaced: a person removes it to start over. The last two releases stay on
 disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
 has the form of both files.

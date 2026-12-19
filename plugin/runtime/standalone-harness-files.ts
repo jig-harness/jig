@@ -76,7 +76,8 @@ function placeProblem(path: string, cwd: string): string | null {
 function fileProblem(stats: Stats): string | null {
   if (!stats.isFile()) return "is not a regular file";
   const uid = process.platform === "win32" ? undefined : process.getuid?.();
-  if (uid === undefined) return null;
+  if (uid === undefined)
+    return "has no verifiable ownership and write protection on this platform";
   if (stats.uid !== uid && stats.uid !== ROOT_UID)
     return `belongs to another user (uid ${stats.uid})`;
   return (stats.mode & 0o022) === 0

@@ -182,7 +182,10 @@ function stage(
   fsyncSync(fd);
   closeSync(fd);
   syncFile(join(staged, "manifest.json"));
-  if (digest === release.build) return ok(staged);
+  if (digest === release.build) {
+    syncFile(staged);
+    return ok(staged);
+  }
   rmSync(staged, { recursive: true, force: true });
   return incompatible(
     `the release's jig-${platform} is not the build it signs`,
@@ -205,22 +208,8 @@ function holdsRelease(
   );
 }
 
-/** Puts the staged copy in its place; a damaged copy of the same release makes way for it. */
-function settle(
-  staged: string,
-  target: string,
-  release: Verified,
-  caller: Caller,
-): void {
-  if (holdsRelease(target, release, caller)) {
-    rmSync(staged, { recursive: true, force: true });
-    return;
-  }
-  if (isThere(target))
-    renameSync(
-      target,
-      join(dirname(target), `${STAGING}replaced-${basename(staged)}`),
-    );
+/** Publishes a durable copy without moving the directory any reader already uses. */
+function publishCopy(staged: string, target: string): void {
   renameSync(staged, target);
   syncFile(dirname(target));
 }
@@ -279,7 +268,15 @@ function replaceInstalled(
   if (problem !== undefined) return problem;
   const staged = stage(dir, request, release, at.running.platform);
   if (!staged.ok) return staged;
-  const target = join(dir, hexOf(release.digest));
+  const canonical = join(dir, hexOf(release.digest));
+  const installed = before.value?.manifest;
+  const existing =
+    installed?.digest === release.digest ? dirname(installed.path) : canonical;
+  const reusable = holdsRelease(existing, release, at.caller);
+  const target =
+    reusable || !isThere(existing)
+      ? existing
+      : `${canonical}-${basename(staged.value).slice(STAGING.length)}`;
   const record = parseRecord(
     recordText({
       schema: RECORD_SCHEMA,
@@ -297,16 +294,16 @@ function replaceInstalled(
     }),
   );
   if (!record.ok) return record;
-  settle(staged.value, target, release, at.caller);
+  if (!reusable) publishCopy(staged.value, target);
   writeRecord(path, record.value, replaced);
   // The version before stays, for a harness that still runs from it; the same
   // release again replaces nothing, so it removes nothing either.
   const previous = before.value?.manifest.path;
-  if (previous !== undefined && dirname(previous) !== target)
+  if (previous !== undefined && installed?.digest !== release.digest)
     clear(
       dir,
       (name) =>
-        /^[0-9a-f]{64}$/.test(name) &&
+        /^[0-9a-f]{64}(?:-[a-zA-Z0-9]+)?$/.test(name) &&
         ![target, dirname(previous)].includes(join(dir, name)),
     );
   return record;

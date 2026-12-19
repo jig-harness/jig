@@ -142,8 +142,7 @@ export interface NamedHarness {
 
 /** The harness one start expects, from the record or from the caller. */
 interface Expected extends NamedHarness {
-  /** The record it came from; `null` when the caller named the harness. */
-  record: InstallationRecord | null;
+  record: InstallationRecord;
 }
 
 /** A harness whose files were checked, ready for the handshake. */
@@ -339,8 +338,8 @@ function operationsProblem(
 /**
  * The harness this start may use: the one the caller names, else the one the
  * installation record names, with every file checked. No other place is
- * searched. Naming one only pins what the caller expects: the harness itself
- * refuses the handshake unless the record names the same set. What the
+ * searched. An explicit pin must match the installation record before any
+ * process starts. What the
  * manifest says counts only once its bytes are the recorded ones and its
  * signature holds.
  */
@@ -350,10 +349,17 @@ export function verifyHarness(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): Checked<VerifiedHarness> {
-  const found: Checked<Expected> =
-    named === undefined ? recorded(env, cwd) : ok({ ...named, record: null });
+  const found = recorded(env, cwd);
   if (!found.ok) return found;
   const { path, digest, manifestPath, trustedKey, record } = found.value;
+  if (
+    named !== undefined &&
+    (named.path !== path ||
+      named.digest !== digest ||
+      named.manifestPath !== manifestPath ||
+      named.trustedKey !== trustedKey)
+  )
+    return refused("the named harness does not match the installation record");
   const read = readShape("the release manifest", manifestPath, cwd, MANIFEST);
   if (!read.ok) return read;
   const { value: signed, digest: manifestDigest } = read.value;
@@ -390,6 +396,7 @@ export interface ReleaseFolder {
 export function verifyRelease(
   { folder, keyFile }: ReleaseFolder,
   cwd: string,
+  required: readonly string[] = [],
 ): Checked<VerifiedHarness> {
   const keyText = trustedText("the release's key file", keyFile, cwd);
   if (!keyText.ok)
@@ -410,7 +417,8 @@ export function verifyRelease(
   if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
   const problem =
     signatureProblem(signed, key.value) ??
-    buildProblem(signed.manifest, binary.value);
+    buildProblem(signed.manifest, binary.value) ??
+    operationsProblem(signed.manifest, [], required);
   return problem === null
     ? ok({ path, digest: binary.value, manifestDigest })
     : refused(problem);

@@ -326,7 +326,9 @@ The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself
 read them before every start, without the network. The trust runs one way: the
 installer checks a release's signature with the key the person gave it, then
 writes the record; from then on the record says what the manifest and the
-program must be, and an install that fails leaves the previous record in place.
+program must be. The record's rename activates the new set. A failure before
+that point leaves the previous record in place. A later directory sync or
+cleanup failure can leave the new record active.
 
 A release is a folder with `manifest.json` and the program for each platform,
 `jig-<platform>`. The plugin's launcher installs it: it checks the manifest's
@@ -346,7 +348,9 @@ Run it from another folder than the release's: the launcher, like the
 harness, uses no file below the working directory or in a checkout, and none
 that its group or everyone can write to.
 
-Installing the same release again repairs a damaged program or manifest. An
+Installing the same release again repairs a damaged program or manifest in a
+separate folder with the digest and a unique suffix. The record switches to it
+after the new copy is durable. An
 install never replaces a record that is itself refused, because that would
 forget the trusted key: a person who knows what happened to it removes
 `installation.json` first.
@@ -423,10 +427,11 @@ another type, is refused.
 
 **What a reader checks.** Each of these files must be a regular file at an
 absolute path, not a symbolic link, owned by this user or the administrator
-and writable by nobody else (Windows keeps both in access-control lists, which
-are not read), outside every checkout (no folder above it holds `.git`) and
+and writable by nobody else, outside every checkout (no folder above it holds
+`.git`) and
 outside the working directory, so a start from the home folder itself is
-refused. The manifest and the program must then have the digests the record
+refused. Windows starts refuse because this reader cannot verify its access-control
+lists. The manifest and the program must then have the digests the record
 gives, the signature must hold, and the manifest must name this platform's
 program, the protocol version the caller speaks and every operation the caller
 and its plugin need. Anything else stops with exit `4` and the reinstall step,

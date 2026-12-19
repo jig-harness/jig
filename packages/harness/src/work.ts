@@ -9,8 +9,8 @@ import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
-import { type Order, replyBody } from "./protocol.ts";
-import { EXIT, type Refusal, refuse } from "./refusal.ts";
+import { type Order, readIncoming, replyBody } from "./protocol.ts";
+import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
 import { now } from "./time.ts";
 import { TOOLS } from "./tools.ts";
 import { type Broken, type Ending, LATE, watch } from "./watch.ts";
@@ -57,9 +57,7 @@ async function sendRefusal(
     session.say(`the refusal was not sent: ${sent.reason}`);
     return EXIT.defect;
   }
-  return refusal.code === "version-incompatible"
-    ? EXIT.incompatible
-    : EXIT.refused;
+  return exitCodeOf(refusal.code);
 }
 
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
@@ -104,6 +102,42 @@ function sessionProblem(isManaged: boolean): Refusal | undefined {
       );
 }
 
+/** The refresh answer closes input for a proposal. Only an already buffered matching late cancel is allowed. */
+function terminalProblem(order: Order, session: Session): Refusal | undefined {
+  const { inbox } = session;
+  if (inbox.hasPartialFrame)
+    return refuse(
+      "invalid-request",
+      "the proposal boundary has a partial input frame",
+    );
+  for (
+    let arrival = inbox.take();
+    arrival !== undefined;
+    arrival = inbox.take()
+  ) {
+    if (arrival.on === "closed") continue;
+    if (arrival.on === "stopped")
+      return refuse(
+        "dependency-unavailable",
+        "a stop signal cancelled the proposal",
+      );
+    if (arrival.on === "refused") return arrival.refusal;
+    const message = readIncoming(arrival.frame.body);
+    if (
+      message.ok &&
+      message.value.kind === "worker.cancel" &&
+      message.value.payload.workId === order.payload.workId &&
+      message.value.payload.attempt === order.payload.attempt
+    )
+      continue;
+    return refuse(
+      "invalid-request",
+      "an unexpected frame preceded the proposal",
+    );
+  }
+  return undefined;
+}
+
 /** Runs one order and answers it; returns the exit code, or the broken input that ended it. */
 export async function runOrder(
   order: Order,
@@ -115,9 +149,13 @@ export async function runOrder(
   if ("exit" in outcome) return outcome.exit;
   if ("broken" in outcome) return outcome;
   if ("ok" in outcome) return sendRefusal(order, outcome, session);
+  const problem = terminalProblem(order, session);
+  if (problem !== undefined) return { broken: problem };
+  session.inbox.seal();
   const sent = await session.write(
     ORDER_KINDS[order.kind].reply,
     outcome.reply,
+    order.payload.execution.deadlineAtMs,
   );
   return sent.ok ? EXIT.done : sendRefusal(order, sent, session);
 }

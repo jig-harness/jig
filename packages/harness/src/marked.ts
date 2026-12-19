@@ -35,7 +35,7 @@ function ifThere<T>(act: () => T): T | undefined {
 function carriers(mark: Mark): number[] {
   if (process.platform !== "linux") return [];
   const entry = Buffer.from(`${NAME}=${mark[NAME]}\0`);
-  return (ifThere(() => readdirSync("/proc")) ?? [])
+  return readdirSync("/proc")
     .filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid)
     .filter((name) =>
       ifThere(() => readFileSync(`/proc/${name}/environ`))?.includes(entry),
@@ -61,21 +61,25 @@ function isOver(pid: number): boolean {
 
 /** Kills carriers without waiting, for a process that is ending itself. */
 export function killMarked(mark: Mark): void {
-  for (let look = 0; look < LOOKS && killCarriers(mark).length > 0; look++);
+  try {
+    for (let look = 0; look < LOOKS && killCarriers(mark).length > 0; look++);
+  } catch {
+    // At process exit the caller cannot report a confirmed cleanup.
+  }
 }
 
 /**
- * Kills carriers until none is left, for at most `ms`: one may start another
+ * Kills carriers until none is left, until `until`: one may start another
  * while it is looked for. A killed process loses its environment before it is
  * over, so each one is also waited for.
  */
-export async function endMarked(mark: Mark, ms: number): Promise<void> {
-  const until = now() + ms;
+export async function endMarked(mark: Mark, until: number): Promise<boolean> {
   let found = killCarriers(mark);
   let dying = found;
   while ((found.length > 0 || dying.length > 0) && now() < until) {
-    await pause(AGAIN_MS);
+    await pause(Math.min(AGAIN_MS, Math.max(0, until - now())));
     found = killCarriers(mark);
     dying = [...new Set([...dying, ...found])].filter((pid) => !isOver(pid));
   }
+  return found.length === 0 && dying.length === 0;
 }

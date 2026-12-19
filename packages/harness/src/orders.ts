@@ -153,6 +153,8 @@ function followupFields(
     arms.some((arm) => !owed.includes(arm.armId))
   )
     return unusable("its verdict names an arm twice, or one that is not owed");
+  if (arms.length !== owed.length)
+    return unusable("its verdict omits an owed arm");
   return ok({
     mergeSha: order.mergeSha,
     settledArms: arms

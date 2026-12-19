@@ -3,7 +3,6 @@
 // nothing with the caller's arguments. The harness is a small shell program
 // that records each start; `starts` names them in order.
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -14,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { type LaunchRequest, launch } from "../standalone-harness.ts";
 import { harnessEnvironment } from "../standalone-harness-session.ts";
 import {
@@ -30,11 +29,6 @@ import {
   signer,
   TRUSTED,
 } from "./standalone-harness-fixture.ts";
-
-/** A public key that can be read and signs nothing. */
-const X25519 = generateKeyPairSync("x25519")
-  .publicKey.export({ format: "der", type: "spki" })
-  .toString("base64");
 
 const RUN: LaunchRequest = {
   required: ["local.unmanaged.run"],
@@ -164,38 +158,22 @@ describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
   test.each<[string, RegExp, (home: Installation) => object]>([
     [
       "another digest",
-      /names another harness build/,
+      /does not match the installation record/,
       () => ({ digest: sha256("x") }),
     ],
     [
       "another key",
-      /does not trust/,
+      /does not match the installation record/,
       () => ({ trustedKey: signer().publicKey }),
     ],
     [
-      "a key that is none",
-      /the trusted key cannot be read as a public key/,
-      () => ({ trustedKey: "AAAA" }),
-    ],
-    [
-      "a key that is not base64",
-      /the trusted key is not base64/,
-      () => ({ trustedKey: "not a key" }),
-    ],
-    [
-      "a key of another kind",
-      /the trusted key is not an Ed25519 key/,
-      () => ({ trustedKey: X25519 }),
-    ],
-    [
-      "a relative path",
-      /the harness is not absolute/,
-      (home) => ({ path: relative(process.cwd(), home.binary) }),
-    ],
-    [
-      "no file at the manifest's path",
-      /manifest .* does not exist/,
-      (home) => ({ manifestPath: join(home.root, "none") }),
+      "a byte-identical copy at a different path",
+      /does not match the installation record/,
+      (home) => {
+        const path = join(home.root, "copy");
+        writeFileSync(path, readFileSync(home.binary), { mode: 0o755 });
+        return { path };
+      },
     ],
   ])("is refused with %s", async (_what, reason, change) => {
     const home = install();

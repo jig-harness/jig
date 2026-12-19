@@ -195,34 +195,69 @@ function runTool(
     cwd,
     env: personEnv(process.env),
     shell: false,
+    detached: !interactive && process.platform !== "win32",
     // An answer is read from standard output, so the tool may not write there.
     stdio: isRequest ? ["pipe", 2, 2] : "inherit",
   });
   child.stdin?.end();
-  // A terminal sends its interrupt to the tool as well; the tool decides.
-  for (const stop of STOPS)
-    process.on(stop, () => {
-      if (stop !== "SIGINT" || !interactive) child.kill(stop);
-    });
   return new Promise((resolve) => {
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    const signal = (stop: NodeJS.Signals): void => {
+      try {
+        if (
+          !interactive &&
+          process.platform !== "win32" &&
+          child.pid !== undefined
+        )
+          process.kill(-child.pid, stop);
+        else child.kill(stop);
+      } catch (error) {
+        if (errorName(error) !== "ESRCH")
+          toStderr(`cannot signal ${tool.id} (${errorName(error)})`);
+      }
+    };
+    const finish = (outcome: Outcome<number>): void => {
+      for (const stop of STOPS) process.off(stop, onStop);
+      clearTimeout(escalation);
+      clearTimeout(bound);
+      resolve(outcome);
+    };
+    const onStop = (stop: NodeJS.Signals): void => {
+      if (interactive) {
+        if (stop !== "SIGINT") signal(stop);
+        return;
+      }
+      if (escalation !== undefined) return;
+      signal(stop);
+      escalation = setTimeout(() => signal("SIGKILL"), 2_000);
+      bound = setTimeout(() => {
+        child.unref();
+        finish(
+          refuse("dependency-unavailable", `${tool.id} did not stop in time`),
+        );
+      }, 3_000);
+    };
+    for (const stop of STOPS) process.on(stop, onStop);
     child.once("error", (error) =>
-      resolve(
+      finish(
         refuse(
           "dependency-unavailable",
           `${tool.id} could not be started (${errorName(error)})`,
         ),
       ),
     );
-    child.once("exit", (code, signal) =>
-      resolve(
+    child.once("exit", (code, endedBy) => {
+      if (escalation !== undefined) signal("SIGKILL");
+      finish(
         code === null
           ? refuse(
               "dependency-unavailable",
-              `${tool.id} was ended by ${signal}`,
+              `${tool.id} was ended by ${endedBy}`,
             )
           : ok(code),
-      ),
-    );
+      );
+    });
   });
 }
 
@@ -257,6 +292,11 @@ async function trailingProblem(
 ): Promise<Refusal | undefined> {
   const after = await inbox.next(until - now());
   if (after?.on === "closed") return undefined;
+  if (after?.on === "stopped")
+    return refuse(
+      "dependency-unavailable",
+      "a stop signal cancelled the request",
+    );
   if (after?.on === "refused") return after.refusal;
   return malformed(
     after === undefined
@@ -274,6 +314,11 @@ async function requested(): Promise<
   try {
     const arrival = await inbox.next(REQUEST_MS);
     if (arrival?.on === "refused") return arrival.refusal;
+    if (arrival?.on === "stopped")
+      return refuse(
+        "dependency-unavailable",
+        "a stop signal cancelled the request",
+      );
     if (arrival?.on !== "frame") return malformed("no request came");
     const trailing = await trailingProblem(inbox, until);
     if (trailing !== undefined) return trailing;

@@ -50,6 +50,12 @@ function listProblem(
   const foreign = listed.find((a) => rules[a.kind] === undefined);
   if (foreign !== undefined) return `this order takes no ${foreign.kind}`;
   if (
+    listed.some(({ relativePath }) =>
+      relativePath.split("/").some((part) => part === "" || part === "."),
+    )
+  )
+    return "a path is not a canonical relative name";
+  if (
     new Set(listed.map((a) => a.artifactId)).size !== listed.length ||
     new Set(listed.map((a) => a.relativePath)).size !== listed.length ||
     listed.some((a) => a.relativePath === RESULT_FILE)

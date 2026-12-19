@@ -41,14 +41,17 @@ export function cancelled(
   return undefined;
 }
 
+interface Stop {
+  readonly ending: Ending;
+  readonly graceMs: number;
+  readonly cleanupDeadlineAtMs?: number;
+}
+
 /** Takes what arrived: an ending, with the time its group has to end, or nothing when the attempt goes on. */
-function interruption(
-  order: Order,
-  session: Session,
-): { readonly ending: Ending; readonly graceMs: number } | undefined {
+function interruption(order: Order, session: Session): Stop | undefined {
   const arrival = session.inbox.take();
   if (arrival === undefined) return undefined;
-  if (arrival.on === "closed")
+  if (arrival.on === "closed" || arrival.on === "stopped")
     return { ending: { exit: EXIT.ended }, graceMs: STOP_MS };
   if (arrival.on === "refused")
     return { ending: { broken: arrival.refusal }, graceMs: STOP_MS };
@@ -59,10 +62,30 @@ function interruption(
   return {
     ending: { exit: EXIT.ended },
     graceMs: Math.min(Math.max(left, 0), STOP_MS),
+    cleanupDeadlineAtMs: cancel.cleanupDeadlineAtMs,
   };
 }
 
+const INCOMPLETE = refuse(
+  "internal-defect",
+  "the agent cleanup could not be confirmed",
+);
+
 export const LATE = refuse("deadline-passed", "the order's deadline passed");
+
+async function stopAgent(
+  agent: Agent,
+  stop: Stop,
+  session: Session,
+): Promise<Ending> {
+  const clean = await agent.stop(
+    stop.graceMs,
+    stop.cleanupDeadlineAtMs ?? now() + STOP_MS + CLEANUP_MARGIN_MS,
+  );
+  if (clean) return stop.ending;
+  session.say(INCOMPLETE.reason);
+  return { exit: EXIT.defect };
+}
 
 /** Waits for the agent to end, or ends it: on a cancel, when nobody listens any more, or at the deadline. */
 export async function watch(
@@ -78,15 +101,14 @@ export async function watch(
       Promise.race([agent.ended, session.inbox.arrived()]),
       "late",
     );
-    if (typeof seen === "object") return seen;
-    const stop =
-      seen === "arrived"
-        ? interruption(order, session)
-        : now() >= deadlineAtMs
-          ? { ending: LATE, graceMs: STOP_MS }
-          : undefined;
-    if (stop === undefined) continue;
-    await agent.stop(stop.graceMs);
-    return stop.ending;
+    if (typeof seen === "object")
+      return seen.cleanupConfirmed === false ? INCOMPLETE : seen;
+    if (seen === "late") {
+      if (now() >= deadlineAtMs)
+        return stopAgent(agent, { ending: LATE, graceMs: STOP_MS }, session);
+      continue;
+    }
+    const stop = interruption(order, session);
+    if (stop !== undefined) return stopAgent(agent, stop, session);
   }
 }

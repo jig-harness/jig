@@ -109,6 +109,16 @@ const WORK = {
   followup: {
     kind: "followup.execute",
     own: { prNumber: 7, mergeSha: MERGE, owedArms: ["tracker", "release"] },
+    evidence: {
+      pr: {
+        prNumber: 7,
+        branch: "jig/feat-7",
+        headSha: HEAD,
+        baseSha: BASE,
+        mergeSha: MERGE,
+        mergeableState: "clean",
+      },
+    },
     files: {
       "verdict.json": [
         "followup-verdict",
@@ -247,12 +257,24 @@ describe.skipIf(
     ],
     [
       "a follow-up about another merge",
-      { ...followup, own: { ...followup.own, mergeSha: HEAD } },
+      {
+        ...followup,
+        files: {
+          "verdict.json": [
+            "followup-verdict",
+            {
+              mergeSha: HEAD,
+              settledArms: [{ armId: "tracker", status: "settled" }],
+              summary: "Done.",
+            },
+          ],
+        },
+      },
       "about another merge",
     ],
   ])("%s is not proposed", async (name, work, reason) => {
     const { answer, ran } = await roundTrip(name.replaceAll(" ", "-"), work);
-    expectSpawnExit(ran, 1, name);
+    expectSpawnExit(ran, 11, name);
     expect(answer?.kind).toBe("worker.refused");
     expect(answer?.payload.code).toBe("internal-defect");
     expect(answer?.payload.reason).toContain(reason);
