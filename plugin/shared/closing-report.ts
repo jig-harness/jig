@@ -1,7 +1,8 @@
 /**
  * The closing report, `closing-report/v1`: what a dispatched run concluded,
  * in the words of the agent that did the work, as one JSON record that holds
- * conclusions and never output. `jig dispatch report` stores it; the launch
+ * conclusions and never output. On `main`'s release `jig dispatch report`
+ * stores it; the launch
  * record keeps it whole and the outcome log's `ended` row keeps its fields.
  *
  * | Field | Rule |

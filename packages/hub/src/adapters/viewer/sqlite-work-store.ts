@@ -293,6 +293,20 @@ function confirmationProblem(
   return undefined;
 }
 
+/** Recovered storage replays its own decision format. An entry from this
+ * store would leave its partition head beyond what that recovery accepts. */
+function ownedByRecoveredStorage(database: Database): boolean {
+  const installed = database
+    .query(
+      "SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='recovery_position'",
+    )
+    .get();
+  return (
+    installed !== null &&
+    database.query("SELECT 1 FROM recovery_position").get() !== null
+  );
+}
+
 function writeAccess(
   options: SqliteViewerWorkOptions,
   access: ViewerAccess,
@@ -362,6 +376,10 @@ export function createSqliteViewerWorkStore(
           if (fence === undefined) return pause();
           database.exec("BEGIN IMMEDIATE");
           began = true;
+          if (ownedByRecoveredStorage(database))
+            return rollback(database, options.onDiagnostic)
+              ? pauseFailure()
+              : pause();
           const transaction: WorkRequestTransaction = {
             work: readWork,
             replay: (key) => replay(database, key),

@@ -1,44 +1,14 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { Window } from "happy-dom";
 import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
 import { ViewerProtocol } from "../protocol.ts";
 import { browser } from "./binding.ts";
+import { until, useDocument } from "./dom.ts";
 import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 
-let window: Window;
-const originalDocument = Object.getOwnPropertyDescriptor(
-  globalThis,
-  "document",
-);
-const originalNode = Object.getOwnPropertyDescriptor(globalThis, "Node");
-const originalElement = Object.getOwnPropertyDescriptor(
-  globalThis,
-  "HTMLElement",
-);
-
-beforeEach(() => {
-  window = new Window({ url: "https://relay.example" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: window.document },
-    Node: { configurable: true, value: window.Node },
-    HTMLElement: { configurable: true, value: window.HTMLElement },
-  });
-});
-
-afterEach(async () => {
-  if (originalDocument)
-    Object.defineProperty(globalThis, "document", originalDocument);
-  else Reflect.deleteProperty(globalThis, "document");
-  if (originalNode) Object.defineProperty(globalThis, "Node", originalNode);
-  else Reflect.deleteProperty(globalThis, "Node");
-  if (originalElement)
-    Object.defineProperty(globalThis, "HTMLElement", originalElement);
-  else Reflect.deleteProperty(globalThis, "HTMLElement");
-  await window.happyDOM.close();
-});
+useDocument();
 
 const first = { ...ready, epicId: "epic", title: "First pull request" };
 const second = {
@@ -118,12 +88,6 @@ function setup(
       return state;
     },
   };
-}
-
-async function until(predicate: () => boolean) {
-  const deadline = performance.now() + 500;
-  while (!predicate() && performance.now() < deadline) await Bun.sleep(1);
-  expect(predicate()).toBe(true);
 }
 
 function control(root: HTMLElement, label: string): HTMLButtonElement {

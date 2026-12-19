@@ -34,7 +34,7 @@ someone to notice, a merge waits for someone to run its follow-up. Nothing watch
 tracker or the pull requests for the next thing to start, so with nobody at
 the keyboard the line stops at the first stage boundary.
 [design/dark-factory-dispatch.md](dark-factory-dispatch.md) has how it
-works: `jig dispatch` in `plugin/dispatch/`, a tick on a timer
+works on `main`'s release: `jig dispatch` in `plugin/dispatch/`, a tick on a timer
 `jig dispatch install` writes, which keeps what it did in one SQLite
 database and nothing in memory between runs, reads the items assigned to the repository's
 factory identity in a dispatch state (through a new tracker-interface read,
@@ -61,7 +61,7 @@ in a `dispatch` section of `.config/jig.yaml`. Built in the design's order:
 the report, then re-arms within account caps with the timer, then pickups,
 then follow-ups and notifications, then control: a permanent outcome
 log, one row per ended launch with an outcome class from a
-closed list, a dashboard that filters it (`jig dispatch dashboard`, no
+closed list, a dashboard that filters it (`main`'s release `jig dispatch dashboard`, no
 report files, which grows into item 42's dashboard and keeps its command),
 drift from each stage's expectation reported and notified
 but never acted on, each recurring class recorded once a week as a
@@ -87,7 +87,7 @@ by the next tick, a merged pull request gets one follow-up session, a park
 reaches a person's phone and its answer on the pull request re-arms the
 drive, every launch, refusal and notification is in the tick's
 receipts, every ended launch has a row with its outcome class in the
-outcome log, `jig dispatch dashboard` filtered to yesterday shows only
+outcome log, `main`'s release `jig dispatch dashboard` filtered to yesterday shows only
 yesterday's rows, a drive whose open threads rise across rounds is
 reported as drifting and notified once, a session waiting after its
 account's wall reopened gets exactly one "continue" nudge, a converged pull

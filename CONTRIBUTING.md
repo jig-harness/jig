@@ -540,9 +540,13 @@ updating a high-priority tracking issue (its type and Priority field are set
 natively, a failed update is reported, and the next miss sets a field the
 issue still lacks without touching one a person set). Evidence that cannot be read never
 reads as clean: a failed job that never started or wrote no record, a test
-file that failed to load, an abnormal test exit, and a package failure whose
-task could not be named each leave the daily audit unverified and its step
-unsuccessful. A failed lookup of a replayed run is separate: the weekly
+file that failed to load, an abnormal test exit, a package failure whose
+task could not be named, a required package task with neither a record nor a
+result in turbo's run summary (unless turbo skipped it for a failed
+dependency), a job status or a failed job's step outcome GitHub does not
+report, a recording job that has not finished, and a failed job the run's own
+workflow definition cannot identify each leave the daily audit unverified and
+its step unsuccessful. A failed lookup of a replayed run is separate: the weekly
 section says the replay proved nothing (the headline too, when the replay
 found no miss and the daily comparison has no miss or incomplete evidence),
 while the daily comparison keeps its own verdict and the step its exit
@@ -1062,6 +1066,21 @@ beside `budget/`, a command with no job to install (a `CommandComponent`); the
 lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
 scheduler and launcher code lives in `plugin/runtime/`.
+
+The folder holds these launchers, and neither imports the other:
+
+- `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
+  copy's `jig.ts`. The `jig` command, `jig gc`, `jig doctor`, `jig upgrade` and
+  the dispatcher's jobs all start through it, and it is deleted once they have
+  moved into the standalone harness. The contracts below are its.
+- `plugin/runtime/standalone-harness.ts` starts the
+  [standalone harness](GLOSSARY.md#standalone-harness), the separately
+  installed `jig` program, and runs nothing from the plugin. It and its
+  `standalone-harness-*.ts` parts import only `node:` modules and small
+  `plugin/shared/` helpers, never anything from `packages/`. Every uncertain
+  case is a refusal with exit `4`. The harness's installer writes
+  [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
+  so a change to their form changes both sides and that page together.
 
 Installed jobs and the `jig` command execute copies of
 `plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which

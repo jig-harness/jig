@@ -21,8 +21,8 @@
  * - `done --comment <id>` marks a person's run's marker done once its last
  *   act succeeded, and sets the pull request's `followed-up` state label. A
  *   marker a dispatcher posted is not marked here: the session it started
- *   records its result through the `jig dispatch result` command its prompt
- *   names.
+ *   records its result through `main`'s release `jig dispatch result` command
+ *   its prompt names.
  * - `failed --comment <id>` says a person's run failed and a person acts: it
  *   sets the `followup-failed` state label and leaves the marker as it is, so
  *   the run's claim holds until a person marks it done or deletes it.
@@ -183,7 +183,7 @@ async function checkOrDone(
   if (standing.run !== "manual")
     return stop(
       2,
-      `comment ${args.comment} is a dispatcher's marker: its session records its result through the jig dispatch result command its prompt names`,
+      `comment ${args.comment} is a dispatcher's marker: on main's release its session records its result through the jig dispatch result command its prompt names`,
     );
   if (args.verb === "failed") return labelFailedRun(target);
   const ended = await shared.end(target, args.comment);

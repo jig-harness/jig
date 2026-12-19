@@ -142,7 +142,7 @@ rather than Codex's own default.
 
 No model is asked for the tier, and no tier or model is written on the
 issue. Where a size or a type is missing, the
-[steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md)
+[steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md)
 may fill in the facet, with a comment saying why, and the rules then derive
 the tier from it as from any other.
 

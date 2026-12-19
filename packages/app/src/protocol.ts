@@ -12,6 +12,7 @@ type Route =
   | "viewer.changes"
   | "work.list"
   | "work.show"
+  | "host.capacity"
   | "receipt.get"
   | "thread.get";
 
@@ -26,6 +27,7 @@ const limits: Record<
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
+  "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
   "thread.get": [5_000, 1_048_576],
 };
