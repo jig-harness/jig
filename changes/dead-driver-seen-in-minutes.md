@@ -13,7 +13,8 @@ that ends always says so.
   over a drive that has missed three of those beats, 9 minutes after the last
   one, instead of after four hours. A driver on an earlier release declares no
   beat and keeps the four hours, and so does the threshold at which the doctor
-  calls a live drive `WEDGED`.
+  calls a live drive `WEDGED`. The beat costs a running drive two forge
+  requests every 3 minutes.
 - A refusal to drive beside another clone's driver says that the driver may
   have died and when a takeover becomes possible.
 - [The dispatcher](../plugin/README.md#the-dispatcher): a `jig:rearm` request on

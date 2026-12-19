@@ -16,8 +16,8 @@
  * ends with no word at all (a kill, a lost host) is read from its missed
  * beats.
  */
-import { swallow } from "../../../../../shared/errors.ts";
 import { duringShutdown } from "../../../../../shared/cleanup.ts";
+import { failureText } from "../../../../../shared/failure-text.ts";
 import {
   type ForgeLimit,
   fenceOnForgeLimit,
@@ -75,6 +75,13 @@ const CONVERGED_STOP_ATTEMPTS = 3;
  * exits, and the recovery publishes the stop.
  */
 const SIGNAL_STOP_MS = 10_000;
+/** How many times that write is tried within it: a repeated signal cancels the forge call in flight. */
+const SIGNAL_STOP_ATTEMPTS = 3;
+
+/** How far a driver's last ledger write has come; `stopping` names the exit it publishes. */
+type LastWrite =
+  | { at: "open" | "retaining" | "done" }
+  | { at: "stopping"; exit: number | null };
 
 /** Why a ledger is left running by a driver that ended: what its readers are told. */
 const RETAINED =
@@ -264,8 +271,8 @@ export function ledgerSettlement(
   done(code: number): Promise<number>;
 } {
   let settled = false;
-  /** The exit a write in flight publishes, for a signal that cuts it short. */
-  let writing: number | null = null;
+  /** How far the last write has come, for a signal that cuts it short. */
+  let last: LastWrite = { at: "open" };
   const beat = startLedgerBeat(pr, () => mirrorNow(pr, true));
   // Taken over, the driver variable is gone; the record still names it.
   const started = ledgerDriverFromEnv()?.started ?? "";
@@ -275,6 +282,7 @@ export function ledgerSettlement(
   };
   /** Another clone has the drive: this driver no longer writes the ledger, which is the successor's. */
   const standDown = async (): Promise<number> => {
+    last = { at: "done" };
     await beat.stop();
     delete process.env[LEDGER_DRIVER_ENV];
     await dropRecord();
@@ -305,8 +313,10 @@ export function ledgerSettlement(
     if (driverRuntime.retainedPassStop) return await settleScanStop(code);
     const driver = ledgerDriverFromEnv();
     if (driver !== null && held.length === 0) {
+      last = { at: "retaining" };
       await beat.stop();
       await leaveRunning(pr, driver);
+      last = { at: "done" };
       return code;
     }
     if (code !== DRIVE_EXIT.CONVERGED || driver === null)
@@ -373,7 +383,9 @@ export function ledgerSettlement(
     try {
       rememberPendingExit(await resolveStateDir(), pr, started, code);
     } catch (error) {
-      swallow(error, "the stop's exit could not be kept for its recovery");
+      console.error(
+        `ledger: PR #${pr}'s exit ${code} could not be kept on this host (${failureText(error)}); the recovery will publish its stop without naming it.`,
+      );
     }
   };
 
@@ -381,10 +393,10 @@ export function ledgerSettlement(
     code: number | null,
     attempts = 1,
   ): Promise<StopWrite> => {
+    last = { at: "stopping", exit: code };
     await beat.stop();
-    writing = code;
     const result = await writeStopOnce(code, attempts);
-    writing = null;
+    last = { at: "done" };
     if (!result.written && result.limit === null) await keepForRecovery(code);
     return result;
   };
@@ -429,23 +441,37 @@ export function ledgerSettlement(
 
   /** The last write of a driver a signal ends; see `SIGNAL_STOP_MS`. */
   const settleOnSignal = async (witnessed: boolean): Promise<void> => {
-    // A settlement already under way can start no further command.
-    if (settled) return await keepForRecovery(writing);
+    const cut = last;
+    last = { at: "done" };
     settled = true;
+    if (cut.at === "done") return;
+    // A stop being written is the recovery's to publish, with its exit.
+    if (cut.at === "stopping") return await keepForRecovery(cut.exit);
+    await beat.stop();
     const driver = ledgerDriverFromEnv();
     if (driver === null || driverRuntime.displaced) return;
+    if (!witnessed || cut.at === "retaining")
+      return await leaveRunning(pr, driver);
     const { personStop } = personStopFor(await resolveStateDir(), pr, started);
     if (personStop !== undefined) return;
-    await beat.stop();
-    if (!witnessed) return await leaveRunning(pr, driver);
-    if (!(await recordStop(null))) return;
-    const { handoff } = await writeStoppedHandoff(pr, driver, null, 1);
+    let recorded = await recordStop(null);
+    for (let n = 1; n < SIGNAL_STOP_ATTEMPTS && !recorded; n++)
+      recorded = await recordStop(null);
+    if (!recorded) return;
+    const { handoff, limit } = await writeStoppedHandoff(
+      pr,
+      driver,
+      null,
+      SIGNAL_STOP_ATTEMPTS,
+    );
+    if (limit !== null) return;
     // The record stays, so a person's stop that lands now is still published.
     const keepRecord = () => Promise.resolve();
     await afterStopWrite(pr, handoff, null, started, keepRecord, false);
   };
   driverRuntime.settleOnSignal = (witnessed) =>
     withinMs(
+      pr,
       duringShutdown(() => settleOnSignal(witnessed)),
       SIGNAL_STOP_MS,
     );
@@ -461,19 +487,25 @@ export function ledgerSettlement(
   };
 }
 
-/** Wait for `work`, but no longer than `ms`; its failure is reported, never thrown. */
-async function withinMs(work: Promise<void>, ms: number): Promise<void> {
+/** Wait for `work`, PR `pr`'s last write, but no longer than `ms`; one that is late or fails is reported, never thrown. */
+async function withinMs(
+  pr: string,
+  work: Promise<void>,
+  ms: number,
+): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
+  const late = new Promise<string>((resolve) => {
+    timer = setTimeout(
+      () => resolve(`it was not written within ${ms / 1000} seconds`),
+      ms,
+    );
   });
-  await Promise.race([
-    work.catch((error: unknown) =>
-      swallow(error, "the signalled stop could not be written to the ledger"),
-    ),
-    late,
-  ]);
+  const missed = await Promise.race([work.then(() => "", failureText), late]);
   clearTimeout(timer);
+  if (missed !== "")
+    console.error(
+      `ledger: PR #${pr}'s ledger may still name this driver running (${missed}); the next recovery publishes the stop.`,
+    );
 }
 
 /** Tell the ledger's readers that this driver ended and kept its locks. */

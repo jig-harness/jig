@@ -21,8 +21,8 @@ This chapter covers these:
   [take it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   from a driver whose
   [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-ledger)
-  heartbeat is older than the lease window, or to start where no driver of
-  its clone held it. The drive's own scripts write and read it.
+  heartbeat is older than the lease window or whose run the claiming host
+  shows ended, or to start where no driver of its clone held it. The drive's own scripts write and read it.
 - **The launch claim** (`dispatch-launch-claim`): a dispatching host claims
   one launch of the pull request's drive (a re-arm, a
   [re-drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), an
@@ -84,10 +84,10 @@ comment wins:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
   claimant read. A driver that finds a claim in force from another clone,
-  newer than its own, stops at its next round boundary, and leaves its own
-  comment as the record of the claim it lost. A claim made more than the
-  lease window after the winner's claim replaces it, so an abandoned claim
-  never holds the drive for good.
+  newer than its own, stops at its next ledger beat or round boundary, and
+  leaves its own comment as the record of the claim it lost. A claim made more
+  than the lease window after the winner's claim replaces it, so an abandoned
+  claim never holds the drive for good.
 - **Launch**: the key is `drive` and the generation is the attempt. A host
   claims the attempt after the latest any claim that reads names, an app
   bot's included; a claim that loses its attempt is withdrawn. The latest

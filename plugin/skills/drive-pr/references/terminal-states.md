@@ -835,13 +835,15 @@ write is made only for the driver acquisition that still holds the PR's
 lock, so a child that outlived its driver writes nothing, and each write is
 rebuilt from the state and the claims of the newest read. The driver's last
 write marks it stopped, naming its exit, on a returned exit and on a thrown
-refusal. Once a driver's shutdown begins it starts no new command, so a stop
-writes from outside it (`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks
-the ledger stopped once the driver and its captured pass tree are witnessed
-gone, and `--stop` or `--doctor` against the driver record a driver marks
-released as it releases its locks (in the drive database's `driver_records`
-table), does the same, which is the recovery after a signal stop or a
-last write that failed. `--doctor` therefore writes: it reconciles released
+refusal. Once a driver's shutdown begins it starts no new command but that last
+write, which a signal gives 10 seconds once the pass tree is witnessed gone. A
+driver that keeps its locks, since a pass may still act, writes that instead
+and stays `running`. A person's stop is written from outside the driver
+(`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks the ledger stopped once
+the driver and its captured pass tree are witnessed gone. `--stop` or
+`--doctor` against the driver record a driver marks released as it releases
+its locks (in the drive database's `driver_records` table) does the same,
+which is the recovery after a last write that did not land. `--doctor` therefore writes: it reconciles released
 local acquisitions whose driver is gone, preserving any recorded person's
 stop and leaving a successor's ledger untouched. It uses a temporary recovery
 session and releases only that session's PR and tree leases when the write
@@ -1111,8 +1113,8 @@ clean tree, and
 the takeover is admitted as the plain arm's lock recovery is; an existing tree
 that is unregistered or cannot be inspected stays `UNKNOWN` and is refused. Every other holder is
 refused with [the lock or lease refusal](../../../protocol/drive-exits.md), naming the verdict. With an empty lock the drive
-ledger decides: another clone's driver past the lease window is taken over by
-a claim; this tree's own driver that the ledger still names `running` is
+ledger decides: another clone's driver past the lease window, or whose run this host shows
+ended, is taken over by a claim; this tree's own driver that the ledger still names `running` is
 admitted as `DEAD` (it released its locks as it ended without writing its
 stop, and what it left is this tree's, settled as any re-arm settles it);
 this clone's driver in another tree is a usage refusal, naming that tree, whose
@@ -1538,7 +1540,7 @@ A tree in **another clone** has no lease here to read, so the same question
 is put to the drive ledger instead: at arm, while the ledger names a running
 driver in another clone, `drive.ts` refuses with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), naming the age of
 that driver's heartbeat and, once it is past the lease window, printing the
-`--take-over` command (§ Picking up a stopped drive).
+`--take-over` command; a driver this host shows gone counts as stopped (§ Picking up a stopped drive).
 
 A runtime with **no session identity** is inside the gate rather than outside it. It claims a record whose `holder` is the _working tree_ rather than a
 session — the cross-tree question needs a tree, not a pid, and `actor.ts` already

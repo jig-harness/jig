@@ -52,7 +52,11 @@ function recordDriver(
 
 /** Run `body` as `s`'s driver, its settlement open and the runtime in scope. */
 async function asDriver(s: Stage, body: string) {
-  const code = `const { ledgerSettlement } = await import(${module("driver", "ledger-settlement.ts")});
+  const code = `const fs = await import("node:fs");
+const forge = ${JSON.stringify(s.forge.dir)};
+const until = async (what, met) => { const end = Date.now() + 20_000; while (!met()) { if (Date.now() > end) throw new Error("never: " + what); await Bun.sleep(5); } };
+const waiting = () => fs.existsSync(forge + "/patch-waiting");
+const { ledgerSettlement } = await import(${module("driver", "ledger-settlement.ts")});
 const { driverRuntime } = await import(${module("driver", "runtime.ts")});
 const { beginShutdown } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))});
 const settlement = ledgerSettlement("999", [{ dir: "held-lock" }]);
@@ -125,6 +129,63 @@ describe("a drive a signal ends", () => {
       state: "running",
       retained: expect.stringContaining("may still act"),
     });
+  }, 60_000);
+
+  it("keeps saying so when the surviving pass writes the ledger again", async () => {
+    const s = driving();
+    const r = await asDriver(
+      s,
+      `await driverRuntime.settleOnSignal(false);
+const { runDriveState } = await import(${module("state", "client.ts")});
+console.log("HANDOFF " + (await runDriveState(["handoff", "999"], { stderr: "inherit" })).code);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain("HANDOFF 0");
+    expect(s.forge.calls().filter((c) => c.includes("PATCH"))).toHaveLength(2);
+    expect(driverOf(s)).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+    expect(driverOf(s)).not.toHaveProperty("beatSeconds");
+  }, 60_000);
+
+  it("publishes its stop while a converged drive is still settling", async () => {
+    const s = driving();
+    writeFileSync(join(s.forge.dir, "pause-patch"), "");
+    const r = await asDriver(
+      s,
+      `void settlement.done(0);
+await until("the converged stop's first write", waiting);
+beginShutdown();
+fs.rmSync(forge + "/pause-patch");
+await driverRuntime.settleOnSignal(true);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(driverOf(s)?.state).toBe("stopped");
+    expect(driverOf(s)?.exit).toBeUndefined();
+  }, 60_000);
+
+  it("publishes its stop, and keeps its locks to release, through a second signal", async () => {
+    const s = driving();
+    writeFileSync(join(s.forge.dir, "pause-patch"), "");
+    const r = await asDriver(
+      s,
+      `const { installStopControls } = await import(${module("driver", "lifecycle.ts")});
+const { registerCleanup } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))});
+const held = [{ dir: "held-lock" }];
+installStopControls(held);
+registerCleanup(() => console.log("HELD " + held.length));
+process.kill(process.pid, "SIGTERM");
+await until("the last write", waiting);
+fs.rmSync(forge + "/patch-waiting");
+process.kill(process.pid, "SIGTERM");
+await until("the write tried again", waiting);
+fs.rmSync(forge + "/pause-patch");
+await new Promise(() => {});`,
+    );
+    expectSpawnExit(r, 143);
+    expect(r.stdout).toContain("HELD 1");
+    expect(driverOf(s)?.state).toBe("stopped");
   }, 60_000);
 
   it("leaves a person's stop to the command that sent it", async () => {

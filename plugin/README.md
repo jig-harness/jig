@@ -373,7 +373,8 @@ started (or another host did: see several hosts, below), or of a silent
 driver no launch started that ran on this host and whose run this host
 shows ended, or whose holder the clone's drive doctor (`drives.ts --json`)
 reads `DEAD` or `WEDGED` (a running ledger whose driver this host shows
-ended is silent at once, even inside the lease window),
+ended is silent at once, even inside the lease window), or whose drive a
+person's `jig:rearm` request asks for,
 runs as `drive.ts <PR> [--take-over] -- <pass>` in the pull request's
 workspace, opened from the pull request when none holds it. A wrapper
 (`dispatch/run.ts`) starts the drive in an Orca tab or a managed process,

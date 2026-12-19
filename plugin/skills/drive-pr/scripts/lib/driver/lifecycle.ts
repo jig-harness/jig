@@ -52,9 +52,13 @@ export function installStopControls(
   watch?: MailboxWatch,
 ): Disposable {
   let shuttingDown = false;
+  let settling = false;
   let requested: string | null = null;
   const cancellation = registerSignalHandler(async (sig) => {
     beginShutdown();
+    // The pass tree is settled and the last write is under way, bounded by
+    // its own deadline: a repeated signal waits for it and gives up no lock.
+    if (settling) return;
     if (shuttingDown) held.length = 0;
     driverRuntime.driverShuttingDown = true;
     shuttingDown = true;
@@ -70,6 +74,8 @@ export function installStopControls(
       driverRuntime.driverStopConfirmed = confirmed;
       if (!confirmed) held.length = 0;
     }
+    if (settling) return;
+    settling = true;
     // Before the stop is acknowledged and the locks go: only the acquisition
     // that still holds them writes its ledger.
     await driverRuntime.settleOnSignal(confirmed);

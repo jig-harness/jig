@@ -1924,8 +1924,8 @@ make, use the entry's term instead.
   on another machine resumes where the last one stopped. Across clones it is
   also how a stuck driver is taken over: the new driver posts a **takeover
   claim** on the pull request, the earliest claim wins, and every driver
-  reads the claims each round and stops when a newer one is there
-  ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
+  reads the claims at each ledger beat and each round, and stops when a
+  newer one is there ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
 - **Park and framed decision (of a drive)** — a *PR drive loop* **parks** an
   item when its decision is a person's: it records it and stops counting it
   as live work. A park is reserved for the decision classes of the *HITL*

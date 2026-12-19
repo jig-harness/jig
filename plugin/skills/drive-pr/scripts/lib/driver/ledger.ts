@@ -251,7 +251,7 @@ async function otherDriver(pr: string, ledger: Ledger): Promise<OtherDriver> {
   return {
     over,
     gone: false,
-    why: `${beat}, ${over ? "past" : "within"} its ${minutes(window)}-minute lease window`,
+    why: `${beat}, ${over ? "past" : "within"} its ${minutes(window)}-minute lease window (${presence.why})`,
     from: over ? "now" : from,
   };
 }

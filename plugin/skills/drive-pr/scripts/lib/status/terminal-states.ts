@@ -649,8 +649,8 @@ export const TERMINAL_STATES: Readonly<
       },
     },
   },
-  // A newer takeover claim from another clone, found at a round boundary, or
-  // a rival's earlier claim that beat this driver's (`lib/driver/ledger.ts`).
+  // A newer takeover claim from another clone, found at a ledger beat
+  // or a round boundary, or a rival's earlier claim that beat this driver's (`lib/driver/ledger.ts`).
   TAKEN_OVER: {
     exitCode: 20,
     category: "driver-only",

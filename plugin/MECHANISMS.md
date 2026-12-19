@@ -659,7 +659,8 @@ development and shipped as a version.
   mirrors its resumable part as one comment on the pull request, written by
   the driver at each round boundary, park,
   [takeover](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (another
-  driver claiming a drive whose driver has stopped answering) and stop
+  driver claiming a drive whose driver has stopped answering) and stop, and its
+  heartbeat every 3 minutes between them
   (`skills/drive-pr/scripts/lib/state/ledger.ts`,
   `skills/drive-pr/scripts/lib/state/ledger-forge.ts`); a ledger counts only
   when the drive's own login or a verified repository writer wrote it.

@@ -52,7 +52,7 @@
  * same way passes. The rule narrows that window to the read-back and each
  * later check; the earlier comment still wins at the first read that lists
  * both, and each kind says what its callers do then (a driver stands down at
- * its next round boundary, a follow-up stops before its next act and the
+ * its next ledger beat or round boundary, a follow-up stops before its next act and the
  * dispatcher reports two markers, a duplicate announcement is withdrawn).
  *
  * Every forge call goes through `ghCall` (`shared/proc.ts`), under its

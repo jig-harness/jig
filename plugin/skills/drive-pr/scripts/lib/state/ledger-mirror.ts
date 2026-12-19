@@ -14,8 +14,10 @@ import { ledgerDriverRecord } from "./ledger-render-context.ts";
  * the ledger alone.
  */
 import { withLedgerWriteLock } from "./ledger-write-lock.ts";
+import { LockAcquireTimeoutError } from "./lock.ts";
 import { personStopFor } from "./person-stop.ts";
 import { swallow } from "../../../../../shared/errors.ts";
+import { failureText } from "../../../../../shared/failure-text.ts";
 import { LEDGER_BEAT_SECONDS } from "../../../../../shared/liveness.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
@@ -42,6 +44,7 @@ import {
   ledgerOfStoppedDriver,
   newerClaim,
   parseLedger,
+  retainedReason,
   seedFromLedger,
 } from "./ledger.ts";
 import { writeLedger } from "./ledger-forge.ts";
@@ -146,13 +149,24 @@ export function ledgerDriverFromEnv(
   return null;
 }
 
-/** Whether PR `pr`'s drive lock is held by the acquisition made at `started`. */
-function holdsPrLock(stateDir: string, pr: string, started: string): boolean {
+/** Why the acquisition made at `started` is not shown to hold PR `pr`'s drive lock, `''` when it holds it; `unread` when the lock itself could not be read. */
+function prLockLost(
+  stateDir: string,
+  pr: string,
+  started: string,
+): { why: string; unread: boolean } {
   try {
-    return inspectLock(stateDir, prLockName(pr))?.diag?.started === started;
+    return inspectLock(stateDir, prLockName(pr))?.diag?.started === started
+      ? { why: "", unread: false }
+      : {
+          why: `the driver this process writes for (acquired ${started}) no longer holds PR #${pr}'s lock`,
+          unread: false,
+        };
   } catch (err) {
-    swallow(err, "the PR's drive lock could not be read");
-    return false;
+    return {
+      why: `PR #${pr}'s drive lock could not be read (${failureText(err)})`,
+      unread: true,
+    };
   }
 }
 
@@ -249,8 +263,8 @@ export async function handoff(
 }
 
 /**
- * Why the driver this process writes for may not write as it now; `''` when
- * it may. A child that outlived its driver keeps the driver's variable: only
+ * Why the driver this process writes for may not write as it now; an empty
+ * reason when it may. A child that outlived its driver keeps the driver's variable: only
  * the acquisition it names, still holding the PR's lock, writes as that
  * driver. A stop recovery writes for a driver that is gone, under its own
  * guard.
@@ -259,12 +273,10 @@ function acquisitionLost(
   stateDir: string,
   pr: string,
   driver: LedgerDriverEnv,
-): string {
-  return driver.recovering !== true &&
-    driver.started !== undefined &&
-    !holdsPrLock(stateDir, pr, driver.started)
-    ? `the driver this process writes for (acquired ${driver.started}) no longer holds PR #${pr}'s lock`
-    : "";
+): { why: string; unread: boolean } {
+  return driver.recovering === true || driver.started === undefined
+    ? { why: "", unread: false }
+    : prLockLost(stateDir, pr, driver.started);
 }
 
 /**
@@ -283,7 +295,7 @@ function buildRefused(
       `ledger: ignored ${snapshot.untrusted.length} comment(s) carrying a drive marker from an untrusted author (ids ${snapshot.untrusted.map((c) => c.id).join(", ")}).`,
     );
   return (
-    acquisitionLost(stateDir, pr, driver) ||
+    acquisitionLost(stateDir, pr, driver).why ||
     writeRefused(
       snapshot,
       driver,
@@ -306,10 +318,18 @@ export async function mirrorLedger(
   env: Record<string, string | undefined> = process.env,
 ): Promise<MirrorOutcome> {
   if (ledgerDriverFromEnv(env) === null) return "refused";
-  const mirror = () =>
-    withLedgerWriteLock(store.stateDir, pr, () =>
-      mirrorUnlocked(pr, store, env),
-    );
+  const mirror = async (): Promise<MirrorOutcome> => {
+    try {
+      return await withLedgerWriteLock(store.stateDir, pr, () =>
+        mirrorUnlocked(pr, store, env),
+      );
+    } catch (error) {
+      // Another local ledger write, a beat among them, outlasted the wait,
+      // which said so: the state change it follows has landed all the same.
+      if (error instanceof LockAcquireTimeoutError) return "failed";
+      throw error;
+    }
+  };
   if (env[HANDOFF_REPORT_LIMIT] !== "1") return mirror();
   const { value, limit } = await fenceOnForgeLimit(mirror);
   if (limit !== null)
@@ -319,7 +339,7 @@ export async function mirrorLedger(
   return value;
 }
 
-/** What one beat did to the ledger. `displaced`: another clone's newer claim took the drive over; `unpublished`: the ledger does not name this acquisition yet; `lost`: this acquisition no longer writes it. */
+/** What one beat did to the ledger. `displaced`: another clone's newer claim took the drive over; `unpublished`: the ledger does not name this acquisition yet; `lost`: this acquisition no longer writes it; `failed`: it may, and the beat did not land. */
 export interface HeartbeatRefresh {
   kind: "written" | "displaced" | "unpublished" | "lost" | "failed";
   why: string;
@@ -341,6 +361,23 @@ function ownLedger(
 }
 
 /**
+ * `driver` as its ledger already describes it: a driver that ended and kept
+ * its locks stays so through every later write for that run. Its surviving
+ * pass still writes (a park, a handoff) with the variable it was started with,
+ * which would otherwise declare the beat of a driver that beats no more.
+ */
+function asRetained(
+  snapshot: LedgerSnapshot,
+  driver: LedgerDriverEnv,
+): LedgerDriverEnv {
+  if (driver.stopped !== undefined || driver.retained !== undefined)
+    return driver;
+  const ledger = ownLedger(snapshot, driver);
+  const retained = ledger === null ? null : retainedReason(ledger.driver);
+  return retained === null ? driver : { ...driver, retained };
+}
+
+/**
  * Renew only the heartbeat of the running ledger this driver wrote, under the
  * lock every local ledger write takes. The rest of the ledger is the one on
  * the pull request: a beat in the middle of a pass publishes none of the
@@ -353,7 +390,7 @@ export async function refreshHeartbeat(
 ): Promise<HeartbeatRefresh> {
   let refused: HeartbeatRefresh | null = null;
   const refuse = (
-    kind: Exclude<HeartbeatRefresh["kind"], "written" | "failed">,
+    kind: Exclude<HeartbeatRefresh["kind"], "written">,
     why: string,
   ): string => {
     refused = { kind, why };
@@ -363,7 +400,8 @@ export async function refreshHeartbeat(
     writeLedger(pr, driver.login, (snapshot) => {
       refused = null;
       const lost = acquisitionLost(stateDir, pr, driver);
-      if (lost !== "") return refuse("lost", lost);
+      if (lost.why !== "")
+        return refuse(lost.unread ? "failed" : "lost", lost.why);
       const newer = writeRefused(snapshot, driver, false);
       if (newer !== "") return refuse("displaced", newer);
       const ledger = ownLedger(snapshot, driver);
@@ -374,6 +412,8 @@ export async function refreshHeartbeat(
         );
       if (ledger.driver.state !== "running")
         return refuse("lost", "the ledger says this driver stopped");
+      if (retainedReason(ledger.driver) !== null)
+        return refuse("lost", "the ledger says this driver kept its locks");
       return {
         ...ledger,
         driver: {
@@ -399,8 +439,8 @@ async function mirrorUnlocked(
   const driver = ledgerDriverFromEnv(env);
   if (driver === null) return "refused";
   const lost = acquisitionLost(store.stateDir, pr, driver);
-  if (lost !== "") {
-    printCliErr(`ledger: not written — ${lost}.`);
+  if (lost.why !== "") {
+    printCliErr(`ledger: not written — ${lost.why}.`);
     return "refused";
   }
   const handoff = await handoffPath(pr);
@@ -423,7 +463,11 @@ async function mirrorUnlocked(
       {
         generation:
           Math.max(snapshot.maxGeneration, state.ledgerGeneration ?? 0) + 1,
-        driver: ledgerDriverRecord(driver, store.stateDir, pr),
+        driver: ledgerDriverRecord(
+          asRetained(snapshot, driver),
+          store.stateDir,
+          pr,
+        ),
         narrative,
         claims: effectiveClaims(
           driver.claim === null ||

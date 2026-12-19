@@ -434,11 +434,13 @@ outlives the session that spawned it, so its console is not where you look:
   ledger written before the envelope still reads. The locks stay per clone:
   the ledger seeds and arbitrates (§ Picking up a stopped drive), it does not
   lock. `DRIVE_PR_LEDGER=off` and `--dry-run` drive without it. A driver
-  stopped by `drives.ts` `--stop` or a signal cannot write its last ledger
-  itself; `--stop` writes it once the driver and its pass tree are witnessed
-  gone, and after a signal stop `--stop` or `--doctor` against the driver
-  record it marked released with its locks does the same, each only while
-  the ledger still names that driver. Under the dispatcher, the driver
+  a signal ends writes its own stop, within 10 seconds, once its pass tree is
+  witnessed gone. `drives.ts` `--stop` publishes a person's stop itself, after
+  the driver and its pass tree are witnessed gone. `--stop` or `--doctor`
+  against the driver record the driver marked released with its locks
+  publishes a stop whose own write did not land. Each writes only while the
+  ledger still names that driver. A driver that keeps its locks says so in
+  its ledger, which stays `running`. Under the dispatcher, the driver
   records Claude Code session ids at spawn and Codex session ids when they
   appear in startup output, for review and repair passes. These passes persist
   acquisition-bound process observations before spawning. After an abrupt
@@ -776,8 +778,8 @@ once every driver of a PR runs a plugin version that reads the ledger: an
 older driver writes no heartbeat and reads no claim.
 
 Do not stop a driver that is making progress; take over one that is `WEDGED`
-or dead, or another clone's whose ledger heartbeat is past the lease window,
-with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
+or dead, or another clone's whose ledger heartbeat is past the lease window or whose
+run this host shows ended, with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
 that takeover itself for a drive whose ledger heartbeat is past the lease
 window and whose holder this clone's doctor reads `WEDGED` or `DEAD`,
 whoever armed it. Never drive beside a driver whose claim is newer than

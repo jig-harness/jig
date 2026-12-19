@@ -90,6 +90,8 @@ const driver = JSON.parse(process.env.DRIVE_PR_LEDGER_DRIVER);
 const refresh = async () => JSON.stringify(await m.refreshHeartbeat("999", await resolveStateDir(), driver));
 const forge = ${JSON.stringify(forge.dir)};
 const heartbeat = () => fs.readFileSync(forge + "/comments.json", "utf8").match(/heartbeat\\\\":\\\\"([^\\\\]+)/)?.[1];
+const pause = (name) => fs.writeFileSync(forge + "/" + name, "");
+const resume = (name) => fs.rmSync(forge + "/" + name);
 const until = async (what, met) => { const end = Date.now() + 20_000; while (!met()) { if (Date.now() > end) throw new Error("never: " + what); await Bun.sleep(5); } };
 ${body}`;
   const proc = Bun.spawn([process.execPath, "-e", code], {
@@ -184,18 +186,21 @@ describe("the beat's timer", () => {
     const forge = onForge(running());
     const r = await probe(
       forge,
-      `const beat = startLedgerBeat("999", async () => {}, { beatMs: 20, tickMs: 5 });
+      `const started = []; const cleared = [];
+const { setInterval: set, clearInterval: clear } = globalThis;
+globalThis.setInterval = (...args) => { const t = set(...args); started.push(t); return t; };
+globalThis.clearInterval = (t) => { cleared.push(t); clear(t); };
+const beat = startLedgerBeat("999", async () => 0, { beatMs: 20, tickMs: 5 });
+const [timer] = started;
 const first = heartbeat();
 // One wait of the driver's own, however long: nothing in it asks for a beat.
 let second;
 await until("two beats", () => { const now = heartbeat(); if (now !== first && second === undefined) second = now; return second !== undefined && now !== second; });
 await beat.stop();
-const last = heartbeat();
-await Bun.sleep(200);
-console.log("STILL " + (heartbeat() === last));`,
+console.log("CLEARED " + cleared.includes(timer));`,
     );
     expectSpawnExit(r, 0);
-    expect(r.stdout).toContain("STILL true");
+    expect(r.stdout).toContain("CLEARED true");
     expect(ledgerOn(forge).generation).toBe(3);
   }, 60_000);
 
@@ -204,7 +209,7 @@ console.log("STILL " + (heartbeat() === last));`,
     writeFileSync(join(forge.dir, "fail-patch"), "");
     const r = await probe(
       forge,
-      `const beat = startLedgerBeat("999", async () => {}, { beatMs: 20, tickMs: 5, retryMs: 20 });
+      `const beat = startLedgerBeat("999", async () => 0, { beatMs: 20, tickMs: 5, retryMs: 20 });
 const tried = () => fs.readFileSync(forge + "/calls.log", "utf8").split("PATCH").length - 1;
 await until("two refused beats", () => tried() >= 2);
 fs.rmSync(forge + "/fail-patch");
@@ -216,12 +221,48 @@ await beat.stop();`,
     expect(r.stderr.match(/heartbeat is renewed again/g)).toHaveLength(1);
   }, 60_000);
 
+  it("reports a beat the ledger no longer takes, and never calls it renewed", async () => {
+    const forge = onForge(running({ state: "stopped", exit: 8 }));
+    const r = await probe(
+      forge,
+      `const beat = startLedgerBeat("999", async () => 0, { beatMs: 20, tickMs: 5, retryMs: 20 });
+const listed = () => fs.readFileSync(forge + "/calls.log", "utf8").split("/comments").length - 1;
+await until("two refused beats", () => listed() >= 2);
+await beat.stop();`,
+    );
+    expectSpawnExit(r, 0);
+    expect(
+      r.stderr.match(/not renewed \(the ledger says this driver stopped\)/g),
+    ).toHaveLength(1);
+    expect(r.stderr).not.toContain("is renewed again");
+    expect(patches(forge)).toEqual([]);
+  }, 60_000);
+
+  it("lets a beat that shutdown overtakes finish, so stopping it never hangs", async () => {
+    const forge = onForge(running());
+    const r = await probe(
+      forge,
+      `const { beginShutdown } = await import(${JSON.stringify(join(SCRIPTS, "../../../shared/cleanup.ts"))});
+pause("pause-patch");
+const beat = startLedgerBeat("999", async () => 0, { beatMs: 20, tickMs: 5 });
+await until("a beat in flight", () => fs.existsSync(forge + "/patch-waiting"));
+beginShutdown();
+resume("pause-patch");
+let stopped = false;
+void beat.stop().then(() => { stopped = true; });
+await until("the beat's end", () => stopped);
+console.log("ENDED"); process.exit(0);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain("ENDED");
+  }, 60_000);
+
   it("publishes the whole ledger for a driver whose first write did not land", async () => {
     const forge = fakeForge([], { login: "drive-bot" });
     const r = await probe(
       forge,
       `let published = 0;
-const beat = startLedgerBeat("999", async () => { published++; }, { beatMs: 20, tickMs: 5, retryMs: 20 });
+const beat = startLedgerBeat("999", async () => { published++; return 0; }, { beatMs: 20, tickMs: 5, retryMs: 20 });
 await until("a publication", () => published > 0);
 await beat.stop();`,
     );
@@ -235,7 +276,7 @@ await beat.stop();`,
     );
     const r = await probe(
       forge,
-      `const beat = startLedgerBeat("999", async () => {}, { beatMs: 20, tickMs: 5 });
+      `const beat = startLedgerBeat("999", async () => 0, { beatMs: 20, tickMs: 5 });
 await until("the takeover", () => driverRuntime.displaced);
 await beat.stop();
 console.log("COMPROMISED " + driverRuntime.compromised);`,
@@ -260,18 +301,19 @@ globalThis.setInterval = (fn, ms, ...rest) => { const t = real(fn, ms, ...rest);
 const { ledgerSettlement } = await import(${module("driver", "ledger-settlement.ts")});
 const settlement = ledgerSettlement("999", [{ dir: "held-lock" }]);
 const [tick] = ticks;
-const calls = () => fs.readFileSync(forge + "/calls.log", "utf8");
 const at = Date.now();
-setSystemTime(new Date(at + ${LEDGER_BEAT_SECONDS * 1000 - 5_000})); tick.fn(); await Bun.sleep(100);
-console.log("EARLY " + JSON.stringify(calls()));
+setSystemTime(new Date(at + ${LEDGER_BEAT_SECONDS * 1000 - 5_000})); tick.fn();
 setSystemTime(new Date(at + ${LEDGER_BEAT_SECONDS * 1000 + 5_000})); tick.fn();
-setSystemTime();
-await until("the beat", () => heartbeat() !== ${JSON.stringify(OLD)});
+while (heartbeat() === ${JSON.stringify(OLD)}) await Bun.sleep(5);
+// Written at the second tick's time: the first, a moment before a beat was due, sent none.
+console.log("AFTER " + (Date.parse(heartbeat()) - at));
 console.log("TICK " + tick.ms);
 process.exit(0);`,
     );
     expectSpawnExit(r, 0);
-    expect(r.stdout).toContain('EARLY ""');
+    expect(Number(/AFTER (\d+)/.exec(r.stdout)?.[1])).toBeGreaterThanOrEqual(
+      LEDGER_BEAT_SECONDS * 1000,
+    );
     const tick = Number(/TICK (\d+)/.exec(r.stdout)?.[1]);
     // A beat may land a tick late and still leaves the window beats to spare.
     expect(LEDGER_BEAT_SECONDS * 1000 + tick).toBeLessThan(

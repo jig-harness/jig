@@ -115,7 +115,7 @@ These rules keep each level whole:
 | A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved where its waiting cache can reuse the report it held | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
 | One host per person has its own dashboard | One view of every host, phone included | Whole, from the first wave |
 | Nobody learns that a host stopped | The silent-host notice | Whole from the claims wave; without a hub, a host's tick can send its own heartbeat to an external monitor ([A stopped host, noticed](#a-stopped-host-noticed)) |
-| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the lapsed lease itself, without waiting for the drive ledger's heartbeat; the hub stops two hosts racing for it. Without a hub, the heartbeat's own lease window, minutes long, admits it |
+| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the lapsed lease itself unless the drive ledger shows a beat since it lapsed, without waiting out the heartbeat's window; the hub stops two hosts racing for it. Without a hub, the heartbeat's own lease window, minutes long, admits it |
 | A dead host's follow-up waits | Named in the stopped-host notice | Partly: a person resumes it, since a follow-up's marker has no takeover path |
 | Pickups run from one host per repository | A claim before the session opens | Partly: best effort; the tracker claim inside `do-item` stays the fence, and the double-claim watch the backstop |
 
@@ -1303,8 +1303,10 @@ The hub's claims sit in front of them:
   exists for a drive alone: its takeover claim. The lapsed lease of the
   drive's host admits that takeover directly, since it already shows the
   host silent; it does not also wait for the ledger's heartbeat to pass its
-  lease window. The heartbeat is the rule where no hub runs, or where the
-  hub has no lease for that host to read. A follow-up's marker has no such path:
+  lease window. A heartbeat renewed since the lease lapsed refuses it: that
+  host is cut off from the hub alone, and the forge's record wins. The drive
+  reads no hub lease until it has a hub client. The heartbeat is the rule
+  where no hub runs, or where the hub has no lease for that host to read. A follow-up's marker has no such path:
   the earlier trusted marker keeps precedence, so a silent host's
   unfinished follow-up is not recovered automatically, and the hub names it
   in the stopped-host notice for a person. A lapsed lease alone never
