@@ -733,6 +733,7 @@ describe("pure eligibility evaluator", () => {
       items: [
         // Execution deadline (pendingOffer expires at NOW + 5_000) is preserved despite longer repo hold.
         pickup("held-with-offer", {
+          evaluationGeneration: 1,
           pendingOffer: {
             offerId: "o1",
             evaluationGeneration: 1,
@@ -869,5 +870,129 @@ describe("pure eligibility evaluator", () => {
         prNumber: 99,
       }),
     ).toContain("acme/a#a2");
+
+    // Incomplete footprints with known overlapping files still refresh when serializedAreas is empty.
+    const incompleteState = {
+      repos: [repo("acme/plain")],
+      items: [
+        pickup("inc", {
+          repo: "acme/plain",
+          footprint: {
+            known: true,
+            incomplete: true,
+            files: ["src/hot.ts"],
+            dirs: [],
+            areas: [],
+          },
+        }),
+        pickup("unrelated", {
+          repo: "acme/plain",
+          footprint: {
+            known: true,
+            incomplete: true,
+            files: ["src/cold.ts"],
+            dirs: [],
+            areas: [],
+          },
+        }),
+      ],
+    };
+    const incAffected = affectedWorkIds(incompleteState, {
+      kind: "pr-changed",
+      repo: "acme/plain",
+      workId: "acme/plain#pr-7",
+      prNumber: 7,
+      footprint: {
+        known: true,
+        files: ["src/hot.ts"],
+        dirs: [],
+        areas: [],
+      },
+    });
+    expect(incAffected).toContain("acme/plain#inc");
+    expect(incAffected).not.toContain("acme/plain#unrelated");
+
+    // Invalid configured globs in affectedWorkIds fail closed by refreshing open repo pickups.
+    const badGlobAffected = affectedWorkIds(
+      {
+        repos: [
+          repo("acme/bad", {
+            serializedAreas: ["schema"],
+            areaGlobs: { schema: ["db/{unclosed"] },
+          }),
+        ],
+        items: [
+          pickup("b1", {
+            repo: "acme/bad",
+            footprint: {
+              known: true,
+              files: ["db/a.sql"],
+              dirs: [],
+              areas: [],
+            },
+          }),
+        ],
+      },
+      {
+        kind: "pr-changed",
+        repo: "acme/bad",
+        workId: "acme/bad#pr-1",
+        prNumber: 1,
+        footprint: { known: true, files: ["db/b.sql"], dirs: [], areas: [] },
+      },
+    );
+    expect(badGlobAffected).toContain("acme/bad#b1");
+  });
+
+  test("alreadyApplied beats stall notice and live activeLease stays active before future stallAtMs", () => {
+    const res = evaluateEligibility({
+      nowMs: NOW,
+      repos: [repo("acme/app")],
+      items: [
+        // Already applied must never emit a stalled notice duty or stalled-waiting.
+        pickup("applied-stalled", {
+          alreadyApplied: true,
+          stall: {
+            idleSinceMs: NOW - 30_000,
+            stalledAfterMs: 10_000,
+            retryAllowed: false,
+          },
+        }),
+        // Live lease with a future stallAtMs remains `active-lease` while surfacing the earlier stall deadline.
+        pickup("leased-pre-stall", {
+          activeLease: {
+            leaseId: "L-2",
+            attempt: 2,
+            expiresAtMs: NOW + 60_000,
+            drainMarginMs: 10_000,
+          },
+          stall: {
+            idleSinceMs: NOW,
+            stalledAfterMs: 15_000,
+            retryAllowed: false,
+          },
+        }),
+      ],
+    });
+    expect(res.duties).toHaveLength(0);
+    const applied = res.waiting.find(
+      (w) => w.workId === "acme/app#applied-stalled",
+    );
+    expect(applied?.status).toBe("active");
+    expect(applied?.reasons).toEqual([{ code: "already-applied" }]);
+
+    const leased = res.waiting.find(
+      (w) => w.workId === "acme/app#leased-pre-stall",
+    );
+    expect(leased?.status).toBe("active");
+    expect(leased?.reasons).toEqual([
+      {
+        code: "active-lease",
+        attempt: 2,
+        releaseAtMs: NOW + 70_000,
+      },
+    ]);
+    expect(leased?.nextDeadlineMs).toBe(NOW + 15_000);
+    expect(res.nextDeadlineMs).toBe(NOW + 15_000);
   });
 });

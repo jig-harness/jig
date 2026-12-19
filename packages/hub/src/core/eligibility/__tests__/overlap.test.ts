@@ -352,5 +352,33 @@ describe("serialized area holds", () => {
       model.settings,
     );
     expect(promotedWait?.promotedMs).toBe(20_000);
+
+    // Malformed globs fail closed consistently in globReachesDir and globsMeet.
+    expect(globReachesDir("packages/hub/{a,b", "packages/hub")).toBe(false);
+    expect(globsMeet("packages/hub/{a,b", "packages/hub/**")).toBe(false);
+
+    // Serialized-area behind ref is deterministic regardless of inFlight array ordering.
+    const inFlightA = inFlight("#10", fp(["packages/hub/src/storage/a.ts"]));
+    const inFlightB = inFlight("#20", fp(["packages/hub/src/storage/b.ts"]));
+    const cand = {
+      workId: "c1",
+      itemIds: ["1"],
+      footprint: fp(["packages/hub/src/storage/c.ts"]),
+      expedited: false,
+    };
+    const holdAB = serialPickupHolds({
+      areas: ["schema"],
+      areaGlobs: globs,
+      candidates: [cand],
+      inFlight: [inFlightA, inFlightB],
+    });
+    const holdBA = serialPickupHolds({
+      areas: ["schema"],
+      areaGlobs: globs,
+      candidates: [cand],
+      inFlight: [inFlightB, inFlightA],
+    });
+    expect(holdAB.get("c1")?.behind).toBe("#10");
+    expect(holdBA.get("c1")?.behind).toBe("#10");
   });
 });

@@ -304,7 +304,11 @@ function computeNextDeadline(input: {
     next = minDeadline(next, item.nextDeadlineMs, input.nowMs);
   }
   for (const repo of input.repos) {
-    if (isRepoHoldActive(repo, input.nowMs)) {
+    if (
+      repo.enrolled &&
+      repo.coordinatorGranted &&
+      isRepoHoldActive(repo, input.nowMs)
+    ) {
       next = minDeadline(next, repo.holdUntilMs, input.nowMs);
     }
   }

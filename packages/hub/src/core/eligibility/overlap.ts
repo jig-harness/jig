@@ -611,14 +611,24 @@ function serialHoldReason(
   return `held: serialized behind ${behind} in ${area}${tail}`;
 }
 
+function smallestRef(work: readonly InFlightWork[]): InFlightWork | undefined {
+  let best: InFlightWork | undefined;
+  for (const w of work) {
+    if (best === undefined || w.ref < best.ref) best = w;
+  }
+  return best;
+}
+
 function areaOccupant(
   area: string,
   work: readonly InFlightWork[],
   model: Pick<OverlapModel, "areaGlobs">,
 ): { readonly ref: string; readonly known: boolean } | null {
-  const reaching = work.find((w) => reachesArea(w.footprint, area, model));
+  const reaching = smallestRef(
+    work.filter((w) => reachesArea(w.footprint, area, model)),
+  );
   if (reaching !== undefined) return { ref: reaching.ref, known: true };
-  const open = work.find((w) => isOpenEnded(w.footprint));
+  const open = smallestRef(work.filter((w) => isOpenEnded(w.footprint)));
   return open === undefined ? null : { ref: open.ref, known: false };
 }
 

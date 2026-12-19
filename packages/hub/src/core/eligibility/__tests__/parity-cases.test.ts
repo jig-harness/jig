@@ -424,6 +424,8 @@ function expectedOutcomeOf(scenario: ParityCase) {
   };
 }
 
+// Pure work-eligibility parity cases. `owner-duties.json` and `release-rerun.json`
+// exercise host owner-duty orchestration and release-rerun authorization (#3532/#3832).
 const PARITY_CASES = [
   "pickup",
   "fresh-startup",

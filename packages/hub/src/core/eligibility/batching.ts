@@ -7,6 +7,7 @@ import {
   combinedFootprint,
   evaluateFootprint,
   type OverlapModel,
+  patienceKeyOf,
 } from "./overlap.ts";
 import {
   type BatchPolicy,
@@ -155,14 +156,30 @@ function isBatchableSize(
   return !ownSizes.includes(normalized);
 }
 
-function isBatchable(candidate: BatchCandidate, policy: BatchPolicy): boolean {
+function isExpeditedCandidate(
+  priority: number | undefined,
+  model?: OverlapModel,
+): boolean {
+  if (priority === undefined || priority <= 1) return true;
+  const expedite = model?.settings.expedite ?? ["urgent"];
+  return expedite.includes(patienceKeyOf(priority));
+}
+
+function isBatchable(
+  candidate: BatchCandidate,
+  policy: BatchPolicy,
+  model?: OverlapModel,
+): boolean {
   if (!policy.enabled || policy.maxItems < 2 || policy.pointBudget <= 0) {
     return false;
   }
-  if (candidate.batchAllowed === false || candidate.relaunch === true) {
+  if (
+    candidate.batchAllowed === false ||
+    candidate.relaunch === true ||
+    isExpeditedCandidate(candidate.priority, model)
+  ) {
     return false;
   }
-  if (candidate.priority === undefined || candidate.priority <= 1) return false;
   return (
     isBatchableSize(candidate.size, policy) &&
     !hasSoloFlag(candidate.labels, policy)
@@ -241,6 +258,31 @@ function soloGroup(candidate: BatchCandidate): BatchGroup {
   };
 }
 
+function selectContiguousMembers(
+  run: readonly BatchCandidate[],
+  policy: BatchPolicy,
+): BatchCandidate[] {
+  const costOf = (c: BatchCandidate) =>
+    policy.sizePoints[c.size?.toLowerCase() ?? ""];
+  const leadIndex = run.findIndex((c) => {
+    const cost = costOf(c);
+    return cost !== undefined && cost <= policy.pointBudget;
+  });
+  if (leadIndex < 0) return [];
+  const lead = run[leadIndex] as BatchCandidate;
+  let points = costOf(lead) as number;
+  const members: BatchCandidate[] = [lead];
+  for (let i = leadIndex + 1; i < run.length; i++) {
+    if (members.length >= policy.maxItems) break;
+    const next = run[i] as BatchCandidate;
+    const cost = costOf(next);
+    if (cost === undefined || points + cost > policy.pointBudget) break;
+    points += cost;
+    members.push(next);
+  }
+  return members;
+}
+
 function bucketCandidates(
   candidates: readonly BatchCandidate[],
   context: BatchingContext,
@@ -248,7 +290,7 @@ function bucketCandidates(
   const { policy, inFlight, overlapModel } = context;
   const buckets = new Map<string, BatchCandidate[]>();
   for (const candidate of candidates) {
-    if (!isBatchable(candidate, policy)) continue;
+    if (!isBatchable(candidate, policy, overlapModel)) continue;
     const area = singleAreaOf(candidate.areas);
     if (area === null) continue;
     const bucket =
@@ -308,14 +350,11 @@ export function batchPickups(
   const batchedByLead = new Map<string, BatchGroup>();
   const absorbed = new Set<string>();
   for (const group of buckets.values()) {
-    const members = selectBatchMembers(
-      group,
-      context.policy,
-      context.overlapModel,
-    );
     const runs = context.enforceOrderContiguity
-      ? splitNonContiguous(members, rankIndex)
-      : [members];
+      ? splitNonContiguous(group, rankIndex).map((run) =>
+          selectContiguousMembers(run, context.policy),
+        )
+      : [selectBatchMembers(group, context.policy, context.overlapModel)];
     for (const run of runs) {
       if (run.length < 2) continue;
       const lead = run[0] as BatchCandidate;

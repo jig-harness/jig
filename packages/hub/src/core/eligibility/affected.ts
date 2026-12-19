@@ -1,6 +1,7 @@
 // Scope: targeted incremental refresh and monotonic evaluation-generation
 // fencing for the pure eligibility evaluator. A single source event refreshes
 // only the affected work items instead of sweeping every repository.
+import { globProblem } from "./glob.ts";
 import {
   createOverlapModel,
   evaluateFootprint,
@@ -88,6 +89,44 @@ function repoWorkIds(items: readonly WorkItemState[], repo: string): string[] {
   return items.filter((item) => item.repo === repo).map((item) => item.workId);
 }
 
+function hasInvalidRepoGlobs(repoState: RepoState | undefined): boolean {
+  if (repoState === undefined) return false;
+  if ((repoState.serializedUndecidedReason ?? null) !== null) return true;
+  for (const globs of Object.values(repoState.areaGlobs ?? {})) {
+    if (globs.some((g) => globProblem(g) !== null)) return true;
+  }
+  return (repoState.overlap?.ignore ?? []).some((g) => globProblem(g) !== null);
+}
+
+function openRepoPickupIds(
+  items: readonly WorkItemState[],
+  repo: string,
+): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    if (
+      item.repo === repo &&
+      item.actionKind === "pickup" &&
+      item.state !== "done"
+    ) {
+      out.push(item.workId);
+    }
+  }
+  return out;
+}
+
+function reachesSharedSerializedArea(
+  fp: Footprint,
+  changedFp: Footprint,
+  serializedAreas: readonly string[],
+  model: OverlapModel,
+): boolean {
+  return serializedAreas.some(
+    (area) =>
+      reachesArea(fp, area, model) && reachesArea(changedFp, area, model),
+  );
+}
+
 function footprintImpactsItem(
   item: WorkItemState,
   changedFp: Footprint,
@@ -97,14 +136,18 @@ function footprintImpactsItem(
 ): boolean {
   if (item.actionKind !== "pickup" || item.state === "done") return false;
   const fp = item.footprint ?? UNKNOWN_FOOTPRINT;
-  if (isOpenEndedFootprint(fp) || isOpenEndedFootprint(changedFp)) {
-    return serializedAreas.length > 0;
+  if (
+    serializedAreas.length > 0 &&
+    (isOpenEndedFootprint(fp) || isOpenEndedFootprint(changedFp))
+  ) {
+    return true;
   }
+  if (!fp.known || !changedFp.known) return false;
   const ev = evaluateFootprint(fp, probe, model);
-  if (ev.cost > 0 || ev.bound !== null) return true;
-  return serializedAreas.some(
-    (area) =>
-      reachesArea(fp, area, model) && reachesArea(changedFp, area, model),
+  return (
+    ev.shares.length > 0 ||
+    ev.bound !== null ||
+    reachesSharedSerializedArea(fp, changedFp, serializedAreas, model)
   );
 }
 
@@ -124,6 +167,10 @@ function sameRepoAffectedByFootprint(
   seedWorkId: string,
 ): string[] {
   const affected = new Set<string>([seedWorkId]);
+  if (hasInvalidRepoGlobs(repoState)) {
+    for (const id of openRepoPickupIds(items, repo)) affected.add(id);
+    return [...affected];
+  }
   const serializedAreas = repoState?.serializedAreas ?? [];
   if (changedFp === undefined && serializedAreas.length === 0) {
     return [...affected];
@@ -140,9 +187,12 @@ function sameRepoAffectedByFootprint(
     },
   ];
   for (const item of items) {
-    if (item.repo !== repo) continue;
-    if (footprintImpactsItem(item, effectiveFp, probe, serializedAreas, model))
+    if (
+      item.repo === repo &&
+      footprintImpactsItem(item, effectiveFp, probe, serializedAreas, model)
+    ) {
       affected.add(item.workId);
+    }
   }
   return [...affected];
 }
@@ -156,18 +206,18 @@ function isEvaluatedOverlapDue(
   const model = modelForRepo(repoState);
   const key = patienceKeyOf(item.priority);
   if (model.settings.expedite.includes(key)) return false;
+  if (
+    wait.tier3SinceMs !== null &&
+    nowMs - wait.tier3SinceMs > model.settings.boundPatienceMs
+  ) {
+    return true;
+  }
   const ev = evaluateFootprint(
     item.footprint ?? UNKNOWN_FOOTPRINT,
     repoState?.inFlight ?? [],
     model,
   );
-  if (ev.bound !== null) {
-    return (
-      wait.tier3SinceMs !== null &&
-      nowMs - wait.tier3SinceMs > model.settings.boundPatienceMs
-    );
-  }
-  if (ev.cost <= 0) return false;
+  if (ev.bound !== null || ev.cost <= 0) return false;
   const patienceEnd = Math.ceil(
     wait.sinceMs + model.settings.patienceMs[key] * ev.cost,
   );
@@ -253,6 +303,7 @@ function deadlineDueWorkIds(
   const expiredRepos = expiredRepoHoldRepos(state.repos, nowMs);
 
   for (const item of state.items) {
+    if (item.state === "done") continue;
     if (
       expiredRepos.has(item.repo) ||
       isItemDeadlineDue(

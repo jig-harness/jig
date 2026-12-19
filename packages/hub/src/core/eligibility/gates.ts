@@ -182,20 +182,31 @@ function controlAndHoldReasons(
   return { reasons, deadline };
 }
 
+function canEmitDecisionDuty(
+  item: WorkItemState,
+  repo: RepoState | undefined,
+  hasAuthorityBlocker: boolean,
+  ctx: GateContext,
+): boolean {
+  if (hasAuthorityBlocker || repo?.stopped === true || item.stopped === true)
+    return false;
+  return (
+    ctx.hubUp &&
+    ctx.fleetState === "running" &&
+    item.questionAlreadyAsked !== true
+  );
+}
+
 function pendingDecisionGate(
   item: WorkItemState,
+  repo: RepoState | undefined,
   hasAuthorityBlocker: boolean,
   ctx: GateContext,
 ): { readonly reason?: WaitReason; readonly duty?: EligibleDutyOffer } {
   if (item.question === undefined || item.answer !== undefined) return {};
   const question = item.question;
   const reason: WaitReason = { code: "decision-pending", question };
-  if (
-    hasAuthorityBlocker ||
-    !ctx.hubUp ||
-    ctx.fleetState !== "running" ||
-    item.questionAlreadyAsked === true
-  ) {
+  if (!canEmitDecisionDuty(item, repo, hasAuthorityBlocker, ctx)) {
     return { reason };
   }
   return {
@@ -248,6 +259,16 @@ function availabilityReasons(
   return [];
 }
 
+function isCurrentPendingOffer(item: WorkItemState, nowMs: number): boolean {
+  const offer = item.pendingOffer;
+  if (offer === undefined) return false;
+  return (
+    offer.evaluationGeneration === item.evaluationGeneration &&
+    offer.evidenceRevision === effectiveEvidenceRevisionOf(item) &&
+    offer.expiresAtMs > nowMs
+  );
+}
+
 /** Collect execution-side future deadlines even when an earlier gate holds the item. */
 function executionDeadlinesOf(
   item: WorkItemState,
@@ -262,7 +283,10 @@ function executionDeadlinesOf(
       ctx.nowMs,
     );
   }
-  if (item.pendingOffer !== undefined) {
+  if (
+    isCurrentPendingOffer(item, ctx.nowMs) &&
+    item.pendingOffer !== undefined
+  ) {
     deadline = minDeadline(deadline, item.pendingOffer.expiresAtMs, ctx.nowMs);
   }
   if (item.actionKind === "pickup" && item.stall !== undefined) {
@@ -275,26 +299,22 @@ function executionDeadlinesOf(
   return deadline;
 }
 
-function evaluateStallGate(
+function pickupStallAtMs(item: WorkItemState): number | null {
+  if (item.actionKind !== "pickup" || item.stall === undefined) return null;
+  return item.stall.idleSinceMs + item.stall.stalledAfterMs;
+}
+
+function evaluateTriggeredStallGate(
   item: WorkItemState,
   attempt: number,
   deadline: number | null,
   ctx: GateContext,
 ): GateOutcome | null {
-  if (item.actionKind !== "pickup" || item.stall === undefined) return null;
-  const stallAtMs = item.stall.idleSinceMs + item.stall.stalledAfterMs;
-  if (ctx.nowMs < stallAtMs) {
-    return {
-      eligible: false,
-      status: "waiting",
-      reasons: [{ code: "stalled-waiting", stallAtMs }],
-      nextDeadlineMs: minDeadline(deadline, stallAtMs, ctx.nowMs),
-      attempt,
-    };
-  }
-  if (item.stall.retryAllowed) return null;
+  const stallAtMs = pickupStallAtMs(item);
+  if (stallAtMs === null || ctx.nowMs < stallAtMs || item.stall?.retryAllowed)
+    return null;
   const duty: EligibleDutyOffer | undefined =
-    item.stall.noticeAlreadySent === true
+    item.stall?.noticeAlreadySent === true
       ? undefined
       : {
           workId: item.workId,
@@ -321,6 +341,23 @@ function evaluateStallGate(
   };
 }
 
+function evaluatePendingStallGate(
+  item: WorkItemState,
+  attempt: number,
+  deadline: number | null,
+  ctx: GateContext,
+): GateOutcome | null {
+  const stallAtMs = pickupStallAtMs(item);
+  if (stallAtMs === null || ctx.nowMs >= stallAtMs) return null;
+  return {
+    eligible: false,
+    status: "waiting",
+    reasons: [{ code: "stalled-waiting", stallAtMs }],
+    nextDeadlineMs: minDeadline(deadline, stallAtMs, ctx.nowMs),
+    attempt,
+  };
+}
+
 function isStalledRetryDue(item: WorkItemState, nowMs: number): boolean {
   return (
     item.actionKind === "pickup" &&
@@ -336,15 +373,6 @@ function evaluateLeaseOrOfferGate(
   deadline: number | null,
   ctx: GateContext,
 ): GateOutcome | null {
-  if (item.alreadyApplied === true) {
-    return {
-      eligible: false,
-      status: "active",
-      reasons: [{ code: "already-applied" }],
-      nextDeadlineMs: deadline,
-      attempt,
-    };
-  }
   if (item.activeLease !== undefined && !isStalledRetryDue(item, ctx.nowMs)) {
     const drain = item.activeLease.drainMarginMs ?? ctx.defaultDrainMarginMs;
     const releaseAtMs = item.activeLease.expiresAtMs + drain;
@@ -364,12 +392,9 @@ function evaluateLeaseOrOfferGate(
       };
     }
   }
-  const effectiveRev = effectiveEvidenceRevisionOf(item);
   if (
-    item.pendingOffer !== undefined &&
-    item.pendingOffer.evaluationGeneration === item.evaluationGeneration &&
-    item.pendingOffer.evidenceRevision === effectiveRev &&
-    item.pendingOffer.expiresAtMs > ctx.nowMs
+    isCurrentPendingOffer(item, ctx.nowMs) &&
+    item.pendingOffer !== undefined
   ) {
     return {
       eligible: false,
@@ -392,18 +417,12 @@ function evaluateLeaseOrOfferGate(
   return null;
 }
 
-function evaluateReadyExecutionGates(
+function evaluateBudgetOrExclusivityGate(
   item: WorkItemState,
   heldMap: ReadonlyMap<string, string>,
   attempt: number,
   deadline: number | null,
-  ctx: GateContext,
-): GateOutcome {
-  // Check stall before lease so a claimed pickup's stall deadline/notice is never shadowed by a live lease.
-  const stallOutcome = evaluateStallGate(item, attempt, deadline, ctx);
-  if (stallOutcome !== null) return stallOutcome;
-  const activeOutcome = evaluateLeaseOrOfferGate(item, attempt, deadline, ctx);
-  if (activeOutcome !== null) return activeOutcome;
+): GateOutcome | null {
   if (item.remainingAttempts !== undefined && item.remainingAttempts <= 0) {
     return {
       eligible: false,
@@ -425,6 +444,32 @@ function evaluateReadyExecutionGates(
       };
     }
   }
+  return null;
+}
+
+function evaluateReadyExecutionGates(
+  item: WorkItemState,
+  heldMap: ReadonlyMap<string, string>,
+  attempt: number,
+  deadline: number | null,
+  ctx: GateContext,
+): GateOutcome {
+  if (item.alreadyApplied === true) {
+    return {
+      eligible: false,
+      status: "active",
+      reasons: [{ code: "already-applied" }],
+      nextDeadlineMs: deadline,
+      attempt,
+    };
+  }
+  // Already-stalled pickups take precedence over live leases; future stall timers defer to an active lease.
+  const activeOutcome =
+    evaluateTriggeredStallGate(item, attempt, deadline, ctx) ??
+    evaluateLeaseOrOfferGate(item, attempt, deadline, ctx) ??
+    evaluatePendingStallGate(item, attempt, deadline, ctx) ??
+    evaluateBudgetOrExclusivityGate(item, heldMap, attempt, deadline);
+  if (activeOutcome !== null) return activeOutcome;
   return {
     eligible: true,
     status: "waiting",
@@ -525,7 +570,7 @@ export function evaluateBaseGates(
     executionDeadlinesOf(item, ctx),
     ctx.nowMs,
   );
-  const decision = pendingDecisionGate(item, auth.length > 0, ctx);
+  const decision = pendingDecisionGate(item, repo, auth.length > 0, ctx);
   const reasons = collectPreExecutionReasons(
     item,
     repo,

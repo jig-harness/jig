@@ -259,6 +259,7 @@ function singleGlobReachesDir(glob: string, cleanDir: string): boolean {
 
 /** Whether `glob` can match a path under `dir` (a directory without trailing `/`). */
 export function globReachesDir(glob: string, dir: string): boolean {
+  if (globProblem(glob) !== null) return false;
   const cleanDir = bareDir(dir);
   if (cleanDir === "") return true;
   return expandTopLevelBraces(glob).some((branch) =>
@@ -268,6 +269,7 @@ export function globReachesDir(glob: string, dir: string): boolean {
 
 /** Whether two globs can match at least one common path. */
 export function globsMeet(a: string, b: string): boolean {
+  if (globProblem(a) !== null || globProblem(b) !== null) return false;
   if (!WILDCARD_RE.test(a)) return a === b || matchesGlob(a, b);
   if (!WILDCARD_RE.test(b)) return matchesGlob(b, a);
   return expandTopLevelBraces(a).some((ba) =>
