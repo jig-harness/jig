@@ -289,7 +289,9 @@ pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
 drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. A release clears the holds and stops recorded for that work.
+an offer under another ID is not blocked. Nor does it interrupt work that is
+already running: the Hub does not send hosts the `work.stopped` signal yet. A
+release clears the holds and stops recorded for that work.
 A wider control, such as an administrator's stop on the work's target, stays
 in force.
 A retry spends one unit of the budget that claims also spend, so a retry that

@@ -251,8 +251,15 @@ test("private MCP permits only generated tools and rejects personal writes by se
       tokens.mcp,
     );
     const body = (await listed.json()) as {
-      result: { tools: { name: string; inputSchema: unknown }[] };
+      result: {
+        tools: { name: string; description: string; inputSchema: unknown }[];
+      };
     };
+    // No host is told to stop yet, so neither tool may read as if it were.
+    for (const name of ["hub_work_hold", "hub_work_stop"])
+      expect(
+        body.result.tools.find((item) => item.name === name)?.description,
+      ).toContain("does not interrupt work that is already running");
     expect(
       body.result.tools.find((item) => item.name === "hub_work_retry")
         ?.inputSchema,
