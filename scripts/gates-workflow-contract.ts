@@ -4,25 +4,34 @@ export type SuiteContract = {
   if?: string;
   needs?: string;
   stepIf?: string;
-  /** Additional step env variables required and allowed beyond nightly baseline env. */
+  /** Additional step env variables allowed (and required to match) beyond nightly baseline env. */
   stepEnv?: Record<string, RegExp>;
+  /** The runner the job must name, where the suite needs one platform. */
+  runsOn?: string;
   /** Whether the suite may set the nightly's baseline environment: only a nightly contract does. */
   nightly?: boolean;
 };
 
-// On pull requests the drive-pr suite runs when its
-// area is affected, the CI hold is off and the event is not another label's,
-// after the job that resolves the areas; every night they run unconditionally.
+// On pull requests the drive-pr and procedures suites run when their area is
+// affected, the CI hold is off and the event is not another label's, after the
+// job that resolves the areas; every night they run unconditionally.
 // The website's suite runs in the gate-set job, which runs whenever the hold
 // is off and the event is not another label's, as a step selected by the
 // website area and run in the one matrix leg that takes the checks part, so
 // no other leg repeats it.
 export const DRIVE_PR_AREA = `contains(needs.areas.outputs.areas, '"drive-pr"')`;
+const PROCEDURES_AREA = `contains(needs.areas.outputs.areas, '"tools-procedures"')`;
 const NOT_HELD = `!contains(github.event.pull_request.labels.*.name, 'ci:hold')`;
 const NOT_A_MIRROR = `!(github.event.label.name && github.event.label.name != 'ci:hold')`;
 export const PR_SUITE: SuiteContract = {
   needs: "areas",
   if: `\${{ ${DRIVE_PR_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+};
+const PR_PROCEDURES_SUITE: SuiteContract = {
+  needs: "areas",
+  if: `\${{ ${PROCEDURES_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+  stepEnv: { JIG_REQUIRE_CONFINEMENT: /^1$/ },
+  runsOn: "ubuntu-latest",
 };
 // The gate-set job's legs are the matrix the change-area resolution writes
 // (scripts/area-validation.ts), which always holds the checks leg.
@@ -35,6 +44,14 @@ const PR_WEBSITE_SUITE: SuiteContract = {
 };
 
 export type WorkflowContract = SuiteContract & { on: unknown };
+
+/** Whether `job` runs on the runner `contract` requires, where it names one. */
+export function runnerAllowed(
+  job: Record<string, unknown>,
+  contract: SuiteContract,
+): boolean {
+  return contract.runsOn === undefined || job["runs-on"] === contract.runsOn;
+}
 
 /** A job's strategy, as the nightly matrix jobs name their platform rows. */
 export type MatrixJob = {
@@ -78,6 +95,10 @@ export function suiteRunner(
     return workflow === "gates.yml"
       ? [gateJob, { ...PR_WEBSITE_SUITE, on }]
       : ["website", { on, nightly: true }];
+  if (suite === "tools/procedures/**")
+    return workflow === "gates.yml"
+      ? ["procedures-suite", { ...PR_PROCEDURES_SUITE, on }]
+      : ["procedures-suite", { on, nightly: true, runsOn: "macos-latest" }];
   return workflow === "gates.yml"
     ? ["drive-pr-suite", { ...PR_SUITE, on }]
     : ["drive-pr-suite", { on, nightly: true }];
@@ -118,7 +139,7 @@ const AUDIT_STEP_ENV: Record<string, RegExp> = {
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
   JIG_SELECTION_AUDIT_PRODUCER:
-    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(' \{0\}', matrix\.shard\) \|\| '' \}\}\)|formal proofs \(linux\)|packages \(linux\))$/,
+    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(' \{0\}', matrix\.shard\) \|\| '' \}\}\)|formal proofs \(linux\)|procedures suite \(linux\)|packages \(linux\))$/,
 };
 export function nightlyEnvAllowed(
   env: unknown,

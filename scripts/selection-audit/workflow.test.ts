@@ -141,6 +141,7 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   for (const id of [
     "gate-set",
     "drive-pr-suite",
+    "procedures-suite",
     "formal-proofs",
     "packages",
   ]) {
@@ -149,6 +150,8 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
       id,
       named: true,
     });
+    expect(auditJob?.needs).toContain(id);
+    expect(downloadStep?.if).toContain(`needs.${id}.result == 'failure'`);
     expectRecordSteps(wf, id, name ?? "");
   }
 });

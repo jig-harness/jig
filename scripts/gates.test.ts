@@ -28,11 +28,12 @@ import {
   PR_SUITE,
   PR_TRIGGERS,
   nightlyEnvAllowed,
+  runnerAllowed,
   runsEveryShard,
   type SuiteContract,
   suiteRunner,
-  type WorkflowContract,
   WEBSITE_STEP,
+  type WorkflowContract,
 } from "./gates-workflow-contract.ts";
 
 // Filter after merging overrides, including Windows' case-insensitive spelling.
@@ -1219,7 +1220,8 @@ const onlyKeys = (value: object, allowed: Set<string>) =>
 function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
   if (
     !onlyKeys(job, SUITE_JOB_KEYS) ||
-    !nightlyEnvAllowed(job.env, "job", contract.nightly)
+    !nightlyEnvAllowed(job.env, "job", contract.nightly) ||
+    !runnerAllowed(job, contract)
   )
     return false;
   if (job.if !== contract.if || job.needs !== contract.needs) return false;
@@ -1604,6 +1606,7 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     "areas",
     "gate-set",
     "drive-pr-suite",
+    "procedures-suite",
     "formal-proofs",
     "packages",
     "mirror-runner",
