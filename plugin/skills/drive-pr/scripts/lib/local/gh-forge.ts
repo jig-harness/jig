@@ -1,0 +1,258 @@
+/**
+ * The level-1 loop's forge over `gh` and `git`, with the person's own
+ * credentials. Every `gh` call goes through `ghCall` (its deadline and the
+ * forge hold), and the one remote `git` call, the push, carries its own
+ * deadline and a lease on the branch's expected head.
+ *
+ * One read costs two requests: `gh pr view` (GraphQL) for the pull request
+ * and its checks, and one GraphQL query for its first 100 review threads. The
+ * drive ledger is read and written by the kept ledger client
+ * (`../state/ledger-forge.ts`), with its trust and write-race rules.
+ */
+import { isRecord } from "../../../../../shared/guards.ts";
+import { parseMs } from "../../../../../shared/time.ts";
+import { ghCall, git } from "../proc.ts";
+import {
+  readLedgerSnapshot,
+  readLogin,
+  writeLedger,
+} from "../state/ledger-forge.ts";
+import type {
+  FailedCheck,
+  Forge,
+  ForgeRead,
+  ForgeWrite,
+  Mergeable,
+  PrView,
+  ReviewThread,
+} from "./forge.ts";
+
+const GH_TIMEOUT_SEC = 60;
+const PUSH_TIMEOUT_SEC = 120;
+const FAILED = new Set([
+  "FAILURE",
+  "TIMED_OUT",
+  "CANCELLED",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+  "ERROR",
+]);
+
+const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:50){totalCount nodes{author{login} body createdAt}}}}}}}`;
+const REPLY_MUTATION = `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}`;
+const RESOLVE_MUTATION = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`;
+
+type GhAnswer = { ok: true; value: unknown } | { ok: false; reason: string };
+
+/** One `gh` call's JSON answer (`null` for an empty one), or why there is none. */
+async function ghJson(args: string[], stdin?: string): Promise<GhAnswer> {
+  const r = await ghCall(args, {
+    timeoutSec: GH_TIMEOUT_SEC,
+    ...(stdin === undefined ? {} : { stdin }),
+  });
+  const what = `gh ${args.slice(0, 2).join(" ")}`;
+  if (r.code !== 0)
+    return { ok: false, reason: `${what}: ${r.stderrTail.trim()}` };
+  if (r.stdout.trim() === "") return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(r.stdout) as unknown };
+  } catch (error) {
+    return { ok: false, reason: `${what} answered no JSON: ${String(error)}` };
+  }
+}
+
+async function ghWrite(args: string[], stdin?: string): Promise<ForgeWrite> {
+  const r = await ghJson(args, stdin);
+  return r.ok ? { ok: true } : r;
+}
+
+/** One check of the rollup: pending, failed (with its run), or neither. */
+function classify(c: Record<string, unknown>): "pending" | FailedCheck | null {
+  const name = String(c.name ?? c.context ?? "check").slice(0, 128);
+  const outcome = String(c.conclusion ?? c.state ?? "");
+  const done = c.status === undefined || c.status === "COMPLETED";
+  if (!done || outcome === "PENDING" || outcome === "EXPECTED")
+    return "pending";
+  if (!FAILED.has(outcome)) return null;
+  const url = String(c.detailsUrl ?? c.targetUrl ?? "");
+  const run = /\/actions\/runs\/(\d+)/.exec(url)?.[1];
+  return {
+    checkName: name,
+    provider: run === undefined ? "custom" : "github-actions",
+    runId: run ?? (name.replace(/[^A-Za-z0-9._-]/g, "-") || "check"),
+    runAttempt: 1,
+  };
+}
+
+function checksOf(rollup: unknown): {
+  failed: FailedCheck[];
+  pending: string[];
+} {
+  const failed: FailedCheck[] = [];
+  const pending: string[] = [];
+  for (const c of Array.isArray(rollup) ? rollup.filter(isRecord) : []) {
+    const kind = classify(c);
+    if (kind === "pending")
+      pending.push(String(c.name ?? c.context ?? "check").slice(0, 128));
+    else if (kind !== null) failed.push(kind);
+  }
+  return { failed, pending };
+}
+
+function threadsOf(data: unknown): ReviewThread[] {
+  const nodes = (
+    data as {
+      data?: {
+        repository?: {
+          pullRequest?: { reviewThreads?: { nodes?: unknown[] } };
+        };
+      };
+    }
+  )?.data?.repository?.pullRequest?.reviewThreads?.nodes;
+  return (Array.isArray(nodes) ? nodes : []).flatMap((t) => {
+    if (!isRecord(t) || t.isResolved === true || typeof t.id !== "string")
+      return [];
+    const comments = isRecord(t.comments) ? t.comments : {};
+    const list = Array.isArray(comments.nodes) ? comments.nodes : [];
+    return [
+      {
+        threadId: t.id,
+        threadRevision: Math.max(1, Number(comments.totalCount) || list.length),
+        ...(typeof t.path === "string" ? { path: t.path } : {}),
+        line: typeof t.line === "number" ? t.line : null,
+        comments: list.filter(isRecord).map((c) => ({
+          author: String(isRecord(c.author) ? c.author.login : "ghost"),
+          body: String(c.body ?? "").slice(0, 8192) || "(empty)",
+          createdAtMs: Math.max(0, parseMs(String(c.createdAt)) || 0),
+        })),
+      },
+    ];
+  });
+}
+
+const STATES = new Set(["OPEN", "CLOSED", "MERGED"]);
+const MERGEABLE = new Set(["MERGEABLE", "CONFLICTING", "UNKNOWN"]);
+
+function viewOf(
+  view: Record<string, unknown>,
+  slug: string,
+  pr: number,
+  threads: unknown,
+): PrView {
+  const checks = checksOf(view.statusCheckRollup);
+  const state = String(view.state);
+  const mergeable = String(view.mergeable);
+  return {
+    // An unrecognised state reads as closed: the loop stops rather than acts.
+    state: STATES.has(state) ? (state as PrView["state"]) : "CLOSED",
+    repo: slug.toLowerCase(),
+    number: pr,
+    branch: String(view.headRefName),
+    headSha: String(view.headRefOid),
+    baseSha: String(view.baseRefOid),
+    mergeable: MERGEABLE.has(mergeable) ? (mergeable as Mergeable) : "UNKNOWN",
+    failedChecks: checks.failed,
+    pendingChecks: checks.pending,
+    threads: threadsOf(threads),
+    ...(typeof view.title === "string" && view.title !== ""
+      ? { title: view.title }
+      : {}),
+  };
+}
+
+/** The forge of the repository the current directory belongs to. */
+export async function ghForge(): Promise<Forge> {
+  const r = await ghCall(
+    ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+    { timeoutSec: GH_TIMEOUT_SEC },
+  );
+  const slug = r.code === 0 ? r.stdout.trim() : "";
+  const [owner = "", name = ""] = slug.split("/");
+  let login: string | null | undefined;
+  const me = async (): Promise<string | null> => {
+    if (login === undefined) {
+      const read = await readLogin(GH_TIMEOUT_SEC);
+      login = read.ok ? read.value : null;
+    }
+    return login;
+  };
+
+  return {
+    async read(pr): Promise<ForgeRead> {
+      const view = await ghJson([
+        "pr",
+        "view",
+        String(pr),
+        "--json",
+        "state,headRefOid,baseRefOid,headRefName,mergeable,statusCheckRollup,title",
+      ]);
+      if (!view.ok) return view;
+      if (!isRecord(view.value))
+        return { ok: false, reason: "gh pr view answered no object" };
+      const threads = await ghJson([
+        "api",
+        "graphql",
+        "-f",
+        `query=${THREADS_QUERY}`,
+        "-F",
+        `owner=${owner}`,
+        "-F",
+        `name=${name}`,
+        "-F",
+        `n=${pr}`,
+      ]);
+      if (!threads.ok) return threads;
+      return { ok: true, view: viewOf(view.value, slug, pr, threads.value) };
+    },
+    async ledgerGeneration(pr) {
+      const snapshot = await readLedgerSnapshot(String(pr), await me());
+      return typeof snapshot === "string" ? 0 : snapshot.maxGeneration;
+    },
+    async push(workspace, branch, expectedHeadSha) {
+      const ref = `refs/heads/${branch}`;
+      const r = await git(
+        [
+          "push",
+          `--force-with-lease=${ref}:${expectedHeadSha}`,
+          "origin",
+          `HEAD:${ref}`,
+        ],
+        { cwd: workspace, timeoutSec: PUSH_TIMEOUT_SEC },
+      );
+      return r.code === 0
+        ? { ok: true }
+        : { ok: false, reason: `git push: ${r.stderrTail.trim()}` };
+    },
+    replyToThread(threadId, body) {
+      return ghWrite([
+        "api",
+        "graphql",
+        "-f",
+        `query=${REPLY_MUTATION}`,
+        "-f",
+        `id=${threadId}`,
+        "-f",
+        `body=${body}`,
+      ]);
+    },
+    resolveThread(threadId) {
+      return ghWrite([
+        "api",
+        "graphql",
+        "-f",
+        `query=${RESOLVE_MUTATION}`,
+        "-f",
+        `id=${threadId}`,
+      ]);
+    },
+    async writeLedger(pr, ledger) {
+      const w = await writeLedger(String(pr), await me(), (snapshot) => ({
+        ...ledger,
+        generation: snapshot.maxGeneration + 1,
+      }));
+      return w.kind === "failed"
+        ? { ok: false, reason: w.reason }
+        : { ok: true };
+    },
+  };
+}
