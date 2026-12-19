@@ -200,3 +200,29 @@ The recovery coordinator can apply verified viewer decisions using
 use the same store to replay the same receipt across clients.
 Use `onDiagnostic` to capture a work transaction phase and safe storage or
 recovery code.
+
+## Slack notifications and Socket Mode chat bridge
+
+Read-only notifications (`OP-EXT-01`, `chat.slack.notify`) and interactive
+Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
+
+- **Read-only notifications (`createSlackNotifier`, `createSqliteDeliveryStore`,
+  `createSlackWebhookTransport`).** Formats a scrubbed, Slack-escaped plain-text
+  payload with link and media previews disabled (`unfurl_links: false`,
+  `unfurl_media: false`) and rejects any interactive fields (`actions`, `blocks`,
+  `buttons`, `attachments`). Deduplicates delivery once per
+  `(destination, occurrence)` in the Hub's `pending_delivery` table and sends
+  through `governedCall` under the circuit breaker, shared outbound budget, and
+  a 5-second default deadline without storing or returning the webhook URL.
+- **Slack Socket Mode action bridge (`createSlackActionBridge`,
+  `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
+  `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
+  `apps.connections.open` and binds no listening socket. Verifies the pinned app,
+  workspace, enterprise, full workspace membership, `chat-link` record (stored
+  in `event_record` family `chat-link`), and live rights through the
+  `ChatActorDirectory` port. Admits each interaction durably before acknowledging
+  within Slack's 3-second budget and turns each verified interaction—including
+  redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
+  or the named bridge decision port under ADR-0022). Live directory grants,
+  source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
+  mounting plug into these ports as their upstream waves land.
