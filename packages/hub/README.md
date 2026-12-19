@@ -103,6 +103,55 @@ individual entry are subject to the adapter's configurable `maxTailBytes`
 budget, 64 MiB by default. A read that exceeds it returns
 `tail-limit-exceeded`. Increase the budget for larger recoveries.
 
+## Opening recovered storage
+
+Use `recoverHubStorage` from `@jig/hub/storage` with the provisioned SQLite
+path, the pinned instance identity, the independent log and the operator's
+expected fence. Opening advances the fence before inspecting the log. It
+checks the local operation and digest against every retained partition head,
+then replays missing decisions in their original order under one SQLite writer
+lock. A restore also advances the epoch and records the quarantine deadline.
+The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
+before reopening admissions.
+
+Each decision records the original row values and the exact durable changes.
+The writer appends that versioned transition, waits for confirmation and commits
+the changes, replay records and partition head together. A lost append reply
+or failed commit pauses decisions and signatures. Obtain a new confirmed fence
+and recover before serving again. An SQLite adapter opened with `openHubStorage`
+refuses writes once independent authority has been established on its database.
+
+Call `claimWork` with the authenticated host, the logical request and the lease
+identity selected for a new claim. An authorized replay returns the original
+live receipt before checking offer freshness. `consumeEffect` records the
+reservation, request and invocation as spent and returns a receipt only for
+the original decision. Pass the recovered storage as `startHub`'s `authority`
+to sign host replies under the live fence. Use the original admission payload
+object in `effect.admitted` so the signing boundary can spend its one reply
+right. The request adapter supplies the verified principal, enrollment key,
+source binding and canonical exclusive targets for each storage call.
+
+`burnTip` and `reconcileLocalBurn` use the original host and incarnation's
+retained hash chain. After a valid proof is overtaken, the reply includes the
+live tip and the host may re-sign once with a fresh request key. Use
+`escalateEffect` when the proof exceeds the chain limit. An escalated effect
+retains its settlement lock.
+
+`recordEffectEvidence` stores sensitive bytes in the independent anchor.
+SQLite and the replay log retain a digest and the minimum settlement records.
+`purgeEffectEvidence` commits a monotonic deletion marker with the removal of
+covered bytes. Recovery loads those markers before serving and preserves
+unresolved reservations and their locks. Retain the independent markers
+through the lifetime of every recoverable copy.
+
+The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
+SQLite commit failures, terminates a writer after confirmed append, and
+checks independent fencing, signatures and backup restore. The
+[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
+admission and lost replies against the checked vectors. The
+[Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
+access and recovery using generated counterexamples.
+
 ## PostgreSQL setup
 
 Use a dedicated database per trust boundary. Keep its credentials, storage
@@ -139,10 +188,14 @@ administrator.
 ```sql
 GRANT USAGE ON SCHEMA public TO hub_writer, recovery_operator;
 GRANT SELECT ON public.coordinator, public.anchor_head,
-  public.recovery_entry, public.recovery_payload TO hub_writer;
+  public.recovery_entry, public.recovery_payload, public.recovery_evidence,
+  public.purge_marker TO hub_writer;
 GRANT EXECUTE ON FUNCTION
   public.recovery_store_payload(text, bigint, bigint, text, bytea),
-  public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text)
+  public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text),
+  public.recovery_hold_fence(text, bigint, bigint),
+  public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
+  public.recovery_purge_evidence(text, bigint, bigint, text, bigint)
   TO hub_writer;
 
 GRANT SELECT ON public.coordinator TO recovery_operator;

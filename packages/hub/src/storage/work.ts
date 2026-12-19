@@ -8,6 +8,7 @@ import {
   identifier,
   isIdentifier,
   orderedPartitions,
+  readHead,
   type Mutate,
   type Queries,
   refuse,
@@ -88,12 +89,18 @@ interface StoredOffer {
   payload: string;
 }
 
+export interface ClaimEvidence {
+  readonly workId: string;
+  readonly expectedEvidenceRevision: number;
+  readonly evaluationGeneration: number;
+}
+
 interface TargetKey {
   readonly kind: ExclusiveTarget["kind"];
   readonly id: string;
 }
 
-function targetKey(target: ExclusiveTarget): TargetKey {
+export function targetKey(target: ExclusiveTarget): TargetKey {
   switch (target.kind) {
     case "branch":
       if (!target.ref.startsWith("refs/heads/") || target.ref === "refs/heads/")
@@ -261,7 +268,7 @@ function getOffer(tx: Queries, offerId: string) {
   );
 }
 
-function blocked(tx: Queries, workId: string, target: string): boolean {
+function workBlocked(tx: Queries, workId: string, target: string): boolean {
   return !!first(
     tx,
     sql`SELECT 1 FROM control_request WHERE p='work' AND target IN (${workId},${target})
@@ -294,7 +301,7 @@ function eligibleWork(tx: Queries, offer: StoredOffer): boolean {
     work !== undefined &&
     work.evaluation === offer.evaluation &&
     safeInteger(work.remaining, "work_order.remaining") >= 1 &&
-    !blocked(tx, offer.work_id, work.target)
+    !workBlocked(tx, offer.work_id, work.target)
   );
 }
 
@@ -326,6 +333,7 @@ function recordClaim(
   tx.run(
     sql`UPDATE work_order SET remaining=remaining-1 WHERE p='work' AND work_id=${workId}`,
   );
+  return attemptNo;
 }
 
 function claim(
@@ -333,6 +341,7 @@ function claim(
   input: WorkClaim,
   expectedPayload: string,
   body: ReturnType<typeof offerBody>,
+  evidence?: ClaimEvidence,
 ) {
   const offer = matchingOffer(tx, input, expectedPayload);
   if (!offer) return refuse("work-unavailable");
@@ -341,6 +350,17 @@ function claim(
   if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer)) return refuse("work-unavailable");
+  if (
+    evidence &&
+    (offer.work_id !== evidence.workId ||
+      Number(offer.evaluation) !== evidence.evaluationGeneration ||
+      !first(
+        tx,
+        sql`SELECT 1 FROM work_order WHERE p='work' AND work_id=${evidence.workId}
+      AND evidence_rev=${evidence.expectedEvidenceRevision}`,
+      ))
+  )
+    return refuse("stale-evidence");
   if (
     body.targets.some(({ kind, id }) =>
       first(
@@ -358,8 +378,43 @@ function claim(
     )
   )
     return refuse("work-unavailable");
-  recordClaim(tx, input, offer.work_id, body.targets);
-  return changed;
+  const attempt = recordClaim(tx, input, offer.work_id, body.targets);
+  return { ...changed, attempt };
+}
+
+export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
+  const offer = getOffer(tx, input.offerId);
+  if (!offer) return refuse("work-unavailable");
+  const body = decodeOffer(offer.payload);
+  if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
+    return refuse("missing-partition");
+  return claim(tx, input, offer.payload, body, input);
+}
+
+export function currentAttemptEvidence(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  expectedRevision: number,
+): boolean {
+  const record = first<{ payload: string; target: string }>(
+    tx,
+    sql`
+    SELECT offer.payload, work_order.target FROM attempt_recovery AS r
+    JOIN work_order ON work_order.p=r.p AND work_order.work_id=r.work_id
+    JOIN offer ON offer.p=r.p AND offer.offer_id=r.offer_id
+    WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
+      AND work_order.evidence_rev=${expectedRevision} AND offer.evaluation=work_order.evaluation`,
+  );
+  return (
+    !!record &&
+    !workBlocked(tx, workId, record.target) &&
+    decodeOffer(record.payload).inputs.every(
+      (position) =>
+        readHead(tx, position.partition) !== undefined &&
+        sourceEvidenceMatches(tx, position),
+    )
+  );
 }
 
 const ownerDrainMs = 60_000;
@@ -415,7 +470,7 @@ function recordEvaluation(
   return true;
 }
 
-export function workOperations(db: Queries, mutate: Mutate) {
+export function workOperations<Result>(db: Queries, mutate: Mutate<Result>) {
   return {
     recordWorkOffer(input: WorkOffer) {
       const offer = offerBody(input);
@@ -443,7 +498,7 @@ export function workOperations(db: Queries, mutate: Mutate) {
         offer.inputs.map((position) => position.partition),
         (tx) => {
           const existing = getOffer(tx, offerId);
-          if (existing || blocked(tx, workId, target))
+          if (existing || workBlocked(tx, workId, target))
             return refuse("work-unavailable");
           if (
             !offer.inputs.every((position) =>
@@ -479,9 +534,10 @@ export function workOperations(db: Queries, mutate: Mutate) {
       // the immutable offer body under the writer lock before deciding.
       const body = decodeOffer(found.payload);
       const sources = body.inputs.map((position) => position.partition);
-      return mutate("work", ["directory", ...sources], (tx) =>
-        claim(tx, input, found.payload, body),
-      );
+      return mutate("work", ["directory", ...sources], (tx) => {
+        const result = claim(tx, input, found.payload, body);
+        return result.ok ? changed : result;
+      });
     },
 
     recordWorkControl(input: WorkControl) {

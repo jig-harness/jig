@@ -1,0 +1,304 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm/sql";
+import {
+  digestBytes,
+  entryDigest,
+  failure,
+  success,
+  synchronousValue,
+} from "../recovery-log/integrity.ts";
+import type {
+  AppendRecoveryEntry,
+  RecoveryPurgeMarker,
+  RecoveryResult,
+} from "../recovery-log/port.ts";
+import {
+  changed,
+  contention,
+  type Decision,
+  type ListenerStorageConfig,
+  type Mutate,
+  type Queries,
+  orderedPartitions,
+  readHead,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import { claimOperations } from "./claim.ts";
+import { directoryOperations } from "./directory.ts";
+import { effectOperations, storedEffect } from "./effects.ts";
+import { evidenceOperations, purgedThrough } from "./evidence.ts";
+import { grantStale } from "./replay.ts";
+import { hostOperations } from "./host.ts";
+import { hostGrantMatches, type CheckedHost } from "./records.ts";
+import {
+  advanceHead,
+  applyPurgeMarkers,
+  checkpoint,
+  diagnose,
+  encodeDecision,
+  type HubRecoveryOptions,
+  readPosition,
+  recoverDatabase,
+} from "./recover.ts";
+import { settlementOperations } from "./settlement.ts";
+import { sourceOperations } from "./source.ts";
+import { workOperations } from "./work.ts";
+
+interface MutationConfig {
+  readonly retryKey?: string;
+  readonly evidence?: AppendRecoveryEntry["evidence"];
+}
+
+type Refused = Extract<Decision, { ok: false }>;
+
+export type RecoveryMutation = <Result extends Decision>(
+  partition: string,
+  alsoLock: readonly string[],
+  decide: (db: Queries, opId: string) => Result,
+  config?: MutationConfig,
+) => Promise<Result | Refused>;
+
+function coordinatorWriter(
+  connection: Extract<
+    Awaited<ReturnType<typeof recoverDatabase>>,
+    { ok: true }
+  >["value"],
+  options: HubRecoveryOptions,
+) {
+  const { db, sqlite, reader, fence, capture } = connection;
+  let busy = false;
+  let paused = false;
+  let disposed = false;
+
+  function close() {
+    reader.close();
+    sqlite.close();
+  }
+
+  function finish() {
+    try {
+      if (sqlite.inTransaction) sqlite.run("ROLLBACK");
+    } catch (error) {
+      paused = true;
+      diagnose(options.onFailure, error);
+    } finally {
+      busy = false;
+      if (disposed) close();
+    }
+  }
+
+  function ownsPosition() {
+    const position = readPosition(db);
+    if (
+      !position ||
+      Number(position.fence) !== fence.coordinatorFenceToken ||
+      Number(position.epoch) !== fence.recoveryEpoch
+    ) {
+      paused = true;
+      return undefined;
+    }
+    return position;
+  }
+
+  function pause(reason?: unknown) {
+    paused = true;
+    if (reason !== undefined) diagnose(options.onFailure, reason);
+    return refuse("recovery-paused");
+  }
+
+  async function write<Result extends Decision>(
+    decide: (
+      position: NonNullable<ReturnType<typeof readPosition>>,
+      beginDurableWrite: () => void,
+    ) => Promise<Result>,
+  ): Promise<Result | Refused> {
+    if (paused || disposed) return refuse("recovery-paused");
+    if (busy) return { ok: false, code: "busy", sqliteErrno: 5 };
+    busy = true;
+    let writingDurably = false;
+    try {
+      sqlite.run("BEGIN IMMEDIATE");
+      const position = ownsPosition();
+      if (!position) return refuse("recovery-paused");
+      return await decide(position, () => {
+        writingDurably = true;
+      });
+    } catch (error) {
+      // Once the independent store may have changed, close before releasing
+      // the local lock. A new coordinator must verify the outcome.
+      if (writingDurably) return pause(error);
+      const blocked = contention(error);
+      if (blocked && !blocked.ok) return blocked;
+      throw error;
+    } finally {
+      finish();
+    }
+  }
+
+  function lockedHead(partition: string, alsoLock: readonly string[]) {
+    for (const key of orderedPartitions([partition, ...alsoLock])) {
+      if (!readHead(db, key)) return undefined;
+    }
+    return readHead(db, partition);
+  }
+
+  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+    write(async (position, beginDurableWrite) => {
+      const local = lockedHead(partition, alsoLock);
+      if (!local) return refuse("missing-partition");
+      const previous = checkpoint(local);
+      const opId = randomUUID();
+      const serial = safeInteger(
+        Number(position.serial) + 1,
+        "next recovery serial",
+        1,
+      );
+      const seq = safeInteger(previous.seq + 1, "next partition sequence", 1);
+      const changes = capture();
+      const outcome = decide(db, opId);
+      if (!outcome.ok || !outcome.changed) return outcome;
+      const payload = changes();
+      const request: AppendRecoveryEntry = {
+        ...fence,
+        partition,
+        expectedPrevSeq: previous.seq,
+        expectedPrevDigest: previous.digest,
+        opId,
+        version: 1,
+        retryKey: config?.retryKey ?? null,
+        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
+        payload,
+        payloadDigest: digestBytes(payload),
+        ...(config?.evidence ? { evidence: config.evidence } : {}),
+      };
+      const expected = entryDigest({ ...request, seq });
+      beginDurableWrite();
+      const confirmed = await options.log.append(request);
+      if (!confirmed.ok) return pause(confirmed.code);
+      if (
+        confirmed.value.seq !== seq ||
+        confirmed.value.digest !== expected ||
+        disposed
+      )
+        return pause("unverified append confirmation");
+      advanceHead(db, partition, confirmed.value, opId);
+      db.run(
+        sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
+      );
+      sqlite.run("COMMIT");
+      return outcome;
+    });
+
+  async function sign<T>(
+    emit: () => T,
+    host?: Omit<CheckedHost, "nowMs">,
+  ): Promise<RecoveryResult<T> | typeof grantStale> {
+    if (paused || disposed || busy) return failure("unavailable");
+    busy = true;
+    try {
+      sqlite.run("BEGIN IMMEDIATE");
+      if (!ownsPosition()) return failure("stale-fence");
+      const frame = await options.log.withCurrentFence(fence, () => {
+        if (paused || disposed) return failure("unavailable");
+        if (
+          host &&
+          !hostGrantMatches(db, "work", {
+            ...host,
+            nowMs: (options.now ?? Date.now)(),
+          })
+        )
+          return grantStale;
+        return synchronousValue(emit);
+      });
+      if (!frame.ok && frame.code === "stale-fence") paused = true;
+      return frame.ok ? frame.value : frame;
+    } catch (error) {
+      diagnose(options.onFailure, error);
+      return failure("unavailable");
+    } finally {
+      finish();
+    }
+  }
+
+  function purge(
+    reservationId: string,
+    marker: RecoveryPurgeMarker,
+  ): Promise<Decision> {
+    return write(async (_position, beginDurableWrite) => {
+      if (!storedEffect(db, reservationId)) return refuse("not-found");
+      if (purgedThrough(db, marker.objectId) >= marker.throughRevision)
+        return unchanged;
+      beginDurableWrite();
+      const erased = await options.log.purgeEvidence(fence, marker);
+      if (!erased.ok) return pause(erased.code);
+      if (disposed) return pause();
+      applyPurgeMarkers(db, [marker]);
+      sqlite.run("COMMIT");
+      return changed;
+    });
+  }
+
+  return {
+    mutate,
+    sign,
+    purge,
+    serving: () => !paused && !disposed,
+    [Symbol.dispose]() {
+      if (disposed) return;
+      disposed = true;
+      if (!busy) close();
+    },
+  };
+}
+
+/** Open authority only after a successful fence advance and complete replay. */
+export async function recoverHubStorage(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+) {
+  const recovered = await recoverDatabase(config, options);
+  if (!recovered.ok) return recovered;
+  const connection = recovered.value;
+  const { read, fence } = connection;
+  const writer = coordinatorWriter(connection, options);
+  const mutate: Mutate<Promise<Decision>> = writer.mutate;
+  return success(
+    Object.assign(
+      {},
+      directoryOperations(read, mutate),
+      sourceOperations(read, mutate),
+      hostOperations(mutate),
+      workOperations(read, mutate),
+      claimOperations(writer.mutate),
+      effectOperations(
+        writer.mutate,
+        read,
+        fence.instanceId,
+        writer.sign,
+        options.now ?? Date.now,
+      ),
+      settlementOperations(writer.mutate, read, fence.instanceId),
+      evidenceOperations(
+        writer.mutate,
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+      ),
+      {
+        partitionHead: (partition: string) => readHead(read, partition),
+        fence,
+        sign: writer.sign,
+        [Symbol.dispose]: writer[Symbol.dispose],
+      },
+    ),
+  );
+}
+
+export type RecoveredHubStorage = Extract<
+  Awaited<ReturnType<typeof recoverHubStorage>>,
+  { ok: true }
+>["value"];

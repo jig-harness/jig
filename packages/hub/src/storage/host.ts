@@ -21,8 +21,8 @@ import {
   hostPartition,
 } from "./records.ts";
 
-function recordHostObservation(
-  mutate: Mutate,
+function recordHostObservation<Result>(
+  mutate: Mutate<Result>,
   host: CheckedHost,
   source: "host-status" | "host-ack",
   revision: number,
@@ -62,7 +62,7 @@ function recordHostObservation(
   });
 }
 
-export function hostOperations(mutate: Mutate) {
+export function hostOperations<Result>(mutate: Mutate<Result>) {
   return {
     recordHostStatus(host: CheckedHost, request: HostStatusRequest) {
       if (!isHostStatusRequest(request))
