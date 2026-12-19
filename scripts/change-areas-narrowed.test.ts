@@ -1,0 +1,94 @@
+import { expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { repoFiles } from "../lib/files.ts";
+import {
+  FULL_SHARDS,
+  fullMatrix,
+  MAX_SHARDS,
+  runsWholeSuite,
+} from "./area-validation.ts";
+import { narrowedFiles, planChange, validDocument } from "./change-areas.ts";
+import { fileReader } from "./test-reach.ts";
+
+const root = resolve(import.meta.dir, "..");
+const jig = validDocument(root);
+const tracked = repoFiles(root);
+const read = fileReader(root);
+
+// What a pull request into hub-1.0 narrows.
+const HUB_NARROWED = new Set([
+  "bun.lock",
+  ".config/change-areas.yaml",
+  "scripts/gates.ts",
+]);
+
+const planOf = (files: string[], narrowed?: ReadonlySet<string>) =>
+  planChange(files, jig, tracked, read, narrowed);
+
+test("the whole suite takes more test legs than a narrowed run may", () => {
+  const legs = fullMatrix().include.filter((leg) => leg.part === "tests");
+  expect(legs).toHaveLength(FULL_SHARDS);
+  expect(legs.map((leg) => leg.shard)).toEqual(
+    Array.from({ length: FULL_SHARDS }, (_, i) => `${i + 1}/${FULL_SHARDS}`),
+  );
+  expect(FULL_SHARDS).toBeGreaterThan(MAX_SHARDS);
+});
+
+test("on Jig's catalog a narrowed lockfile or catalog change runs what it reaches, not the whole suite", () => {
+  for (const file of ["bun.lock", ".config/change-areas.yaml"]) {
+    expect(runsWholeSuite(planOf([file]).matrix), file).toBe(true);
+    const narrowed = planOf([file], HUB_NARROWED);
+    expect(runsWholeSuite(narrowed.matrix), file).toBe(false);
+    expect(narrowed.validation.profiles, file).not.toContain("deep");
+    // No deepest-profile area is selected, nor what only it implies.
+    expect(narrowed.areas, file).not.toContain("toolchain");
+    expect(narrowed.areas, file).not.toContain("drive-pr");
+    // What the file itself seeds is still reported.
+    expect(narrowed.seedAreas, file).toContain("toolchain");
+  }
+  // The lockfile still runs the suites whose areas hold it.
+  const lock = planOf(["bun.lock"], HUB_NARROWED);
+  expect(lock.areas).toContain("windows-process-runtime");
+  expect(
+    lock.matrix.include.some((leg) =>
+      leg.paths?.includes("./plugin/dispatch/"),
+    ),
+  ).toBe(true);
+});
+
+test("on Jig's catalog the gate runner, narrowed, runs its own area's tests", () => {
+  const plan = planOf(["scripts/gates.ts"], HUB_NARROWED);
+  expect(runsWholeSuite(plan.matrix)).toBe(false);
+  expect(plan.areas).toContain("gates");
+  expect(
+    plan.matrix.include.some((leg) => leg.paths?.includes("./scripts/")),
+  ).toBe(true);
+});
+
+test("a narrowed file beside one that is not still runs the whole suite", () => {
+  const plan = planOf(["bun.lock", "package.json"], HUB_NARROWED);
+  expect(runsWholeSuite(plan.matrix)).toBe(true);
+  expect(plan.validation.profiles).toContain("deep");
+});
+
+test("only a pull request into hub-1.0 narrows, and only those three files", () => {
+  expect(narrowedFiles({ GITHUB_BASE_REF: "hub-1.0" })).toEqual(HUB_NARROWED);
+  for (const base of ["main", "", "constructor", undefined])
+    expect(narrowedFiles({ GITHUB_BASE_REF: base }).size, String(base)).toBe(0);
+});
+
+test("narrowing the test matrix keeps the changed files' generators in the plan", () => {
+  const lock = planOf(["bun.lock"], HUB_NARROWED).validation;
+  expect(lock.localChecks).toContain("bun install");
+  expect(lock.verificationChecks).toContain(
+    "bun install --frozen-lockfile --dry-run --silent",
+  );
+  const catalog = planOf(
+    [".config/change-areas.yaml"],
+    HUB_NARROWED,
+  ).validation;
+  expect(catalog.localChecks).toContain("bun scripts/review-risk.ts --write");
+  expect(catalog.verificationChecks).toContain(
+    "bun scripts/review-risk.ts --check",
+  );
+});
