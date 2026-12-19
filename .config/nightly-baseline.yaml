@@ -126,11 +126,12 @@ groups:
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person when its re-drive ended without a stop of its own, the ledger still stopped 9"
       plugin/dispatch/__tests__/redrive-infra.test.ts:
         - "jig dispatch --apply re-drives an infrastructure failure that persisted > tells a person once the stops outlast the re-drives"
-      plugin/dispatch/__tests__/redrive-mechanical.test.ts:
+      plugin/dispatch/__tests__/redrive-mechanical-stalls.test.ts:
         - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > keeps a generic exit 1 a person's"
+        - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-drives a stall that left work only in the tree it stalled in"
+      plugin/dispatch/__tests__/redrive-mechanical.test.ts:
         - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-arms a stop 14 once per head, then tells a person, saying when the pull request conflicts"
         - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-arms a stop 21 once per head, then tells a person, saying when the pull request conflicts"
-        - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-drives a stall that left work only in the tree it stalled in"
       plugin/dispatch/__tests__/redrive-recovery.test.ts:
         - "jig dispatch --apply re-drives a recovery stop > re-arms a failure on a conflicting pull request once at its head, then tells a person however its base moves"
         - "jig dispatch --apply re-drives a recovery stop > re-arms a pass deadline once per head, counted against the budget, then tells a person"

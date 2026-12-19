@@ -376,10 +376,19 @@ function reportProblems(stdout: string, dist: string): string[] {
       ];
 }
 
-function installTest(root: string, cwd: string, dir: string): Outcome {
+function installTest(
+  root: string,
+  cwd: string,
+  dir: string,
+  expectedPackage: string,
+): Outcome {
   const dist = join(cwd, "dist");
   const forbidden = [...new Set([root, realpathSync.native(root)])];
-  const options = { forbiddenPaths: forbidden, expected: artifactFiles(dir) };
+  const options = {
+    forbiddenPaths: forbidden,
+    expected: artifactFiles(dir),
+    expectedPackage,
+  };
   const problems = artifactProblems(dist, options);
   if (problems.length) return { cases: 0, problems };
   const installed = installAndRun(dist, root, options);
@@ -586,7 +595,7 @@ async function runTask(
     case "build":
       return build(root, pkg.dir);
     case "install-test":
-      return installTest(root, cwd, pkg.dir);
+      return installTest(root, cwd, pkg.dir, pkg.name);
     default:
       return replay(root, cwd, pkg);
   }

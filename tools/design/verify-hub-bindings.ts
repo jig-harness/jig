@@ -654,6 +654,7 @@ function inspect(
       ...artifactProblems(dist, {
         expected: artifactFiles(program),
         forbiddenPaths: [root],
+        ...(program === HUB ? { expectedPackage: "@jig/hub" } : {}),
       }).map((p) => `${program}: ${p}`),
     );
     if (program !== HUB)
