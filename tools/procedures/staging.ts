@@ -4,20 +4,34 @@
  * the host: it is a random name in `/tmp`, never in a directory a variable or
  * the user chose. It is open to its owner alone. Each file is compared with its recorded digest after it was written
  * there, so what the check runs is what was recorded. The whole directory is
- * removed when the launch ends, and when this process is told to stop.
+ * removed when the launch ends, and when this process is told to stop. A
+ * process killed outright removes nothing, so each directory names the
+ * process that made it. On Linux, opening a stage reclaims private directories
+ * owned by the same user when their owner tag identifies a process in the
+ * same PID namespace and that PID no longer exists.
  */
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
+  readSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { registerCleanup } from "../../plugin/shared/cleanup.ts";
+import { errnoCode, swallow } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
@@ -61,18 +75,135 @@ export interface Stage {
   remove(): void;
 }
 
+const OWNER = ".owner";
+
+function namespaceId(): string | null {
+  try {
+    return (
+      /^pid:\[(\d+)\]$/.exec(readlinkSync("/proc/self/ns/pid"))?.[1] ?? null
+    );
+  } catch (error) {
+    swallow(error, "no process namespace to name a staging directory's owner");
+    return null;
+  }
+}
+
+function ownerTag(directory: string): string {
+  const descriptor = openSync(
+    join(directory, OWNER),
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  );
+  try {
+    if (!fstatSync(descriptor).isFile()) return "";
+    const bytes = Buffer.alloc(64);
+    const length = readSync(descriptor, bytes);
+    return length < bytes.length ? bytes.toString("utf8", 0, length) : "";
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** Whether no process has `pid` any more; a number that answers, even for another process, is not taken for ended. */
+function ended(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return errnoCode(error) === "ESRCH";
+  }
+}
+
+/** Reclaim this user's stages whose owning process has ended. */
+export function sweepEndedStages(): void {
+  sweepInNamespace(namespaceId());
+}
+
+function sweepInNamespace(namespace: string | null): void {
+  const uid = process.geteuid?.();
+  if (namespace !== null && uid !== undefined) sweepEnded(namespace, uid);
+}
+
+function sweepEnded(namespace: string, uid: number): void {
+  const prefix = stagePrefix();
+  const root = dirname(prefix);
+  const localPrefix = basename(prefix);
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch (error) {
+    swallow(error, "the system's temporary directory could not be listed");
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(localPrefix)) continue;
+    const directory = join(root, name);
+    try {
+      if (
+        ownedDirectory(directory, uid) &&
+        stageOwnerEnded(directory, namespace)
+      ) {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    } catch (error) {
+      swallow(error, "a staging directory could not be inspected or removed");
+    }
+  }
+}
+
+function ownedDirectory(directory: string, uid: number): boolean {
+  const entry = lstatSync(directory);
+  return entry.isDirectory() && entry.uid === uid && (entry.mode & 0o077) === 0;
+}
+
+function stageOwnerEnded(directory: string, namespace: string): boolean {
+  const preparation =
+    /^(?:[0-9a-f]{16}_)?prep-(\d+-[1-9]\d{0,9})-[A-Za-z0-9]{6}$/.exec(
+      directory.slice(stagePrefix().length),
+    );
+  const owner = /^(\d+)-([1-9]\d{0,9})$/.exec(
+    preparation?.[1] ?? ownerTag(directory),
+  );
+  if (!owner || owner[1] !== namespace) return false;
+  const pid = Number(owner[2]);
+  return pid <= 0x7fffffff && pid !== process.pid && ended(pid);
+}
+
 /** A new staging directory. */
 export function openStage(): Outcome<Stage, "unwritable"> {
+  const namespace = namespaceId();
+  sweepInNamespace(namespace);
+  const owner = namespace === null ? null : `${namespace}-${process.pid}`;
+  const prefix = scopedStagePrefix();
   const made = attempt(
     "unwritable",
     "the staging directory could not be made",
-    () => mkdtempSync(scopedStagePrefix()),
+    () => mkdtempSync(owner === null ? prefix : `${prefix}prep-${owner}-`),
   );
   if (!made.ok) return made;
-  const directory = made.value;
+  let directory = made.value;
   const cleanup = registerCleanup(() =>
     rmSync(directory, { recursive: true, force: true }),
   );
+  if (owner !== null) {
+    const named = attempt(
+      "unwritable",
+      "the staging directory could not be published",
+      () => {
+        // The preparation name identifies its owner even if the process dies during this write.
+        writeFileSync(join(directory, OWNER), owner, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        const published = `${prefix}${randomUUID().replaceAll("-", "")}`;
+        renameSync(directory, published);
+        directory = published;
+      },
+    );
+    if (!named.ok) {
+      cleanup[Symbol.dispose]();
+      return named;
+    }
+  }
   return ok({ directory, remove: () => cleanup[Symbol.dispose]() });
 }
 
