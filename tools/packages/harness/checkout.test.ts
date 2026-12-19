@@ -8,8 +8,10 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,11 +20,18 @@ import { tmpdir } from "node:os";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { checkoutProblem } from "../../../packages/harness/src/checkout.ts";
+import { verifyCheckout } from "../../../packages/harness/src/checkout.ts";
 import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
+import {
+  type Installed,
+  programDigest,
+} from "../../../packages/harness/src/installed.ts";
+import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
+import type { Prepared } from "../../../packages/harness/src/prepare.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
 import { refuse } from "../../../packages/harness/src/refusal.ts";
 import type { Snapshot } from "../../../packages/harness/src/snapshot.ts";
+import { verifyLaunch } from "../../../packages/harness/src/verify.ts";
 
 const GIT = requireUnshimmedGit();
 const FORGES = ["forge.example"];
@@ -103,6 +112,12 @@ const order = (edit: Record<string, unknown> = {}): Order =>
 
 const snapshot = (): Snapshot =>
   ({ pr: { baseSha: base, headSha: head } }) as unknown as Snapshot;
+
+/** Why the checkout is refused, or `undefined` when it is verified. */
+async function checkoutProblem(...asked: Parameters<typeof verifyCheckout>) {
+  const checked = await verifyCheckout(...asked);
+  return "ok" in checked && checked.ok ? undefined : checked;
+}
 
 type Checked = Awaited<ReturnType<typeof checkoutProblem>>;
 
@@ -278,5 +293,184 @@ describe.skipIf(
     );
     expect(found).toBe(stop);
     expect(calls).toBeGreaterThan(1);
+  });
+
+  test("a metadata file that is a FIFO is refused without blocking", async () => {
+    const headFile = join(repository, ".git", "HEAD");
+    const saved = readFileSync(headFile);
+    unlinkSync(headFile);
+    expectSpawnExit(
+      Bun.spawnSync(["mkfifo", headFile], { stdout: "pipe", stderr: "pipe" }),
+      0,
+      "mkfifo",
+    );
+    try {
+      const started = performance.now();
+      const reason = await check();
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(reason).toContain("not a regular file");
+    } finally {
+      unlinkSync(headFile);
+      writeFileSync(headFile, saved);
+    }
+  });
+
+  test("a metadata file that is a link is refused", async () => {
+    const headFile = join(repository, ".git", "HEAD");
+    const target = join(repository, ".git", "real-head");
+    const saved = readFileSync(headFile);
+    writeFileSync(target, saved);
+    unlinkSync(headFile);
+    symlinkSync(target, headFile);
+    try {
+      expect(await check()).toContain("ELOOP");
+    } finally {
+      unlinkSync(headFile);
+      unlinkSync(target);
+      writeFileSync(headFile, saved);
+    }
+  });
+
+  test("the handoff refuses a checkout whose head switched after the scan", async () => {
+    const checked = await verifyCheckout(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+    );
+    expect("ok" in checked && checked.ok).toBe(true);
+    if (!("ok" in checked) || !checked.ok) return;
+    const headFile = join(repository, ".git", "HEAD");
+    const saved = readFileSync(headFile);
+    try {
+      writeFileSync(headFile, `${base}\n`);
+      const drift = checked.value.confirm();
+      expect(reasonOf(drift)).toContain(`is now at ${base}`);
+    } finally {
+      writeFileSync(headFile, saved);
+    }
+  });
+
+  test("the handoff refuses a working tree file changed after the scan", async () => {
+    const checked = await verifyCheckout(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+    );
+    expect("ok" in checked && checked.ok).toBe(true);
+    if (!("ok" in checked) || !checked.ok) return;
+    const file = join(repository, "a.txt");
+    const saved = readFileSync(file);
+    try {
+      writeFileSync(file, "changed after the scan\n");
+      expect(reasonOf(checked.value.confirm())).toContain(
+        "a.txt changed since it was verified",
+      );
+    } finally {
+      writeFileSync(file, saved);
+    }
+  });
+
+  test("the handoff refuses a changed index after the scan", async () => {
+    const checked = await verifyCheckout(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+    );
+    expect("ok" in checked && checked.ok).toBe(true);
+    if (!("ok" in checked) || !checked.ok) return;
+    const file = join(repository, ".git", "index");
+    const saved = readFileSync(file);
+    try {
+      writeFileSync(file, Buffer.concat([saved, Buffer.from([0])]));
+      expect(reasonOf(checked.value.confirm())).toContain(
+        "changed its index since it was verified",
+      );
+    } finally {
+      writeFileSync(file, saved);
+    }
+  });
+
+  test("the handoff refuses a changed origin config after the scan", async () => {
+    const checked = await verifyCheckout(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+    );
+    expect("ok" in checked && checked.ok).toBe(true);
+    if (!("ok" in checked) || !checked.ok) return;
+    const file = join(repository, ".git", "config");
+    const saved = readFileSync(file);
+    try {
+      writeFileSync(
+        file,
+        '[remote "origin"]\n\turl = https://other.example/acme/app.git\n',
+      );
+      expect(reasonOf(checked.value.confirm())).toContain(
+        "is not the installed forge",
+      );
+    } finally {
+      writeFileSync(file, saved);
+    }
+  });
+
+  test("the handoff stops at the checkpoint before revalidating", async () => {
+    const checked = await verifyCheckout(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+    );
+    expect("ok" in checked && checked.ok).toBe(true);
+    if (!("ok" in checked) || !checked.ok) return;
+    const stop = refuse("deadline-passed", "the order's deadline passed");
+    expect(checked.value.confirm(() => stop)).toBe(stop);
+  });
+
+  test("the launch handoff refuses a program, a plugin or a head that changed after the checks", async () => {
+    const program = join(scratch, "agent");
+    const pluginRoot = join(scratch, "plugin");
+    const skill = join(pluginRoot, "skill.md");
+    const headFile = join(repository, ".git", "HEAD");
+    mkdirSync(pluginRoot);
+    writeFileSync(program, "tested program");
+    writeFileSync(skill, "tested skill");
+    const pinned = programDigest(program, "codex");
+    const locked = pluginTreeDigest(pluginRoot);
+    if (!pinned.ok || !locked.ok) throw new Error("no digest for the fixture");
+    const tool = {
+      id: "codex",
+      program,
+      programDigest: pinned.value,
+      pluginRoot,
+    };
+    const installed = {
+      record: { tools: [tool], forges: FORGES.map((host) => ({ host })) },
+      manifest: { tools: [{ id: "codex", pluginDigest: locked.value }] },
+    } as unknown as Installed;
+    const prepared = {
+      workspace: repository,
+      snapshot: snapshot(),
+      tool,
+    } as unknown as Prepared;
+    const verified = await verifyLaunch(order(), prepared, installed);
+    if (!("ok" in verified) || !verified.ok)
+      throw new Error(`the launch was not verified: ${reasonOf(verified)}`);
+    const confirm = () => reasonOf(verified.value.confirm());
+    expect(confirm()).toBeUndefined();
+    for (const [path, changed, reason] of [
+      [program, "another program", "changed after the install"],
+      [skill, "another skill", "codex plugin"],
+      [headFile, `${base}\n`, `is now at ${base}`],
+    ] as const) {
+      const saved = readFileSync(path);
+      writeFileSync(path, changed);
+      expect(confirm()).toContain(reason);
+      writeFileSync(path, saved);
+      expect(confirm()).toBeUndefined();
+    }
   });
 });

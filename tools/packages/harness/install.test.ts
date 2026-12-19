@@ -28,6 +28,7 @@ import {
 import {
   driftedTools,
   managedProblem,
+  toolSetDrift,
   readInstalled,
 } from "../../../packages/harness/src/installed.ts";
 import {
@@ -421,6 +422,11 @@ describe.skipIf(
     writeFileSync(extra, "");
     expect(driftedTools(installed.value)).toHaveLength(1);
     expect(managedProblem(installed.value)?.code).toBe("version-incompatible");
+    const selected = installed.value.record.tools[0];
+    if (selected !== undefined)
+      expect(toolSetDrift(installed.value.manifest, selected)?.code).toBe(
+        "version-incompatible",
+      );
     rmSync(extra);
     const bare = newHome();
     expect(reasonOf(bare.install(release(3), { tools: [] }))).toBe("accepted");
@@ -447,6 +453,11 @@ describe.skipIf(
       expect(managedProblem(installed.value)?.code).toBe(
         "version-incompatible",
       );
+      const selected = installed.value.record.tools[0];
+      if (selected !== undefined)
+        expect(
+          toolSetDrift(installed.value.manifest, selected)?.reason,
+        ).toContain("changed after the install");
     } finally {
       writeFileSync(program, before);
     }

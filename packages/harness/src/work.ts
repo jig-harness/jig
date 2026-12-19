@@ -4,7 +4,6 @@
 // for and the dispatcher confirms the evidence still stands.
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import { type Agent, startAgent } from "./agent.ts";
-import { checkoutProblem } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
@@ -14,6 +13,7 @@ import { type Order, readIncoming, replyBody } from "./protocol.ts";
 import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
+import { verifyLaunch } from "./verify.ts";
 import {
   type Broken,
   type Ending,
@@ -86,18 +86,20 @@ async function attemptOrder(
   if (!("ok" in prepared) || !prepared.ok) return prepared;
   const afterPrepare = checkpoint();
   if (afterPrepare !== undefined) return afterPrepare;
-  // The worktree is checked once more right before the worker starts.
-  const checkout = await checkoutProblem(
-    prepared.value.workspace,
+  const verified = await verifyLaunch(
     order,
-    prepared.value.snapshot,
-    session.installed.record.forges.map(({ host }) => host),
+    prepared.value,
+    session.installed,
     checkpoint,
   );
-  if (checkout !== undefined) return checkout;
+  if (!("ok" in verified) || !verified.ok) return verified;
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  // The handoff revalidates what the scan captured after the last yield and
+  // starts the agent in the same turn, with no await in between.
+  const drift = verified.value.confirm(checkpoint);
+  if (drift !== undefined) return drift;
   const startedAtMs = now();
   const agent = launch(order, prepared.value, session.root);
   const end = await watch(agent, order, session);

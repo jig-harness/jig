@@ -157,12 +157,17 @@ One session carries one order:
    worktree is bound to the order's repository and exact commits: its origin
    names the order's repository, its checked-out commit is the order's head
    commit, and the commits the order names are in its object store. The
-   harness checks the checkout when preparing the order and again right
-   before the agent starts; a stale or foreign checkout launches nothing.
-   The snapshot must be read-only and have the order's digest, revision,
-   generation and commits. Last, right before the agent starts, the agent
-   plugins are compared with the lockfile once more; one that changed since
-   the handshake refuses the order and ends the session with exit code 4.
+   harness verifies the checkout once before launch, reading its git files
+   through bounded non-blocking regular-file reads that stop at a
+   cancellation or the order's deadline. In one synchronous step right
+   before the agent starts, it compares the order's tool and plugin with the
+   lockfile once more and rechecks that the checkout is still the one it
+   verified. A stale, foreign or changed checkout launches nothing; a tool or
+   plugin that changed since the handshake also refuses the order, and ends
+   the session with exit code 4. The check does not lock the checkout: the
+   dispatcher keeps every other writer out of a worktree it hands over. The
+   snapshot must be read-only and have the order's digest, revision,
+   generation and commits.
 3. The agent tool that runs the order's model gets the instructions on its
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. It runs

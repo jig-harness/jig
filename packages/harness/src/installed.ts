@@ -1,7 +1,8 @@
 // Scope: the installed set, checked from its bytes before anything is
 // started: the record, the manifest its key signed, the harness that is
 // running, and each agent plugin. Nothing here reaches the network.
-import { fstatSync, openSync, closeSync, statSync } from "node:fs";
+import { closeSync, statSync } from "node:fs";
+import { openRegularFile } from "./bounded.ts";
 import { digestOf, digestOfOpen } from "./digest.ts";
 import {
   buildDigest,
@@ -23,6 +24,7 @@ import {
   type Outcome,
   type Refusal,
 } from "./refusal.ts";
+import { type Checkpoint, Stopped } from "./time.ts";
 import { type Caller, readTrusted, withTrusted } from "./trusted-file.ts";
 
 /** The harness as this machine runs it. */
@@ -56,17 +58,23 @@ export interface Place {
 function runningProgram(
   executable: string,
 ): Outcome<{ digest: string; dev: number; ino: number }> {
-  let fd: number | undefined;
+  const opened = openRegularFile(
+    executable,
+    "the running harness",
+    undefined,
+    true,
+  );
+  if (!opened.ok) return incompatible(opened.problem);
   try {
-    fd = openSync(executable, "r");
-    const { dev, ino } = fstatSync(fd);
-    return ok({ digest: digestOfOpen(fd), dev, ino });
+    const { dev, ino } = opened.stat;
+    return ok({ digest: digestOfOpen(opened.fd), dev, ino });
   } catch (error) {
+    if (error instanceof Stopped) throw error;
     return incompatible(
       `the running harness cannot be read (${errorName(error)})`,
     );
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    closeSync(opened.fd);
   }
 }
 
@@ -143,11 +151,12 @@ export function readInstalled(at: Place): Outcome<Installed> {
 export function toolDrift(
   manifest: ReleaseManifest,
   tool: RequestedTool,
+  checkpoint?: Checkpoint,
 ): Refusal | undefined {
   const locked = manifest.tools.find((entry) => entry.id === tool.id);
   if (locked === undefined)
     return incompatible(`the release did not test the ${tool.id} plugin`);
-  const found = pluginTreeDigest(tool.pluginRoot);
+  const found = pluginTreeDigest(tool.pluginRoot, checkpoint);
   if (!found.ok) return found;
   return found.value === locked.pluginDigest
     ? undefined
@@ -157,23 +166,31 @@ export function toolDrift(
 }
 
 /** The digest of the program at `path` as it is now; a link is followed to its file. */
-export function programDigest(path: string, what: string): Outcome<string> {
-  let fd: number | undefined;
+export function programDigest(
+  path: string,
+  what: string,
+  checkpoint?: Checkpoint,
+): Outcome<string> {
+  const opened = openRegularFile(path, `${what} at ${path}`, undefined, true);
+  if (!opened.ok) return incompatible(opened.problem);
   try {
-    fd = openSync(path, "r");
-    return ok(digestOfOpen(fd));
+    return ok(digestOfOpen(opened.fd, checkpoint));
   } catch (error) {
+    if (error instanceof Stopped) throw error;
     return incompatible(
       `${what} at ${path} cannot be read (${errorName(error)})`,
     );
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    closeSync(opened.fd);
   }
 }
 
 /** Why one installed tool's program is not the one the install pinned. */
-function programDrift(tool: InstalledTool): Refusal | undefined {
-  const found = programDigest(tool.program, tool.id);
+function programDrift(
+  tool: InstalledTool,
+  checkpoint?: Checkpoint,
+): Refusal | undefined {
+  const found = programDigest(tool.program, tool.id, checkpoint);
   if (!found.ok) return found;
   return found.value === tool.programDigest
     ? undefined
@@ -182,19 +199,35 @@ function programDrift(tool: InstalledTool): Refusal | undefined {
       );
 }
 
-/** Every way the installed tools drifted from the release's lockfile and from the programs the install pinned. */
-export const driftedTools = ({ record, manifest }: Installed): Refusal[] =>
-  record.tools.flatMap((tool) =>
-    [toolDrift(manifest, tool), programDrift(tool)].flatMap(
-      (drift) => drift ?? [],
-    ),
+/** Why one installed tool is not the pinned program and tested plugin, or `undefined`. */
+export function toolSetDrift(
+  manifest: ReleaseManifest,
+  tool: InstalledTool,
+  checkpoint?: Checkpoint,
+): Refusal | undefined {
+  return (
+    toolDrift(manifest, tool, checkpoint) ?? programDrift(tool, checkpoint)
   );
+}
+
+/** Every way the installed tools drifted from the release's lockfile and from the programs the install pinned. */
+export const driftedTools = (
+  { record, manifest }: Installed,
+  checkpoint?: Checkpoint,
+): Refusal[] =>
+  record.tools.flatMap((tool) => {
+    const drift = toolSetDrift(manifest, tool, checkpoint);
+    return drift ?? [];
+  });
 
 /** Managed work needs at least one tool, and each installed one exactly as tested and pinned. */
-export function managedProblem(installed: Installed): Refusal | undefined {
+export function managedProblem(
+  installed: Installed,
+  checkpoint?: Checkpoint,
+): Refusal | undefined {
   return installed.record.tools.length === 0
     ? incompatible("no agent tool is installed for managed work")
-    : driftedTools(installed)[0];
+    : driftedTools(installed, checkpoint)[0];
 }
 
 /** Whether a program the record names is still there to start. */

@@ -23,10 +23,12 @@ import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
+import { TOOL_IDS, toolFor } from "../../../packages/harness/src/tools.ts";
 import {
   buildName,
   lockedTool,
   makeRelease,
+  ReleaseError,
   signedManifest,
 } from "./release.ts";
 
@@ -200,12 +202,15 @@ export async function startSuite(): Promise<Suite> {
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
+  const codex = TOOL_IDS.find((id) => toolFor("gpt-6-codex") === id);
+  if (codex === undefined)
+    throw new ReleaseError("no installed tool runs the suite's model");
   const manifest = await makeRelease({
     root: ROOT,
     out: release,
     key,
     sequence: 3,
-    tools: [lockedTool("codex", pluginRoot)],
+    tools: [lockedTool(codex, pluginRoot)],
   });
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
