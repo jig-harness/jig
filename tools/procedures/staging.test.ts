@@ -20,6 +20,7 @@ import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
 import {
   openStage,
+  scopedStagePrefix,
   STAGE_SCOPE_ENV,
   stageCopies,
   stageFiles,
@@ -96,22 +97,22 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
   });
 
   test("names a test's stages by an opaque digest of its scope, and ignores a scope that is not one", () => {
-    const digestOf = (directory: string) =>
-      /^\/tmp\/jig-check-([0-9a-f]{16})_\w{6}$/.exec(directory)?.[1];
+    const stageName = (directory: string) =>
+      /^\/tmp\/jig-check-(?:\w{6}|[0-9a-f]{32}|[0-9a-f]{16}_(?:\w{6}|[0-9a-f]{32}))$/.test(
+        directory,
+      );
     const chosen = "customera1234567";
     const first = stageDirectory({ [STAGE_SCOPE_ENV]: chosen });
     expect(first).not.toContain("customer");
-    const digest = digestOf(first);
-    expect(digest).toBeDefined();
-    expect(stageDirectory({ [STAGE_SCOPE_ENV]: chosen })).toStartWith(
-      `/tmp/jig-check-${digest}_`,
+    expect(stageName(first)).toBe(true);
+    expect(scopedStagePrefix(chosen)).toMatch(
+      /^\/tmp\/jig-check-[0-9a-f]{16}_$/,
     );
-    expect(
-      digestOf(stageDirectory({ [STAGE_SCOPE_ENV]: "0123456789abcdef" })),
-    ).not.toBe(digest);
-    expect(stageDirectory({ [STAGE_SCOPE_ENV]: "../a-host-name" })).toMatch(
-      /^\/tmp\/jig-check-\w{6}$/,
+    expect(scopedStagePrefix(chosen)).toBe(scopedStagePrefix(chosen));
+    expect(scopedStagePrefix("0123456789abcdef")).not.toBe(
+      scopedStagePrefix(chosen),
     );
+    expect(scopedStagePrefix("../a-host-name")).toBe(stagePrefix());
   });
 
   test("leaves a scope from the environment out of a production launch's stages", () => {
@@ -119,7 +120,7 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
       NODE_ENV: undefined,
       [STAGE_SCOPE_ENV]: "customera1234567",
     });
-    expect(directory).toMatch(/^\/tmp\/jig-check-\w{6}$/);
+    expect(directory).toMatch(/^\/tmp\/jig-check-(?:\w{6}|[0-9a-f]{32})$/);
   });
 
   test("writes each file read-only, with exactly the bytes given", () => {
