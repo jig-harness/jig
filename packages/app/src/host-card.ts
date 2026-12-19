@@ -1,0 +1,242 @@
+// Scope: one Fleet Health host card. Workload counts appear exactly as the Hub
+// returned them for this grant. Nothing here subtracts one from another, so a
+// shared host never shows how much work the viewer cannot see.
+import type { HostCapacityEntry } from "@jig/protocol/contract";
+import { h, link, words } from "./dom.ts";
+import {
+  age,
+  duration,
+  loadKnown,
+  reported,
+  tokenFields,
+  wait,
+} from "./health-model.ts";
+import { hostHref } from "./routes.ts";
+
+export interface HostCardContext {
+  readonly now: number;
+  readonly live: boolean;
+  /** The viewer sees the whole fleet, so slot use is the host's full use. */
+  readonly wholeFleet: boolean;
+  readonly filterable: boolean;
+  readonly selected: boolean;
+}
+
+export type Fact = readonly [
+  label: string,
+  value: string | number,
+  style?: string,
+];
+
+export function facts(...entries: Fact[]): HTMLElement {
+  return h(
+    "dl",
+    "health-facts",
+    ...entries.map(([label, value, style]) =>
+      h("div", "", h("dt", "", label), h("dd", style, value)),
+    ),
+  );
+}
+
+const ownerships: Record<HostCapacityEntry["ownership"], string> = {
+  mine: "Yours",
+  team: "Team",
+  fleet: "Fleet",
+  peer: "Another member's",
+};
+
+const statusStyles: Record<HostCapacityEntry["status"], string> = {
+  online: "ready",
+  degraded: "checking",
+  draining: "checking",
+  offline: "blocked",
+  quarantined: "blocked",
+  revoked: "blocked",
+};
+
+function statusTag(host: HostCapacityEntry, live: boolean): HTMLElement {
+  return live
+    ? h("span", `tag ${statusStyles[host.status]}`, words(host.status))
+    : h("span", "tag", `Last reported ${host.status}`);
+}
+
+/** A slot bar for a viewer who may see the host's full use. */
+export function slotMeter(used: number, total: number): HTMLElement {
+  const fill = h("i");
+  const share = total > 0 ? Math.min(1, used / total) : 0;
+  fill.style.width = `${Math.round(share * 100)}%`;
+  const meter = h("div", "slot-meter", fill);
+  // The slot counts beside it say the same in text.
+  meter.setAttribute("aria-hidden", "true");
+  return meter;
+}
+
+function capacity(host: HostCapacityEntry, context: HostCardContext) {
+  const known = loadKnown(host);
+  const load = (value: number) =>
+    known ? reported(value) : `Unknown (last report ${reported(value)})`;
+  return [
+    context.wholeFleet && known && slotMeter(host.usedSlots, host.totalSlots),
+    facts(
+      ["Slots in use", load(host.usedSlots)],
+      ["Slots available", load(host.availableSlots)],
+      ["Total slots", reported(host.totalSlots)],
+      ["Active attempts", load(host.activeAttemptCount)],
+      [
+        "Unresolved effects",
+        reported(host.unresolvedEffectCount),
+        host.unresolvedEffectCount > 0 ? "checking-text" : "",
+      ],
+    ),
+    h(
+      "p",
+      "muted",
+      host.ownerLeaseRepos.length
+        ? `Owner for ${host.ownerLeaseRepos.join(", ")}`
+        : "No repository ownership reported",
+    ),
+  ];
+}
+
+function accountWalls(host: HostCapacityEntry, now: number): HTMLElement {
+  const list = h("ul", "health-list");
+  for (const wall of host.accountWalls) {
+    const reset =
+      wall.resetsAtMs == null
+        ? wall.state === "ok"
+          ? ""
+          : " · Reset time unknown"
+        : wall.resetsAtMs > now
+          ? ` · Resets in ${wait(wall.resetsAtMs, now)}`
+          : " · Reset was due. Waiting for a new report";
+    const state = {
+      ok: "Within limit",
+      approaching: "Near limit",
+      exhausted: "Limit reached",
+    }[wall.state];
+    list.append(
+      h(
+        "li",
+        wall.state === "ok" ? "" : "checking-text",
+        `${wall.provider}: ${state}${reset}`,
+      ),
+    );
+  }
+  return list.childElementCount
+    ? list
+    : h("p", "muted", "Account limits not reported");
+}
+
+function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
+  const list = h("ul", "health-list");
+  for (const breaker of host.circuitBreakerStates) {
+    if (breaker.state === "closed") continue;
+    const opens = breaker.opensUntilAtMs;
+    const timing =
+      breaker.state === "half-open"
+        ? "Checking recovery"
+        : opens == null
+          ? "Held. Next check unknown"
+          : opens > now
+            ? `Held for ${wait(opens, now)}`
+            : "Held. Check was due";
+    list.append(h("li", "checking-text", `${breaker.dependency}: ${timing}`));
+  }
+  if (list.childElementCount) return list;
+  return h(
+    "p",
+    "muted",
+    host.circuitBreakerStates.length
+      ? "No host holds reported"
+      : "Host hold state not reported",
+  );
+}
+
+function rollingResults(host: HostCapacityEntry): (HTMLElement | false)[] {
+  const metrics = host.metrics24h;
+  if (!metrics) return [h("p", "muted", "24-hour results unavailable")];
+  const tokens = metrics.tokenSummary;
+  return [
+    facts(
+      ["Completed attempts", reported(metrics.completedAttempts)],
+      ["Failed attempts", reported(metrics.failedAttempts)],
+      ["Aborted attempts", reported(metrics.abortedAttempts)],
+      ["Median attempt", duration(metrics.medianAttemptDurationMs)],
+      ["Slot use", `${Math.round(metrics.slotUtilizationPct)}%`],
+    ),
+    tokens
+      ? facts(
+          ...tokenFields.map(
+            ([field, label]): Fact => [label, reported(tokens[field])],
+          ),
+        )
+      : h("p", "muted", "Token usage not reported"),
+  ];
+}
+
+export function hostCard(
+  host: HostCapacityEntry,
+  context: HostCardContext,
+): HTMLLIElement {
+  const { now, live, filterable } = context;
+  const name = filterable
+    ? link(host.displayName, hostHref(host.hostId), "record-title")
+    : h("span", "record-title", host.displayName);
+  if (filterable) name.dataset.focus = `host-${host.hostId}`;
+  if (context.selected) name.setAttribute("aria-current", "true");
+  const lastReport = age(host.lastSeenAtMs, now);
+  return h(
+    "li",
+    "host-card",
+    h(
+      "div",
+      "host-heading",
+      h("h3", "", name),
+      h(
+        "div",
+        "badges",
+        statusTag(host, live),
+        h("span", "tag", words(host.hostKind)),
+        h("span", "tag", ownerships[host.ownership]),
+        host.packageSetStatus === "mismatch" &&
+          h("span", "tag blocked", "Package mismatch"),
+      ),
+    ),
+    h(
+      "p",
+      "muted",
+      `Last report ${lastReport} ago · `,
+      h("span", "mono", host.incarnation),
+    ),
+    h(
+      "section",
+      "host-section",
+      h("h4", "", context.wholeFleet ? "Workload" : "Workload you can see"),
+      ...capacity(host, context),
+    ),
+    h(
+      "section",
+      "host-section",
+      h("h4", "", "Account limits"),
+      accountWalls(host, now),
+    ),
+    h(
+      "section",
+      "host-section",
+      h("h4", "", "Host holds"),
+      hostHolds(host, now),
+    ),
+    h(
+      "section",
+      "host-section",
+      h(
+        "h4",
+        "",
+        context.wholeFleet
+          ? "24 hours to the last report"
+          : "Results you can see, 24 hours to the last report",
+      ),
+      ...rollingResults(host),
+    ),
+  );
+}

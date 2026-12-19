@@ -1,6 +1,8 @@
 import type {
   FeedReceiptGetRequest,
   FeedThreadGetRequest,
+  HostCapacityRequest,
+  PageInfo,
   ViewerChangesRequest,
   ViewerHelloReply,
   WorkListRequest,
@@ -25,7 +27,12 @@ import {
 
 type Authority = ViewerHelloReply["payload"];
 type Phase = "connecting" | "catching-up" | "live" | "offline" | "unavailable";
-type DataRoute = "work.list" | "work.show" | "receipt.get" | "thread.get";
+type DataRoute =
+  | "work.list"
+  | "work.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get";
 type ScopeStamp = Pick<
   Authority,
   "grantRevision" | "grantExpiresAtMs" | "serverTimeMs"
@@ -68,6 +75,15 @@ function scopeMatches(a: Authority, b: Authority): boolean {
     a.grantRevision === b.grantRevision &&
     a.scopeDigest === b.scopeDigest
   );
+}
+
+function checkPage(page: PageInfo, sentCursor: string | undefined): void {
+  if (
+    page.hasMore !== (page.nextCursor !== null) ||
+    (page.nextCursor !== null && page.nextCursor === sentCursor)
+  ) {
+    throw new ViewerError("cursor-invalid");
+  }
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -152,13 +168,13 @@ export class LiveViewer {
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
     const page = await this.#query("work.list", payload, signal);
-    if (
-      page.page.hasMore !== (page.page.nextCursor !== null) ||
-      (page.page.nextCursor !== null &&
-        page.page.nextCursor === payload.pageCursor)
-    ) {
-      throw new ViewerError("cursor-invalid");
-    }
+    checkPage(page.page, payload.pageCursor);
+    return page;
+  }
+
+  async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
+    const page = await this.#query("host.capacity", payload, signal);
+    checkPage(page.page, payload.pageCursor);
     return page;
   }
 
@@ -212,7 +228,10 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      if (view?.rows !== this.#view?.rows || this.#phase !== "live") {
+      // Host capacity carries no work rows, so a row change leaves it usable.
+      const rowsMoved =
+        kind !== "host.capacity" && view?.rows !== this.#view?.rows;
+      if (rowsMoved || this.#phase !== "live") {
         throw new ViewerError("superseded");
       }
       return reply.payload as Exclude<

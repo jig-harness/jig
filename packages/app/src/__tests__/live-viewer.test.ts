@@ -18,7 +18,14 @@ import {
 
 type Message = Extract<
   NonNullable<BrowserCalls[keyof BrowserCalls]["request"]>,
-  { kind: "viewer.hello" | "viewer.snapshot" | "viewer.changes" | "work.list" }
+  {
+    kind:
+      | "viewer.hello"
+      | "viewer.snapshot"
+      | "viewer.changes"
+      | "work.list"
+      | "host.capacity";
+  }
 >;
 
 function fixture(
@@ -26,6 +33,7 @@ function fixture(
     message: Message,
     signal: AbortSignal,
   ) => Promise<Response> | Response,
+  capabilities = hello.capabilities,
 ): ViewerProtocol {
   const transport: ViewerTransport = (wire, headers, signal) => {
     expect(headers.get("traceparent")).toMatch(
@@ -33,7 +41,7 @@ function fixture(
     );
     const read = readRequest(browser, wire, {
       versions: [1],
-      capabilities: hello.capabilities,
+      capabilities,
     });
     if (!read.ok) throw new Error(read.reason);
     return Promise.resolve(handle(read.message as Message, signal));
@@ -195,6 +203,7 @@ test("narrowing a grant clears the view before a late scoped lookup arrives", as
         lookup.resolve(message);
         return listReply.promise;
       }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
       if (!message.payload.waitMs)
         return respond(message, "viewer.batch", heartbeat);
       activePoll.resolve(message);
@@ -355,6 +364,93 @@ test("a 403 error envelope on a scoped lookup clears the view", async () => {
       (state) => state.authority === undefined && state.view === undefined,
     );
     expect(cleared.problem).toBe("Hub authorization changed. (unauthorized)");
+  } finally {
+    viewer.dispose();
+  }
+});
+
+const capacity = {
+  ...scope,
+  items: [],
+  page: { ...snapshot.page, totalEstimate: 0 },
+};
+
+const fleetReader: typeof hello.capabilities = ["work.read", "health.read"];
+
+function capacityViewer(
+  reply: (message: Message) => Response | Promise<Response>,
+): LiveViewer {
+  return new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "host.capacity") return reply(message);
+      if (message.kind === "viewer.changes" && message.payload.waitMs)
+        return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+}
+
+test("host capacity reads a page through the browser binding", async () => {
+  const asked: Message["payload"][] = [];
+  const viewer = capacityViewer((message) => {
+    asked.push(message.payload);
+    return respond(message, "host.capacity", capacity);
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const signal = new AbortController().signal;
+    const page = await viewer.capacity(
+      { limit: 200, pageCursor: "page-two" },
+      signal,
+    );
+    expect(page.items).toEqual([]);
+    expect(asked).toEqual([{ limit: 200, pageCursor: "page-two" }]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a capacity page that contradicts its own cursor is refused", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(message, "host.capacity", {
+      ...capacity,
+      page: { ...capacity.page, hasMore: true, nextCursor: "page-two" },
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    await expect(
+      viewer.capacity({ pageCursor: "page-two" }, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "cursor-invalid" });
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a capacity reply under a narrowed grant is dropped with the old view", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(message, "host.capacity", {
+      ...capacity,
+      grantRevision: scope.grantRevision + 1,
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const { scopeEpoch } = viewer.state;
+    await expect(
+      viewer.capacity({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "grant-changed" });
+    await until(viewer, (state) => state.scopeEpoch > scopeEpoch);
   } finally {
     viewer.dispose();
   }
