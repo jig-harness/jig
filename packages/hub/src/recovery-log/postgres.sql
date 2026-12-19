@@ -1,0 +1,133 @@
+-- Apply after anchor.sql and payload.sql in the dedicated recovery database.
+BEGIN;
+
+ALTER TABLE public.recovery_entry
+  ADD FOREIGN KEY (instance_id, payload_digest) REFERENCES public.recovery_payload;
+
+CREATE FUNCTION public.recovery_write_ready() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT NOT pg_is_in_recovery()
+    AND current_setting('fsync') = 'on'
+    AND btrim(current_setting('synchronous_standby_names')) <> ''
+    AND current_setting('synchronous_commit') IN ('on', 'remote_apply')
+    AND current_setting('statement_timeout') = '0'
+$$;
+
+CREATE FUNCTION public.recovery_store_payload(
+  for_instance text, fence_token bigint, epoch bigint, claimed_digest text, body bytea
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+  stored bytea;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF claimed_digest IS DISTINCT FROM 'sha256:' || encode(sha256(body), 'hex') OR body IS NULL THEN
+    RETURN 'payload-digest-mismatch';
+  END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  INSERT INTO public.recovery_payload (instance_id, digest, bytes)
+    VALUES (for_instance, claimed_digest, body) ON CONFLICT DO NOTHING;
+  SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = claimed_digest;
+  IF stored IS DISTINCT FROM body THEN RETURN 'payload-digest-mismatch'; END IF;
+  RETURN 'ok';
+END
+$$;
+
+CREATE FUNCTION public.recovery_append(
+  for_instance text, partition_key text, fence_token bigint, epoch bigint,
+  prior_seq bigint, prior_digest text, record_version integer, operation_id text,
+  retry text, body_digest text, transition text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+  head public.anchor_head%ROWTYPE;
+  stored bytea;
+  next_seq bigint;
+  next_digest text;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF record_version IS DISTINCT FROM 1 THEN RETURN 'unsupported-version'; END IF;
+  IF prior_seq IS NULL OR prior_seq < 0 OR prior_seq >= 9007199254740991
+      OR coalesce(operation_id, '') = '' OR coalesce(transition, '') = '' OR retry = '' THEN
+    RETURN 'invalid-input';
+  END IF;
+
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  SELECT * INTO head FROM public.anchor_head WHERE instance_id = for_instance AND p = partition_key FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF head.seq IS DISTINCT FROM prior_seq OR head.digest IS DISTINCT FROM prior_digest THEN
+    RETURN 'checkpoint-mismatch';
+  END IF;
+
+  SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = body_digest;
+  IF NOT FOUND THEN RETURN 'payload-missing'; END IF;
+  IF body_digest IS DISTINCT FROM 'sha256:' || encode(sha256(stored), 'hex') THEN
+    RETURN 'payload-digest-mismatch';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.recovery_entry WHERE instance_id = for_instance AND p = partition_key AND op_id = operation_id) THEN
+    RETURN 'duplicate-operation';
+  END IF;
+
+  next_seq := prior_seq + 1;
+  SELECT 'sha256:' || encode(sha256(convert_to(
+    string_agg(octet_length(convert_to(field, 'UTF8'))::text || ':' || field, '' ORDER BY ordinal),
+    'UTF8'
+  )), 'hex') INTO next_digest
+  FROM unnest(ARRAY[
+    'jig-recovery-entry-v1', for_instance, partition_key, fence_token::text,
+    next_seq::text, prior_seq::text, prior_digest, record_version::text,
+    operation_id, coalesce('s' || retry, 'n'), body_digest, transition
+  ]) WITH ORDINALITY AS fields(field, ordinal);
+  INSERT INTO public.recovery_entry (
+    instance_id, p, seq, coordinator_fence_token, prev_seq, prev_digest,
+    entry_digest, version, op_id, retry_key, payload_digest, decided_transition
+  ) VALUES (
+    for_instance, partition_key, next_seq, fence_token, prior_seq, prior_digest,
+    next_digest, record_version, operation_id, retry, body_digest, transition
+  );
+  UPDATE public.anchor_head SET seq = next_seq, digest = next_digest
+    WHERE instance_id = for_instance AND p = partition_key;
+  RETURN next_digest;
+END
+$$;
+
+CREATE FUNCTION public.recovery_advance_fence(
+  for_instance text, fence_token bigint, epoch bigint, restoring boolean
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF restoring IS NULL OR fence_token >= 9007199254740991
+      OR (restoring AND epoch >= 9007199254740991) THEN
+    RETURN 'invalid-input';
+  END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  UPDATE public.coordinator
+    SET coordinator_fence_token = fence_token + 1, recovery_epoch = epoch + restoring::integer
+    WHERE instance_id = for_instance;
+  RETURN 'ok';
+END
+$$;
+
+REVOKE ALL ON FUNCTION public.recovery_write_ready() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_store_payload(text, bigint, bigint, text, bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
+
+COMMIT;

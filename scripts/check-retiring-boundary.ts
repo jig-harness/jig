@@ -1,9 +1,9 @@
 // Kept code does not import the areas the hosted-hub program retires.
 //
 // The local skills (`do-item`, `drive-pr`, `followup`, `audit`), `gc`, `budget`
-// and the delivery tooling are code the program keeps; the dispatcher, the hub,
-// `send`, `ask`, `worker`, the dispatcher's notice channel and the root
-// dashboard are code it deletes, one area at a time. While kept code imports a
+// and the delivery tooling are code the program keeps; the dispatcher, the
+// dispatcher's notice channel and the root dashboard are code it deletes, one
+// area at a time. While kept code imports a
 // retiring area, deleting the area breaks the kept code. This check fails
 // when a file outside the retiring areas imports one, unless the allow list
 // names the edge and the item that removes it.
@@ -44,23 +44,11 @@ export const ALLOW_FILE = "scripts/retiring-boundary-allow.txt";
 export const RETIRING_AREAS = [
   "plugin/dispatch/",
   "plugin/chat/",
-  "plugin/hub/",
-  "plugin/send/",
-  "plugin/ask/",
-  "plugin/worker/",
   "dashboard/",
 ];
 
 /** The items that remove an allowed edge, by the area or the untangle step they belong to. */
-export const REMOVING_ITEMS = [
-  "#3651",
-  "#3652",
-  "#3653",
-  "#3654",
-  "#3655",
-  "#3656",
-  "#3657",
-];
+export const REMOVING_ITEMS = ["#3651", "#3652", "#3653", "#3656", "#3657"];
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const EXTENSIONS = [

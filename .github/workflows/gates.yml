@@ -5,9 +5,8 @@
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
 # The drive-pr suite is long too, so it runs in its own job, split the same way
-# (the catalog's separate suites, read by scripts/gates.ts), and the dashboard
-# browser suite runs in its own job; the workspace packages run in their own
-# `packages` job with a Turborepo cache; the website's checks, tests and build
+# (the catalog's separate suites, read by scripts/gates.ts); the workspace
+# packages run in their own `packages` job with a Turborepo cache; the website's checks, tests and build
 # run in the `checks` leg after the gate set, so they cost no job of their own.
 #
 # Which jobs and test legs a pull request runs comes from Jig's change-area
@@ -17,8 +16,8 @@
 # profile (a file no area matches, or code no area's own tests cover) or the
 # change is loaded by every test run, otherwise the own tests of the areas the
 # change reaches and the test files that depend on it (scripts/test-reach.ts),
-# and none for a change no test reads. The drive-pr suite, the dashboard
-# browser suite and the website steps run when their area is affected (the
+# and none for a change no test reads. The drive-pr suite and the
+# website steps run when their area is affected (the
 # website's takes in what the site reads, through `site-sources`), when a test
 # of theirs depends on the change, and whenever the whole suite runs. A push to
 # main or to hub-1.0 runs everything, and so does the nightly run; after the full
@@ -60,7 +59,7 @@
 # JUnit report and checks that the suite executed tests (scripts/test.ts).
 #
 # macOS and Windows run nothing here: the nightly workflow (nightly.yml) runs
-# the gate set, the drive-pr suite and the dashboard browser suite on them
+# the gate set and the drive-pr suite on them
 # against main once a day, so a change that breaks only there (a file name
 # differing only by case, a POSIX-only assumption) surfaces on main within a
 # day rather than on its pull request.
@@ -271,7 +270,7 @@ jobs:
           JIG_REQUIRE_STRACE: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
-          # The drive-pr-suite, dashboard-browser-suite and website steps run
+          # The drive-pr-suite and website steps run
           # the separate suites; the packages job below runs `bun run packages`.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
           JIG_GATES_SKIP_PACKAGES: "1"
@@ -373,46 +372,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selection-audit-results-drive-pr-${{ matrix.shard }}
-          path: ${{ runner.temp }}/selection-audit-results
-          if-no-files-found: ignore
-          retention-days: 7
-
-  dashboard-browser-suite:
-    name: dashboard browser suite (linux)
-    needs: areas
-    if: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
-    runs-on: ubuntu-latest
-    # The browser suite runs in a few minutes across the test runner's default
-    # Linux workers.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Cache Bun packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install locked dependencies, scripts off
-        run: bun install --frozen-lockfile --ignore-scripts
-      # Chrome's sandbox needs unprivileged user namespaces, which Ubuntu's
-      # AppArmor refuses (`.github/scripts/allow-chrome-userns.sh`).
-      - name: Allow Chrome's user-namespace sandbox
-        run: bash .github/scripts/allow-chrome-userns.sh
-      - name: Run the dashboard browser suite
-        env:
-          JIG_REQUIRE_BROWSER: "1"
-          JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
-          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: dashboard browser suite (linux)
-        run: bun run test ./dashboard/browser/
-      - name: Upload selection-audit failure records
-        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selection-audit-results-dashboard-browser
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
           retention-days: 7
@@ -554,8 +513,8 @@ jobs:
           retention-days: 7
 
   # Branch protection requires a check named `gates`; this job reports it,
-  # passing only when the areas resolved, the gate set passed, and the
-  # drive-pr suite and the dashboard browser suite passed or were not needed.
+  # passing only when the areas resolved and every job selected for this
+  # run (see `Require every selected job` below) passed or was not needed.
   # It runs on `!cancelled()`, not `always()`: `always()` also runs when a
   # newer push cancelled this run, and would then report a failure for a head
   # that is already superseded. It is never guarded by the hold: a skipped
@@ -575,7 +534,7 @@ jobs:
   # its deadline, which outlasts the longest real run and ends inside the job's
   # timeout.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, dashboard-browser-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
@@ -661,8 +620,6 @@ jobs:
           GATE_SET: ${{ needs.gate-set.result }}
           DRIVE_PR: ${{ needs.drive-pr-suite.result }}
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
-          DASHBOARD_BROWSER: ${{ needs.dashboard-browser-suite.result }}
-          DASHBOARD_BROWSER_SELECTED: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
           FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
           PACKAGES: ${{ needs.packages.result }}
@@ -675,11 +632,6 @@ jobs:
             [ "$DRIVE_PR" = success ] || failed="$failed drive-pr-suite($DRIVE_PR)"
           else
             [ "$DRIVE_PR" = skipped ] || failed="$failed drive-pr-suite($DRIVE_PR)"
-          fi
-          if [ "$DASHBOARD_BROWSER_SELECTED" = true ]; then
-            [ "$DASHBOARD_BROWSER" = success ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
-          else
-            [ "$DASHBOARD_BROWSER" = skipped ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
           fi
           if [ "$FORMAL_SELECTED" = true ]; then
             [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"
@@ -703,7 +655,7 @@ jobs:
   # never weakens or blocks `gates`.
   selection-audit:
     name: selection audit
-    needs: [areas, gate-set, drive-pr-suite, dashboard-browser-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -721,7 +673,7 @@ jobs:
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Download failure records from failed jobs
         id: download
-        if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.dashboard-browser-suite.result == 'failure' || needs.formal-proofs.result == 'failure' || needs.packages.result == 'failure' }}
+        if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.formal-proofs.result == 'failure' || needs.packages.result == 'failure' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:

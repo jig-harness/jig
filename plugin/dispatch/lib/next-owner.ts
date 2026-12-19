@@ -138,10 +138,3 @@ export function endedNext(
     return { none: ended.reason };
   return derivedNext(stage, ended.class, ended.reason, ended.driveExit);
 }
-
-/** Text form shared by the operator's answer and the outcome's readers. */
-export function nextText(next: NextOwner): string {
-  if ("address" in next) return next.address;
-  if ("person" in next) return `person: ${next.person} — ${next.act}`;
-  return `none: ${next.none}`;
-}

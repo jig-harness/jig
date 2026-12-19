@@ -133,7 +133,7 @@ interface EntryFile {
  * the name a dropped entry still carries, so a file that does not read can
  * be attributed to the checkout it was written for.
  */
-export function entryName(path: string): string {
+function entryName(path: string): string {
   return `${createHash("sha256").update(path).digest("hex").slice(0, 16)}.json`;
 }
 

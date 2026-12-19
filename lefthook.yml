@@ -61,7 +61,6 @@ pre-commit:
         - "plugin/shared/records/steward-record-values.ts"
         - "plugin/shared/acts.ts"
         - "plugin/shared/forge-logins.ts"
-        - "plugin/ask/lib/drive.ts"
         - "plugin/shared/orca-tabs.ts"
         - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
         - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"

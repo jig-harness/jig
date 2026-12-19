@@ -47,10 +47,12 @@ This is the design of [plan.md](plan.md) item 42. The approved Relay prototype
 in [`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
 (reviewed in its [scorecard](prototypes/relay-dashboard.scorecard.md)) is the
 visual and interaction reference for both standalone Dispatch and Hub. The
-local dashboard's initial views, filters and Send, which posts a parked
-decision's answer from the browser, are implemented; the Relay views, the
-cross-machine source feed, the hub integration and browser writes beyond Send
-described below follow the [Build order](#build-order). It serves the setup the
+local dashboard's initial views, filters and Send, which posted a parked
+decision's answer from the browser, were implemented and have been removed
+from the `hub-1.0` line (they are history, and the sections below that describe
+them state requirements for the hosted page, not available workflows); the
+Relay views, the cross-machine source feed, the hub integration and browser
+writes described below follow the [Build order](#build-order). It serves the setup the
 dispatcher is built for: a host that dispatches while people start and steer
 work from their own machines. Its first stage is of use wherever the dispatcher
 runs; the later stages matter where work runs on more than one machine, and
@@ -58,7 +60,7 @@ whether they are built is decided once the first is in use. It grows from the
 dispatch line
 ([dark-factory-dispatch.md § Control](dark-factory-dispatch.md#control-observe-record-report-steer),
 item 33), from [the address commands](../plugin/protocol/addresses.md) and
-the [operator skill](../plugin/skills/operator/SKILL.md),
+the [operator skill](https://github.com/jig-harness/jig/blob/main/plugin/skills/operator/SKILL.md),
 and from the Jig plugin for Orca
 ([orca-integration.md](orca-integration.md#the-jig-plugin-for-orca),
 item 34). Most of its status per pull request is the
@@ -547,7 +549,7 @@ the view shows the path and the command as text.
 
 The page draws each word the records give a closed set with one icon, so a
 reader learns a drawing once and finds it on every view. One map in the
-page's source (`dashboard/src/icons.ts`) ties each word to its icon from
+page's source (the removed `dashboard/src/icons.ts`) ties each word to its icon from
 the pinned `lucide-react` package, matching the approved
 [Relay prototype](prototypes/relay-dashboard/README.md) across navigation,
 priority levels, pull request standing, decision acts and outcomes, work
@@ -1291,7 +1293,7 @@ provides an HTTPS (HTTP with transport encryption) address and authenticates
 the reader before the dashboard sees the request. Tailscale Serve is the first
 implementation; a reverse proxy with an identity provider is the browser
 path without Tailscale or Orca. The
-[phone-access guide](../plugin/phone-access.md) is the setup, with its
+phone-access guide (removed with the dashboard) was the setup, with its
 verification record. Setup must:
 
 1. Install the Stage 1 dashboard retry timer before installing the front,
@@ -1581,7 +1583,7 @@ own figures say when it is slow:
 - **An isolated host stays supported.** A dashboard run as a service user with no
   network and a copy of the database shows the views from the line alone,
   and threads as not read. That copy is the dashboard's snapshot
-  (`jig dispatch dashboard --snapshot`), holding the rows of the tables the
+  (written by the removed `jig dispatch dashboard --snapshot`; the hosted page needs an equivalent), holding the rows of the tables the
   page reads and of the two an opener checks, and the dashboard reads it in place, read-only, so its
   memory does not grow with the database. It is written owner-only, and the
   deployment grants its dashboard's user access to it on the file.
