@@ -28,12 +28,12 @@ import type {
   IssueFact,
   StartedIssueActivity,
   WindowSpec,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import { epicChildCensus } from "../../../../shared/epic-closure.ts";
 import {
   ANY_KEY_SOURCE,
   type IssueKeys,
-} from "../../../do-item/scripts/lib/tracker/keys.ts";
+} from "../../../../shared/tracker/keys.ts";
 import type { FleetHealthConfig } from "./fleet-health-config.ts";
 
 /** The tracker facts the sensor reads, as the tracker port defines them. */

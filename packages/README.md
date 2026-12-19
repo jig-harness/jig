@@ -7,9 +7,11 @@ the shared contract, its consumers and their release lines.
 The harness includes the [Hub command line](harness/README.md).
 The Hub exports the [viewer endpoints](hub/README.md#private-viewer-ingress),
 the [independent recovery log](hub/README.md) and
-[source bindings](hub/src/core/source-bindings/README.md). Each package can
-report its protocol and exercise its own bindings in the install checks.
-The [hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+[source bindings](hub/src/core/source-bindings/README.md). The workspace
+also holds the hub's portable core and adapters (both in `hub`). Each
+package can report its protocol and exercise its own bindings in the
+install checks. The
+[hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes the complete installations.
 
 | Package | Role | Release line |
@@ -197,6 +199,46 @@ read, and expects each refusal. It fails when a client's artifact holds the
 path or request kind of a route only other bindings hold, when another
 artifact does not hold that string (so the scan could not see it), or when
 an artifact imports anything but the allowed built-in modules.
+
+## The hub's portable core and adapters
+
+`hub/src/core/` is the part of the hub that runs unchanged on every platform
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+`scripts/check-portability.ts` reads it automatically: no `bun:` or `node:`
+import, no package import (a type-only import from `@jig/protocol/contract`
+is fine) and no runtime global. A handled failure is a value with a closed
+code ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)), never a thrown
+error and never free text. What lives there today follows
+[hub resilience](../design/hub-resilience.md) and
+[hub observability](../design/hub-observability.md):
+
+- `clock.ts`: the [clock source](../GLOSSARY.md#clock-source) port (wall time,
+  elapsed time, a cancellable sleep and a random sample), the deadline that
+  takes the smaller of the remaining elapsed and wall allowances so a clock
+  correction cannot extend a live call, and the check that refuses probes on
+  untrusted time.
+- `bounded-wait.ts`: one awaited hub operation bounded by its deadline and
+  cancellation, rechecking both clocks on bounded sleep slices so a wall-clock
+  step ends a hanging wait.
+- `breaker.ts`, `breaker-registry.ts`, `breaker-store.ts`, `backoff.ts`,
+  `outbound-budget.ts` and `governed-call.ts`: the durable
+  [circuit breaker](../GLOSSARY.md#circuit-breaker) per registered dependency
+  key, its single-permit recovery probe, and the one outbound budget every
+  attempt (probes and failed calls included) is charged against exactly once.
+  `health-holds.ts` projects the holds into the Health contract without a
+  destination, owner, fence or reason.
+- `redact.ts`, `log-record.ts` and `logger.ts`: a logger that builds each
+  record from validated fields (never free text), scrubs credentials, diffs
+  and private paths as a last check, and bounds its queue so a failing or
+  stalled writer never blocks a caller.
+
+`hub/src/adapters/` holds what needs a platform: the system clock, the
+in-memory breaker store and budget (the isolated storage until the database
+adapters land), a plain JSON-lines writer on standard error and a writer that
+routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
+inside that one adapter. `hub/src/main.ts` is still the stand-in entry point.
+Tests sit beside the code in `__tests__/` and use a scripted clock, so none
+waits in real time.
 
 ## The boundary map
 

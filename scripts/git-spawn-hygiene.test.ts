@@ -54,7 +54,7 @@ test("scratch suites preserve a sentinel repository under hook-style env", () =>
       );
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
-      process.exit(result.exitCode);
+      process.exit(result.exitCode ?? 1);
     `;
     const result = spawnSync(process.execPath, ["-e", harness], {
       cwd: root,

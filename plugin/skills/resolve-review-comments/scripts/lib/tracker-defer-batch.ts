@@ -5,10 +5,7 @@ import {
 } from "./deferred-identity.ts";
 import { JigError } from "../../../../shared/outcome.ts";
 /** One backlog issue per repository, pull request and work type, on every tracker. */
-import type {
-  Issue,
-  Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { Issue, Tracker } from "../../../../shared/tracker/port.ts";
 import {
   batchKeyMarker,
   batchTitle,

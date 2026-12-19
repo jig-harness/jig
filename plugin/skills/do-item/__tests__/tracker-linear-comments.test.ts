@@ -4,14 +4,14 @@
  * reader of a person's answer on an item needs no second request.
  */
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   LinearApiError,
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 
-import { failureExit } from "../scripts/tracker.ts";
+import { failureExit } from "../../../shared/pickup/failure-exit.ts";
 import { issueResult } from "../scripts/get_issue.ts";
 
 const STATES = parseTrackerConfig({}).states;

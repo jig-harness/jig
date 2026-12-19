@@ -19,8 +19,8 @@
  *   its ledger says. A merged pull request's state comes from its
  *   follow-up's end instead.
  * - **Readiness**: `ready`, the merge signal, which the tick alone writes
- *   from facts read on the pull request's head, whatever route finished it
- *   (`dispatch/lib/readiness.ts`). It sits beside the state, so a pull
+ *   from facts read on the pull request's head, whatever route finished it.
+ *   It sits beside the state, so a pull
  *   request can carry `converged` and `ready`. Granting it removes
  *   `parked`, `stale` and `driving`, which then say less than the facts do.
  *   On a pull request a person holds, the tick adds no state that promises
@@ -230,15 +230,6 @@ export function labelSet(config: LabelConfig): LabelSpec[] {
   ];
 }
 
-/** Whether a pull request's labels include one of the set: with `only_labeled`, the only pull requests the tick reads. */
-export function carriesSet(
-  config: LabelConfig,
-  labels: readonly string[],
-): boolean {
-  const names = new Set(labelSet(config).map((l) => l.name));
-  return labels.some((l) => names.has(l));
-}
-
 /** A command label's full name under the repository's prefix (`jig:hold`). */
 export function commandLabel(
   config: LabelConfig,
@@ -256,8 +247,8 @@ export function hasCommand(
 }
 
 /**
- * How a drive ledger reads, as the dispatcher classifies it
- * (`dispatch/lib/sources/ledgers.ts`): the input of the projection.
+ * How a drive ledger reads, as the dispatcher classifies it: the input of
+ * the projection.
  */
 export type LedgerClass =
   | "driven"

@@ -31,9 +31,16 @@ import {
   consumerRoot,
   readRemoteName,
 } from "../../../../../shared/consumer.ts";
-import { baseBranch, freshPrBaseRef } from "../overlay.ts";
+import {
+  baseBranch,
+  freshPrBaseRef,
+} from "../../../../../shared/drive/overlay.ts";
 import { isMapping } from "../../../../../shared/config-layers.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../../shared/drive/proc.ts";
 
 /** The commit `ref` names in `root`, or the reason it names none. */
 async function commitOf(

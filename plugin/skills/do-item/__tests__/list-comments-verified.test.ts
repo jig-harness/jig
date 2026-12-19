@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { listVerifiedComments } from "../scripts/list_comments.ts";
-import type { Tracker } from "../scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import { runListComments } from "./scripts-harness.ts";
 
 const comments = (nodes: string, pageInfo = '{"hasNextPage":false}') =>

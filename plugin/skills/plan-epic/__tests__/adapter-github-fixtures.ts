@@ -14,7 +14,7 @@ import {
   issueNode,
   JIG_TAXONOMY,
 } from "../../do-item/__tests__/github-fixtures.ts";
-import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   type ReadContext,
   snapshotSettings,

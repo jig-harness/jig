@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { tryGit } from "../scripts/notes-dir.ts";
+import { tryGit } from "../../../shared/changelog/notes-dir.ts";
 import { repository } from "./scratch.ts";
 
 test("reading a file out of a revision accepts a changelog bigger than spawnSync's default buffer", () => {

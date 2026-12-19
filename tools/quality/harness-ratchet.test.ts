@@ -17,7 +17,7 @@ const wiring = parseJsonc(
 ) as RatchetConfig;
 const counter = wiring.counters.find((c) => c.name === "harness-type");
 
-const CALLER = "plugin/dispatch/lib/caller.ts";
+const CALLER = "plugin/gc/lib/caller.ts";
 const base = {
   [CALLER]: 'export const pass = (v: string) => v === "codex";\n',
   "plugin/shared/agent-harness/codex.ts": 'export const name = "codex";\n',
@@ -82,11 +82,8 @@ describe("the harness-type counter", () => {
       "plugin/shared/agent-harness/pi.ts",
       'export const names = ["claude", "codex"];\n',
     );
-    r.write(
-      "plugin/dispatch/__tests__/pass.test.ts",
-      'const vendor = "claude";\n',
-    );
-    r.write("plugin/dispatch/lib/env.ts", 'export const v = "CODEX_HOME";\n');
+    r.write("plugin/gc/__tests__/pass.test.ts", 'const vendor = "claude";\n');
+    r.write("plugin/gc/lib/env.ts", 'export const v = "CODEX_HOME";\n');
     expect(r.ratchet()).toMatchObject({ code: 0 });
   });
 

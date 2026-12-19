@@ -3,8 +3,8 @@ import type {
   FacetReadOptions,
   FacetStoreReport,
   Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
-import { JIRA_TIMEOUT_MS } from "../../do-item/scripts/lib/tracker/jira/transport.ts";
+} from "../../../shared/tracker/port.ts";
+import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
 import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
 import { jira, routes } from "../../do-item/__tests__/jira-fixtures.ts";
 import {

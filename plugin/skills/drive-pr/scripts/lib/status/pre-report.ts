@@ -4,8 +4,11 @@
  * refused.
  */
 import { resolve } from "node:path";
-import { printCliErr, writeCliStdout } from "../cli.ts";
-import { runInlineProbe } from "../proc.ts";
+import {
+  printCliErr,
+  writeCliStdout,
+} from "../../../../../shared/drive/cli.ts";
+import { runInlineProbe } from "../../../../../shared/drive/proc.ts";
 import { definedFields } from "../../../../../shared/defined-fields.ts";
 import { type ForgeLimit, limitLine, reportLimit } from "../forge-limit.ts";
 import { forgeRateLimited } from "./terminal-states.ts";

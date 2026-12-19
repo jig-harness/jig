@@ -9,7 +9,7 @@
  *
  * What lives in the database (the drive state, the locks, the leases, the
  * claims) is not this script's: a release leaves no row behind, and a PR's
- * state row stays, small, for the morning report and a re-arm.
+ * state row stays, small, for a re-arm.
  *
  * Families retired whole or kept whole:
  *
@@ -58,9 +58,9 @@ import { formatJson } from "../../../shared/json-out.ts";
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { reapTraceDays } from "../../../shared/trace.ts";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
-import { ghCall } from "./lib/proc.ts";
-import { cloneFile, REPORT_MEMORY } from "./lib/state/artifacts.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
+import { ghCall } from "../../../shared/drive/proc.ts";
+import { cloneFile } from "./lib/state/artifacts.ts";
 import { driveDb, peekImport } from "./lib/state/db.ts";
 import { FORMER_QUARANTINE, isFormerFile } from "./lib/state/import.ts";
 import { peekLiveLeasesFor } from "./lib/state/lease.ts";
@@ -209,7 +209,7 @@ function classify(
     if (FORMER_QUARANTINE.test(name)) add(`quarantine:${clone}`, name);
     else if (file !== null) add(`pr:${file.pr}`, name);
     else if (isFormerFile(name)) add(`imported:${clone}`, name);
-    else if (name !== REPORT_MEMORY) unrecognised.push(name);
+    else unrecognised.push(name);
   }
   return { families, unrecognised };
 }

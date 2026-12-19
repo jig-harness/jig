@@ -25,7 +25,7 @@
 import { realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { mapConflicts } from "./conflict-map.ts";
-import { catalogGeneratedEntries } from "./lib/classify.ts";
+import { catalogGeneratedEntries } from "../../../shared/conflicts/classify.ts";
 import {
   operationInputs,
   provenance,
@@ -33,8 +33,8 @@ import {
 } from "./lib/provenance.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { droppedLines, resolvedText } from "./lib/drops.ts";
-import type { Operation } from "./lib/operation.ts";
-import { topLevel } from "./lib/git.ts";
+import type { Operation } from "../../../shared/conflicts/operation.ts";
+import { topLevel } from "../../../shared/conflicts/git.ts";
 import {
   currentSnapshot,
   DECISIONS,
@@ -44,7 +44,7 @@ import {
   type Snapshot,
   type PathEntry,
   saveSnapshot,
-} from "./lib/snapshot.ts";
+} from "../../../shared/conflicts/snapshot.ts";
 
 const USAGE =
   'usage: record.ts <path> <decision> [--reason "<text>"] [--command "<command>"] [--dropped "<why>"]';

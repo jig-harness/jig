@@ -140,13 +140,13 @@ both account key lists. No repository may supply these fields.
   `accounts: {local-blue: {max_per_account: 3}}` caps both modes at 3,
   even with free hub capacity. A positive override can only narrow the
   online share and base fallback. Removing it restores the base rules.
-  No local rebinding. Retain the [overlay](../plugin/dispatch/lib/machine-local.ts)
+  No local rebinding. Retain the [overlay](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/machine-local.ts)
   rules for replacing stage maps and clamping inherited caps. For pooled
   accounts a local settings problem closes starts even if a saved overlay
   exists. Read again before committing each start. A zero base or local
   maximum stops **all** new starts, including workers, takeovers and
   pending replays. Keep accounting, renewing and settling running work.
-- **Stages.** Keep [stage caps](../plugin/dispatch/lib/account-stage-caps.ts)
+- **Stages.** Keep [stage caps](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/account-stage-caps.ts)
   absolute per host, validated against the base fallback as today. A
   missing stage cap allows bursting. Zero bars even a shared-slot replay
   of that stage. Use `pickup`, `rearm`, `followup`, `steward` and normalize
@@ -337,8 +337,8 @@ independently of lease expiry. Report unresolved occupancy to the operator.
 
 ### One local decision for both callers
 
-Today [dispatch](../plugin/dispatch/lib/accounts.ts) counts
-[holds and live drivers](../plugin/dispatch/lib/slot-holds.ts).
+Today [dispatch](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/accounts.ts) counts
+[holds and live drivers](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/slot-holds.ts).
 [Worker policy](https://github.com/jig-harness/jig/blob/main/plugin/worker/policy.ts) reads dispatcher state and
 [worker leases](https://github.com/jig-harness/jig/blob/main/plugin/worker/leases.ts) serialize worker acquisition.
 The dispatch snapshot precedes the worker lock. Even counting workers
@@ -373,7 +373,7 @@ dispatcher state read-only.
    subsequent checks. Failure between local writes leaves a counted
    intent until reconciled.
 3. Acquire before the workspace opens. Integrate with
-   [holdRecord, openWithinBudget and launchHeld](../plugin/dispatch/lib/actions/launch.ts)
+   [holdRecord, openWithinBudget and launchHeld](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/actions/launch.ts)
    so no pending record can replay without its slot check. Obtain
    applicable hub target claim, then the existing forge or tracker fence
    at its usual point. A refusal unwinds in reverse order. A lost slot
@@ -534,7 +534,7 @@ No gateway dependency or hub access to prompts in this proposal.
 
 ### What operators see
 
-- `jig dispatch line` extends [the worker counts](../plugin/dispatch/lib/line-worker-slots.ts).
+- `jig dispatch line` extends [the worker counts](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/line-worker-slots.ts).
   Show mode, effective online share and its source, held by kind and stage,
   uncertain count, last sync age, paused-since timestamp and exact wait code.
   For example, `blue  leased  8 dispatch + 2 worker / 10` becomes

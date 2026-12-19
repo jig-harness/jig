@@ -6,8 +6,8 @@
  */
 import { ghJson } from "../../../../shared/detect.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { localSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
-import { trustedAutomationOf } from "../../../drive-pr/scripts/lib/trusted-automation.ts";
+import { localSection } from "../../../../shared/pickup/dispatch-section.ts";
+import { trustedAutomationOf } from "../../../../shared/drive/trusted-automation.ts";
 import { labelFindings } from "./label-fit.ts";
 import { at, type Finding } from "./schema.ts";
 

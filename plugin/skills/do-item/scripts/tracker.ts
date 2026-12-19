@@ -38,10 +38,7 @@
  * `blocked`, or assigned to anyone else (exit 3, nothing written), assigns it to that identity and moves it
  * to `in_progress`, then reads it again and stands down (exit 4) when
  * another claim landed first. The reason is printed on stderr and in the
- * JSON on stdout. In a pickup the dispatcher started (`JIG_LAUNCH` names
- * its launch record), a claim that landed is noted on that record, so the
- * dispatcher counts the item as its pickup's however soon the pass ends.
- * Claim lock contention exits 12 with `"why": "lock"` and no write.
+ * JSON on stdout. Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
  * Where the repository's default branch sets `do_item.preflight_command`,
  * `claim` first runs it, before the claim lock and any write, with the
@@ -52,8 +49,8 @@
  * `do_item.claim_from`, an item in a state outside it, or in a status that
  * maps to no canonical state, is refused (exit 3, `"why": "state"`). With
  * `do_item.claim_marker`, the claim posts the claim marker
- * (`lib/claim-marker.ts`) before it writes, and of the markers on the item
- * the earliest wins (`lib/claim-token.ts`): a claim that finds an earlier
+ * (`shared/pickup/claim-marker.ts`) before it writes, and of the markers on the item
+ * the earliest wins (`shared/pickup/claim-token.ts`): a claim that finds an earlier
  * one, or cannot post and read back its own, refuses (exit 3,
  * `"why": "marker"`, nothing written to the item). One that finds an
  * earlier one after it wrote, or no longer finds its own, settles who holds
@@ -63,12 +60,12 @@
  * person. `"marker"` in the JSON says whether the read after the write
  * confirmed it.
  *
- * In an interactive session (`JIG_LAUNCH` unset or blank), a claim without
- * `--for`, `--factory-ancestor` or `--work-batch` refuses an item with open
- * or unreadable blockers (exit 3, `"why": "blockers"`); a person's
- * `--override-blockers <reason>` (`=<reason>` for one that begins with
- * `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
- * and the claim records it (`lib/blocker-override.ts`, `lib/claim-options.ts`).
+ * A claim without `--work-batch` refuses an item with open or unreadable
+ * blockers (exit 3, `"why": "blockers"`), in a drive's pass as in an
+ * interactive session. In an interactive session (`JIG_LAUNCH` unset or
+ * blank) a person's `--override-blockers <reason>` (`=<reason>` for one
+ * that begins with `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
+ * and the claim records it (`shared/pickup/blocker-override.ts`, `shared/pickup/claim-options.ts`).
  *
  * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
  * and where the consumer uses them triage, pr_open, blocked, ops_pending,
@@ -137,45 +134,39 @@
  * then reports the item as claimed with no session.
  */
 
-import { jiraStateMaps } from "./lib/tracker/jira/state-maps.ts";
+import { jiraStateMaps } from "../../../shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
-import { isRateLimited } from "../../../shared/outbound/budget.ts";
-import {
-  EXIT_OF_CLASS,
-  failureOf,
-  OutboundError,
-} from "../../../shared/outbound/failure.ts";
+import { EXIT_OF_CLASS } from "../../../shared/outbound/failure.ts";
+import { failureExit } from "../../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
-import {
-  type ServedClaim,
-  claimServedIssue,
-  claimFactoryIssue,
-} from "./lib/served-claim.ts";
 import {
   CLAIM_EXIT,
   type ClaimCommandResult,
   claimLockKey,
-  claimUnderLock,
   withClaimLock,
-} from "./lib/claim-lock.ts";
-import { claimIssue, refusalBeforeWrite } from "./lib/claim.ts";
+} from "../../../shared/pickup/claim-lock.ts";
+import {
+  claimIssue,
+  refusalBeforeWrite,
+} from "../../../shared/pickup/claim.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
 import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
   type BlockerGate,
+  type BlockerOverride,
   blockerGate,
   postCommentChecked,
   preflightRefusal,
   withOverrideRecorded,
-} from "./lib/blocker-override.ts";
+} from "../../../shared/pickup/blocker-override.ts";
 import {
   CLAIM_VALUED_OPTION,
   type ClaimOptions,
   WORK_BATCH_FLAG,
   normalizeClaimOptions,
   resolveClaimOptions,
-} from "./lib/claim-options.ts";
+} from "../../../shared/pickup/claim-options.ts";
 import { getIssue } from "./get_issue.ts";
 import {
   claimPreflightCommand,
@@ -183,27 +174,30 @@ import {
   unreadablePreflight,
 } from "./lib/preflight.ts";
 import {
-  claimAuthorityFromDefaultBranch,
+  type ClaimSettings,
   claimSettingsFromDefaultBranch,
-} from "./lib/claim-settings.ts";
-import { claimWithMarkerFor } from "./lib/claim-token.ts";
+} from "../../../shared/pickup/claim-settings.ts";
+import { claimWithMarkerFor } from "../../../shared/pickup/claim-token.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
 import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import { syncPlanBlocks } from "./lib/plan-blocks.ts";
-import { executionPlanBlock } from "./select_execution_issue.ts";
-import { runEntry, UsageError } from "./lib/cli.ts";
-import { startCommand } from "./lib/start-command.ts";
+import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
+import { runEntry, UsageError } from "../../../shared/pickup/cli.ts";
+import { startCommand } from "../../../shared/pickup/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
 import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
-import { ownTrackerConfig } from "./lib/tracker/config.ts";
-import { closerSentence, parsePostMerge } from "./lib/post-merge.ts";
-import { issueKeysOf, ANY_KEY_SOURCE } from "./lib/tracker/keys.ts";
+import { ownTrackerConfig } from "../../../shared/tracker/config.ts";
+import {
+  closerSentence,
+  parsePostMerge,
+} from "../../../shared/pickup/post-merge.ts";
+import { issueKeysOf, ANY_KEY_SOURCE } from "../../../shared/tracker/keys.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
   openTracker,
-} from "./lib/tracker/index.ts";
+} from "../../../shared/tracker/index.ts";
 import {
   CLOSED_STATE_TYPES,
   type IssuePatch,
@@ -213,9 +207,8 @@ import {
   type Tracker,
   UNRELATE_TYPES,
   TrackerRequestError,
-} from "./lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { labelsAsConfig } from "../../../shared/tracker-labels.ts";
-import { currentMs, isoFromMs } from "../../../shared/time.ts";
 
 const USAGE = `usage:
   tracker.ts children <issue-key>
@@ -431,19 +424,12 @@ interface Operation {
 }
 
 /**
- * `claim`: run the repository's start rules before taking the lock. Under
- * the lock, reconcile an existing claim or apply those rules to a new one.
+ * `claim`: apply the repository's start rules before taking the lock, then
+ * write the claim under it.
  */
 async function claim(
   key: string,
-  {
-    person,
-    ancestor,
-    blocking,
-    factoryAncestor,
-    overrideBlockers,
-    workBatch,
-  }: ClaimOptions,
+  { overrideBlockers, workBatch }: ClaimOptions,
 ): Promise<unknown> {
   const config = ownTrackerConfig();
   const shape = issueKeysOf(config);
@@ -456,70 +442,22 @@ async function claim(
   const read = await claimSettingsFromDefaultBranch(root, overlay);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
-  const authority = await claimAuthorityFromDefaultBranch(root, {
-    person,
-    blocking,
-    factoryAncestor,
-  });
-  if (!authority.ok)
-    return unreadablePreflight(normalized, authority.failure.reason);
-  const { planBlock, factoryIdentity } = authority.value;
-  const launch = launchOf();
   const rules = await startRules(tracker, root, overlay, normalized, shape, {
-    applies: !person && !factoryAncestor && !workBatch && launch === null,
+    applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
   });
-  if ("refusal" in rules && launch === null) return rules.refusal;
-  const override = "override" in rules ? rules.override : null;
-  const policy = {
-    hitlLabel: config.labels.hitl,
-    manualOpsLabel: config.labels.manualOps,
-    claimFrom: settings.claimFrom,
-  };
-  const assignment =
-    "refusal" in rules
-      ? null
-      : (servedClaimOptions(
-          person,
-          ancestor,
-          blocking,
-          shape,
-          planBlock,
-          policy,
-        ) ??
-        (await factoryClaimOptions(
-          tracker,
-          factoryAncestor,
-          factoryIdentity,
-          shape,
-          planBlock,
-          policy,
-        )));
+  if ("refusal" in rules) return rules.refusal;
   const result = await withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
-    () =>
-      claimUnderLock(
-        tracker,
-        root,
-        normalized,
-        person,
-        settings.claimMarker,
-        () =>
-          writeNewClaim(tracker, root, normalized, {
-            rules,
-            assignment,
-            person,
-            settings,
-          }),
-      ),
+    () => writeNewClaim(tracker, root, normalized, rules.override, settings),
   );
   if (result.outcome === "retry") return result;
   return withOverrideRecorded(
     tracker,
     result,
-    override,
+    rules.override,
     settings.overrideLabel,
   );
 }
@@ -529,33 +467,15 @@ async function writeNewClaim(
   tracker: Tracker,
   root: string,
   key: string,
-  {
-    rules,
-    assignment,
-    person,
-    settings,
-  }: {
-    rules: BlockerGate;
-    assignment: ServedClaim | null;
-    person: string | undefined;
-    settings: { claimFrom: ServedClaim["claimFrom"]; claimMarker: boolean };
-  },
+  override: BlockerOverride | null,
+  settings: ClaimSettings,
 ) {
-  if ("refusal" in rules) return rules.refusal;
   const blocked = await blockedClaimRefusal(tracker, key);
   if (blocked !== null) return blocked;
   const body = () =>
-    claimAssignment(tracker, key, assignment, settings.claimFrom);
+    claimIssue(tracker, key, { claimFrom: settings.claimFrom ?? null });
   return settings.claimMarker
-    ? claimWithMarkerFor(
-        tracker,
-        root,
-        key,
-        person,
-        rules.override,
-        assignment,
-        body,
-      )
+    ? claimWithMarkerFor(tracker, root, key, override, body)
     : body();
 }
 
@@ -573,11 +493,12 @@ async function startRules(
   options: {
     applies: boolean;
     overrideBlockers: string | undefined;
-    claimFrom: ServedClaim["claimFrom"];
+    claimFrom: ClaimSettings["claimFrom"];
   },
 ): Promise<BlockerGate> {
   const gate = {
     applies: options.applies,
+    interactive: launchOf() === null,
     admission: () =>
       refusalBeforeWrite(tracker, key, {
         claimFrom: options.claimFrom ?? null,
@@ -606,61 +527,6 @@ async function startRules(
     preflight: preflight?.reason ?? null,
     person: async () => (await tracker.viewer()).name,
   });
-}
-
-/** Assemble served authority with canonical keys for the ancestor and the blocked item. */
-function servedClaimOptions(
-  person: string | undefined,
-  ancestor: string | undefined,
-  blocking: string | undefined,
-  shape: ReturnType<typeof issueKeysOf>,
-  planBlock: string | undefined,
-  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
-): ServedClaim | null {
-  if (!person) return null;
-  return {
-    ...policy,
-    person,
-    ...(ancestor ? { ancestor: shape?.normalize(ancestor) ?? ancestor } : {}),
-    ...(blocking ? { blocking: shape?.normalize(blocking) ?? blocking } : {}),
-    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
-  };
-}
-
-/** Assemble inherited factory authority separately from the write held under the claim lock. */
-async function factoryClaimOptions(
-  tracker: ReturnType<typeof openTracker>,
-  ancestor: string | undefined,
-  identity: string | undefined,
-  shape: ReturnType<typeof issueKeysOf>,
-  planBlock: string | undefined,
-  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
-): Promise<(ServedClaim & { ancestor: string }) | null> {
-  if (!ancestor || identity === undefined) return null;
-  return {
-    ...policy,
-    person: identity,
-    ancestor: shape?.normalize(ancestor) ?? ancestor,
-    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
-    factoryClaimant: await tracker.viewer(),
-  };
-}
-
-/** Choose the assignment mechanism after authorization options have been assembled. */
-function claimAssignment(
-  tracker: ReturnType<typeof openTracker>,
-  key: string,
-  options: ServedClaim | null,
-  claimFrom: ServedClaim["claimFrom"],
-) {
-  if (options === null)
-    return claimIssue(tracker, key, { claimFrom: claimFrom ?? null });
-  if (options.factoryClaimant && options.ancestor)
-    return claimFactoryIssue(tracker, key, {
-      ...options,
-      ancestor: options.ancestor,
-    });
-  return claimServedIssue(tracker, key, options);
 }
 
 const OPERATIONS: Record<string, Operation> = {
@@ -901,31 +767,6 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   if (args.length !== op.arity)
     throw new UsageError(`${name} takes ${op.takes}`);
   return { args, flags: new Set(flags) };
-}
-
-/** The exit code and the error line of a failure: by its class when a call to the tracker failed, else 1. */
-export function failureExit(error: unknown): { code: number; line: string } {
-  const failure =
-    isRateLimited(error) || error instanceof OutboundError
-      ? failureOf(error)
-      : null;
-  if (failure?.code === "rate-limited")
-    return {
-      code: EXIT_OF_CLASS["rate-limited"],
-      line: `RATE-LIMITED until ${isoFromMs(failure.until ?? currentMs())}: ${failure.reason}`,
-    };
-  if (failure !== null) {
-    const lost =
-      failure.sent === true ? " (the request may have been applied)" : "";
-    return {
-      code: EXIT_OF_CLASS[failure.code],
-      line: `${failure.code.toUpperCase()}: ${failure.reason}${lost}`,
-    };
-  }
-  return {
-    code: 1,
-    line: `ERROR: ${error instanceof Error ? error.message : String(error)}`,
-  };
 }
 
 function reportFailure(error: unknown): number {

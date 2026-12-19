@@ -17,7 +17,7 @@ import {
   measureChange,
 } from "../scripts/lib/change-size.ts";
 import { readIssueArg, shellQuote } from "../scripts/pr-plan.ts";
-import { numberKeys, teamKeys } from "../scripts/lib/tracker/keys.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "pr-plan.ts");

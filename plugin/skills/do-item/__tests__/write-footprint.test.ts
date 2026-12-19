@@ -14,8 +14,8 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { footprintBody, readFootprint } from "../../../shared/footprint.ts";
 import { predictionRecord } from "../scripts/lib/footprint-ops.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import type { GitRunner } from "../../change-areas/scripts/lib/resolve.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
+import type { GitRunner } from "../../../shared/change-areas/resolve.ts";
 import {
   carriedPath,
   normalizePaths,

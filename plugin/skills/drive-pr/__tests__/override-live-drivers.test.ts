@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { readState } from "./state-rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "live-drivers-"));
@@ -68,7 +68,7 @@ function driver(cwd: string, marker: string, pr = "161") {
     const {openStore, worktreeLockName} = await import(${JSON.stringify(join(scripts, "lib/state/store.ts"))});
     const {resolveActor} = await import(${JSON.stringify(join(scripts, "lib/state/actor.ts"))});
     const {acquire, release} = await import(${JSON.stringify(join(scripts, "lib/driver/locks.ts"))});
-    const {runMain} = await import(${JSON.stringify(join(scripts, "lib/cli.ts"))});
+    const {runMain} = await import(${JSON.stringify(join(import.meta.dir, "../../../shared/drive/cli.ts"))});
     await runMain("driver-probe", async () => {
       const s = await openStore(${JSON.stringify(pr)});
       const locks = [ {stateDir:s.stateDir, name:"pr-drive-${pr}", what:"PR"}, {stateDir:s.stateDir, name:await worktreeLockName(), what:"worktree"} ];

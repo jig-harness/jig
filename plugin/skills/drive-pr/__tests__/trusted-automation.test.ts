@@ -19,7 +19,7 @@ import {
   trustedEntryFor,
   trustVerdict,
   updateTypeOf,
-} from "../scripts/lib/trusted-automation.ts";
+} from "../../../shared/drive/trusted-automation.ts";
 import { ok, failed } from "../../../shared/outcome.ts";
 import {
   authorSatisfied,

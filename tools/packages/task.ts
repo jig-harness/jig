@@ -304,11 +304,18 @@ async function typecheck(
   cwd: string,
   pkg: PackageInfo,
 ): Promise<Outcome> {
-  const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
   const done = await run(
-    [process.execPath, tsc, "-p", ".", "--noEmit", "--listFiles"],
+    [
+      process.execPath,
+      "check",
+      "-p",
+      ".",
+      "--noEmit",
+      "--listFiles",
+      "--no-pretty",
+    ],
     cwd,
-    "tsc",
+    "bun check",
   );
   const windows = process.platform === "win32";
   const mine = ownFiles(done.output, cwd, windows).length;
@@ -369,10 +376,17 @@ function reportProblems(stdout: string, dist: string): string[] {
       ];
 }
 
-function installTest(root: string, cwd: string): Outcome {
+function installTest(
+  root: string,
+  cwd: string,
+  expectedPackage: string,
+): Outcome {
   const dist = join(cwd, "dist");
   const forbidden = [...new Set([root, realpathSync.native(root)])];
-  const problems = artifactProblems(dist, { forbiddenPaths: forbidden });
+  const problems = artifactProblems(dist, {
+    forbiddenPaths: forbidden,
+    expectedPackage,
+  });
   if (problems.length) return { cases: 0, problems };
   const installed = installAndRun(dist, root, { forbiddenPaths: forbidden });
   problems.push(...installed.problems);
@@ -578,7 +592,7 @@ async function runTask(
     case "build":
       return build(root, pkg.dir);
     case "install-test":
-      return installTest(root, cwd);
+      return installTest(root, cwd, pkg.name);
     default:
       return replay(root, cwd, pkg);
   }

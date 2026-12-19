@@ -38,9 +38,9 @@ import {
   withPassRound,
 } from "./pass-round.ts";
 
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 
-import type { RunHandle } from "../proc.ts";
+import type { RunHandle } from "../../../../../shared/drive/proc.ts";
 
 import { runDriveState } from "../state/client.ts";
 
@@ -52,7 +52,7 @@ import { unpushedNoticeFor } from "./unpushed.ts";
 
 import { resolveStateDir } from "./../state/store.ts";
 
-import { fail } from "./../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import {
   passDeadlineUnderCap,
   stopAtCeiling,
@@ -338,7 +338,6 @@ export async function dispatchReviewPass(
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
-    const session = prepared?.correlation.sessionId ?? null;
     // Recalculated immediately before the spawn: the preparation, the mailbox
     // checkpoint and the attempt write all ran after the first calculation.
     const spawnDeadlineSec = passDeadlineUnderCap(
@@ -351,7 +350,7 @@ export async function dispatchReviewPass(
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
-        { pr: context.pr, round, session },
+        { round },
         {
           env: prepared?.env ?? baseEnv,
           // `0` disables, matching every other deadline knob in this skill; `run()`

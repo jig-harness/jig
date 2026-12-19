@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { parseCatalog } from "../scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import { personForPark } from "../scripts/lib/state/park-person.ts";
 
 const catalog = parseCatalog({

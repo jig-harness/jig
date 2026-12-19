@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import assert from "node:assert/strict";
 import { conn, gitHub, issueNode, type Call } from "./github-fixtures.ts";
-import { GitHubApiError } from "../scripts/lib/tracker/github/transport.ts";
+import { GitHubApiError } from "../../../shared/tracker/github/transport.ts";
 
 function batchAnswer(call: Call) {
   return Object.fromEntries(

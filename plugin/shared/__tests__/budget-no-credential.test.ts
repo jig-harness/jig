@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { cliTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { cliTransport } from "../tracker/linear-transport.ts";
 import { credentialKey } from "../outbound/budget.ts";
 import {
   ledgerReport,

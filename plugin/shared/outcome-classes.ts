@@ -21,4 +21,3 @@ export const OUTCOME_CLASSES = [
   "double claim",
   "unknown",
 ] as const;
-export type OutcomeClass = (typeof OUTCOME_CLASSES)[number];

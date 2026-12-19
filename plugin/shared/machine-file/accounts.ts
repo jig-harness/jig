@@ -59,17 +59,6 @@ const OWN_HARNESS = new Map(
   Object.entries(HARNESS_VENDOR).map(([harness, vendor]) => [vendor, harness]),
 );
 
-/** The machine-file harness name for an account whose harness is known. */
-export function accountHarness(
-  account: Pick<MachineAccount, "provider" | "vendor">,
-): string | undefined {
-  return (
-    account.provider?.harness ??
-    OWN_HARNESS.get(account.vendor) ??
-    harnessNamed(account.vendor)?.name
-  );
-}
-
 /** A subscription's `harness`: absent, or its vendor's own program. */
 function subscriptionHarness(
   value: unknown,

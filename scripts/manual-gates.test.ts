@@ -11,8 +11,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { CATALOG } from "./change-areas.ts";
+import { outermost, ownTestDirs } from "./area-validation.ts";
+import { CATALOG, validDocument } from "./change-areas.ts";
 import { gateRun, plan, testStage } from "./gates.ts";
+
+// The residual tools area's own test directories, read from the catalog, in
+// the order the gate set runs them.
+const TOOLS_TESTS = outermost(
+  ownTestDirs(validDocument(join(import.meta.dir, "..")).areas.tools),
+).map((dir) => `./${dir}`);
 
 const roots: string[] = [];
 afterAll(() => {
@@ -75,7 +82,7 @@ function fixture(deepest?: string, firstProfileName?: string) {
   put(root, "README.md", "old");
   put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
-  put(root, "tools/example.test.ts");
+  put(root, "tools/herdr/example.test.ts");
   put(root, "tools/formal/example.test.ts");
   put(root, "plugin/skills/drive-pr/example.test.ts");
   put(root, "bunfig.toml", '[test]\npreload = ["./scripts/common.ts"]\n');
@@ -123,7 +130,7 @@ test("a manual docs change runs the fast checks without an empty test command", 
 
 test("manual gates include branch commits, staged deletions, edits and untracked files", () => {
   const root = fixture();
-  put(root, "tools/added.ts");
+  put(root, "tools/herdr/added.ts");
   git(root, "add", ".");
   git(root, "commit", "-qm", "tool");
   git(root, "rm", "-q", "scripts/example.test.ts");
@@ -138,8 +145,13 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   expect(names(run)).toContain("bun run build");
   const tests = testNames(run);
   expect(tests).toHaveLength(1);
+  // The drive-pr change implies the formal area, whose own tests sort among
+  // the tools area's.
   expect(tests).toEqual([
-    "bun run test ./plugin/skills/drive-pr/ ./scripts/ ./tools/",
+    [
+      "bun run test ./plugin/skills/drive-pr/ ./scripts/",
+      ...[...TOOLS_TESTS, "./tools/formal/"].sort(),
+    ].join(" "),
   ]);
 });
 
@@ -181,7 +193,7 @@ const noUserLayer = { JIG_USER_LAYER: "off" };
 test("manual gates diff against origin/main when no base is named", () => {
   const root = integrationBranchFixture();
   expect(testNames(gateRun(false, undefined, root, noUserLayer))).toEqual([
-    "bun run test ./tools/",
+    "bun run test ./tools/formal/",
   ]);
 });
 
@@ -218,6 +230,27 @@ test("manual gates name the resolved base when nothing changed against it", () =
 
 test("the touched area's suites run once, even with nested directories", () => {
   const root = fixture();
+  // The tools area's own tests reach over tools/formal/, the formal area's.
+  const path = join(root, CATALOG);
+  const text = readFileSync(path, "utf8");
+  // The tools area's ownTests value, in any scalar form: on its own line or
+  // folded over the more-indented lines after it.
+  const tools =
+    /^( {2}tools:\n(?:(?! {2}\S).*\n)*? {6}ownTests:)[^\n]*(?:\n {8,}[^\n]*)*/m;
+  expect(text).toMatch(tools);
+  // ./tools/ encloses the procedures suite, and the catalog rejects an own-test
+  // directory overlapping another area's separate suite, so the fixture runs
+  // that suite with the rest.
+  const procedures =
+    /^( {2}tools-procedures:\n(?:(?! {2}\S).*\n)*?) {6}separateSuite: true\n/m;
+  expect(text).toMatch(procedures);
+  writeFileSync(
+    path,
+    text.replace(tools, '$1 "bun run test ./tools/"').replace(procedures, "$1"),
+  );
+  git(root, "commit", "-qam", "nest the tools tests");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  put(root, "tools/herdr/new.ts");
   put(root, "tools/formal/new.ts");
   const tests = testNames(gateRun(false, undefined, root, {}));
   expect(tests).toHaveLength(1);
@@ -226,14 +259,18 @@ test("the touched area's suites run once, even with nested directories", () => {
 
 test("a test outside the touched areas that depends on the change runs too", () => {
   const root = fixture();
-  put(root, "tools/shared.ts");
-  put(root, "design/uses-shared.test.ts", 'import "../tools/shared.ts";\n');
+  put(root, "tools/herdr/shared.ts");
+  put(
+    root,
+    "design/uses-shared.test.ts",
+    'import "../tools/herdr/shared.ts";\n',
+  );
   git(root, "add", ".");
   git(root, "commit", "-qm", "a dependent test");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  put(root, "tools/shared.ts", "export const changed = true;\n");
+  put(root, "tools/herdr/shared.ts", "export const changed = true;\n");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
-    "bun run test ./tools/ ./design/uses-shared.test.ts",
+    ["bun run test", ...TOOLS_TESTS, "./design/uses-shared.test.ts"].join(" "),
   ]);
 });
 
@@ -274,7 +311,7 @@ test("an untracked workflow file runs the full manual gates for the deepest prof
 test("an executable file with docs-only coverage beside a tested area runs the full manual gates", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
-  put(root, "tools/added.ts");
+  put(root, "tools/herdr/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);
@@ -294,9 +331,9 @@ test.skipIf(process.platform === "win32")(
 
 test("a tested area whose profile is the shallowest still runs its own suite", () => {
   const root = fixture(undefined, "area");
-  put(root, "tools/added.ts");
+  put(root, "tools/herdr/added.ts");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
-    "bun run test ./tools/",
+    ["bun run test", ...TOOLS_TESTS].join(" "),
   ]);
 });
 
@@ -315,7 +352,7 @@ test("editing a broad plugin file without own tests runs the full manual gates",
 test("combining a workflow change with a tested area still runs the full manual gates", () => {
   const root = fixture();
   put(root, ".github/workflows/test.yml", "name: test\n");
-  put(root, "tools/added.ts");
+  put(root, "tools/herdr/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);
@@ -381,7 +418,12 @@ test("manual scoping respects explicit modes, CI, and a dispatched opt-out", () 
     )[0],
   ).toContain("--shard=1/2");
   expect(testNames(gateRun(true, undefined, root, {}))).toEqual([]);
-  expect(names(gateRun(false, "tests", root, {}))).toHaveLength(1);
+  const testsPart = gateRun(false, "tests", root, {});
+  expect(testNames(testsPart)).toHaveLength(1);
+  expect(names(testsPart)).toEqual([
+    "bun run --cwd packages/protocol generate",
+    ...testNames(testsPart),
+  ]);
 });
 
 test("explicit separate-suite exclusion cannot accidentally run the full suite", () => {

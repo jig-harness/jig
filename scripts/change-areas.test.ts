@@ -164,7 +164,7 @@ test("Jig's catalog runs the drive-pr suite for what it depends on, and not for 
     "plugin/skills/drive-pr/scripts/drive.ts",
     "plugin/skills/drive-pr/SKILL.md",
     "plugin/shared/proc.ts",
-    "plugin/skills/do-item/scripts/lib/tracker/port.ts",
+    "plugin/shared/tracker/port.ts",
     "lib/test-tmpdir-bun-preload.ts",
     "bun.lock",
     ".github/workflows/gates.yml",

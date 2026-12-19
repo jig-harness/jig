@@ -1,4 +1,6 @@
-// The Hub's composable viewer feed and its installed binding probes.
+// Import the installed bundle to start the Hub with a verified configuration,
+// export its composable viewer feed, and replay its protocol bindings for
+// package checks.
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { admin } from "@jig/protocol/bindings/admin";
@@ -7,6 +9,7 @@ import { cli } from "@jig/protocol/bindings/cli";
 import { host } from "@jig/protocol/bindings/host";
 import { integration } from "@jig/protocol/bindings/integration";
 import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
+export * from "./server.ts";
 export {
   applyRecoveredViewerRequest,
   createSqliteViewerWorkStore,

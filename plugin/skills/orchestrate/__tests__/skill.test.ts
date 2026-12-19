@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
+import { readArguments } from "../../../shared/pickup/start-command.ts";
 import { STATE_SECTIONS } from "../scripts/notebook.ts";
 
 const directory = resolve(import.meta.dir, "..");
@@ -228,10 +228,8 @@ describe("orchestrate's contract", () => {
         { cwd: resolve(directory, "../../.."), env: process.env },
       );
       // An unset identity is a valid config read (exit 2), not a parse failure.
-      expect([0, 2]).toContain(result.exitCode);
+      expectSpawnExit(result, result.exitCode === 0 ? 0 : 2);
       expect(new TextDecoder().decode(result.stderr)).not.toContain("usage:");
-      if (result.exitCode === 0) expectSpawnExit(result, 0);
-      else expectSpawnExit(result, 2);
     }
   });
 

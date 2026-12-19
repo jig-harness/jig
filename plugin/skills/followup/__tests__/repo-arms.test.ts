@@ -11,11 +11,11 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { planArms } from "../scripts/lib/arms.ts";
+import { planArms } from "../../../shared/followup/arms.ts";
 import type { ChangeAreas } from "../scripts/lib/facts.ts";
 import { readCheckOutput, withRepoArms } from "../scripts/lib/repo-arms.ts";
 import { startRun } from "../scripts/lib/run.ts";
-import { parseFollowupSettings } from "../scripts/lib/settings.ts";
+import { parseFollowupSettings } from "../../../shared/followup/settings.ts";
 import { factsOf, gitRun, repository, runScript, write } from "./helpers.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "check-fixture.ts");

@@ -1,6 +1,6 @@
 /** Read every place an answer can be, then classify it through one parser. */
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall, ghRepoEnv } from "../proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../../shared/drive/proc.ts";
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import {
@@ -186,8 +186,6 @@ export type ParkAnswersResult =
       /** Each item with any answer, with every person's latest answer to it, stale ones included. */
       responses: ParkDispute[];
       notes: ParkNote[];
-      /** Thread parks a person already resolved without leaving an answer. */
-      resolved: ParkedItem[];
     }
   | { unreadable: string };
 
@@ -280,7 +278,6 @@ function classifyPark(
   item: ParkedItem,
   answers: PendingAnswer[],
   incomplete: boolean,
-  resolved: boolean,
   hasNotes: boolean,
 ): void {
   if (answers.length > 0) {
@@ -292,12 +289,6 @@ function classifyPark(
   if (stale.length > 0) result.stale.push({ item, answers: stale });
   const disputed = disputedAnswers(answers);
   if (disputed) result.disputed.push({ item, answers });
-  // Resolution is sufficient only where it does not erase an answer, dispute
-  // or condition note. Those still need the ordinary answer safeguards.
-  if (resolved && answers.length === 0 && !incomplete && !hasNotes) {
-    result.resolved.push(item);
-    return;
-  }
   if (incomplete) {
     result.unread.push(item);
     if (answers.length > 0) result.partial.push(verdict);
@@ -350,7 +341,6 @@ export async function parkAnswers(
   repo?: string,
   listing?: readonly unknown[],
   loaders: {
-    acceptResolvedThreads?: boolean;
     /** Arrays are accepted for callers from before resolution state was read; they never certify resolution. */
     threadComments?: ThreadLoader;
     /** Signed-in GitHub login already known by the caller, avoiding a duplicate `api user` call. */
@@ -378,7 +368,6 @@ export async function parkAnswers(
     responded: [],
     responses: [],
     notes: [],
-    resolved: [],
   };
   const loadThread =
     loaders.threadComments ??
@@ -400,14 +389,6 @@ export async function parkAnswers(
       ...sourceAnswers(item, threadHistory, "thread"),
       ...sourceAnswers(item, pullComments, "conversation"),
     ]);
-    if (
-      loaders.acceptResolvedThreads &&
-      thread?.isResolved === null &&
-      answers.length === 0
-    )
-      return {
-        unreadable: `thread ${item.key} (GitHub did not report its resolution status)`,
-      };
     const notes = standingNotes(
       sourceNotes(item, [...threadHistory, ...pullComments]),
       answers,
@@ -421,7 +402,6 @@ export async function parkAnswers(
         thread === null ||
         conversation === null ||
         unverifiedFor(item, threadHistory, pullComments),
-      loaders.acceptResolvedThreads === true && thread?.isResolved === true,
       notes.length > 0,
     );
   }

@@ -439,14 +439,15 @@ A fired deadline is an ordinary non-zero exit, and every caller treats it as an
 never permission to push. Widen a knob if a slow link makes one fire routinely;
 do not remove it.
 
-The deadline is implemented once per script family. `scripts/lib/proc.ts`
+The deadline is implemented once per script family. `shared/drive/proc.ts`
 is the chokepoint for this skill's scripts — the timer runs in the process that
 spawned the child. On Windows, tree enumeration uses the native process
 provider through PowerShell. The
 resolve-review-comments scripts the loop invokes (`await-round.ts`,
 `converge.ts`, `reply-to-thread.ts`, `list-unresolved-threads.ts`,
-`resolve-thread.ts`) are TypeScript too and get the same guarantee from that
-skill's own chokepoints (`lib/gh.ts`, `lib/proc.ts`). Every deadline ends
+`resolve-thread.ts`) are TypeScript too and get the same guarantee from the
+shared chokepoints their scripts import (`shared/review-threads/gh.ts`,
+`shared/drive/proc.ts`). Every deadline ends
 the process **group** on POSIX, or the captured process identities on Windows:
 the caller is waiting on the pipe, not on the command,
 so a surviving descendant keeps it blocked no matter what happened to the
@@ -456,7 +457,7 @@ That group isolation is also why a **cancellation** has to be forwarded rather
 than merely delivered. A deadlined child leads its own group, so a signal sent
 to the driver — `kill <pid>`, a supervisor shutting a worker down — never
 reaches it, and the call runs to completion after the operator believes it was
-cancelled. `lib/proc.ts` installs a `SIGINT`/`SIGTERM`/`SIGHUP` handler
+cancelled. `shared/drive/proc.ts` installs a `SIGINT`/`SIGTERM`/`SIGHUP` handler
 (and `SIGBREAK` on Windows) at import time (the
 only point early enough to run before `drive.ts`'s and `lock.ts`'s own
 handlers, which exit) that TERMs every live group it detached, escalates to

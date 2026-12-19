@@ -19,9 +19,9 @@ import {
   type SnapshotOptions,
   staleSince,
   verdictConflicts,
-} from "../../../do-item/scripts/lib/epic-acceptance.ts";
-import { EpicSweepError } from "../../../do-item/scripts/lib/epic-sweep-plan.ts";
-import type { Tracker } from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/pickup/epic-acceptance.ts";
+import { EpicSweepError } from "../../../../shared/pickup/epic-sweep-plan.ts";
+import type { Tracker } from "../../../../shared/tracker/port.ts";
 
 export type PostTracker = AcceptanceTracker & Pick<Tracker, "postComment">;
 

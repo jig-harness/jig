@@ -8,7 +8,7 @@ import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { isoFromMs } from "../../../../shared/time.ts";
 import type { GraphqlBudget } from "./fleet-health-sources.ts";
-import { ghCall as realGhCall } from "./proc.ts";
+import { ghCall as realGhCall } from "../../../../shared/drive/proc.ts";
 
 /**
  * Below this many GraphQL points a sampling run is refused: the sampler spends

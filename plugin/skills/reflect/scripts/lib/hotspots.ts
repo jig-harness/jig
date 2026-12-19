@@ -29,8 +29,12 @@ import {
   type Report,
   SCHEMA,
 } from "../../../resolve-conflicts/scripts/lib/report.ts";
-import type { ComputedState, FindingEvent, FindingState } from "./events.ts";
-import { ownerOf } from "./events.ts";
+import type {
+  ComputedState,
+  FindingEvent,
+  FindingState,
+} from "../../../../shared/reflection/events.ts";
+import { ownerOf } from "../../../../shared/reflection/events.ts";
 import {
   buildFinding,
   type FindingNote,
@@ -38,7 +42,7 @@ import {
   readJournal,
   reviseFinding,
   unsent,
-} from "./journal.ts";
+} from "../../../../shared/reflection/journal.ts";
 import { isCalendarDate, isoFromMs, parseMs } from "../../../../shared/time.ts";
 
 /** The parts of the report a hotspot finding is written from. */

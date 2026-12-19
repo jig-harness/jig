@@ -4,7 +4,7 @@ import {
   git,
   gitCallTimeoutSeconds,
   unconcludedGitOpMarker,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 import { runLoopMetrics } from "../in-process-scripts.ts";
 
 /**

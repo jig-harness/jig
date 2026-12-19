@@ -7,10 +7,22 @@ import type { PrSample, Repo } from "./sample.ts";
 import type { MetricSpec } from "./fractal-baseline.ts";
 import { verdictOf } from "./fractal-baseline.ts";
 import {
+  ancestryFrom,
+  type Ancestry,
+  type CohortPr,
+  type ConflictEvidence,
+  directlyConflicted,
+  historyConflicted,
+  type LiveEvent,
+  liveEvent,
+  type ReplayEvidence,
+  replayComplete,
+} from "../../../../shared/drive/conflict-evidence.ts";
+import {
   gitIsRecentEnough,
   NO_LAZY_FETCH_GIT,
   parseGitVersion,
-} from "../../../resolve-conflicts/scripts/lib/replay.ts";
+} from "../../../../shared/conflicts/replay.ts";
 import {
   ghCall,
   git,
@@ -19,7 +31,7 @@ import {
   run,
   type RunOptions,
   tsArgv,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 import { isoFromMs, parseMs } from "../../../../shared/time.ts";
 
 export type ConflictObservation = "conflicted" | "observed-clean" | "unknown";
@@ -95,23 +107,6 @@ export function renderConflictCoverage(c: ConflictCoverage): string {
 export const CONFLICT_LIMITS =
   "Conflict evidence covers replayed PR ancestry and this clone's live events. Live silence never proves clean. Force-pushed or unavailable heads remain unknown unless a conflict is recorded. Cherry-pick and revert conflicts resolved in other clones can remain invisible; a clean git merge can still break the build.";
 
-export interface LiveEvent {
-  type: "merge_conflict";
-  ts: string;
-  commit: string;
-  path: string;
-  pr: number | null;
-}
-export interface ReplayEvidence {
-  schema: "merge-conflicts/v1";
-  shallow: boolean;
-  merges: {
-    commit: string;
-    conflicted: boolean;
-    pullRequest: number | null;
-    date: string;
-  }[];
-}
 class ConflictEvidenceError extends Error {}
 function replayEvidence(value: unknown): value is ReplayEvidence {
   return (
@@ -129,23 +124,6 @@ function replayEvidence(value: unknown): value is ReplayEvidence {
     )
   );
 }
-export function liveEvent(value: unknown): value is LiveEvent {
-  return (
-    isRecord(value) &&
-    value.type === "merge_conflict" &&
-    typeof value.ts === "string" &&
-    Number.isFinite(parseMs(value.ts)) &&
-    typeof value.commit === "string" &&
-    typeof value.path === "string" &&
-    (value.pr === null || Number.isInteger(value.pr))
-  );
-}
-export interface ConflictEvidence {
-  report: ReplayEvidence | null;
-  complete?: boolean;
-  events: LiveEvent[];
-}
-
 /** The collector is injectable so a failed forge/git probe can never certify clean. */
 export interface ConflictDeps {
   evidence(
@@ -156,76 +134,6 @@ export interface ConflictDeps {
     sample: PrSample,
   ): Promise<{ commits: Set<string>; merges: Set<string> } | null>;
   noForcePush(sample: PrSample): Promise<boolean>;
-}
-
-type CohortPr = { number: number; mergedAt: string };
-export type Ancestry = Awaited<ReturnType<ConflictDeps["ancestry"]>>;
-
-/** Direct PR marks remain useful even when its head has disappeared. */
-export function directlyConflicted(
-  pr: CohortPr,
-  evidence: ConflictEvidence,
-): boolean {
-  return (
-    evidence.events.some(
-      (e) => e.pr === pr.number && parseMs(e.ts) <= parseMs(pr.mergedAt),
-    ) ||
-    (evidence.report?.merges ?? []).some(
-      (m) =>
-        m.conflicted &&
-        m.pullRequest === pr.number &&
-        parseMs(m.date) <= parseMs(pr.mergedAt),
-    )
-  );
-}
-
-export function historyConflicted(
-  sample: Pick<PrSample, "mergeCommitOid">,
-  ancestry: Ancestry,
-  evidence: ConflictEvidence,
-): boolean {
-  const belongs = (commit: string) =>
-    commit === sample.mergeCommitOid || ancestry?.commits.has(commit);
-  return (
-    evidence.events.some((e) => belongs(e.commit)) ||
-    (evidence.report?.merges ?? []).some(
-      (m) => m.conflicted && belongs(m.commit),
-    )
-  );
-}
-
-export function replayComplete(
-  ancestry: Ancestry,
-  evidence: ConflictEvidence,
-  replayed: ReadonlySet<string>,
-): boolean {
-  return (
-    ancestry !== null &&
-    evidence.report !== null &&
-    !evidence.report.shallow &&
-    evidence.complete !== false &&
-    [...ancestry.merges].every((oid) => replayed.has(oid))
-  );
-}
-
-/**
- * A pull request's ancestry from `git rev-list --first-parent --parents`
- * over its head, less its merge's first parent (`listed`), and its merge
- * commit's own `--parents` row (`landed`); null when nothing was listed.
- */
-export function ancestryFrom(listed: string, landed: string[]): Ancestry {
-  if (listed.trim() === "") return null;
-  const rows = listed
-    .trim()
-    .split("\n")
-    .map((line) => line.split(" "));
-  rows.push(landed);
-  return {
-    commits: new Set(rows.map((r) => r[0] as string)),
-    merges: new Set(
-      rows.filter((r) => r.length > 2).map((r) => r[0] as string),
-    ),
-  };
 }
 
 /** Only this PR's ancestry counts, excluding base and imported branch history. */

@@ -14,7 +14,7 @@
 import { join } from "node:path";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import { run } from "../proc.ts";
+import { run } from "../../../../../shared/drive/proc.ts";
 import type { AgentRequest, AgentRun, AgentRunner } from "./run.ts";
 import { REPLIES_DRAFT } from "./review.ts";
 

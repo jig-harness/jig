@@ -18,20 +18,24 @@ export function checkArtifactStateIsolation(
     ".local",
     "state",
     "jig",
-    "dispatch",
+    "drive-pr",
     "state.sqlite",
   );
   const script = join(scratch, "artifact-state.ts");
   writeFileSync(
     script,
-    `import { stateDb, statePath, closeStateDb } from './cache/dispatch/lib/state.ts';
+    `import { join } from 'node:path';
+    import { stateRoot } from './cache/skills/drive-pr/scripts/lib/state/store.ts';
+    import { dbPathFor, driveDb } from './cache/skills/drive-pr/scripts/lib/state/db.ts';
     const expected = ${JSON.stringify(path)};
-    if (statePath() !== expected) { console.error('artifact default state escaped the scratch home'); process.exit(9); }
-    stateDb(); closeStateDb(); console.log('scratch state created');`,
+    const clone = join(stateRoot(), 'artifact-clone');
+    if (dbPathFor(clone) !== expected) { console.error('artifact default state escaped the scratch home'); process.exit(9); }
+    driveDb(clone); console.log('scratch state created');`,
   );
+  const { DRIVE_PR_STATE_DIR: _stateDir, ...defaultEnv } = env;
   const child = spawnSync(process.execPath, ["--no-env-file", script], {
     cwd: scratch,
-    env,
+    env: defaultEnv,
     encoding: "utf8",
     timeout: 10_000,
   });

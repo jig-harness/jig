@@ -12,7 +12,7 @@ import {
   appCredential,
   appTokenDir,
   appTokenSource,
-} from "../../skills/do-item/scripts/lib/tracker/linear-app-token.ts";
+} from "../tracker/linear-app-token.ts";
 import { credentialKey } from "../outbound/budget.ts";
 import { recordCall } from "../outbound/ledger.ts";
 import { ok } from "../outcome.ts";

@@ -30,10 +30,10 @@ import { recordKind } from "../../../shared/records/registry.ts";
 import {
   baseBranch,
   baseBranchUnknown,
-} from "../../drive-pr/scripts/lib/overlay.ts";
-import { defaultGitRunner } from "../../change-areas/scripts/lib/resolve.ts";
-import { parseArgs, runEntry } from "./lib/cli.ts";
-import { claimSession } from "./lib/claim-marker.ts";
+} from "../../../shared/drive/overlay.ts";
+import { defaultGitRunner } from "../../../shared/change-areas/resolve.ts";
+import { parseArgs, runEntry } from "../../../shared/pickup/cli.ts";
+import { claimSession } from "../../../shared/pickup/claim-marker.ts";
 import {
   boundedInput,
   ownCatalog,
@@ -46,9 +46,9 @@ import {
   WRITER_SOURCES,
   type WriterSource,
 } from "./lib/footprint-writer.ts";
-import { openTracker } from "./lib/tracker/index.ts";
-import type { Tracker } from "./lib/tracker/port.ts";
-import { failureExit } from "./tracker.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
+import { failureExit } from "../../../shared/pickup/failure-exit.ts";
 
 const USAGE =
   "usage: write-footprint.ts <issue-key> --source <pickup|scout|filing> (--paths <file> | --diff) [--base <ref>] [--dry-run]";

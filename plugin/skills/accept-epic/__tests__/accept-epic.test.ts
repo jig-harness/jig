@@ -9,8 +9,8 @@ import {
   epicKeyOf,
   readAcceptance,
   statusPlan,
-} from "../../do-item/scripts/lib/epic-acceptance.ts";
-import { containsEntry } from "../../do-item/scripts/lib/epic-sweep-plan.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
+import { containsEntry } from "../../../shared/pickup/epic-sweep-plan.ts";
 import { parseVerdict, postVerdict } from "../scripts/lib/post.ts";
 
 const WRITER = { host: "sha256:0123456789abcdef" };

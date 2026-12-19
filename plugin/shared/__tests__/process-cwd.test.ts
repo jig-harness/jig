@@ -299,7 +299,7 @@ describe("detachedCarriers", () => {
           stderr: "pipe",
         });
         return {
-          status: r.exitCode,
+          status: r.exitCode ?? 1,
           stdout: r.stdout.toString(),
           stderr: r.stderr.toString(),
         };

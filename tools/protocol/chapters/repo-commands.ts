@@ -12,7 +12,7 @@ import {
 import type { Chapter, DataValue, FieldSpec } from "../chapter.ts";
 import { flag, table } from "../markdown.ts";
 import { COMMAND_OUTPUT_SHAPES } from "../../../plugin/shared/repo-command-shapes.ts";
-import { REFLECTION_EVENT_SHAPE } from "../../../plugin/skills/reflect/scripts/lib/event-shapes.ts";
+import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
 
 const SOURCE_FILE = "plugin/shared/repo-commands.ts";
 const SOURCE = `${SOURCE_FILE}#REPO_COMMANDS`;

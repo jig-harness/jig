@@ -101,7 +101,7 @@ function canonical(path: string, links = new Set<string>()): string {
 }
 
 /** The refusal text a development checkout gives for the operator's live state. */
-export const SOURCE_STATE_REFUSAL =
+const SOURCE_STATE_REFUSAL =
   "a development checkout cannot open the operator's live Jig state";
 
 /**

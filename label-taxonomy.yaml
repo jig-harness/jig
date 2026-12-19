@@ -119,6 +119,19 @@ categories:
           raised upstream by a team that uses Jig: an ask from its repository,
           or a finding from a live check it ran
 
+  # A delivery program's pull requests target its base branch.
+  # Add each program to this closed list once its branch exists.
+  - id: program
+    prefix: "program:"
+    recommended: false
+    max: 1
+    notes: the delivery program the issue belongs to
+    labels:
+      - id: hub-1.0
+        color: C5DEF5
+        notes: >-
+          Hosted-hub program item: pull requests branch from and target hub-1.0
+
   # The issue asking for a recurring reflection class's structural fix:
   # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and
   # `/jig:review-reflections` find a class's issue by this label

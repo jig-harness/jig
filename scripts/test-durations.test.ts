@@ -68,16 +68,16 @@ describe("readSlowTestsBaseline", () => {
   test("parses valid entries and rejects unknown fields, bad paths, bad issues and duplicates", () => {
     const ok = readSlowTestsBaseline(`version: 1
 files:
-  - path: plugin/dispatch/__tests__/pickup.test.ts
+  - path: plugin/example/__tests__/pickup.test.ts
     issue: "#1234"
-    reason: "Slow dispatch integration suite."
+    reason: "Slow integration suite."
 `);
     expect(ok.problems).toEqual([]);
     expect(ok.entries).toEqual([
       {
-        path: "plugin/dispatch/__tests__/pickup.test.ts",
+        path: "plugin/example/__tests__/pickup.test.ts",
         issue: "#1234",
-        reason: "Slow dispatch integration suite.",
+        reason: "Slow integration suite.",
       },
     ]);
 

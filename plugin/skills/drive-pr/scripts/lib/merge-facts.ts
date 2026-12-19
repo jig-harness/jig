@@ -6,9 +6,9 @@
  * resolution, the head's check contexts
  * (with whether each is required and which app posted it), the review
  * requests and the reviewers' latest reviews; and the repository's merge
- * methods. The dispatcher's board read, the merge-ready announcement and
- * `jig ask` read through it, so all three place a pull request on the same
- * facts. The board alone also asks for the size of each diff and its changed
+ * methods. The merge-ready announcement and the dispatcher's board read
+ * (`main`'s release) read through it, so both place a pull request on the
+ * same facts. The board alone also asks for the size of each diff and its changed
  * files (`pull-diff.ts`).
  *
  * Each connection that continues is followed by cursor across bounded
@@ -28,9 +28,9 @@ import {
 } from "../../../../shared/outcome.ts";
 import type { ForgeFacts, HeadCheck, HeadReview } from "./merge-ready.ts";
 import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { DIFF_FIELDS, diffOf } from "./pull-diff.ts";
-import { authorLogin } from "./trusted-automation.ts";
+import { authorLogin } from "../../../../shared/drive/trusted-automation.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 /** The query's name, which a fake forge recognises. */

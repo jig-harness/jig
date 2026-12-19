@@ -24,13 +24,12 @@ import {
 import { LEDGER_NOT_WRITTEN_EXIT } from "../scripts/lib/state/ledger-mirror.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import {
-  SCRIPTS,
   driverEnv,
   fakeForge,
   forgeComment,
-  ledgerBody,
   runScript,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 const CLONE = "clone-b";
 
@@ -676,130 +675,5 @@ describe("seed-ledger", () => {
       (await runScript(forge, "drive-state.ts", ["get", "999"])).stdout,
     );
     expect([got.rounds, got.ledgerGeneration]).toEqual([0, 4]);
-  });
-});
-
-describe("the population for the morning report", () => {
-  async function population(forge: ReturnType<typeof fakeForge>) {
-    const probe = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `import(${JSON.stringify(join(SCRIPTS, "lib", "state", "ledger-forge.ts"))}).then(async (m) => console.log(JSON.stringify(await m.listLedgerPullRequests())))`,
-      ],
-      { cwd: forge.repo, env: forge.env, stdout: "pipe", stderr: "pipe" },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(probe.stdout).text(),
-      new Response(probe.stderr).text(),
-      probe.exited,
-    ]);
-    expectSpawnExit({ stdout, stderr, exitCode }, 0);
-    return JSON.parse(stdout) as {
-      found: Array<{ number: number }>;
-      unread: string[];
-    } | null;
-  }
-
-  function search(forge: ReturnType<typeof fakeForge>, numbers: number[]) {
-    writeFileSync(
-      join(forge.dir, "search.json"),
-      JSON.stringify({
-        items: numbers.map((n) => ({
-          number: n,
-          html_url: `https://example.invalid/pull/${n}`,
-          title: `pr ${n}`,
-        })),
-      }),
-    );
-  }
-
-  it("lists the open pull requests whose comments hold a trusted ledger", async () => {
-    const forge = fakeForge([]);
-    search(forge, [12, 7, 9]);
-    writeFileSync(
-      join(forge.dir, "comments-7.json"),
-      JSON.stringify([forgeComment(70, ledgerBody(ledger(2)))]),
-    );
-    // A comment that merely mentions the marker matches the search too.
-    writeFileSync(
-      join(forge.dir, "comments-12.json"),
-      JSON.stringify([
-        forgeComment(120, "Is the `drive-pr-ledger` comment current?"),
-      ]),
-    );
-    // A forged ledger from an unassociated author is not one.
-    writeFileSync(
-      join(forge.dir, "comments-9.json"),
-      JSON.stringify([
-        forgeComment(90, ledgerBody(ledger(2)), "drive-by", "NONE"),
-      ]),
-    );
-    const got = await population(forge);
-    expect(got?.found.map((p) => p.number)).toEqual([7]);
-    expect(got?.unread).toEqual([]);
-    const query = await Bun.file(join(forge.dir, "search-query")).text();
-    expect(query).toBe(
-      'q=repo:example-org/example-repo is:pr is:open in:comments "drive-pr-ledger"',
-    );
-    // The search went through the deadlined gh chokepoint, as a GET.
-    expect(forge.calls().some((c) => c.startsWith("api -X GET"))).toBe(true);
-  });
-
-  it("is empty when the search finds nothing", async () => {
-    const forge = fakeForge([]);
-    search(forge, []);
-    expect(await population(forge)).toEqual({ found: [], unread: [] });
-  });
-
-  it("names a hit whose comments could not be read, never drops it as one without a ledger", async () => {
-    const forge = fakeForge([]);
-    search(forge, [7]);
-    writeFileSync(join(forge.dir, "fail-list-after"), "0");
-    const got = await population(forge);
-    expect(got?.found).toEqual([]);
-    expect(got?.unread).toHaveLength(1);
-    expect(got?.unread[0]).toContain("#7's drive ledger could not be read");
-  });
-
-  it("is null when the search cannot be run", async () => {
-    const forge = fakeForge([]);
-    writeFileSync(join(forge.dir, "fail-search"), "");
-    expect(await population(forge)).toBeNull();
-  });
-
-  it("is null when the search answers a page it cannot read, never an empty population", async () => {
-    for (const page of [
-      null,
-      {},
-      { items: "none" },
-      { items: [], incomplete_results: true },
-    ]) {
-      const forge = fakeForge([]);
-      writeFileSync(join(forge.dir, "search.json"), JSON.stringify(page));
-      expect(await population(forge)).toBeNull();
-    }
-  });
-
-  it("names a hit whose canonical ledger this version cannot interpret", async () => {
-    const forge = fakeForge([]);
-    search(forge, [7]);
-    writeFileSync(
-      join(forge.dir, "comments-7.json"),
-      JSON.stringify([
-        forgeComment(
-          70,
-          ledgerBody(ledger(2)).replace(
-            '"ledgerVersion":2',
-            '"ledgerVersion":9',
-          ),
-        ),
-      ]),
-    );
-    const got = await population(forge);
-    expect(got?.found).toEqual([]);
-    expect(got?.unread).toHaveLength(1);
-    expect(got?.unread[0]).toContain("#7's drive ledger could not be read");
-    expect(got?.unread[0]).toContain("does not read");
   });
 });

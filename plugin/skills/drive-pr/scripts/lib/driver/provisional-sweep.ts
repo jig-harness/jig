@@ -14,7 +14,7 @@
  * drive converge over a person's comment.
  */
 import { type CommentLike, readDriveState } from "./rearm.ts";
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 import { readReversals } from "./../provisional.ts";
 import {
   standingProvisional,

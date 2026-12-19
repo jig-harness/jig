@@ -134,7 +134,7 @@ instance beneath one that is listed; `bun.lock` is part of the cache key. An
 import of a registry package that nobody lists fails, including a nested
 instance not resolved from its importer. Digests list a package's files as git
 does (tracked and untracked, not ignored), as Turborepo's key does. The
-typecheck reads tsc's file listing: its own standard libraries and the
+typecheck reads `bun check`'s file listing: its own standard libraries and the
 ambient type packages of `packages/tsconfig.base.json` are exempt, and every
 other `node_modules` file must be a declared registry dependency or its
 closure. The replay reads the metafile of each test entry point, binding
@@ -161,7 +161,7 @@ the replay, live checks, release verification, signing and publication are
 `cache: false`. The key holds the lockfile, the tool versions (`mise.toml`),
 the shared configuration, the build scripts and the platform with the Bun version
 that runs the tasks (`JIG_PACKAGES_PLATFORM`, for example
-`linux-x64-bun1.4.4`). The cache is local, in `node_modules/.cache/turbo`
+`linux-x64-bun<version>`). The cache is local, in `node_modules/.cache/turbo`
 (a worktree never shares the main checkout's), with no remote cache, no
 telemetry, no update notice and no daemon. `cache-policy.ts` fails a never-cached
 task that is cacheable, a package script with no declared task, and a cached
@@ -214,6 +214,10 @@ names, or writes a file by absolute path, is not stopped. The run must leave
 the installed files as they were: their names, kinds and bytes are compared
 with a snapshot taken before it starts.
 
+The Hub artifact may import the named `createServer` from `node:http` to
+serve its listeners when a supervisor starts it. The offline install test
+still denies and records calls to bind a socket.
+
 ## Files
 
 | File                                                              | Role                                                          |
@@ -231,6 +235,7 @@ with a snapshot taken before it starts.
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
+| `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, wire requests and fixtures. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.

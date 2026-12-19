@@ -53,7 +53,7 @@ model at launch. To select the same model before starting an interactive
 batch session, resolve it for the intended runtime from the repository root:
 
 ```bash
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
 ```
 
 Pass the returned model to the harness at launch when one is returned.
@@ -93,8 +93,7 @@ Work the issue alone with [`/jig:do-item`](../do-item/SKILL.md) when:
 ### 1. Propose
 
 **Dispatched served batch.** A dispatcher launch may name a fixed set of
-items, their served tracker identity and each inherited item's ancestor
-epic. Such a launch's prompt names the skill without an argument: the launch
+items. Such a launch's prompt names the skill without an argument: the launch
 details at its end carry the target item and the fixed key list, and that is
 the argument this pass works. That set is the maximum scope; do not add
 siblings. Use the first named key as the anchor. Run the proposal
@@ -128,7 +127,7 @@ JSON form), and no verdict prompt appears:
   the JSON form, "work <key> alone" in the table): the member kept, or, when
   none is, the first member left out whose priority is set, or, under
   `--missing-priority start`, the first member left out. Run `/jig:do-item`
-  for it, passing that item's `--for` and `--ancestor` to its claim. Every
+  for it. Every
   other member stays unclaimed for its own pickup. When the proposal names
   none (`alone.claim` is `null`, "none may start" in the table) and lists
   the members held for their missing priority (`alone.heldForPriority`),
@@ -269,11 +268,8 @@ the release in step 4 restores them. Then, for each:
    person's override. Never drop it, and never pass `--override-blockers`
    here; an item a person wants started early goes through `/jig:do-item`
    on its own.
-   For a dispatched served batch, append `--for "<identity>"` and that item's
-   `--ancestor "<epic-key>"` when supplied. Keep each identity and ancestor
-   as one quoted argument. Preserve the served assignee.
    Use the script transport for this claim; a native tracker update does
-   not perform its guards. Never retry a refusal without those options.
+   not perform its guards.
 
    On exit `3` (someone already holds it) or `4` (another claim landed
    first), stop the batch, release the issues already claimed in this loop
@@ -539,7 +535,7 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bu
 
 It reads no tracker. **Input**: a JSON array of issues in the tracker
 interface's pool form (`PoolIssue` in
-`${CLAUDE_SKILL_DIR}/../do-item/scripts/lib/tracker/port.ts`), every field
+`${CLAUDE_SKILL_DIR}/../../shared/tracker/port.ts`), every field
 required: `identifier`, `title`, `url` (or `null`), `priority` (0 none, 1
 urgent to 4 low), `createdAt`, `state` `{ id, name, type }`, `assignee`
 `{ id, name }` or `null`, `labels`, `hasOpenChildren`, and `truncated` (the

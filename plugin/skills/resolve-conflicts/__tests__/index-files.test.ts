@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readIndexFile } from "../scripts/lib/index-files.ts";
+import { readIndexFile } from "../../../shared/conflicts/index-files.ts";
 import { CONFIG_BASE, mergeConflict, Scratch } from "./scratch.ts";
 
 let s: Scratch;

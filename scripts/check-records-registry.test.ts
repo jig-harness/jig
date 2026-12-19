@@ -50,9 +50,11 @@ function gate(cwdRoot: string, arg?: string) {
 
 describe("scope", () => {
   test("code under plugin/, never tests, fixtures or vendored code", () => {
-    expect(inScope("plugin/dispatch/lib/followup-marker.ts")).toBe(true);
+    expect(inScope("plugin/shared/records/writer.ts")).toBe(true);
     expect(inScope("plugin/shared/vendor/js-yaml.mjs")).toBe(false);
-    expect(inScope("plugin/dispatch/__tests__/followup.test.ts")).toBe(false);
+    expect(inScope("plugin/shared/records/__tests__/writer.test.ts")).toBe(
+      false,
+    );
     expect(inScope("plugin/skills/x/fixtures/a.ts")).toBe(false);
     expect(inScope("plugin/skills/drive-pr/SKILL.md")).toBe(false);
     expect(inScope("scripts/check-records-registry.ts")).toBe(false);

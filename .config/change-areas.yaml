@@ -54,7 +54,10 @@ vocabularies:
 # suite CI runs in a job of its own: the gate set leaves its directories out
 # (scripts/gates.ts reads them from here), the job runs for the deepest profile
 # and whenever a test in it depends on the change, and gates.test.ts fails while
-# a workflow does not run it.
+# a workflow does not run it. Adding `validation.narrowReach: true` lets a
+# change that neither resolves to the suite nor owes the whole suite run a
+# small number of reached test files directly in the gate-set test legs instead
+# of starting the suite's own sharded job.
 profiles:
   docs:
     notes: >-
@@ -85,6 +88,7 @@ areas:
     category: skill
     paths:
       - "plugin/skills/drive-pr/**"
+      - "plugin/shared/drive/**"
       - "tools/protocol/drive-exit-gate.ts"
       - "tools/protocol/chapters/drive-exits.ts"
     workspace: []
@@ -97,11 +101,12 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/drive-pr/"
       separateSuite: true
+      narrowReach: true
 
   resolve-review-comments:
     title: "resolve-review-comments skill"
     category: skill
-    paths: ["plugin/skills/resolve-review-comments/**"]
+    paths: ["plugin/skills/resolve-review-comments/**", "plugin/shared/review-threads/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -112,7 +117,7 @@ areas:
   do-item:
     title: "do-item skill"
     category: skill
-    paths: ["plugin/skills/do-item/**"]
+    paths: ["plugin/skills/do-item/**", "plugin/shared/pickup/**"]
     workspace: []
     impliedBy: [resolve-review-comments, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -128,21 +133,6 @@ areas:
   # not (scripts/test-reach.ts). Top-level plugin code with no narrower area
   # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
   # back to the deepest profile.
-  dispatch:
-    title: "The dispatcher (jig dispatch)"
-    category: skill
-    paths: ["plugin/dispatch/**"]
-    workspace: []
-    # The dispatcher's steward runtime installs a copy of the steward skill's
-    # own script and checks its imports (plugin/dispatch/lib/steward-runtime.ts),
-    # a production reference the test walk cannot follow, so a change to the
-    # steward skill also runs the dispatcher's tests.
-    impliedBy: [drive-pr, do-item, reflect, steward, plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/dispatch/"
-
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
@@ -160,7 +150,7 @@ areas:
   tracker:
     title: "The tracker interface and its adapters"
     category: library
-    paths: ["plugin/skills/do-item/scripts/lib/tracker/**"]
+    paths: ["plugin/shared/tracker/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -182,9 +172,7 @@ areas:
       - reflect
       - review
       - gc
-      - dispatch
       - code-stats
-      - capacity
       - resolve-conflicts
       - work-batch
       - plugin
@@ -199,24 +187,13 @@ areas:
   changelog:
     title: "changelog skill and releases"
     category: skill
-    paths: ["plugin/skills/changelog/**"]
+    paths: ["plugin/skills/changelog/**", "plugin/shared/changelog/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
       ownTests: "bun run test ./plugin/skills/changelog/ ./plugin/shared/__tests__/"
-
-  capacity:
-    title: "capacity skill: the dispatch capacity simulator"
-    category: skill
-    paths: ["plugin/skills/capacity/**"]
-    workspace: []
-    impliedBy: [dispatch, plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/skills/capacity/ ./plugin/shared/__tests__/"
 
   code-stats:
     title: "code-stats skill"
@@ -254,7 +231,7 @@ areas:
   file-issue:
     title: "file-issue skill"
     category: skill
-    paths: ["plugin/skills/file-issue/**"]
+    paths: ["plugin/skills/file-issue/**", "plugin/shared/taxonomy/**"]
     workspace: []
     impliedBy: [do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -265,7 +242,7 @@ areas:
   reflect:
     title: "reflect and review-reflections skills"
     category: skill
-    paths: ["plugin/skills/reflect/**", "plugin/skills/review-reflections/**"]
+    paths: ["plugin/skills/reflect/**", "plugin/shared/reflection/**", "plugin/skills/review-reflections/**"]
     workspace: []
     impliedBy: [do-item, resolve-conflicts, drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -276,7 +253,7 @@ areas:
   resolve-conflicts:
     title: "resolve-conflicts skill"
     category: skill
-    paths: ["plugin/skills/resolve-conflicts/**"]
+    paths: ["plugin/skills/resolve-conflicts/**", "plugin/shared/conflicts/**"]
     workspace: []
     impliedBy: [drive-pr, do-item, changelog, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -287,7 +264,7 @@ areas:
   review:
     title: "review skill and its lenses"
     category: skill
-    paths: ["plugin/skills/review/**"]
+    paths: ["plugin/skills/review/**", "plugin/shared/review-lenses/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -328,17 +305,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/hooks/"
 
-  chat:
-    title: "Plugin chat transport helpers"
-    category: library
-    paths: ["plugin/chat/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/chat/"
-
   plan-epic:
     title: "plan-epic skill"
     category: skill
@@ -375,7 +341,7 @@ areas:
   followup:
     title: "followup skill"
     category: skill
-    paths: ["plugin/skills/followup/**"]
+    paths: ["plugin/skills/followup/**", "plugin/shared/followup/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -386,7 +352,7 @@ areas:
   change-areas:
     title: "change-areas skill"
     category: skill
-    paths: ["plugin/skills/change-areas/**"]
+    paths: ["plugin/skills/change-areas/**", "plugin/shared/change-areas/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -482,17 +448,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/jig/"
 
-  steward:
-    title: "steward skill"
-    category: skill
-    paths: ["plugin/skills/steward/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/skills/steward/"
-
   modules:
     title: "The practice modules: reference, templates and module pages"
     category: docs
@@ -517,11 +472,11 @@ areas:
         source:
           - "CHANGELOG.md"
           - ".config/jig.yaml"
-          - "plugin/skills/changelog/scripts/consumer-actions.ts"
+          - "plugin/shared/changelog/consumer-actions.ts"
           - "plugin/skills/changelog/scripts/consumer-actions-record.ts"
-          - "plugin/skills/changelog/scripts/markdown-blocks.ts"
-          - "plugin/skills/changelog/scripts/formats.ts"
-          - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/shared/changelog/markdown-blocks.ts"
+          - "plugin/shared/changelog/formats.ts"
+          - "plugin/shared/changelog/config.ts"
           - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
@@ -672,6 +627,22 @@ areas:
       ownTests: "bun run test ./scripts/"
     reviewRisk: high
 
+  ci-selection:
+    title: "CI test selection and change-area routing"
+    category: infra
+    paths:
+      - "scripts/test-reach.ts"
+      - "scripts/area-validation.ts"
+      - "scripts/change-areas.ts"
+      - "scripts/gates-narrow.ts"
+      - "scripts/gates.ts"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: deep
+      ownTests: "bun run test ./scripts/"
+
   repo-skills:
     title: "Jig's own skills, for work on this repository"
     category: docs
@@ -687,13 +658,66 @@ areas:
   tools:
     title: "Machine-level tools"
     category: tooling
-    paths: ["tools/**"]
+    paths:
+      - "tools/README.md"
+      - "tools/blind-reading/**"
+      - "tools/factory-atoms/**"
+      - "tools/herdr/**"
+      - "tools/orca/**"
+      - "tools/outcome-check/**"
+      - "tools/plugin/**"
+      - "tools/pre-pr-simplification/**"
+      - "tools/quality/**"
+      - "tools/recurring-rework/**"
+      - "tools/review-capacity/**"
+      - "tools/review-finding-cost/**"
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/"
+      # Each tool directory's tests, not ./tools/: the design, packages and
+      # procedures tools are areas of their own.
+      ownTests: >-
+        bun run test ./tools/blind-reading/ ./tools/factory-atoms/
+        ./tools/herdr/ ./tools/orca/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
+        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/review-finding-cost/
+
+  tools-procedures:
+    title: "Offline study and procedure replay harness"
+    category: tooling
+    paths: ["tools/procedures/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/procedures/"
+      separateSuite: true
+
+  tools-design:
+    title: "Design verifiers and export unpackers"
+    category: tooling
+    paths: ["tools/design/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/"
+
+  tools-packages:
+    title: "Workspace package boundary and build checks"
+    category: tooling
+    paths: ["tools/packages/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/packages/"
 
   # The workspace packages under packages/ (packages/README.md): one area per
   # package, so an edit to one selects only that package and what depends on
@@ -858,7 +882,7 @@ areas:
       - "plugin/shared/log.ts"
       - "plugin/shared/dropped.ts"
     workspace: []
-    impliedBy: [dispatch, drive-pr, toolchain]
+    impliedBy: [drive-pr, toolchain]
     deployTier: none
     validation:
       profile: area
@@ -881,6 +905,48 @@ areas:
           vectors, whose hub has no implementation yet, are checked against
           their safety facts instead.
 
+  # What the formal-proofs CI job reads, so it runs only when one of these
+  # changes: the Lean and Quint models with their toolchain pin, vectors and
+  # index; the tools that compile, compare and run them, and every file they
+  # import; the documents the Hub model checker compares the index against;
+  # the drive lease code its vectors are replayed against; the test runner
+  # with its preloads; the dependencies, runtime pins and formatter
+  # configuration the vectors are written with; and the job itself. No area
+  # implies it: a change that reaches the formal area alone runs that area's
+  # own tests in the gate set (scripts/gates-formal-proofs.test.ts holds the
+  # list to the files the job's entry points import).
+  formal-proofs:
+    title: "What the formal proofs job reads"
+    category: tooling
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
+      - "lib/**"
+      - "plugin/shared/**"
+      - "plugin/skills/drive-pr/scripts/lib/**"
+      - "plugin/skills/resolve-review-comments/__tests__/preload.ts"
+      - "modules/M14-testing-strategy/reference/tests-executed/**"
+      - "scripts/test.ts"
+      - "scripts/test-durations.ts"
+      - "scripts/nightly/**"
+      - "scripts/selection-audit/**"
+      - "tools/packages/child.ts"
+      - "tools/packages/audit-env.ts"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - "mise.toml"
+      - "biome.json"
+      - ".github/workflows/gates.yml"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+
   protocol:
     title: "The Jig Protocol: its chapters and their generator"
     # The chapters ship in the plugin; the generator that writes them from the
@@ -890,9 +956,8 @@ areas:
     # repository supplies, the records registry, the record envelope's codec,
     # the follow-up marker's tables, the forge claims' tables and shapes, the
     # rule matcher's tables, the stations an address names, the issue
-    # facets' closed lists, the tables of a decision
-    # waiting for a person and its answers, and the steward records' tables
-    # and shapes, and its base comparison
+    # facets' closed lists, and the tables of a decision
+    # waiting for a person and its answers. Its base comparison
     # reads change notes through the changelog skill's scripts.
     category: tooling
     paths: ["plugin/protocol/**", "tools/protocol/**"]
@@ -918,7 +983,6 @@ areas:
           - "plugin/protocol/schemas/record-envelope.json"
           - "plugin/protocol/schemas/drive-ledger.json"
           - "plugin/protocol/schemas/drive-answer.json"
-          - "plugin/protocol/schemas/dispatch-rearm-request.json"
           - "plugin/protocol/schemas/tracker-claim-marker.json"
           - "plugin/protocol/schemas/tracker-claim-outcome.json"
           - "plugin/protocol/schemas/tracker-attachment.json"
@@ -948,26 +1012,12 @@ areas:
           - "plugin/protocol/forge-claims.md"
           - "plugin/protocol/data/forge-claims.json"
           - "plugin/protocol/schemas/drive-takeover-claim.json"
-          - "plugin/protocol/schemas/dispatch-launch-claim.json"
           - "plugin/protocol/schemas/drive-merge-ready.json"
           - "plugin/protocol/tracker-facets.md"
           - "plugin/protocol/data/tracker-facets.json"
           - "plugin/protocol/needs-and-answers.md"
           - "plugin/protocol/data/needs-and-answers.json"
           - "plugin/protocol/schemas/parked-decision.json"
-          - "plugin/protocol/steward-records.md"
-          - "plugin/protocol/data/steward-records.json"
-          - "plugin/protocol/schemas/steward-rearm.json"
-          - "plugin/protocol/schemas/steward-redrive.json"
-          - "plugin/protocol/schemas/steward-rerun-checks.json"
-          - "plugin/protocol/schemas/steward-resume.json"
-          - "plugin/protocol/schemas/steward-need.json"
-          - "plugin/protocol/schemas/steward-facet.json"
-          - "plugin/protocol/schemas/steward-order.json"
-          - "plugin/protocol/schemas/steward-settle.json"
-          - "plugin/protocol/schemas/steward-retry-followup.json"
-          - "plugin/protocol/schemas/steward-cause.json"
-          - "plugin/protocol/schemas/steward-submission.json"
         source:
           - "tools/protocol/**"
           - "biome.json"
@@ -978,30 +1028,18 @@ areas:
           - "lib/findings.ts"
           - "plugin/README.md"
           - "plugin/skills/do-item/SKILL.md"
-          - "plugin/skills/steward/SKILL.md"
           - "plugin/skills/drive-pr/SKILL.md"
           - "plugin/skills/drive-pr/scripts/drive-status.ts"
-          - "plugin/skills/drive-pr/scripts/lib/outcome.ts"
+          - "plugin/shared/drive/outcome.ts"
           - "plugin/skills/drive-pr/scripts/drive.ts"
           - "plugin/skills/drive-pr/scripts/lib/driver/**"
           - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"
           - "plugin/skills/drive-pr/__tests__/terminal-states-consistency.ts"
           - "plugin/skills/drive-pr/__tests__/terminal-states-ts-service.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-states-dispatch.ts"
           - "plugin/skills/drive-pr/__tests__/terminal-state-source-files.ts"
           - "plugin/skills/drive-pr/__tests__/protocol-check.ts"
           - "plugin/skills/drive-pr/__tests__/protocol-test.ts"
-          - "plugin/dispatch/run.ts"
-          - "plugin/dispatch/lib/launches.ts"
-          - "plugin/dispatch/lib/actions/drive-hold.ts"
-          - "plugin/dispatch/lib/log.ts"
-          - "plugin/dispatch/lib/sources/ledgers.ts"
-          - "plugin/dispatch/lib/log-ended.ts"
-          - "plugin/dispatch/lib/labels.ts"
-          - "plugin/dispatch/lib/contention.ts"
-          - "plugin/shared/records/steward-record-shapes.ts"
-          - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/shared/orca-tabs.ts"
@@ -1050,13 +1088,13 @@ areas:
           - "plugin/shared/rule-matcher-values.ts"
           - "plugin/shared/shapes.ts"
           - "plugin/shared/time.ts"
-          - "plugin/skills/do-item/scripts/lib/tracker/facets/facet-values.ts"
+          - "plugin/shared/tracker/facets/facet-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/ledger-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
           - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
-          - "plugin/skills/reflect/scripts/lib/event-shapes.ts"
+          - "plugin/shared/reflection/event-shapes.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/decisions/answer-normalize.ts"
           - "plugin/shared/decisions/decision-values.ts"
@@ -1159,29 +1197,6 @@ areas:
     validation:
       profile: deep
     reviewRisk: high
-
-  # What .github/workflows/windows-process-runtime.yml watches: the files
-  # whose behaviour on native Windows it verifies, as a standard user on a
-  # GitHub-hosted runner. Each also belongs to its broader area.
-  windows-process-runtime:
-    title: "The process runtime's native Windows verification"
-    category: infra
-    paths:
-      - "plugin/shared/**"
-      - "plugin/dispatch/**"
-      - "lib/test-helpers/**"
-      - "scripts/test.ts"
-      - "mise.toml"
-      - "bunfig.toml"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/windows-process-runtime.yml"
-    workspace: []
-    impliedBy: []
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/dispatch/"
 
   scanner-policy:
     title: "What the code scanners analyse and skip"

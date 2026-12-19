@@ -42,8 +42,12 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { fail } from "../cli.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../../shared/drive/proc.ts";
 
 const cachedRoots = new Map<string, Promise<string>>();
 

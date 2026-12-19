@@ -130,7 +130,7 @@ describe("a pass the driver spawns", () => {
     const prepared = prepareRoundPass(pass.argv, { timeoutSec: deadlineSec });
     const result = await runRoundPass(
       prepared,
-      { pr: "7", round: 1, session: null },
+      { round: 1 },
       { timeoutSec: deadlineSec },
     );
     expect(result.code).toBe(0);
@@ -195,11 +195,7 @@ describe("a pass the driver spawns", () => {
       expect(prepared.ok).toBe(true);
       if (!prepared.ok) return;
       expect(prepared.installed.shimDir).not.toBeNull();
-      const result = await runRoundPass(
-        prepared,
-        { pr: "7", round: 1, session: null },
-        { env },
-      );
+      const result = await runRoundPass(prepared, { round: 1 }, { env });
       expect(result.code).toBe(0);
       const seen = JSON.parse(readFileSync(out, "utf8")) as {
         shimDir: string | null;

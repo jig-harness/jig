@@ -3,8 +3,8 @@
  * under the dispatch state's `usage-windows/` (named by a hash of the
  * account's identity, holding no key) and read back by `jig budget`, the
  * dashboard and the launch gate. The read itself and the gate that parks or
- * holds an account run in the dispatcher's launch wrapper
- * (`dispatch/lib/usage-windows.ts`); what a reading holds and how it is
+ * holds an account run in the dispatcher's launch wrapper (`main`'s
+ * release); what a reading holds and how it is
  * kept and summarized belong to the machine-file reader.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -23,14 +23,6 @@ import {
 import { currentMs, parseMs } from "../time.ts";
 import type { MachineAccount } from "./config.ts";
 import { stateRoot } from "./state-root.ts";
-
-/**
- * How long a reading is used before the endpoint is asked again. The rolling
- * window is five hours, so a reading five minutes old is within 2% of it, and
- * a pass that spends a window inside that time meets the provider's 429,
- * which parks the account as before.
- */
-export const USAGE_TTL_MS = 5 * 60_000;
 
 /** The account a reading belongs to. */
 export type UsageAccount = Pick<
@@ -64,7 +56,7 @@ function readingPath(identity: string, root: string): string {
 }
 
 /** Whether `account` is one whose usage windows are read. */
-export function readsWindows(account: UsageAccount): boolean {
+function readsWindows(account: UsageAccount): boolean {
   return account.provider?.provider === USAGE_PROVIDER;
 }
 

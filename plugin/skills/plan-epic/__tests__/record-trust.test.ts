@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../../do-item/scripts/lib/claim-marker.ts";
+} from "../../../shared/pickup/claim-marker.ts";
 import { markerLine, recordStands } from "../scripts/lib/move-record.ts";
 import { liveClaim } from "../scripts/lib/start-evidence.ts";
 

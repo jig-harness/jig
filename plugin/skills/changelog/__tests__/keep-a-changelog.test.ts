@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { type ChangeNote, parseNote } from "../scripts/change-notes.ts";
+import {
+  type ChangeNote,
+  parseNote,
+} from "../../../shared/changelog/change-notes.ts";
 import {
   KEEP_A_CHANGELOG,
   releasedVersions,
   unreleasedSection,
-} from "../scripts/formats.ts";
-import { applyKeepAChangelog } from "../scripts/keep-a-changelog.ts";
+} from "../../../shared/changelog/formats.ts";
+import { applyKeepAChangelog } from "../../../shared/changelog/keep-a-changelog.ts";
 import { KEEP_CHANGELOG } from "./scratch.ts";
 
 const note = (file: string, text: string): ChangeNote => {

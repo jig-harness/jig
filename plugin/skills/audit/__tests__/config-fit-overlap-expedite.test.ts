@@ -1,23 +1,19 @@
 import { expect, test } from "bun:test";
-import { parseOverlap } from "../../../dispatch/lib/overlap-config.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 
 const schema = loadSchema();
 
-test("dispatch.overlap.expedite accepts what dispatch accepts", () => {
+test("dispatch.overlap.expedite accepts each priority at most once", () => {
   const audit = (expedite: unknown) =>
     checkConfig({ dispatch: { overlap: { expedite } } }, schema).length === 0;
-  const runtime = (expedite: unknown) => parseOverlap({ expedite }).ok;
-  for (const value of [
+  const accepted = [
     [],
     ["urgent"],
     ["urgent", "high"],
     ["none"],
     ["medium", "low"],
-    ["urgent", "urgent"],
-    ["critical"],
-    "urgent",
-    [1],
-  ])
-    expect(audit(value)).toBe(runtime(value));
+  ];
+  const refused = [["urgent", "urgent"], ["critical"], "urgent", [1]];
+  for (const value of accepted) expect(audit(value)).toBe(true);
+  for (const value of refused) expect(audit(value)).toBe(false);
 });

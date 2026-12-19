@@ -13,10 +13,7 @@
  * nobody reviewed, never decides it.
  */
 import { type BatchScreenAllowance, batchIssue, readPool } from "./gaps.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../../../shared/tracker/port.ts";
 import {
   batchableSizeOf,
   describeReason,

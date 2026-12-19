@@ -1,6 +1,6 @@
 /** GitHub's failed-job retry behind the forge interface and its governed transport. */
-import { ghCall } from "../proc.ts";
-import { holdLabelPolicy } from "../ci-policy.ts";
+import { ghCall } from "../../../../../shared/drive/proc.ts";
+import { holdLabelPolicy } from "../../../../../shared/drive/ci-policy.ts";
 import { parsePrSnapshot } from "../ci-hold.ts";
 import {
   assertRemoteMutationAllowed,

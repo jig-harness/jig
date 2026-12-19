@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkBranch } from "../scripts/check.ts";
-import { loadResolved } from "../scripts/config.ts";
+import { loadResolved } from "../../../shared/changelog/config.ts";
 import { status } from "../scripts/status.ts";
 import { commit, git, repository } from "./scratch.ts";
 import {

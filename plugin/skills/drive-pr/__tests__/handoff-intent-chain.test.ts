@@ -34,10 +34,7 @@ import {
   resolveIntentChainFile,
 } from "../scripts/lib/state/handoff.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
-import {
-  numberKeys,
-  teamKeys,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 
 let dir: string;
 let handoffDir: string;

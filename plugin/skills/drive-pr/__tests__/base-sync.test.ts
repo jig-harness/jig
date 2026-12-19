@@ -15,6 +15,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   alreadyPushing,
   type GhRunner,
@@ -22,7 +23,7 @@ import {
   verifyStillCurrent,
   worktreeClean,
 } from "../scripts/base-sync.ts";
-import type { GitRunner } from "../scripts/lib/base-drift.ts";
+import type { GitRunner } from "../../../shared/drive/base-drift.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 const BASE_SYNC = join(import.meta.dir, "..", "scripts", "base-sync.ts");
@@ -386,7 +387,7 @@ describe("--base validation", () => {
   // literal PR number below would refuse before ever reaching the code under
   // test, for an unrelated reason.
   function runBaseSync(args: string[]): {
-    exitCode: number;
+    exitCode: number | null;
     stderr: string;
     ghCalled: boolean;
   } {
@@ -486,12 +487,26 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
   // one fact the fix depends on. POSIX-only, the same reason as the other
   // real-git tests in this file: an executable-bit hook script is not how
   // Windows resolves an executable.
-  function run(cwd: string, args: string[]): { code: number; stdout: string } {
+  function run(
+    cwd: string,
+    args: string[],
+  ): { code: number | null; stdout: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd,
       env: scrubbedGitEnv(),
     });
     return { code: r.exitCode, stdout: r.stdout.toString() };
+  }
+
+  function expectMergeBlocked(
+    merge: ReturnType<typeof run>,
+    label: string,
+  ): void {
+    expectSpawnExit(
+      { exitCode: merge.code, stdout: merge.stdout, stderr: null },
+      1,
+      label,
+    );
   }
 
   function initRepo(): string {
@@ -539,7 +554,7 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expect(merge.code).not.toBe(0);
+    expectMergeBlocked(merge, "pre-merge-commit hook");
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("");
 
@@ -567,7 +582,7 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
       "feature",
     ]);
 
-    expect(merge.code).not.toBe(0);
+    expectMergeBlocked(merge, "conflicting merge");
     expect(mergeHeadPresent(dir)).toBe(true);
     expect(unmergedPaths(dir)).toBe("shared.txt");
 

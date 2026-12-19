@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
-import { dispatchSection } from "../../../dispatch/lib/section.ts";
-import { readPickups } from "../../../dispatch/lib/sources/tracker.ts";
-import { readServedPickups } from "../../../dispatch/lib/sources/served.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import { startForLine } from "../scripts/lib/tracker/start-for-line.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { startForLine } from "../../../shared/tracker/start-for-line.ts";
 import {
   conn,
   gitHub,
@@ -151,29 +148,6 @@ test.each(["served", "factory"])(
     const queued = await t.poolIssue("#5");
     expect(queued?.state.name).toBe("Todo");
     expect(queued?.assignee?.name).toBe(identity);
-
-    if (identity === "served") {
-      const read = await readServedPickups(
-        t,
-        [{ name: "Served", forge: [], tracker: { github: identity } }],
-        {
-          cache: { get: () => null, set: () => undefined },
-          nowMs: parseMs(recorded),
-          headroom: true,
-        },
-      );
-      expect(read).toMatchObject({ wanted: [{ key: "#5" }], unplaced: [] });
-    } else {
-      const section = dispatchSection({ dispatch: { identity } });
-      if (!section.ok) throw new Error(section.failure.reason);
-      const read = await readPickups(() => t, section.value, undefined, {
-        people: [],
-        cache: { get: () => null, set: () => undefined },
-        nowMs: parseMs(recorded),
-        headroom: true,
-      });
-      expect(read).toMatchObject({ wanted: [{ key: "#5" }], unplaced: [] });
-    }
   },
 );
 

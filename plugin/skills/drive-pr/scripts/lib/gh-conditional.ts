@@ -1,7 +1,7 @@
 /** Conditional reads share one cache implementation and retain this caller's process transport. */
 import { createConditionalCache } from "../../../../shared/gh-conditional.ts";
-import * as proc from "./proc.ts";
-import { git } from "./proc.ts";
+import * as proc from "../../../../shared/drive/proc.ts";
+import { git } from "../../../../shared/drive/proc.ts";
 export { withObservedEvaluation } from "../../../../shared/gh-conditional.ts";
 export type {
   CallContext,

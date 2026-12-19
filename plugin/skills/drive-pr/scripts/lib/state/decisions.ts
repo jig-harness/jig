@@ -33,10 +33,18 @@ import {
   resolveAutonomy,
 } from "../../../../../shared/autonomy.ts";
 import { layeredConfig } from "../../../../../shared/consumer.ts";
-import { fail, printCliErr, printCliOut, writeCliStdout } from "../cli.ts";
-import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
+import {
+  fail,
+  printCliErr,
+  printCliOut,
+  writeCliStdout,
+} from "../../../../../shared/drive/cli.ts";
+import {
+  isProvisionalReply,
+  PROVISIONAL_OUTCOMES,
+} from "../../../../../shared/drive/outcome.ts";
 import { threadComments } from "../thread-comments.ts";
-import { ghCall, ghRepoEnv } from "../proc.ts";
+import { ghCall, ghRepoEnv } from "../../../../../shared/drive/proc.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 

@@ -147,8 +147,6 @@ could forge or forget.
      `drives.ts` did not list the drive in time: read `tail`, what the tab
      printed, once, as step 5 reads a spawned driver's output. Open no
      second tab and spawn nothing.
-   - `owed` → the process dispatcher will start the pickup's first drive
-     after the pickup records its result and ends. Report the handoff.
    - `spawn` → spawn `command` with the harness's background execution
      (Claude Code: Bash `run_in_background`; Codex: `exec_command` with a
      short `yield_time_ms`, keeping the returned `session_id` for
@@ -232,7 +230,7 @@ could forge or forget.
      only after these positive checks:
      `bun "<skill-dir>/scripts/drive-state.ts" lease <PR>` names a pid,
      the process-check command printed in the refusal (from `pidCheckCommand`
-     in `scripts/lib/proc.ts`) confirms *your* session on the recorded host,
+     in `shared/drive/proc.ts`) confirms *your* session on the recorded host,
      and `bun "<skill-dir>/scripts/drives.ts"` lists no live drive on
      this PR. Use the printed command rather than choosing a host's process
      probe yourself. If the check cannot be completed, report the holder and
@@ -503,5 +501,4 @@ answer leads to (`reply-to-thread.ts`), then triage the thread as usual;
 `triage-thread.ts` refuses only while the provisional reply stands. A
 `**deferred**` provisional reply links the follow-up issue or the pull
 request's `## Deferred` section, as any deferral does. An unresolve alone
-changes nothing. The morning report (§ Running it)
-lists every provisional decision first.
+changes nothing.

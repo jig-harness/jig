@@ -46,7 +46,7 @@
  *      pass of the driver that holds both is not refused: it attaches under
  *      its driver's locks
  */
-import { fail, runMain } from "./lib/cli.ts";
+import { fail, runMain } from "../../../shared/drive/cli.ts";
 import { AttachRefusal, attachOff, attachPr } from "./lib/attach.ts";
 import {
   attachIn,

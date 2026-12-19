@@ -1,6 +1,6 @@
 /**
  * `events`: the drive's recoveries, kept in the drive state and mirrored to
- * the ledger so the morning report and `loop-metrics.ts` can count them for
+ * the ledger so `loop-metrics.ts` can count them for
  * a pull request whichever clone drove it.
  *
  *   - `restart`: the driver restarted itself from a stop that needs no
@@ -45,7 +45,7 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redactReportText } from "../../../../../shared/closing-report.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 import { probeStopOf } from "../status/probe-stop.ts";

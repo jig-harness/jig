@@ -63,9 +63,6 @@ export {
 /** How long a credential stays limited when the refusal named no reset. */
 export const FALLBACK_LIMIT_MS = 15 * 60_000;
 
-/** The share of each window the dispatcher's reads may use when the machine file names none. */
-export const DEFAULT_DISPATCHER_SHARE = 0.5;
-
 /** The key a credential's record is kept under: the adapter and a hash of the secret, never the secret. */
 export function credentialKey(adapter: string, secret: string): string {
   const hash = createHash("sha256").update(secret).digest("hex").slice(0, 16);

@@ -5,15 +5,15 @@ import {
   newestEpicVerdict,
 } from "../../../../shared/epic-closure.ts";
 import { parseMs } from "../../../../shared/time.ts";
-import { sweepMarkerOnLastLine } from "./epic-sweep-plan.ts";
-import { numberKeys, teamKeys } from "./tracker/keys.ts";
+import { sweepMarkerOnLastLine } from "../../../../shared/pickup/epic-sweep-plan.ts";
+import { numberKeys, teamKeys } from "../../../../shared/tracker/keys.ts";
 import {
   CLOSED_STATE_TYPES,
   type CommentFact,
   type Issue,
   type Tracker,
   TrackerRequestError,
-} from "./tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 
 function isClosed(state: Issue["state"]): boolean {
   return CLOSED_STATE_TYPES.some((kind) => kind === state.type);

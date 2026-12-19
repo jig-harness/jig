@@ -492,7 +492,7 @@ outlives the session that spawned it, so its console is not where you look:
   `issue_tracker.states.blocked` is set, the same write moves each item the
   pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
   stop, with each park's class and reason, and back to the state it left
-  on `driving` (`do-item/scripts/lib/blocked-move.ts`), under the same
+  on `driving` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of
@@ -516,21 +516,9 @@ outlives the session that spawned it, so its console is not where you look:
   read failure prints a warning rather than nothing. A repository can run it
   from its agent tool's session-start hook so that a session opening in a
   driven worktree is warned.
-- **Morning report** — `bun "<skill-dir>/scripts/drives.ts" --report [--since <time>] [--json]`
-  is what a person reads after an unattended night: every pull request this
-  clone's state has news of, every open one the signed-in account drove
-  (found through the drive ledger) and every other open one it authored
-  (found by author, for its deferred entries), since the last report
-  (remembered in the state directory only by a report with no `--since`
-  that read everything; the last day for a first one) or
-  `--since` (a time such as `2026-10-29T06:00Z`, or a span such as `12h`). For each: its
-  terminal state and what it means for the person, the provisional
-  decisions first, the takeovers and re-arms, the parked decisions framed in
-  full, the issues filed and the deferred entries not yet filed; then the
-  dispatcher's part and the plugin upgrades the timers ran (`upgrades`).
-  Where timers keep the plugin current, a drive's rounds may span plugin
-  versions: the driver keeps the copy it started with, and each pass runs
-  the copy installed when it starts.
+- **Timers and plugin versions** — where timers keep the plugin current, a
+  drive's rounds may span plugin versions: the driver keeps the copy it
+  started with, and each pass runs the copy installed when it starts.
 
 A [lock refusal](../../../protocol/drive-exits.md) names the holder's pid/host and, when its claim carries
 the diagnostics line, the PR it is driving, its worktree, its log, its

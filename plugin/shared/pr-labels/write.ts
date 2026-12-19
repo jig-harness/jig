@@ -166,7 +166,7 @@ export function ownWriteLine(pr: number, write: OwnWrite): string | null {
 
 /** What fixes a state label a writer could not write. */
 const REPAIR =
-  "a dispatcher's next tick corrects it where one runs; otherwise `jig dispatch labels --yes` creates a missing label, or set it by hand";
+  "create the label if it is missing, or set it by hand; the dispatcher (`main`'s release) corrects it where one runs";
 
 /**
  * The line a writer's best-effort boundary prints for a defect, a throw

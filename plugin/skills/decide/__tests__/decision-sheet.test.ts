@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Element, Window } from "happy-dom";
-import { gitIdentityEnv } from "../../drive-pr/scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { parseAttachRequest } from "../../do-item/scripts/lib/attachment-ops.ts";
 import {
   checkFreshness,

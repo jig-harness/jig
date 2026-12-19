@@ -5,7 +5,7 @@
  */
 
 import { Defect } from "../../../../shared/errors.ts";
-import { readExecutionPlan } from "../../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../../shared/pickup/execution-plan.ts";
 import { currentMs, parseMs } from "../../../../shared/time.ts";
 import { findCycle } from "./graph.ts";
 import {
