@@ -439,6 +439,9 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   });
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
   expect(
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
+  ).toEqual(unchanged);
+  expect(
     store.recordSourceObservation({
       ...trusted,
       kind: "tracker",
@@ -462,6 +465,13 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   expect(store.confirmSourceInvalidation(confirmation, 190)).toEqual(unchanged);
   expect(store.confirmSourceInvalidation(hint, 195)).toEqual(unchanged);
   expect(offer(store, "confirmed", confirmation, branch)).toEqual(accepted);
+  expect(
+    f.db
+      .query(
+        "SELECT json_extract(delta, '$.observedAtMs') AS observed FROM invalidation WHERE watermark=3",
+      )
+      .get(),
+  ).toEqual({ observed: 170 });
   expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
 
@@ -717,6 +727,24 @@ test("trusted source revisions can confirm equal or newer connector hints", () =
     expect(store.applySourceInvalidation(position)).toEqual(accepted);
     expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
     expect(offer(store, "confirmed", position, branch)).toEqual(accepted);
+    expect(
+      store.recordSourceObservation({
+        ...confirmation,
+        trust: "connector",
+        observation: {
+          ...observation,
+          sourceRevision: connectorRevision + 1,
+          observedAtMs: 125,
+        },
+      }),
+    ).toEqual(accepted);
+    expect(store.recordSourceObservation(confirmation)).toEqual(unchanged);
+    expect(
+      store.recordSourceObservation({
+        ...confirmation,
+        observation: { ...observation, observedAtMs: 126 },
+      }),
+    ).toEqual(accepted);
   }
 });
 

@@ -401,22 +401,23 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
               }),
           events: approval.evidence.events,
         });
-      const delta = canonicalJson({
+      const delta = {
         version: 1,
         kind: input.kind,
         entity,
         sourceRevision,
         trust,
         coverage,
-      });
+      };
       return mutate(partition, [], (tx) => {
         const prior = first<{
           revision: bigint;
           details: string;
+          observed_ms: bigint;
           same_content: bigint;
         }>(
           tx,
-          sql`SELECT revision,details,
+          sql`SELECT revision,details,observed_ms,
             CASE WHEN json_valid(details) THEN
               json_remove(details,'$.observation.observedAtMs') =
               json_remove(${body},'$.observation.observedAtMs')
@@ -435,19 +436,42 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
           );
           if (revision !== sourceRevision) return unchanged;
           if (trust === "trusted" && prior.same_content === 1n) {
-            // A reread can confirm a hint without changing the source revision.
-            const hint = first(
+            // Revision orders source content. The hint's clock orders the reread.
+            const hint = first<{ hint_ms: bigint | null }>(
               tx,
-              sql`SELECT 1 FROM source_fence AS f JOIN invalidation AS i
+              sql`SELECT CASE
+                WHEN json_extract(i.delta,'$.kind')='delivery' THEN (
+                  SELECT occurred_ms FROM event_record
+                  WHERE p=i.p AND family='delivery' AND revision=1 AND binding=i.target
+                    AND entity=json_extract(i.delta,'$.entity')
+                )
+                WHEN json_extract(i.delta,'$.trust')='connector' THEN (
+                  SELECT observed_ms FROM observation
+                  WHERE p=i.p AND binding=i.target AND source=json_extract(i.delta,'$.kind')
+                    AND revision=json_extract(i.delta,'$.sourceRevision')
+                    AND event_id IN ('connector:' || json_extract(i.delta,'$.entity'),
+                      json_extract(i.delta,'$.entity'))
+                    AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END='connector'
+                  ORDER BY (event_id='connector:' || json_extract(i.delta,'$.entity')) DESC LIMIT 1
+                )
+              END AS hint_ms FROM source_fence AS f JOIN invalidation AS i
                 ON i.p=f.p AND i.target=f.target AND i.watermark=f.latest
-              WHERE f.p=${partition} AND f.target=${target}
-                AND CASE WHEN json_valid(i.delta) THEN
-                  json_extract(i.delta,'$.trust')='connector' OR
-                  json_extract(i.delta,'$.kind')='delivery'
-                END`,
+              WHERE f.p=${partition} AND f.target=${target} AND json_valid(i.delta)`,
             );
-            if (!hint) return unchanged;
-            addInvalidation(tx, partition, target, delta);
+            if (
+              !hint ||
+              hint.hint_ms === null ||
+              observedAtMs <= safeInteger(hint.hint_ms, "source hint time") ||
+              observedAtMs <=
+                safeInteger(prior.observed_ms, "prior observation time")
+            )
+              return unchanged;
+            addInvalidation(
+              tx,
+              partition,
+              target,
+              canonicalJson({ ...delta, observedAtMs }),
+            );
             return changed;
           }
           return prior.details === body
@@ -459,7 +483,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
-        addInvalidation(tx, partition, target, delta);
+        addInvalidation(tx, partition, target, canonicalJson(delta));
         return changed;
       });
     },
