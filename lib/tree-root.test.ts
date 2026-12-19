@@ -228,6 +228,19 @@ test("a block during the grace's last turn does not end it", async () => {
   expect(first).toBe("exited");
 }, 20_000);
 
+test("a grace ends even when every one of its turns is blocked", async () => {
+  let expired = false;
+  const stop = afterGrace(GRACE_TURN_MS * 3, () => {
+    expired = true;
+  });
+  for (let block = 0; block < 20 && !expired; block += 1) {
+    Bun.sleepSync(GRACE_TURN_MS * 2.5);
+    await Bun.sleep(1);
+  }
+  stop();
+  expect(expired).toBe(true);
+}, 20_000);
+
 test.skipIf(process.platform === "win32")(
   "a root that has not exited stays owned after release, so its end still reaches it",
   async () => {

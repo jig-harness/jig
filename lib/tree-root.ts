@@ -246,18 +246,17 @@ export const GRACE_TURN_MS = 100;
  * waiting for, and return the function that stops the wait. A caller can
  * block the thread for longer than the whole grace, and a single timer would
  * then fire before the output or the exit that arrived meanwhile is
- * delivered. The grace is counted in short turns instead, and a turn that
- * ran late is not counted: the event loop delivers what is pending before
- * the next one ends.
+ * delivered. The grace is counted in short turns instead, each started by the
+ * one before, so the event loop delivers what is pending between any two.
+ * One turn more than `ms` holds follows the last, for what arrived while that
+ * one was blocked. Every turn counts, however late, so the wait always ends.
  */
 export function afterGrace(ms: number, expire: () => void): () => void {
-  let left = Math.ceil(ms / GRACE_TURN_MS);
+  let left = Math.ceil(ms / GRACE_TURN_MS) + 1;
   let timer: ReturnType<typeof setTimeout>;
   const turn = (): void => {
-    const started = performance.now();
     timer = setTimeout(() => {
-      const late = performance.now() - started >= GRACE_TURN_MS * 2;
-      if (!late) left -= 1;
+      left -= 1;
       if (left > 0) turn();
       else expire();
     }, GRACE_TURN_MS);
