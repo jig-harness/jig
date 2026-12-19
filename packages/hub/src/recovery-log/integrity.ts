@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
+import { isAsyncFunction } from "node:util/types";
 import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
   type ReadRecoveryTail,
   type RecoveryCheckpoint,
   type RecoveryEntry,
+  type RecoveryEvidenceKey,
   type RecoveryFailureCode,
   type RecoveryFence,
+  type RecoveryPurgeMarker,
   type RecoveryResult,
   type RecoveryTail,
 } from "./port.ts";
@@ -20,6 +23,22 @@ export function failure(code: RecoveryFailureCode): {
 
 export function success<T>(value: T): { ok: true; value: T } {
   return { ok: true, value };
+}
+
+/** A fence protects the creation of a frame, including any signing it does. */
+export function synchronousValue<T>(create: () => T): RecoveryResult<T> {
+  if (isAsyncFunction(create)) return failure("invalid-input");
+  const value = create();
+  if (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    "then" in value &&
+    typeof value.then === "function"
+  ) {
+    void Promise.resolve(value).catch(() => undefined);
+    return failure("invalid-input");
+  }
+  return success(value);
 }
 
 export function digestBytes(bytes: Uint8Array): string {
@@ -45,6 +64,14 @@ export function validText(value: string): boolean {
 
 function validCounter(value: number, minimum = 0): boolean {
   return Number.isSafeInteger(value) && value >= minimum;
+}
+
+export function validEvidenceKey(key: RecoveryEvidenceKey): boolean {
+  return validText(key.objectId) && validCounter(key.revision, 1);
+}
+
+export function validPurgeMarker(marker: RecoveryPurgeMarker): boolean {
+  return validText(marker.objectId) && validCounter(marker.throughRevision, 1);
 }
 
 export function validFence(fence: RecoveryFence): boolean {
@@ -85,6 +112,13 @@ export function validateAppend(
   }
   if (digestBytes(request.payload) !== request.payloadDigest)
     return "payload-digest-mismatch";
+  if (request.evidence !== undefined) {
+    const evidence = request.evidence;
+    if (!validEvidenceKey(evidence) || !(evidence.bytes instanceof Uint8Array))
+      return "invalid-input";
+    if (digestBytes(evidence.bytes) !== evidence.digest)
+      return "payload-digest-mismatch";
+  }
   return undefined;
 }
 
@@ -93,7 +127,9 @@ export function validTail(request: ReadRecoveryTail): boolean {
     validFence(request) &&
     validText(request.partition) &&
     validCounter(request.localHead.seq) &&
-    validDigest(request.localHead.digest)
+    validDigest(request.localHead.digest) &&
+    (request.includeLocalEntry === undefined ||
+      typeof request.includeLocalEntry === "boolean")
   );
 }
 
@@ -239,13 +275,21 @@ export function tailVerifier(
 ) {
   let previous = EMPTY_RECOVERY_CHECKPOINT;
   let localDigest = previous.digest;
+  let localEntry: RecoveryTail["localEntry"];
   const entries: RecoveryEntry[] = [];
   return {
     add(row: EntryRow) {
       const checked = verifyEntry(request, previous, head, row);
       if (!checked.ok) return checked;
       const entry = checked.value;
-      if (entry.seq === request.localHead.seq) localDigest = entry.digest;
+      if (entry.seq === request.localHead.seq) {
+        localDigest = entry.digest;
+        if (request.includeLocalEntry)
+          localEntry = {
+            opId: entry.opId,
+            decidedTransition: entry.decidedTransition,
+          };
+      }
       if (entry.seq > request.localHead.seq) entries.push(entry);
       previous = { seq: entry.seq, digest: entry.digest };
       return checked;
@@ -256,7 +300,7 @@ export function tailVerifier(
         return failure("entry-digest-mismatch");
       if (request.localHead.digest !== localDigest)
         return failure("checkpoint-mismatch");
-      return success({ head, entries });
+      return success({ head, entries, ...(localEntry ? { localEntry } : {}) });
     },
   };
 }

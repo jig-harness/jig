@@ -63,6 +63,15 @@ export interface CheckedHost {
   readonly nowMs: number;
 }
 
+/** A caller can wait for the writer, so its decision reads the Hub clock after
+ * taking the lock. An adapter that never waits keeps its caller's time. */
+export function decidedNow<Input extends { readonly nowMs: number }>(
+  input: Input,
+  now: (() => number) | undefined,
+): Input {
+  return now ? { ...input, nowMs: safeInteger(now(), "Hub clock") } : input;
+}
+
 export function hostGrantMatches(
   db: Queries,
   partition: string,
