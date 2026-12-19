@@ -142,7 +142,7 @@ export const FORGE: RecordKind[] = [
     "shared/pr-labels/projection.ts",
     "a command label on the pull request (`jig:drive`, `jig:rearm`, `jig:hold`), which a person writes",
     0,
-    "A person's command on a pull request. `hold` keeps a drive and a follow-up from writing their state labels, and a drive that writes its state label removes `drive`. A dispatcher on `main`'s release reads `drive` to arm a drive, `rearm` to re-arm one and `hold` to stand down; nothing in this release starts a drive from a label.",
+    "A person's command on a pull request. `hold` keeps a drive from writing its state label and `do-item` from moving the item to or from `blocked`; a drive that writes its state label removes `drive`; a follow-up's end is written whatever command label the pull request carries. A dispatcher on `main`'s release reads `drive` to arm a drive, `rearm` to re-arm one and `hold` to stand down; nothing in this release starts a drive from a label.",
   ),
   plain(
     "forge",

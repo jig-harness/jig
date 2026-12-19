@@ -21,7 +21,7 @@ release: minor
   Keep hosts that run the dispatcher on `main`'s release. Before upgrading a
   host, run `jig uninstall dispatch --machine --yes` with the old release. In
   custom follow-up commands, replace `jig dispatch marker` with followup's
-  `marker.ts`. Remove `drives.ts --report` and the claim options `--for` and
-  `--ancestor` from runbooks.
+  `marker.ts`. Remove `drives.ts --report` and the served-claim options
+  from runbooks.
   **Detect:** `text:jig dispatch`, `text:/jig:steward`, `text:/jig:capacity`,
-  `text:drives.ts --report`.
+  `text:drives.ts --report`, `text:claim --for`.

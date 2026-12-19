@@ -2129,7 +2129,8 @@ accounts. Behaviour and the full key list are in
 
 The audit checks every key below and reports a value this line refuses; a
 command that needs the file, such as `tracker.ts start` for a served person,
-stops on it. A "Read by" of "validated only" means no skill or command on this
+stops on it, except `jig budget`, which then leaves the provider accounts out
+without saying so (the audit shows why). A "Read by" of "validated only" means no skill or command on this
 line acts on the value: `main`'s dispatcher does.
 
 | Key | Type | Default | Read by | What it is |
@@ -2143,7 +2144,7 @@ line acts on the value: `main`'s dispatcher does.
 | `provider_hosts` | map from provider to a list of host names | empty | validation of `base_url` | Hosts a `base_url` may name beyond the provider's own API |
 | `provider_profiles` | map from a new provider name to `{protocol, credential_env, allowed_hosts}` | none | validation of `base_url` | A provider that speaks another vendor's protocol: `protocol` is `anthropic-messages` or `openai-responses` |
 | `serve[]` | list of `{name, forge, tracker}` | empty | `tracker.ts start --to <identity>` | The people the host serves: `forge` is a list of logins, `tracker` a map from `github`, `linear` or `jira` to an identity |
-| `serve_defaults` | map from `linear:<team>` or `jira:<site>:<project>` to a checkout path | empty | validated only | The repository that starts a served item no repository label places. The path must be listed under `repositories` |
+| `serve_defaults` | map from `linear:<team>` or `jira:<site>:<project>` (the site with its scheme, as in `jira:https://example.atlassian.net:ABC`) to a checkout path | empty | validated only | The repository that starts a served item no repository label places. The path must be listed under `repositories` |
 | `workers` | mapping, below | none | the audit, for brief profiles | The one-shot worker roles of `main`'s `jig worker` |
 | other keys | any | none | nothing on this line | The dispatcher's own settings (`interval`, `notify`, `steward`, `load`, `priorities` and the rest), which this line neither checks nor refuses. [`main`'s page](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file) lists them |
 
@@ -2156,11 +2157,11 @@ Each entry of `accounts[]` is a subscription account or, with
 | `kind` | both | `subscription`, `provider` | `subscription` | `jig budget`, which lists provider accounts | What the account bills |
 | `vendor` | subscription | lowercase name | required | validated only | The agent tool the plan belongs to, such as `claude` or `codex` |
 | `harness` | both | `claude-code`, `codex`, `opencode` | the vendor's own program; required on a provider account | validated only | The program its sessions run in |
-| `config_dir` | both | absolute path | required; `~/.local/state/jig/harness/<name>` on a provider account | `jig budget`, validated otherwise | The account's configuration directory |
+| `config_dir` | both | absolute path | required; `~/.local/state/jig/harness/<name>` on a provider account | validated only | The account's configuration directory |
 | `identity` | subscription | text | required; derived on a provider account | `jig budget`, for provider accounts | The email address or account id the directory is signed in as |
 | `provider` | provider | lowercase name | required | `jig budget` | The model provider it bills |
-| `base_url` | provider | `https` URL | the harness's own endpoint, where the provider is that harness's own; else required | validated only | Where its requests go |
-| `credential` | provider | a reference such as `op://vault/item/field` | required | validated only | The name of the key in a store, never the key |
+| `base_url` | provider | `https` URL; `http` for a loopback host `provider_hosts` lists | the harness's own endpoint, where the provider is that harness's own; else required | `jig budget`, through the derived identity | Where its requests go |
+| `credential` | provider | a reference such as `op://vault/item/field` | required | `jig budget`, through the derived identity | The name of the key in a store, never the key |
 | `billing` | provider | `pay-per-token`, `flat-rate` | `pay-per-token` | `jig budget` | How the provider charges |
 | `spend_cap.daily` | provider | quoted US dollars above 0, such as `"20.00"` | required with `pay-per-token`; a flat-rate account takes no `spend_cap` | `jig budget` | What the account may spend in a day |
 | `spend_cap.per_run` | provider | quoted US dollars above 0 | none | `jig budget`, which counts the passes over it | The ceiling of one pass |

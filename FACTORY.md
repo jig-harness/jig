@@ -142,7 +142,7 @@ review threads stop falling, or a pickup with no pull request in time. That is
 once, and the person decides whether to stop the stage.
 
 Nothing needs restarting after a night: the timer ran every tick. In the
-morning one report lists what each drive did and what the dispatcher started,
+morning one report from the dispatcher's release lists what each drive did and what the dispatcher started,
 refused and notified. A person answers the parks, settles what only a person
 can, and merges what converged.
 
