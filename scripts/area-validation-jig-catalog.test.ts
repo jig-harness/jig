@@ -44,9 +44,7 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   const [leg] = testsOf(matrix);
   const paths = leg?.paths?.split(" ") ?? [];
   expect(paths).toContain("./plugin/dispatch/");
-  expect(paths).toContain(
-    "./plugin/send/__tests__/send-tracker-answer.test.ts",
-  );
+  expect(paths).toContain("./plugin/gc/__tests__/integration.test.ts");
   // Nothing already under a listed directory is listed again.
   expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
     "./plugin/dispatch/",
@@ -108,8 +106,9 @@ test.each([
     expect(plan.areas).not.toContain("drive-pr");
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("tools-procedures");
-    // Every test leg is narrowed to the packages' own test directories, plus
-    // the test files the walk reaches (a test spelling the file's full path).
+    // Every test leg is narrowed to the packages' own test directories and
+    // tools/design's contract check, plus the test files the walk reaches (a
+    // test spelling the file's full path).
     const reached = testReach([file], tracked, cachedReader).tests.map(
       (test) => `./${test}`,
     );
@@ -118,7 +117,10 @@ test.each([
     for (const leg of legs)
       for (const path of leg.paths?.split(" ") ?? [undefined]) {
         if (path?.endsWith("/") === false) expect(reached).toContain(path);
-        else expect(path).toMatch(/^\.\/(?:tools\/)?packages\//);
+        else
+          expect(path).toMatch(
+            /^\.\/(?:packages|tools\/packages|tools\/design)\//,
+          );
       }
   },
 );

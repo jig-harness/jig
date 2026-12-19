@@ -32,7 +32,7 @@ import { endedNext, readNext } from "./next-owner.ts";
 import { sessionResultClass } from "./session-result-class.ts";
 import { rowResult, type SessionResult } from "./session-result-types.ts";
 import { testLockNote } from "./test-lock-note.ts";
-import { readWaitFor } from "./wait-for.ts";
+import { readWaitFor } from "../../shared/pickup-wait-for.ts";
 import { inTransaction, stateDb } from "./state.ts";
 
 /** A report as the launch record keeps it. */

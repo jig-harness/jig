@@ -14,15 +14,44 @@ same rule. The evidence travels with the change.
 ## What a change must show
 
 Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
-proofs for delegated merge and drive leases. Their generated examples
-run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
-such replay yet. The [Linux job](../.github/workflows/gates.yml) checks
+proofs for delegated merge and drive leases. The drive lease examples
+run against real [TypeScript](../GLOSSARY.md); the delegated-merge examples
+have no replay on `hub-1.0`, where the code they ran against leaves the tree. The dashboard settlement proofs have no
+such replay yet. The [hub admission model](../formal/JigFormal/HubAdmission/Model.lean)
+proves parts of the [verification matrix](hub-protocol/verification-matrix.md)'s theorems 1, 3 and 4 for every
+finite history of one work partition, over `OP-EFF-01`, `OP-EFF-02`,
+`OP-EFF-04`, `OP-EFF-07`, `OP-EFF-08`, `OP-EFF-09`, `OP-HOST-04`,
+`OP-HOST-05`, `OP-HOST-06` and `OP-ID-06`: single-use admission under the
+reservation's own lease, one handoff per receipt, revocation and
+incarnation fencing, lease- and host-bound renewals and releases, one
+exclusivity holder across competing attempts, launch start and exit kept
+separate, invocation-bound and effect-kind-specific evidence, and
+settlement only from typed evidence. A launch is admitted as
+`possibly-started`, stays uncertain through its runtime call, moves to
+`running` only when the hub accepts `launch-started` evidence, and
+settles on `launch-exited` evidence; an external write settles as
+applied from `possibly-sent`. A runtime fence settles an absent launch
+only before its call. A handed-off external write reaches absence only
+with a verified destination exclusion and authoritative invocation
+outcome evidence, and authoritative absence is refused once a launch is
+recorded, so an administrator cannot classify a launch that ran as
+absent. Reopening the restore fence requires every allocated
+reservation to be settled, abandoned or escalated. Its
+[typed examples](../formal/vectors/hub-admission.json)
+wait for a hub implementation to replay against; until then Bun rebuilds
+the authority facts and reservations from each recorded event, compares
+every decision and state summary with the transition they imply, and
+checks the same rules over each step. Source invalidation,
+`work.result` proposals, the burn attestation's hash chain, the
+coordinator fence token, client recovery epochs, the other restore-open
+conditions and idempotent retries remain outside it; invocation
+identifiers are assumed fresh and each recorded step is a first attempt.
+The [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the formal area is selected. The
-[Quint](../GLOSSARY.md#quint) check for delegated merge can already
-[replay a crash](../tools/formal/delegated-merge-traces.test.ts) across
-processes. Running [the checker](../tools/formal/check-quint.sh) itself
-is a separate step outside that job. Contributors can replay the examples
-with `bun test ./tools/formal/` without installing the proof tools.
+[Quint](../GLOSSARY.md#quint) check for delegated merge runs through
+[the checker script](../tools/formal/check-quint.sh), a separate step outside
+that job. Contributors can replay the drive lease examples with
+`bun test ./tools/formal/` without installing the proof tools.
 
 Keep the [existing gates](../CONTRIBUTING.md#quality-gates). In continuous
 integration ([CI](../GLOSSARY.md)), require every applicable row below on
@@ -51,6 +80,12 @@ from the same versioned declarations. Type-check each replay adapter
 against `packages/protocol` and validate its inputs and results at runtime.
 Keep the model's decision independent of the production function.
 A shared implementation could agree with its own bug.
+The same holds for tests of the contract itself. The
+[independent contract cases](hub-contract-cases/README.md) are written
+by hand from the protocol and workflow documents, not generated. Each
+states the request, caller, expected reply, state change and forbidden
+effects, and the suite shows that a deliberately changed grant, field
+type, refusal or transaction outcome fails its matching case.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
@@ -127,8 +162,10 @@ stale launch in six steps.
 6. Resume the launch with revision 1. The faulty check accepts it.
 
 Comparing revisions prevented that failure through eight steps in this
-model. It covered neither crashes nor message delivery. The hub still
-needs its own model and replay. Run the same sequence against the real
+model. It covered neither crashes nor message delivery. The hub
+admission model above now covers the same stale-revision race, crashes
+and message delivery, and its examples record the refusal. What remains
+is implementation replay: run the same sequence against the real
 partition transaction. Expect refusal and zero launches, then show that
 a fresh request under revision 2 can succeed.
 
@@ -212,7 +249,7 @@ check them against fresh model output in CI.
 
 ### Checking storage adapters
 
-Extend the [storage contract tests](../plugin/hub/storage/__tests__/contract.ts)
+Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
 with the same inputs, races and failure points on each real engine.
 Replay the same model traces against each adapter and compare allowed
 outcomes, durable records, externally visible effects and refusals.
@@ -333,11 +370,28 @@ dispatcher handler with a replay. `bun run packages`
   access, shells and workers denied. This checks Jig's own artifacts. It
   is not a sandbox.
 
+The hosted hub contract is declared once in `packages/protocol`
+([how it works](../packages/README.md#the-hosted-hub-contract)), and its
+`generate` step writes the schemas, the validators compiled ahead of time,
+the types and the chapters. `bun tools/design/verify-hub-contract.ts`
+holds the declarations to the frozen schemas and runs the fixtures, the
+trace examples and hostile samples derived from them through both the
+reviewed schemas and the generated validators, which must agree.
+
 Review covers what the checks cannot judge: which release line a package
 belongs to, the quality of a replay's assertions and its case counts.
 
+Bounded [Quint](../GLOSSARY.md#quint) models of the required rules exist
+under `formal/quint/hub/`, registered with their operations, transitions,
+assumptions, bounds, seeded faults, owed proofs and owed replays in
+`formal/hub/index.json`. `bun tools/formal/check-hub-models.ts` rejects
+missing mappings, moved or changed models and operations, timeouts and
+inconclusive runs, and records a run with tool versions, model digests,
+bounds and counterexample traces ([how to run it](../formal/README.md)).
+The proofs, replay adapters and the Turborepo `model-check` task remain.
+
 Still to come are the real packages, the workflow inventory, the `prove`
-and `model-check` tasks, release verification, signing and publication,
+task, release verification, signing and publication,
 and the nightly measurements of missed tasks, cold and warm times and
 the slowest chain.
 

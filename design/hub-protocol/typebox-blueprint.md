@@ -1,10 +1,17 @@
 # Hosted Hub Protocol — TypeBox Blueprint (`packages/protocol`)
 
-> Design-only blueprint for the future `packages/protocol` workspace package.
-> No runtime dependency is added to the repository `package.json` in this
-> stage. Every definition here maps 1-to-1 to the verified Draft 2020-12 JSON
-> Schema files under [schemas/](schemas/) and the operation registry in
-> [schemas/registry.json](schemas/registry.json), using
+> Frozen design input: the blueprint the first declarations were written
+> from, kept as the reasoning behind them and digested into the
+> [contract input set](contract-inputs.json). It is no longer the source. The
+> declarations live in
+> [packages/protocol/src/contract/](../../packages/protocol/src/contract/)
+> (the `typebox` package, which replaces the `@sinclair/typebox` imports
+> below), the generated schemas must reproduce [schemas/](schemas/) and the
+> operation registry in [schemas/registry.json](schemas/registry.json), and
+> `bun tools/design/verify-hub-contract.ts` holds them to it (see
+> [the contract](../../packages/README.md#the-hosted-hub-contract)). Where a
+> listing below and a declaration differ, the declaration and the frozen
+> schemas decide. The definitions map to the schema files using
 > `additionalProperties: false` on closed objects, `lowerCamelCase` property
 > names, and integer epoch millisecond (`*AtMs`) timestamps.
 
@@ -412,6 +419,7 @@ export const ErrorCode = Type.Union([
   Type.Literal("proposal-mismatch"),
   Type.Literal("exclusivity-held"),
   Type.Literal("already-consumed"),
+  Type.Literal("reservation-expired"),
   Type.Literal("reconciliation-proof-invalid"),
   Type.Literal("scan-boundary-expired"),
   Type.Literal("host-conflict"),
@@ -657,7 +665,10 @@ export const ErrorEnvelope = Type.Object(
             Type.String({ pattern: "^[a-z][A-Za-z0-9]{0,63}$" }),
             Type.Union([
               Type.String({ maxLength: 256 }),
-              Type.Integer(),
+              Type.Integer({
+                minimum: -9007199254740991,
+                maximum: 9007199254740991,
+              }),
               Type.Boolean(),
               Type.Null(),
             ]),

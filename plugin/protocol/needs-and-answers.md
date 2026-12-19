@@ -29,7 +29,7 @@ This chapter lists:
   answered by, and the options the tick carries out.
 
 Besides Jig's own scripts (a drive's re-arm and the dispatcher's tick, which
-read the answers), the dispatch dashboard, `jig ask`, `jig send` and a
+read the answers), the dispatch dashboard and a
 workspace app's panel read these values to show a decision, offer its
 options and write an answer. How the forms came about and why:
 [design/structured-answers.md](https://github.com/jig-harness/jig/blob/main/design/structured-answers.md).
@@ -113,7 +113,7 @@ review thread, the reply's one line may be the text alone.
 
 | Line | Written | Meaning |
 | --- | --- | --- |
-| `answer` | `answer <key>: <text>` | Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (and blank lines, `jig send`'s record and quotes of the notification), and the text is one of the forms; otherwise a free answer. |
+| `answer` | `answer <key>: <text>` | Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (plus blank lines, an optional answer record and quotes of the notification), and the text is one of the forms; otherwise a free answer. |
 | `note` | `note <key>: <text>` | Adds the person's own words to the structured answer to `<key>` beside it, which may narrow the option chosen or set a condition on it, never widen it. A note with no answer beside it answers nothing. |
 
 <!-- /protocol:generated -->
@@ -122,8 +122,8 @@ The text is a structured answer when, its trailing digest taken off and
 normalized, it is exactly one of these forms. Anything else is a **free
 answer**, read in the person's own words by the session the answer goes to:
 `approve, but keep the old flag`, a `choose` that names no option, a
-comment with a line of prose beside its answer lines. `jig ask` and the
-dashboard label it free, so a person who meant a structured answer sees it
+comment with a line of prose beside its answer lines. The
+dashboard labels it free, so a person who meant a structured answer sees it
 was not read as one. There is no form that declines: refusing what one
 option allows is choosing another, and a decision whose act is Authorize
 offers its refusal as an option of its own.
@@ -145,10 +145,10 @@ the decision waits, so an approval of an earlier framing never settles the
 one that replaced it. An answer naming no digest is bound by its time alone on a parked question;
 on a dispatcher need, a structured answer naming no digest is stale and
 settles nothing.
-Every line Jig offers to copy, and every answer `jig send` writes, carries
+Every line Jig offers to copy carries
 the digest. On the forge, and on a tracker's item when the sender may be the
-user the dispatcher's own tracker credential acts as, `jig send` also writes
-a hidden record beside the line, listed in
+user the dispatcher's own tracker credential acts as, an answer Jig writes
+carries a hidden record beside the line, listed in
 [the hidden comment markers' chapter](comment-markers.md) as `drive-answer`.
 A dispatcher reads a comment by its own forge login or tracker user as an
 answer to a need's decision only with that record, naming that identity, the
@@ -182,7 +182,7 @@ they are compared, in this order, so a phone's typography still matches:
 
 | Limit | Value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `answer-text` | 500 | characters | The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer, and `jig send` refuses to send it. |
+| `answer-text` | 500 | characters | The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer. |
 | `digest` | 12 | hexadecimal characters | The length of a decision digest: the first characters of the SHA-256 of the decision record as stored, in canonical JSON, kept with the decision. An answer ends with its framing's digest in square brackets, `approve [3fa9c2d1e0b4]`; an answer naming another digest is stale and settles nothing, and one naming none is bound by its time alone. |
 | `decision-bytes` | 8192 | bytes | The largest a decision record may be, as UTF-8 JSON. A park, a dispatched session's result and its closing report refuse a larger one. |
 
@@ -251,15 +251,12 @@ person chooses once. Each set ends with `hold`, which does nothing and
 hides the need until its facts change. An answer naming **Leave it to me**,
 the name `hold` had before, still chooses it.
 
-To bring a hidden card back with its original decision, use
-`jig send <address> answer <key> --choose 'Bring this card back' --dry-run`.
-Run it on the dispatching host as the login that hid the card. The dry run
-identifies the hold and prints a command bound to the decision digest. Send
-that command to withdraw your hold on the next tick. The card stays hidden
-if another person still has a hold answer. To act on the decision directly,
-choose one of its original options in the same way.
-`jig ask <address>` shows the hidden card and its commands. The dashboard's
-hidden-card list offers the same dry runs.
+To bring a hidden card back with its original decision, answer it with
+`choose Bring this card back`, bound to the decision digest, as the login
+that hid the card; the hold is withdrawn on the next tick. The card stays
+hidden if another person still has a hold answer. To act on the decision
+directly, choose one of its original options in the same way. The
+dashboard's hidden-card list shows the hidden card.
 
 <!-- protocol:generated source=plugin/shared/decisions/station.ts#STATION_KEYS -->
 
@@ -304,5 +301,3 @@ hidden-card list offers the same dry runs.
   table settles.
 - **How often a recommendation is approved.** The answer outcome event and
   the counts by decision class are outside this chapter.
-- **An answer as `jig ask` shows it.** The JSON `jig ask` prints for a
-  decision's answers has no schema yet.

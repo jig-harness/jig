@@ -13,13 +13,13 @@
  * run again, its marker released (a startup that never began, a first death,
  * a routine question), has not ended and writes nothing.
  */
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { editLabels, pullRequestLabels } from "./forge.ts";
 import { readEnded, type ReadRecord } from "./launches.ts";
 import { outcomeOf } from "./followup-outcomes.ts";
 import { routineEnd } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
-import { defaultBranchLabels } from "./label-config.ts";
+import { defaultBranchLabels } from "../../skills/drive-pr/scripts/lib/default-branch-labels.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import type { StateName } from "../../shared/pr-labels/projection.ts";
 import type { TickOutcome } from "../../shared/records/followup-values.ts";
@@ -30,9 +30,7 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../shared/pr-labels/write.ts";
-import { beginHubTick } from "./hub-tick.ts";
 import { machineRepository, readMachineConfig } from "./machine-config.ts";
-import { trackOwnerTick } from "./owner-ticks.ts";
 import {
   OWNER_EFFECT_MS,
   OWNER_WAIT,
@@ -131,7 +129,6 @@ function followupEndOf(r: ReadRecord): TickOutcome | null {
 export async function labelFollowupRun(id: string): Promise<void> {
   let line: string | null;
   let target = `the follow-up of launch record ${id}`;
-  let release: (() => void) | undefined;
   try {
     const ended = readEnded(id);
     const outcome = ended === null ? null : followupEndOf(ended);
@@ -144,24 +141,11 @@ export async function labelFollowupRun(id: string): Promise<void> {
     }
     if (machine.value === null) return;
     const slug = ended.record.repo;
-    const hub = await beginHubTick(machine.value, {
-      track: (inventory) => {
-        const tick = trackOwnerTick(inventory);
-        release = tick.release;
-        return tick.kept;
-      },
-    });
-    const repository = slug.toLowerCase();
     const local = machineRepository(machine.value, ended.record.repoPath);
-    const permit =
-      hub?.permitOwner(
-        repository,
-        local?.owner === true,
-        local?.ownerReleaseProof,
-      ) ??
-      (local?.owner === false || local?.ownerReleaseProof !== undefined
+    const permit: OwnerPermit | undefined =
+      local?.owner === false || local?.ownerReleaseProof !== undefined
         ? async () => false
-        : undefined);
+        : undefined;
     const label = await labelFollowupEnd({
       slug,
       pr: ended.record.pr,
@@ -171,8 +155,6 @@ export async function labelFollowupRun(id: string): Promise<void> {
     line = label.line;
   } catch (error) {
     line = defectLine(target, error);
-  } finally {
-    release?.();
   }
   if (line !== null) console.error(`jig dispatch run: ${line}`);
 }

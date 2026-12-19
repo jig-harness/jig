@@ -1,0 +1,76 @@
+# Edges from kept code into the areas the hosted-hub program retires
+# (plugin/dispatch, plugin/chat and the root dashboard), each tagged with the
+# item that removes it. One edge per line, '<importing file> -> <imported file> #<item>',
+# under '#' lines giving the reason. See check-retiring-boundary.ts: an
+# edge that is no longer an import fails the gate, so the list only shrinks,
+# and the dispatcher's area deletion removes the check with this list.
+
+# #3651: The machine file's reader (accounts, provider credentials, worker profiles, usage windows) still sits in the dispatcher library. Moving it into plugin/shared/ removes these edges.
+
+# #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
+plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653
+plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/install.ts #3653
+plugin/shared/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
+plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
+
+# #3657: The dispatcher, and the managed-only drive-pr, do-item, steward and capacity code and tests that read its records (launch records, pickup claims, served queues, round sessions, morning report). Deleting the dispatcher and that machinery removes these edges.
+plugin/jig.ts -> plugin/dispatch/command.ts #3657
+plugin/jig.ts -> plugin/dispatch/component.ts #3657
+plugin/jig.ts -> plugin/dispatch/run.ts #3657
+plugin/skills/audit/__tests__/config-fit-overlap-expedite.test.ts -> plugin/dispatch/lib/overlap-config.ts #3657
+plugin/skills/audit/__tests__/config-fit-overlap-patience.test.ts -> plugin/dispatch/lib/overlap-config.ts #3657
+plugin/skills/audit/__tests__/config-schema-notify.test.ts -> plugin/chat/webhook.ts #3657
+plugin/skills/audit/__tests__/config-schema-notify.test.ts -> plugin/dispatch/lib/notify-config.ts #3657
+plugin/skills/audit/__tests__/config-schema.test.ts -> plugin/dispatch/lib/load-config.ts #3657
+plugin/skills/audit/__tests__/config-schema.test.ts -> plugin/dispatch/lib/merge-policy-config.ts #3657
+plugin/skills/audit/__tests__/config-schema.test.ts -> plugin/dispatch/lib/section.ts #3657
+plugin/skills/capacity/scripts/capacity.ts -> plugin/dispatch/lib/capacity-collect.ts #3657
+plugin/skills/capacity/scripts/capacity.ts -> plugin/dispatch/lib/capacity-lines.ts #3657
+plugin/skills/capacity/scripts/capacity.ts -> plugin/dispatch/lib/capacity-unread.ts #3657
+plugin/skills/do-item/__tests__/claim-lock.test.ts -> plugin/dispatch/lib/launches.ts #3657
+plugin/skills/do-item/__tests__/claim-lock.test.ts -> plugin/dispatch/lib/pickup-claim.ts #3657
+plugin/skills/do-item/__tests__/claim-lock.test.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/do-item/__tests__/tracker-jira-facet-screens.test.ts -> plugin/dispatch/lib/sources/tracker-facets.ts #3657
+plugin/skills/do-item/__tests__/tracker-jira-facet-screens.test.ts -> plugin/dispatch/lib/sources/tracker.ts #3657
+plugin/skills/do-item/__tests__/tracker-jira-facet-screens.test.ts -> plugin/dispatch/lib/steward-facets.ts #3657
+plugin/skills/do-item/__tests__/tracker-jira-facet-screens.test.ts -> plugin/dispatch/lib/types.ts #3657
+plugin/skills/do-item/__tests__/tracker-jira-reports.test.ts -> plugin/dispatch/lib/sources/tracker.ts #3657
+plugin/skills/do-item/__tests__/tracker-ready-selectors.test.ts -> plugin/dispatch/lib/section.ts #3657
+plugin/skills/do-item/__tests__/tracker-ready-selectors.test.ts -> plugin/dispatch/lib/sources/ready-pool.ts #3657
+plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/section.ts #3657
+plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/sources/served.ts #3657
+plugin/skills/do-item/__tests__/tracker-start-adapters.test.ts -> plugin/dispatch/lib/sources/tracker.ts #3657
+plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts #3657
+plugin/skills/do-item/scripts/lib/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts #3657
+plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/__tests__/fixtures.ts #3657
+plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/line-decision.ts #3657
+plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/notices.ts #3657
+plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/sources/park-reading.ts #3657
+plugin/skills/drive-pr/__tests__/decision-digest.test.ts -> plugin/dispatch/lib/types.ts #3657
+plugin/skills/drive-pr/__tests__/drive-pr-drive-pass-sessions.test.ts -> plugin/dispatch/lib/round-sessions.ts #3657
+plugin/skills/drive-pr/__tests__/drive-pr-drive-pass-sessions.test.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/drive-pr/__tests__/drive-pr-drive-permission-stop.test.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts -> plugin/dispatch/lib/launches.ts #3657
+plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts -> plugin/dispatch/lib/log.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-dispatch.test.ts -> plugin/dispatch/lib/types.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-dispatch.test.ts -> plugin/dispatch/receipts.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-upgrades.test.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-upgrades.test.ts -> plugin/dispatch/receipts.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-workspaces.test.ts -> plugin/dispatch/lib/launches.ts #3657
+plugin/skills/drive-pr/__tests__/morning-report-workspaces.test.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/drive-pr/scripts/arm-drive.ts -> plugin/dispatch/lib/read-launch.ts #3657
+plugin/skills/drive-pr/scripts/lib/driver/pass-round.ts -> plugin/dispatch/lib/round-sessions.ts #3657
+plugin/skills/drive-pr/scripts/lib/driver/permission-stop.ts -> plugin/dispatch/lib/launches.ts #3657
+plugin/skills/drive-pr/scripts/lib/driver/rearm.ts -> plugin/dispatch/lib/drive-wall.ts #3657
+plugin/skills/drive-pr/scripts/lib/morning-report-dispatch.ts -> plugin/dispatch/receipts.ts #3657
+plugin/skills/drive-pr/scripts/lib/morning-report-render.ts -> plugin/dispatch/lib/dispatched.ts #3657
+plugin/skills/drive-pr/scripts/lib/morning-report-upgrades.ts -> plugin/dispatch/receipts.ts #3657
+plugin/skills/drive-pr/scripts/lib/morning-report.ts -> plugin/dispatch/lib/dispatched.ts #3657
+plugin/skills/steward/__tests__/cache.test.ts -> plugin/dispatch/__tests__/line-fixtures.ts #3657
+plugin/skills/steward/__tests__/cache.test.ts -> plugin/dispatch/lib/steward-digest-view.ts #3657
+plugin/skills/steward/__tests__/digest-view.test.ts -> plugin/dispatch/lib/steward-digest-view.ts #3657
+plugin/skills/steward/__tests__/digest-view.test.ts -> plugin/dispatch/lib/steward.ts #3657
+plugin/skills/steward/scripts/steward.ts -> plugin/dispatch/lib/launches.ts #3657
+plugin/skills/steward/scripts/steward.ts -> plugin/dispatch/lib/state.ts #3657
+plugin/skills/steward/scripts/steward.ts -> plugin/dispatch/lib/steward-digest-view.ts #3657
+plugin/skills/steward/scripts/steward.ts -> plugin/dispatch/lib/steward.ts #3657

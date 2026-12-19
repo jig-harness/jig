@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
-import { manualScope } from "./manual-gates.ts";
+import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
   type DispatchSelection,
   dispatchSelection,
@@ -32,6 +32,7 @@ import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
 import { checkGlossary } from "./check-glossary-coverage.ts";
 import { checkTracker } from "./check-no-tracker-refs.ts";
+import { checkRetiringBoundary } from "./check-retiring-boundary.ts";
 import { checkTrackerBoundary } from "./check-tracker-boundary.ts";
 import { checkRecordsRegistry } from "./check-records-registry.ts";
 import { checkLicences } from "./check-licences.ts";
@@ -41,10 +42,17 @@ import { checkChangeAreas, validDocument } from "./change-areas.ts";
 import { narrowSuites, separateSuites, TEST_PATH } from "./area-validation.ts";
 import { effectiveSkipped } from "./gates-narrow.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
+import {
+  GENERATED_STAGE,
+  generatedScope,
+  runPlan,
+  TRACE_ENV,
+} from "./gates-scope-base.ts";
+import type { Plan } from "./gates-scope.ts";
+import { scopeStages } from "./gates-stage-scope.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
-import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkSlowTestsBaseline } from "./check-slow-tests-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
@@ -58,7 +66,6 @@ import {
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
-import { checkMain } from "../plugin/dispatch/check-command.ts";
 import { checkSkillRuntimeForms } from "./check-skill-runtime-forms.ts";
 import { checkSkillShellNeutrality } from "./check-skill-shell-neutrality.ts";
 import { checkSkillFallbacks } from "./check-skill-fallbacks.ts";
@@ -68,28 +75,21 @@ import { checkPortability } from "./check-portability.ts";
 const root = join(import.meta.dir, "..");
 
 /**
- * Suites that need a POSIX system: the launcher's put a `/bin/sh` stub on
- * `PATH` and check file modes, so they cannot run on Windows; the Herdr
- * workspace tool's serve a runtime that runs on macOS and Linux; and the Orca
- * workspace tool's reach the clone through `sh`, `test` and `mkdir` on its
- * host and the hook supervisor and process records the Herdr tool shares with
- * it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
+ * Suites that need a POSIX system: the Herdr workspace tool's serve a runtime
+ * that runs on macOS and Linux; and the Orca workspace tool's reach the clone
+ * through `sh`, `test` and `mkdir` on its host and the hook supervisor and
+ * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
  * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
- * does; the worker CLI's, which spawns POSIX shell stubs and process-group
- * signals; the hub's process adapter's, which checks file modes and owners
- * and serves a Unix socket; and the procedure replay's, whose checks run in a
+ * does; and the procedure replay's, whose checks run in a
  * Linux sandbox and whose grants file is held to its owner and mode. Windows
  * runs every other suite; a test inside one that needs POSIX skips itself on
  * win32 and names the work that lifts the skip.
  */
 export const POSIX_ONLY_SUITES = [
-  "tools/launcher/**",
   "tools/herdr/**",
   "tools/orca/**",
   "plugin/dispatch/**",
-  "plugin/worker/**",
-  "plugin/hub/process/**",
   "tools/procedures/**",
   "scripts/gates-mirror.test.ts",
 ];
@@ -245,6 +245,7 @@ export const CHECKS: Stage[] = [
   check("check-glossary-coverage.ts", checkGlossary),
   check("check-no-tracker-refs.ts", checkTracker),
   check("check-tracker-boundary.ts", checkTrackerBoundary),
+  check("check-retiring-boundary.ts", checkRetiringBoundary),
   check("check-records-registry.ts", checkRecordsRegistry),
   check("check-throws.ts", checkThrows),
   check("check-portability.ts", checkPortability),
@@ -252,7 +253,6 @@ export const CHECKS: Stage[] = [
   check("check-workflow-safety.ts", checkWorkflowSafety),
   check("check-workflow-conventions.ts", checkWorkflowConventions),
   check("check-schedules-declared.ts", checkSchedulesDeclared),
-  check("check-hub-telemetry.ts", checkHubTelemetry),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
   check("check-slow-tests-baseline.ts", checkSlowTestsBaseline),
   check("check-lifecycle-map.ts", checkLifecycleMap),
@@ -273,8 +273,6 @@ export const CHECKS: Stage[] = [
     asyncHeavy: true,
     check: (r, ctx) => checkPlugin(r, process.env, { withSlot: ctx?.withSlot }),
   },
-  // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
-  { name: "bun plugin/jig.ts dispatch check", check: checkMain },
   check("check-skill-runtime-forms.ts", checkSkillRuntimeForms),
   check("check-skill-shell-neutrality.ts", checkSkillShellNeutrality),
   check("check-voice.ts", checkVoice),
@@ -495,6 +493,7 @@ export interface GateRun {
   notes: string[];
   dispatch: boolean;
   scoped?: boolean;
+  manualFull?: boolean;
 }
 
 /**
@@ -508,7 +507,7 @@ function dispatchRun(
   let selection: DispatchSelection;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchSelection(repository);
+    selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
     const failed: Stage = {
       name: "dispatch test selection",
@@ -632,9 +631,11 @@ export function gateRun(
   if (process.platform === "win32")
     narrowable = narrowable.filter((p) => !POSIX_ONLY_SUITES.includes(p));
   const notes = skipNotes(skipped, narrowable, env);
+  let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
+    manualFull = true;
   }
   const test: Stage =
     unreadable === undefined
@@ -662,6 +663,7 @@ export function gateRun(
     stages,
     notes,
     dispatch: false,
+    manualFull,
   };
 }
 
@@ -675,6 +677,59 @@ export function omittedDispatchChecks(stages: Stage[]): string {
     .filter((stage) => !ran.has(stage.name))
     .map((stage) => stage.name);
   return `CI checks omitted: ${omitted.join(", ") || "none"}`;
+}
+
+/**
+ * Narrows the run to what the base's planner finds the change owes
+ * (scripts/gates-scope.ts): the generated-file stage to the checks whose
+ * inputs changed, and each modelled stage (scripts/gates-stage-scope.ts) to
+ * a run only when the change is not docs-only or touches its inputs. Under
+ * `TRACE_ENV` each check and modelled stage that runs is held to its input
+ * model by the read audit. `--full`, and a CI run without a base, run them
+ * all. The planner runs once per run, and its code is the base's, but this
+ * runner, which chooses the base and applies the answer, is the checkout's
+ * own: scoping narrows what a run does and is not a boundary the change
+ * cannot reach.
+ */
+export function scopeRun(
+  run: GateRun,
+  full: boolean,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const plans = new Map<string, Promise<Plan>>();
+  const planFor = (r: string) => {
+    let found = plans.get(r);
+    if (found === undefined) {
+      found =
+        !full && hasInheritedPreload(env)
+          ? Promise.resolve({
+              full: true,
+              reason: "test startup has an inherited preload",
+            })
+          : runPlan(r, env, full);
+      plans.set(r, found);
+    }
+    return found;
+  };
+  const trace = env[TRACE_ENV] === "1";
+  scopeStages(
+    run.stages,
+    run.manualFull
+      ? async () => ({ full: true, reason: "manual full fallback" })
+      : planFor,
+    trace,
+  );
+  const at = run.stages.findIndex((stage) => stage.name === GENERATED_STAGE);
+  if (at < 0) return;
+  run.stages[at] = {
+    name: GENERATED_STAGE,
+    asyncHeavy: true,
+    check: async (r, ctx) => {
+      const { skip, note } = generatedScope(await planFor(r));
+      console.log(note);
+      return checkGeneratedFiles(r, { withSlot: ctx?.withSlot, skip, trace });
+    },
+  };
 }
 
 async function gates(fast: boolean): Promise<number> {
@@ -691,6 +746,7 @@ async function gates(fast: boolean): Promise<number> {
   const full = process.argv.includes("--full");
   if (fast && full) return couldNotCheck("gates", "choose --fast or --full");
   const run = gateRun(fast, part, root, process.env, full);
+  scopeRun(run, full);
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);

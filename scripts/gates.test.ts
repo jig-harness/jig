@@ -1568,7 +1568,6 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
   const nightly = read("nightly.yml");
   const nightlyMatrixJobs: Record<string, string> = {
     "website/**": "website",
-    "dashboard/browser/**": "dashboard-browser-suite",
   };
   for (const suite of SEPARATE_SUITES.filter(
     (s) => !POSIX_ONLY_SUITES.includes(s),
@@ -1603,9 +1602,15 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     ),
   ).toBe(false);
   // Protocol exit-contract check stays in gate-set; `gates` waits for all separate jobs.
-  const required =
-    "areas gate-set drive-pr-suite procedures-suite dashboard-browser-suite formal-proofs packages";
-  expect(jobs.gates?.needs).toEqual(required.split(" "));
+  expect(jobs.gates?.needs).toEqual([
+    "areas",
+    "gate-set",
+    "drive-pr-suite",
+    "procedures-suite",
+    "formal-proofs",
+    "packages",
+    "mirror-runner",
+  ]);
 });
 
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {
@@ -1627,7 +1632,6 @@ test("the workflow selects jobs by area names the change-area catalog defines", 
     }
   ).jobs;
   expect(jobs["drive-pr-suite"]?.if).toContain('"drive-pr"');
-  expect(jobs["dashboard-browser-suite"]?.if).toContain('"dashboard-browser"');
   expect(jobs["gate-set"]?.needs).toBe("areas");
 });
 

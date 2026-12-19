@@ -1,48 +1,21 @@
 /-
   Executable Conformance Vector Generator
-  Evaluates the machine-checked Lean 4 models (the delegated-merge and
-  Drive-PR lease models) and emits deterministic JSON vectors to be
-  replayed directly against Jig's TypeScript implementation in Bun.
+  Evaluates the machine-checked Lean 4 models and emits deterministic JSON
+  vectors, one suite per argument: the delegated-merge and Drive-PR lease
+  suites replay against Jig's TypeScript implementation in Bun, and the
+  hub-admission suite records typed examples of the hosted hub's admission
+  and settlement model, which Bun checks independently until the hub has an
+  implementation.
 -/
+import JigFormal.Json
 import JigFormal.DelegatedMerge.Policy
 import JigFormal.DelegatedMerge.Journal
 import JigFormal.DrivePr.Vectors
+import JigFormal.HubAdmission.Vectors
 
+open JigFormal.Json
 open JigFormal.DelegatedMerge.Policy
 open JigFormal.DelegatedMerge.Journal
-
-/-! ## Minimal JSON serializer (zero dependencies) -/
-
-def jsonHex4 (n : Nat) : String :=
-  let digits := Nat.toDigits 16 n
-  String.ofList (List.replicate (4 - digits.length) '0' ++ digits)
-
-def jsonEscape (s : String) : String :=
-  let chars := s.toList.flatMap fun c =>
-    match c with
-    | '"' => ['\\', '"']
-    | '\\' => ['\\', '\\']
-    | '\n' => ['\\', 'n']
-    | '\r' => ['\\', 'r']
-    | '\t' => ['\\', 't']
-    | '\x08' => ['\\', 'b']
-    | '\x0c' => ['\\', 'f']
-    -- Every remaining control character is escaped too: emitted bare, it
-    -- makes the document invalid JSON for the replay harness.
-    | _ =>
-      if c.toNat < 0x20 || c.toNat == 0x7f then
-        ("\\u" ++ jsonHex4 c.toNat).toList
-      else [c]
-  "\"" ++ String.ofList chars ++ "\""
-
-def jsonBool (b : Bool) : String := if b then "true" else "false"
-def jsonNat (n : Nat) : String := toString n
-def jsonList (xs : List String) : String := "[" ++ String.intercalate ", " xs ++ "]"
-def jsonObj (kvs : List (String × String)) : String :=
-  "{" ++ String.intercalate ", " (kvs.map fun (k, v) => jsonEscape k ++ ": " ++ v) ++ "}"
-def jsonOpt (f : α → String) : Option α → String
-  | none => "null"
-  | some x => f x
 
 /-! ## Policy test fixtures & vector generation -/
 
@@ -347,6 +320,8 @@ def main (args : List String) : IO Unit := do
     IO.println out
   | ["drive-pr-lease"] =>
     IO.println JigFormal.DrivePr.Vectors.emitJson
+  | ["hub-admission"] =>
+    IO.println JigFormal.HubAdmission.Vectors.emitJson
   | _ =>
     IO.eprintln s!"unknown vector suite: {String.intercalate " " args}"
     IO.Process.exit 2

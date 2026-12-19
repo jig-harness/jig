@@ -140,12 +140,16 @@ describe("GitHub tracking transport & helpers", () => {
           rule: "evidence-missing",
           problem: "@jig/hub#build left no evidence",
           remedy: "rerun",
+          package: "@jig/hub",
+          task: "build",
         },
         {
           rule: "obligation-handler-not-reached",
           problem:
             "the replay suite of obligation ob-1 in @jig/dispatcher does not import handler.ts",
           remedy: "import it",
+          package: "@jig/dispatcher",
+          task: "replay",
         },
       ],
       evidence: [
@@ -397,6 +401,7 @@ describe("GitHub tracking transport & helpers", () => {
     const auditStep = (conclusion: string) => ({
       jobs: [
         {
+          id: 1,
           name: "report",
           status: "completed",
           conclusion,
@@ -491,24 +496,28 @@ describe("GitHub tracking transport & helpers", () => {
         total_count: 6,
         jobs: [
           {
+            id: 1,
             name: "gates (linux, checks)",
             status: "completed",
             conclusion: "success",
             steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "skipped" }],
           },
           {
+            id: 2,
             name: "gates (linux, tests 1)",
             status: "completed",
             conclusion: "failure",
             steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "success" }],
           },
           {
+            id: 3,
             name: "gates (linux, tests 2)",
             status: "completed",
             conclusion: "failure",
             steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "success" }],
           },
           {
+            id: 4,
             name: "gates",
             status: "completed",
             conclusion: "failure",
@@ -517,6 +526,7 @@ describe("GitHub tracking transport & helpers", () => {
             ],
           },
           {
+            id: 5,
             name: "selection audit",
             status: "completed",
             conclusion: "failure",
@@ -524,7 +534,13 @@ describe("GitHub tracking transport & helpers", () => {
               { name: "Audit narrowed selection", conclusion: "failure" },
             ],
           },
-          { name: "areas", status: "in_progress", conclusion: null, steps: [] },
+          {
+            id: 6,
+            name: "areas",
+            status: "in_progress",
+            conclusion: null,
+            steps: [],
+          },
         ],
       }),
       stderr: "",
@@ -537,6 +553,8 @@ describe("GitHub tracking transport & helpers", () => {
         api,
         30_000,
         MAIN_PRODUCER_STEP,
+        (name) =>
+          name.startsWith("gates (linux, ") || name === "packages (linux)",
       ),
     ).toEqual({
       names: ["gates (linux, tests 1)", "gates (linux, tests 2)"],
@@ -553,6 +571,7 @@ describe("GitHub tracking transport & helpers", () => {
         total_count: 1,
         jobs: [
           {
+            id: 1,
             name: checks,
             status: "completed",
             conclusion: "failure",
@@ -635,6 +654,7 @@ describe("GitHub tracking transport & helpers", () => {
         total_count: 1,
         jobs: [
           {
+            id: 1,
             name: "gates (linux, tests 1)",
             status: "completed",
             conclusion: null,
@@ -648,6 +668,7 @@ describe("GitHub tracking transport & helpers", () => {
         total_count: 1,
         jobs: [
           {
+            id: 1,
             name: "gates (linux, tests 1)",
             status: "in_progress",
             conclusion: null,
@@ -656,6 +677,26 @@ describe("GitHub tracking transport & helpers", () => {
       }),
     );
     expect(running.ok).toBe(true);
+    const repeated = parseRunJobList(
+      JSON.stringify({
+        total_count: 2,
+        jobs: [
+          {
+            id: 1,
+            name: "gates (linux, tests 1)",
+            status: "completed",
+            conclusion: "failure",
+          },
+          {
+            id: 1,
+            name: "gates (linux, tests 2)",
+            status: "completed",
+            conclusion: "failure",
+          },
+        ],
+      }),
+    );
+    expect(repeated.ok).toBe(false);
   });
 
   test("a record credits only the job named by its failures, not its envelope", async () => {
@@ -836,6 +877,7 @@ describe("GitHub tracking transport & helpers", () => {
     const auditStep = (conclusion: string) => ({
       jobs: [
         {
+          id: 1,
           name: "report",
           status: "completed",
           conclusion,

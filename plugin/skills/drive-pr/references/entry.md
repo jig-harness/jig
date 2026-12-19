@@ -16,7 +16,7 @@ The full text of the entry decision, the arm procedure, the driver pass's rules 
 An explicit request to release a stranded CI hold is recovery, not an arm
 request. Before the mode table below, read the README section
 [Recovering a stranded CI hold](../README.md#recovering-a-stranded-ci-hold).
-Re-read `jig ask drive <PR>` or the drive doctor and establish stopped local
+Re-read the drive doctor and establish stopped local
 ownership, review convergence on the current head, no human decisions and a
 clean matching worktree. Run the printed CI-hold release command only
 for that explicit request, from that worktree with its expected head and

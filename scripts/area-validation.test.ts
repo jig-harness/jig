@@ -182,11 +182,10 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   (edited.areas.app?.validation as Record<string, unknown>).separateSuite =
     true;
   expect(separateSuites(edited)).toEqual(["app/**", "app/sub/**", "long/**"]);
-  // Jig's own: the drive-pr, procedures, dashboard-browser and website suites.
+  // Jig's own: the drive-pr, procedures and website suites.
   expect(separateSuites(validDocument(root))).toEqual([
     "plugin/skills/drive-pr/**",
     "tools/procedures/**",
-    "dashboard/browser/**",
     "website/**",
   ]);
   // Only a narrowReach suite's ignore can be lifted for listed test files.
@@ -309,7 +308,7 @@ test("a plan the catalog already sends to the whole gate set never walks the rea
 test("a local plan leaves out the reached tests in the suites its platform's gates skip", () => {
   const reach: TestReach = {
     tests: [
-      "tools/launcher/a.test.ts",
+      "tools/herdr/a.test.ts",
       "scripts/gates-mirror.test.ts",
       "misc/b.test.ts",
     ],
@@ -623,8 +622,8 @@ test("a list of test paths a leg cannot carry, or could not pass on, runs the wh
 test("a test path is a directory or a test file inside the repository", () => {
   for (const good of [
     "./scripts/",
-    "./plugin/send/__tests__/a.test.ts",
-    "./dashboard/src/b.test.tsx",
+    "./plugin/budget/__tests__/a.test.ts",
+    "./website/src/b.test.tsx",
     "./root.test.ts",
   ])
     expect(TEST_PATH.test(good)).toBe(true);

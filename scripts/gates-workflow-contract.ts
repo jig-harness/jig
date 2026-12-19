@@ -12,17 +12,15 @@ export type SuiteContract = {
   nightly?: boolean;
 };
 
-// On pull requests the drive-pr, procedures and dashboard-browser suites run
-// when their area is affected, the CI hold is off and the event is not another
-// label's, after the job that resolves the areas; every night they run
-// unconditionally.
+// On pull requests the drive-pr and procedures suites run when their area is
+// affected, the CI hold is off and the event is not another label's, after the
+// job that resolves the areas; every night they run unconditionally.
 // The website's suite runs in the gate-set job, which runs whenever the hold
 // is off and the event is not another label's, as a step selected by the
 // website area and run in the one matrix leg that takes the checks part, so
 // no other leg repeats it.
 export const DRIVE_PR_AREA = `contains(needs.areas.outputs.areas, '"drive-pr"')`;
 const PROCEDURES_AREA = `contains(needs.areas.outputs.areas, '"tools-procedures"')`;
-const DASHBOARD_BROWSER_AREA = `contains(needs.areas.outputs.areas, '"dashboard-browser"')`;
 const NOT_HELD = `!contains(github.event.pull_request.labels.*.name, 'ci:hold')`;
 const NOT_A_MIRROR = `!(github.event.label.name && github.event.label.name != 'ci:hold')`;
 export const PR_SUITE: SuiteContract = {
@@ -34,14 +32,6 @@ const PR_PROCEDURES_SUITE: SuiteContract = {
   if: `\${{ ${PROCEDURES_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
   stepEnv: { JIG_REQUIRE_CONFINEMENT: /^1$/ },
   runsOn: "ubuntu-latest",
-};
-const PR_DASHBOARD_BROWSER_SUITE: SuiteContract = {
-  needs: "areas",
-  if: `\${{ ${DASHBOARD_BROWSER_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
-  stepEnv: {
-    JIG_REQUIRE_BROWSER: /^1$/,
-    JIG_TEST_CHROMIUM: /^\/opt\/google\/chrome\/chrome$/,
-  },
 };
 // The gate-set job's legs are the matrix the change-area resolution writes
 // (scripts/area-validation.ts), which always holds the checks leg.
@@ -109,13 +99,6 @@ export function suiteRunner(
     return workflow === "gates.yml"
       ? ["procedures-suite", { ...PR_PROCEDURES_SUITE, on }]
       : ["procedures-suite", { on, nightly: true, runsOn: "macos-latest" }];
-  if (suite === "dashboard/browser/**")
-    return workflow === "gates.yml"
-      ? ["dashboard-browser-suite", { ...PR_DASHBOARD_BROWSER_SUITE, on }]
-      : [
-          "dashboard-browser-suite",
-          { on, nightly: true, stepEnv: { JIG_REQUIRE_BROWSER: /^1$/ } },
-        ];
   return workflow === "gates.yml"
     ? ["drive-pr-suite", { ...PR_SUITE, on }]
     : ["drive-pr-suite", { on, nightly: true }];
@@ -125,7 +108,7 @@ export const PR_TRIGGERS = {
   pull_request: {
     types: ["opened", "synchronize", "reopened", "labeled", "unlabeled"],
   },
-  push: { branches: ["main"] },
+  push: { branches: ["main", "hub-1.0"] },
 };
 export const NIGHTLY_TRIGGERS = {
   schedule: [{ cron: "17 3 * * *" }],
@@ -156,7 +139,7 @@ const AUDIT_STEP_ENV: Record<string, RegExp> = {
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
   JIG_SELECTION_AUDIT_PRODUCER:
-    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(' \{0\}', matrix\.shard\) \|\| '' \}\}\)|dashboard browser suite \(linux\)|formal proofs \(linux\)|packages \(linux\))$/,
+    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(' \{0\}', matrix\.shard\) \|\| '' \}\}\)|formal proofs \(linux\)|packages \(linux\))$/,
 };
 export function nightlyEnvAllowed(
   env: unknown,

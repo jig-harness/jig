@@ -28,7 +28,7 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md); the tracker's "open in coding agent" button through the [launcher](tools/launcher/README.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
@@ -166,12 +166,11 @@ One dashboard opens on the pull requests ready to merge, or on what needs a
 person when none are ready. Its other views show which account holds which
 session and what comes next, as the newest tick found them. A last view filters
 the log by time, repository, stage, account and class, and counts each class. A
-phone opens it as well as a desk. Its server reads and makes no report files. Where the host's owner turns acts on, it
-hands a person's confirmed command to `jig send`, and never a merge. Its page can post a parked
+phone opens it as well as a desk. Its server reads and makes no report files. Its page can post a parked
 decision's answer as the person. That is Send, with a GitHub token the person keeps in that browser. A confirmation
-shows the target and the answer first. The comment is the one `jig send` writes, and until the line can tell a session's
-comment from a person's, it is trusted as one `jig send` posts from a terminal. Without a token, the person answers on
-the pull request or with `jig send`. A class that keeps coming back is a finding about
+shows the target and the answer first. Until the line can tell a session's
+comment from a person's, the comment is trusted as one the person posts on the pull request. Without a token, the person answers on
+the pull request. A class that keeps coming back is a finding about
 the scaffolding, and [the learning loop](#the-loop-that-sharpens-it) is where
 a person approves the change.
 
@@ -326,9 +325,9 @@ repository without them gives the skills little to work from.
   between them. The [tracker interface](GLOSSARY.md) has adapters for GitHub
   Issues, Linear and Jira
   ([how to add another](plugin/EXTENDING.md#issue-tracker)), and the
-  pull-request skills have no forge interface yet. The [workspace launcher](tools/launcher/README.md)
-  opens workspaces in Herdr, which Jig's tooling targets first, in Orca and
-  in Conductor. The skills run in Claude Code, Codex and
+  pull-request skills have no forge interface yet. The [Herdr](tools/herdr/README.md) and
+  [Orca](tools/orca/README.md) workspace tools open workspaces by hand; Herdr
+  is the runtime Jig's tooling targets first. The skills run in Claude Code, Codex and
   [interactive Antigravity CLI sessions](plugin/README.md#antigravity-cli).
   The pull-request skills work with GitHub. An organization's own skills,
   gates and review lenses live in its own repositories, beside Jig's.

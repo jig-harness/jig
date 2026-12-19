@@ -73,18 +73,18 @@ import type {
 import { sectionRefusal } from "./configuration-refusals.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import {
-  branchPattern,
   DEFAULT_FOLLOWUP_COMMAND,
   followupCommandOn,
   readSection,
 } from "./section.ts";
+import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { type PhaseTimer, settled } from "./phase-timer.ts";
 import {
   type RepoReflection,
   repositoryReflection,
 } from "./reflection-route.ts";
 import { observeWalls } from "./session-walls.ts";
-import { withheldNames } from "./credential-env.ts";
+import { withheldNames } from "../../shared/machine-file/credential-env.ts";
 import {
   type DriveClaims,
   heldElsewhere,
@@ -118,7 +118,7 @@ import {
 } from "./world-view.ts";
 import { lowBudget, type TickReads, type TickBudget } from "./tick-reads.ts";
 import { openShared, readDriveClaims, type TickShared } from "./tick-shared.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { type Failure, failed, type Outcome } from "../../shared/outcome.ts";
 import { clearsByWaiting } from "../../shared/outbound/failure.ts";
 import {
@@ -496,11 +496,6 @@ export async function observeRepo(
       report.records.push(...read.records);
       report.unplaced.push(...read.unplaced);
     }
-    const hubNotServed = [
-      ...(trackerReport.hubNotServed ?? []),
-      ...(forgeReport.hubNotServed ?? []),
-    ];
-    if (hubNotServed.length > 0) report.hubNotServed = hubNotServed;
   }
 
   // The launch claims of every host, beside the runtime: which of them a session holds.

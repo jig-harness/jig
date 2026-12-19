@@ -28,7 +28,7 @@ the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
 This is the design of [plan.md](plan.md) item 49. The first wave is built
-and documented in [plugin/hub/README.md](../plugin/hub/README.md): the
+and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,
 `jig install hub`, `jig doctor hub`, `jig hub backup`, and the container
@@ -259,18 +259,18 @@ These rules keep the core portable:
 
 ### Storage
 
-The portable core calls [`StoragePort`](../plugin/hub/core/storage.ts)
+The portable core calls [`StoragePort`](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts)
 by operation name with typed inputs and results. Each change commits
 atomically within one partition. Put its guard in the operation. For
 example, consuming permission must check the attempt and grant revision
 in the same transaction that records the possible send. A rejected
 condition must leave every dependent change unapplied.
 
-Today the [process adapter](../plugin/hub/process/) uses `bun:sqlite`.
-The [storage implementation](../plugin/hub/storage/) uses the SQLite
+Today the [process adapter](https://github.com/jig-harness/jig/blob/main/plugin/hub/process) uses `bun:sqlite`.
+The [storage implementation](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage) uses the SQLite
 dialect of [Drizzle](../GLOSSARY.md#drizzle), a library for declaring tables
 and building queries. It can use SQLite functions such as `json_extract`
-and `json_each`. The [contract suite](../plugin/hub/storage/__tests__/contract.ts)
+and `json_each`. The [contract suite](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
 checks the indexes each operation uses. The plugin vendors the pinned
 bundle under [ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md).
 The development tool `drizzle-kit` generates migrations that the
@@ -1645,7 +1645,7 @@ The pre-wave spend measurement
 ([#1459](https://github.com/jig-harness/jig/issues/1459)), the world-view
 and GraphQL-budget seams (seams 2 and 4), and the first wave's
 implementation have landed under `plugin/hub/` and are documented in
-[plugin/hub/README.md](../plugin/hub/README.md): the portable core and
+[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md): the portable core and
 portability gate
 ([`scripts/check-portability.ts`](../scripts/check-portability.ts)),
 partitioned Drizzle SQLite storage and migrations, the process adapter

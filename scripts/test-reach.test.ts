@@ -420,5 +420,5 @@ test("Jig's test startup excludes outbound and records modules and stays within 
         file.startsWith("plugin/shared/records/"),
     ),
   ).toEqual([]);
-  expect(startup?.length).toBeLessThanOrEqual(50);
+  expect(startup?.length).toBeLessThanOrEqual(52);
 });

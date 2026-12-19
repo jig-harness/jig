@@ -7,8 +7,10 @@ exercise before any real runtime is built on top of them: a shared contract,
 the packages that consume it, handlers with proofs, and a map of who
 releases what.
 
-**These are stand-ins.** Each package's source is a few lines that print which
-protocol it was built against. When the real packages land (the standalone
+The package entry points are stand-ins that report which protocol they were
+built against. The workspace also contains the hosted hub contract in
+`protocol` (below) and the [independent recovery log](hub/README.md) in
+`hub`. When the real package entry points land (the standalone
 harness, the hub server, the app, the dispatcher and the integration runtime,
 as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
 describes them), they replace these directories one at a time and keep the
@@ -16,7 +18,7 @@ names, the boundary map and the tasks, so the checks carry over.
 
 | Package | Stand-in for | Release line |
 | --- | --- | --- |
-| `protocol` | The shared message contract. Internal to the build; installs and releases nothing. | none |
+| `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The standalone local harness. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
@@ -35,7 +37,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
   results; no script needs it.
 - `protocol` has a `generate` step that writes `generated/messages.ts` from
-  `schema/messages.json`. Under Turborepo, `dependsOn: ["generate", "^generate"]`
+  `schema/messages.json`, and the hosted hub contract and its audience
+  bindings (next sections) under `generated/contract/`. Under Turborepo, `dependsOn: ["generate", "^generate"]`
   runs it once before any package's `typecheck`, `build` or `replay`; when a
   package script runs on its own outside Turborepo, `tools/packages/task.ts`
   still runs the generator first, and removes any file in `generated/` it no
@@ -56,6 +59,148 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
 ignored by git. They must stay ignored: an output that is tracked becomes an
 input of the task that made it, and the cache stops matching.
+
+## The hosted hub contract
+
+`protocol/src/contract/` declares every message of the hosted hub's
+protocol once, in [TypeBox](../GLOSSARY.md#typebox): one module per schema
+document (`definitions/`, split into parts by size) and the operation
+registry (`registry/`). The declarations use only builders that emit plain
+Draft 2020-12 JSON Schema, plus two helpers in `portable.ts`: `OneOf`
+(exactly one branch holds, which TypeBox's union does not say) and
+`OpaqueMap` (keys that are data and pass through unchanged).
+
+`generate` refuses the whole contract, before writing anything, on a
+definition or field name that collides with another in the same scope,
+breaks the lower camel case rule or takes a name the generated modules
+declare (`Check`, `DefinitionName`), an object that admits unknown keys,
+fields outside a closed object, a schema that declares no type and so
+admits any value, a list without the schema of its items, an integer
+without bounds inside the safe range (a larger value loses precision when
+parsed, in a bound or in a literal), a keyword or TypeBox feature with no
+JSON Schema meaning (a default, a codec, a refinement, a JavaScript-only
+type), a keyword whose value is out of shape (a negative count, a
+non-schema child), a refinement of a field its object does not declare, a
+reference that resolves nowhere and a registry entry out of shape (a
+message kind without its schema reference, or one that differs from the
+kind its definition fixes). It then
+writes, under `generated/contract/`:
+
+- `schemas/`: one JSON Schema file per document, and `registry.json`;
+- `validators/`: one module per definition, compiled ahead of time, so a
+  reader validates without generating code at run time, and
+  `validators.ts`, which indexes them and adds a type guard per definition;
+- `types.ts`: one type per definition, where an optional field is `?:`
+  and a nullable one also allows `null`, so omitted and null stay apart.
+  A type holds each field's shape only: the correlations between fields
+  (a key with its fingerprint, exactly one of several combinations) are
+  enforced by the validators, so a value built from a type is checked with
+  its validator before it is sent;
+- `chapters/`: one Markdown chapter per document, listing the operations
+  and shared frames whose messages it holds (requests, replies, alternate
+  replies, feed events and sub-operations) and each definition's fields,
+  presence and bounds, with a section per branch of an inline union.
+
+Readers import `@jig/protocol/contract`. The declarations must reproduce
+the frozen contract in [design/hub-protocol/schemas/](../design/hub-protocol/schemas/),
+which `bun tools/design/verify-hub-contract.ts` checks: it regenerates
+(the tracked tree must stay unchanged and every output, the generator's
+whole inventory, must be ignored and match a second run), compares each
+generated schema with the frozen one (the two file sets must match), and
+runs the [fixtures](../design/hub-protocol/fixtures/), the trace examples
+and samples derived from them through both the reviewed schemas (with Ajv)
+and the generated validators, each on its own copy of the value. The two
+must agree on every fixture and trace (a rejected fixture must fail for
+its recorded keyword and path), refuse every hostile sample
+(an unknown key beside or in place of a known one, an omitted required
+field, null where it is not allowed, a number sent as a string, an integer
+past its bound or 2^53) and accept opaque map keys without changing the
+value. A definition no example holds gets a value built from its schema,
+kept only when the reviewed schema accepts it.
+
+To change the contract, edit the frozen schemas and the declarations
+together, refresh the [contract input set](../GLOSSARY.md#contract-input-set)
+with `bun tools/design/verify-hub-freeze.ts --write`, and run the contract
+check.
+
+## Audience bindings
+
+An installed client must reach only the operations its boundary allows: a
+browser build that carried the host's routes could be made to issue them.
+So the contract generates one [audience binding](../GLOSSARY.md#audience-binding)
+per kind of client, from the registry, under `generated/contract/bindings/`:
+
+| Binding | Client | Routes | Built into (stand-in) |
+| --- | --- | --- | --- |
+| `browser` | The dashboard | Viewer and sign-in listeners (`feed`, `auth`) | `app` |
+| `host` | A dispatcher on an enrolled host | The `host` listener, without the integration intake | `dispatcher` |
+| `integration` | The integration runtime | Its enrollment on `host` and the source intake | `integration` |
+| `cli` | `jig hub`, the viewer's command line | `feed` | `harness` |
+| `mcp` | A private Model Context Protocol tool client | The `/mcp` tools | `harness` |
+| `worker` | The dispatcher and the local worker it launches | The worker's standard input and output | `dispatcher`, `harness` |
+| `admin` | The hub server's own administration commands | The local administration channel | `hub` |
+
+`src/contract/bindings.ts` says which listeners, directions and operations
+each binding admits, and which viewer capabilities admit a route on a viewer
+listener, any one of them sufficing (reads need `work.read`, `fleet.read` or
+`health.read`, the operator mutations `work.operate`). The registry does not
+record who sends a route, so this is the one place that says it. A schema the
+registry names without a message kind cannot be bound; `UNBOUND` lists each
+such operation with the reason (the line `jig hub watch` prints is its own
+output, not a message on the wire). `generate` refuses, before
+writing anything, a binding that admits a listener it must never reach (the
+browser and MCP bindings never reach `host`, `local` or `webhooks`), a
+declaration naming an operation the registry does not hold, a route that
+carries messages on a client's listener but that no binding admits, and two
+routes of one binding sharing a name with different messages, and a schema
+without a kind on a client's listener that `UNBOUND` does not list. A route
+with several endpoints (the same call on `feed` and `auth`, or on two paths)
+is one route with each endpoint listed, and a caller may choose the endpoint
+by listener, path and direction. A call that sends no body (`GET /health`) has replies
+and no request, and is read by its endpoint alone. Every call route with a
+reply also accepts the error envelope as one, so a caller checks the reply's
+kind. A notice (`worker.cancel`) declares no reply: its client takes an empty
+answer as the acknowledgement and refuses any other (`invalid-reply`).
+
+Each binding's module lists its routes and its calls' request and reply
+types, and imports only the validators its routes name, so a client's bundle
+holds no route, request kind or validator that only another audience uses. Readers import
+`@jig/protocol/bindings/<binding>`, which adds the runtime in
+`src/contract/binding-runtime.ts`. A client made with `createClient` refuses,
+before its transport is called: a route its binding does not hold
+(`not-found`, and a type error when the name is written in code), a version
+the peer's handshake does not accept or a message of another version
+(`version-incompatible`), a capability the caller was not granted
+(`outside-scope`) and a request that fails its schema (`invalid-request`).
+The responder's `readRequest` makes the same checks before any handler runs,
+and finds the route by its endpoint and kind, so a request sent to the wrong
+listener is refused. A side that takes only some directions of a binding (the
+worker and the dispatcher share the `worker` binding) names them, to its
+writer as the endpoint's direction and to `readRequest` as the directions it
+reads, so the worker cannot send the dispatcher's commands. Replies and deliveries are written and read only when
+they are one of the route's declared messages.
+
+Each stand-in's `src/main.ts` builds in the bindings of the table above
+(the hub stand-in all the hub answers). Given the path of a file of steps,
+the installed program writes or reads each step's message through its
+bindings and prints the results; without one it prints its report as
+before. `bun tools/design/verify-hub-bindings.ts` builds every stand-in into
+its own directory, installs each outside the checkout, and passes every
+route's messages between the installed programs: each request from its
+writer to its reader, each reply (the error envelope and alternate replies
+included) back, and each delivery from the hub to its client, with valid
+samples from the [fixtures](../design/hub-protocol/fixtures/), the traces or
+the definition's schema. Requests are sent on every endpoint of a route, and
+the check fails when a request route, reply or delivery was not exercised.
+It asks each installed client to write every route whose name none of its
+bindings holds, to write its own routes at an unsupported version, without a
+required capability and in a direction it does not send, and each reader to
+read a request at an unsupported version, without a capability, through a
+binding that does not serve its endpoint and from a direction it does not
+read, and expects each refusal. It fails when a client's artifact holds the
+path or request kind of a route only other bindings hold, when another
+artifact does not hold that string (so the scan could not see it), or when
+an artifact imports anything but the allowed built-in modules.
 
 ## The boundary map
 

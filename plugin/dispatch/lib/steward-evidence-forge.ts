@@ -2,10 +2,13 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import { mentionedKeys, workLinks } from "./work-links.ts";
+import {
+  mentionedKeys,
+  workLinks,
+} from "../../skills/followup/scripts/lib/work-links.ts";
 import type { EvidenceRead, EvidenceRoom } from "./steward-evidence-git.ts";
 import { parseMs } from "../../shared/time.ts";
 

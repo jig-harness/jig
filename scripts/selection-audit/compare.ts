@@ -445,6 +445,37 @@ export function resolveCommit(root: string, ref: string): string | undefined {
   return proc.stdout.toString().trim() || undefined;
 }
 
+/**
+ * Whether `path` exists at `rev`: `undefined` when that cannot be told, which
+ * is a revision that cannot be read or a read that outlived `timeoutMs`.
+ */
+export function pathExistsAtRevision(
+  root: string,
+  rev: string,
+  path: string,
+  timeoutMs?: number,
+): boolean | undefined {
+  const options = {
+    env: gitEnv(),
+    stdout: "pipe" as const,
+    stderr: "pipe" as const,
+    ...(timeoutMs !== undefined ? { timeout: Math.max(1, timeoutMs) } : {}),
+  };
+  const commit = Bun.spawnSync(
+    ["git", "-C", root, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
+    options,
+  );
+  if (commit.exitCode !== 0) return undefined;
+  // `ls-tree` answers an absent path with an empty listing and success; a tree
+  // that cannot be read, or a read that outlived the budget, is a failure.
+  const proc = Bun.spawnSync(
+    ["git", "-C", root, "ls-tree", "--name-only", rev, "--", path],
+    options,
+  );
+  if (proc.exitCode !== 0) return undefined;
+  return proc.stdout.toString().trim() !== "";
+}
+
 /** Commit subject line for `rev`. */
 export function commitSubject(root: string, rev: string): string {
   return git(root, ["log", "-1", "--format=%s", rev]).trim();

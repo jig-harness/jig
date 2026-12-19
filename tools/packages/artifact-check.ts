@@ -19,6 +19,7 @@ import {
   realpathSync,
   rmSync,
   existsSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -692,7 +693,12 @@ function snapshot(dir: string, files: string[]): Record<string, string> {
 export function installAndRun(
   dir: string,
   checkout: string,
-  options: ArtifactOptions & { timeoutMs?: number; file?: string } = {},
+  options: ArtifactOptions & {
+    timeoutMs?: number;
+    file?: string;
+    /** Text written beside the install, outside it, and passed to the program as its one argument. */
+    input?: string;
+  } = {},
 ): InstallResult {
   const expected = [...(options.expected ?? EXPECTED_FILES)].sort();
   const namedDirs = new Set(expected.flatMap(parentDirs));
@@ -715,6 +721,8 @@ export function installAndRun(
     const log = join(base, "network-denied.log");
     const env = installEnv(base, log);
     mkdirSync(env.PATH as string, { recursive: true });
+    const input = join(base, "input.json");
+    if (options.input !== undefined) writeFileSync(input, options.input);
     const run = Bun.spawnSync(
       [
         process.execPath,
@@ -724,6 +732,7 @@ export function installAndRun(
         "--preload",
         DENY_PRELOAD,
         join(prefix, options.file ?? "main.js"),
+        ...(options.input === undefined ? [] : [input]),
       ],
       {
         cwd: prefix,

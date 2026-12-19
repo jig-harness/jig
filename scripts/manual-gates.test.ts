@@ -82,7 +82,7 @@ function fixture(deepest?: string, firstProfileName?: string) {
   put(root, "README.md", "old");
   put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
-  put(root, "tools/launcher/example.test.ts");
+  put(root, "tools/herdr/example.test.ts");
   put(root, "tools/formal/example.test.ts");
   put(root, "plugin/skills/drive-pr/example.test.ts");
   put(root, "bunfig.toml", '[test]\npreload = ["./scripts/common.ts"]\n');
@@ -130,7 +130,7 @@ test("a manual docs change runs the fast checks without an empty test command", 
 
 test("manual gates include branch commits, staged deletions, edits and untracked files", () => {
   const root = fixture();
-  put(root, "tools/launcher/added.ts");
+  put(root, "tools/herdr/added.ts");
   git(root, "add", ".");
   git(root, "commit", "-qm", "tool");
   git(root, "rm", "-q", "scripts/example.test.ts");
@@ -145,19 +145,22 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   expect(names(run)).toContain("bun run build");
   const tests = testNames(run);
   expect(tests).toHaveLength(1);
+  // The drive-pr change implies the formal area, whose own tests sort among
+  // the tools area's.
   expect(tests).toEqual([
-    ["bun run test ./plugin/skills/drive-pr/ ./scripts/", ...TOOLS_TESTS].join(
-      " ",
-    ),
+    [
+      "bun run test ./plugin/skills/drive-pr/ ./scripts/",
+      ...[...TOOLS_TESTS, "./tools/formal/"].sort(),
+    ].join(" "),
   ]);
 });
 
 test("manual gates do not select a deleted test outside the selected areas", () => {
   const root = fixture();
-  put(root, "design/example.test.ts");
+  put(root, "design/example.spec.ts");
   git(root, "add", ".");
   git(root, "commit", "-qm", "design test");
-  git(root, "rm", "-q", "design/example.test.ts");
+  git(root, "rm", "-q", "design/example.spec.ts");
   put(root, "README.md", "changed");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([]);
 });
@@ -168,8 +171,60 @@ test("manual gates retain a staged path hidden by a later worktree edit", () => 
   git(root, "add", "scripts/example.test.ts");
   put(root, "scripts/example.test.ts");
   put(root, "README.md", "changed");
-  expect(testNames(gateRun(false, undefined, root, {}))).toContain(
-    "bun run test ./scripts/",
+  expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+    "bun run test ./scripts/ ./tools/formal/",
+  ]);
+});
+
+/** An integration branch one change ahead of `main`, and a docs edit on top. */
+function integrationBranchFixture(config?: string) {
+  const root = fixture();
+  if (config !== undefined) put(root, ".config/jig.yaml", config);
+  put(root, "tools/formal/integration.ts");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "integration branch work");
+  git(root, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+  put(root, "README.md", "changed");
+  return root;
+}
+
+const noUserLayer = { JIG_USER_LAYER: "off" };
+
+test("manual gates diff against origin/main when no base is named", () => {
+  const root = integrationBranchFixture();
+  expect(testNames(gateRun(false, undefined, root, noUserLayer))).toEqual([
+    "bun run test ./tools/formal/",
+  ]);
+});
+
+test("manual gates diff against the base DRIVE_PR_BASE_BRANCH names", () => {
+  const root = integrationBranchFixture();
+  const run = gateRun(false, undefined, root, {
+    ...noUserLayer,
+    DRIVE_PR_BASE_BRANCH: "hub-1.0",
+  });
+  expect(testNames(run)).toEqual([]);
+  expect(run.notes.join(" ")).toContain("docs");
+});
+
+test("manual gates diff against the base repository.base_branch names", () => {
+  const root = integrationBranchFixture(
+    "gates:\n  dispatch_fast: false\nrepository:\n  base_branch: hub-1.0\n",
+  );
+  const run = gateRun(false, undefined, root, noUserLayer);
+  expect(testNames(run)).toEqual([]);
+  expect(run.notes.join(" ")).toContain("docs");
+});
+
+test("manual gates name the resolved base when nothing changed against it", () => {
+  const root = fixture();
+  git(root, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+  const run = gateRun(false, undefined, root, {
+    ...noUserLayer,
+    DRIVE_PR_BASE_BRANCH: "hub-1.0",
+  });
+  expect(run.notes.join(" ")).toContain(
+    "no changes against refs/remotes/origin/hub-1.0",
   );
 });
 
@@ -195,7 +250,7 @@ test("the touched area's suites run once, even with nested directories", () => {
   );
   git(root, "commit", "-qam", "nest the tools tests");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  put(root, "tools/launcher/new.ts");
+  put(root, "tools/herdr/new.ts");
   put(root, "tools/formal/new.ts");
   const tests = testNames(gateRun(false, undefined, root, {}));
   expect(tests).toHaveLength(1);
@@ -204,16 +259,16 @@ test("the touched area's suites run once, even with nested directories", () => {
 
 test("a test outside the touched areas that depends on the change runs too", () => {
   const root = fixture();
-  put(root, "tools/launcher/shared.ts");
+  put(root, "tools/herdr/shared.ts");
   put(
     root,
     "design/uses-shared.test.ts",
-    'import "../tools/launcher/shared.ts";\n',
+    'import "../tools/herdr/shared.ts";\n',
   );
   git(root, "add", ".");
   git(root, "commit", "-qm", "a dependent test");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  put(root, "tools/launcher/shared.ts", "export const changed = true;\n");
+  put(root, "tools/herdr/shared.ts", "export const changed = true;\n");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
     ["bun run test", ...TOOLS_TESTS, "./design/uses-shared.test.ts"].join(" "),
   ]);
@@ -221,16 +276,16 @@ test("a test outside the touched areas that depends on the change runs too", () 
 
 test("a changed test under a docs path still runs across discovery forms", () => {
   const root = fixture();
-  for (const file of [
-    "design/new.test.ts",
-    "design/new.spec.ts",
-    "design/new_test.js",
-    "design/new_spec.tsx",
-  ]) {
+  for (const [file, targets] of [
+    ["design/new.test.ts", "./tools/formal/ ./design/new.test.ts"],
+    ["design/new.spec.ts", "./design/new.spec.ts"],
+    ["design/new_test.js", "./design/new_test.js"],
+    ["design/new_spec.tsx", "./design/new_spec.tsx"],
+  ] as const) {
     put(root, file);
-    expect(testNames(gateRun(false, undefined, root, {}))).toContain(
-      `bun run test ./${file}`,
-    );
+    expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+      `bun run test ${targets}`,
+    ]);
     rmSync(join(root, file));
   }
 });
@@ -256,7 +311,7 @@ test("an untracked workflow file runs the full manual gates for the deepest prof
 test("an executable file with docs-only coverage beside a tested area runs the full manual gates", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
-  put(root, "tools/launcher/added.ts");
+  put(root, "tools/herdr/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);
@@ -276,7 +331,7 @@ test.skipIf(process.platform === "win32")(
 
 test("a tested area whose profile is the shallowest still runs its own suite", () => {
   const root = fixture(undefined, "area");
-  put(root, "tools/launcher/added.ts");
+  put(root, "tools/herdr/added.ts");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
     ["bun run test", ...TOOLS_TESTS].join(" "),
   ]);
@@ -297,7 +352,7 @@ test("editing a broad plugin file without own tests runs the full manual gates",
 test("combining a workflow change with a tested area still runs the full manual gates", () => {
   const root = fixture();
   put(root, ".github/workflows/test.yml", "name: test\n");
-  put(root, "tools/launcher/added.ts");
+  put(root, "tools/herdr/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);

@@ -11,10 +11,20 @@ built artifact's install test in an isolated directory outside the checkout.
 Today it checks the stand-in packages in [packages/](../../packages/README.md).
 
 Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
-[--all]`). Locally and in the nightly workflow it runs as a heavy stage of
-`bun run gates`; in pull-request and `main` CI (`.github/workflows/gates.yml`)
+[--all]`). Without `--base` it diffs against the first of: `DRIVE_PR_BASE_BRANCH`,
+`repository.base_branch`, and the branch the clone's `<remote>/HEAD` points at,
+read as the remote-tracking ref `refs/remotes/<remote>/<branch>` for the
+`repository.remote` (`origin` when unset), and `refs/remotes/origin/main` when none answers.
+Pull request CI passes `--base HEAD^1`, the first parent of the merge it checks
+out (the base the area resolver diffs against), so neither the configuration
+nor a branch that moved since the run began can change the base. Locally and in
+the nightly workflow it runs as a heavy stage of
+`bun run gates`; in pull-request, `main` and `hub-1.0` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
-directory, selected by the `packages` change area and on every push to `main`.
+directory, selected by the `packages` change area and on every push to `main` or `hub-1.0`.
+A push checks everything (`--all`) and compares with the tip the branch had
+before it; a pull request compares with the first parent of its merge
+(`--base HEAD^1`), which is the tip of its own base branch.
 It exits 0 when it passes, 1 on a violation and 2 when it could not check (the
 pinned [Turborepo](../../GLOSSARY.md#turborepo) missing, an unreadable
 configuration), as the gates do.
@@ -26,7 +36,8 @@ configuration), as the gates do.
    `turbo.jsonc` of its own, and that the root `workspaces` is exactly
    `["packages/*"]`.
 2. Reads the boundary map, the packages and the change-area catalog at the
-   merge base with `origin/main` and in the working tree, and the changed
+   merge base with the selected comparison ref (`--base`, or the base above)
+   and in the working tree, and the changed
    files with both old and new paths. When the base cannot be read it still
    runs everything, then says the removed obligations were not compared: it
    passes when the base only predates `packages/boundaries.json`, prints a
@@ -60,12 +71,11 @@ selects the app alone.
 
 When the scope cannot be known, it selects everything and says why: no merge
 base, an unreadable base, a base from before `packages/`, the change-area
-catalog changed, a root toolchain file (`package.json`, `bun.lock`,
-`bunfig.toml`, `mise.toml`, `tsconfig.json`, `.gitignore`) or a shared helper
-the checks import (`lib/cli.ts`, `lib/files.ts`, `lib/record.ts`,
-`plugin/shared/yaml.ts`, `plugin/shared/vendor/js-yaml.mjs`) changed, this
-tool changed, or a path under `packages/` that no package owns (the boundary
-map, the Turborepo configuration and the shared configuration included).
+catalog changed, a file the checks themselves depend on changed (the root
+toolchain files and shared helpers listed in `ROOT_TOOLCHAIN` in `select.ts`,
+which is the authoritative list; it includes the base resolver,
+`lib/base-ref.ts`), this tool changed, or a path under `packages/` that no
+package owns (the boundary map and the shared configuration included).
 
 ## Reconciliation
 
@@ -206,21 +216,40 @@ with a snapshot taken before it starts.
 
 ## Files
 
-| File | Role |
-| --- | --- |
-| `check.ts` | The command. |
-| `boundaries.ts` | The boundary map and snapshots of a revision. |
-| `select.ts` | Selection (pure). |
-| `inputs.ts` | The directories a package's results may read (pure). |
-| `exit-status.ts` | How a child process ended: exit code, signal, timeout (pure). |
-| `reconcile.ts` | Reconciliation and the obligation checks (pure). |
-| `lines.ts` | The release-line checks of the boundary map (pure). |
-| `cache-policy.ts` | The cache policy (pure). |
-| `evidence.ts` | Evidence records and input digests. |
-| `task.ts`, `build-package.ts` | What the package scripts run. |
-| `artifact-check.ts`, `deny-network.ts` | The artifact check and install test. |
-| `turbo.ts`, `git-source.ts` | The pinned Turborepo and git as sources. |
-| `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures. |
+| File                                                              | Role                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| `check.ts`                                                        | The command.                                                  |
+| `boundaries.ts`                                                   | The boundary map and snapshots of a revision.                 |
+| `select.ts`                                                       | Selection (pure).                                             |
+| `inputs.ts`                                                       | The directories a package's results may read (pure).          |
+| `exit-status.ts`                                                  | How a child process ended: exit code, signal, timeout (pure). |
+| `reconcile.ts`                                                    | Reconciliation and the obligation checks (pure).              |
+| `lines.ts`                                                        | The release-line checks of the boundary map (pure).           |
+| `cache-policy.ts`                                                 | The cache policy (pure).                                      |
+| `evidence.ts`                                                     | Evidence records and input digests.                           |
+| `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
+| `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
+| `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
+| `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
+
+## Recovery log PostgreSQL integration test
+
+Use a disposable local PostgreSQL primary with a running synchronous replica
+and a fresh database named `jig_recovery_test`. The test applies the production
+schema and documented grants, creates the writer and operator roles, and
+temporarily changes the primary's required standby to simulate a loss of
+synchronous replication. Use a disposable cluster because those roles and
+the database fixtures stay in place after the test.
+
+Run the suite with a local database owner URL for a login that can create roles
+and change the standby setting. Provide a separate URL for the standby so the
+test can verify that the acknowledged entries and payloads replayed there.
+
+```sh
+JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_test \
+JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
+  bun test tools/packages/recovery-log/postgres-integration.test.ts
+```

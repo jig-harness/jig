@@ -81,11 +81,11 @@ import { childMergeEvidence, planKeys, servedPlan } from "./served-plan.ts";
 import type { ServedView, ServedViews } from "./served-reads.ts";
 import { releasedBelow } from "../../../skills/do-item/scripts/lib/epic-release.ts";
 import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
-import type { ServedPerson } from "../serve-config.ts";
+import type { ServedPerson } from "../../../shared/machine-file/serve-config.ts";
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
 import { PERSON_HOLD, queueHold, type QueueHoldPolicy } from "../queue-rank.ts";
 import { seenOrHeld } from "../queue-rank.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { ClaimedItem, Unplaced, WantedItem } from "../types.ts";
 import { isoFromMs } from "../../../shared/time.ts";
 

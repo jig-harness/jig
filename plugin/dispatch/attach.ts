@@ -49,7 +49,8 @@ import {
   type LaunchRecord,
   readEnded,
 } from "./lib/launches.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
+import { failed } from "../shared/outcome.ts";
 import { readRoundSessions } from "./lib/round-sessions.ts";
 import { identities, membersOf } from "./lib/runtime/process.ts";
 import { existingStateDb } from "./lib/state.ts";
@@ -156,8 +157,12 @@ function attachDeps(root: string, signalAbort: AbortSignal): AttachDeps {
         identities: identities(row).filter((m) => alive.has(m.pid)),
       };
     },
+    // The hold was `jig send hold`'s, which this release no longer carries.
     hold: async (address) =>
-      (await import("../send/cli.ts")).holdTarget(address),
+      failed(
+        "refused",
+        `holding ${address} needs jig send, which this release does not carry; take the run over with the released plugin`,
+      ),
     stops: [stopDrive, stopService],
     tree: processTree,
     anyAlive,

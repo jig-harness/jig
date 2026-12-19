@@ -55,7 +55,7 @@ import {
 } from "./steward.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { Action } from "./types.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import { OWNER_EFFECT_MS, OWNER_WAIT } from "./owner-effects.ts";
 

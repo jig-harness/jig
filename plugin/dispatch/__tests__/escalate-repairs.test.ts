@@ -18,7 +18,7 @@ import {
   record,
   state,
 } from "./account-fixtures.ts";
-import { escalatesRepairs } from "../lib/account-escalation.ts";
+import { escalatesRepairs } from "../../shared/machine-file/escalation.ts";
 import { slotTable } from "../lib/accounts.ts";
 import { admission, waitsForRearmSlot } from "../lib/actions/admission.ts";
 import { conflictHandoff } from "../lib/actions/drive-escalation.ts";

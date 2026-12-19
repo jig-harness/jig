@@ -34,8 +34,11 @@ export interface ReplayCandidate {
 
 /** Full-run evidence retrieved for a single historical commit on main. */
 export interface FullRunOutcome {
-  status: "passed" | "failed" | "missing";
+  /** `error`: the lookup itself failed (see `error`), so the commit's run is unknown, not absent. */
+  status: "passed" | "failed" | "missing" | "error";
   runUrl?: string;
+  /** What the GitHub API said when a lookup of the run or its artifacts failed. */
+  error?: string;
   failures?: AuditFailures;
   /** True when the full run failed but uploaded no selection-audit artifacts (e.g. non-test check or pre-audit run). */
   noArtifacts?: boolean;
@@ -102,19 +105,45 @@ export function selectReplayCommits(
   return selected;
 }
 
+/** Why a full run's status leaves nothing to compare, when it does. */
+function statusReason(fullRun: FullRunOutcome): string | undefined {
+  if (fullRun.status === "missing")
+    return "no completed gates.yml push run on main was found";
+  if (fullRun.status === "error")
+    return `the full run could not be looked up: ${fullRun.error ?? "no detail"}`;
+  if (fullRun.status === "failed" && !fullRun.failures)
+    return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
+  return undefined;
+}
+
+/**
+ * Why the evidence of a full run is incomplete, from what its records hold:
+ * the one place that describes record contents, so a fetcher reports only
+ * what its transport could not get.
+ */
+function recordReasons(failures: AuditFailures): string[] {
+  const reasons = failures.unreadable.map(
+    (name) => `failure record ${name} could not be read`,
+  );
+  for (const gap of failures.recordedGaps)
+    reasons.push(`failure the records could not name: ${gap}`);
+  if (
+    failures.tests.length +
+      failures.packages.length +
+      failures.recordedGaps.length ===
+    0
+  )
+    reasons.push("the full run's artifacts held no failure records");
+  return reasons;
+}
+
 function unverifiedReasons(fullRun: FullRunOutcome): string[] {
   const reasons: string[] = [...(fullRun.evidenceGaps ?? [])];
-  if (fullRun.status === "missing")
-    reasons.unshift("no completed gates.yml push run on main was found");
-  if (fullRun.status === "failed" && !fullRun.failures)
-    reasons.unshift(
-      "the full run failed with no failure records (artifacts missing or expired after 7 days)",
-    );
+  const status = statusReason(fullRun);
+  if (status) reasons.unshift(status);
   if (fullRun.failures) {
-    for (const name of fullRun.failures.unreadable)
-      reasons.push(`failure record ${name} could not be read`);
-    if (fullRun.failures.tests.length + fullRun.failures.packages.length === 0)
-      reasons.push("the full run's artifacts held no failure records");
+    for (const reason of recordReasons(fullRun.failures))
+      if (!reasons.includes(reason)) reasons.push(reason);
   }
   return reasons;
 }
@@ -218,53 +247,120 @@ function parseJsonSafe(stdout: string): unknown {
   }
 }
 
+/** A lookup's answer, or the API error that kept it from answering. */
+type Lookup<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** The API's own words for a failed call, with the call named. */
+function apiError(what: string, stderr: string): string {
+  return `${what} failed: ${stderr.trim() || "no detail"}`;
+}
+
+/**
+ * The array a listing response holds under `key`, or why the call gave none.
+ * Every entry must be well formed and the listing complete (`total_count`
+ * equal to what came back): a malformed or missing entry could hide the very
+ * run or artifact the verdict depends on.
+ */
+function listing<T extends { id: number }>(
+  what: string,
+  res: ReturnType<GhTransport>,
+  key: string,
+  isEntry: (item: unknown) => item is T,
+): Lookup<T[]> {
+  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
+  const value = parseJsonSafe(res.stdout);
+  const items = isRecord(value) ? value[key] : undefined;
+  if (!isRecord(value) || !Array.isArray(items))
+    return { ok: false, error: `${what} returned an unreadable response` };
+  if (
+    value.total_count !== items.length ||
+    !items.every(isEntry) ||
+    !hasDistinctIds(items)
+  )
+    return {
+      ok: false,
+      error: `${what} returned a malformed or incomplete listing`,
+    };
+  return { ok: true, value: items };
+}
+
+const isPositiveInteger = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+
+/** True when no id repeats: a repeated entry fills the count a missing one leaves open. */
+function hasDistinctIds<T extends { id: number }>(
+  items: readonly T[],
+): boolean {
+  return new Set(items.map((item) => item.id)).size === items.length;
+}
+
+/** The run statuses the GitHub API reports. */
+const RUN_STATUSES = new Set([
+  "queued",
+  "in_progress",
+  "completed",
+  "waiting",
+  "requested",
+  "pending",
+]);
+
+const isRunSummary = (r: unknown): r is WorkflowRunSummary =>
+  isRecord(r) &&
+  isPositiveInteger(r.id) &&
+  typeof r.status === "string" &&
+  RUN_STATUSES.has(r.status) &&
+  (r.status === "completed"
+    ? typeof r.conclusion === "string"
+    : r.conclusion === null || typeof r.conclusion === "string") &&
+  (r.run_attempt === undefined || isPositiveInteger(r.run_attempt));
+
+const isArtifactSummary = (a: unknown): a is ArtifactSummary =>
+  isRecord(a) &&
+  isPositiveInteger(a.id) &&
+  typeof a.name === "string" &&
+  (a.expired === undefined || typeof a.expired === "boolean");
+
 function latestCompletedRun(
   repository: string,
   sha: string,
   api: GhTransport,
-): WorkflowRunSummary | undefined {
+): Lookup<WorkflowRunSummary | undefined> {
+  const what = `listing the gates.yml push runs for ${sha.slice(0, 12)}`;
   const res = api(
     [
-      `repos/${repository}/actions/workflows/gates.yml/runs?head_sha=${encodeURIComponent(sha)}&event=push&branch=main&per_page=10`,
+      `repos/${repository}/actions/workflows/gates.yml/runs?head_sha=${encodeURIComponent(sha)}&event=push&branch=main&per_page=100`,
     ],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return undefined;
-  const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.workflow_runs)) return undefined;
-  const runs = value.workflow_runs.filter(
-    (r): r is WorkflowRunSummary =>
-      isRecord(r) &&
-      typeof r.id === "number" &&
-      typeof r.status === "string" &&
-      (r.conclusion === null || typeof r.conclusion === "string") &&
-      (r.run_attempt === undefined || typeof r.run_attempt === "number"),
-  );
-  return runs
-    .filter((r) => r.status === "completed")
-    .sort((a, b) => b.id - a.id)[0];
+  const list = listing(what, res, "workflow_runs", isRunSummary);
+  if (!list.ok) return list;
+  return {
+    ok: true,
+    value: list.value
+      .filter((r) => r.status === "completed")
+      .sort((a, b) => b.id - a.id)[0],
+  };
 }
 
 function listAuditArtifacts(
   repository: string,
   runId: number,
   api: GhTransport,
-): ArtifactSummary[] {
+): Lookup<ArtifactSummary[]> {
+  const what = `listing the artifacts of run ${runId}`;
   const res = api(
     [`repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return [];
-  const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.artifacts)) return [];
-  return value.artifacts.filter(
-    (a): a is ArtifactSummary =>
-      isRecord(a) &&
-      typeof a.id === "number" &&
-      typeof a.name === "string" &&
-      a.name.startsWith("selection-audit-results-") &&
-      a.expired !== true,
-  );
+  const list = listing(what, res, "artifacts", isArtifactSummary);
+  if (!list.ok) return list;
+  return {
+    ok: true,
+    value: list.value.filter(
+      (a) =>
+        a.name.startsWith("selection-audit-results-") && a.expired !== true,
+    ),
+  };
 }
 
 function extractZip(zipBytes: Uint8Array, destDir: string): boolean {
@@ -320,15 +416,16 @@ function downloadRunFailures(
     }
     if (extracted === 0)
       return {
-        failures: { tests: [], packages: [], unreadable: [], producers: [] },
+        failures: {
+          tests: [],
+          packages: [],
+          unreadable: [],
+          producers: [],
+          recordedGaps: [],
+        },
         gaps,
       };
-    const failures = readAuditFailures({ auditDir: work });
-    for (const name of failures.unreadable)
-      gaps.push(`failure record ${name} could not be read`);
-    if (failures.tests.length + failures.packages.length === 0)
-      gaps.push("the full run's artifacts held no failure records");
-    return { failures, gaps };
+    return { failures: readAuditFailures({ auditDir: work }), gaps };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -342,14 +439,19 @@ export function githubFullRunFetcher(
   repository: string,
   api: GhTransport,
   token: string,
+  configuredProducer?: (name: string) => boolean,
 ): FullRunFetcher {
   return (sha: string): FullRunOutcome => {
-    const completed = latestCompletedRun(repository, sha, api);
+    const lookup = latestCompletedRun(repository, sha, api);
+    if (!lookup.ok) return { status: "error", error: lookup.error };
+    const completed = lookup.value;
     if (!completed) return { status: "missing" };
     const urlPart = completed.html_url ? { runUrl: completed.html_url } : {};
     if (completed.conclusion === "success")
       return { status: "passed", ...urlPart };
-    const artifacts = listAuditArtifacts(repository, completed.id, api);
+    const listed = listAuditArtifacts(repository, completed.id, api);
+    if (!listed.ok) return { status: "error", ...urlPart, error: listed.error };
+    const artifacts = listed.value;
     if (!artifacts.length)
       return { status: "failed", ...urlPart, noArtifacts: true };
     const downloaded = downloadRunFailures(repository, artifacts, token);
@@ -361,9 +463,16 @@ export function githubFullRunFetcher(
       api,
       API_DEADLINE_MS,
       MAIN_PRODUCER_STEP,
+      configuredProducer,
     );
+    // The comparison describes what the records hold; this lists what the
+    // job listing adds.
     gaps.push(
-      ...producerEvidenceGaps(downloaded.failures, failed, "the full run's "),
+      ...producerEvidenceGaps(
+        { ...downloaded.failures, recordedGaps: [] },
+        failed,
+        "the full run's ",
+      ),
     );
     return {
       status: "failed",

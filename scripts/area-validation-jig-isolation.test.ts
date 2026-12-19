@@ -18,7 +18,7 @@ import {
 } from "./area-validation-jig-fixture.ts";
 import { testReach } from "./test-reach.ts";
 
-test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website, drive-pr or dashboard-browser", () => {
+test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
   for (const [file, ownDir] of [
     [
       "plugin/skills/plan-epic/scripts/plan-epic.ts",
@@ -31,7 +31,6 @@ test("on Jig's catalog an isolated plugin sub-area stays in the area profile wit
     expect(plan.validation).toMatchObject({ profiles: ["area"] });
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("drive-pr");
-    expect(plan.areas).not.toContain("dashboard-browser");
     const legs = testsOf(plan.matrix);
     expect(legs).not.toEqual(wholeSuite);
     expect(legs[0]?.paths?.split(" ")).toContain(ownDir);

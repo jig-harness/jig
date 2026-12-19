@@ -2,6 +2,7 @@
 // only built-in stages, never shell commands read from a branch's catalog.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { resolveBaseRef } from "../lib/base-ref.ts";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { deepestProfile } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
@@ -35,16 +36,28 @@ const TEST_STARTUP_CONFIG = new Set([
   "scripts/test.ts",
 ]);
 
+// Bun also accepts preloads from BUN_OPTIONS. They are outside the
+// repository startup graph, so selecting paths while one is present could
+// omit tests that load the changed file before their own module runs.
+export function hasInheritedPreload(
+  env: Record<string, string | undefined>,
+): boolean {
+  return /(?:^|\s)(?:--preload(?:[=\s]|$)|-r(?:\s|$))/.test(
+    env.BUN_OPTIONS ?? "",
+  );
+}
+
 function manualSelection(
   root: string,
   skipped: string[],
   env: Record<string, string | undefined>,
 ): Selection {
-  const files = changedFilesFromWorktree("origin/main", (args) =>
+  const base = resolveBaseRef(root, env);
+  const files = changedFilesFromWorktree(base, (args) =>
     defaultGitRunner(["-C", root, ...args]),
   );
   if (!files.length)
-    return { full: true, reason: "no changes against origin/main" };
+    return { full: true, reason: `no changes against ${base}` };
   const doc = validDocument(root);
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
@@ -73,10 +86,7 @@ function manualSelection(
     };
   if (files.some((file) => TEST_STARTUP_CONFIG.has(file)))
     return { full: true, reason: "the change affects test startup" };
-  // Bun also accepts preloads from BUN_OPTIONS. They are outside the
-  // repository startup graph, so selecting paths while one is present could
-  // omit tests that load the changed file before their own module runs.
-  if (/(?:^|\s)(?:--preload(?:[=\s]|$)|-r(?:\s|$))/.test(env.BUN_OPTIONS ?? ""))
+  if (hasInheritedPreload(env))
     return { full: true, reason: "test startup has an inherited preload" };
 
   // Include separate suites locally. CI runs them in their own jobs.

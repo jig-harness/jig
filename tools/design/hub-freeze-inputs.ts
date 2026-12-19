@@ -382,39 +382,160 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
-function mergeBaseSnapshot(root: string): string | undefined {
-  const head = Bun.spawnSync(
-    [
-      "git",
-      "-C",
-      root,
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      "refs/remotes/origin/HEAD",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
+const runGit = (root: string, args: string[]) =>
+  Bun.spawnSync(["git", "-C", root, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+const gitOut = (root: string, args: string[]): string | undefined => {
+  const run = runGit(root, args);
+  return run.exitCode === 0 ? run.stdout.toString().trim() : undefined;
+};
+
+/** The remote branches that carry a program of work: `hub-` and a version, as in `hub-1.0`. */
+const PROGRAM_BRANCH = /^hub-\d+(?:\.\d+)*$/;
+
+/** The commit and its distance from HEAD when `ref` is a base this change can be judged against. */
+function candidate(
+  root: string,
+  ref: string,
+): { sha: string; distance: number } | undefined {
+  const sha = gitOut(root, ["merge-base", "HEAD", ref]);
+  const count =
+    sha === undefined
+      ? undefined
+      : gitOut(root, ["rev-list", "--count", `${sha}..HEAD`]);
+  return sha === undefined || count === undefined
+    ? undefined
+    : { sha, distance: Number(count) };
+}
+
+/** The program branches other than the one this checkout is on or is the remote copy of. */
+function programRefs(root: string): string[] {
+  const own = gitOut(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  return (
+    gitOut(root, [
+      "for-each-ref",
+      "--format=%(refname)",
+      "refs/remotes/origin/hub-*",
+    ]) ?? ""
+  )
+    .split("\n")
+    .filter((ref) =>
+      PROGRAM_BRANCH.test(ref.slice("refs/remotes/origin/".length)),
+    )
+    .filter((ref) => ref.slice("refs/remotes/origin/".length) !== own);
+}
+
+type Environment = Record<string, string | undefined>;
+type Snapshot = { sha: string; source: string } | { error: string };
+
+/** A push checkout can already point at the new tip. Only the event records the old one. */
+function pushSnapshot(root: string, env: Environment): Snapshot {
+  let contents: string;
+  try {
+    contents = readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const detail = code && /^[A-Z0-9_]{1,32}$/.test(code) ? ` (${code})` : "";
+    return { error: `cannot read push event from GITHUB_EVENT_PATH${detail}` };
+  }
+  let event: unknown;
+  try {
+    event = JSON.parse(contents);
+  } catch {
+    return { error: "invalid push event JSON in GITHUB_EVENT_PATH" };
+  }
+  const before = isRecord(event) ? event.before : undefined;
+  const source = `push event before (${JSON.stringify(before)})`;
+  if (
+    typeof before !== "string" ||
+    !/^[0-9a-f]{40}$/.test(before) ||
+    gitOut(root, ["cat-file", "-t", before]) !== "commit"
+  )
+    return {
+      error: `cannot establish the trusted base snapshot from ${source}`,
+    };
+  return { sha: before, source };
+}
+
+function requiredGitLookup(
+  root: string,
+  source: string,
+  args: string[],
+): Snapshot {
+  const run = runGit(root, args);
+  if (run.exitCode === 0) return { sha: run.stdout.toString().trim(), source };
+  const diagnostic = run.stderr
+    .toString()
+    .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+    .trim()
+    .slice(0, 240);
+  return {
+    error: `cannot establish the trusted base snapshot for ${source}: git ${args[0]} exited ${run.exitCode}${diagnostic ? `: ${diagnostic}` : ""}`,
+  };
+}
+
+/** A named target is mandatory. Only local runs without a target infer the
+ * nearest program branch, preferring the default branch on a tie. */
+function baseSnapshot(root: string, env: Environment): Snapshot {
+  if (env.GITHUB_EVENT_NAME === "push") return pushSnapshot(root, env);
+  const isPullRequest =
+    env.GITHUB_EVENT_NAME === "pull_request" ||
+    env.GITHUB_EVENT_NAME === "pull_request_target";
+  const target = isPullRequest
+    ? env.GITHUB_BASE_REF
+    : env.GITHUB_BASE_REF || env.BASE_BRANCH || env.DRIVE_PR_BASE_BRANCH;
+  if (target) {
+    const source = `refs/remotes/origin/${target}`;
+    const tip = requiredGitLookup(root, source, [
+      "show-ref",
+      "--verify",
+      "--hash",
+      source,
+    ]);
+    return "error" in tip
+      ? tip
+      : requiredGitLookup(root, source, ["merge-base", "HEAD", tip.sha]);
+  }
+  if (isPullRequest)
+    return {
+      error:
+        "cannot establish the trusted base snapshot without GITHUB_BASE_REF",
+    };
+  const defaultRef =
+    gitOut(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]) ??
+    "refs/remotes/origin/main";
+  let best: { sha: string; distance: number; source: string } | undefined;
+  for (const ref of [defaultRef, ...programRefs(root)]) {
+    const found = candidate(root, ref);
+    if (
+      found !== undefined &&
+      (best === undefined || found.distance < best.distance)
+    )
+      best = { ...found, source: ref };
+  }
+  return (
+    best ?? {
+      error: `cannot establish the trusted base snapshot for ${defaultRef}`,
+    }
   );
-  const baseRef =
-    head.exitCode === 0 ? head.stdout.toString().trim() : "origin/main";
-  const base = Bun.spawnSync(
-    ["git", "-C", root, "merge-base", "HEAD", baseRef],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  return base.exitCode === 0 ? base.stdout.toString().trim() : undefined;
 }
 
 /** The committed derived snapshot, even when its decisions changed shape. */
-export function baseInputSet(root: string): DerivedBase | null | string {
-  const snapshot = mergeBaseSnapshot(root);
-  if (snapshot === undefined)
-    return "cannot establish the trusted base snapshot; fetch the default branch and its history";
+export function baseInputSet(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+): DerivedBase | null | string {
+  const base = baseSnapshot(root, env);
+  if ("error" in base) return base.error;
+  const snapshot = base.sha;
   const entry = Bun.spawnSync(
     ["git", "-C", root, "ls-tree", snapshot, "--", INPUT_SET],
     { stdout: "pipe", stderr: "pipe" },
   );
-  const unreadable =
-    "cannot read the contract input set from the trusted base snapshot";
+  const unreadable = `cannot read the contract input set from the trusted base snapshot for ${base.source}`;
   if (entry.exitCode !== 0) return unreadable;
   if (entry.stdout.length === 0) return null;
   const run = Bun.spawnSync(

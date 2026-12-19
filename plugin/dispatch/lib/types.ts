@@ -14,6 +14,8 @@ import type {
   SharedOp,
 } from "../../shared/records/shared.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
+import type { ForgeRepo } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
+import type { LocalAdoptRule } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
@@ -99,27 +101,13 @@ export interface DispatchSection {
 }
 
 /** `dispatch.adopt`: which open pull requests with no drive ledger the tick drives as if labelled `drive`. */
-export interface AdoptRule {
+export interface AdoptRule extends LocalAdoptRule {
   /** Machine-only served logins, added after resolving the default author. */
   servedAuthors?: string[];
-  enabled: boolean;
-  /** The authors it adopts; `null` for the login the dispatcher reads the forge as. */
-  authors: string[] | null;
-  /** How recently a pull request must have been updated. */
-  withinMs: number;
-  /** The bots `pull_requests.trusted_automation` names, case folded: adopted, and driven while healthy too; absent for none. */
-  trusted?: string[];
-  /** Listed bots need a manual drive or rearm, even when named in `authors`. */
-  excludeTrusted?: true;
 }
 
-/** One repository as the tick dispatches for it. */
-export interface RepoTarget {
-  /** The local checkout `--repo` named. */
-  path: string;
-  /** `owner/name` on the forge. */
-  slug: string;
-  defaultBranch: string;
+/** One repository as the tick dispatches for it: the repository a read of its default branch names, and the head the tick observed. */
+export interface RepoTarget extends ForgeRepo {
   defaultHead?: string;
 }
 
@@ -455,7 +443,7 @@ export interface Action {
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
   /** For a pickup: its derived complexity tier (`simple`, `standard`, or `complex`), used for per-account tier admission (`account-tiers.ts`). */
-  tier?: import("./account-tiers.ts").Tier;
+  tier?: import("../../shared/machine-file/tiers.ts").Tier;
   /** Why `tier` is `complex` for want of a readable rule or item. */
   tierWhy?: string;
   /** For a notification: its cause. */
@@ -861,8 +849,6 @@ export interface RepoReport {
   board?: BoardRead;
   /** The shared records' part: which host owns the repository, and each read and write this tick made. */
   shared?: SharedReport;
-  /** Where an enrolled host's hub did not serve a part of the forge's read (`hub-world.ts`): the part read on the forge instead, the failure's code and why. */
-  hubNotServed?: import("./hub-forge.ts").HubNotServed[];
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport

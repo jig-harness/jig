@@ -14,7 +14,7 @@
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { unknownKeys } from "./overlap-config.ts";
+import { unknownKeys } from "../../shared/unknown-keys.ts";
 import type { DrivenPr, StaleCause } from "./types.ts";
 
 /** The re-drives per change of each kind of stop the configuration counts. */

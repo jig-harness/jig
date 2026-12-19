@@ -219,5 +219,6 @@ describe("the directives", () => {
     expect<readonly string[]>(GATE_NAMES).toEqual(
       DIRECTIVE_COMMANDS.filter((c) => MAILBOX_DIRECTIVES[c].resumable),
     );
+    expect([...GATE_NAMES]).toEqual(["hold-push", "pause", "stop"]);
   });
 });

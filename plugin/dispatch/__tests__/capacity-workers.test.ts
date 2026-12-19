@@ -15,7 +15,7 @@ import type {
 } from "../../shared/capacity/snapshot.ts";
 import { validateSnapshot } from "../../shared/capacity/validate.ts";
 import { isoFromMs } from "../../shared/time.ts";
-import { workerStateRoot } from "../../worker/types.ts";
+import { defaultWorkerStateRoot } from "../../shared/worker-leases.ts";
 import { capacityLines } from "../lib/capacity-lines.ts";
 import type { UnreadItem } from "../lib/capacity-unread.ts";
 import { workerTelemetryPath } from "../lib/capacity-workers.ts";
@@ -146,7 +146,9 @@ function withoutWorkers(report: CapacitySnapshot): CapacitySnapshot {
 
 describe("the capacity report's worker section", () => {
   it("reads beside the dispatcher's state directory, where the worker writes", () => {
-    expect(join(dirname(stateRoot()), "workers")).toBe(workerStateRoot());
+    expect(join(dirname(stateRoot()), "workers")).toBe(
+      defaultWorkerStateRoot(),
+    );
   });
 
   it("totals mixed roles, models, outcomes and partial usage, never counting a brief twice", () => {

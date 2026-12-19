@@ -1,14 +1,15 @@
-# Every pull request and every push to main runs the gate set on Linux. The
+# Every pull request and every push to main or to hub-1.0, the hosted-Hub
+# program's integration branch, runs the gate set on Linux. The
 # gate set is the bulk of the minutes and is mostly one test stage, so the
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
-# The drive-pr, procedures and dashboard browser suites are long too, so each
-# runs in its own job (the catalog's separate suites, read by scripts/gates.ts;
-# a few reached drive-pr tests run in gate-set's test legs instead of starting
-# every shard); the workspace packages run in their own `packages` job with a
-# Turborepo cache; the website's checks, tests and build run in the `checks`
-# leg after the gate set, so they cost no job of their own.
+# The drive-pr and procedures suites are long too, so each runs in its own job
+# (the catalog's separate suites, read by scripts/gates.ts; a few reached
+# drive-pr tests run in gate-set's test legs instead of starting every shard);
+# the workspace packages run in their own `packages` job with a Turborepo
+# cache; the website's checks, tests and build run in the `checks` leg after
+# the gate set, so they cost no job of their own.
 #
 # Which jobs and test legs a pull request runs comes from Jig's change-area
 # catalog (.config/change-areas.yaml, resolved by scripts/change-areas.ts):
@@ -17,15 +18,19 @@
 # profile (a file no area matches, or code no area's own tests cover) or the
 # change is loaded by every test run, otherwise the own tests of the areas the
 # change reaches and the test files that depend on it (scripts/test-reach.ts),
-# and none for a change no test reads. The drive-pr suite, procedures suite,
-# dashboard browser suite and website steps run when their area is affected
-# (the website's takes in what the site reads, through `site-sources`), when a
-# test of theirs depends on the change (for drive-pr, beyond the small
-# targeted threshold), and whenever the whole suite runs. A push to main runs
-# everything, and so does the nightly run; after the full run on main,
-# `selection-audit` compares any test or package task failure against what the
-# merged pull request's own narrowed selection ran and opens or updates a
-# tracking issue on a miss.
+# and none for a change no test reads. The drive-pr suite, procedures suite
+# and website steps run when their area is affected (the website's takes in
+# what the site reads, through `site-sources`), when a test of theirs depends
+# on the change (for drive-pr, beyond the small targeted threshold), and
+# whenever the whole suite runs. A push to main or to hub-1.0 runs everything,
+# and so does the nightly run; after the full run on main, `selection-audit`
+# compares any test or package task failure against what the merged pull
+# request's own narrowed selection ran and opens or updates a tracking issue on
+# a miss. Only main
+# releases, tags, deploys the site or moves a channel: a push to hub-1.0 starts
+# no release, website or channel workflow (release.yml and website.yml filter
+# pushes and the finished gates run to main; channels.yml has no push trigger),
+# and the scheduled and manually started runs are independent of pushes.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -57,7 +62,7 @@
 # JUnit report and checks that the suite executed tests (scripts/test.ts).
 #
 # macOS and Windows run nothing here: the nightly workflow (nightly.yml) runs
-# the gate set, the drive-pr suite and the dashboard browser suite on them
+# the gate set and the drive-pr suite on them
 # against main once a day, so a change that breaks only there (a file name
 # differing only by case, a POSIX-only assumption) surfaces on main within a
 # day rather than on its pull request.
@@ -66,8 +71,9 @@
 # uses them without charge, and `ubuntu-latest` there is a 4-vCPU machine.
 # The larger runners are charged even on a public repository, so no job
 # names one. `gates` only reads the other jobs' results, so it runs on the
-# smallest, `ubuntu-slim`, except in a mirror run: that waits as long as the real
-# run it copies, and a single-CPU runner ends every job at 15 minutes.
+# smallest, `ubuntu-slim`. A mirror checks there for a completed real run.
+# If it cannot confirm completion, it waits on a full runner because a
+# single-CPU runner ends every job at 15 minutes.
 name: gates
 run-name: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('gates mirror ({0} label)', github.event.label.name) || github.event_name == 'pull_request' && format('gates - {0}', github.event.pull_request.title) || '' }}
 
@@ -75,17 +81,19 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
-    branches: [main]
+    branches: [main, hub-1.0]
 
 permissions:
   contents: read
 
 # A pull request's newer push cancels its older run, and so does a change of the
 # hold label. A mirror run covers nothing a real run checks, so it is keyed by
-# its own run and cancels nothing. A run on main is never cancelled, nor
-# replaced while it waits, so every commit on main gets its checks: the release
-# workflow (release.yml) tags a release commit only once its own `gates` check
-# passed.
+# its own run and cancels nothing. A push run, on main or hub-1.0, is keyed by
+# the pushed tip commit, so a later push never cancels or replaces it, and each
+# pushed tip gets its checks (a push that lands several commits at once is
+# checked at its tip): the release workflow (release.yml) tags a release commit
+# only once its own `gates` check passed, and the merges into hub-1.0 reach
+# main tested whole.
 concurrency:
   group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -96,9 +104,14 @@ jobs:
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The scope step reads whether the base's push run passed.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       areas: ${{ steps.resolve.outputs.areas }}
       matrix: ${{ steps.resolve.outputs.matrix }}
+      scope_base: ${{ steps.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,6 +132,27 @@ jobs:
             bun scripts/change-areas.ts --base HEAD^1
           else
             bun scripts/change-areas.ts --all
+          fi
+      # A pull request into main scopes its generated-file checks against
+      # main's tip only once that commit's own push run passed, since that
+      # run ran every check (scripts/gates-scope-base.ts). Any other pull
+      # request, or a base whose push run has not passed, runs them all.
+      - name: Choose the base the generated-file checks scope against
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(git rev-parse HEAD^1)
+          if passed=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$base&event=push&status=success&per_page=1" --jq '.total_count'); then
+            if [ "$passed" -gt 0 ]; then
+              echo "base=$base" >> "$GITHUB_OUTPUT"
+              echo "generated-file checks scope against $base, whose push run passed"
+            else
+              echo "generated-file checks all run: $base has no passing push run yet"
+            fi
+          else
+            echo "generated-file checks all run: the base's push runs could not be read"
           fi
 
   gate-set:
@@ -192,17 +226,24 @@ jobs:
       - name: Allow Chrome's user-namespace sandbox
         if: matrix.part == 'tests'
         run: bash .github/scripts/allow-chrome-userns.sh
+      # The checks leg audits what each generated-file check it runs reads
+      # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
+      # both need strace.
+      - name: Install strace for the generated-file read audit
+        run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
           # the test files (scripts/gates.ts). Together the legs run every
           # stage once.
           JIG_GATES_PART: ${{ matrix.part }}
+          # The live read-audit test fails here when strace is missing
+          # instead of being skipped.
+          JIG_REQUIRE_STRACE: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
-          # The drive-pr-suite, procedures-suite, dashboard-browser-suite and
-          # website steps run the separate suites; the packages job below runs
-          # `bun run packages`.
+          # The drive-pr-suite, procedures-suite and website steps run the
+          # separate suites; the packages job below runs `bun run packages`.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
           JIG_GATES_SKIP_PACKAGES: "1"
           # The runner image has Google Chrome, so a sheet's browser checks
@@ -216,6 +257,12 @@ jobs:
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
+          # A pull request's generated-file checks run when the base's planner
+          # finds their inputs changed (scripts/gates-scope.ts), against the
+          # base the areas job chose; a push to main runs them all. Each one
+          # that runs is held to its input model.
+          JIG_GATES_BASE: ${{ needs.areas.outputs.scope_base }}
+          JIG_GATES_TRACE_INPUTS: ${{ matrix.part == 'checks' && '1' || '' }}
           # On push to main, record failing tests and package tasks for the selection audit,
           # attributed to this job leg's own name.
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
@@ -351,46 +398,6 @@ jobs:
           JIG_REQUIRE_CONFINEMENT: "1"
         run: bun run test ./tools/procedures/
 
-  dashboard-browser-suite:
-    name: dashboard browser suite (linux)
-    needs: areas
-    if: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
-    runs-on: ubuntu-latest
-    # The browser suite runs in a few minutes across the test runner's default
-    # Linux workers.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Cache Bun packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install locked dependencies, scripts off
-        run: bun install --frozen-lockfile --ignore-scripts
-      # Chrome's sandbox needs unprivileged user namespaces, which Ubuntu's
-      # AppArmor refuses (`.github/scripts/allow-chrome-userns.sh`).
-      - name: Allow Chrome's user-namespace sandbox
-        run: bash .github/scripts/allow-chrome-userns.sh
-      - name: Run the dashboard browser suite
-        env:
-          JIG_REQUIRE_BROWSER: "1"
-          JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
-          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: dashboard browser suite (linux)
-        run: bun run test ./dashboard/browser/
-      - name: Upload selection-audit failure records
-        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selection-audit-results-dashboard-browser
-          path: ${{ runner.temp }}/selection-audit-results
-          if-no-files-found: ignore
-          retention-days: 7
-
   formal-proofs:
     name: formal proofs (linux)
     needs: areas
@@ -444,12 +451,53 @@ jobs:
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
         run: bun run test tools/formal/check-formal.test.ts
+      # The bounded models fetch Quint's Rust evaluator and Apalache from
+      # GitHub releases, whose unauthenticated API is rate-limited. Keep the
+      # fetched tools between runs, keyed by the pinned versions in the index.
+      - name: Restore the pinned Quint and Apalache tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.quint
+          key: quint-${{ runner.os }}-${{ hashFiles('formal/hub/index.json') }}
+      # The bounded models need Java 21 (the runner's preinstalled Temurin) and
+      # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
+      # missing runtime fail the job instead of skipping the checks, and keeps
+      # the real runs to this job rather than the gate set's test legs.
+      - name: Check the hosted Hub's bounded models
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun tools/formal/check-hub-models.ts
+      - name: Test the bounded-model checker against real faults
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          # Each suite runs four checks at once against its own Apalache
+          # server, so two suites at a time keep the job to a few JVMs.
+          bun run test --parallel=2 tools/formal/hub-models/run
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selection-audit-results-formal-proofs
           path: ${{ runner.temp }}/selection-audit-results
+          if-no-files-found: ignore
+          retention-days: 7
+      # The run record, its tool and model digests, bounds and counterexample
+      # traces let another developer reproduce a failing check.
+      - name: Upload the model run record and traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-model-run-record
+          path: .context/hub-models
+          # The record and traces sit under a dot-prefixed directory, which the
+          # uploader skips unless told otherwise.
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 
@@ -462,8 +510,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The package check compares obligations against the merge base with
-          # main, which a shallow checkout does not have.
+          # The package check compares obligations against the base branch's
+          # history (a pull request's own base, main's for a push), which a
+          # shallow checkout does not have.
           fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Cache Bun packages
@@ -486,11 +535,37 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
+      # A push checks everything (--all) and compares obligations with the tip
+      # the branch had before the push, so an obligation added by one push and
+      # removed by a later one is seen. Only a new branch has no such tip and
+      # takes main's as the base. A previous tip the checkout cannot load, or
+      # one that is not an ancestor of the pushed tip (a rewritten history,
+      # which `--base` would resolve to a common ancestor), fails the check
+      # rather than comparing with something else. A pull request's run compares
+      # with the first parent of the merge it checks out, as the area resolver
+      # does: neither a moving branch name nor the candidate's own
+      # `.config/jig.yaml` chooses what its change is compared with, and that
+      # parent is the tip of the branch the change targets (main's for a change
+      # to main, hub-1.0's for one to the program branch).
       - name: Run package boundary checks
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
-        run: bun run packages
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            bun run packages --base HEAD^1
+          elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then
+            bun run packages --all
+          else
+            git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+              || git fetch --no-tags origin "$BEFORE_SHA" \
+              || { echo "::error::the previous tip $BEFORE_SHA cannot be loaded, so obligations cannot be compared with it"; exit 1; }
+            git merge-base --is-ancestor "$BEFORE_SHA" HEAD \
+              || { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }
+            bun run packages --all --base "$BEFORE_SHA"
+          fi
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -500,9 +575,110 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Only mirrors skip area resolution while the hold is off.
+  mirror-runner:
+    needs: areas
+    if: ${{ !cancelled() && needs.areas.result == 'skipped' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed_run: ${{ steps.probe.outputs.passed_run }}
+    steps:
+      - name: Probe the newest real run
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+          PR: ${{ github.event.pull_request.number }}
+          MIRROR: "gates mirror ("
+          RUNS_JQ: &mirror-runs-jq >-
+            .workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.run_attempt) \(.status)"
+          PROBE_ONLY: "true"
+        run: &mirror-verdict |
+          # read_api updates these counters through a Bash name reference.
+          # shellcheck disable=SC2034
+          listing_misses=0
+          # shellcheck disable=SC2034
+          jobs_misses=0
+          read_api() {
+            local -n misses="$1"
+            shift
+            while :; do
+              if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
+              misses=$((misses + 1))
+              if [ "$misses" -ge 3 ]; then
+                echo "::error::three API reads in a row failed for the same endpoint. Push, or change a label again, to run CI."
+                exit 1
+              fi
+              # The short path has no outer poll. Spend the same per-endpoint
+              # retry budget here so every read can tolerate transient errors.
+              [ -n "${PASSED_RUN:-}" ] || return 1
+            done
+          }
+          read_latest_run() {
+            # Label events can push the real run past the first page.
+            read_api listing_misses --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" --jq "$RUNS_JQ" || return 1
+            latest=$(printf '%s\n' "$out" | sort -n | tail -n 1)
+          }
+          read_verdict() {
+            local observed="$latest"
+            run=${observed%% *}
+            read_api jobs_misses "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name == "gates")] | if length == 1 then (.[0].conclusion // "none") else "missing" end' || return 1
+            verdict=$out
+            # A newer run or a rerun can arrive while reading the jobs.
+            # Confirm the same completed attempt still leads before using it.
+            read_latest_run && [ "$latest" = "$observed" ]
+          }
+
+          if [ "${PROBE_ONLY:-}" = true ]; then
+            if read_latest_run && [[ "$latest" == *" completed" ]] && read_verdict && [ "$verdict" = success ]; then
+              echo "passed_run=$latest" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if [ -n "${PASSED_RUN:-}" ]; then
+            if read_latest_run && [ "$latest" = "$PASSED_RUN" ] && read_verdict && [ "$verdict" = success ]; then
+              echo "::notice::the newest real gates run on this head passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 0
+            fi
+            echo "::error::could not confirm the passing gates attempt again. Push, or change a label again, to run CI."
+            exit 1
+          fi
+
+          deadline=$((SECONDS + DEADLINE_SECONDS))
+          grace=$((SECONDS + GRACE_SECONDS))
+          while :; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::no real gates run on $HEAD_SHA completed before this run's deadline. Push, or change a label again, to run CI."
+              exit 1
+            fi
+            if read_latest_run; then
+              if [ -z "$latest" ]; then
+                if [ "$SECONDS" -ge "$grace" ]; then
+                  echo "::error::no real gates run of pull request #$PR exists on $HEAD_SHA, so there is no result to repeat (GitHub links a fork's runs to no pull request, and a commit that heads several to all of them). Push to run CI."
+                  exit 1
+                fi
+              elif [[ "$latest" == *" completed" ]] && read_verdict; then
+                url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+                if [ "$verdict" = success ]; then
+                  echo "::notice::the newest real gates run on this head passed: $url"
+                  exit 0
+                fi
+                echo "::error::the newest real gates run on this head did not pass (its gates job: $verdict): $url"
+                exit 1
+              fi
+            fi
+            sleep "$POLL_SECONDS"
+          done
+
   # Branch protection requires a check named `gates`; this job reports it,
-  # passing only when the areas resolved, the gate set passed, and the
-  # drive-pr suite and the dashboard browser suite passed or were not needed.
+  # passing only when the areas resolved and every job selected for this
+  # run (see `Require every selected job` below) passed or was not needed.
   # It runs on `!cancelled()`, not `always()`: `always()` also runs when a
   # newer push cancelled this run, and would then report a failure for a head
   # that is already superseded. It is never guarded by the hold: a skipped
@@ -519,13 +695,13 @@ jobs:
   # In a mirror run it repeats the newest real run's `gates` result instead of
   # judging the skipped jobs, and fails closed: on a real `gates` that did not
   # pass, on no real run, on three API reads in a row that do not answer, and at
-  # its deadline, which outlasts the longest real run and ends inside the job's
-  # timeout.
+  # its deadline. The slim probe selects the short path, where the required
+  # job must confirm the same passing attempt again after it starts.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, procedures-suite, dashboard-browser-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, mirror-runner]
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
-    timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
+    runs-on: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 50 || 5 }}
     permissions:
       actions: write
     steps:
@@ -553,54 +729,12 @@ jobs:
           # The start of every mirror run's name; run-name above writes it, and
           # gives a real pull-request run a name that starts otherwise.
           MIRROR: "gates mirror ("
+          RUNS_JQ: *mirror-runs-jq
+          PASSED_RUN: ${{ needs.mirror-runner.outputs.passed_run }}
           DEADLINE_SECONDS: "2700"
           GRACE_SECONDS: "60"
           POLL_SECONDS: "10"
-        run: |
-          deadline=$((SECONDS + DEADLINE_SECONDS))
-          grace=$((SECONDS + GRACE_SECONDS))
-          misses=0
-          # One API read, bounded; the third failed read in a row ends the step.
-          read_api() {
-            if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
-            misses=$((misses + 1))
-            if [ "$misses" -ge 3 ]; then
-              echo "::error::three API reads in a row failed, so this run cannot repeat the head's gates result. Push, or change a label again, to run CI."
-              exit 1
-            fi
-            return 1
-          }
-          while :; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::no real gates run on $HEAD_SHA completed before this run's deadline. Push, or change a label again, to run CI."
-              exit 1
-            fi
-            # Every page: label events can push the real run past the first.
-            if read_api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
-              --jq '.workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.status)"'; then
-              out=$(printf '%s\n' "$out" | sort -n | tail -n 1)
-              if [ -z "$out" ]; then
-                if [ "$SECONDS" -ge "$grace" ]; then
-                  echo "::error::no real gates run of pull request #$PR exists on $HEAD_SHA, so there is no result to repeat (GitHub links a fork's runs to no pull request, and a commit that heads several to all of them). Push to run CI."
-                  exit 1
-                fi
-              else
-                run=${out%% *}
-                status=${out#* }
-                if [ "$status" = completed ] && read_api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
-                  --jq '[.jobs[] | select(.name == "gates")] | if length == 1 then (.[0].conclusion // "none") else "missing" end'; then
-                  url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-                  if [ "$out" = success ]; then
-                    echo "::notice::the newest real gates run on this head passed: $url"
-                    exit 0
-                  fi
-                  echo "::error::the newest real gates run on this head did not pass (its gates job: $out): $url"
-                  exit 1
-                fi
-              fi
-            fi
-            sleep "$POLL_SECONDS"
-          done
+        run: *mirror-verdict
       - name: Require every selected job
         if: ${{ !(github.event.label.name && github.event.label.name != 'ci:hold') }}
         env:
@@ -610,8 +744,6 @@ jobs:
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
           PROCEDURES: ${{ needs.procedures-suite.result }}
           PROCEDURES_SELECTED: ${{ contains(needs.areas.outputs.areas, '"tools-procedures"') }}
-          DASHBOARD_BROWSER: ${{ needs.dashboard-browser-suite.result }}
-          DASHBOARD_BROWSER_SELECTED: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
           FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
           PACKAGES: ${{ needs.packages.result }}
@@ -629,11 +761,6 @@ jobs:
             [ "$PROCEDURES" = success ] || failed="$failed procedures-suite($PROCEDURES)"
           else
             [ "$PROCEDURES" = skipped ] || failed="$failed procedures-suite($PROCEDURES)"
-          fi
-          if [ "$DASHBOARD_BROWSER_SELECTED" = true ]; then
-            [ "$DASHBOARD_BROWSER" = success ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
-          else
-            [ "$DASHBOARD_BROWSER" = skipped ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
           fi
           if [ "$FORMAL_SELECTED" = true ]; then
             [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"
@@ -657,7 +784,7 @@ jobs:
   # never weakens or blocks `gates`.
   selection-audit:
     name: selection audit
-    needs: [areas, gate-set, drive-pr-suite, dashboard-browser-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -675,7 +802,7 @@ jobs:
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Download failure records from failed jobs
         id: download
-        if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.dashboard-browser-suite.result == 'failure' || needs.formal-proofs.result == 'failure' || needs.packages.result == 'failure' }}
+        if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.formal-proofs.result == 'failure' || needs.packages.result == 'failure' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:

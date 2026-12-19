@@ -122,7 +122,6 @@
  */
 import { driveRounds } from "../work-rounds.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
-import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
 import type {
   Ledger,
@@ -158,12 +157,7 @@ import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm, rearmableStop } from "../rearm-binding.ts";
 import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
-import { minutesBetween } from "../text.ts";
-import {
-  type HubDriveReads,
-  hubParkOf,
-  hubReviewerOf,
-} from "../hub-pull-reads.ts";
+import { minutesBetween } from "../../../shared/failure-text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
@@ -234,7 +228,7 @@ const NO_FACTS: PrFacts = { head: null, mergeable: null };
  * head the drive verified, `done` when neither, and `unplaced` while
  * either cannot be told.
  */
-export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
+function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   const verified = ledger.verifiedSha;
   const unplaced = (why: string): Classified => ({
     class: "unplaced",
@@ -727,7 +721,6 @@ interface Reading {
   /** The tick's bound, where it has one: no park thread is read once it has ended. */
   bound?: TickBound;
   reviewerFailures: ReviewerFailurePolicy;
-  hub?: HubDriveReads;
   cwd?: string;
   admit: Admit;
 }
@@ -803,7 +796,6 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...classed(readFailureOf(listing.failure)),
     };
   const snapshot = snapshotFromListing(listing.value, login);
-  observeHubPull(slug, pr.number, listing.value, snapshot.canonical?.parsed);
   const why = unreadable(snapshot);
   if (why === "") return noLedger(pr, base, r, listing.value);
   if (why !== null || snapshot.canonical?.parsed.kind !== "ledger")
@@ -838,7 +830,6 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     {},
     r.bound,
     request.rearm === true,
-    hubParkOf(r.hub, pr.number, login),
   );
   const reviewer = await r.admit(() =>
     reviewerFailureDisposition(
@@ -851,7 +842,6 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       pr.isDraft === true,
       r.cwd,
       r.bound,
-      hubReviewerOf(r.hub, pr.number),
     ),
   );
   const classified = classifyRearm(
@@ -945,7 +935,6 @@ export async function readDrives(
     pickupArms?: PickupArms | undefined;
     baseHead?: Reading["baseHead"] | undefined;
     reviewer?: { policy?: ReviewerFailurePolicy; cwd: string } | undefined;
-    hub?: HubDriveReads | undefined;
   } = {},
 ): Promise<DrivenPr[]> {
   const {
@@ -983,7 +972,6 @@ export async function readDrives(
         );
       }),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
-    ...(options.hub === undefined ? {} : { hub: options.hub }),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),
     admit,
     ...(bound === undefined ? {} : { bound }),

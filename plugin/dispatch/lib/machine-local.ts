@@ -21,9 +21,12 @@ import {
 import { ok } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
 import type { MachineConfig } from "./machine-config.ts";
-import { type Checked, invalid } from "./machine-values.ts";
-import { listedProviderModel } from "./provider-account.ts";
-import { WORKER_ROLE_KEYS, WORKERS_KEYS } from "./workers-config.ts";
+import { type Checked, invalid } from "../../shared/machine-file/values.ts";
+import { listedProviderModel } from "../../shared/machine-file/provider-account.ts";
+import {
+  WORKER_ROLE_KEYS,
+  WORKERS_KEYS,
+} from "../../shared/machine-file/workers-config.ts";
 
 type Mapping = Record<string, unknown>;
 type Parse = (values: unknown) => Checked<MachineConfig>;

@@ -17,7 +17,9 @@ import { DEFAULT_ARCHIVE_MAX_BYTES } from "./legacy-archive.ts";
 
 const REPOSITORY_KINDS = ["worktrees", "tool-state", "scratch"] as const;
 /** The kinds that belong to the machine, not to a repository. */
-const MACHINE_KINDS = ["receipts", "orca-terminals", "dispatch-state"] as const;
+const MACHINE_KINDS = ["receipts", "orca-terminals"] as const;
+/** A kind earlier releases collected; a machine record may still name it. */
+const RETIRED_KINDS: readonly string[] = ["dispatch-state"];
 export interface Declaration {
   kinds: Exclude<KindName, (typeof MACHINE_KINDS)[number]>[];
   worktree_roots: string[];
@@ -111,9 +113,12 @@ function kindList(value: unknown, machine: boolean): Configured<KindName[]> {
   const allowed: readonly string[] = machine
     ? [...REPOSITORY_KINDS, ...MACHINE_KINDS]
     : REPOSITORY_KINDS;
-  if (result.value.some((kind) => !allowed.includes(kind)))
+  const current = machine
+    ? result.value.filter((kind) => !RETIRED_KINDS.includes(kind))
+    : result.value;
+  if (current.some((kind) => !allowed.includes(kind)))
     return refused(`gc.kinds supports ${allowed.join(", ")}`);
-  return ok(result.value as KindName[]);
+  return ok(current as KindName[]);
 }
 export function parseDeclaration(
   value: unknown,

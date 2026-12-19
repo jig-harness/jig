@@ -37,10 +37,10 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { isMapping } from "../shared/config-layers.ts";
+import { stateRoot } from "../shared/machine-file/state-root.ts";
 import { swallow } from "../shared/errors.ts";
 import {
   decodeIdentity,
@@ -65,7 +65,7 @@ import type { ProbeInterval } from "./lib/probe-floor.ts";
 import type { ReflectionReport } from "./lib/reflection-route.ts";
 import { releaseOf } from "./lib/release.ts";
 import { tickFailure } from "./lib/tick-failure.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 import type { Defect, EndRunOutcome, RepoReport } from "./lib/types.ts";
 import { currentMs, isoOf, parseMs } from "../shared/time.ts";
 
@@ -125,11 +125,14 @@ export interface TickReceipt {
   accountWeights?: import("./lib/account-report.ts").AccountWeightReport[];
   /** The accounts that serve each launching stage; absent from older receipts and runs without a machine file. */
   stageAccounts?: Record<
-    import("./lib/account-stages.ts").ServedStage,
+    import("../shared/machine-file/stages.ts").ServedStage,
     string[]
   >;
   /** The accounts that serve `pickup` at each complexity tier; absent from older receipts and runs without a machine file. */
-  pickupTierAccounts?: Record<import("./lib/account-tiers.ts").Tier, string[]>;
+  pickupTierAccounts?: Record<
+    import("../shared/machine-file/tiers.ts").Tier,
+    string[]
+  >;
   /** Launch records that do not read, left out of every count. */
   unreadableLaunches?: string[];
   /** Outcome rows that could not be written for records of repositories this tick did not read. */
@@ -206,9 +209,7 @@ export type TickPhase =
   | "repos"
   | "close";
 
-export function stateRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "dispatch");
-}
+export { stateRoot };
 
 function receiptsRoot(root: string): string {
   return join(root, "receipts");
@@ -300,17 +301,6 @@ export function receiptPathsSince(
     10,
   );
   return receiptPaths(root, fromDay);
-}
-
-/**
- * The path the receipt of `runId` is written to, or `null` when the run id
- * names no receipt file: a receipt is written under its run's date with the
- * run id as its name (`writeReceipt`).
- */
-export function receiptPathOf(root: string, runId: string): string | null {
-  return RUN_ID.test(runId)
-    ? join(receiptsRoot(root), runId.slice(0, 10), `${runId}.json`)
-    : null;
 }
 
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */

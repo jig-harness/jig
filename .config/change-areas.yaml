@@ -133,7 +133,7 @@ areas:
   # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
   # back to the deepest profile.
   dispatch:
-    title: "The dispatcher (jig dispatch) and its dashboard server"
+    title: "The dispatcher (jig dispatch)"
     category: skill
     paths: ["plugin/dispatch/**"]
     workspace: []
@@ -310,17 +310,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/work-batch/ ./plugin/shared/__tests__/"
 
-  hub:
-    title: "The hub server (jig hub)"
-    category: skill
-    paths: ["plugin/hub/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/hub/"
-
   runtime:
     title: "The jig command lifecycle runtime"
     category: library
@@ -331,28 +320,6 @@ areas:
     validation:
       profile: area
       ownTests: "bun run test ./plugin/runtime/"
-
-  ask:
-    title: "Operator queries (jig ask)"
-    category: skill
-    paths: ["plugin/ask/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/ask/"
-
-  send:
-    title: "Operator commands (jig send)"
-    category: skill
-    paths: ["plugin/send/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/send/"
 
   hooks:
     title: "Plugin lifecycle hooks"
@@ -530,17 +497,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/steward/"
 
-  operator:
-    title: "operator skill"
-    category: skill
-    paths: ["plugin/skills/operator/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/skills/operator/"
-
   modules:
     title: "The practice modules: reference, templates and module pages"
     category: docs
@@ -561,55 +517,6 @@ areas:
     validation:
       profile: area
     generated:
-      - outputs:
-          - "plugin/dispatch/dashboard-page/index.html"
-          - "plugin/dispatch/dashboard-page/refused.html"
-          - "plugin/dispatch/dashboard-page/bundle.LICENSE"
-        source:
-          - "package.json"
-          - "bun.lock"
-          - "mise.toml"
-          - "dashboard/**"
-          - "website/public/brand/jig-mark-adaptive.svg"
-          - "plugin/dispatch/lib/dashboard-contract.ts"
-          - "plugin/shared/forge-logins.ts"
-          - "plugin/shared/repo-icon-url.ts"
-        command: "bun dashboard/build.ts"
-        check: "bun dashboard/build.ts --check"
-        parallel: true
-        notes: >-
-          The page jig dispatch dashboard serves. The plugin runs from a copy
-          without node_modules, so it carries the page as one HTML document
-          with its script and styles inline, built by Bun from the source in
-          dashboard/src and the pinned packages, minified since
-          a phone loads it (ADR-0001), with the licence of each package the
-          bundler read. dashboard/build.test.ts rebuilds and
-          compares the files as well.
-      - outputs:
-          - "plugin/hub/storage/migrations/0000_hub.sql"
-          - "plugin/hub/storage/migrations/meta/0000_snapshot.json"
-          - "plugin/hub/storage/migrations/meta/_journal.json"
-        source:
-          - "plugin/hub/storage/schema.ts"
-          - "package.json"
-          - "bun.lock"
-          - "tools/hub/migrations.ts"
-        command: "bun tools/hub/migrations.ts"
-        check: "bun tools/hub/migrations.ts --check"
-        parallel: true
-        notes: >-
-          The hub's storage migrations, which drizzle-kit generates from the
-          schema and each adapter applies when the hub starts. The check
-          generates into a copy of the folder under .context/ and fails on
-          any file a fresh generation adds or changes, and on any table or
-          index the checked-in migrations build otherwise than one migration
-          freshly generated from the schema, which finds an SQL file edited by
-          hand (drizzle-kit's snapshot does not). A branch whose schema
-          change meets another branch's migration takes the other's as it
-          is, drops its own and regenerates: migrations are never merged by
-          hand. A migration the command adds is listed here with it.
-          drizzle-kit's JSON is laid out as Biome formats it, so the
-          formatter leaves it as derived.
       - outputs: ["plugin/consumer-actions.json"]
         source:
           - "CHANGELOG.md"
@@ -619,6 +526,7 @@ areas:
           - "plugin/skills/changelog/scripts/markdown-blocks.ts"
           - "plugin/skills/changelog/scripts/formats.ts"
           - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
         parallel: true
@@ -644,6 +552,7 @@ areas:
         source:
           - "plugin/skills/docs/scripts/index/generate-index.ts"
           - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
+          - ".config/jig.yaml"
         command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
         check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
         parallel: true
@@ -703,34 +612,6 @@ areas:
           an update of either (mise.toml, package.json) is followed by a run
           of the command. tools/plugin/vendored.test.ts rebuilds and compares
           the three files as well.
-      - outputs:
-          - "plugin/shared/vendor/drizzle.mjs"
-          - "plugin/shared/vendor/drizzle-bun-sqlite.mjs"
-          - "plugin/shared/vendor/drizzle-shared.mjs"
-          - "plugin/shared/vendor/drizzle.d.mts"
-          - "plugin/shared/vendor/drizzle-bun-sqlite.d.mts"
-        source:
-          - "package.json"
-          - "bun.lock"
-          - "mise.toml"
-          - "tools/plugin/drizzle-entry.ts"
-          - "tools/plugin/drizzle-bun-sqlite-entry.ts"
-          - "tools/plugin/vendor-drizzle.ts"
-        command: "bun tools/plugin/vendor-drizzle.ts"
-        check: "bun tools/plugin/vendor-drizzle.ts --check"
-        parallel: true
-        notes: >-
-          Drizzle, the object-relational mapper the hub's storage is written
-          with, ships no single-file build, so the plugin carries Bun's
-          unminified bundle of the parts the hub imports, built in one split
-          build: a portable entry (tools/plugin/drizzle-entry.ts), the
-          bun:sqlite driver's entry (tools/plugin/drizzle-bun-sqlite-entry.ts)
-          and the chunk both import, each entry's declarations naming the
-          package's own types. The package ships no licence file, so
-          drizzle.LICENSE is kept by hand from Drizzle's repository at the
-          pinned tag, and the check fails when the package declares another
-          licence. tools/plugin/vendored.test.ts rebuilds and compares the
-          five files as well.
 
   plugin-manifests:
     title: "The plugin manifests: name, version and description"
@@ -831,8 +712,6 @@ areas:
       - "tools/blind-reading/**"
       - "tools/factory-atoms/**"
       - "tools/herdr/**"
-      - "tools/hub/**"
-      - "tools/launcher/**"
       - "tools/orca/**"
       - "tools/outcome-check/**"
       - "tools/plugin/**"
@@ -850,7 +729,7 @@ areas:
       # procedures tools are areas of their own.
       ownTests: >-
         bun run test ./tools/blind-reading/ ./tools/factory-atoms/
-        ./tools/herdr/ ./tools/hub/ ./tools/launcher/ ./tools/orca/
+        ./tools/herdr/ ./tools/orca/
         ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
         ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
         ./tools/review-finding-cost/
@@ -895,7 +774,7 @@ areas:
   # same dependents from the package manifests, and a consumer never implies
   # another consumer.
   package-protocol:
-    title: "Stand-in shared protocol (internal, no release line)"
+    title: "Shared protocol: the hosted hub contract and stand-in messages (internal, no release line)"
     category: library
     paths: ["packages/protocol/**"]
     workspace: ["packages/protocol"]
@@ -903,7 +782,24 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      # tools/design holds the contract check, which holds the declarations
+      # to the frozen schemas and compares the generated validators.
+      ownTests: "bun run test ./tools/packages/ ./packages/protocol/ ./tools/design/"
+
+  # The frozen hub contract (schemas, fixtures, traces, registry) is documentation
+  # by path, but the portable declarations under packages/protocol must still
+  # reproduce it: an edit here selects the contract check, so a contract change
+  # made on this side alone fails the same comparison as one made in the package.
+  hub-protocol-frozen:
+    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    category: library
+    paths: ["design/hub-protocol/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
     title: "Stand-in local harness package"
@@ -914,7 +810,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-hub:
     title: "Stand-in hub server package"
@@ -925,7 +821,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-app:
     title: "Stand-in hub app package"
@@ -936,7 +832,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-dispatcher:
     title: "Stand-in dispatcher package and its replay"
@@ -947,7 +843,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-integration:
     title: "Stand-in integration runtime package"
@@ -958,7 +854,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   packages-shared:
     title: "The stand-in packages' shared files: boundary map, base config, README"
@@ -987,10 +883,53 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/"
 
+  proof-obligations:
+    title: "Compiled proof obligations and test retirement evidence"
+    category: tooling
+    paths:
+      - ".config/change-areas.yaml"
+      - ".github/workflows/gates.yml"
+      - ".claude/skills/proof-review/SKILL.md"
+      - "formal/lean-toolchain*"
+      - "plugin/shared/liveness.ts"
+      - "**/*.test.ts"
+      - "**/*.test.tsx"
+      - "formal/**/*.lean"
+      - "tools/formal/CheckObligations.lean"
+      - "tools/formal/check-formal.ts"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    review:
+      skills: [proof-review]
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
-    paths: ["formal/**", "tools/formal/**"]
+    # The hosted Hub's model checker also reads the verification chapter and
+    # the protocol catalogs and matrix, and runs on the shared helpers below,
+    # so a change to any of those runs it.
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
+      - "tools/packages/child.ts"
+      - "lib/tree-root.ts"
+      - "lib/bounded-shell.ts"
+      - "lib/findings.ts"
+      - "lib/record.ts"
+      - "lib/cli.ts"
+      - "plugin/shared/time.ts"
+      - "plugin/shared/guarded-git-spawn.ts"
+      - "plugin/shared/guards.ts"
+      - "plugin/shared/outcome.ts"
+      - "plugin/shared/errors.ts"
+      - "plugin/shared/log.ts"
+      - "plugin/shared/dropped.ts"
     workspace: []
     impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none
@@ -1001,14 +940,19 @@ areas:
       - outputs:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
-        source: ["formal/**", "tools/formal/check-formal.ts"]
+          - "formal/vectors/hub-admission.json"
+        source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake and replayed
-          against the TypeScript implementation by tools/formal/. Skips
+          Compiled from the Lean 4 models under formal/ by Lake. Only the
+          drive lease vectors are replayed against the TypeScript
+          implementation (by tools/formal/); the delegated-merge vectors are
+          checked for freshness alone. Skips
           with a warning locally when lake is absent; CI enforces freshness
-          with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+          with JIG_REQUIRE_LEAN=1 in the formal-proofs job. The hub-admission
+          vectors, whose hub has no implementation yet, are checked against
+          their safety facts instead.
 
   protocol:
     title: "The Jig Protocol: its chapters and their generator"
@@ -1018,8 +962,8 @@ areas:
     # tables, the pull-request label projection, the table of commands a
     # repository supplies, the records registry, the record envelope's codec,
     # the follow-up marker's tables, the forge claims' tables and shapes, the
-    # rule matcher's tables, the stations an address names, the verbs of
-    # `jig send`, the issue facets' closed lists, the tables of a decision
+    # rule matcher's tables, the stations an address names, the issue
+    # facets' closed lists, the tables of a decision
     # waiting for a person and its answers, and the steward records' tables
     # and shapes, and its base comparison
     # reads change notes through the changelog skill's scripts.
@@ -1102,7 +1046,6 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/send/lib/verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"
@@ -1130,11 +1073,10 @@ areas:
           - "plugin/dispatch/lib/log-ended.ts"
           - "plugin/dispatch/lib/labels.ts"
           - "plugin/dispatch/lib/contention.ts"
-          - "plugin/dispatch/lib/steward-record-shapes.ts"
-          - "plugin/dispatch/lib/steward-record-values.ts"
+          - "plugin/shared/records/steward-record-shapes.ts"
+          - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
-          - "plugin/ask/lib/drive.ts"
           - "plugin/shared/orca-tabs.ts"
           - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
@@ -1212,40 +1154,6 @@ areas:
           bindings through its compiler-backed consistency check; these
           inputs are listed alongside the generated tables' sources.
 
-  dashboard:
-    title: "The source of the page jig dispatch dashboard serves"
-    # Built into plugin/dispatch/dashboard-page/, whose generated-file entry
-    # lists this source; the page reads the dispatcher's types. Its browser
-    # suite runs in its own CI job (`dashboard-browser-suite`), leaving the
-    # unit tests here in the gate set.
-    category: tooling
-    paths: ["dashboard/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/"
-
-  dashboard-browser:
-    title: "The dispatch dashboard's browser tests"
-    # Drives Chromium against the built page over the fixture server. Runs in
-    # its own CI job whenever the dashboard, its contract with the dispatcher,
-    # the served page, or the whole suite is affected.
-    category: tooling
-    paths:
-      - "dashboard/browser/**"
-      - "plugin/dispatch/dashboard-page/**"
-      - "plugin/dispatch/lib/dashboard-contract.ts"
-      - "plugin/dispatch/lib/dashboard-relay-contract.ts"
-    workspace: []
-    impliedBy: [dashboard, plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/browser/"
-      separateSuite: true
-
   module-reference:
     title: "Module reference code"
     category: tooling
@@ -1292,7 +1200,6 @@ areas:
       - "biome.json"
       - ".fallowrc.jsonc"
       - "renovate.json5"
-      - ".sonarcloud.properties"
       - ".gitattributes"
       - ".gitignore"
       - ".github/**"
@@ -1305,7 +1212,7 @@ areas:
       profile: deep
     generated:
       - outputs: ["bun.lock"]
-        source: ["package.json"]
+        source: ["package.json", "packages/*"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1352,7 +1259,7 @@ areas:
   scanner-policy:
     title: "What the code scanners analyse and skip"
     category: infra
-    paths: [".sonarcloud.properties", ".github/codeql/**"]
+    paths: [".github/codeql/**"]
     workspace: []
     impliedBy: []
     deployTier: none
@@ -1418,7 +1325,7 @@ areas:
       separateSuite: true
     generated:
       - outputs: ["website/bun.lock"]
-        source: ["website/package.json"]
+        source: ["website/package.json", "packages/*"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
         parallel: true

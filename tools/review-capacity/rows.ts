@@ -6,13 +6,95 @@
  * pull request merged or closed) come from an optional JSON-lines file the
  * forge's own listing produces; the study never calls the forge itself.
  */
-import { type LogRow, parseLine } from "../../plugin/dispatch/lib/log.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
+import { OUTCOME_CLASSES } from "../../plugin/shared/outcome-classes.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
 
+/** The fields every recorded row carries. */
+interface RowFields {
+  key: string;
+  at: string;
+  /** The plugin release that wrote the row; absent on rows written before releases were named. */
+  release?: string;
+  repo: string;
+  stage: string;
+  target: string;
+  reason: string;
+}
+
+/** A launch record's end as recorded: how long the run lasted and the class its outcome fell in. */
+export interface EndedRow extends RowFields {
+  kind: "ended";
+  durationMs: number | null;
+  class: string;
+  account: string;
+}
+
+/** One cause the tick observed as recorded: what was observed, and for the end of a hold how long it lasted. */
+export interface EventRow extends RowFields {
+  kind: "event";
+  event: string;
+  class: string | null;
+  durationMs?: number;
+}
+
+/** A recorded row of the outcome log, narrowed to the fields the study reads. */
+export type LogRow = EndedRow | EventRow;
+
 /** A row of the log with its time in milliseconds since the epoch. */
 export type TimedRow = LogRow & { readonly ms: number };
+
+/** The text fields every row carries. */
+const ROW_TEXT = ["key", "at", "repo", "stage", "target", "reason"] as const;
+
+/** Whether a value is one of the outcome classes. */
+function isClass(value: unknown): boolean {
+  return (OUTCOME_CLASSES as readonly unknown[]).includes(value);
+}
+
+/** Whether a duration is absent-by-choice (`null`) or a finite, non-negative number. */
+function isDuration(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** Whether the kind-specific fields of a row read. */
+function kindReads(value: Record<string, unknown>): boolean {
+  if (value.kind === "ended")
+    return (
+      isClass(value.class) &&
+      typeof value.account === "string" &&
+      (value.durationMs === null || isDuration(value.durationMs))
+    );
+  return (
+    value.kind === "event" &&
+    typeof value.event === "string" &&
+    (value.class === null || isClass(value.class)) &&
+    (value.durationMs === undefined || isDuration(value.durationMs))
+  );
+}
+
+/** Whether a parsed line is a row the study reads. */
+function isRow(value: unknown): value is LogRow {
+  return (
+    isMapping(value) &&
+    ROW_TEXT.every((k) => typeof value[k] === "string") &&
+    Number.isFinite(parseMs(value.at as string)) &&
+    (value.release === undefined || typeof value.release === "string") &&
+    kindReads(value)
+  );
+}
+
+/** A line of a text copy as a row; `null` for a line that is not one. */
+function parseLine(line: string): LogRow | null {
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRow(value) ? value : null;
+  } catch (error) {
+    swallow(error, "a line of the outcome log that is not a row is skipped");
+    return null;
+  }
+}
 
 export interface RowsRead {
   rows: TimedRow[];

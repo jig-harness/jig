@@ -3,9 +3,9 @@ import type { HostTurn } from "../apply-order.ts";
 import type { SignInChecks } from "./account-sign-in.ts";
 import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
-import type { AllowList } from "../provider-allow.ts";
+import type { AllowList } from "../../../shared/machine-file/provider-allow.ts";
 import { stampProvider } from "../provider-launch.ts";
-import { withheldNames } from "../credential-env.ts";
+import { withheldNames } from "../../../shared/machine-file/credential-env.ts";
 import { giveBackLaunch, reserveLaunch } from "../provider-spend.ts";
 import { accountLaunchOrdinal } from "../account-ordinal.ts";
 import {
@@ -21,7 +21,7 @@ import {
   workerOverfillAfterHold,
 } from "./launch-worker-guard.ts";
 import { takeoverHostDriver } from "../host-drivers.ts";
-import { servesLaunch } from "../account-tiers.ts";
+import { servesLaunch } from "../../../shared/machine-file/tiers.ts";
 import {
   admission,
   type AccountAdmission,
@@ -54,7 +54,7 @@ import { holderRefusal } from "../holder-notices.ts";
 import { PICKUP_SKILL } from "../session.ts";
 import { retryable } from "../stuck-launches.ts";
 import { personPickupBlock } from "../person-pickup-holds.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { Defect } from "../../../shared/outcome.ts";
 import type {
   Action,

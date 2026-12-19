@@ -1,7 +1,7 @@
 /** What a tick leaves behind: an outcome-log copy and dashboard line; failed writes exit 1 and retry next tick. */
 import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
-import { narrowing } from "./account-tiers.ts";
+import { narrowing } from "../../shared/machine-file/tiers.ts";
 import { stageCapPart } from "./account-stage-caps.ts";
 import { creditNeeds } from "./provider-park.ts";
 import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
@@ -73,7 +73,7 @@ import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
-import { accountHarness } from "./machine-accounts.ts";
+import { accountHarness } from "../../shared/machine-file/accounts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { lineSpendCap } from "./provider-spend.ts";
 import { usagePart } from "./usage-windows.ts";
@@ -87,13 +87,13 @@ import {
   withUnreadRepos,
   type ParkRepo,
 } from "./park-events.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { tickHealthOf, withTick } from "./tick-health.ts";
 import { readStateStorage, stateStorageNeeds } from "./state-storage-need.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { receiptJson, type TickReceipt } from "../receipts.ts";
 import type { ClaimedItem, DrivenPr, RepoReport, WantedItem } from "./types.ts";
-import { type PrLinkText, workLinks } from "./work-links.ts";
+import { workLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 
@@ -245,7 +245,7 @@ export function lineInputOf(
     disputed?: ReadonlySet<number>;
     open: ReadonlyArray<{ number: number; url: string; title: string }>;
     merged: ReadonlyArray<{ number: number; url: string; title: string }>;
-    linkTexts?: PrLinkText[];
+    linkTexts?: import("../../skills/followup/scripts/lib/work-links.ts").PrLinkText[];
   },
   tracked: {
     pickups: WantedItem[];

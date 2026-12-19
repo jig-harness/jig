@@ -45,7 +45,7 @@ import { callerForChild } from "../../shared/outbound/ledger.ts";
 import { missingCredentials } from "../../shared/outbound/missing-credential.ts";
 import { run } from "../../shared/proc.ts";
 import { admittedVendor, passEnvironment } from "./accounts.ts";
-import { withheldNames } from "./credential-env.ts";
+import { withheldNames } from "../../shared/machine-file/credential-env.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
 import type { LaunchAction } from "./launches.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -56,7 +56,7 @@ import {
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
 import { type PreflightProbe, preflightOf } from "./preflight-config.ts";
-import { failureText, probeFailure } from "./text.ts";
+import { failureText, probeFailure } from "../../shared/failure-text.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import type { PreflightHold, RepoReport, Stage } from "./types.ts";
 

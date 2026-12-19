@@ -1,18 +1,27 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   checkPortability,
+  PLANNED_ROOTS,
+  PORTABLE_ROOTS,
   type PortabilityScope,
   portabilityFindings,
+  portableRoots,
 } from "./check-portability.ts";
 
 const root = join(import.meta.dir, "..");
 const fixtures = join(import.meta.dir, "tests/fixtures/portability");
 const CORE: PortabilityScope = {
-  roots: ["plugin/hub/core/"],
+  roots: ["plugin/portable/core/"],
   shared: [],
   allowed: [],
 };
@@ -42,13 +51,25 @@ function found(dir: string, scope: PortabilityScope = CORE) {
 
 describe("the negative fixtures each fail", () => {
   test.each([
-    ["bun-import", "plugin/hub/core/store.ts:1 portability:runtime-module"],
-    ["node-import", "plugin/hub/core/files.ts:1 portability:runtime-module"],
+    [
+      "bun-import",
+      "plugin/portable/core/store.ts:1 portability:runtime-module",
+    ],
+    [
+      "node-import",
+      "plugin/portable/core/files.ts:1 portability:runtime-module",
+    ],
     ["transitive", "plugin/shared/paths.ts:1 portability:runtime-module"],
-    ["bare-bun", "plugin/hub/core/files.ts:1 portability:runtime-global"],
-    ["bare-process", "plugin/hub/core/env.ts:1 portability:runtime-global"],
-    ["bare-deno", "plugin/hub/core/args.ts:1 portability:runtime-global"],
-    ["global-alias", "plugin/hub/core/alias.ts:1 portability:runtime-global"],
+    ["bare-bun", "plugin/portable/core/files.ts:1 portability:runtime-global"],
+    [
+      "bare-process",
+      "plugin/portable/core/env.ts:1 portability:runtime-global",
+    ],
+    ["bare-deno", "plugin/portable/core/args.ts:1 portability:runtime-global"],
+    [
+      "global-alias",
+      "plugin/portable/core/alias.ts:1 portability:runtime-global",
+    ],
   ])("%s", (fixture, finding) => {
     const dir = join(fixtures, fixture);
     expect(found(dir)).toEqual([finding]);
@@ -59,11 +80,11 @@ describe("the negative fixtures each fail", () => {
     const read = portabilityFindings(join(fixtures, "transitive"), CORE);
     if (!read.ok) throw new Error(read.reason);
     expect(read.findings[0]?.chain).toEqual([
-      "plugin/hub/core/sync.ts",
+      "plugin/portable/core/sync.ts",
       "plugin/shared/paths.ts",
     ]);
     expect(read.findings[0]?.problem).toContain(
-      "reached from plugin/hub/core/sync.ts",
+      "reached from plugin/portable/core/sync.ts",
     );
   });
 });
@@ -75,8 +96,8 @@ describe("the positive fixture passes", () => {
     expect(read).toEqual({
       ok: true,
       files: [
-        "plugin/hub/core/later.ts",
-        "plugin/hub/core/sync.ts",
+        "plugin/portable/core/later.ts",
+        "plugin/portable/core/sync.ts",
         "plugin/shared/helper.ts",
       ],
       findings: [],
@@ -87,66 +108,54 @@ describe("the positive fixture passes", () => {
 
 describe("what else the rules find", () => {
   const core = (source: string, more: Record<string, string> = {}) =>
-    found(scratch({ "plugin/hub/core/unit.ts": source, ...more }));
+    found(scratch({ "plugin/portable/core/unit.ts": source, ...more }));
 
-  test("a runtime global through the global object, bracketed or not", () => {
-    expect(
-      core(`export const a = globalThis.process;
+  test.each([
+    {
+      name: "a runtime global through the global object, bracketed or not",
+      source: `export const a = globalThis.process;
 export const b = globalThis["Bun"];
-export const c = self.Deno;`),
-    ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-global",
-      "plugin/hub/core/unit.ts:2 portability:runtime-global",
-      "plugin/hub/core/unit.ts:3 portability:runtime-global",
-    ]);
-  });
-
-  test("code a TypeScript enum or namespace runs is read", () => {
-    expect(
-      core(`export enum E { pid = process.pid }
+export const c = self.Deno;`,
+      lines: [1, 2, 3],
+    },
+    {
+      name: "code a TypeScript enum or namespace runs is read",
+      source: `export enum E { pid = process.pid }
 export namespace N { export const read = () => Bun.file("x"); }
 declare namespace D { const x: typeof process }
-export enum Fine { a = 1, process = 2 }`),
-    ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-global",
-      "plugin/hub/core/unit.ts:2 portability:runtime-global",
-    ]);
-  });
-
-  test("a chain of global-object names reaches the same globals", () => {
-    expect(
-      core(`export const a = globalThis.globalThis.process.env;
+export enum Fine { a = 1, process = 2 }`,
+      lines: [1, 2],
+    },
+    {
+      name: "a chain of global-object names reaches the same globals",
+      source: `export const a = globalThis.globalThis.process.env;
 export const b = globalThis["globalThis"]["Bun"].file("x");
 export const c = globalThis.globalThis;
-export const ok = globalThis.setTimeout;`),
-    ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-global",
-      "plugin/hub/core/unit.ts:2 portability:runtime-global",
-      "plugin/hub/core/unit.ts:3 portability:runtime-global",
-    ]);
-  });
-
-  test("import.meta is read only for a fixed portable property", () => {
-    expect(
-      core(`export const a = import.meta["d" + "ir"];
+export const ok = globalThis.setTimeout;`,
+      lines: [1, 2, 3],
+    },
+    {
+      name: "import.meta is read only for a fixed portable property",
+      source: `export const a = import.meta["d" + "ir"];
 const meta = import.meta;
 export const b = meta.dir;
-export const c = import.meta.url;`),
-    ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-global",
-      "plugin/hub/core/unit.ts:2 portability:runtime-global",
-    ]);
-  });
-
-  test("parameter properties and qualified import aliases run code", () => {
-    expect(
-      core(`export class C { constructor(public home = process.env.HOME) {} }
+export const c = import.meta.url;`,
+      lines: [1, 2],
+    },
+    {
+      name: "parameter properties and qualified import aliases run code",
+      source: `export class C { constructor(public home = process.env.HOME) {} }
 import file = Bun.file;
-export const read = () => file("x");`),
-    ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-global",
-      "plugin/hub/core/unit.ts:2 portability:runtime-global",
-    ]);
+export const read = () => file("x");`,
+      lines: [1, 2],
+    },
+  ])("$name", ({ source, lines }) => {
+    expect(core(source)).toEqual(
+      lines.map(
+        (line) =>
+          `plugin/portable/core/unit.ts:${line} portability:runtime-global`,
+      ),
+    );
   });
 
   test("an import equals binding named like a runtime global is a declared name", () => {
@@ -160,7 +169,7 @@ export const read = () => file("x");`),
 
   test("a require-form import equals declaration is an import", () => {
     expect(core(`import fs = require("fs");\nexport const x = fs;`)).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-module",
+      "plugin/portable/core/unit.ts:1 portability:runtime-module",
     ]);
   });
 
@@ -168,7 +177,7 @@ export const read = () => file("x");`),
     expect(
       core(`declare const process: { env: Record<string, string> };
 export const home = process.env.HOME;`),
-    ).toEqual(["plugin/hub/core/unit.ts:2 portability:runtime-global"]);
+    ).toEqual(["plugin/portable/core/unit.ts:2 portability:runtime-global"]);
   });
 
   test("a bare built-in, bun itself, a package, and the other runtime globals", () => {
@@ -180,27 +189,27 @@ import { sql } from "drizzle-orm/sql";
 export const here = () => [__dirname, require("x"), Buffer.from("a"), import.meta.dir];
 export const used = [readFileSync, $, z, sql];`),
     ).toEqual([
-      "plugin/hub/core/unit.ts:1 portability:runtime-module",
-      "plugin/hub/core/unit.ts:2 portability:runtime-module",
-      "plugin/hub/core/unit.ts:3 portability:package-import",
-      "plugin/hub/core/unit.ts:4 portability:package-import",
-      "plugin/hub/core/unit.ts:5 portability:runtime-global",
-      "plugin/hub/core/unit.ts:5 portability:runtime-global",
-      "plugin/hub/core/unit.ts:5 portability:runtime-global",
-      "plugin/hub/core/unit.ts:5 portability:runtime-global",
+      "plugin/portable/core/unit.ts:1 portability:runtime-module",
+      "plugin/portable/core/unit.ts:2 portability:runtime-module",
+      "plugin/portable/core/unit.ts:3 portability:package-import",
+      "plugin/portable/core/unit.ts:4 portability:package-import",
+      "plugin/portable/core/unit.ts:5 portability:runtime-global",
+      "plugin/portable/core/unit.ts:5 portability:runtime-global",
+      "plugin/portable/core/unit.ts:5 portability:runtime-global",
+      "plugin/portable/core/unit.ts:5 portability:runtime-global",
     ]);
   });
 
   test("an allowed package passes", () => {
     const dir = scratch({
-      "plugin/hub/core/unit.ts": `import { sql } from "drizzle-orm/sql";\nexport const q = sql;\n`,
+      "plugin/portable/core/unit.ts": `import { sql } from "drizzle-orm/sql";\nexport const q = sql;\n`,
     });
     expect(found(dir, { ...CORE, allowed: ["drizzle-orm"] })).toEqual([]);
   });
 
   test("an allowed vendored bundle's globals pass; its imports and any other vendored file are checked", () => {
     const dir = scratch({
-      "plugin/hub/storage/ops.ts": `import { sql } from "../../shared/vendor/orm.mjs";
+      "plugin/portable/storage/ops.ts": `import { sql } from "../../shared/vendor/orm.mjs";
 import { other } from "../../shared/vendor/other.mjs";
 export const q = [sql, other];
 `,
@@ -215,7 +224,7 @@ export const blob = Buffer.alloc(1);
       "plugin/shared/vendor/other.mjs": `export const other = Buffer.from("b");
 `,
     });
-    const scope = { ...CORE, roots: ["plugin/hub/storage/"] };
+    const scope = { ...CORE, roots: ["plugin/portable/storage/"] };
     // The bundle's own Buffer passes; its node:fs import, and its sibling
     // chunk, not listed, are held to every rule.
     expect(
@@ -255,7 +264,7 @@ export const blob = Buffer.alloc(1);
 
   test("an allowed vendored bundle's other runtime globals are still found", () => {
     const dir = scratch({
-      "plugin/hub/storage/ops.ts": `import { sql } from "../../shared/vendor/orm.mjs";
+      "plugin/portable/storage/ops.ts": `import { sql } from "../../shared/vendor/orm.mjs";
 export const q = sql;
 `,
       "plugin/shared/vendor/orm.mjs": `export const sql = () => Buffer.from("a");
@@ -267,7 +276,7 @@ export const dir = () => import.meta.dir;
     expect(
       found(dir, {
         ...CORE,
-        roots: ["plugin/hub/storage/"],
+        roots: ["plugin/portable/storage/"],
         vendored: ["plugin/shared/vendor/orm.mjs"],
       }),
     ).toEqual([
@@ -282,11 +291,11 @@ export const dir = () => import.meta.dir;
       core(
         `export const a = () => import("./later.ts");
 export const b = (name: string) => import(name);`,
-        { "plugin/hub/core/later.ts": `import "node:os";\n` },
+        { "plugin/portable/core/later.ts": `import "node:os";\n` },
       ),
     ).toEqual([
-      "plugin/hub/core/later.ts:1 portability:runtime-module",
-      "plugin/hub/core/unit.ts:2 portability:unfollowed-import",
+      "plugin/portable/core/later.ts:1 portability:runtime-module",
+      "plugin/portable/core/unit.ts:2 portability:unfollowed-import",
     ]);
   });
 
@@ -297,11 +306,11 @@ export const b = (name: string) => import(name);`,
 import shape from "./shape.json" with { type: "json" };
 export const both = [schema, shape];`,
         {
-          "plugin/hub/schema.sql": "select 1;\n",
-          "plugin/hub/core/shape.json": "{}\n",
+          "plugin/portable/schema.sql": "select 1;\n",
+          "plugin/portable/core/shape.json": "{}\n",
         },
       ),
-    ).toEqual(["plugin/hub/core/unit.ts:1 portability:unfollowed-import"]);
+    ).toEqual(["plugin/portable/core/unit.ts:1 portability:unfollowed-import"]);
   });
 
   test("an export from a module is followed, an export of types is not", () => {
@@ -319,7 +328,7 @@ export type { B } from "../../shared/b.ts";`,
 
   test("a shared module declared portable is checked whether the core imports it or not", () => {
     const dir = scratch({
-      "plugin/hub/core/unit.ts": "export const unit = 1;\n",
+      "plugin/portable/core/unit.ts": "export const unit = 1;\n",
       "plugin/shared/outcome.ts": `import { log } from "./log.ts";\nexport const ok = log;\n`,
       "plugin/shared/log.ts": `export const log = () => process.stderr;\n`,
     });
@@ -334,22 +343,86 @@ describe("when it cannot check", () => {
     expect(checkPortability(scratch({ "README.md": "x\n" }), CORE)).toBe(2);
     expect(
       checkPortability(
-        scratch({ "plugin/hub/core/unit.ts": "export const a = 1;\n" }),
+        scratch({ "plugin/portable/core/unit.ts": "export const a = 1;\n" }),
         { ...CORE, shared: ["plugin/shared/gone.ts"] },
       ),
     ).toBe(2);
     expect(
       checkPortability(
-        scratch({ "plugin/hub/core/unit.ts": `import "./gone.ts";\n` }),
+        scratch({ "plugin/portable/core/unit.ts": `import "./gone.ts";\n` }),
         CORE,
       ),
     ).toBe(2);
     expect(
       checkPortability(
-        scratch({ "plugin/hub/core/unit.ts": "export function (\n" }),
+        scratch({ "plugin/portable/core/unit.ts": "export function (\n" }),
         CORE,
       ),
     ).toBe(2);
+  });
+});
+
+describe("imports of component files", () => {
+  test("an extensionless import resolves to a .tsx file or a .tsx index", () => {
+    const dir = scratch({
+      "plugin/portable/core/a.ts": `import "./screen";\nimport "./panel";\n`,
+      "plugin/portable/core/screen.tsx": "export const s = 1;\n",
+      "plugin/portable/core/panel/index.tsx": "export const p = 1;\n",
+    });
+    expect(found(dir)).toEqual([]);
+    expect(checkPortability(dir, CORE)).toBe(0);
+  });
+});
+
+describe("the core of the packages", () => {
+  const PLANNED = "packages/hub/src/core/";
+
+  test("the hub package's core is a planned root, not yet a required one", () => {
+    expect(PLANNED_ROOTS).toEqual([PLANNED]);
+    expect(PORTABLE_ROOTS).not.toContain(PLANNED);
+  });
+
+  test("a planned root is read once its directory exists and ignored before", () => {
+    const without = scratch({
+      "plugin/portable/core/unit.ts": "export const a = 1;\n",
+    });
+    expect(portableRoots(without)).toEqual([...PORTABLE_ROOTS]);
+    const withCore = scratch({
+      "plugin/portable/core/unit.ts": "export const a = 1;\n",
+      [`${PLANNED}unit.ts`]: "export const b = 2;\n",
+    });
+    expect(portableRoots(withCore)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+  });
+
+  test("a planned root that is present but invalid is unchecked, not skipped", () => {
+    const dir = scratch({
+      "plugin/portable/core/unit.ts": "export const a = 1;\n",
+    });
+    mkdirSync(join(dir, "packages/hub/src"), { recursive: true });
+    symlinkSync(join(dir, "gone"), join(dir, PLANNED.slice(0, -1)));
+    expect(portableRoots(dir)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+    expect(checkPortability(dir)).toBe(2);
+  });
+
+  test("a framework import in the packages' core is reported with the design sentence", () => {
+    const dir = scratch({
+      "plugin/portable/core/unit.ts": "export const a = 1;\n",
+      "plugin/portable/storage/unit.ts": "export const s = 1;\n",
+      [`${PLANNED}routes.ts`]: `import { Elysia } from "elysia";\nexport const app = new Elysia();\n`,
+    });
+    const read = portabilityFindings(dir, {
+      roots: portableRoots(dir),
+      shared: [],
+      allowed: [],
+    });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
+      `${PLANNED}routes.ts:1 portability:package-import`,
+    ]);
+    expect(read.findings[0]?.remedy).toContain(
+      "Keep framework imports outside the core.",
+    );
+    expect(read.findings[0]?.remedy).toContain("design/hub-interfaces.md");
   });
 });
 

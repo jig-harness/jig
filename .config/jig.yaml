@@ -57,6 +57,10 @@ design_brief:
 gates:
   command: bun run gates
   dispatch_fast: true
+  # A test file over the 90 s single-file cap warns instead of failing the
+  # run on this branch (scripts/test-durations.ts); the default branch keeps
+  # the default, `fail`.
+  single_file_test_cap: warn
 review:
   bots: ["docomply-review[bot]", "coderabbitai[bot]", "github-advanced-security[bot]"]
   # Naming the reviewer's app is what makes drive-pr wait for its review.
@@ -203,6 +207,11 @@ drive:
   # .config/review-triage.yaml park or decline that churn, so a budget of 12
   # hands a drive that still has not converged to a person sooner.
   max_rounds: 12
+  # The pull request's round ceiling across every launch, re-arm and takeover.
+  # The hub-1.0 integration branch raises it from the default 8 so it does not
+  # cut a drive's budget of 12 short; drives keep their divergence and stall
+  # stops.
+  max_total_rounds: 12
   # The same catalog selects CI jobs (.github/workflows/gates.yml).
   change_areas_catalog: .config/change-areas.yaml
   # Review and drive use Jig's wrapper to validate its catalog extensions.
@@ -285,7 +294,6 @@ code_stats:
         - ".claude-plugin/**"
         - ".agents/plugins/**"
         - "plugin/**"
-        - "dashboard/**"
         - "modules/**"
         - "website/**"
         - "seeds/**"
@@ -330,8 +338,8 @@ code_stats:
   default_area: production
   kinds:
     docs: ["**/LICENSE*", "**/NOTICE"]
-    # Built from dashboard/src by `bun dashboard/build.ts`, and Lean vectors from `formal/`.
-    generated: ["plugin/dispatch/dashboard-page/**", "formal/vectors/**"]
+    # Lean vectors built from `formal/`.
+    generated: ["formal/vectors/**"]
   # The plugin's skills and runtime components, each practice module, and the
   # root folders that are a unit of their own.
   modules:

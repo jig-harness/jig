@@ -14,7 +14,6 @@ import {
   FOLLOWUP_VERSION,
   markerRun,
 } from "../../dispatch/lib/followup-marker.ts";
-import { SCHEMA_VERSION } from "../../dispatch/lib/state.ts";
 import {
   LEDGER_KIND,
   LEDGER_VERSION,
@@ -307,13 +306,6 @@ describe("the registry", () => {
     expect(recordKind(ADMISSION_KIND)?.version).toBe(ADMISSION_VERSION);
     for (const kind of [LAUNCH_KIND, HEARTBEAT_KIND])
       expect(recordKind(kind)?.version).toBe(GUARD_VERSION);
-    const tables = RECORD_KINDS.filter(
-      (k) =>
-        k.table !== undefined &&
-        k.at === "~/.local/state/jig/dispatch/state.sqlite",
-    );
-    expect(tables.length).toBeGreaterThan(0);
-    for (const kind of tables) expect(kind.version).toBe(SCHEMA_VERSION);
   });
 });
 

@@ -70,8 +70,10 @@ other finding is declined: `wont-fix` when the work is not owed, and
 `deferred` when it is, through the deferral batching above, so declined
 work that is owed still reaches the backlog linked to its origin. A finding
 whose severity or self-inflicted measurement is unknown is not judged by the
-ladder. This decision authorizes no amnesty pass and no backfill of existing
-follow-ups.
+ladder. An integration branch may run a lighter ladder for its programme
+([CONTRIBUTING.md § Integration branches start light](../../CONTRIBUTING.md#integration-branches-start-light));
+its merge back restores these bands. This decision authorizes no amnesty pass
+and no backfill of existing follow-ups.
 
 ## Alternatives considered
 

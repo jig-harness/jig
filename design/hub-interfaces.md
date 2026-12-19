@@ -53,7 +53,7 @@ Retire the illustrative exchange once generated examples cover it.
 The [protocol design session](#reviewing-the-complete-protocol) will
 settle the contracts before implementation.
 
-Use the [host handshake](../plugin/hub/core/host-routes.ts), opening
+Use the [host handshake](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/host-routes.ts), opening
 viewer or CLI request and integration registration to check the
 [approved package set](hosted-hub.md#what-each-installation-includes),
 message versions and capabilities required for each operation. Check
@@ -116,7 +116,7 @@ the allowed effects and recovery after a lost reply.
 
 ## HTTP and reconnects
 
-Keep typed operations in the [portable core](../plugin/hub/core/ports.ts).
+Keep typed operations in the [portable core](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/ports.ts).
 Use [Elysia 2](https://next.elysiajs.com/blog/elysia-20-rc/) for HTTP
 routing in the process adapter and
 [Eden Treaty](https://next.elysiajs.com/eden/treaty/overview/) for
@@ -184,7 +184,7 @@ reuse the previous hub's cached answers or pending requests.
 | --- | --- |
 | Viewer via a trusted private front or a verified human session on its own listener | Granted repositories and permitted host details. Protect browser requests that change state against [cross-site request forgery](../GLOSSARY.md#csrf). |
 | CLI via a short-lived credential for the signed-in person or an explicitly delegated service | The operations and resources allowed to that caller for this client. No inherited host, browser or administrator privileges. |
-| Enrolled host via its credential and [proof of key possession](#registering-a-dispatcher) | Approved repositories, queues, roles and pool memberships. The [client](../plugin/hub/host/client.ts) checks the pinned hub signature over its nonce, response status and exact body. |
+| Enrolled host via its credential and [proof of key possession](#registering-a-dispatcher) | Approved repositories, queues, roles and pool memberships. The [client](https://github.com/jig-harness/jig/blob/main/plugin/hub/host/client.ts) checks the pinned hub signature over its nonce, response status and exact body. |
 | Worker via the assigning host | Read its assigned snapshot and request a newer revision. Keep host and pool credentials local. Scope any [watch credential](../GLOSSARY.md#watch-credential) to that assignment and its lifetime. |
 | Private tool client via a short-lived credential issued for that service | Only the intersection of explicitly delegated operations, current caller rights and assignment scope where applicable. |
 | Source or callback via a distinct signing key | Its registered subjects and message kinds only. A callback can report on its own delivery. |
@@ -197,7 +197,7 @@ replay and request lookup.
 
 ### Registering a dispatcher
 
-Extend [the existing join](../plugin/hub/README.md#enrolling-a-dispatcher)
+Extend [the existing join](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#enrolling-a-dispatcher)
 and the [enterprise enrollment proposal](hub-enterprise-auth.md#idp-verified-host-self-enrollment).
 At cutover every dispatcher needs a fresh grant. Keep join and host
 traffic on the private listener. The attached installer asks the operator
@@ -240,7 +240,7 @@ Being on the same machine confers no authority.
    grants in progress. Obtain the new epoch in a pinned, signed reply
    bound to a fresh client challenge. Without a verified epoch, admit no
    operation. A retry uses a fresh proof and the original message ID.
-4. Keep the [90-day lifetime and final 14-day rotation window](../plugin/hub/core/host-wire.ts).
+4. Keep the [90-day lifetime and final 14-day rotation window](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/host-wire.ts).
    Refresh only with current proof and verified scope. Stage a single
    replacement, invalidate its predecessor on first use and never extend
    the old expiry. Expired credentials, lost or changed signing keys and

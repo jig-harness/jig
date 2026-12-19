@@ -6,10 +6,10 @@
  * reservation, and one whose cost is unknown at the reservation it kept plus
  * any cost it did report, as admission counts them. A flat-rate account has no cap: its passes are
  * counted, not priced. An OpenCode Go account adds its usage windows as the
- * last launch's wrapper read them (`dispatch/lib/usage-windows.ts`): each
+ * last launch's wrapper read them (`shared/machine-file/usage-windows.ts`): each
  * window's percent and reset, and the last read's failure.
  */
-import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
+import type { MachineAccount } from "../shared/machine-file/config.ts";
 import {
   dayPasses,
   type ProviderPass,
@@ -21,12 +21,12 @@ import {
   nextDayStartMs,
 } from "../shared/outbound/provider-money.ts";
 import { isoFromMs } from "../shared/time.ts";
-import { stateRoot } from "../dispatch/receipts.ts";
+import { stateRoot } from "../shared/machine-file/state-root.ts";
 import {
   readUsageReading,
   type UsageReading,
   usageSummary,
-} from "../dispatch/lib/usage-windows.ts";
+} from "../shared/machine-file/usage-windows.ts";
 
 /** One stage's part of an account's day. */
 export interface StageSpend {

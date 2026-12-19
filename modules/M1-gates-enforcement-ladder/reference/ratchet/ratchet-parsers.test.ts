@@ -274,6 +274,19 @@ describe("strictness and trailers", () => {
     ]).toEqual(["noDebugger"]);
   });
 
+  test("a folded continuation never states a trailer of its own", () => {
+    expect([
+      ...trailers(
+        "other: first\n  noDebugger: tucked inside the first value\nnoDebugger: stated\n",
+      ),
+    ]).toEqual(["other", "noDebugger"]);
+    expect([
+      ...trailers(
+        "other: first\n  noDebugger: tucked inside the first value\n",
+      ),
+    ]).toEqual(["other"]);
+  });
+
   test("a rule that finds less under the head's configuration is measured as loosened", () => {
     const own: Counts = new Map([
       ["nursery/noFloatingPromises", new Map([["a.ts", 2]])],

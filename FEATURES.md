@@ -145,12 +145,6 @@ state as a label: driving, converged, parked or held, among others. A person
 steers with two labels of their own. One asks for a drive, and the other
 keeps the dispatcher away from that pull request.
 
-A person can also ask the line in a sentence: "where does 456 stand", or
-"what is waiting on me". The [operator](GLOSSARY.md) skill reads the answer
-from the line's records with `jig ask`. Told to hold a pull request or to
-answer a parked question, it shows what `jig send` would write and sends it
-once the person agrees.
-
 Some pull requests conflict whenever two of them move at once, such as two
 database migrations. A team marks such an area of its code as
 [serialized](GLOSSARY.md), and the dispatcher drives its pull requests one
@@ -196,7 +190,6 @@ is removing.
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
   [`steward`](plugin/skills/steward/README.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),
-  [`operator`](plugin/skills/operator/SKILL.md),
   [`priorities`](plugin/skills/priorities/README.md),
   [`capacity`](plugin/skills/capacity/README.md)
 - **Practice:** [M7](modules/M7-pr-lifecycle-review/),
@@ -368,11 +361,7 @@ month's worktrees fill the disk."
 Several agents on one machine and one repository collide on ports, shared
 resources and the files every pull request edits. The module gives each
 workspace its own ports and locks, sets the worktree lifecycle, and nudges a
-reflection before a worktree is removed. The [launcher](GLOSSARY.md) wires
-an issue tracker's "open in coding agent" button to a workspace. It assigns
-the issue and writes the whole issue to a file the agent reads. It picks the
-repository from the issue's label and opens the workspace through a
-[provider](GLOSSARY.md#workspace-provider). Herdr is the [workspace runtime](GLOSSARY.md) the
+reflection before a worktree is removed. Herdr is the [workspace runtime](GLOSSARY.md) the
 tooling targets first, on macOS, Linux and remote hosts. The
 [Herdr workspace tool](tools/herdr/README.md) opens an issue's branch as a
 worktree workspace, starts its agent and sends its first prompt, once. It

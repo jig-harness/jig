@@ -5,7 +5,7 @@ Version 1 · provisional, moved by [plan item 50](https://github.com/jig-harness
 The [steward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is
 an agent pass a [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 host starts when a repository holds stopped or waiting work that no rule of
-the line settles, or when a person requests one (`jig send` `start`), which
+the line settles, or when a person requests one, which
 can be with an empty backlog and so an empty digest. It reads a digest of
 that work, including logs, handoffs
 and tracker text that anyone could have written, so it is never allowed to
@@ -80,7 +80,7 @@ The registry's kind the host keeps the submitted records as:
 
 ## The record kinds
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_RECORD_KINDS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_RECORD_KINDS -->
 
 | Kind | Meaning |
 | --- | --- |
@@ -102,7 +102,7 @@ The registry's kind the host keeps the submitted records as:
 Every record carries `kind` and `reason`, and its kind's own fields beside
 them, every one required, and no other.
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_COMMON_FIELDS,STEWARD_RECORD_KINDS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_COMMON_FIELDS,STEWARD_RECORD_KINDS -->
 
 | Kind | Field | Type | Meaning |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ them, every one required, and no other.
 
 ## The causes a run's record names
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_CAUSE_VALUES -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_CAUSE_VALUES -->
 
 | Cause | Meaning |
 | --- | --- |
@@ -152,7 +152,7 @@ them, every one required, and no other.
 
 ## The bounds
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_RECORD_LIMITS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_RECORD_LIMITS -->
 
 | Bound | Value | Meaning |
 | --- | --- | --- |

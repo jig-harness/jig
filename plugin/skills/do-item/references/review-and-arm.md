@@ -365,7 +365,19 @@ on re-arm; it never discovers a new source from mutable item files.
 
 The review loop does not start itself. An unarmed PR waits on human memory,
 and most of the loop's calendar time is lost in exactly that seam. Arming is
-part of opening the PR:
+part of opening the PR.
+
+If the issue carries an uncleared `hitl` checkpoint, use the print-only
+path in step 1 and stop after printing.
+
+With clearance or without a checkpoint, a level-1 pickup (a person runs `do-item` on work no dispatcher or hub
+manages) hands its PR to drive-pr's local loop instead of the steps below:
+`bun "<skill-dir>/../drive-pr/scripts/drive-local.ts" <PR>`, started the way
+step 2's `spawn` starts a command, its exit and log reported as step 3
+reports the driver's. The loop runs the same round tasks a dispatcher would
+and keeps the same mailbox, ledger and lease
+([drive-pr's SKILL.md § The level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).
+Otherwise:
 
 1. **exact** — **Decide how the drive starts** with drive-pr's arm script, run
    in this tree, on **one line** with the real PR number substituted (a `\`

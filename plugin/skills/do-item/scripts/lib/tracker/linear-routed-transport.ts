@@ -300,20 +300,20 @@ export function machineResolver(
   root?: string,
 ): ReferenceResolver {
   return async (reference) => {
-    const [{ machineConfigPath, readMachineConfig }, provider, credentialEnv] =
+    const [{ machineFilePath, readMachineFile }, provider, credentialEnv] =
       await Promise.all([
-        import("../../../../../dispatch/lib/machine-config.ts"),
-        import("../../../../../dispatch/lib/provider-credential.ts"),
-        import("../../../../../dispatch/lib/credential-env.ts"),
+        import("../../../../../shared/machine-file/config.ts"),
+        import("../../../../../shared/machine-file/provider-credential.ts"),
+        import("../../../../../shared/machine-file/credential-env.ts"),
       ]);
-    const machine = readMachineConfig(machineConfigPath(env));
+    const machine = readMachineFile(machineFilePath(env));
     if (!machine.ok) return machine;
     if (machine.value === null)
       return {
         ok: false,
         failure: {
           code: "credential-command",
-          reason: `no machine file (${machineConfigPath(env)}) names a credential_command`,
+          reason: `no machine file (${machineFilePath(env)}) names a credential_command`,
         },
       };
     return provider.resolveCredential(

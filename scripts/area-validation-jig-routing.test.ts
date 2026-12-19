@@ -45,15 +45,14 @@ test("on Jig's catalog negative controls still select real importers, drive-pr s
       : cachedReader(file),
   );
   expect(injectedReach.tests).toContain(injected);
-  // 4. Real importers of plugin/hub/storage/schema.ts.
-  const schemaReach = testReach(
-    [`plugin/hub/storage/${"schema"}.ts`],
+  // 4. Real importers of plugin/dispatch/lib/pickup-tier.ts.
+  const tierReach = testReach(
+    [`plugin/dispatch/lib/${"pickup-tier"}.ts`],
     tracked,
     cachedReader,
   ).tests;
-  expect(schemaReach).toContain("plugin/hub/__tests__/hub-command.test.ts");
-  expect(schemaReach).toContain(
-    "plugin/hub/core/__tests__/apply-deliveries.test.ts",
+  expect(tierReach).toContain(
+    "plugin/dispatch/__tests__/account-tiers.test.ts",
   );
 }, 30_000);
 
@@ -89,16 +88,16 @@ test("on Jig's catalog tools/design, tools/packages and tools/procedures route t
   expect(pkgPaths).toContain("./tools/packages/");
   expect(pkgPaths).not.toContain("./tools/");
   // The remaining tools run their own directories, not the split-off ones.
-  const launcher = planOf(`tools/launcher/${"branch"}.ts`);
-  expect(launcher.areas).toEqual(["tools"]);
-  const launcherPaths = testsOf(launcher.matrix)[0]?.paths?.split(" ") ?? [];
-  expect(launcherPaths).toContain("./tools/launcher/");
+  const herdr = planOf(`tools/herdr/${"branch"}.ts`);
+  expect(herdr.areas).toEqual(["tools"]);
+  const herdrPaths = testsOf(herdr.matrix)[0]?.paths?.split(" ") ?? [];
+  expect(herdrPaths).toContain("./tools/herdr/");
   for (const dir of [
     "./tools/design/",
     "./tools/packages/",
     "./tools/procedures/",
   ])
-    expect(launcherPaths.some((path) => overlaps(path, dir))).toBe(false);
+    expect(herdrPaths.some((path) => overlaps(path, dir))).toBe(false);
 });
 
 test("on Jig's catalog changes to the catalog or test-selection code run the full suite and every separate suite", () => {
@@ -140,6 +139,6 @@ test("on Jig's catalog an unmatched file, or code no own tests cover, runs every
   });
   for (const change of [unmatched, planOf("plugin/jig.ts")])
     expect(change.areas).toEqual(
-      expect.arrayContaining(["drive-pr", "dashboard-browser", "website"]),
+      expect.arrayContaining(["drive-pr", "website"]),
     );
 });

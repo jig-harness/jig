@@ -24,7 +24,7 @@
  * - the drive runs without its ledger (`DRIVE_PR_LEDGER=off`): the tick reads
  *   a drive's stop from its ledger, so a stop with none is never re-driven.
  */
-import { escalatesRepairs } from "../account-escalation.ts";
+import { escalatesRepairs } from "../../../shared/machine-file/escalation.ts";
 import type { Slots } from "../accounts.ts";
 import { isDrive } from "../launch-kind.ts";
 import { type ReadRecord, redrivenChanges } from "../launches.ts";

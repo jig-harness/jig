@@ -14,7 +14,7 @@ import type { LaneWait } from "../types.ts";
 import { prelaunchSignIn } from "./account-sign-in.ts";
 import { settleMs, timeLeftMs } from "./launch-deadline.ts";
 import type { ApplyState } from "./launch.ts";
-import { withheldNames } from "../credential-env.ts";
+import { withheldNames } from "../../../shared/machine-file/credential-env.ts";
 
 /** An identity check's answer, or that the tick has no time for one: a deferral, not a verdict on the account. */
 export type IdentityAnswer =

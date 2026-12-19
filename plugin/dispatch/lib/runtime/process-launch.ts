@@ -23,7 +23,7 @@ import {
   processRunDirectory,
   readProcessStartupLog,
 } from "./process-spool.ts";
-import { credentialOnlyVariables } from "../credential-env.ts";
+import { credentialOnlyVariables } from "../../../shared/machine-file/credential-env.ts";
 import { offerProcessRequest } from "./process-ipc.ts";
 import {
   causeText,
