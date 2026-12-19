@@ -327,6 +327,26 @@ describe("an answer that is partial or out of shape", () => {
     await expect(read(1)).rejects.toBeInstanceOf(RegistryOperationError);
   });
 
+  test("a submodule that once stood in place of the records' directory is seen where it stood", async () => {
+    const registry = githubRegistry();
+    const oids = seed(registry.repository, [
+      README_FILE,
+      { ...README_FILE, repos: submodule },
+      README_FILE,
+      { ...README_FILE, "repos/2002.json": "{}\n" },
+    ]);
+    const store = registry.store();
+    for (const oid of oids.toReversed()) await store.readCommit(oid);
+    const read = (at: number) =>
+      store.readFile(oids[at] as string, "repos/1001.json");
+    expect([await read(0), await read(2), await read(3)]).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    await expect(read(1)).rejects.toBeInstanceOf(RegistryOperationError);
+  });
+
   test("an object a write did not name is an error", async () => {
     const registry = seeded();
     const write = () =>

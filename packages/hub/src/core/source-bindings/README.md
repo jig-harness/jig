@@ -241,7 +241,8 @@ What the adapter proves before it answers:
 - **A missing file is missing.** GitHub answers the same for a file that does
   not exist, for a commit it does not have and for a submodule. So each commit
   is asked for beside its files, and a file GitHub gives nothing for counts as
-  absent only once the commit's own list of entries shows nothing at its path.
+  absent only once the commit's own list of entries shows nothing at its path,
+  and its directory is one, or is absent in the same way.
   Where no commit up to that one ever touched the path, one such answer covers
   them all. A submodule, a directory, a binary file, or a text that arrives
   cut short is an error.

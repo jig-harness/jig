@@ -126,16 +126,16 @@ export class FakeRepository {
     return [...found.values()];
   }
 
-  /** Whether commit `oid` adds, changes or removes what its first parent holds at `path`, a submodule included. */
+  /** Whether commit `oid` adds, changes or removes what its first parent holds at `path` or below it, a submodule included. */
   changed(oid: string, path: string): boolean {
     const at = (commit: FakeCommit | undefined) =>
       JSON.stringify(
-        commit === undefined ? null : this.tree(commit.tree)?.get(path),
+        [...(this.tree(commit?.tree ?? "") ?? [])].filter(
+          ([name]) => name === path || name.startsWith(`${path}/`),
+        ),
       );
     const commit = this.commit(oid);
-    const parent = commit?.parents[0];
-    const before = parent === undefined ? undefined : this.commit(parent);
-    return at(commit) !== (before === undefined ? undefined : at(before));
+    return at(commit) !== at(this.commit(commit?.parents[0] ?? ""));
   }
 
   addRuleset(
