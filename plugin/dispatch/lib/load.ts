@@ -29,7 +29,7 @@
  * holds nothing, so a host whose load cannot be read admits it.
  */
 import type { NotAdmitted } from "./accounts.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import type {
   LineLoad,
   LineLoadGauge,

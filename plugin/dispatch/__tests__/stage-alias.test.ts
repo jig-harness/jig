@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectRefused, parsed } from "./account-fixtures.ts";
-import { serves } from "../lib/account-stages.ts";
+import { serves } from "../../shared/machine-file/stages.ts";
 import {
   type MachineAccount,
   parseMachineConfigText,

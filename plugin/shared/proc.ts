@@ -1,4 +1,4 @@
-import { armProcessDeadline } from "./process-deadline.ts";
+import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
 export {
   lastBytes,
@@ -146,7 +146,7 @@ export interface RunResult {
   spawnFailed: boolean;
   /**
    * The last `STDERR_TAIL_BYTES` of the child's error output when it failed
-   * (any non-zero `code`), and `""` when it succeeded. Kept past the
+   * (any non-zero `code`) or was cancelled, and `""` otherwise. Kept past the
    * `maxBufferBytes` cap, so a child killed for its output still says why.
    * Empty under `stderr: "inherit"` (the output went to this process's own
    * error stream) and `stderr: "ignore"` (it went nowhere).
@@ -657,7 +657,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
           spawnFailed,
           ...(terminationSignal ? { signal: terminationSignal } : {}),
           stderrTail:
-            code === 0 ? "" : lastBytes(output.tail || (extraErr ?? "")),
+            code === 0 && !opts.signal?.aborted
+              ? ""
+              : lastBytes(output.tail || (extraErr ?? "")),
           ...(opts.reapGroup
             ? { groupSurvived: groupSurvived || windows.groupSurvived }
             : {}),
@@ -674,7 +676,8 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
-    const stopOnAbort = () => signalTree("SIGTERM");
+    const stopOnAbort = () =>
+      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1));
     if (opts.signal?.aborted) stopOnAbort();
     else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
 
@@ -729,7 +732,11 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       //. So the kill moves here, where it
       // cannot be raced.
       if (timedOut || output.bufferExceeded) signalTree("SIGKILL");
-      else if (opts.reapGroup && detached && groupAlive(child.pid)) {
+      else if (
+        (opts.reapGroup || opts.signal?.aborted) &&
+        detached &&
+        groupAlive(child.pid)
+      ) {
         groupSurvived = true;
         signalTree("SIGKILL");
       }

@@ -16,7 +16,11 @@
  */
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { ok } from "../../shared/outcome.ts";
-import { type Checked, flag, invalid } from "./machine-values.ts";
+import {
+  type Checked,
+  flag,
+  invalid,
+} from "../../shared/machine-file/values.ts";
 
 /** The machine file's top-level keys this module reads. */
 export const HOLDER_KEYS = ["detach_idle_holders", "rescue_unpushed"] as const;

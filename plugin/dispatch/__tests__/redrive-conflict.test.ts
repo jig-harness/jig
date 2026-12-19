@@ -327,16 +327,11 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
 
   it("replays a re-drive whose launch answer was lost, though the base moved since: nothing else would drive it", async () => {
     const w = fixture({ mergeable: "CONFLICTING" });
-    machineFile(
-      w,
-      [account(w, "a", "a@example.com")],
-      { runtime_timeout: "8s" },
-      ["rearm", "notify"],
-    );
-    writeFileSync(join(w.dir, "orca-terminal-hang"), "");
+    const noAnswer = join(w.dir, "orca-terminal-no-answer");
+    writeFileSync(noAnswer, "");
     const [lost] = launches(await tick(w));
-    expect(lost?.outcome).toBe("lost");
-    rmSync(join(w.dir, "orca-terminal-hang"));
+    expect(lost).toMatchObject({ outcome: "lost" });
+    rmSync(noAnswer);
 
     w.setBaseHead(BASE_MOVED);
     const [replayed] = launches(await tick(w));
@@ -650,16 +645,11 @@ describe("a parked drive whose pull request conflicts with its base", () => {
   it("replays pending park conflict launches after mergeability or the answers change", async () => {
     for (const mergeable of ["MERGEABLE", "UNKNOWN", "answered"]) {
       const w = fixture({ mergeable: "CONFLICTING" }, PARKED);
-      machineFile(
-        w,
-        [account(w, "a", "a@example.com")],
-        { runtime_timeout: "8s" },
-        ["rearm", "notify"],
-      );
-      writeFileSync(join(w.dir, "orca-terminal-hang"), "");
+      const noAnswer = join(w.dir, "orca-terminal-no-answer");
+      writeFileSync(noAnswer, "");
       const [lost] = launches(await tick(w));
-      expect(lost?.outcome).toBe("lost");
-      rmSync(join(w.dir, "orca-terminal-hang"));
+      expect(lost).toMatchObject({ outcome: "lost" });
+      rmSync(noAnswer);
       w.setPrs("open", [
         openPr(7, HEAD, {
           mergeable: mergeable === "answered" ? "CONFLICTING" : mergeable,

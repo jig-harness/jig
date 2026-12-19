@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import {
   MANAGED_SKILL_MARKER,
   materializeProviderSkills,

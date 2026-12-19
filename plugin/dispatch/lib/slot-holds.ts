@@ -8,7 +8,7 @@
 import { accountOf } from "./account-of.ts";
 import { launchStage } from "./account-cursor.ts";
 import { shiftStageHeld, type StageHeld } from "./account-stage-caps.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import {
   type HostDriver,
   type HostDrivers,

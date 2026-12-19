@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { credentialSettings } from "../../../dispatch/lib/provider-account.ts";
+import { credentialSettings } from "../../../shared/machine-file/provider-account.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 
 const schema = loadSchema();

@@ -1,0 +1,120 @@
+// Scope: every call the core makes to the registry port goes through here:
+// one deadline per pass (5 s by default, `OP-ID-11`) checked before and after
+// each call against the injected clock, one retry of a read the adapter
+// calls transient, no retry of a write, a check of the shape of each answer,
+// and a refusal for whatever fails.
+import {
+  type BranchProtection,
+  type GitRefStore,
+  RegistryDeniedError,
+  TransientRegistryError,
+} from "./git-ref-store.ts";
+import { authorityUnverified, messageOf, Refused } from "./refusals.ts";
+
+/** One bounded pass over the registry: a verification, or the write that follows one. */
+export interface Pass {
+  store: GitRefStore;
+  branch: string;
+  nowMs: () => number;
+  deadlineMs: number;
+  deadlineAtMs: number;
+}
+
+export type Attempt<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export const isOid = (value: unknown): value is string =>
+  typeof value === "string" && OID.test(value);
+export const isOidOrNull = (value: unknown): value is string | null =>
+  value === null || isOid(value);
+export const isTextOrNull = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+export const isProtection = (value: unknown): value is BranchProtection =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as BranchProtection).nonFastForwardBlocked === "boolean" &&
+  typeof (value as BranchProtection).deletionBlocked === "boolean";
+export const isCommit = (value: unknown): value is { parents: string[] } =>
+  typeof value === "object" &&
+  value !== null &&
+  Array.isArray((value as { parents?: unknown }).parents) &&
+  (value as { parents: unknown[] }).parents.every(isOid);
+
+export function startPass(
+  store: GitRefStore,
+  branch: string,
+  nowMs: () => number,
+  deadlineMs: number,
+): Pass {
+  return {
+    store,
+    branch,
+    nowMs,
+    deadlineMs,
+    deadlineAtMs: nowMs() + deadlineMs,
+  };
+}
+
+function checkDeadline(pass: Pass): void {
+  if (pass.nowMs() > pass.deadlineAtMs)
+    throw new Refused(
+      authorityUnverified(
+        `deadline-passed: the registry did not answer within the ${pass.deadlineMs} ms deadline`,
+      ),
+    );
+}
+
+async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
+  try {
+    return { ok: true, value: await call() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+/** The refusal a failed call earns: a denial, an outage, or `unreadable` for anything else. */
+function failure(error: unknown, what: string, unreadable: string): Refused {
+  const detail = `${what} (${messageOf(error)})`;
+  if (error instanceof RegistryDeniedError)
+    return new Refused(authorityUnverified(`registry-denied: ${detail}`));
+  if (error instanceof TransientRegistryError)
+    return new Refused(authorityUnverified(`registry-unavailable: ${detail}`));
+  return new Refused(authorityUnverified(`${unreadable}: ${detail}`));
+}
+
+/**
+ * A read within the pass's deadline, retried once on a transient failure,
+ * whose answer must pass `valid`. `unreadable` is the reason class for any
+ * other failure.
+ */
+export async function read<T>(
+  pass: Pass,
+  what: string,
+  call: () => Promise<T>,
+  valid: (value: unknown) => value is T,
+  unreadable = "registry-unreadable",
+): Promise<T> {
+  checkDeadline(pass);
+  let result = await attempt(call);
+  if (!result.ok && result.error instanceof TransientRegistryError) {
+    checkDeadline(pass);
+    result = await attempt(call);
+  }
+  if (!result.ok) throw failure(result.error, what, unreadable);
+  checkDeadline(pass);
+  if (!valid(result.value))
+    throw new Refused(
+      authorityUnverified(`${unreadable}: ${what} gave a malformed answer`),
+    );
+  return result.value;
+}
+
+/** A write within the pass's deadline, never retried: the caller settles a failure by reading back. */
+export async function write<T>(
+  pass: Pass,
+  call: () => Promise<T>,
+): Promise<Attempt<T>> {
+  checkDeadline(pass);
+  return attempt(call);
+}

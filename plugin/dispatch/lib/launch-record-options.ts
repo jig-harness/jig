@@ -1,9 +1,12 @@
 /** Backward-compatible validation of optional launch-record fields. */
 import { isMapping } from "../../shared/config-layers.ts";
-import { TIERS } from "./account-tiers.ts";
+import { TIERS } from "../../shared/machine-file/tiers.ts";
 import { isStandingAnswer } from "./routine-questions.ts";
 import { isCarriedAnswer } from "./station-answer-store.ts";
-import { HARNESS_VENDOR, type Harness } from "./provider-environment.ts";
+import {
+  HARNESS_VENDOR,
+  type Harness,
+} from "../../shared/machine-file/provider-environment.ts";
 import { parseMs } from "../../shared/time.ts";
 import { currentTickStarter } from "./tick-starter.ts";
 import { swallow } from "../../shared/errors.ts";

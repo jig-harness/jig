@@ -1,0 +1,118 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  fileLockPath,
+  withFileLock,
+} from "../../../plugin/shared/file-lock.ts";
+import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { type ChildRun, runRooted } from "../../packages/child.ts";
+import { foundCounterexample, outputTail } from "./checks.ts";
+import type { HubModelIndex } from "./index-types.ts";
+
+/** How long past a probe's own deadline a run waits for another live holder. */
+const LOCK_MARGIN_MS = 2_000;
+const LOCK_NAME = "jig-hub-models-evaluator";
+
+/** The outcome of one evaluator warmup. */
+export type WarmOutcome = Outcome<void, "evaluator-warmup">;
+
+const PROBE_MODEL = [
+  "module probe {",
+  "  var x: int",
+  "  action init = x' = 0",
+  "  action step = x' = x",
+  "  val violated = x == 1",
+  "}",
+  "",
+].join("\n");
+
+/** Quint's configuration directory: ~/.quint unless QUINT_HOME names another. */
+function quintConfigDir(env: Record<string, string | undefined>): string {
+  return env.QUINT_HOME ?? join(env.HOME ?? homedir(), ".quint");
+}
+
+/** The lock one host's runs share while they make Quint install its Rust
+    evaluator. */
+export function warmupLockPath(
+  env: Record<string, string | undefined>,
+): string {
+  return fileLockPath(quintConfigDir(env), tmpdir(), LOCK_NAME);
+}
+
+/** Why the probe did not end in the expected counterexample, or undefined
+    when it did. A successful check reports the violated invariant by name
+    only after the Rust evaluator has run, so that line also proves the
+    evaluator was installed. */
+function probeProblem(run: ChildRun, timeoutMs: number): string | undefined {
+  if (run.timedOut)
+    return `the evaluator warmup timed out after ${timeoutMs} ms`;
+  if (!run.reported)
+    return "the evaluator warmup ended without a reported status";
+  if (/reached a deadlock/.test(run.output))
+    return "the evaluator warmup reached a deadlock";
+  if (!foundCounterexample(run, "violated"))
+    return `the evaluator warmup did not report a counterexample for violated: exit ${run.code}; the checker said: ${outputTail(run.output)}`;
+  return undefined;
+}
+
+async function probe(
+  index: Pick<HubModelIndex, "tools" | "timeoutMs">,
+  env: Record<string, string | undefined>,
+  scratch: string,
+  endpoint: string | undefined,
+): Promise<WarmOutcome> {
+  const work = join(scratch, "evaluator-warmup");
+  mkdirSync(work, { recursive: true });
+  const model = join(work, "probe.qnt");
+  writeFileSync(model, PROBE_MODEL);
+  const run = await runRooted(
+    [
+      "bunx",
+      "--package",
+      `@informalsystems/quint@${index.tools.quint}`,
+      "quint",
+      "verify",
+      model,
+      "--main=probe",
+      "--backend=apalache",
+      `--apalache-version=${index.tools.apalache}`,
+      "--max-steps=1",
+      "--invariant=violated",
+      ...(endpoint === undefined ? [] : [`--server-endpoint=${endpoint}`]),
+    ],
+    { cwd: work, env, timeoutSec: index.timeoutMs / 1000 },
+  );
+  const problem = probeProblem(run, index.timeoutMs);
+  return problem === undefined
+    ? ok(undefined)
+    : failed("evaluator-warmup", problem);
+}
+
+/** Run one tiny verification that ends in a counterexample, so Quint installs
+    its Rust evaluator before the checks run in parallel. Quint writes the
+    evaluator in place: two processes that find a counterexample at once can
+    extract a half-written archive, so the lock lets one install it. The lock
+    belongs to its holder's process: it is reclaimed only once that process is
+    gone, and released only while it still names that holder. A probe that
+    cannot run under the lock, or does not end in the expected
+    counterexample, fails the warmup so no check runs unlocked. */
+export async function warmRustEvaluator(
+  index: Pick<HubModelIndex, "tools" | "timeoutMs">,
+  env: Record<string, string | undefined>,
+  scratch: string,
+  endpoint: string | undefined,
+): Promise<WarmOutcome> {
+  const waitMs = index.timeoutMs + LOCK_MARGIN_MS;
+  const held = await withFileLock(
+    quintConfigDir(env),
+    () => probe(index, env, scratch, endpoint),
+    { root: tmpdir(), name: LOCK_NAME, waitMs },
+  );
+  if (held === null)
+    return failed(
+      "evaluator-warmup",
+      `the evaluator warmup lock was not acquired within ${waitMs} ms`,
+    );
+  return held.value;
+}
