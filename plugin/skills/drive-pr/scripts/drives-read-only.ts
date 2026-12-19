@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * drives-read-only.ts — read one lock or list drive diagnoses for a reader
- * (`jig ask`), which must never choose when the drive's database migrates.
+ * that must never choose when the drive's database migrates.
  *
  * Opening the drive's database creates it, migrates its schema and reads the
  * clone's state directory into it, and the listing opens it. So this lists

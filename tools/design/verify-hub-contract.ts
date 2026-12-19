@@ -74,6 +74,31 @@ export interface ContractReport {
   timings: Record<string, number>;
 }
 
+export interface TimedReport {
+  failures: readonly string[];
+  timings: Readonly<Record<string, number>>;
+}
+
+export function reportResult(
+  name: string,
+  report: TimedReport,
+  start: number,
+  summary: (phases: string, total: number) => string,
+): number {
+  const total = Math.round(performance.now() - start);
+  const phases = Object.entries(report.timings)
+    .map(([phase, ms]) => `${phase} ${ms} ms`)
+    .join(", ");
+  if (report.failures.length > 0) {
+    console.error(`${name}: ${report.failures.length} failure(s)`);
+    for (const failure of report.failures) console.error(`  - ${failure}`);
+    console.error(`(${phases}; total ${total} ms)`);
+    return 1;
+  }
+  console.log(summary(phases, total));
+  return 0;
+}
+
 /** The JSON Schema type a `const` value has. */
 function constType(value: unknown): string {
   if (value === null) return "null";
@@ -720,7 +745,8 @@ export function samples(
   }
 }
 
-const timed = async <T>(
+/** Runs one phase and records its milliseconds under `phase`. */
+export const timed = async <T>(
   timings: Record<string, number>,
   phase: string,
   run: () => T | Promise<T>,
@@ -784,26 +810,54 @@ export async function verifyHubContract(
   return report;
 }
 
+/**
+ * Valid samples for each named definition, from the fixtures and traces or
+ * built from its schema: what another check sends through the generated
+ * bindings. Expects the generated validators to be in place.
+ */
+export async function definitionSamples(
+  root: string,
+  names: readonly string[],
+  failures: string[],
+): Promise<Map<string, unknown[]>> {
+  const j = await judges(root, DOCUMENTS, failures);
+  const harvested = new Map<string, unknown[]>();
+  fixtures(root, j, harvested, failures);
+  traces(root, j, harvested, failures);
+  const report: ContractReport = {
+    failures,
+    counts: {
+      definitions: 0,
+      fixtures: 0,
+      valid: 0,
+      hostile: 0,
+      opaque: 0,
+      synthesized: 0,
+    },
+    timings: {},
+  };
+  return new Map(
+    names.map((name) => {
+      const schema = j.defs.get(name);
+      return [
+        name,
+        schema === undefined
+          ? []
+          : samplesFor(name, schema, j, harvested, report),
+      ];
+    }),
+  );
+}
+
 /** Runs the check and prints its report; the exit code, which is 1 on any failure. */
 async function main(): Promise<number> {
   const root = resolve(import.meta.dir, "..", "..");
   const start = performance.now();
   const report = await verifyHubContract(root);
-  const total = Math.round(performance.now() - start);
-  const phases = Object.entries(report.timings)
-    .map(([p, ms]) => `${p} ${ms} ms`)
-    .join(", ");
-  if (report.failures.length > 0) {
-    console.error(`hub contract: ${report.failures.length} failure(s)`);
-    for (const failure of report.failures) console.error(`  - ${failure}`);
-    console.error(`(${phases}; total ${total} ms)`);
-    return 1;
-  }
-  const c = report.counts;
-  console.log(
-    `hub contract: OK — ${c.definitions} definitions, ${c.fixtures} fixtures, ${c.valid} valid, ${c.hostile} hostile and ${c.opaque} opaque samples agree; ${c.synthesized} definitions sampled from their schema (${phases}; total ${total} ms)`,
-  );
-  return 0;
+  return reportResult("hub contract", report, start, (phases, total) => {
+    const c = report.counts;
+    return `hub contract: OK — ${c.definitions} definitions, ${c.fixtures} fixtures, ${c.valid} valid, ${c.hostile} hostile and ${c.opaque} opaque samples agree; ${c.synthesized} definitions sampled from their schema (${phases}; total ${total} ms)`;
+  });
 }
 
 if (import.meta.main) process.exitCode = await main();

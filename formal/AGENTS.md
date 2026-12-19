@@ -36,7 +36,10 @@ integration tests cover those better.
   `sorry`, `admit`, `sorryAx`, or custom `axiom`. `tools/formal/check-formal.ts`
   scans lexically for those tokens, and its compiled `CollectAxioms` check over
   every discovered `.lean` module (including `Main.lean`) rejects `sorryAx`
-  only; it does not police other axiom dependencies.
+  across the project. [Registered properties](JigFormal/Obligations.lean)
+  also pin the statement, permitted axioms and direct project dependencies.
+  Follow the [retirement rules](README.md#replacing-a-test-with-a-proof)
+  before deleting an assertion.
 - **Pin the toolchain with its digest.** Changing [lean-toolchain](lean-toolchain)
   requires updating [lean-toolchain.sha256](lean-toolchain.sha256) to the
   published SHA-256 of the Linux release archive; CI verifies the download

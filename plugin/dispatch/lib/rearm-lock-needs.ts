@@ -2,7 +2,7 @@
 import { swallow } from "../../shared/errors.ts";
 import { stateRoot } from "../receipts.ts";
 import { rearmLockNotice } from "./notices.ts";
-import { existingStateDb, readOnlyStateDb, stateDb } from "./state.ts";
+import { existingStateDb, readOnlyStateDb } from "./state.ts";
 import type { Action, DrivenPr } from "./types.ts";
 
 interface LockNeed {
@@ -15,43 +15,6 @@ interface LockNeed {
 type NeedsRead =
   | { ok: true; needs: LockNeed[] }
   | { ok: false; reason: string };
-
-/** Keep one need per pull request; a readable lock clears the matching refusal. */
-export function recordRearmLockRead(
-  repo: string,
-  pr: number,
-  generation: number,
-  heartbeat: string,
-  reason: string | null,
-  root = stateRoot(),
-): void {
-  if (reason === null) {
-    existingStateDb(root)
-      ?.query(
-        `DELETE FROM rearm_lock_needs WHERE repo = ? AND pr = ?
-       AND (generation < ? OR (generation = ? AND heartbeat <= ?))`,
-      )
-      .run(repo.toLowerCase(), pr, generation, generation, heartbeat);
-    return;
-  }
-  stateDb(root)
-    .query(
-      `INSERT INTO rearm_lock_needs (repo, pr, generation, heartbeat, reason)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (repo, pr) DO UPDATE SET generation = excluded.generation,
-       heartbeat = excluded.heartbeat, reason = excluded.reason
-     WHERE excluded.generation > rearm_lock_needs.generation
-       OR (excluded.generation = rearm_lock_needs.generation
-           AND excluded.heartbeat >= rearm_lock_needs.heartbeat)`,
-    )
-    .run(
-      repo.toLowerCase(),
-      pr,
-      generation,
-      heartbeat,
-      reason.replace(/\s+/g, " ").slice(0, 600),
-    );
-}
 
 /** A plan reads the record without creating or migrating a database. */
 function readNeeds(repo: string, root: string): NeedsRead {

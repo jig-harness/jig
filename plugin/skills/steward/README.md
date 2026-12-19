@@ -141,11 +141,7 @@ drive whose CI retry is spent. The list shows examples; the judgment backlog
 (`stewardBacklog`) holds the full inventory. An unshown re-arm refusal also starts a pass, so the
 steward can see why the tick did not apply it even when the backlog is empty
 or already judged. Otherwise, an empty or already judged backlog starts no
-pass, and the receipt and the dashboard say which. A person can ask for a pass whatever the backlog holds with
-`jig send steward@owner/name start` on the owner host
-([the plugin README](../../README.md#telling-a-station-what-to-do)); the
-next tick starts it under the same budget and hold, or says which refused
-it. The host starts at most three steward passes an hour across its
+pass, and the receipt and the dashboard say which. The host starts at most three steward passes an hour across its
 repositories, under account and host-load admission. It runs on the standard tier's model
 for the admitted account's runtime (the `steward` row of `routing.stages`,
 else `routing.models`, else the runtime's default: `sonnet` on Claude Code,
@@ -160,7 +156,6 @@ data, and the outcome log names a recognized cause or says it is unknown.
 An exit code of zero alone does not count as a submission.
 
 Read the receipt for the steward's launch or why it waited. A person uses
-[operator](../operator/SKILL.md) to give commands and
 [drive-pr](../drive-pr/README.md) to drive a pull request. The steward is
 started by the tick, with its launch-bound token, rather than by hand.
 The [agent contract](SKILL.md) lists its record shapes and commands; the

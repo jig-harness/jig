@@ -40,7 +40,7 @@ const FALLBACK_RESERVE_SEC = 10;
  * `CLONE_READ_SEC`, leaving `FALLBACK_RESERVE_SEC` for the forge's read
  * should it fail; null when less than a second is left for it.
  */
-export function cloneReadSeconds(bound: TickBound | undefined): number | null {
+function cloneReadSeconds(bound: TickBound | undefined): number | null {
   const left = secondsLeft(bound);
   const seconds = Math.min(
     CLONE_READ_SEC,

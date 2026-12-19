@@ -849,8 +849,6 @@ export interface RepoReport {
   board?: BoardRead;
   /** The shared records' part: which host owns the repository, and each read and write this tick made. */
   shared?: SharedReport;
-  /** Where an enrolled host's hub did not serve a part of the forge's read (`hub-world.ts`): the part read on the forge instead, the failure's code and why. */
-  hubNotServed?: import("./hub-forge.ts").HubNotServed[];
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport

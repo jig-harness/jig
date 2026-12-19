@@ -82,7 +82,7 @@ import {
   unclaimAnswer,
 } from "./station-answer-store.ts";
 import type { Action, RepoReport } from "./types.ts";
-import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import { tailnetSenders } from "./dashboard-act-log.ts";
 
@@ -266,31 +266,6 @@ function readStationAnswers(
   return first?.choice === undefined
     ? { answers }
     : { answers, counted: first };
-}
-
-/**
- * Whether the tick would count `body`, by the dispatcher's own identity
- * `login`, as choosing `option` of `decision`: what `jig send` checks before
- * it writes as a user the tick may leave out.
- */
-export function countsAsSent(
-  decision: LineDecision,
-  body: string,
-  login: string,
-  option: string,
-): boolean {
-  const parked = parseMs(stationItem(decision).at ?? EPOCH);
-  const at = isoFromMs(Math.max(currentMs(), parked + 1000));
-  const comment = {
-    author: login,
-    association: "MEMBER",
-    authorRepositoryWriter: true,
-    at,
-    url: "",
-    body,
-  };
-  const answer = ownAnswerOf(decision, comment, login);
-  return answer?.stale !== true && answer?.choice?.option === option;
 }
 
 /**
