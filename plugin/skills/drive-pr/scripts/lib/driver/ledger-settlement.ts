@@ -170,6 +170,14 @@ async function labelStop(
   );
 }
 
+/** Wait for good once a signal ends the driver: its own last write (`settleOnSignal`) settles the drive, and the shutdown coordinator exits. */
+async function unlessSignalled(): Promise<void> {
+  if (driverRuntime.driverShuttingDown)
+    await new Promise<never>(() => {
+      // The shutdown coordinator owns process exit.
+    });
+}
+
 async function settleConvergedStop(
   pr: string,
   started: string,
@@ -218,6 +226,8 @@ async function settleConvergedStop(
     finalExit = watched.exit;
     ownership = watched.ownership;
   }
+  // A read the signal cancelled says nothing of CI or of who owns the drive.
+  await unlessSignalled();
   if (ownership === "lost") {
     await dropRecord();
     return TAKEN_OVER_EXIT;
@@ -309,6 +319,7 @@ export function ledgerSettlement(
   const settle = async (code: number | null): Promise<number | null> => {
     if (settled) return code;
     settled = true;
+    await unlessSignalled();
     if (code === TAKEN_OVER_EXIT || driverRuntime.displaced)
       return await standDown();
     if (driverRuntime.retainedPassStop) return await settleScanStop(code);
@@ -516,6 +527,12 @@ async function leaveRunning(
   driver: LedgerDriverEnv,
 ): Promise<void> {
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
+  if (afterHandoff(code) === "refused") {
+    console.error(
+      `ledger: PR #${pr}'s locks are retained, since its pass may still act; its ledger is not this driver's to write now.`,
+    );
+    return;
+  }
   console.error(
     `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${afterHandoff(code) === "unwritten" ? " (the ledger could not be told so)" : ""}.`,
   );

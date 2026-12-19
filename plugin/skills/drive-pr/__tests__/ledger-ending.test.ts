@@ -188,6 +188,20 @@ await driverRuntime.settleOnSignal(false);`,
     });
   }, 60_000);
 
+  it("is settled by the signal alone, whatever exit the interrupted drive returns", async () => {
+    const s = driving();
+    const r = await asDriver(
+      s,
+      `driverRuntime.driverShuttingDown = true;
+beginShutdown();
+void settlement.done(8);
+await driverRuntime.settleOnSignal(true);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(driverOf(s)?.state).toBe("stopped");
+    expect(driverOf(s)?.exit).toBeUndefined();
+  }, 60_000);
+
   it("publishes its stop while a converged drive is still settling", async () => {
     const s = driving();
     writeFileSync(join(s.forge.dir, "pause-patch"), "");
