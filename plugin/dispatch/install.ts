@@ -478,15 +478,17 @@ function deadReaderRecorded(access: string): boolean {
  * the check; an access file whose recorded reader is confirmed dead is
  * removed as stale. Waits up to `waitMs` for that; false, with what to
  * inspect on standard error, when the reader is still there or its liveness
- * cannot be established. Nothing to stop (no marker and no access file) is
- * true without waiting.
+ * cannot be established. A reader directory is checked under the reader's
+ * lock even when neither file is there, since a tick that already read the
+ * marker may still be starting; only a missing reader directory is true
+ * without waiting.
  */
 export async function retireDashboardReader(
   root: string = retiredReaderRoot(),
   waitMs = 10_000,
 ): Promise<boolean> {
   const access = join(root, "access.json");
-  if (!existsSync(join(root, "enabled")) && !existsSync(access)) return true;
+  if (!existsSync(root)) return true;
   const deadline = currentMs() + waitMs;
   rmSync(join(root, "enabled"), { force: true });
   const locked = await withFileLock(
@@ -499,7 +501,7 @@ export async function retireDashboardReader(
         }
         await Bun.sleep(100);
       }
-      return !existsSync(access);
+      return !existsSync(join(root, "enabled")) && !existsSync(access);
     },
     { root, name: "reader", waitMs: Math.max(0, deadline - currentMs()) },
   );

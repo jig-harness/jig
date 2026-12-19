@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { currentMs } from "../../shared/time.ts";
+import { withFileLock } from "../../shared/file-lock.ts";
 import { ownIdentity } from "../../shared/liveness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { retireDashboardReader, retiredDashboardJobSpec } from "../install.ts";
@@ -112,6 +113,27 @@ describe("the retired dashboard reader", () => {
     try {
       expect(await retireDashboardReader(dir, 50)).toBe(true);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for a tick that already read the marker before reporting the reader stopped", async () => {
+    const dir = root([]);
+    let release!: () => void;
+    try {
+      const tick = withFileLock(
+        dir,
+        () =>
+          new Promise<void>((done) => {
+            release = done;
+          }),
+        { root: dir, name: "reader", waitMs: 100 },
+      );
+      expect(await retireDashboardReader(dir, 150)).toBe(false);
+      release();
+      await tick;
+    } finally {
+      release?.();
       rmSync(dir, { recursive: true, force: true });
     }
   });
