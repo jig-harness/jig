@@ -1,0 +1,54 @@
+import { createHmac } from "node:crypto";
+import type {
+  HostNonce,
+  HubListener,
+} from "../../packages/hub/src/server/types.ts";
+
+export const INSTANCE_ID = "test-hub";
+export const RECOVERY_EPOCH = 3;
+export const INCARNATION = "test-boot";
+export const CLOCK_MS = 1_765_900_000_000;
+export const ORIGIN = "https://hub.example.test";
+export const CSRF_TOKEN = "test-csrf-token";
+export const FRONT_SECRET = "test-front-secret";
+export const SESSION = "test-session";
+export const BEARER = "test-bearer";
+export const BUSY_RETRY_MS = 1_250;
+export const RATE_RETRY_MS = 2_500;
+const WEBHOOK_SECRET = "test-source-signing-secret";
+
+export class HubFixtureError extends Error {
+  override name = "HubFixtureError";
+}
+
+export function webhookSignature(bytes: Uint8Array): string {
+  return `sha256=${createHmac("sha256", WEBHOOK_SECRET)
+    .update(bytes)
+    .digest("hex")}`;
+}
+
+export type RunningScenario = "both" | "front" | "quarantined";
+
+export type UnsafeScenario =
+  | "package-digest"
+  | "schema-version"
+  | "recovery-position"
+  | "recovery-epoch";
+
+export type StartupScenario = RunningScenario | UnsafeScenario;
+
+export type Statistics = {
+  readonly dispatches: readonly { listener: HubListener; id: string }[];
+  readonly decodes: Readonly<Record<string, number>>;
+  readonly nonceRecords: readonly HostNonce[];
+};
+
+export type FixtureMessage =
+  | {
+      readonly type: "ready";
+      readonly listeners: Readonly<Record<string, string>>;
+      readonly bindAttempts: number;
+      readonly hubPublicKey: string;
+    }
+  | { readonly type: "dispatch"; readonly id: string }
+  | { readonly type: "statistics"; readonly statistics: Statistics };

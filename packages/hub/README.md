@@ -1,4 +1,38 @@
-# Independent Hub recovery log
+# Hosted Hub
+
+A webhook must never reach a host operation, even when a proxy forwards it
+to the wrong socket. The Hub binds a separate server for each audience and
+selects routes from the [protocol bindings](../protocol/src/bindings/).
+The existing plugin remains the production writer.
+
+## Starting the server
+
+Import `startHub` from `@jig/hub/server` in the workspace or from the
+installed `main.js`. Importing the module opens no sockets. The caller
+supplies the addresses, [Hub instance](../../GLOSSARY.md#hub-instance),
+signing key, authentication adapters and operation handlers. Before calling
+it, the supervisor must measure the installed package independently of the
+approved digest, read the database schema version and verify the local and
+external recovery checkpoints. Startup compares that evidence before
+binding any listener. Stop the instance before changing its
+[recovery epoch](../../GLOSSARY.md#recovery-epoch).
+
+Keep the host socket behind an ingress that preserves the signed authority,
+path and query and rejects duplicate security fields before combining them.
+See the [adapter trial](../../design/hub-stack/application/README.md#can-the-server-see-the-original-request-target)
+and [wire protocol](../../design/hub-protocol/README.md). The host credential
+adapter must use the active enrollment records. Its nonce store must claim
+each nonce atomically and retain it across restarts through the end of the
+accepted time window. Use a separate webhook verifier for source signatures
+over the original bytes.
+
+The feed listener accepts browser traffic through a trusted front in
+`front` and `both` modes. In `hub` and `both` modes the auth listener
+serves browser sessions. Supply the public dashboard origin and a
+viewer-specific [CSRF](../../GLOSSARY.md#csrf) token for browser writes.
+Call `stop()` on the returned handle to close the listeners.
+
+## Independent Hub recovery log
 
 A restored Hub database can be missing decisions that were already made.
 The [recovery log](../../design/hub-storage/README.md#restore-and-transfer)

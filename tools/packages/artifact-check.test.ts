@@ -89,6 +89,41 @@ describe.skipIf(
     expect(artifactProblems(fine)).toEqual([]);
   });
 
+  test("the Hub artifact can import its listener while offline execution still denies binds", () => {
+    const manifest = { ...MANIFEST, name: "@jig/hub" };
+    const options = { expectedPackage: "@jig/hub" };
+    const start = 'import { createServer } from "node:http";\n';
+    const passive = artifact(undefined, start + GOOD, manifest);
+    expect(artifactProblems(passive, options)).toEqual([]);
+    const bundled = artifact(
+      undefined,
+      start.replace("node:http", "http") + GOOD,
+      manifest,
+    );
+    expect(artifactProblems(bundled, options)).toEqual([]);
+    expect(artifactProblems(passive).join("\n")).toContain("node:http");
+    const network = artifact(
+      undefined,
+      `${start}try { createServer().listen(0, "127.0.0.1"); } catch {}\n${GOOD}`,
+      manifest,
+    );
+    expect(installAndRun(network, root).problems.join("\n")).toContain(
+      "http.Server.listen",
+    );
+    for (const program of [
+      'import { request } from "node:http";',
+      'import * as http from "node:http";',
+      'export { createServer } from "node:http";',
+      'await import("node:http");',
+    ]) {
+      expect(
+        artifactProblems(artifact(undefined, program, manifest), options).join(
+          "\n",
+        ),
+      ).toContain("node:http");
+    }
+  });
+
   test("a build tool is rejected, in an import and in the manifest", () => {
     const imported = artifact(undefined, 'import "typescript";\n');
     expect(artifactProblems(imported).join("\n")).toContain(

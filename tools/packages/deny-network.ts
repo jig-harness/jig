@@ -17,6 +17,7 @@ import { appendFileSync } from "node:fs";
 import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
+import http from "node:http";
 import net from "node:net";
 import workerThreads from "node:worker_threads";
 
@@ -85,6 +86,7 @@ for (const name of Object.keys(Bun.dns))
     patch(Bun.dns, name, `Bun.dns.${name}`);
 patch(net.Socket.prototype, "connect", "net.Socket.connect");
 patch(net.Server.prototype, "listen", "net.Server.listen");
+patch(http.Server.prototype, "listen", "http.Server.listen");
 patch(dgram, "createSocket", "dgram.createSocket");
 const DNS_FUNCTIONS = /^(lookup|lookupService|reverse|resolve\w*)$/;
 for (const [owner, label] of [

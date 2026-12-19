@@ -1,0 +1,339 @@
+import { createHash, createPublicKey, generateKeyPairSync } from "node:crypto";
+import { Server } from "node:http";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type {
+  HubHandler,
+  HubHandlers,
+  HubOptions,
+  HubReply,
+  HubRequest,
+  RunningHub,
+} from "../../packages/hub/src/server/types.ts";
+import {
+  BEARER,
+  BUSY_RETRY_MS,
+  CLOCK_MS,
+  CSRF_TOKEN,
+  type FixtureMessage,
+  FRONT_SECRET,
+  HubFixtureError,
+  INCARNATION,
+  INSTANCE_ID,
+  ORIGIN,
+  RATE_RETRY_MS,
+  RECOVERY_EPOCH,
+  SESSION,
+  type StartupScenario,
+  type Statistics,
+  webhookSignature,
+} from "./hub-server-data.ts";
+
+type StartHub = (options: HubOptions) => Promise<RunningHub>;
+const localhost = { hostname: "127.0.0.1", port: 0 };
+const releaseStatuses = Promise.withResolvers<void>();
+const dispatches: Statistics["dispatches"][number][] = [];
+const decodes: Record<string, number> = {};
+const nonceRecords: Statistics["nonceRecords"][number][] = [];
+const retainedNonces = new Set<string>();
+
+function send(value: FixtureMessage): void {
+  process.send?.(value);
+}
+
+function envelope(request: HubRequest) {
+  return request.message as { id: string; payload: Record<string, unknown> };
+}
+
+function reply(request: HubRequest, kind: string, payload: object): HubReply {
+  return {
+    status: 200,
+    message: {
+      kind,
+      v: 1,
+      id: "reply",
+      replyTo: envelope(request).id,
+      payload,
+    },
+  };
+}
+
+function dispatch(handler: HubHandler): HubHandler {
+  return (request) => {
+    const id = envelope(request)?.id ?? request.path;
+    dispatches.push({ listener: request.listener, id });
+    send({ type: "dispatch", id });
+    return handler(request);
+  };
+}
+
+const writeRequest = dispatch((request) =>
+  reply(request, "request.recorded", {
+    requestId: "test-request",
+    requestRevision: 1,
+    state: "recorded",
+    recordedAtMs: CLOCK_MS,
+    grantRevision: 1,
+    grantExpiresAtMs: CLOCK_MS + 60_000,
+    serverTimeMs: CLOCK_MS,
+  }),
+);
+
+const handlers: HubHandlers = {
+  host: {
+    "host.status": dispatch(async (request) => {
+      const { id, payload } = envelope(request);
+      if (id.startsWith("held-status-")) await releaseStatuses.promise;
+      if (id === "handler-defect")
+        throw new HubFixtureError("private diagnostic detail");
+      return reply(request, "host.status.recorded", {
+        acceptedSampleSeq: payload.hostSampleSeq,
+        serverTimeMs: CLOCK_MS,
+      });
+    }),
+    "lease.renew": dispatch((request) =>
+      reply(request, "lease.renewed", {
+        serverTimeMs: CLOCK_MS,
+        results: [
+          {
+            leaseId: "f".repeat(32),
+            status: "renewed",
+            leaseExpiresAtMs: CLOCK_MS + 60_000,
+          },
+        ],
+      }),
+    ),
+    "host.ack": dispatch((request) =>
+      reply(request, "host.acked", {
+        ackedStreamSeq: envelope(request).payload.streamSeq,
+        serverTimeMs: CLOCK_MS,
+      }),
+    ),
+    "effect.status": dispatch((request) =>
+      reply(request, "effect.status", {
+        reservationId: "a".repeat(32),
+        workId: "test-work",
+        attempt: 1,
+        effectKind: "git.push",
+        state: "reserved",
+        exclusivityHeld: false,
+        serverTimeMs: CLOCK_MS,
+      }),
+    ),
+    "work.result": dispatch((request) =>
+      reply(request, "work.result.recorded", {
+        workId: "test-work",
+        attempt: 1,
+        resultKind: "terminal",
+        attemptClosed: true,
+        recordedAtMs: CLOCK_MS,
+      }),
+    ),
+  },
+  webhooks: {
+    github: dispatch(() => ({ status: 200, message: { accepted: true } })),
+  },
+  feed: { "work.hold": writeRequest },
+  auth: {
+    "auth.session.manage": dispatch(() => ({
+      status: 200,
+      message: { id: "test-viewer" },
+    })),
+    "work.hold": writeRequest,
+  },
+};
+
+function options(
+  scenario: StartupScenario,
+  packageDigest: string,
+  hostPublicKey: string,
+  signingKey: HubOptions["signingKey"],
+): HubOptions {
+  const emptyHead = {
+    seq: 0,
+    digest: `sha256:${createHash("sha256").digest("hex")}`,
+  };
+  const browser = {
+    instanceId: INSTANCE_ID,
+    id: "test-viewer",
+    capabilities: ["work.read", "work.operate"],
+    csrfToken: CSRF_TOKEN,
+  };
+  const publicKey = createPublicKey({
+    key: Buffer.from(hostPublicKey, "base64url"),
+    format: "der",
+    type: "spki",
+  });
+  return {
+    instanceId: INSTANCE_ID,
+    recoveryEpoch: RECOVERY_EPOCH,
+    startup: {
+      expectedPackageDigest:
+        scenario === "package-digest" ? "0".repeat(64) : packageDigest,
+      packageDigest,
+      schemaVersion: scenario === "schema-version" ? 2 : 1,
+      recovery: {
+        local: emptyHead,
+        anchor:
+          scenario === "recovery-position"
+            ? { seq: 1, digest: `sha256:${"f".repeat(64)}` }
+            : emptyHead,
+        recoveryEpoch:
+          scenario === "recovery-epoch" ? RECOVERY_EPOCH + 1 : RECOVERY_EPOCH,
+        quarantineActive: scenario === "quarantined",
+        ...(scenario === "quarantined"
+          ? { quarantineEndsAtMs: CLOCK_MS + 360_000 }
+          : {}),
+      },
+    },
+    listeners: {
+      host: localhost,
+      feed: localhost,
+      webhooks: localhost,
+      auth: localhost,
+    },
+    authMode: scenario === "front" ? "front" : "both",
+    dashboardOrigin: ORIGIN,
+    signingKey,
+    now: () => CLOCK_MS,
+    handlers,
+    lanes: { normal: 2, retryMs: BUSY_RETRY_MS },
+    auth: {
+      credential({ credentialId }) {
+        if (
+          !["active-host", "rate-limited-host", "revoked-host"].includes(
+            credentialId,
+          )
+        )
+          return undefined;
+        return {
+          instanceId: INSTANCE_ID,
+          publicKey,
+          incarnation: INCARNATION,
+          audience: "host",
+          state: credentialId === "revoked-host" ? "revoked" : "active",
+        };
+      },
+      recordNonce(record) {
+        const key = JSON.stringify([
+          record.instanceId,
+          record.credentialId,
+          record.recoveryEpoch,
+          record.nonce,
+        ]);
+        if (retainedNonces.has(key)) return "reused";
+        retainedNonces.add(key);
+        nonceRecords.push(record);
+        return "recorded";
+      },
+      front: ({ secret }) => (secret === FRONT_SECRET ? browser : undefined),
+      bearer: ({ token }) =>
+        token === BEARER
+          ? { ...browser, capabilities: ["work.read"] }
+          : undefined,
+      session: ({ token }) => (token === SESSION ? browser : undefined),
+      webhook: ({ source, headers, body }) =>
+        source === "github" &&
+        headers.get("x-hub-signature-256") === webhookSignature(body),
+      rateLimit: ({ principal }) =>
+        principal.kind === "host" &&
+        principal.credentialId === "rate-limited-host"
+          ? RATE_RETRY_MS
+          : undefined,
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  const entry = pathToFileURL(
+    join(import.meta.dir, "installed", "main.js"),
+  ).href;
+  const { startHub } = (await import(entry)) as { startHub?: StartHub };
+  if (typeof startHub !== "function")
+    throw new HubFixtureError(
+      "the installed Hub package does not export startHub",
+    );
+  const packageDigest = process.env.JIG_TEST_PACKAGE_DIGEST;
+  const hostPublicKey = process.env.JIG_TEST_HOST_PUBLIC_KEY;
+  if (!packageDigest || !hostPublicKey)
+    throw new HubFixtureError(
+      "missing the installed package digest or test key",
+    );
+
+  const scenario = process.argv[2] as StartupScenario;
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  let bindAttempts = 0;
+  Server.prototype.listen = new Proxy(Server.prototype.listen, {
+    apply(listen, server, args) {
+      bindAttempts += 1;
+      return Reflect.apply(listen, server, args);
+    },
+  });
+
+  JSON.parse = new Proxy(JSON.parse, {
+    apply(parse, receiver, args) {
+      const input: unknown = args[0];
+      if (typeof input === "string") {
+        const id = /"id":\s*"(decode-[a-z-]+)"/.exec(input.slice(0, 128))?.[1];
+        if (id !== undefined) decodes[id] = (decodes[id] ?? 0) + 1;
+      }
+      return Reflect.apply(parse, receiver, args);
+    },
+  });
+
+  let hub: RunningHub;
+  try {
+    hub = await startHub(
+      options(scenario, packageDigest, hostPublicKey, privateKey),
+    );
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : null;
+    console.log(JSON.stringify({ code, bindAttempts }));
+    console.error(error);
+    process.exitCode = 1;
+    return;
+  }
+  if (
+    scenario !== "both" &&
+    scenario !== "front" &&
+    scenario !== "quarantined"
+  ) {
+    await hub.stop();
+    throw new HubFixtureError(
+      `the installed Hub started on unsafe ${scenario} evidence`,
+    );
+  }
+  process.on("message", async (message) => {
+    switch (message) {
+      case "statistics":
+        send({
+          type: "statistics",
+          statistics: { dispatches, decodes, nonceRecords },
+        });
+        break;
+      case "release":
+        releaseStatuses.resolve();
+        break;
+      case "stop":
+        releaseStatuses.resolve();
+        await hub.stop();
+        process.disconnect?.();
+        break;
+    }
+  });
+  send({
+    type: "ready",
+    listeners: Object.fromEntries(
+      Object.entries(hub.listeners).map(([name, address]) => [
+        name,
+        address.href,
+      ]),
+    ),
+    bindAttempts,
+    hubPublicKey: publicKey
+      .export({ format: "der", type: "spki" })
+      .toString("base64url"),
+  });
+}
+
+if (import.meta.main) await main();

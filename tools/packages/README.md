@@ -214,6 +214,10 @@ names, or writes a file by absolute path, is not stopped. The run must leave
 the installed files as they were: their names, kinds and bytes are compared
 with a snapshot taken before it starts.
 
+The Hub artifact may import the named `createServer` from `node:http` to
+serve its listeners when a supervisor starts it. The offline install test
+still denies and records calls to bind a socket.
+
 ## Files
 
 | File                                                              | Role                                                          |
