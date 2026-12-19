@@ -114,12 +114,24 @@ lock. A restore also advances the epoch and records the quarantine deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
 
+Use the `reconcile` reason after a crash, a lost append reply or a failed
+commit. Such a database misses at most one decision. An older copy that misses
+more returns `restore-required`, because a restored backup needs the epoch
+advance and quarantine of the `restore` reason.
+
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
 the changes, replay records and partition head together. A lost append reply
 or failed commit pauses decisions and signatures. Obtain a new confirmed fence
 and recover before serving again. An SQLite adapter opened with `openHubStorage`
-refuses writes once independent authority has been established on its database.
+refuses writes once independent authority has been established on its database,
+and so does the viewer work request store, whose log entries this recovery does
+not replay.
+
+Decisions and signatures in one process take the writer in arrival order. A
+waiting decision uses the request time its caller supplied, and the signing
+boundary checks the clock and the grant again. Contention with another process
+returns `busy` before any append.
 
 Call `claimWork` with the authenticated host, the logical request and the lease
 identity selected for a new claim. An authorized replay returns the original
@@ -132,7 +144,8 @@ right. The request adapter supplies the verified principal, enrollment key,
 source binding and canonical exclusive targets for each storage call.
 
 `burnTip` and `reconcileLocalBurn` use the original host and incarnation's
-retained hash chain. After a valid proof is overtaken, the reply includes the
+retained hash chain. The host's current incarnation may settle or escalate an
+effect that an earlier one consumed. After a valid proof is overtaken, the reply includes the
 live tip and the host may re-sign once with a fresh request key. Use
 `escalateEffect` when the proof exceeds the chain limit. An escalated effect
 retains its settlement lock.
@@ -147,6 +160,8 @@ through the lifetime of every recoverable copy.
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
+[admission suite](../../tools/design/hub-storage-admission.test.ts) covers
+concurrent decisions, host restarts and burn escalation. The
 [Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
 admission and lost replies against the checked vectors. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises

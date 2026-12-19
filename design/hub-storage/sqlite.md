@@ -38,7 +38,9 @@ also race independent writers against a provisioned database and force
 a rollback after the decision has written its state and refresh records.
 The [recovery tests](../../tools/design/hub-storage-recovery.test.ts) exercise
 the serialized append and commit path with a separate durable anchor and
-verify the restored records and signatures.
+verify the restored records and signatures. The [admission tests](../../tools/design/hub-storage-admission.test.ts)
+cover decisions that wait for each other, a restarted host and burn proofs
+that are forged, too long or overtaken twice.
 
 ## From an operation to its SQL check
 

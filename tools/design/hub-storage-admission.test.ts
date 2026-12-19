@@ -13,7 +13,13 @@ import {
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
-import { accepted, branch, grant, unchanged } from "./hub-storage-fixture.ts";
+import {
+  accepted,
+  assignment,
+  branch,
+  grant,
+  unchanged,
+} from "./hub-storage-fixture.ts";
 import {
   chainLink,
   initial,
@@ -75,29 +81,79 @@ function hold(requestId: string) {
 
 const key = generateKeyPairSync("ed25519");
 
-function burnProof(pending: ReturnType<typeof chainLink>) {
-  const burned = chainLink(2, pending.entryDigest, "burned-unused");
+type Link = ReturnType<typeof chainLink>;
+
+/** Attest that `chain` burns the invocation, seen from the `signed` tip. */
+function attest(base: Link, burned: Link, chain: Link[], signed = base) {
+  const tip = chain.at(-1) ?? burned;
   const fields: Omit<LocalBurnAttestation, "signature"> = {
     kind: "local-burn-attestation",
     ...journal,
-    reservationId,
-    invocationId,
-    baseAnchorSeq: 1,
-    baseAnchorDigest: pending.entryDigest,
-    anchoredTipSeq: 1,
-    anchoredTipDigest: pending.entryDigest,
-    journalSeq: 2,
-    journalPrevDigest: pending.entryDigest,
+    reservationId: burned.reservationId,
+    invocationId: burned.invocationId,
+    baseAnchorSeq: base.seq,
+    baseAnchorDigest: base.entryDigest,
+    anchoredTipSeq: signed.seq,
+    anchoredTipDigest: signed.entryDigest,
+    journalSeq: burned.seq,
+    journalPrevDigest: burned.prevDigest,
     checkpointKind: "os-monotonic-counter",
-    checkpointSeq: 2,
-    checkpointTipDigest: burned.entryDigest,
-    chainProof: [burned],
+    checkpointSeq: tip.seq,
+    checkpointTipDigest: tip.entryDigest,
+    chainProof: chain,
     burnedAtMs: burned.recordedAtMs,
   };
   const signature = sign(null, burnAttestationBytes(fields), key.privateKey);
+  return { ...fields, signature: signature.toString("base64url") };
+}
+
+function burnProof(pending: Link) {
+  const burned = chainLink(2, pending.entryDigest, "burned-unused");
+  return { burned, proof: attest(pending, burned, [burned]) };
+}
+
+const secondReservation = "c".repeat(32);
+const secondInvocation = "d".repeat(32);
+
+/** Reserve the attempt's other target and link its pending invocation. */
+async function reserveSecond(
+  hub: Awaited<ReturnType<typeof open>>,
+  consume: Awaited<ReturnType<typeof reserveLaunch>>,
+  prior: Link,
+) {
+  const effect = {
+    effectKind: "launch",
+    workId: consume.workId,
+    attempt: consume.attempt,
+    target,
+  } as const;
+  expect(
+    await hub.reserveEffect({
+      ...consume,
+      ...effect,
+      id: "reserve-second",
+      idempotencyKey: "reserve-second",
+      reservationId: secondReservation,
+      effectDigest: canonicalDigest(effect),
+      exclusiveTargets: [assignment],
+      evidenceDeadlineAtMs: 890,
+    }),
+  ).toMatchObject(accepted);
+  const link = chainLink(
+    prior.seq + 1,
+    prior.entryDigest,
+    "consume-pending",
+    secondReservation,
+    secondInvocation,
+  );
   return {
-    burned,
-    proof: { ...fields, signature: signature.toString("base64url") },
+    ...consume,
+    id: "consume-second",
+    reservationId: secondReservation,
+    invocationId: secondInvocation,
+    journalTipSeq: link.seq,
+    journalTipDigest: link.entryDigest,
+    anchorExtension: [link],
   };
 }
 
@@ -270,6 +326,107 @@ test("an attempt reserves and consumes again after its burned launch settles", a
       anchorExtension: [link],
     }),
   ).toMatchObject(accepted);
+});
+
+test("a revocation after consume stops the admission reply", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const admitted = await hub.consumeEffect(await reserveLaunch(hub));
+  if (!admitted.ok) throw new Error(admitted.code);
+  expect(
+    await hub.recordDirectoryGrant({
+      ...grant,
+      subject: runner.hostId,
+      revision: 2,
+      enabled: false,
+    }),
+  ).toEqual(accepted);
+  let emitted = false;
+  expect(
+    await hub.signAdmission(admitted.value, () => {
+      emitted = true;
+    }),
+  ).toMatchObject({ ok: false, code: "grant-stale", status: 403 });
+  expect(emitted).toBe(false);
+  expect(hub.effectStatus(reservationId)?.state).toBe("possibly-started");
+});
+
+test("a spent invocation or request cannot admit another reservation", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  const second = await reserveSecond(hub, consume, consumeLink(consume));
+  const spent = { ok: false, code: "already-consumed", status: 409 };
+  expect(await hub.consumeEffect({ ...second, invocationId })).toMatchObject(
+    spent,
+  );
+  expect(await hub.consumeEffect({ ...second, id: consume.id })).toMatchObject(
+    spent,
+  );
+  expect(hub.effectStatus(secondReservation)?.state).toBe("reserved");
+  expect(await hub.consumeEffect(second)).toMatchObject(accepted);
+});
+
+test("a burn overtaken again after its one re-sign escalates and keeps its lock", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  const first = consumeLink(consume);
+  const { burned, proof } = burnProof(first);
+  const second = await reserveSecond(hub, consume, burned);
+  const later = consumeLink(second);
+  expect(
+    await hub.consumeEffect({ ...second, anchorExtension: [burned, later] }),
+  ).toMatchObject(accepted);
+  const settle = (
+    id: string,
+    effect: Pick<typeof consume, "reservationId" | "invocationId">,
+    attestation: LocalBurnAttestation,
+  ) =>
+    hub.reconcileLocalBurn({
+      ...consume,
+      ...effect,
+      id,
+      idempotencyKey: id,
+      proof: attestation,
+      publicKey: key.publicKey,
+    });
+  expect(await settle("first", consume, proof)).toMatchObject({
+    ok: false,
+    code: "reconciliation-proof-invalid",
+    liveTip: { seq: 3 },
+  });
+  const overtaking = chainLink(
+    4,
+    later.entryDigest,
+    "burned-unused",
+    secondReservation,
+    secondInvocation,
+  );
+  expect(
+    await settle("second", second, attest(later, overtaking, [overtaking])),
+  ).toMatchObject({ ...accepted, value: { state: "confirmed-absent" } });
+  expect(
+    await settle(
+      "resigned",
+      consume,
+      attest(first, burned, [burned, later], later),
+    ),
+  ).toMatchObject({
+    ok: false,
+    code: "escalation-required",
+    liveTip: { seq: 4 },
+  });
+  expect(hub.effectStatus(reservationId)?.state).toBe("escalated");
+  expect(
+    f.db
+      .query(
+        "SELECT reservation FROM exclusive_target WHERE resource_kind='branch'",
+      )
+      .get(),
+  ).toEqual({ reservation: reservationId });
 });
 
 test("an unconsumed reservation expires before it can be admitted", async () => {
