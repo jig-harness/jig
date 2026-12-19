@@ -56,6 +56,8 @@ export interface ArtifactOptions {
   expected?: string[];
   /** Paths that must not appear in any file's bytes (the checkout, the build directory). */
   forbiddenPaths?: string[];
+  /** Workspace package that produced the artifact. */
+  expectedPackage?: string;
 }
 
 /**
@@ -413,11 +415,35 @@ function memberProblem(file: string, node: AstNode): string | undefined {
   return isLoaderMember(node) ? computedMessage(file) : undefined;
 }
 
+function hubServerImport(node: AstNode): boolean {
+  if (node.type !== "ImportDeclaration" || !Array.isArray(node.specifiers))
+    return false;
+  const [specifier] = node.specifiers;
+  return (
+    node.specifiers.length === 1 &&
+    isNode(specifier) &&
+    specifier.type === "ImportSpecifier" &&
+    isNode(specifier.imported) &&
+    specifier.imported.name === "createServer"
+  );
+}
+
 function problemAt(
   file: string,
   node: AstNode,
   allowed: string,
+  allowHubServer: boolean,
 ): string | undefined {
+  const specifier = literalValue(node.source);
+  if (
+    allowHubServer &&
+    specifier !== undefined &&
+    moduleName(specifier) === "http"
+  ) {
+    return hubServerImport(node)
+      ? undefined
+      : `${file} may only import the named createServer from node:http`;
+  }
   if (node.type === "VariableDeclarator") {
     const { id, init } = node;
     return isNode(id) &&
@@ -444,6 +470,7 @@ function staticProblems(
   file: string,
   text: string,
   sourceType: "module" | "commonjs" | undefined,
+  allowHubServer: boolean,
 ): string[] {
   const parsed = parseSync(file, text, { range: true, sourceType });
   if (parsed.errors.length > 0 || !isNode(parsed.program))
@@ -454,7 +481,7 @@ function staticProblems(
   const problems = new Set<string>();
   renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
   walkAst(parsed.program, (node, parent) => {
-    const problem = problemAt(file, node, allowed);
+    const problem = problemAt(file, node, allowed, allowHubServer);
     if (problem !== undefined) problems.add(problem);
     if (isComputedReach(node) || isUnreadableValue(node, parent))
       problems.add(reachMessage(file));
@@ -548,13 +575,16 @@ function fileProblems(
   if (file === "package.json") return [...problems, ...manifest.problems];
   if (!/\.(c|m)?js$/.test(file)) return problems;
   const sourceType = file.endsWith(".js") ? manifest.sourceType : undefined;
-  problems.push(...importProblems(file, text));
-  problems.push(...staticProblems(file, text, sourceType));
+  const allowHubServer =
+    options.expectedPackage === "@jig/hub" && manifest.name === "@jig/hub";
+  problems.push(...importProblems(file, text, allowHubServer));
+  problems.push(...staticProblems(file, text, sourceType, allowHubServer));
   return problems;
 }
 
 function checkManifest(text: string): {
   problems: string[];
+  name?: string | undefined;
   sourceType?: "module" | "commonjs" | undefined;
 } {
   let manifest: unknown;
@@ -575,15 +605,23 @@ function checkManifest(text: string): {
     manifest.type === "module" || manifest.type === "commonjs"
       ? manifest.type
       : undefined;
-  return { problems, sourceType };
+  const name = typeof manifest.name === "string" ? manifest.name : undefined;
+  return { problems, sourceType, name };
 }
 
-function importProblems(file: string, text: string): string[] {
+function importProblems(
+  file: string,
+  text: string,
+  allowHubServer: boolean,
+): string[] {
   const problems: string[] = [];
   for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
     text.replace(/^#!.*/, ""),
   )) {
-    if (!isAllowed(entry.path))
+    if (
+      !isAllowed(entry.path) &&
+      !(allowHubServer && moduleName(entry.path) === "http")
+    )
       problems.push(
         `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
       );

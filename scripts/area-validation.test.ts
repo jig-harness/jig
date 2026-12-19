@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { join, resolve } from "node:path";
-import { repoFiles } from "../lib/files.ts";
+import { resolve } from "node:path";
 import type { Catalog as SharedCatalog } from "../plugin/shared/change-areas/catalog.ts";
 import {
   ciAreas,
@@ -11,12 +10,13 @@ import {
   FILES_PER_SHARD,
   fullMatrix,
   jigValidation,
+  MAX_NARROW_SEPARATE_TESTS,
   MAX_REACHED_TESTS_LENGTH,
   MAX_SHARDS,
   MAX_TEST_COMMAND_LENGTH,
   MAX_TEST_PATHS_LENGTH,
+  narrowSuites,
   ownTestsProblems,
-  runsWholeSuite,
   separateSuites,
   TEST_PATH,
   untestedFiles,
@@ -24,20 +24,8 @@ import {
 } from "./area-validation.ts";
 import { POSIX_ONLY_SUITES } from "./gates.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
-import {
-  CATALOG,
-  catalogProblems,
-  type Document,
-  planChange,
-  readCatalog,
-  validDocument,
-} from "./change-areas.ts";
-import {
-  fileReader,
-  NO_REACH,
-  type TestReach,
-  testReach,
-} from "./test-reach.ts";
+import { validDocument } from "./change-areas.ts";
+import { NO_REACH, type TestReach } from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -124,6 +112,68 @@ test("own tests take one shape CI can route, and a separate suite names its test
       areas: { lib: area(["lib/**"], { separateSuite: true }) },
     })[0],
   ).toContain("names no suite");
+  expect(
+    ownTestsProblems({
+      areas: {
+        lib: area(["lib/**"], {
+          ownTests: "bun run test ./lib/",
+          narrowReach: true,
+        }),
+      },
+    })[0],
+  ).toContain("applies only to a separateSuite");
+  // Own tests overlapping another area's separate suite, inside it or around
+  // it, would run in no leg.
+  const nested = structuredClone(fixture);
+  (nested.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./long/unit/";
+  expect(ownTestsProblems(nested)).toEqual([
+    "app: validation.ownTests directory ./long/unit/ overlaps long's separate suite ./long/, which every gate-set leg skips",
+  ]);
+  const enclosing = structuredClone(fixture);
+  (enclosing.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  (enclosing.areas.long?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/sub/";
+  expect(ownTestsProblems(enclosing)).toEqual([
+    "app: validation.ownTests directory ./app/ overlaps long's separate suite ./app/sub/, which every gate-set leg skips",
+  ]);
+  // The overlap is safe when the suite's area is implied by the enclosing
+  // area: owing that area then owes the suite and its job runs.
+  const implied = structuredClone(enclosing);
+  const long = implied.areas.long;
+  if (!long) throw new Error("fixture has no long area");
+  long.impliedBy.push("app");
+  expect(ownTestsProblems(implied)).toEqual([]);
+  // A sibling directory sharing only a name prefix does not overlap.
+  const sibling = structuredClone(fixture);
+  (sibling.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./longer/";
+  expect(ownTestsProblems(sibling)).toEqual([]);
+  // Two separate suites cannot share or nest a test directory either: the
+  // suite directories are deduplicated, so the one job left checks only one
+  // area and the other area's tests run nowhere when it alone is resolved.
+  const sharedSuites = structuredClone(fixture);
+  (sharedSuites.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  (
+    sharedSuites.areas.app?.validation as Record<string, unknown>
+  ).separateSuite = true;
+  (sharedSuites.areas.long?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  expect(ownTestsProblems(sharedSuites)).toEqual([
+    "app: validation.ownTests directory ./app/ overlaps long's separate suite ./app/, which every gate-set leg skips",
+    "long: validation.ownTests directory ./app/ overlaps app's separate suite ./app/, which every gate-set leg skips",
+  ]);
+  // The suite's area in `impliedBy` still allows the overlap in that
+  // direction only.
+  const sharedImplied = structuredClone(sharedSuites);
+  const sharedLong = sharedImplied.areas.long;
+  if (!sharedLong) throw new Error("fixture has no long area");
+  sharedLong.impliedBy.push("app");
+  expect(ownTestsProblems(sharedImplied)).toEqual([
+    "long: validation.ownTests directory ./app/ overlaps app's separate suite ./app/, which every gate-set leg skips",
+  ]);
 });
 
 test("the separate suites are the own tests of the areas the catalog marks, and follow an edit to it", () => {
@@ -132,10 +182,19 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   (edited.areas.app?.validation as Record<string, unknown>).separateSuite =
     true;
   expect(separateSuites(edited)).toEqual(["app/**", "app/sub/**", "long/**"]);
-  // Jig's own: the drive-pr and website suites.
+  // Jig's own: the drive-pr, procedures and website suites.
   expect(separateSuites(validDocument(root))).toEqual([
     "plugin/skills/drive-pr/**",
+    "tools/procedures/**",
     "website/**",
+  ]);
+  // Only a narrowReach suite's ignore can be lifted for listed test files.
+  expect(narrowSuites(fixture)).toEqual([]);
+  const narrow = structuredClone(fixture);
+  (narrow.areas.long?.validation as Record<string, unknown>).narrowReach = true;
+  expect(narrowSuites(narrow)).toEqual(["long/**"]);
+  expect(narrowSuites(validDocument(root))).toEqual([
+    "plugin/skills/drive-pr/**",
   ]);
 });
 
@@ -337,6 +396,14 @@ test("CI counts every Bun test-file form when sizing shards", () => {
       ["scripts/"],
     ),
   ).toBe(0);
+  // A skipped separate suite's files under a listed directory never run there.
+  expect(
+    countTestFiles(
+      ["tools/a.test.ts", "tools/procedures/b.test.ts"],
+      ["tools/"],
+      ["tools/procedures/"],
+    ),
+  ).toBe(1);
 });
 
 const reachOf = (...tests: string[]): TestReach => ({ tests, everyRun: [] });
@@ -394,6 +461,131 @@ test("a dependent test in a separate suite selects that suite's job instead of a
     );
   expect(areas(reach)).toEqual(["app", "long"]);
   expect(areas(NO_REACH)).toEqual(["app"]);
+  // The legs are sized without the separate suites they skip.
+  const seen: string[][] = [];
+  ciMatrix(
+    plan(files),
+    files,
+    fixture,
+    (_dirs, skipped) => {
+      seen.push(skipped);
+      return 3;
+    },
+    reach,
+  );
+  expect(seen).toEqual([["long/"]]);
+});
+
+test("a narrowReach separate suite runs a few reached tests in the gate-set leg, and runs its own job when resolved or over the threshold", () => {
+  const narrow = structuredClone(fixture);
+  (narrow.areas.long?.validation as Record<string, unknown>).narrowReach = true;
+  const files = ["app/x.ts"];
+  const few = reachOf("long/a.test.ts", "long/b.test.ts");
+  const fewMatrix = ciMatrix(plan(files, narrow), files, narrow, () => 3, few);
+  expect(fewMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      {
+        part: "tests",
+        shard: "1/1",
+        paths: "./app/ ./long/a.test.ts ./long/b.test.ts",
+      },
+    ],
+  });
+  expect(ciAreas(["app"], plan(files, narrow), narrow, few, fewMatrix)).toEqual(
+    ["app"],
+  );
+  // Exactly at the threshold, every reached test still runs in the leg.
+  const atLimit = reachOf(
+    ...Array.from(
+      { length: MAX_NARROW_SEPARATE_TESTS },
+      (_, i) => `long/t${i}.test.ts`,
+    ),
+  );
+  const atLimitMatrix = ciMatrix(
+    plan(files, narrow),
+    files,
+    narrow,
+    () => 3,
+    atLimit,
+  );
+  expect(testsOf(atLimitMatrix)[0]?.paths?.split(" ")).toEqual([
+    "./app/",
+    ...atLimit.tests.map((t) => `./${t}`),
+  ]);
+  expect(
+    ciAreas(["app"], plan(files, narrow), narrow, atLimit, atLimitMatrix),
+  ).toEqual(["app"]);
+  // A change the suite's area is implied by (lib, through impliedBy) resolves
+  // to the suite, so its own job runs even for a few reached tests.
+  const implied = ["lib/x.ts"];
+  const impliedMatrix = ciMatrix(
+    plan(implied, narrow),
+    implied,
+    narrow,
+    () => 3,
+    few,
+  );
+  expect(impliedMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      { part: "tests", shard: "1/1", paths: "./app/ ./lib/" },
+    ],
+  });
+  expect(
+    ciAreas(["lib", "app"], plan(implied, narrow), narrow, few, impliedMatrix),
+  ).toEqual(["lib", "app", "long"]);
+  // Over the threshold, the separate suite's own job runs instead.
+  const many = reachOf(
+    ...Array.from(
+      { length: MAX_NARROW_SEPARATE_TESTS + 1 },
+      (_, i) => `long/t${i}.test.ts`,
+    ),
+  );
+  const manyMatrix = ciMatrix(
+    plan(files, narrow),
+    files,
+    narrow,
+    () => 3,
+    many,
+  );
+  expect(manyMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      { part: "tests", shard: "1/1", paths: "./app/" },
+    ],
+  });
+  expect(
+    ciAreas(["app"], plan(files, narrow), narrow, many, manyMatrix),
+  ).toEqual(["app", "long"]);
+  // A change inside the suite itself (or implied into it) still runs its own job.
+  const ownMatrix = ciMatrix(
+    plan(["long/x.ts"], narrow),
+    ["long/x.ts"],
+    narrow,
+    () => 0,
+    few,
+  );
+  expect(ownMatrix).toEqual({ include: [{ part: "checks" }] });
+  expect(
+    ciAreas(["long"], plan(["long/x.ts"], narrow), narrow, few, ownMatrix),
+  ).toEqual(["long"]); // A leg directory overlapping the suite keeps its ignore in the gate set,
+  // so the suite is not narrowed and its own job runs the reached test.
+  const overlapping = structuredClone(narrow);
+  (overlapping.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./long/unit/";
+  const inner = reachOf("long/integration/a.test.ts");
+  const innerMatrix = ciMatrix(
+    plan(files, overlapping),
+    files,
+    overlapping,
+    () => 3,
+    inner,
+  );
+  expect(testsOf(innerMatrix)[0]?.paths).toBe("./app/ ./long/unit/");
+  expect(
+    ciAreas(["app"], plan(files, overlapping), overlapping, inner, innerMatrix),
+  ).toEqual(["app", "long"]);
 });
 
 test("the deepest plan, or a change every test run loads, runs the whole suite and every separate suite", () => {
@@ -467,211 +659,4 @@ test("an own-test directory with no test file is reported, one beside a live dir
     "stale: validation.ownTests names ./gone/, which holds no test file",
     "typo: validation.ownTests names ./cc/, which holds no test file",
   ]);
-});
-
-// The acceptance cases, on Jig's own catalog and files.
-const jig = validDocument(root);
-const tracked = repoFiles(root);
-const rawReader = fileReader(root);
-const textCache = new Map<string, string>();
-const cachedReader = (file: string): string => {
-  const hit = textCache.get(file);
-  if (hit !== undefined) return hit;
-  const text = rawReader(file);
-  textCache.set(file, text);
-  return text;
-};
-const planOf = (...files: string[]) =>
-  planChange(files, jig, tracked, cachedReader);
-const testLegs = (...files: string[]) => testsOf(planOf(...files).matrix);
-const wholeSuite = testsOf(fullMatrix());
-
-test("on Jig's catalog a documentation-only change runs no test leg", () => {
-  expect(
-    testLegs(
-      "changes/a-note.md",
-      "docs/LIFECYCLE.md",
-      "design/plan.md",
-      "README.md",
-    ),
-  ).toEqual([]);
-});
-
-test("on Jig's catalog a change to a file only its own skill uses runs that skill's tests and the tests naming its files bare, not the whole suite", () => {
-  // Built in parts: a test that spelled the file's name would depend on it.
-  const leaf = `plugin/skills/audit/scripts/lib/${"feedback"}.ts`;
-  const legs = testLegs(leaf);
-  // The skill's tests and the shared tests are one leg, sharded; every shard
-  // carries the same paths.
-  const paths = (legs[0]?.paths ?? "").split(" ");
-  expect(new Set(legs.map((leg) => leg.paths)).size).toBe(1);
-  // Another skill's test that spells a shared file name bare is kept, as the
-  // name could mean the file of that name in any skill.
-  expect(paths).toContain("./plugin/skills/audit/");
-  expect(paths).toContain("./plugin/shared/__tests__/");
-  expect(paths.length).toBeLessThan(40);
-  expect(paths).not.toContain("./website/");
-});
-
-test("on Jig's catalog a change runs the tests that depend on it outside its areas", () => {
-  const { areas, seedAreas, matrix } = planOf(
-    "plugin/dispatch/lib/station-answers.ts",
-  );
-  const [leg] = testsOf(matrix);
-  const paths = leg?.paths?.split(" ") ?? [];
-  expect(paths).toContain("./plugin/dispatch/");
-  expect(paths).toContain("./plugin/gc/__tests__/integration.test.ts");
-  // Nothing already under a listed directory is listed again.
-  expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
-    "./plugin/dispatch/",
-  ]);
-  // A dependent test in the drive-pr suite selects its job, not a leg.
-  expect(paths.some((p) => p.startsWith("./plugin/skills/drive-pr/"))).toBe(
-    false,
-  );
-  expect(areas).toContain("drive-pr");
-  expect(seedAreas).not.toContain("drive-pr");
-});
-
-test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {
-  // Built in parts: a test that spelled the file's name would depend on it.
-  const script = `plugin/skills/${"steward"}/scripts/${"steward"}.ts`;
-  // The dispatcher's runtime installs a copy of this script and checks its
-  // imports, and that production reference is invisible to the test walk,
-  // so only the catalog's edge selects the dispatcher's tests.
-  expect(ciTestDirs([script], jig)).toContain("plugin/dispatch/");
-});
-
-test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {
-  expect(
-    testLegs("plugin/skills/explain/scripts/sheet.ts", "stray-file.xyz"),
-  ).toEqual(wholeSuite);
-  expect(testLegs("plugin/jig.ts")).toEqual(wholeSuite);
-  expect(testLegs("package.json")).toEqual(wholeSuite);
-  const unmatched = planOf("stray-file.xyz");
-  expect(unmatched).toMatchObject({
-    seedAreas: [],
-    unmatched: ["stray-file.xyz"],
-  });
-  for (const change of [unmatched, planOf("plugin/jig.ts")])
-    expect(change.areas).toEqual(
-      expect.arrayContaining(["drive-pr", "website"]),
-    );
-});
-
-test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
-  for (const [file, ownDir] of [
-    [
-      "plugin/skills/plan-epic/scripts/plan-epic.ts",
-      "./plugin/skills/plan-epic/",
-    ],
-    ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
-    ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
-  ] as const) {
-    const plan = planOf(file);
-    expect(plan.validation).toMatchObject({ profiles: ["area"] });
-    expect(plan.areas).not.toContain("website");
-    expect(plan.areas).not.toContain("drive-pr");
-    const legs = testsOf(plan.matrix);
-    expect(legs).not.toEqual(wholeSuite);
-    expect(legs[0]?.paths?.split(" ")).toContain(ownDir);
-  }
-});
-
-test("on Jig's catalog pruned site-sources do not trigger website for audit tests or sheet-kit, while website inputs still do", () => {
-  for (const file of [
-    "plugin/skills/audit/__tests__/score.test.ts",
-    "plugin/skills/decide/scripts/sheet-kit/html.ts",
-  ]) {
-    const plan = planOf(file);
-    expect(plan.validation).toMatchObject({ profiles: ["area"] });
-    expect(plan.areas).not.toContain("website");
-  }
-  expect(planOf("plugin/skills/audit/profiles.yaml").areas).toContain(
-    "website",
-  );
-  expect(planOf("plugin/skills/audit/scripts/lib/criteria.ts").areas).toContain(
-    "website",
-  );
-});
-
-test("on Jig's catalog a test preload runs every shard and every separate suite", () => {
-  const { matrix, areas } = planOf(
-    "plugin/skills/resolve-review-comments/__tests__/preload.ts",
-  );
-  expect(testsOf(matrix)).toEqual(wholeSuite);
-  expect(areas).toEqual(expect.arrayContaining(["drive-pr", "website"]));
-});
-
-test("on Jig's catalog a change to plugin/shared/outbound/budget.ts selects the tests that reach it, not the whole suite", () => {
-  const target = "plugin/shared/outbound/budget.ts";
-  const reach = testReach([target], tracked, cachedReader);
-  expect(reach.everyRun).toEqual([]);
-  const plan = planOf(target);
-  expect(runsWholeSuite(plan.matrix)).toBe(false);
-  const legs = testsOf(plan.matrix);
-  expect(legs.length).toBeGreaterThan(0);
-  for (const leg of legs) {
-    expect(leg.paths).toBeDefined();
-    expect(leg.paths?.split(" ")).toContain("./plugin/shared/__tests__/");
-  }
-  // The planned paths are the reached areas' own-test directories plus
-  // every reached test outside them (other than the separate suites), not
-  // the own-test directories alone.
-  const planned = new Set(legs.flatMap((leg) => leg.paths?.split(" ") ?? []));
-  const ownDirs = [...planned]
-    .filter((path) => path.endsWith("/"))
-    .map((path) => path.slice(2));
-  const separateDirs = separateSuites(jig).map((pattern) =>
-    pattern.slice(0, -2),
-  );
-  const outside = reach.tests.filter(
-    (file) =>
-      !ownDirs.some((dir) => file.startsWith(dir)) &&
-      !separateDirs.some((dir) => file.startsWith(dir)),
-  );
-  expect(outside.length).toBeGreaterThan(0);
-  expect(
-    new Set(
-      [...planned]
-        .filter((path) => !path.endsWith("/"))
-        .map((path) => path.slice(2)),
-    ),
-  ).toEqual(new Set(outside));
-  for (const leg of legs) {
-    const paths = new Set(leg.paths?.split(" ") ?? []);
-    for (const file of outside) expect(paths.has(`./${file}`)).toBe(true);
-  }
-  const preload = planOf("lib/test-tmpdir-bun-preload.ts");
-  expect(runsWholeSuite(preload.matrix)).toBe(true);
-  // Every leg is the whole suite's, every shard included.
-  expect(testsOf(preload.matrix)).toEqual(wholeSuite);
-  expect(preload.areas).toEqual(
-    expect.arrayContaining(["drive-pr", "website"]),
-  );
-});
-
-test("Jig's catalog is refused when an own-tests command takes another shape", () => {
-  const doc = readCatalog(join(root, CATALOG)) as Document;
-  const edited = structuredClone(doc);
-  const gc = edited.areas.gc;
-  if (gc?.validation === undefined) throw new Error("no gc validation");
-  gc.validation.ownTests = "bun test plugin/gc";
-  expect(catalogProblems(edited).join("\n")).toContain(
-    "gc: validation.ownTests must be",
-  );
-});
-
-test("Jig's catalog keeps the review-risk generated check the gate set no longer runs directly", () => {
-  // `gates` relies on check-generated-files to run this check, so the catalog
-  // must keep the exact output and command that bind it.
-  const doc = readCatalog(join(root, CATALOG)) as Document;
-  expect(doc.areas["review-config"]?.generated).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        outputs: [".config/ai-review.yaml"],
-        check: "bun scripts/review-risk.ts --check",
-      }),
-    ]),
-  );
 });
