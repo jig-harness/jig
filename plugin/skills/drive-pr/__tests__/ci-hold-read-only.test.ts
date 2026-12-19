@@ -23,7 +23,7 @@ import { ledgerFromState, renderLedger } from "../scripts/lib/state/ledger.ts";
 import { cloneId } from "../scripts/lib/state/ledger-mirror.ts";
 import { worktreePathKey } from "../scripts/lib/state/actor.ts";
 import { thisHost } from "../../../shared/liveness.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 
 it("read-only doctor leaves a released record and running ledger untouched without attempting settlement", () => {
   const root = mkdtempSync(join(tmpdir(), "ci-hold-read-only-"));

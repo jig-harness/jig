@@ -3,13 +3,13 @@ import { coalesce } from "../../../shared/outbound/coalesce.ts";
 import type {
   DispatchRawIssue,
   DispatchSource,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import {
   dispatchScopeFailure,
   recordDispatchScopeFailure,
-} from "../../../skills/do-item/scripts/lib/tracker/dispatch-shared.ts";
+} from "../../../shared/tracker/dispatch-shared.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
-import { isUnavailable } from "../../../skills/do-item/scripts/lib/tracker/unavailable.ts";
+import { isUnavailable } from "../../../shared/tracker/unavailable.ts";
 import { ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";
 

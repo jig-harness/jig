@@ -172,7 +172,7 @@ export interface LaunchRecord extends RoutineFields, RelaunchFields {
   token: string;
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
-  provider?: import("./provider-environment.ts").ProviderRecord;
+  provider?: import("../../shared/machine-file/provider-environment.ts").ProviderRecord;
   /** The credential-command variable names the machine file named when this launch was admitted. They are names, never values, and let the wrapper withhold the same names if the file changes before it starts. */
   credentialEnv?: string[];
   action: LaunchAction;
@@ -232,7 +232,7 @@ export interface LaunchRecord extends RoutineFields, RelaunchFields {
   model: string | null;
   effort: string | null;
   /** For a pickup: the derived complexity tier it was admitted under, preserved for relaunches and steward resumes. */
-  tier?: import("./account-tiers.ts").Tier;
+  tier?: import("../../shared/machine-file/tiers.ts").Tier;
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];

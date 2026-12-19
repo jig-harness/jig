@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
 import { gitHub, oneIssue } from "./github-fixtures.ts";
 import { issue, jira, routes } from "./jira-fixtures.ts";
 

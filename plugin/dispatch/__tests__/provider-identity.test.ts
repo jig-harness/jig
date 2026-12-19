@@ -9,7 +9,7 @@ import {
 } from "../../skills/drive-pr/scripts/lib/identity.ts";
 import { checkIdentity } from "../lib/accounts.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 
 function router(identity?: string): MachineAccount {
   const credential = "op://Jig/router/credential";

@@ -18,7 +18,7 @@ import {
   runsWholeSuite,
   TEST_PATH,
 } from "../../../scripts/area-validation.ts";
-import { deepestProfile } from "../../../plugin/skills/change-areas/scripts/lib/catalog.ts";
+import { deepestProfile } from "../../../plugin/shared/change-areas/catalog.ts";
 import type { EvidenceReader, ReaderResult } from "../readers.ts";
 import { type Routing, routingOf } from "./routing.ts";
 import { Ownership } from "./routing-ownership.ts";

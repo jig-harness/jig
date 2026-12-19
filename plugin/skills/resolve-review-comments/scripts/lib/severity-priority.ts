@@ -11,7 +11,10 @@
  * floor: a priority already more urgent stays, a weaker one (or none) is
  * raised to it, and nothing is ever lowered.
  */
-import { CANONICAL_SEVERITIES, SEVERITY_UNKNOWN } from "./ladder.ts";
+import {
+  CANONICAL_SEVERITIES,
+  SEVERITY_UNKNOWN,
+} from "../../../../shared/review-threads/ladder.ts";
 
 /**
  * The priority each severity token files at. A blocker is urgent, since

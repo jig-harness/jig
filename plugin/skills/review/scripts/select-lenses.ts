@@ -18,39 +18,30 @@
  * nothing.
  */
 import { formatJson } from "../../../shared/json-out.ts";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import {
-  dirname,
-  isAbsolute,
-  join,
-  posix,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot, readConfig } from "../../../shared/consumer.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import { DiffError, diffLines } from "./diff-lines.ts";
+import { allLenses } from "../../../shared/review-lenses/lens-config-check.ts";
+import {
+  DiffError,
+  diffLines,
+} from "../../../shared/review-lenses/diff-lines.ts";
 import { EffectiveDiffError, nulSeparated } from "./effective-diff.ts";
 import {
   isLensFileName,
-  type Lens,
   LensConfigError,
-  readLensDir,
-} from "./lens-file.ts";
+} from "../../../shared/review-lenses/lens-file.ts";
 import {
-  type LensConfig,
   parseLensConfig,
   proposedLens,
   renderSelection,
   requireKnownIds,
   type Selection,
   selectLens,
-} from "./lens-selection.ts";
+} from "../../../shared/review-lenses/lens-selection.ts";
 
-/** The seed lenses the plugin ships. */
-const SEED_DIR = join(import.meta.dir, "../lenses");
 const USAGE =
   "usage: select-lenses.ts <effective-files> <effective-diff> [--json] [--lens=<id>]...";
 
@@ -78,25 +69,6 @@ export function options(args: string[]): Options | null {
   };
 }
 
-function escapes(part: string): boolean {
-  return part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part);
-}
-
-/** The lens directory, which must stay inside the base snapshot. */
-function lensDir(root: string, dir: string): string {
-  const absolute = resolve(root, dir);
-  // A directory that does not exist yet is resolved from its nearest
-  // existing ancestor, so a link above it is followed like any other.
-  let existing = absolute;
-  while (!existsSync(existing)) existing = dirname(existing);
-  const real = resolve(realpathSync(existing), relative(existing, absolute));
-  if (isAbsolute(dir) || escapes(relative(realpathSync(root), real)))
-    throw new LensConfigError(
-      `review.lenses.dir must stay inside the repository: ${dir}`,
-    );
-  return absolute;
-}
-
 /** The changed paths that are lens files the base does not hold. */
 function proposed(
   root: string,
@@ -110,31 +82,6 @@ function proposed(
       isLensFileName(posix.basename(file)) &&
       !existsSync(join(root, file)),
   );
-}
-
-function allLenses(root: string, config: LensConfig): Lens[] {
-  const lenses = [
-    ...readLensDir(SEED_DIR, "seed"),
-    ...(config.dir === null
-      ? []
-      : readLensDir(lensDir(root, config.dir), "repository", root)),
-  ];
-  const seen = new Set<string>();
-  for (const lens of lenses) {
-    if (seen.has(lens.id))
-      throw new LensConfigError(`two lens files carry the id ${lens.id}`);
-    seen.add(lens.id);
-  }
-  return lenses;
-}
-
-/**
- * Refuse a `review.lenses` section that review would stop on: a malformed
- * entry, an unreadable lens file, or an id that names no lens.
- */
-export function checkLensConfig(root: string, review: unknown): void {
-  const config = parseLensConfig(isRecord(review) ? review.lenses : undefined);
-  requireKnownIds(allLenses(root, config), config, []);
 }
 
 export function select(opts: Options): Selection {

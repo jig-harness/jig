@@ -12,8 +12,8 @@ import {
   parseChangelogSection,
   type Resolved,
   resolve,
-} from "../scripts/config.ts";
-import { workingTree } from "../scripts/notes-dir.ts";
+} from "../../../shared/changelog/config.ts";
+import { workingTree } from "../../../shared/changelog/notes-dir.ts";
 
 /** What marks a CI job, which would change what the commands do. */
 const CI_MARKERS = [

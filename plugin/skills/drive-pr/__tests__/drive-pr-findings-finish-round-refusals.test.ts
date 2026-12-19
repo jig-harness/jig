@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { join } from "node:path";
 
-import { LEAVE_OPEN_MARKER } from "../scripts/lib/outcome.ts";
+import { LEAVE_OPEN_MARKER } from "../../../shared/drive/outcome.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 import { useDrivePrSuite } from "./drive-pr-harness.ts";

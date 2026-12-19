@@ -4,7 +4,7 @@ import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal
 import { checkedCoordinationListing } from "../tick-comments.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
-import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
+import { KILL_ESCALATE_MS } from "../../../shared/drive/proc.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import type { Failure } from "../../../shared/outcome.ts";
 import {

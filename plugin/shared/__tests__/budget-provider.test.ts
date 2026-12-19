@@ -8,13 +8,11 @@ import {
   providerAccountSpend,
   providerLine,
 } from "../../budget/provider-accounts.ts";
-import type { MachineAccount } from "../../dispatch/lib/machine-config.ts";
-import { providerIdentity } from "../../dispatch/lib/provider-account.ts";
+import type { MachineAccount } from "../machine-file/config.ts";
+import { providerIdentity } from "../machine-file/provider-account.ts";
 import { closeDatabase } from "../records/db.ts";
 import { reservePass, settlePass } from "../outbound/provider-budget.ts";
-import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
-import { withLedgerWriter } from "../outbound/ledger.ts";
-import { usageGate } from "../../dispatch/lib/usage-windows.ts";
+import { keepUsageReading } from "../machine-file/usage-windows.ts";
 import { currentMs, isoFromMs } from "../time.ts";
 import { dump } from "../yaml.ts";
 
@@ -226,34 +224,28 @@ const GO: MachineAccount = {
   },
 };
 
-/** Read the go account's windows once, as a launch's wrapper does, into the dispatch state at `root`. */
-async function readWindows(root: string, nowMs: number): Promise<string[]> {
+/** Keep the go account's windows as a launch's wrapper reads them, into the dispatch state at `root`. */
+function readWindows(root: string, nowMs: number): string[] {
   const at = (hours: number) => isoFromMs(nowMs + hours * 3_600_000);
   const resets = [at(2), at(30), at(300)];
-  await withLedgerWriter(
-    () => undefined,
-    () =>
-      usageGate(GO, "sk-go-budget-test-key", {
-        wallBackoffMs: 3_600_000,
-        nowMs,
-        root,
-        say: () => undefined,
-        governor: budgetGovernor(memoryBudgetStore()),
-        fetchImpl: (async () =>
-          new Response(
-            JSON.stringify({
-              usage: {
-                rolling: { status: "ok", percent: 42, resetsAt: resets[0] },
-                weekly: { status: "ok", percent: 61.5, resetsAt: resets[1] },
-                monthly: {
-                  status: "rate-limited",
-                  percent: 100,
-                  resetsAt: resets[2],
-                },
-              },
-            }),
-          )) as unknown as typeof fetch,
-      }),
+  keepUsageReading(
+    {
+      account: GO.name,
+      identity: GO.identity,
+      askedAt: isoFromMs(nowMs),
+      readAt: isoFromMs(nowMs),
+      windows: {
+        rolling: { status: "ok", percent: 42, resetsAt: resets[0] as string },
+        weekly: { status: "ok", percent: 61.5, resetsAt: resets[1] as string },
+        monthly: {
+          status: "rate-limited",
+          percent: 100,
+          resetsAt: resets[2] as string,
+        },
+      },
+      failure: null,
+    },
+    root,
   );
   return resets;
 }
@@ -263,7 +255,7 @@ test("an OpenCode Go account's line names each usage window's percent and reset"
   const path = join(root, "budget.sqlite");
   paths.push(path);
   const now = currentMs();
-  const [rolling, weekly, monthly] = await readWindows(root, now);
+  const [rolling, weekly, monthly] = readWindows(root, now);
   const [row] = providerAccountSpend([GO], now, path, root);
   expect(row?.usage).toMatchObject({
     readAt: isoFromMs(now),
@@ -304,7 +296,7 @@ test("jig budget --json carries an OpenCode Go account's usage windows", async (
       ],
     }),
   );
-  const [rolling] = await readWindows(
+  const [rolling] = readWindows(
     join(home, ".local", "state", "jig", "dispatch"),
     currentMs(),
   );

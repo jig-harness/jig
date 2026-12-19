@@ -6,13 +6,13 @@
 // each format (lint-keep-a-changelog.ts, lint-common-changelog.ts) and the
 // command (lint.ts).
 import { Defect } from "../../../shared/errors.ts";
-import { heading } from "./markdown-blocks.ts";
+import { heading } from "../../../shared/changelog/markdown-blocks.ts";
 import {
   type Block,
   type Inline,
   parseBlocks,
   plain,
-} from "./markdown-tree.ts";
+} from "../../../shared/changelog/markdown-tree.ts";
 import { headingLines, locate } from "./source-lines.ts";
 import { isCalendarDate } from "../../../shared/time.ts";
 

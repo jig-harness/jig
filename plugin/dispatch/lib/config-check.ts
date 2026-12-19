@@ -24,10 +24,10 @@ import {
   ok,
   type Outcome,
 } from "../../shared/outcome.ts";
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
-import { facetsOf } from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import { checkFacetValue } from "../../skills/do-item/scripts/lib/tracker/facets/tracker.ts";
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
+import { facetsOf } from "../../shared/tracker/config.ts";
+import { checkFacetValue } from "../../shared/tracker/facets/tracker.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   CONFIGURATION_FILE,
   catalogMissing,
@@ -36,7 +36,7 @@ import {
   trackerRefusal,
 } from "./configuration-refusals.ts";
 import { readSection } from "./section.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import { configuredCatalog, repositoryPath } from "./sources/contention.ts";
 import { failureText } from "../../shared/failure-text.ts";
 

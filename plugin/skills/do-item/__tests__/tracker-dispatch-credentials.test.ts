@@ -4,9 +4,9 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   cliTransport,
   httpTransport,
-} from "../scripts/lib/tracker/linear-transport.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+} from "../../../shared/tracker/linear-transport.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 
 it("keeps opaque CLI snapshots in memory and permits persistent token-backed snapshots", () => {
   const source = (transport: ReturnType<typeof cliTransport>) =>
@@ -22,7 +22,7 @@ it("keeps opaque CLI snapshots in memory and permits persistent token-backed sna
 it("shares an opaque CLI credential within a process and never across CLI sessions", () => {
   const module = join(
     import.meta.dir,
-    "../scripts/lib/tracker/linear-transport.ts",
+    "../../../shared/tracker/linear-transport.ts",
   );
   const code = `import {cliTransport,httpTransport,defaultTransport,dispatchCredential} from ${JSON.stringify(module)};
     const governor={admit(){},observe(){}};

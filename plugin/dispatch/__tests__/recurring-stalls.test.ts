@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReflection } from "../../skills/reflect/scripts/lib/settings.ts";
+import { parseReflection } from "../../shared/reflection/settings.ts";
 import { writeRecord } from "../lib/launches.ts";
 import { type OutcomeClass, writeRow } from "../lib/log.ts";
 import { recurringClasses } from "../lib/recurring.ts";

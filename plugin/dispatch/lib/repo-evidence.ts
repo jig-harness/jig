@@ -4,7 +4,7 @@
  * change-area catalog, the pickup holds and the items' priorities, each from
  * a read the tick makes anyway. Nothing here asks the forge or the tracker.
  */
-import type { ChangeAreaCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import type { ListedPr } from "./forge.ts";
 import type { LinePriority } from "./line-evidence-contract.ts";
 import type { OverlapFacts } from "./overlap-observe.ts";

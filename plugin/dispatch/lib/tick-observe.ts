@@ -49,8 +49,8 @@
  * tick still plans on what it read, writes its receipt and lets its locks
  * go in time; the next tick reads the rest.
  */
-import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { IssueKeys } from "../../shared/tracker/keys.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { heldPullRequests } from "./actions/labels.ts";
 import { type BoardRead, observeBoard, unstartedBoard } from "./board.ts";
 import type { Contention } from "./contention.ts";
@@ -77,14 +77,14 @@ import {
   followupCommandOn,
   readSection,
 } from "./section.ts";
-import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { branchPattern } from "../../shared/pickup/dispatch-section.ts";
 import { type PhaseTimer, settled } from "./phase-timer.ts";
 import {
   type RepoReflection,
   repositoryReflection,
 } from "./reflection-route.ts";
 import { observeWalls } from "./session-walls.ts";
-import { withheldNames } from "./credential-env.ts";
+import { withheldNames } from "../../shared/machine-file/credential-env.ts";
 import {
   type DriveClaims,
   heldElsewhere,

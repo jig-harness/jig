@@ -12,7 +12,10 @@ import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { earlierRef, landingOf } from "../scripts/lib/earlier-base.ts";
+import {
+  earlierRef,
+  landingOf,
+} from "../../../shared/conflicts/earlier-base.ts";
 import { type Run, Scratch } from "./scratch.ts";
 
 /**

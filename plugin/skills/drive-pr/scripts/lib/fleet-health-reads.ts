@@ -27,7 +27,7 @@ import {
   createConditionalCache,
   ghCacheDir,
 } from "../../../../shared/gh-conditional.ts";
-import * as proc from "./proc.ts";
+import * as proc from "../../../../shared/drive/proc.ts";
 
 /** How many pages the directory holds before pruning, and how many pruning keeps. */
 export const FLEET_HEALTH_ENTRIES = { max: 2048, keep: 1536 };

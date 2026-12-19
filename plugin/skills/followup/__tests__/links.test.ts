@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { referencingKeys } from "../scripts/lib/work-links.ts";
-import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
-import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
+import { trackerConfigFrom } from "../../../shared/tracker/config.ts";
+import { issueKeysOf } from "../../../shared/tracker/keys.ts";
 import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
 import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";

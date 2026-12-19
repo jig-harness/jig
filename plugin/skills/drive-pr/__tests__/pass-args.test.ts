@@ -22,7 +22,7 @@ import {
   withPassArgs,
 } from "../scripts/lib/pass-args.ts";
 import { passCommand } from "../scripts/lib/pass-command.ts";
-import { refusedCodexPassArgs } from "../scripts/lib/codex-pass-args.ts";
+import { refusedCodexPassArgs } from "../../../shared/drive/codex-pass-args.ts";
 
 const BYPASS = ["--permission-mode", "bypassPermissions"];
 const PASS = ["claude", "--model", "sonnet", "-p", "/jig:drive-pr 7"];

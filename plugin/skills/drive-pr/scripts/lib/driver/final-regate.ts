@@ -1,6 +1,6 @@
 /** Read the converged round's final status with the gate's view, and bound the re-gates its disagreements take. */
 import type { DriveRoundContext } from "./round-context.ts";
-import type { RunResult } from "../proc.ts";
+import type { RunResult } from "../../../../../shared/drive/proc.ts";
 import { childFailureDetail, stopFinalCi } from "./failure-stop.ts";
 
 /** The forwarded flags that only pace `drive-status.ts`'s polling, each with its value. */

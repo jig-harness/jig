@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker, MARKER } from "../lib/followup-marker.ts";
 import { type LaunchRecord, readRecord, writeRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";

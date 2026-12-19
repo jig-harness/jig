@@ -3,8 +3,13 @@
  * audit judges the repository's file alone, but the skills on this machine,
  * and `trackerCheck`, also read the user file and the environment.
  */
-import { readMachineConfig } from "../../../../dispatch/lib/machine-config.ts";
-import { briefProfileProblem } from "../../../../dispatch/lib/worker-profiles.ts";
+import { dirname, join } from "node:path";
+import { swallow } from "../../../../shared/errors.ts";
+import {
+  machineFilePath,
+  readMachineFile,
+} from "../../../../shared/machine-file/config.ts";
+import { briefProfileProblem } from "../../../../shared/machine-file/worker-profiles.ts";
 import {
   ENV_PREFIX,
   isMapping as isRecord,
@@ -12,8 +17,8 @@ import {
   userConfigPath,
   userLayerEnabled,
 } from "../../../../shared/config-layers.ts";
-import { codexPassArgsProblem } from "../../../drive-pr/scripts/lib/codex-pass-args.ts";
-import { passArgsProblem } from "../../../drive-pr/scripts/lib/overlay.ts";
+import { codexPassArgsProblem } from "../../../../shared/drive/codex-pass-args.ts";
+import { passArgsProblem } from "../../../../shared/drive/overlay.ts";
 import { at, type Finding, type Schema } from "./schema.ts";
 
 type Config = Record<string, unknown>;
@@ -53,6 +58,33 @@ function hostSettingProblems(user: Config): string[] {
   });
 }
 
+/** Whether this machine's local override file sets worker roles, which the audit does not apply. */
+function localOverrideSetsWorkers(): boolean {
+  try {
+    const local = readConfigFile(
+      join(dirname(machineFilePath()), "dispatch.local.yaml"),
+    );
+    return local !== null && local.workers !== undefined;
+  } catch (error) {
+    // The dispatcher reports an override it cannot read.
+    swallow(error, "dispatch.local.yaml unreadable; override not checked");
+    return false;
+  }
+}
+
+/** The finding for a local override the audit cannot apply, if this machine has one. */
+function overrideFindings(): Finding[] {
+  if (!localOverrideSetsWorkers()) return [];
+  return [
+    {
+      id: "fact:worker-profile-override-unchecked",
+      severity: "info",
+      message:
+        "this machine's dispatch.local.yaml sets worker roles: the audit checks brief profiles in the base file only, and a profile the override selects is checked when a worker command runs",
+    },
+  ];
+}
+
 /**
  * The facts about this machine's layers: a user file that cannot be read,
  * that sets a field only a repository may, or that holds a host setting a
@@ -86,10 +118,8 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
       severity: "warning",
       message: `this machine's ${path}: ${problem}, and a drive here stops on it`,
     });
-  const dispatch = readMachineConfig();
-  const dispatchProblem = !dispatch.ok
-    ? dispatch.failure.reason
-    : dispatch.value?.localProblem;
+  const dispatch = readMachineFile();
+  const dispatchProblem = !dispatch.ok ? dispatch.failure.reason : undefined;
   if (dispatchProblem !== undefined)
     findings.push({
       id: "fact:dispatch-machine-config-invalid",
@@ -104,8 +134,9 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
     findings.push({
       id: "fact:worker-profile-invalid",
       severity: "warning",
-      message: `a worker brief profile on this machine cannot be read, so both worker commands refuse the role: ${profileProblem}`,
+      message: `a worker brief profile in this machine's base file cannot be read, so the worker commands refuse the role unless a local override replaces it: ${profileProblem}`,
     });
+  findings.push(...overrideFindings());
   const repository = new Set(leafFields(config));
   const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];
   if (filled.length > 0)

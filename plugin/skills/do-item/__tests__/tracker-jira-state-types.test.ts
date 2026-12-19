@@ -3,13 +3,11 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
-import { claimIssue, claimFromRefusal } from "../scripts/lib/claim.ts";
-import {
-  DEFAULT_VOCABULARY,
-  reconcileParentStatus,
-} from "../scripts/reconcile_parent_status.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
+import { claimIssue, claimFromRefusal } from "../../../shared/pickup/claim.ts";
+import { reconcileParentStatus } from "../scripts/reconcile_parent_status.ts";
+import { DEFAULT_VOCABULARY } from "../../../shared/pickup/epic-child.ts";
 import { issue, jira, page, routes, writes } from "./jira-fixtures.ts";
 
 const overlay = {

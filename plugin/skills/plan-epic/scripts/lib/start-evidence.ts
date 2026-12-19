@@ -6,28 +6,25 @@
  */
 
 import { consumerRoot, readConfig } from "../../../../shared/consumer.ts";
-import { baseBranch } from "../../../drive-pr/scripts/lib/overlay.ts";
-import { prPolicy } from "../../../drive-pr/scripts/lib/pr-policy.ts";
+import { baseBranch } from "../../../../shared/drive/overlay.ts";
+import { prPolicy } from "../../../../shared/drive/pr-policy.ts";
 import {
   readClaimMarker,
   readClaimOutcome,
-} from "../../../do-item/scripts/lib/claim-marker.ts";
-import { readLinkedPr } from "../../../do-item/scripts/lib/linked-pr.ts";
-import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../shared/pickup/claim-marker.ts";
+import { readLinkedPr } from "../../../../shared/pickup/linked-pr.ts";
+import { trackerConfigFrom } from "../../../../shared/tracker/config.ts";
 import {
   homeRepo,
   remoteUrl,
   repoFromRemote,
   slug,
-} from "../../../do-item/scripts/lib/tracker/github/refs.ts";
-import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOrNull } from "../../../do-item/scripts/lib/tracker/keys.ts";
-import type {
-  IssueComment,
-  Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/github/refs.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import { issueKeysOrNull } from "../../../../shared/tracker/keys.ts";
+import type { IssueComment, Tracker } from "../../../../shared/tracker/port.ts";
 import { trustedComment } from "./move-record.ts";
-import { forgeReads } from "../../../do-item/scripts/linked-pr.ts";
+import { forgeReads } from "../../../../shared/pickup/forge-reads.ts";
 
 /**
  * Why a child counts as started, or why that cannot be told; `null` when

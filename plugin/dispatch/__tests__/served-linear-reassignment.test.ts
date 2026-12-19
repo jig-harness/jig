@@ -1,10 +1,7 @@
 import { expect, it } from "bun:test";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
-import {
-  LinearApiError,
-  linearTracker,
-} from "../../skills/do-item/scripts/lib/tracker/linear.ts";
-import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
+import { LinearApiError, linearTracker } from "../../shared/tracker/linear.ts";
+import { parseTrackerConfig } from "../../shared/tracker/config.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { FakeLinear } from "./served-linear-fake.ts";

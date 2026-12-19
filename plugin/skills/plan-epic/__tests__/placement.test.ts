@@ -17,7 +17,7 @@ import {
   PLACED_HOLD_REASON,
 } from "../scripts/lib/placement.ts";
 import { checkPlan, parsePlan } from "../scripts/lib/plan.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import { recoverPlan } from "../scripts/lib/render.ts";
 import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
 import { initNotices, main } from "../scripts/plan-epic.ts";

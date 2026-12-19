@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { errnoCode, swallow } from "../../../../../shared/errors.ts";
 import { processTable } from "../../../../../shared/process-table.ts";
 import { currentMs } from "../../../../../shared/time.ts";
-import { KILL_ESCALATE_MS } from "./../proc.ts";
+import { KILL_ESCALATE_MS } from "../../../../../shared/drive/proc.ts";
 import {
   cgroupOf,
   comparableTicks,

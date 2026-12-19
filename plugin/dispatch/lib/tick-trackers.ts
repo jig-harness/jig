@@ -1,11 +1,11 @@
 /** Gather tracker queues before any repository derives its own pickups. */
-import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   type Tracker,
   type CanonicalState,
   workingStates,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { nativeQueueRequirements } from "../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
+} from "../../shared/tracker/port.ts";
+import { nativeQueueRequirements } from "../../shared/tracker/dispatch-source.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
 import {
@@ -14,11 +14,11 @@ import {
   slotTable,
   workerSlotsHeld,
 } from "./accounts.ts";
-import { serves } from "./account-stages.ts";
+import { serves } from "../../shared/machine-file/stages.ts";
 import { stageCapBlock } from "./account-stage-caps.ts";
 import { driversOf } from "./host-drivers.ts";
 import { pickupReads } from "./pickup-reads.ts";
-import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
 import { sharedView } from "./sources/served-reads.ts";
 import { allRecords, tickBound, type TickContext } from "./tick-context.ts";
 import { facetBound } from "./sources/tracker-facets.ts";

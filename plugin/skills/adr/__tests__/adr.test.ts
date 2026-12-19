@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gitIdentityEnv } from "../../drive-pr/scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { load } from "../../../shared/yaml.ts";
 import {
   adrConfig,

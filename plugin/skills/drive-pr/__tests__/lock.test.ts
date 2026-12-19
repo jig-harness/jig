@@ -14,7 +14,7 @@ import {
   createLock,
   LockAcquireTimeoutError,
 } from "../scripts/lib/state/lock.ts";
-import { runCliInProcess } from "../scripts/lib/cli.ts";
+import { runCliInProcess } from "../../../shared/drive/cli.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { lockNames, lockRow, putLock } from "./state-rows.ts";
 

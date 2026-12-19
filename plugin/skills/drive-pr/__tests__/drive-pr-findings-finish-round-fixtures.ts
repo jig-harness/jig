@@ -21,7 +21,7 @@ import {
   tmpRoot,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import { copyScratchWithOrigin } from "./scratch-repo-templates.ts";
+import { copyScratchWithOrigin } from "../../../shared/__tests__/scratch-repo-templates.ts";
 
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 

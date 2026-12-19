@@ -7,8 +7,8 @@
  * drift stop and the partial apply.
  */
 import { describe, expect, it } from "bun:test";
-import { adfToMarkdown } from "../../do-item/scripts/lib/tracker/jira/adf.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { adfToMarkdown } from "../../../shared/tracker/jira/adf.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import {
   DriftError,
   PartialApplyError,

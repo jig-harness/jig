@@ -22,15 +22,15 @@ import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
-import { banner } from "./banner.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
 import {
   loadChangelogConfig,
   type Resolved,
   resolve as resolveConfig,
-} from "./config.ts";
-import { ChangelogError } from "./errors.ts";
+} from "../../../shared/changelog/config.ts";
+import { ChangelogError } from "../../../shared/changelog/errors.ts";
 import { swallow } from "../../../shared/errors.ts";
-import type { FormatId } from "./formats.ts";
+import type { FormatId } from "../../../shared/changelog/formats.ts";
 import { lintCommonChangelog } from "./lint-common-changelog.ts";
 import { lintKeepAChangelog } from "./lint-keep-a-changelog.ts";
 import {
@@ -40,8 +40,11 @@ import {
   isSemver,
   readChangelog,
 } from "./lint-structure.ts";
-import { tryGit } from "./notes-dir.ts";
-import { currentVersion, type FileReader } from "./versions.ts";
+import { tryGit } from "../../../shared/changelog/notes-dir.ts";
+import {
+  currentVersion,
+  type FileReader,
+} from "../../../shared/changelog/versions.ts";
 
 type Env = Record<string, string | undefined>;
 

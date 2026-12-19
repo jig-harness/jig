@@ -5,12 +5,12 @@
  * in-memory model of the team's issues, and counts every request by
  * operation name.
  */
-import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../../skills/do-item/scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/linear.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 
 /** A Linear person as the assignment history and a team-member read carry one. */
 export interface FakeActor {

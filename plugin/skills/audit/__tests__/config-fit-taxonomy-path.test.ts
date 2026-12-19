@@ -11,7 +11,7 @@ import {
   byPlatform,
   skipsOnWindows,
 } from "../../../../lib/test-helpers/windows-skip.ts";
-import { taxonomyAt } from "../../file-issue/scripts/lib/config.ts";
+import { taxonomyAt } from "../../../shared/taxonomy/config.ts";
 import { runScript, scratchRepo } from "./helpers.ts";
 
 const dirs: string[] = [];

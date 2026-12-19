@@ -26,7 +26,7 @@
  * abandoned and may be broken.
  */
 import { randomBytes } from "node:crypto";
-import { ExitError, printCliErr } from "../cli.ts";
+import { ExitError, printCliErr } from "../../../../../shared/drive/cli.ts";
 import { driveDb } from "./db.ts";
 import type { PathLock } from "./lock.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";

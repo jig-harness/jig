@@ -13,7 +13,7 @@ import {
   facetsOf,
   type TrackerConfig,
   trackerConfigFrom,
-} from "../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../shared/tracker/config.ts";
 import {
   type FacetEntries,
   type FacetEntry,
@@ -21,11 +21,8 @@ import {
   type FacetSlot,
   parseFacetEntries,
   usable,
-} from "../../../do-item/scripts/lib/tracker/facets/config.ts";
-import {
-  FACETS,
-  type FacetStores,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/facets/config.ts";
+import { FACETS, type FacetStores } from "../../../../shared/tracker/port.ts";
 
 /** A section or file the move cannot take. */
 export class SectionError extends Error {}

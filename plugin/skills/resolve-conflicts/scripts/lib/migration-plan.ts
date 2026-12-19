@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { configuredMigrations } from "./classify.ts";
+import { configuredMigrations } from "../../../../shared/conflicts/classify.ts";
 import {
   detectMigrationGroups,
   isMigrationMetadata,
@@ -7,9 +7,9 @@ import {
   type MigrationName,
   migrationName,
   snapshotPaths,
-} from "./migration-config.ts";
+} from "../../../../shared/conflicts/migration-config.ts";
 import { sameStage, treeEntries } from "./provenance.ts";
-import type { Snapshot, Stage } from "./snapshot.ts";
+import type { Snapshot, Stage } from "../../../../shared/conflicts/snapshot.ts";
 
 type Tree = ReadonlyMap<string, Stage>;
 type Inputs = Pick<Snapshot, "operation" | "sides" | "paths">;

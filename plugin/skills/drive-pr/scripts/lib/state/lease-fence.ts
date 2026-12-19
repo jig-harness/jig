@@ -12,7 +12,7 @@
  * positively established absence of any live rival allows it.
  * `assertTreeMutationAllowed` is its tree-wide counterpart.
  */
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { assertSameDatabase, type FenceContext } from "./lease-context.ts";
 import {
   type Lease,

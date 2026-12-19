@@ -26,7 +26,7 @@ import {
   probeBaseDrift,
   verifyCheckoutIsPrHead,
   verifyRemoteIsPrRepo,
-} from "../scripts/lib/base-drift.ts";
+} from "../../../shared/drive/base-drift.ts";
 
 /**
  * A git that answers from a table keyed on the subcommand, plus enough of the

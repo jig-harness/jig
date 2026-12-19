@@ -23,7 +23,7 @@ import {
   type UsageMetrics,
   WORKER_EXIT,
 } from "./orders.ts";
-import { unconcludedGitOpMarker } from "../proc.ts";
+import { unconcludedGitOpMarker } from "../../../../../shared/drive/proc.ts";
 import { propose } from "./propose.ts";
 import { refuse, type RoundTaskResult } from "./reply.ts";
 import { readOrder } from "./validate.ts";

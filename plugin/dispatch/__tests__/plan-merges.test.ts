@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { OutboundError } from "../../shared/outbound/failure.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { servedParentHold } from "../lib/sources/served-parents.ts";
 import { issue } from "./served-fixtures.ts";
 import {

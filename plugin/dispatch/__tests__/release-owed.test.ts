@@ -6,7 +6,7 @@ import {
   expectSpawnExit,
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { releasingCommit as inspectRelease } from "../../skills/changelog/scripts/releasing-commit.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { markerRun, tickMarker } from "../lib/followup-marker.ts";

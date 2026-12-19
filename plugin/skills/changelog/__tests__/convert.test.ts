@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "../../../shared/guarded-git-spawn.ts";
 import { checkBranch } from "../scripts/check.ts";
-import { convert } from "../scripts/convert.ts";
-import { noteName } from "../scripts/notes-dir.ts";
+import { convert } from "../../../shared/changelog/convert.ts";
+import { noteName } from "../../../shared/changelog/notes-dir.ts";
 import {
   cleanEnv,
   COMMON_CHANGELOG,

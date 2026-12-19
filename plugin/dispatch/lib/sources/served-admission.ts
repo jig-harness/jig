@@ -1,6 +1,6 @@
 /** Rank eligible factory and served candidates and summarize their epics. */
 import type { QueueItem } from "../queue-rank.ts";
-import type { QueueIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { QueueIssue } from "../../../shared/tracker/port.ts";
 import { rankQueue } from "../queue-rank.ts";
 import type { ServedOptions, ServedReading } from "./served.ts";
 import {

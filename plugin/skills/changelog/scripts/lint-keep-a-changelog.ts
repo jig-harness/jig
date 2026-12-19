@@ -18,7 +18,7 @@ import {
   type Section,
   uncovered,
 } from "./lint-structure.ts";
-import { plain, prose } from "./markdown-tree.ts";
+import { plain, prose } from "../../../shared/changelog/markdown-tree.ts";
 
 const SPEC = "https://keepachangelog.com/en/1.1.0/";
 

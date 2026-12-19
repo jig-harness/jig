@@ -15,11 +15,9 @@ import {
   humanGates,
   readExecutionPlan,
   renderExecutionPlan,
-} from "../scripts/lib/execution-plan.ts";
-import {
-  executionPlanBlock,
-  selectExecutionIssue,
-} from "../scripts/select_execution_issue.ts";
+} from "../../../shared/pickup/execution-plan.ts";
+import { selectExecutionIssue } from "../scripts/select_execution_issue.ts";
+import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
 
 const fixture = (producer: string) =>
   readFileSync(

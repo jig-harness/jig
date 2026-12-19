@@ -24,7 +24,7 @@
 import { isRecord } from "../../../../../shared/guards.ts";
 import { parkClasses } from "../../../../../shared/autonomy.ts";
 import { layeredConfig } from "../../../../../shared/consumer.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import type { DriveState } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 import {

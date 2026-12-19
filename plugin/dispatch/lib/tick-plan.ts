@@ -41,12 +41,12 @@ import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { Action, RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
+import { bodyLinker } from "../../shared/pickup/linked-pr.ts";
 import type { StalledPrInput } from "./stalled-pr.ts";
 import { readPickupTree, type TreeReader } from "./pickup-tree.ts";
 import { type CarrierInput, carrierInput } from "./carried-pr.ts";
-import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import { branchPattern } from "../../shared/pickup/dispatch-section.ts";
 import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import {
   holdInvalidPolicyPickups,
@@ -58,12 +58,12 @@ import {
 import { parkOffObjective } from "./parked-priority.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
-import { addProviderNeed } from "./provider-allow.ts";
+import { addProviderNeed } from "./provider-need.ts";
 import { stewardReady } from "./actions/steward.ts";
 import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
 import { readTerminalWaivers } from "./followup-waivers.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import { assignPickupTiers } from "./pickup-tier.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */

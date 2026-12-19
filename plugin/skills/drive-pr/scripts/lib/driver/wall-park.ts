@@ -1,5 +1,5 @@
 /** Record a quota park, and stop the drive on a wall it cannot sleep through: the review and repair passes' shared ending. */
-import { helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "../../../../../shared/drive/proc.ts";
 import { reportPassLeftovers } from "./restart.ts";
 import { QUOTA_PARKED_EXIT } from "./settings.ts";
 import { driveState, driveTs } from "./paths.ts";

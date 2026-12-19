@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { renderBranchName } from "../../drive-pr/scripts/lib/pr-policy.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { renderBranchName } from "../../../shared/drive/pr-policy.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   ANY_KEY_SOURCE,
   issueKeysOf,
   keyFromBranch,
   numberKeys,
   teamKeys,
-} from "../scripts/lib/tracker/keys.ts";
+} from "../../../shared/tracker/keys.ts";
 
 const ENG = teamKeys("ENG");
 const GH = numberKeys("acme/app");

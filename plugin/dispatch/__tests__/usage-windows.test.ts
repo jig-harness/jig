@@ -31,7 +31,7 @@ import type { MachineAccount } from "../lib/machine-config.ts";
 import {
   credentialSettings,
   providerAccount,
-} from "../lib/provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { closeStateDb } from "../lib/state.ts";
 import {
   lineUsage,

@@ -15,14 +15,14 @@ import {
 import { dump } from "../../shared/yaml.ts";
 import { notAdmitted } from "../lib/accounts.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
-import { providerHold } from "../lib/provider-account.ts";
+import { providerHold } from "../../shared/machine-file/provider-account.ts";
 import {
   type ProviderForwarder,
   setRedirectGuardSupport,
   startLaunchForwarder,
   startProviderForwarder,
 } from "../lib/provider-forwarder.ts";
-import { codexProfileRoutingArgProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+import { codexProfileRoutingArgProblem } from "../../shared/drive/codex-pass-args.ts";
 import { type World, world } from "./fixtures.ts";
 
 const SENTINEL = "sentinel-profile-credential-9e3c7a";

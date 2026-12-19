@@ -28,10 +28,10 @@ import {
 import { factoryWalkView } from "./factory-walk-view.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
 import { sharedView, type ServedView } from "./served-reads.ts";
-import { nativeQueueRequirements } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
+import { nativeQueueRequirements } from "../../../shared/tracker/dispatch-source.ts";
 import { type AssignedBy, byTrustedAssigner } from "./trusted-assigner.ts";
 import { scopeFailureRow } from "./scope-failures.ts";
-import type { ServedPerson } from "../serve-config.ts";
+import type { ServedPerson } from "../../../shared/machine-file/serve-config.ts";
 import { type PickupReads, pickupReads } from "../pickup-reads.ts";
 import {
   CUT_AT_BOUND,
@@ -66,7 +66,7 @@ import {
   workingStates,
   isWorkingIssue,
   trackerStateMaps,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import {
   Defect,
   type Failure,

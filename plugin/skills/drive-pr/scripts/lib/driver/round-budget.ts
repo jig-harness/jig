@@ -13,9 +13,9 @@ import { loopEconomy, leftoverReport, severityWarnings } from "./reports.ts";
 
 import { describeLeftovers, passLeftovers } from "./restart.ts";
 
-import type { run } from "./../proc.ts";
+import type { run } from "../../../../../shared/drive/proc.ts";
 
-import { fail, isDigits } from "./../cli.ts";
+import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
 
 import { runDriveState } from "../state/client.ts";
 

@@ -26,7 +26,7 @@ import {
   requiredFailedOnHead,
   statusCouldDecide,
 } from "./ci-hold.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 import { listingStopExit } from "./ci-proof.ts";
 import { driverRuntime } from "./driver/runtime.ts";
 import {

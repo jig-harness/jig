@@ -61,9 +61,11 @@ or one naming another digest is refused.
   records the epic's operator steps on the standing list once. It never
   closes the epic: moving the tails changes the child watermark, so the
   epic needs a fresh review. Remove the epic's `manual-ops` label once its
-  operator steps are on the standing list, merge the pull request that
-  removes its status-page entries, run `/jig:accept-epic` again, and close
-  its clean `ACCEPT` with `--close-accepted`.
+  operator steps are on the standing list. The pull request that removes
+  its status-page entries merges before the tails are settled, so the
+  acceptance pass that settling triggers finds no status-page leftover:
+  run `/jig:accept-epic` again, and close its clean `ACCEPT` with
+  `--close-accepted`.
 
 On a host where an unattended pass shares the person's tracker login, the
 confirmation reply is process evidence, not proof that a person wrote it; a

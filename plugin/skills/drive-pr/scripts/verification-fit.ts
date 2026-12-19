@@ -64,11 +64,16 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { consumerRoot, readRemoteName } from "../../../shared/consumer.ts";
-import { loadCatalogFile } from "./lib/change-areas-catalog.ts";
-import { readStdinAll } from "./lib/cli.ts";
-import { changeAreasCatalogPath } from "./lib/overlay.ts";
-import { attachedTree } from "./lib/driven-branch.ts";
-import { git, gitCallTimeoutSeconds, gitIdentityEnv, run } from "./lib/proc.ts";
+import { loadCatalogFile } from "../../../shared/change-areas/change-areas-catalog.ts";
+import { readStdinAll } from "../../../shared/drive/cli.ts";
+import { changeAreasCatalogPath } from "../../../shared/drive/overlay.ts";
+import { attachedTree } from "../../../shared/drive/driven-branch.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+  run,
+} from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { isRecord as isPlainObject } from "../../../shared/guards.ts";
 import { currentIso } from "../../../shared/time.ts";
@@ -98,7 +103,7 @@ function logPath(): string {
 }
 
 /**
- * Every subprocess here runs with `lib/proc.ts`'s `gitIdentityEnv` — the one
+ * Every subprocess here runs with `shared/drive/proc.ts`'s `gitIdentityEnv` — the one
  * canonical scrub, no longer a private copy of the list.
  *
  * A caller that itself runs inside a git hook (the driving agent's own

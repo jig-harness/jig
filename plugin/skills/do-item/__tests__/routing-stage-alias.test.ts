@@ -1,8 +1,11 @@
 /** `routing.stages.drive`: a configuration-only name for the `rearm` stage's row, within one layer and across the merged layers. */
 import { describe, expect, it } from "bun:test";
-import { parseRoutingModels } from "../scripts/lib/routing.ts";
-import { RoutingError } from "../scripts/lib/routing-fields.ts";
-import { parseModels, parseStages } from "../scripts/lib/routing-models.ts";
+import { parseRoutingModels } from "../../../shared/pickup/routing.ts";
+import { RoutingError } from "../../../shared/pickup/routing-fields.ts";
+import {
+  parseModels,
+  parseStages,
+} from "../../../shared/pickup/routing-models.ts";
 import { useLayeredConfig } from "./layered-config-fixture.ts";
 
 const { layered } = useLayeredConfig("routing-stage-alias-");

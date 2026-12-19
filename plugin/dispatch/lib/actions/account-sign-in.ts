@@ -7,7 +7,7 @@ import {
   recordAccountStartupProblem,
 } from "../account-startup.ts";
 import { passEnvironment, type IdentityCheck } from "../accounts.ts";
-import { withheldNames } from "../credential-env.ts";
+import { withheldNames } from "../../../shared/machine-file/credential-env.ts";
 import { checkClaudeSignIn, type SignInCheck } from "../claude-sign-in.ts";
 import type { MachineAccount } from "../machine-config.ts";
 import {

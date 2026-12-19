@@ -20,7 +20,7 @@ const DISPATCH = resolve(import.meta.dir, "..");
 const SHARED = resolve(import.meta.dir, "../../shared");
 const DRIVE_FIXTURES = resolve(
   import.meta.dir,
-  "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts",
+  "../../shared/__tests__/ledger-forge-fixtures.ts",
 );
 const WRITER = { host: "sha256:0123456789abcdef" };
 

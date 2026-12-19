@@ -1,6 +1,6 @@
 /** A routine recommendation is evidence; a registry-class decision stays a person's. */
 import { DEFAULT_PARK_CLASSES, KEPT_CLASSES } from "../../shared/autonomy.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import { queueHold } from "./queue-rank.ts";
 
 /** An ended pickup may continue only while its assigned item remains live and unheld. */

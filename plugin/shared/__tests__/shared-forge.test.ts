@@ -17,7 +17,7 @@ import {
   type FakeForge,
   fakeForge,
   forgeComment,
-} from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+} from "./ledger-forge-fixtures.ts";
 import { failed, ok } from "../outcome.ts";
 import {
   claimBody,

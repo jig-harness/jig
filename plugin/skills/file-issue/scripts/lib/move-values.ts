@@ -1,16 +1,16 @@
 /** Read the complete representation of one migration facet and construct its assignment. */
-import { labelCodec } from "../../../do-item/scripts/lib/tracker/facets/label.ts";
-import type { ResolvedFacet } from "../../../do-item/scripts/lib/tracker/facets/config.ts";
+import { labelCodec } from "../../../../shared/tracker/facets/label.ts";
+import type { ResolvedFacet } from "../../../../shared/tracker/facets/config.ts";
 import {
   priorityName,
   priorityNumber,
   type PriorityName,
-} from "../../../do-item/scripts/lib/tracker/facets/values.ts";
+} from "../../../../shared/tracker/facets/values.ts";
 import type {
   Facet,
   PoolIssue,
   IssuePatch,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import type { FacetValue } from "./move-record.ts";
 /** An issue's value of a facet, a priority by its name. */
 export function facetValue(issue: PoolIssue, f: Facet): FacetValue {

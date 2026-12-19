@@ -203,7 +203,7 @@ gives the evidence behind each verdict.
 **exact** — Keep the hold ownership, exact-head witnesses, and repair routing prescribed here.
 
 The required checks are the repository's `ci.required_checks`, by default the
-checks its base branch's protection requires (`scripts/lib/ci-policy.ts`).
+checks its base branch's protection requires (`shared/drive/ci-policy.ts`).
 Without a hold label (`ci.hold_label` unset) every push runs full CI: the
 hold steps below print `disabled` and do nothing, and at convergence `drive.ts`
 waits for every required check to complete on the exact head, then requires

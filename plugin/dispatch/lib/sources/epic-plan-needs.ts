@@ -9,7 +9,7 @@
  * A plan step waiting on its predecessors is a wait that ends by itself and
  * raises nothing.
  */
-import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../../shared/tracker/port.ts";
 import type { Unplaced } from "../types.ts";
 import type { ServedPlan } from "./served-plan.ts";
 

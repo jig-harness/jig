@@ -4,8 +4,8 @@ import type {
   PoolIssue,
   QueueParent,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
+} from "../../../shared/tracker/port.ts";
+import type { LiveIssue } from "../../../shared/pickup/execution-plan.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { trackerScope, type HeldIssue } from "./served-reads.ts";
 import { planMergeEvidence, type PlanMergeReader } from "./plan-merges.ts";

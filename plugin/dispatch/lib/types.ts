@@ -6,7 +6,7 @@ import type {
   Facet,
   FacetStoreKind,
   FacetStoreReport,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/port.ts";
 import type { NoticeFields } from "../../chat/channel.ts";
 import type {
   SharedBudget,
@@ -15,7 +15,7 @@ import type {
 } from "../../shared/records/shared.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { ForgeRepo } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
-import type { LocalAdoptRule } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import type { LocalAdoptRule } from "../../shared/pickup/dispatch-section.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
@@ -94,9 +94,9 @@ export interface DispatchSection {
   allowedProviders?: string[] | null;
   /** The ready pool (`dispatch.pool`): unassigned items in these states are pickups too; absent = no pool. */
   pool?: {
-    states: import("../../skills/do-item/scripts/lib/tracker/port.ts").CanonicalState[];
+    states: import("../../shared/tracker/port.ts").CanonicalState[];
     allowImplicitTodo?: true;
-    query?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolQuery;
+    query?: import("../../shared/tracker/port.ts").PoolQuery;
   };
 }
 
@@ -127,7 +127,7 @@ export interface ClaimedItem {
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
   /** The tracker's own row for it, where the read kept one. */
-  queueIssue?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolIssue;
+  queueIssue?: import("../../shared/tracker/port.ts").PoolIssue;
   /** Under `stalledScope: claimed`, a trusted claim marker naming the identity is on the item (`found`), or whether one is could not be read (`unread`); absent when none is. */
   claimMarker?: "found" | "unread";
 }
@@ -176,7 +176,7 @@ export interface WantedItem {
   /** For a blocker pulled forward: the served item it blocks, which carries the authority. */
   blockingFor?: string;
   batchAllowed?: boolean;
-  queueIssue?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolIssue;
+  queueIssue?: import("../../shared/tracker/port.ts").PoolIssue;
   queueRank?: { unblocks: number; epicOrder?: number };
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
@@ -443,7 +443,7 @@ export interface Action {
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
   /** For a pickup: its derived complexity tier (`simple`, `standard`, or `complex`), used for per-account tier admission (`account-tiers.ts`). */
-  tier?: import("./account-tiers.ts").Tier;
+  tier?: import("../../shared/machine-file/tiers.ts").Tier;
   /** Why `tier` is `complex` for want of a readable rule or item. */
   tierWhy?: string;
   /** For a notification: its cause. */

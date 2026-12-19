@@ -3,7 +3,7 @@ import { dispatchSection } from "../lib/section.ts";
 import {
   LOCAL_SECTION_KEYS,
   readLocalSection,
-} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+} from "../../shared/pickup/dispatch-section.ts";
 
 const WHERE = "repo@main:.config/jig.yaml";
 const LABELS = "dispatch:\n  labels:\n    prefix: state\n";
