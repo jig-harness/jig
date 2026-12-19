@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { unshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
@@ -561,7 +562,7 @@ files:
       write(
         bin,
         "git",
-        `#!/bin/sh\n[ "$1" = rev-list ] && kill -KILL $$\nexec "${Bun.which("git")}" "$@"\n`,
+        `#!/bin/sh\n[ "$1" = rev-list ] && kill -KILL $$\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
       );
       chmodSync(join(bin, "git"), 0o755);
       const result = runCheck(root, [], {
