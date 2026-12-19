@@ -91,19 +91,62 @@ and leave without installing server code.
 Claude Code and Codex install only the [agent plugin](../docs/adr/ADR-0002-the-plugin-is-its-directory.md)
 through their marketplaces. The same boundary applies to future adapters.
 Share one installed harness across tools.
-The [current launcher](../plugin/runtime/launcher.ts) resolves back into
-the plugin. At cutover retire that route. Find the standalone executable
-by an explicit trusted absolute path or a record written by its installer
-outside the workspace. Launch it without a shell or a search on `PATH`.
-Check its digest and required operations against the local installation record.
-Exchange bounded, versioned requests and results over standard input
-and output. Explain missing or incompatible tools with the install or
-upgrade command. Never search the checkout or download code on invocation.
 The harness works without a marketplace, dispatcher or hub for local work.
-Before claiming work, check the same selected harness against the
-dispatcher's work order and result versions and the chosen agent
-plugin's required operations. Hold the task if either check fails.
-Record the selection and verify it again when invoking the worker.
+
+The plugin starts the harness through a
+[small launcher of its own](../plugin/runtime/standalone-harness.ts).
+The launcher takes the program's absolute path from the
+[installation record](../GLOSSARY.md#installation-record), which the
+harness's installer writes outside every workspace. A caller can also
+name the harness by its path, digest, manifest and key. That pins which
+installed set the caller expects, and the installation record must name
+that same set: the harness reads the record at the handshake and refuses
+when there is none or it names another. Nothing else finds a harness. The launcher never searches
+`PATH`, a checkout or the plugin cache, never uses a shell and never
+downloads code.
+
+Before every start, and without the network, it checks:
+
+- the record, the manifest and the program are real files outside every
+  checkout, owned by this user or the administrator and writable by nobody
+  else, and every folder above them belongs to this user or the administrator
+  and cannot be written by its group or everyone unless its sticky bit
+  protects the entries inside it
+- the manifest's signature, and the digests of the manifest and the
+  program
+- the manifest lists this platform, this protocol version and every
+  operation the caller and the plugin need
+- the program confirms all of it in the
+  [handshake](hub-protocol/catalog-host-and-worker.md#op-work-01--harnesshandshake-v-1),
+  one bounded request and result over standard input and output
+
+Work then travels the same way, as bounded, versioned messages over
+standard input and output. Diagnostics go to standard error.
+
+A missing or incompatible harness stops the command before the harness
+receives any work. The command ends with exit code 4, the reason and how
+to reinstall the tested set. Checking a file and then running it leaves a
+moment in which the file could be replaced, so the folders above it are
+checked with it and the program's digest and folders are checked again
+right before it starts. The installer keeps the harness's own folder
+private to the user; a folder above it that its group or everyone can
+write to refuses the start until the person closes it.
+[Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
+gives the form of the record and the manifest.
+
+Still owed:
+
+- **The commands.** The [older launcher](../plugin/runtime/launcher.ts)
+  resolves back into the plugin. It still runs the `jig` command,
+  `jig gc`, `jig doctor`, `jig upgrade` and the dispatcher's jobs. Delete
+  it once they have moved into the harness.
+- **A release.** No `harness-v` release is published, and no skill starts
+  the harness yet.
+- **The dispatcher's check.** Before claiming work, check the same
+  selected harness against the dispatcher's work order and result
+  versions and the chosen agent plugin's required operations. Hold the
+  task if either check fails. Record the selection and verify it again
+  when invoking the worker.
 
 Build each package with only its needed shared code and generated
 [client contracts](hub-interfaces.md#one-definition-for-each-message).
@@ -117,7 +160,7 @@ edit releases only the plugin. Operator migrations stay separate from
 
 Support one tested set of packages. Record their independent versions,
 content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
-in a signed release manifest. An installation needs only the entries
+in a signed [release manifest](../GLOSSARY.md#release-manifest). An installation needs only the entries
 for its selected components. A new dashboard can reuse the same
 dispatcher and integration packages by digest. Check the installed
 files locally against the trusted manifest before invocation, even
