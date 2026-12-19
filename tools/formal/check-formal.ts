@@ -2,7 +2,8 @@
 // the generated conformance vector suites under `formal/vectors/`.
 //
 // Exit 0 when all proofs compile with zero `sorry`/`admit`/custom `axiom`
-// declarations and the emitted vectors match the committed file byte-for-byte.
+// declarations, the registered obligations hold and the emitted vectors match
+// the committed files byte-for-byte.
 // Exit 1 when proofs fail, a proof placeholder exists, or vectors are stale.
 // Exit 2 when `lake` is missing under `JIG_REQUIRE_LEAN=1` (CI), an input
 // cannot be read, or a required child (Lean, the vector generator, Biome)
@@ -441,6 +442,7 @@ function axiomCheckProgram(modules: string[]): string {
     .join("\n");
   return `import Lean.Elab.Command
 import Lean.Util.CollectAxioms
+import Lean.Util.FoldConsts
 
 open Lean
 
@@ -450,19 +452,6 @@ def projectModules : List String := [
 ${listed}
 ]
 
-run_cmd do
-  let env ← getEnv
-  let mut unproved : Array Name := #[]
-  for (name, _) in env.constants.toList do
-    let some moduleIdx := env.getModuleIdxFor? name | continue
-    let some moduleName := env.header.moduleNames[moduleIdx.toNat]? | continue
-    unless projectModules.contains moduleName.toString do
-      continue
-    let axioms ← Lean.collectAxioms name
-    if axioms.contains \`sorryAx then
-      unproved := unproved.push name
-  unless unproved.isEmpty do
-    throwError m!"proof(s) depend on the sorryAx axiom: {unproved}"
 `;
 }
 
@@ -477,11 +466,15 @@ function moduleNamesOf(formalDir: string): string[] {
 export function axiomCheckSource(formalDir: string): string {
   const modules = moduleNamesOf(formalDir);
   const imports = modules.map((name) => `import ${name}`).join("\n");
-  return `${imports}\n\n${axiomCheckProgram(modules)}`;
+  const checks = readFileSync(
+    join(import.meta.dir, "CheckObligations.lean"),
+    "utf8",
+  );
+  return `${imports}\n\n${axiomCheckProgram(modules)}\n${checks}\nrun_cmd checkObligations\n`;
 }
 
 /** Compile the dependency check and fail the gate when a discovered
-    module's proof depends on `sorryAx`. */
+    module's proof depends on `sorryAx` or violates a registered obligation. */
 export function checkProofDependencies(
   lake: string,
   formalDir: string,
@@ -490,7 +483,15 @@ export function checkProofDependencies(
   const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-"));
   try {
     const file = join(dir, "Axioms.lean");
-    writeFileSync(file, axiomCheckSource(formalDir));
+    try {
+      writeFileSync(file, axiomCheckSource(formalDir));
+    } catch (error) {
+      return couldNotCheck(
+        RULE,
+        `cannot prepare the proof check: ${error}`,
+        env,
+      );
+    }
     const checked = spawnSync(lake, ["env", "lean", file], {
       cwd: formalDir,
       env,
@@ -510,6 +511,7 @@ export function checkProofDependencies(
       );
     }
     const output = `${checked.stdout ?? ""}${checked.stderr ?? ""}`;
+    if (output.includes("proof obligation")) return 1;
     if (output.includes(`the sorryAx axiom`)) {
       console.error(
         `${RULE}: proof(s) depend on the sorryAx axiom (sorry, admit or a quoted sorryAx)`,

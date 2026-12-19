@@ -248,3 +248,13 @@ areas:
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("each proof register file requires review before a test can be retired", () => {
+  for (const file of ["Obligation.lean", "Obligations.lean"]) {
+    const result = run(root, `formal/JigFormal/${file}\n`);
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString());
+    expect(plan.areas).toContain("formal");
+    expect(plan.reviewSkills).toContain("proof-review");
+  }
+});

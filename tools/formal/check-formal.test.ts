@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   axiomCheckSource,
   checkFormal,
@@ -36,7 +37,11 @@ if (lake === null && process.env.JIG_REQUIRE_LEAN === "1")
     holds `theorem`, and whose library module `Lib.Deep` is clean: the
     dependency check reads the compiled constants of both. Without `lake`
     the check itself cannot run, so the tests over it skip. */
-function builtLeanProject(lakeBin: string, theorem: string): string {
+function builtLeanProject(
+  lakeBin: string,
+  theorem: string,
+  entries = '[⟨`ok, `expected, [], [], [⟨"case", "replay", "mutation killed before and after"⟩]⟩]',
+): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-"));
   try {
     writeFileSync(
@@ -54,7 +59,18 @@ function builtLeanProject(lakeBin: string, theorem: string): string {
     );
     writeFileSync(
       join(dir, "Main.lean"),
-      `import Lib.Deep\n\ndef main : IO Unit := IO.println "ok"\n\n${theorem}\n`,
+      `import Lib.Deep\nimport Lib.Obligations\n\ndef main : IO Unit := IO.println "ok"\n\n${theorem}\n`,
+    );
+    copyFileSync(
+      join(import.meta.dir, "../../formal/JigFormal/Obligation.lean"),
+      join(dir, "Lib", "Obligation.lean"),
+    );
+    writeFileSync(
+      join(dir, "Lib", "Obligations.lean"),
+      `import Lib.Obligation
+def expected : Prop := True
+def obligations : List Obligation := ${entries}
+`,
     );
     const build = spawnSync(lakeBin, ["build"], {
       cwd: dir,
@@ -192,6 +208,63 @@ describe("tools/formal/check-formal", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  const entry = "[⟨`registered, `expected, [], [], []⟩]";
+  const clean = "theorem registered : True := trivial";
+  for (const [diagnostic, declarations, register] of [
+    [
+      "registered has changed type",
+      "theorem registered : True ∧ True := ⟨trivial, trivial⟩",
+      entry,
+    ],
+    [
+      "missing proof obligation registered",
+      "theorem renamed : True := trivial",
+      entry,
+    ],
+    [
+      "uses unapproved axiom unapproved",
+      "axiom unapproved : True\ntheorem helper : True := unapproved\ntheorem registered : True := helper",
+      "[⟨`registered, `expected, [], [`helper], []⟩]",
+    ],
+    ["changed dependencies", "theorem registered : True := ok", entry],
+    ["proof obligation register is empty", clean, "[]"],
+    [
+      "lacks retirement evidence",
+      clean,
+      '[⟨`registered, `expected, [], [], [⟨"case", "replay", " "⟩]⟩]',
+    ],
+  ] as const) {
+    test.skipIf(lake === null)(
+      `compiled register rejects: ${diagnostic}`,
+      () => {
+        if (lake === null) return;
+        const dir = builtLeanProject(lake, declarations, register);
+        try {
+          const result = Bun.spawnSync(
+            [
+              process.execPath,
+              "-e",
+              `
+          import { checkProofDependencies } from "./check-formal.ts";
+          process.exit(checkProofDependencies(process.argv[1], process.argv[2], process.env));
+        `,
+              lake,
+              dir,
+            ],
+            { cwd: import.meta.dir, timeout: 45_000 },
+          );
+          expectSpawnExit(result, 1);
+          expect(result.stdout.toString() + result.stderr.toString()).toContain(
+            diagnostic,
+          );
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+      60_000,
+    );
+  }
 
   test.skipIf(lake === null)(
     "passes a clean proof in a module outside the library prefix",

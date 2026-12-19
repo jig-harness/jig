@@ -205,6 +205,8 @@ script (the links are gitignored):
 bun modules/M0-instruction-architecture/reference/sync-skills-mirror.ts
 ```
 
+- [`proof-review`](.claude/skills/proof-review/SKILL.md) checks changes to
+  proof obligations and the evidence for retiring tests.
 - [`website-update`](.claude/skills/website-update/SKILL.md): brings the
   site up to date with the commits since its last check, recorded in
   `website/content-sync.yaml`.
