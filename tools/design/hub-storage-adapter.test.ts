@@ -442,9 +442,12 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     store.recordSourceObservation({
       ...trusted,
       kind: "tracker",
-      observation: { ...observation, sourceRevision: 2 },
+      observation: { ...observation, observedAtMs: 170 },
     }),
   ).toEqual(accepted);
+  expect(
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
+  ).toEqual(unchanged);
   expect(store.applySourceInvalidation(confirmation)).toEqual({
     ok: false,
     code: "stale-evidence",

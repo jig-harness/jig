@@ -401,10 +401,27 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
               }),
           events: approval.evidence.events,
         });
+      const delta = canonicalJson({
+        version: 1,
+        kind: input.kind,
+        entity,
+        sourceRevision,
+        trust,
+        coverage,
+      });
       return mutate(partition, [], (tx) => {
-        const prior = first<{ revision: bigint; details: string }>(
+        const prior = first<{
+          revision: bigint;
+          details: string;
+          same_content: bigint;
+        }>(
           tx,
-          sql`SELECT revision,details FROM observation
+          sql`SELECT revision,details,
+            CASE WHEN json_valid(details) THEN
+              json_remove(details,'$.observation.observedAtMs') =
+              json_remove(${body},'$.observation.observedAtMs')
+            ELSE 0 END AS same_content
+          FROM observation
           WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
             AND (event_id=${key} OR (event_id=${entity}
               AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))
@@ -416,28 +433,33 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
             "observation.revision",
             1,
           );
-          return revision === sourceRevision && prior.details !== body
-            ? refuse("revision-conflict")
-            : unchanged;
+          if (revision !== sourceRevision) return unchanged;
+          if (trust === "trusted" && prior.same_content === 1n) {
+            // A reread can confirm a hint without changing the source revision.
+            const hint = first(
+              tx,
+              sql`SELECT 1 FROM source_fence AS f JOIN invalidation AS i
+                ON i.p=f.p AND i.target=f.target AND i.watermark=f.latest
+              WHERE f.p=${partition} AND f.target=${target}
+                AND CASE WHEN json_valid(i.delta) THEN
+                  json_extract(i.delta,'$.trust')='connector' OR
+                  json_extract(i.delta,'$.kind')='delivery'
+                END`,
+            );
+            if (!hint) return unchanged;
+            addInvalidation(tx, partition, target, delta);
+            return changed;
+          }
+          return prior.details === body
+            ? unchanged
+            : refuse("revision-conflict");
         }
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
-        addInvalidation(
-          tx,
-          partition,
-          target,
-          canonicalJson({
-            version: 1,
-            kind: input.kind,
-            entity,
-            sourceRevision,
-            trust,
-            coverage,
-          }),
-        );
+        addInvalidation(tx, partition, target, delta);
         return changed;
       });
     },
