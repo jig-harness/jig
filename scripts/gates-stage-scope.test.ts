@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
-import { basePlan, stageScope } from "./gates-scope-base.ts";
+import { basePlan, GENERATED_STAGE, stageScope } from "./gates-scope-base.ts";
 import { gateRun, type GateRun, scopeRun } from "./gates.ts";
 import { checkInputs, importClosure, workingTree } from "./scope-inputs.ts";
 
@@ -95,12 +95,15 @@ afterEach(() => {
  * document nothing reads, src/app.ts code the build never reads and
  * stray.txt a file no area claims. The planner with what it imports is Jig's own.
  */
-function fixture(build = BUILD_SCRIPT): { root: string; base: string } {
+function fixture(
+  build = BUILD_SCRIPT,
+  catalog = CATALOG,
+): { root: string; base: string } {
   const root = mkdtempSync(join(tmpdir(), "jig-stage-scope-"));
   temps.push(root);
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "core.fileMode", "true");
-  write(root, ".config/change-areas.yaml", CATALOG);
+  write(root, ".config/change-areas.yaml", catalog);
   write(root, ".gitignore", "node_modules/\n.context/\n");
   write(
     root,
@@ -341,6 +344,35 @@ test("manual full fallback keeps the build for executable docs paths", async () 
   const build = run.stages.find((stage) => stage.name === BUILD);
   if (!build || !("check" in build)) throw new Error("expected scoped build");
   expect(await build.check(root)).toBe(1);
+});
+
+test("an inherited preload keeps both the build and generated checks", async () => {
+  const { root } = fixture(
+    "process.exit(1);\n",
+    CATALOG.replace('check: "true"', 'check: "false"'),
+  );
+  write(root, "docs/guide.md", "changed\n");
+  const env = { JIG_GATES_BASE: "HEAD", BUN_OPTIONS: "--preload=setup.ts" };
+  const run = gateRun(false, undefined, root, env);
+  expect(run.notes.join("\n")).toContain("inherited preload");
+  scopeRun(run, false, env);
+  for (const name of [BUILD, GENERATED_STAGE]) {
+    const stage = run.stages.find((candidate) => candidate.name === name);
+    if (!stage || !("check" in stage)) throw new Error(`expected ${name}`);
+    expect(await stage.check(root)).toBe(1);
+  }
+});
+
+test("a malformed docs profile cannot authorize a build skip", () => {
+  const { root, base } = fixture(
+    BUILD_SCRIPT,
+    CATALOG.replace(
+      '  docs:\n    localChecks: ["true"]\n    verificationChecks: ["true"]\n',
+      "  docs: null\n",
+    ),
+  );
+  write(root, "docs/guide.md", "changed\n");
+  expect(skipped(plan(root, base))).toEqual([]);
 });
 
 test("build discovery does not read a link candidate", () => {

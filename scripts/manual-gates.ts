@@ -36,6 +36,17 @@ const TEST_STARTUP_CONFIG = new Set([
   "scripts/test.ts",
 ]);
 
+// Bun also accepts preloads from BUN_OPTIONS. They are outside the
+// repository startup graph, so selecting paths while one is present could
+// omit tests that load the changed file before their own module runs.
+export function hasInheritedPreload(
+  env: Record<string, string | undefined>,
+): boolean {
+  return /(?:^|\s)(?:--preload(?:[=\s]|$)|-r(?:\s|$))/.test(
+    env.BUN_OPTIONS ?? "",
+  );
+}
+
 function manualSelection(
   root: string,
   skipped: string[],
@@ -75,10 +86,7 @@ function manualSelection(
     };
   if (files.some((file) => TEST_STARTUP_CONFIG.has(file)))
     return { full: true, reason: "the change affects test startup" };
-  // Bun also accepts preloads from BUN_OPTIONS. They are outside the
-  // repository startup graph, so selecting paths while one is present could
-  // omit tests that load the changed file before their own module runs.
-  if (/(?:^|\s)(?:--preload(?:[=\s]|$)|-r(?:\s|$))/.test(env.BUN_OPTIONS ?? ""))
+  if (hasInheritedPreload(env))
     return { full: true, reason: "test startup has an inherited preload" };
 
   // Include separate suites locally. CI runs them in their own jobs.

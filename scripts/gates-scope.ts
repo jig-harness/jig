@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { catalogProblems } from "./change-areas.ts";
 import { matchesGlob } from "../plugin/shared/glob.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { parseInventory } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
@@ -505,7 +506,7 @@ export function outsideDocs(
     if (claiming.some((area) => (area.profile ?? deepest) !== DOCS_PROFILE))
       return `${path} lies outside the ${DOCS_PROFILE} profile`;
   }
-  return undefined;
+  return catalogProblems(catalog)[0];
 }
 
 function parseArgs(args: string[]): { root: string; base: string } {

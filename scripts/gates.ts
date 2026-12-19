@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
-import { manualScope } from "./manual-gates.ts";
+import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
   type DispatchSelection,
   dispatchSelection,
@@ -667,7 +667,13 @@ export function scopeRun(
   const planFor = (r: string) => {
     let found = plans.get(r);
     if (found === undefined) {
-      found = runPlan(r, env, full);
+      found =
+        run.manualFull && hasInheritedPreload(env)
+          ? Promise.resolve({
+              full: true,
+              reason: "test startup has an inherited preload",
+            })
+          : runPlan(r, env, full);
       plans.set(r, found);
     }
     return found;
