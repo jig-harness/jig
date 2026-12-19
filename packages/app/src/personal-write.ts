@@ -27,6 +27,13 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { stable } from "./stable.ts";
 import {
+  readScopes,
+  scopeItems,
+  type ScopeStore,
+  type StoredScope,
+  withScope,
+} from "./storage-scope.ts";
+import {
   answerable,
   answerComment,
   answerLines,
@@ -52,6 +59,24 @@ interface Sender {
   readonly revision: string;
 }
 
+interface RecoveryBase {
+  readonly subject: string;
+  readonly sender: Sender;
+  readonly target: string;
+  readonly place: Place;
+}
+interface AnswerRecovery extends RecoveryBase {
+  readonly kind: "answer";
+  readonly inboxId: string;
+  readonly sinceMs: number;
+  /** The hidden answer record, without the visible answer or its note. */
+  readonly record: string;
+}
+interface DispatchRecovery extends RecoveryBase {
+  readonly kind: "dispatch";
+}
+type Recovery = AnswerRecovery | DispatchRecovery;
+
 interface Prepared {
   /** The question as it was asked or the issue, for outcomes and the tab lock. */
   readonly subject: string;
@@ -61,6 +86,8 @@ interface Prepared {
   readonly write: string;
   readonly warning: string | undefined;
   readonly requests: number;
+  /** The saved recovery record when this page restored an uncertain attempt. */
+  readonly recovery?: Recovery;
 }
 export interface PreparedAnswer extends Prepared {
   readonly kind: "answer";
@@ -73,14 +100,12 @@ export interface PreparedDispatch extends Prepared {
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
-interface StoredOutcomes {
-  readonly v: 1;
-  readonly instanceId: string;
-  readonly principalId: string;
-  readonly attempts: readonly unknown[];
-}
+const RECORD_OPEN = "<!-- jig-send-answer\n";
+const RECORD_END = "\n-->";
+const RECORD_MAX = 8_192;
+const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
 
-function isSender(value: unknown): boolean {
+function isSender(value: unknown): value is Sender {
   if (typeof value !== "object" || value === null) return false;
   const who = value as Record<string, unknown>;
   return (
@@ -90,39 +115,63 @@ function isSender(value: unknown): boolean {
   );
 }
 
-function isPick(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const pick = value as Record<string, unknown>;
-  return typeof pick.optionId === "string" && typeof pick.note === "string";
-}
-
-function isPrepared(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.subject === "string" &&
-    typeof value.target === "string" &&
-    typeof value.write === "string" &&
-    typeof value.requests === "number" &&
-    (value.warning === undefined || typeof value.warning === "string") &&
-    isSender(value.sender)
-  );
-}
-
-function isAnswerAttempt(read: Record<string, unknown>): boolean {
-  return (
-    typeof read.item === "object" && read.item !== null && isPick(read.pick)
-  );
-}
-
-function isAttempt(value: unknown): value is PreparedWrite {
+function isPlace(value: unknown): value is Place {
   if (typeof value !== "object" || value === null) return false;
   const read = value as Record<string, unknown>;
-  if (!isPrepared(read)) return false;
-  if (read.kind === "answer") return isAnswerAttempt(read);
   return (
-    read.kind === "dispatch" &&
-    typeof read.row === "object" &&
-    read.row !== null
+    typeof read.repo === "string" &&
+    typeof read.number === "number" &&
+    typeof read.id === "string" &&
+    typeof read.pull === "boolean"
   );
+}
+
+function isRecoveryBase(read: Record<string, unknown>): boolean {
+  return (
+    typeof read.subject === "string" &&
+    typeof read.target === "string" &&
+    isSender(read.sender) &&
+    isPlace(read.place)
+  );
+}
+
+function isAnswerRecovery(read: Record<string, unknown>): boolean {
+  return (
+    typeof read.inboxId === "string" &&
+    typeof read.sinceMs === "number" &&
+    typeof read.record === "string" &&
+    read.record.startsWith(RECORD_OPEN) &&
+    read.record.endsWith(RECORD_END) &&
+    read.record.length <= RECORD_MAX
+  );
+}
+
+function readRecovery(value: unknown): Recovery | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const read = value as Record<string, unknown>;
+  if (!isRecoveryBase(read)) return undefined;
+  if (read.kind === "answer")
+    return isAnswerRecovery(read)
+      ? {
+          kind: "answer",
+          subject: read.subject as string,
+          sender: read.sender as Sender,
+          target: read.target as string,
+          place: read.place as Place,
+          inboxId: read.inboxId as string,
+          sinceMs: read.sinceMs as number,
+          record: read.record as string,
+        }
+      : undefined;
+  return read.kind === "dispatch"
+    ? {
+        kind: "dispatch",
+        subject: read.subject as string,
+        sender: read.sender as Sender,
+        target: read.target as string,
+        place: read.place as Place,
+      }
+    : undefined;
 }
 
 function identityParts(identity: string): [string, string] | undefined {
@@ -139,30 +188,104 @@ function identityParts(identity: string): [string, string] | undefined {
   }
 }
 
-function readOutcomes(raw: string): StoredOutcomes | undefined {
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value !== "object" || value === null) return undefined;
-    const read = value as Record<string, unknown>;
-    return read.v === 1 &&
-      typeof read.instanceId === "string" &&
-      typeof read.principalId === "string" &&
-      Array.isArray(read.attempts)
-      ? {
-          v: 1,
-          instanceId: read.instanceId,
-          principalId: read.principalId,
-          attempts: read.attempts,
-        }
-      : undefined;
-  } catch (error) {
-    void error;
+function answerRecord(write: string): string | undefined {
+  const start = write.indexOf(RECORD_OPEN);
+  if (start < 0) return undefined;
+  const end = write.indexOf(RECORD_END, start);
+  return end < 0 ? undefined : write.slice(start, end + RECORD_END.length);
+}
+
+function attemptPlace(attempt: PreparedWrite): Place | undefined {
+  if (attempt.kind === "answer")
+    return attempt.item.decision ? placeOf(attempt.item.decision) : undefined;
+  return attempt.row.issueRef ? issuePlace(attempt.row.issueRef) : undefined;
+}
+
+function recoveryOf(attempt: PreparedWrite): Recovery | undefined {
+  const place = attemptPlace(attempt);
+  if (!place) return undefined;
+  const base = {
+    subject: attempt.subject,
+    sender: attempt.sender,
+    target: attempt.target,
+    place,
+  };
+  if (attempt.kind === "dispatch") return { ...base, kind: "dispatch" };
+  const record = answerRecord(attempt.write);
+  return record === undefined
+    ? undefined
+    : {
+        ...base,
+        kind: "answer",
+        inboxId: attempt.item.inboxId,
+        sinceMs: Math.max(0, attempt.item.createdAtMs - ANSWER_MARGIN_MS),
+        record,
+      };
+}
+
+function restoredAttempt(recovery: Recovery): PreparedWrite {
+  const base = {
+    subject: recovery.subject,
+    sender: recovery.sender,
+    target: recovery.target,
+    write: "",
+    warning: undefined,
+    requests: 0,
+    recovery,
+  };
+  return recovery.kind === "answer"
+    ? {
+        ...base,
+        kind: "answer",
+        item: { inboxId: recovery.inboxId } as unknown as ViewerInboxItem,
+        pick: { optionId: "", note: "" },
+      }
+    : {
+        ...base,
+        kind: "dispatch",
+        row: {} as unknown as ViewerRowUpdate,
+      };
+}
+
+function savedRecovery(outcome: Outcome | undefined): Recovery | undefined {
+  if (!outcome || (outcome.state !== "unknown" && outcome.state !== "writing"))
     return undefined;
+  return outcome.attempt.recovery ?? recoveryOf(outcome.attempt);
+}
+
+function mergeSaved(
+  scopes: readonly StoredScope<Recovery>[],
+  parts: [string, string],
+  touched: ReadonlySet<string>,
+  outcomes: ReadonlyMap<string, Outcome>,
+): readonly StoredScope<Recovery>[] {
+  const items = new Map(
+    scopeItems(scopes, parts[0], parts[1]).map((recovery) => [
+      recovery.subject,
+      recovery,
+    ]),
+  );
+  for (const subject of touched) {
+    const recovery = savedRecovery(outcomes.get(subject));
+    if (recovery) items.set(subject, recovery);
+    else items.delete(subject);
   }
+  return withScope(scopes, parts[0], parts[1], [...items.values()]);
+}
+
+function answerItem(
+  attempt: PreparedWrite,
+  view: LiveState["view"],
+): ViewerInboxItem | undefined {
+  if (attempt.kind !== "answer") return undefined;
+  if (attempt.recovery?.kind === "answer")
+    return view?.inbox.get(attempt.recovery.inboxId);
+  return attempt.item;
 }
 
 export type Outcome = { readonly attempt: PreparedWrite } & (
   | { readonly state: "sending" }
+  | { readonly state: "writing" }
   | { readonly state: "unknown" }
   | { readonly state: "refused"; readonly reason: string }
   | {
@@ -314,6 +437,8 @@ export class PersonalWrites {
   readonly #outcomes = new Map<string, Outcome>();
   /** Sent dispatches the Hub has since shown as assigned or started. */
   readonly #taken = new Set<string>();
+  /** Subjects this page changed since it last read the shared saved state. */
+  readonly #touched = new Set<string>();
   readonly #listeners = new Set<() => void>();
   #identity: string | undefined;
 
@@ -325,6 +450,9 @@ export class PersonalWrites {
     this.#viewer = viewer;
     this.vault = vault;
     this.#page = page;
+    vault.subscribe(() => {
+      if (vault.state.status === "empty") this.#forgetSaved();
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -333,38 +461,55 @@ export class PersonalWrites {
   }
 
   #record(subject: string, outcome: Outcome | undefined): void {
+    this.#put(subject, outcome);
+  }
+
+  /** Updates one subject and reports whether the shared saved state took it. */
+  #put(subject: string, outcome: Outcome | undefined): boolean {
     // A write that ends after the person or Hub changed is not theirs to see.
-    if (!subject.startsWith(this.#subject(""))) return;
+    if (!subject.startsWith(this.#subject(""))) return true;
     if (outcome) this.#outcomes.set(subject, outcome);
     else this.#outcomes.delete(subject);
-    this.#persist();
+    this.#touched.add(subject);
+    const saved = this.#persist();
+    for (const listener of this.#listeners) listener();
+    return saved;
+  }
+
+  #forgetSaved(): void {
+    this.#outcomes.clear();
+    this.#touched.clear();
+    const storage = this.#page.storage;
+    if (storage)
+      try {
+        storage.removeItem(OUTCOMES_KEY);
+      } catch (error) {
+        void error;
+      }
     for (const listener of this.#listeners) listener();
   }
 
-  /** Keeps uncertain attempts for the next visit to read back before sending. */
-  #persist(): void {
+  /**
+   * Merges this page's changed subjects into the shared saved state,
+   * keeping every other tab's and every other person's recoveries.
+   */
+  #persist(): boolean {
+    if (this.#touched.size === 0) return true;
     const storage = this.#page.storage;
-    if (!storage) return;
     const parts = this.#identity && identityParts(this.#identity);
+    if (!storage || !parts) return false;
     try {
-      const attempts = parts
-        ? [...this.#outcomes.values()]
-            .filter(({ state }) => state === "unknown" || state === "sending")
-            .map(({ attempt }) => attempt)
-        : [];
-      if (!parts || attempts.length === 0) {
-        storage.removeItem(OUTCOMES_KEY);
-        return;
-      }
-      const stored: StoredOutcomes = {
-        v: 1,
-        instanceId: parts[0],
-        principalId: parts[1],
-        attempts,
-      };
-      storage.setItem(OUTCOMES_KEY, JSON.stringify(stored));
-    } catch {
-      // Storage refused or is damaged; the outcome still holds on this page.
+      const raw = storage.getItem(OUTCOMES_KEY);
+      const scopes = raw === null ? [] : (readScopes(raw, STORE) ?? []);
+      const next = mergeSaved(scopes, parts, this.#touched, this.#outcomes);
+      if (next.length === 0) storage.removeItem(OUTCOMES_KEY);
+      else
+        storage.setItem(OUTCOMES_KEY, JSON.stringify({ v: 2, scopes: next }));
+      this.#touched.clear();
+      return true;
+    } catch (error) {
+      void error;
+      return false;
     }
   }
 
@@ -375,15 +520,17 @@ export class PersonalWrites {
     let raw: string | null;
     try {
       raw = storage.getItem(OUTCOMES_KEY);
-    } catch {
+    } catch (error) {
+      void error;
       return;
     }
-    const stored = raw === null ? undefined : readOutcomes(raw);
-    if (stored?.instanceId !== parts[0] || stored.principalId !== parts[1])
-      return;
-    for (const attempt of stored.attempts)
-      if (isAttempt(attempt))
-        this.#outcomes.set(attempt.subject, { state: "unknown", attempt });
+    const scopes = raw === null ? undefined : readScopes(raw, STORE);
+    const recoveries = scopes ? scopeItems(scopes, parts[0], parts[1]) : [];
+    for (const recovery of recoveries)
+      this.#outcomes.set(recovery.subject, {
+        state: "unknown",
+        attempt: restoredAttempt(recovery),
+      });
   }
 
   outcome(subject: string): Outcome | undefined {
@@ -399,8 +546,9 @@ export class PersonalWrites {
     for (const outcome of [...this.#outcomes.values()].reverse()) {
       const { attempt } = outcome;
       if (attempt.kind !== "answer" || !isSettled(outcome)) continue;
-      const { item } = attempt;
-      if (!cards.has(item.inboxId)) cards.set(item.inboxId, { item, outcome });
+      const item = answerItem(attempt, this.#viewer.state.view);
+      if (item && !cards.has(item.inboxId))
+        cards.set(item.inboxId, { item, outcome });
     }
     return [...cards.values()];
   }
@@ -410,6 +558,12 @@ export class PersonalWrites {
     return isSettled(this.outcome(this.answerSubject(item)));
   }
 
+  /** Clears an unknown outcome after the person checked GitHub themselves. */
+  discard(subject: string): void {
+    if (this.#outcomes.get(subject)?.state !== "unknown") return;
+    this.#record(subject, undefined);
+  }
+
   /** Outcomes outlast a reconnect and a reload, and end with their person or Hub. */
   bind(viewer: ViewerIdentity | undefined): void {
     const identity =
@@ -417,9 +571,9 @@ export class PersonalWrites {
     if (identity !== this.#identity) {
       this.#outcomes.clear();
       this.#taken.clear();
+      this.#touched.clear();
       this.#identity = identity;
       this.#restore();
-      this.#persist();
     } else this.#identity = identity;
     this.vault.bind(viewer);
   }
@@ -735,6 +889,13 @@ export class PersonalWrites {
     if (account.revision !== prepared.sender.revision)
       refuse("What you confirmed has changed. Review it again.");
     const { door, dispatchTo } = account;
+    // Save the attempt before the request leaves, so the next page reads it back.
+    if (!this.#put(subject, { state: "writing", attempt: prepared })) {
+      this.#put(subject, undefined);
+      refuse(
+        "This browser refused to keep the recovery record, so nothing was sent.",
+      );
+    }
     let url: string | undefined;
     try {
       if (prepared.kind === "answer")
@@ -756,6 +917,7 @@ export class PersonalWrites {
   }
 
   #place(prepared: PreparedWrite): Place {
+    if (prepared.recovery) return prepared.recovery.place;
     const place =
       prepared.kind === "answer"
         ? prepared.item.decision && placeOf(prepared.item.decision)
@@ -797,6 +959,8 @@ export class PersonalWrites {
     place: Place,
     account: Account,
   ): Promise<{ url?: string } | undefined> {
+    if (attempt.recovery)
+      return await this.#landedSaved(attempt.recovery, place, account);
     if (attempt.kind === "dispatch") {
       const { assignees } = await this.#target(place, account);
       return assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo))
@@ -816,12 +980,37 @@ export class PersonalWrites {
     return found.earlier === "same" ? found : undefined;
   }
 
+  /** Reads back a restored attempt from its minimal saved recovery record. */
+  async #landedSaved(
+    recovery: Recovery,
+    place: Place,
+    account: Account,
+  ): Promise<{ url?: string } | undefined> {
+    if (recovery.kind === "dispatch") {
+      const { assignees } = await this.#target(place, account);
+      return assignees.some((who) => sameLogin(who, recovery.sender.dispatchTo))
+        ? {}
+        : undefined;
+    }
+    const comments = await account.door.comments(
+      place.repo,
+      place.number,
+      recovery.sinceMs,
+    );
+    const found = comments.find(
+      ({ author, body }) =>
+        sameLogin(author, account.login) &&
+        body.replaceAll("\r", "").includes(recovery.record),
+    );
+    return found ? { url: found.url } : undefined;
+  }
+
   #requireSettled(subject: string): void {
     const state = this.#outcomes.get(subject)?.state;
     if (state === "sent") refuse("Already sent from this page.");
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
-    if (state === "sending") refuse("Already sending.");
+    if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }
 

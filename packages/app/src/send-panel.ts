@@ -100,7 +100,8 @@ export class SendPanel {
     offer: SendOffer,
     outcome: Exclude<Outcome, { state: "refused" }>,
   ): HTMLElement[] {
-    if (outcome.state === "sending") return [h("p", "", "Sending…")];
+    if (outcome.state === "sending" || outcome.state === "writing")
+      return [h("p", "", "Sending…")];
     const { sender, target } = outcome.attempt;
     if (outcome.state === "unknown")
       return [
@@ -113,6 +114,15 @@ export class SendPanel {
         this.#action("Check GitHub", () =>
           this.#task.run(() => this.#writes.reconcile(offer.subject)),
         ),
+        h(
+          "p",
+          "muted",
+          "Clear this only after checking GitHub yourself. Relay checks again before sending.",
+        ),
+        this.#action("Clear this attempt", () => {
+          this.#writes.discard(offer.subject);
+          this.#render();
+        }),
       ];
     return [
       h("h3", "", "Accepted by GitHub"),

@@ -285,16 +285,54 @@ test("a lost reply blocks another send until GitHub is read back", async () => {
   expect(
     await refusal(missed.writes.prepareAnswer(question, wait, signal)),
   ).toContain("Check whether");
+  // A person who checked GitHub themselves can clear the uncertain attempt.
+  expect(missed.storage.entries.has("jig-relay-outcomes")).toBe(true);
+  missed.writes.discard(again.subject);
+  expect(missed.writes.outcome(again.subject)).toBeUndefined();
+  expect(missed.storage.entries.has("jig-relay-outcomes")).toBe(false);
+  const cleared = await missed.writes.prepareAnswer(question, wait, signal);
+  expect(cleared.write).toBe(again.write);
+});
+
+test("leaving during the final checks saves no write to read back", async () => {
+  const fixture = await writesFixture();
+  const { writes, github, viewer, hub } = fixture;
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  const controller = new AbortController();
+  viewer.inboxItem = async () => {
+    controller.abort();
+    return hub.item;
+  };
+  await refusal(writes.send(prepared, controller.signal));
+  expect(github.writes).toEqual([]);
+  expect(writes.outcome(prepared.subject)?.state).toBe("refused");
+  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(false);
+});
+
+test("a write is refused when the recovery record cannot be saved", async () => {
+  const fixture = await writesFixture();
+  const { writes, github, storage } = fixture;
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  storage.setItem = () => {
+    throw new Error("full");
+  };
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "recovery record",
+  );
+  expect(github.writes).toEqual([]);
 });
 
 test("an uncertain write is restored on the next page and blocks another send", async () => {
   const fixture = await writesFixture();
   const { writes, github } = fixture;
-  const prepared = await writes.prepareAnswer(question, wait, signal);
+  const prepared = await writes.prepareAnswer(question, include, signal);
   github.onWrite = () => Promise.reject(new TypeError("connection lost"));
   await refusal(writes.send(prepared, signal));
   expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
-  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(true);
+  const saved = fixture.storage.entries.get("jig-relay-outcomes") ?? "";
+  expect(saved).toContain("jig-send-answer");
+  expect(saved).not.toContain("After the release");
+  expect(saved).not.toContain("Include the draft?");
   const next = new PersonalWrites(fixture.viewer, fixture.vault, {
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
@@ -307,9 +345,9 @@ test("an uncertain write is restored on the next page and blocks another send", 
     state: "unknown",
     attempt: { subject: prepared.subject, target: prepared.target },
   });
-  expect(await refusal(next.prepareAnswer(question, wait, signal))).toContain(
-    "Check whether",
-  );
+  expect(
+    await refusal(next.prepareAnswer(question, include, signal)),
+  ).toContain("Check whether");
   // A positive read-back settles it and drops the saved attempt.
   await next.reconcile(prepared.subject);
   expect(next.outcome(prepared.subject)?.state).toBe("sent");
@@ -335,6 +373,52 @@ test("an uncertain dispatch also survives a reload and blocks another send", asy
   expect(await refusal(next.prepareDispatch(issue, signal))).toContain(
     "Check whether",
   );
+});
+
+test("saved uncertain writes merge across tabs and people", async () => {
+  const fixture = await writesFixture();
+  const { writes, github, viewer, vault, storage } = fixture;
+  const page = {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: undefined,
+    storage,
+  };
+  const analyst = new PersonalWrites(viewer, vault, page);
+  analyst.bind(hello);
+  const answer = await writes.prepareAnswer(question, include, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(answer, signal));
+  const dispatch = await analyst.prepareDispatch(issue, signal);
+  await refusal(analyst.send(dispatch, signal));
+  const saved = JSON.parse(
+    storage.entries.get("jig-relay-outcomes") ?? "null",
+  ) as { scopes: { items: { subject: string }[] }[] };
+  const subjects = saved.scopes.flatMap((scope) =>
+    scope.items.map(({ subject }) => subject),
+  );
+  expect(subjects).toContain(answer.subject);
+  expect(subjects).toContain(dispatch.subject);
+  // Another person's bind leaves this person's saved attempts in place.
+  writes.bind({ instanceId: "hub", principalId: "next" });
+  expect(writes.outcome(answer.subject)).toBeUndefined();
+  expect(storage.entries.has("jig-relay-outcomes")).toBe(true);
+  writes.bind(hello);
+  expect(writes.outcome(answer.subject)?.state).toBe("unknown");
+  expect(writes.outcome(dispatch.subject)?.state).toBe("unknown");
+});
+
+test("forgetting the saved credentials forgets uncertain writes", async () => {
+  const fixture = await writesFixture();
+  const { writes, github, vault } = fixture;
+  const prepared = await writes.prepareAnswer(question, include, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(true);
+  vault.forget();
+  expect(fixture.storage.entries.has("jig-relay-outcomes")).toBe(false);
+  expect(writes.outcome(prepared.subject)).toBeUndefined();
 });
 
 test("a second tab cannot send the same answer at the same time", async () => {

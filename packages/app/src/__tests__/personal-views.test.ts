@@ -43,6 +43,20 @@ async function until(predicate: () => boolean) {
   expect(predicate()).toBe(true);
 }
 
+function locks(free: boolean): LockManager {
+  return {
+    request: async (
+      _name: string,
+      optionsOrWork: LockOptions | ((lock: Lock | null) => Promise<unknown>),
+      maybeWork?: (lock: Lock | null) => Promise<unknown>,
+    ) => {
+      const work =
+        typeof optionsOrWork === "function" ? optionsOrWork : maybeWork;
+      return await work?.(free ? ({ name: "lock" } as Lock) : null);
+    },
+  } as unknown as LockManager;
+}
+
 function find(root: HTMLElement, label: string) {
   return [...root.querySelectorAll("button")].find(
     ({ textContent }) => textContent === label,
@@ -94,6 +108,21 @@ test("a question needs an explicit choice, a preview and a confirmation", async 
   await until(() => !!view.detail.textContent?.includes("Accepted by GitHub"));
   expect(view.detail.textContent).toContain("has not reported what it did");
   expect(github.writes).toHaveLength(1);
+});
+
+test("an unknown answer can be cleared after the person checks GitHub", async () => {
+  const { view, choose, writes, github } = await openQuestion();
+  choose("no");
+  press(view.detail, "Preview answer");
+  await until(() => !!find(view.detail, "Send as Person"));
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  press(view.detail, "Send as Person");
+  await until(() => !!view.detail.textContent?.includes("Outcome unknown"));
+  expect(find(view.detail, "Check GitHub")).toBeDefined();
+  expect(find(view.detail, "Clear this attempt")).toBeDefined();
+  press(view.detail, "Clear this attempt");
+  await until(() => !!find(view.detail, "Preview answer"));
+  expect(writes.outcome(writes.answerSubject(question))).toBeUndefined();
 });
 
 test("the account is chosen by where the answer is written", async () => {
@@ -482,7 +511,7 @@ test("a Hub token lost while leaving the Account page is revoked next visit", as
       },
     },
   });
-  const tokens = new CommandTokens(viewer, fixture.storage);
+  const tokens = new CommandTokens(viewer, fixture.storage, locks(true));
   tokens.update(fixture.state);
   await until(
     () => !!tokens.root.textContent?.includes("No active Hub tokens"),
@@ -490,7 +519,7 @@ test("a Hub token lost while leaving the Account page is revoked next visit", as
   submit(tokens.root);
   await until(() => sent.some(({ kind }) => kind === "viewer.token.issue"));
   tokens.dispose();
-  const next = new CommandTokens(viewer, fixture.storage);
+  const next = new CommandTokens(viewer, fixture.storage, locks(true));
   next.update(fixture.state);
   await until(() => sent.some(({ kind }) => kind === "viewer.token.revoke"));
   await until(() => !!next.root.textContent?.includes("revoked"));
@@ -499,4 +528,122 @@ test("a Hub token lost while leaving the Account page is revoked next visit", as
     "viewer.token.revoke",
   ]);
   expect(sent[1]?.payload.tokenId).toBe(tokenId);
+});
+
+test("an unresolved token issuance keeps its ID beside a newer one", async () => {
+  const fixture = await writesFixture();
+  const { viewer } = fixture;
+  const sent: { kind: string; payload: Record<string, unknown> }[] = [];
+  const items: Record<string, unknown>[] = [];
+  const late = "ef".repeat(16);
+  let calls = 0;
+  Object.defineProperties(viewer, {
+    tokens: {
+      value: async () => ({
+        items: [...items],
+        page: snapshot.page,
+        serverTimeMs: NOW,
+      }),
+    },
+    change: {
+      value: (kind: string, payload: Record<string, unknown>) => {
+        sent.push({ kind, payload });
+        if (kind === "viewer.token.revoke") {
+          const at = items.findIndex(
+            ({ tokenId }) => tokenId === payload.tokenId,
+          );
+          if (at >= 0) items.splice(at, 1);
+          return Promise.resolve({});
+        }
+        calls += 1;
+        if (calls === 2)
+          items.push({
+            ...payload,
+            tokenId: "12".repeat(16),
+            revokedAtMs: null,
+          });
+        return Promise.reject(new DOMException("", "TimeoutError"));
+      },
+    },
+  });
+  const first = new CommandTokens(viewer, fixture.storage, locks(true));
+  first.update(fixture.state);
+  await until(() => !!first.root.textContent?.includes("No active Hub tokens"));
+  submit(first.root);
+  await until(() => calls === 1);
+  await until(() => sent.length === 1);
+  await until(() => first.root.textContent?.includes("did not see"));
+  const firstId = sent[0]?.payload.clientCorrelationId;
+  submit(first.root);
+  await until(() => calls === 2);
+  await until(() => sent.some(({ kind }) => kind === "viewer.token.revoke"));
+  const secondRevoke = sent.find(({ kind }) => kind === "viewer.token.revoke");
+  expect(secondRevoke?.payload.tokenId).toBe("12".repeat(16));
+  // The first ID remains pending and revokes when its token appears later.
+  items.push({
+    clientCorrelationId: firstId,
+    tokenId: late,
+    revokedAtMs: null,
+  });
+  const next = new CommandTokens(viewer, fixture.storage, locks(true));
+  next.update(fixture.state);
+  await until(() => sent.some(({ payload }) => payload.tokenId === late));
+  expect(
+    sent.filter(({ kind }) => kind === "viewer.token.revoke"),
+  ).toHaveLength(2);
+});
+
+test("a token still being issued in another tab is not revoked", async () => {
+  const fixture = await writesFixture();
+  const { viewer } = fixture;
+  const sent: { kind: string; payload: Record<string, unknown> }[] = [];
+  const items: Record<string, unknown>[] = [];
+  const tokenId = "34".repeat(16);
+  Object.defineProperties(viewer, {
+    tokens: {
+      value: async () => ({
+        items: [...items],
+        page: snapshot.page,
+        serverTimeMs: NOW,
+      }),
+    },
+    change: {
+      value: (
+        kind: string,
+        payload: Record<string, unknown>,
+        signal: AbortSignal,
+      ) => {
+        sent.push({ kind, payload });
+        if (kind === "viewer.token.revoke") return Promise.resolve({});
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            items.push({ ...payload, tokenId, revokedAtMs: null });
+            reject(signal.reason);
+          });
+        });
+      },
+    },
+  });
+  const issuing = new CommandTokens(viewer, fixture.storage, locks(true));
+  issuing.update(fixture.state);
+  await until(
+    () => !!issuing.root.textContent?.includes("No active Hub tokens"),
+  );
+  submit(issuing.root);
+  await until(() => sent.some(({ kind }) => kind === "viewer.token.issue"));
+  // Another tab sees the token while the issuing page still holds its lock.
+  const busy = new CommandTokens(viewer, fixture.storage, locks(false));
+  busy.update(fixture.state);
+  await until(() => sent.length === 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sent.some(({ kind }) => kind === "viewer.token.revoke")).toBe(false);
+  // Once the issuer is gone the next visit revokes it.
+  issuing.dispose();
+  const next = new CommandTokens(viewer, fixture.storage, locks(true));
+  next.update(fixture.state);
+  await until(() => sent.some(({ kind }) => kind === "viewer.token.revoke"));
+  expect(sent.map(({ kind }) => kind)).toEqual([
+    "viewer.token.issue",
+    "viewer.token.revoke",
+  ]);
 });

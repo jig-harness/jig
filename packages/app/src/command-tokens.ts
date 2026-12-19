@@ -22,33 +22,35 @@ import {
   ViewerError,
   ViewerRefusal,
 } from "./protocol.ts";
+import {
+  readScopes,
+  scopeItems,
+  type ScopeStore,
+  withScope,
+} from "./storage-scope.ts";
+import { wallNow } from "./wall-time.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 const PAGES_MAX = 10;
 const PENDING_KEY = "jig-relay-pending-token";
+/** Without Web Locks, an issuance older than this has settled at the Hub. */
+const PENDING_ABANDONED_MS = 30_000;
 
-interface Pending {
-  readonly v: 1;
-  readonly instanceId: string;
-  readonly principalId: string;
+interface PendingEntry {
   readonly clientCorrelationId: string;
+  readonly at: number;
 }
 
-function pendingOf(value: unknown): Pending | undefined {
+const STORE: ScopeStore<PendingEntry> = { version: 2, readItem: readItem };
+
+function readItem(value: unknown): PendingEntry | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const read = value as Record<string, unknown>;
-  return read.v === 1 &&
-    typeof read.instanceId === "string" &&
-    typeof read.principalId === "string" &&
-    typeof read.clientCorrelationId === "string"
-    ? {
-        v: 1,
-        instanceId: read.instanceId,
-        principalId: read.principalId,
-        clientCorrelationId: read.clientCorrelationId,
-      }
+  return typeof read.clientCorrelationId === "string" &&
+    typeof read.at === "number"
+    ? { clientCorrelationId: read.clientCorrelationId, at: read.at }
     : undefined;
 }
 
@@ -56,6 +58,7 @@ export class CommandTokens {
   readonly root = h("section", "account-panel");
   readonly #viewer: LiveViewer;
   readonly #storage: StorageLike | undefined;
+  readonly #locks: LockManager | undefined;
   readonly #label = h("input");
   readonly #use = h(
     "select",
@@ -89,9 +92,10 @@ export class CommandTokens {
   #epoch: number;
   #live = false;
 
-  constructor(viewer: LiveViewer, storage?: StorageLike) {
+  constructor(viewer: LiveViewer, storage?: StorageLike, locks?: LockManager) {
     this.#viewer = viewer;
     this.#storage = storage;
+    this.#locks = locks;
     this.#epoch = viewer.state.scopeEpoch;
     this.#label.type = "text";
     this.#label.required = true;
@@ -167,62 +171,109 @@ export class CommandTokens {
     return tokens;
   }
 
-  #pending(): Pending | undefined {
-    if (!this.#storage) return undefined;
+  #pending(): PendingEntry[] {
+    const authority = this.#viewer.state.authority;
+    if (!this.#storage || !authority) return [];
     try {
       const raw = this.#storage.getItem(PENDING_KEY);
-      return raw === null ? undefined : pendingOf(JSON.parse(raw));
+      if (raw === null) return [];
+      const scopes = readScopes(raw, STORE) ?? [];
+      return scopeItems(scopes, authority.instanceId, authority.principalId);
     } catch (error) {
       void error;
-      return undefined;
+      return [];
     }
   }
 
-  #keepPending(id: string | undefined): void {
-    if (!this.#storage) return;
+  #savePending(entries: readonly PendingEntry[]): void {
+    const authority = this.#viewer.state.authority;
+    if (!this.#storage || !authority) return;
     try {
-      if (id === undefined) {
-        this.#storage.removeItem(PENDING_KEY);
-        return;
-      }
-      const authority = this.#viewer.state.authority;
-      if (!authority) return;
-      const pending: Pending = {
-        v: 1,
-        instanceId: authority.instanceId,
-        principalId: authority.principalId,
-        clientCorrelationId: id,
-      };
-      this.#storage.setItem(PENDING_KEY, JSON.stringify(pending));
-    } catch {
-      // Storage unavailable; only this page can look for the token.
+      const raw = this.#storage.getItem(PENDING_KEY);
+      const scopes = raw === null ? [] : (readScopes(raw, STORE) ?? []);
+      const next = withScope(
+        scopes,
+        authority.instanceId,
+        authority.principalId,
+        entries,
+      );
+      if (next.length === 0) this.#storage.removeItem(PENDING_KEY);
+      else
+        this.#storage.setItem(
+          PENDING_KEY,
+          JSON.stringify({ v: 2, scopes: next }),
+        );
+    } catch (error) {
+      void error;
     }
   }
 
-  /** Revokes the token an earlier visit's lost answer left, when the Hub lists it. */
+  #addPending(id: string): void {
+    const entries = this.#pending();
+    if (entries.some((entry) => entry.clientCorrelationId === id)) return;
+    entries.push({ clientCorrelationId: id, at: wallNow() });
+    this.#savePending(entries);
+  }
+
+  #removePending(id: string): void {
+    this.#savePending(
+      this.#pending().filter((entry) => entry.clientCorrelationId !== id),
+    );
+  }
+
+  async #withIssueLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const locks = this.#locks;
+    return locks
+      ? await locks.request(`jig-relay-token-issue/${id}`, () => work())
+      : await work();
+  }
+
+  /** Revokes the tokens earlier visits' lost answers left, when the Hub lists them. */
   async #reconcilePending(
     tokens: readonly Listed[],
     signal: AbortSignal,
   ): Promise<readonly Listed[]> {
-    const pending = this.#pending();
-    const authority = this.#viewer.state.authority;
-    if (
-      !pending ||
-      !authority ||
-      authority.instanceId !== pending.instanceId ||
-      authority.principalId !== pending.principalId
-    )
-      return tokens;
-    const orphan = tokens.find(
-      ({ clientCorrelationId }) =>
-        clientCorrelationId === pending.clientCorrelationId,
-    );
-    if (!orphan) return tokens;
-    await this.#revoke(orphan.tokenId, signal);
-    this.#keepPending(undefined);
+    let revoked = false;
+    for (const entry of this.#pending()) {
+      const orphan = tokens.find(
+        ({ clientCorrelationId }) =>
+          clientCorrelationId === entry.clientCorrelationId,
+      );
+      if (!orphan) continue;
+      if (await this.#revokeAbandoned(entry, orphan.tokenId, signal)) {
+        this.#removePending(entry.clientCorrelationId);
+        revoked = true;
+      }
+    }
+    if (!revoked) return tokens;
     this.#notice =
-      "The Hub token whose answer was lost was revoked, so you can try again.";
+      "A Hub token whose answer was lost was revoked, so you can try again.";
     return await this.#fetchTokens(signal);
+  }
+
+  /** Whether no other tab still holds the issuance, so it is abandoned. */
+  async #revokeAbandoned(
+    entry: PendingEntry,
+    tokenId: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const locks = this.#locks;
+    if (!locks) {
+      if (wallNow() - entry.at <= PENDING_ABANDONED_MS) return false;
+      await this.#revoke(tokenId, signal);
+      return true;
+    }
+    let revoked = false;
+    await locks.request(
+      `jig-relay-token-issue/${entry.clientCorrelationId}`,
+      { ifAvailable: true },
+      async (lock) => {
+        if (!lock) return;
+        await this.#revoke(tokenId, signal);
+        revoked = true;
+      },
+    );
+    return revoked;
   }
 
   async #create(signal: AbortSignal): Promise<void> {
@@ -232,27 +283,29 @@ export class CommandTokens {
     const asked: readonly Capability[] =
       this.#access.value === "operate" ? [...READS, "work.operate"] : READS;
     const clientCorrelationId = `relay-${randomHex(16)}`;
-    this.#keepPending(clientCorrelationId);
+    this.#addPending(clientCorrelationId);
     try {
-      const issued = await this.#viewer.change(
-        "viewer.token.issue",
-        {
-          idempotencyKey: randomHex(16),
-          clientCorrelationId,
-          label: this.#label.value.trim(),
-          tokenClass:
-            this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
-          capabilities: asked.filter((name) => granted.includes(name)),
-          ttlMs: Number(this.#hours.value) * 3_600_000,
-        },
-        signal,
+      const issued = await this.#withIssueLock(clientCorrelationId, () =>
+        this.#viewer.change(
+          "viewer.token.issue",
+          {
+            idempotencyKey: randomHex(16),
+            clientCorrelationId,
+            label: this.#label.value.trim(),
+            tokenClass:
+              this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
+            capabilities: asked.filter((name) => granted.includes(name)),
+            ttlMs: Number(this.#hours.value) * 3_600_000,
+          },
+          signal,
+        ),
       );
-      this.#keepPending(undefined);
+      this.#removePending(clientCorrelationId);
       this.#secret = issued.token;
       this.#label.value = "";
     } catch (error) {
       if (error instanceof ViewerRefusal) {
-        this.#keepPending(undefined);
+        this.#removePending(clientCorrelationId);
         throw error;
       }
       signal.throwIfAborted();
@@ -272,7 +325,7 @@ export class CommandTokens {
     );
     if (!orphan) return false;
     await this.#revoke(orphan.tokenId, signal);
-    this.#keepPending(undefined);
+    this.#removePending(id);
     return true;
   }
 
