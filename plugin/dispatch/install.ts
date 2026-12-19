@@ -35,13 +35,17 @@
  * applying runs apart), and one that fails or hangs then never delays a
  * sweep, nor a sweep it.
  */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ExitError, failureExit } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { log } from "../shared/log.ts";
 import { type Failure, failed, ok, type Outcome } from "../shared/outcome.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
+import { withFileLock } from "../shared/file-lock.ts";
+import { swallow } from "../shared/errors.ts";
+import { isRecord } from "../shared/guards.ts";
+import { decodeIdentity, isAliveSync } from "../shared/liveness.ts";
 import { jobPresent } from "../runtime/installed-job.ts";
 import { capturedEnvironment } from "../runtime/job-environment.ts";
 import type { JobSpec } from "../runtime/job-spec.ts";
@@ -445,12 +449,37 @@ function retiredReaderRoot(): string {
 }
 
 /**
+ * Whether an earlier release's access record names a reader whose process is
+ * confirmed dead: false for a record that cannot be read, a record without a
+ * readable identity and a reader whose liveness cannot be established, so the
+ * caller keeps failing closed.
+ */
+function deadReaderRecorded(access: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(access, "utf8"));
+  } catch (error) {
+    swallow(error, "the retired reader's access record is unreadable");
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  const identity = decodeIdentity(parsed.identity);
+  if (identity === null) return false;
+  const verdict = isAliveSync(identity);
+  return verdict.ok && verdict.value.state === "dead";
+}
+
+/**
  * Stop a dashboard reader an earlier release left running: its install
  * marker (`enabled`) is what the reader polls to keep serving, so removing
  * it makes the reader exit, and it removes its access file (`access.json`)
- * as it stops. Waits up to `waitMs` for that; false, with what to inspect
- * on standard error, when the reader is still there. Nothing to stop (no
- * marker and no access file) is true without waiting.
+ * as it stops. Holds the reader's own lock while it checks, so a tick that
+ * read the marker before it was removed cannot write its access file after
+ * the check; an access file whose recorded reader is confirmed dead is
+ * removed as stale. Waits up to `waitMs` for that; false, with what to
+ * inspect on standard error, when the reader is still there or its liveness
+ * cannot be established. Nothing to stop (no marker and no access file) is
+ * true without waiting.
  */
 export async function retireDashboardReader(
   root: string = retiredReaderRoot(),
@@ -458,10 +487,23 @@ export async function retireDashboardReader(
 ): Promise<boolean> {
   const access = join(root, "access.json");
   if (!existsSync(join(root, "enabled")) && !existsSync(access)) return true;
-  rmSync(join(root, "enabled"), { force: true });
   const deadline = currentMs() + waitMs;
-  while (existsSync(access) && currentMs() < deadline) await Bun.sleep(100);
-  if (!existsSync(access)) return true;
+  rmSync(join(root, "enabled"), { force: true });
+  const locked = await withFileLock(
+    root,
+    async () => {
+      while (existsSync(access) && currentMs() < deadline) {
+        if (deadReaderRecorded(access)) {
+          rmSync(access, { force: true });
+          return true;
+        }
+        await Bun.sleep(100);
+      }
+      return !existsSync(access);
+    },
+    { root, name: "reader", waitMs: Math.max(0, deadline - currentMs()) },
+  );
+  if (locked?.value === true) return true;
   log.error(
     `The dashboard job is removed but its reader has not stopped; stop the process named in ${access}`,
   );

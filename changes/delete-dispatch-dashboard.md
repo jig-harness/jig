@@ -17,7 +17,11 @@ release: minor
   same run removes the reader's install marker, which stops a reader still
   running, and reports one that does not stop.
   **Consumer action:** advised at machine. Run `jig dispatch install --yes`
-  once after upgrading a host that installed the dashboard.
+  once after upgrading a host that installed the dashboard, and turn off the
+  private-network front the removed phone guide added with its own route
+  command (`tailscale serve --https=<port> off`, with `--set-path=<path>`
+  where the route used a path), never `tailscale serve reset`, which removes
+  every route; a reverse proxy removes only the route it added.
 - The dashboard's `dashboard.*` machine settings are still read and checked,
   and nothing serves a dashboard from them; `plugin/CONFIGURATION.md` lists
   them as retired. **Consumer action:** none.

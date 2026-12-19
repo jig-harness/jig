@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { currentMs } from "../../shared/time.ts";
+import { ownIdentity } from "../../shared/liveness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { retireDashboardReader, retiredDashboardJobSpec } from "../install.ts";
 
@@ -136,6 +137,41 @@ describe("the retired dashboard reader", () => {
     try {
       expect(await retireDashboardReader(dir, 150)).toBe(false);
       expect(existsSync(join(dir, "enabled"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a stale access file whose recorded reader is dead", async () => {
+    const dir = root(["enabled"]);
+    try {
+      writeFileSync(
+        join(dir, "access.json"),
+        JSON.stringify({
+          url: "http://127.0.0.1/?token=secret",
+          identity: { ...ownIdentity(), pid: 2147483646 },
+        }),
+      );
+      expect(await retireDashboardReader(dir, 50)).toBe(true);
+      expect(existsSync(join(dir, "access.json"))).toBe(false);
+      expect(existsSync(join(dir, "enabled"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed for an access file whose recorded reader is alive", async () => {
+    const dir = root(["enabled"]);
+    try {
+      writeFileSync(
+        join(dir, "access.json"),
+        JSON.stringify({
+          url: "http://127.0.0.1/?token=secret",
+          identity: ownIdentity(),
+        }),
+      );
+      expect(await retireDashboardReader(dir, 150)).toBe(false);
+      expect(existsSync(join(dir, "access.json"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
