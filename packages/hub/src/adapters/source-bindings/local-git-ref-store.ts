@@ -65,11 +65,20 @@ function nothingFound(run: Run): boolean {
   return run.exitCode === 1 && run.stdout === "" && run.stderr === "";
 }
 
+/** Far above what any one command takes, so only one that hangs reaches it. */
+const DEFAULT_TIMEOUT_MS = 30_000;
+
 export class LocalGitRefStore implements GitRefStore {
   readonly #gitDir: string;
+  readonly #timeoutMs: number;
 
-  constructor(gitDir: string) {
+  /** A `git` command that takes longer than `timeoutMs` is stopped and fails as an outage. */
+  constructor(
+    gitDir: string,
+    { timeoutMs = DEFAULT_TIMEOUT_MS }: { timeoutMs?: number } = {},
+  ) {
     this.#gitDir = gitDir;
+    this.#timeoutMs = timeoutMs;
   }
 
   async protection(_branch: string): Promise<BranchProtection> {
@@ -339,6 +348,8 @@ export class LocalGitRefStore implements GitRefStore {
           options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
         stdout: "pipe",
         stderr: "pipe",
+        timeout: this.#timeoutMs,
+        killSignal: "SIGKILL",
       },
     );
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -346,6 +357,10 @@ export class LocalGitRefStore implements GitRefStore {
       new Response(child.stderr).text(),
       child.exited,
     ]);
+    if (child.signalCode === "SIGKILL")
+      throw new TransientRegistryError(
+        `git ${args[0]} was stopped, at the latest after ${this.#timeoutMs} ms`,
+      );
     return { exitCode, stdout, stderr };
   }
 }

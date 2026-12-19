@@ -7,7 +7,7 @@
 // reread found).
 import type { VerifiedBinding } from "./binding.ts";
 import { RegistryDeniedError } from "./git-ref-store.ts";
-import { descendsFrom } from "./history.ts";
+import { descendsFrom, MAX_SEGMENT_COMMITS } from "./history.ts";
 import {
   type DrainedRemoval,
   type ModeRecord,
@@ -242,6 +242,15 @@ function swap(
   });
 }
 
+/** Refuses a change when one more commit would make the segment too long to read, for a later checkpoint too. */
+function requireRoom({ chain, checkpoint }: SubjectState): void {
+  const commits = chain.length - (checkpoint === null ? 0 : 1);
+  if (commits >= MAX_SEGMENT_COMMITS)
+    refuse(
+      `checkpoint-required: the registry holds ${commits} commits since its ${checkpoint === null ? "start" : "latest checkpoint"}, and takes no change until a checkpoint is written`,
+    );
+}
+
 /** Applies `change` to `subject`, verified before and read back after. */
 export async function applyChange(
   registry: Registry,
@@ -252,6 +261,7 @@ export async function applyChange(
   let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const next = change.plan(state, registry.nowMs());
+    requireRoom(state);
     const message = `${change.describe}: ${state.path} at generation ${next.authorityGeneration}`;
     const { commit, answer: outcome } = await swap(
       registry,

@@ -97,7 +97,10 @@ walks the first-parent chain back to the root. Each uncheckpointed segment is
 bounded at 10,000 distinct commits so a cycle or runaway chain fails closed,
 while checkpointed registries carry no lifetime limit on total commits and keep
 verification cost proportional to the tail since the latest checkpoint rather
-than total history length.
+than total history length. A segment that has reached the bound still verifies
+and takes a checkpoint, but a binding change is refused with
+`checkpoint-required`: one more commit would leave a history that neither a
+reader nor a checkpoint could walk.
 
 Verification fails closed when a commit or a file cannot be read, a merge
 commit appears, a record or checkpoint was deleted, a version does not carry
@@ -285,7 +288,7 @@ across checkpoints), commit writes, and conditional ref updates.
   history length; batching reads inside that tail remains a forge-adapter
   optimization.
 - Aborting a call in flight. The deadline is checked between adapter calls,
-  so the adapter must bound each call itself.
+  so each adapter bounds its calls itself.
 - A claim per source. The local enrollment and the repository policy each
   carry one generation, so a publication that touches managed sources at
   different generations is refused.

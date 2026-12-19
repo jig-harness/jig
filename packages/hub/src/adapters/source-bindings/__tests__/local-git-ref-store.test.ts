@@ -14,7 +14,10 @@ import {
   START_MS,
   service,
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
-import { RegistryOperationError } from "../../../core/source-bindings/git-ref-store.ts";
+import {
+  RegistryOperationError,
+  TransientRegistryError,
+} from "../../../core/source-bindings/git-ref-store.ts";
 import { isRefusal } from "../../../core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../../core/source-bindings/service.ts";
 import { generateCheckpointKeyPair } from "../../../core/source-bindings/signing.ts";
@@ -372,6 +375,34 @@ describe("local Git registry", () => {
     expect(await store.isAncestor(mid, tip2)).toBe(true);
     expect(await store.isAncestor(tip, tip2)).toBe(true);
     expect(await store.isAncestor(tip2, root)).toBe(false);
+  });
+
+  test("ancestry over a history of 50,000 commits is proven well within a verification's deadline", async () => {
+    const dir = await bareRegistry(true);
+    const commits = Array.from(
+      { length: 50_000 },
+      (_, i) =>
+        `commit refs/heads/long\ncommitter a <a@example.invalid> ${1_700_000_000 + i} +0000\ndata 0\n`,
+    );
+    git(["--git-dir", dir, "fast-import", "--quiet"], commits.join(""));
+    const oid = (revision: string) =>
+      git(["--git-dir", dir, "rev-parse", revision]);
+    const [root, tip] = [oid("long~49999"), oid("long")];
+    const store = new LocalGitRefStore(dir);
+    const started = performance.now();
+    expect(await store.isAncestor(root, tip)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test("a git command that never ends is stopped and fails as an outage", async () => {
+    const dir = await bareRegistry(true);
+    rmSync(join(dir, "config"));
+    // Git reads its configuration first, and nobody ever writes to this one.
+    const made = Bun.spawnSync(["mkfifo", join(dir, "config")]);
+    if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+    await expect(
+      new LocalGitRefStore(dir, { timeoutMs: 50 }).readRef(BRANCH),
+    ).rejects.toBeInstanceOf(TransientRegistryError);
   });
 
   test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {

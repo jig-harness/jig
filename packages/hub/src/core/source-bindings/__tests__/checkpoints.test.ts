@@ -207,6 +207,33 @@ describe("verifiable checkpoints bound registry history with no lifetime commit 
     );
   });
 
+  test("a segment of exactly 10,000 commits verifies and takes a checkpoint, but no change that would close it for good", async () => {
+    const { publicKey, signer } = await generateCheckpointKeyPair("owner-k1");
+    const store = await seededStore();
+    const clock = manualClock(START_MS);
+    const bindings = withKeys(store, [publicKey], clock);
+    const change = { instanceId: "hub-a", unresolvedSends: 0 };
+    expect(await bindings.checkpoint({ signer })).toMatchObject({
+      sequence: 1,
+    });
+    // The checkpoint's own commit is the first after the one it describes.
+    const full = await appendFillerCommits(store, 9_999, "filler", START_MS);
+    clock.advance(20_000);
+    expect(await bindings.verify(REPO)).toMatchObject({
+      proof: "verified-absence",
+    });
+    expect(await bindings.activate(REPO, change)).toMatchObject(
+      refused("checkpoint-required"),
+    );
+    expect(await store.readRef(BRANCH)).toBe(full);
+    expect(await bindings.checkpoint({ signer })).toMatchObject({
+      sequence: 2,
+    });
+    expect(await bindings.activate(REPO, change)).toMatchObject({
+      mode: "managed",
+    });
+  });
+
   test("checkpoint key rotation allows retiring the previous key once a newer checkpoint is signed", async () => {
     const k1 = await generateCheckpointKeyPair("owner-k1");
     const k2 = await generateCheckpointKeyPair("owner-k2");

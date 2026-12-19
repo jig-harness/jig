@@ -25,7 +25,7 @@ import { ORG_DEFAULT_PATH } from "./subjects.ts";
  * a checkpoint or root still fails closed. Checkpoints remove any lifetime cap
  * on total registry commits.
  */
-const MAX_SEGMENT_COMMITS = 10_000;
+export const MAX_SEGMENT_COMMITS = 10_000;
 
 export interface Version {
   text: string;
@@ -50,7 +50,8 @@ export interface DeclarationBaseline {
 /**
  * The first-parent commit chain from `head` back to `stopAt` (when non-null)
  * or to the root (when null), oldest first. Refuses merge commits, cycles,
- * missing `stopAt`, and uncheckpointed segments beyond `MAX_SEGMENT_COMMITS`.
+ * missing `stopAt`, and uncheckpointed segments beyond `MAX_SEGMENT_COMMITS`,
+ * which `stopAt` itself does not count towards.
  */
 export async function firstParentSegment(
   pass: Pass,
@@ -61,7 +62,10 @@ export async function firstParentSegment(
   const seen = new Set<string>();
   let oid: string | undefined = head;
   while (oid !== undefined) {
-    if (seen.has(oid) || chain.length >= MAX_SEGMENT_COMMITS)
+    if (
+      seen.has(oid) ||
+      (oid !== stopAt && chain.length >= MAX_SEGMENT_COMMITS)
+    )
       refuse(
         stopAt === null
           ? `history-unreadable: the chain from ${head} does not reach a root within ${MAX_SEGMENT_COMMITS} distinct commits`
