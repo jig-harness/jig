@@ -3,9 +3,12 @@
 // settlement keeps the charge when a request left the process (or might have) and refunds
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
-// that wall time, and only a bounded number of settled or zero-cost reservations keep
-// their record; a capacity that is not a non-negative safe integer refuses every
-// reservation rather than admitting them unchecked.
+// that wall time (a reset that is not a safe integer is ignored), and only a bounded
+// number of settled reservations keep their record. A reservation still waiting to
+// settle is never evicted: the same bound caps how many may wait at once, whatever
+// their cost, and a reserve beyond it is refused. A capacity that is not a
+// non-negative safe integer refuses every reservation rather than admitting them
+// unchecked.
 // The bounded ledger is the only request-identity record: an identity with no
 // retained reservation is unknown, so `settleRequest` settles nothing and reports
 // `reservation-unknown` instead of charging or acknowledging it, a reconciliation
@@ -47,7 +50,7 @@ export function createMemoryBudget(options: {
   readonly clock?: HubClock;
   /** The time trust that must vouch for a reading before a reset clears the balance. */
   readonly trust?: TimeTrust;
-  /** How many settled reservations keep their idempotent record. */
+  /** How many reservations keep their record, and how many may wait to settle at once. */
   readonly maxRetainedReservations?: number;
 }): MemoryBudget {
   const retained =
@@ -62,9 +65,13 @@ export function createMemoryBudget(options: {
   // The reservations whose cost sits in the current balance.
   const counted = new Set<string>();
   let chargedUnits = 0;
+  // Reservations still waiting for their first settlement.
+  let pending = 0;
   let nextId = 1;
   let resetAtMs =
-    options.clock === undefined || options.trust === undefined
+    options.clock === undefined ||
+    options.trust === undefined ||
+    !Number.isSafeInteger(options.resetAtMs)
       ? undefined
       : options.resetAtMs;
   let refilled = false;
@@ -80,7 +87,12 @@ export function createMemoryBudget(options: {
     )
       return;
     const now = options.clock.wallMs();
-    if (!Number.isSafeInteger(now) || now < resetAtMs) return;
+    if (
+      !Number.isSafeInteger(now) ||
+      !Number.isSafeInteger(resetAtMs) ||
+      now < resetAtMs
+    )
+      return;
     refilled = true;
     // Settled charges from the old window clear; a reservation still waiting
     // to settle stays charged against the new window, so its late settlement
@@ -96,15 +108,15 @@ export function createMemoryBudget(options: {
   }
 
   /**
-   * Keep at most `retained` settled or zero-cost reservations; a charged
-   * reservation still waiting to settle stays until it settles, and the
-   * validated capacity bounds how many of those there are.
+   * Keep at most `retained` reservations. One still waiting to settle stays
+   * until it settles, whatever its cost; `reserve` refuses once `retained` are
+   * waiting, so the settled ones can always be trimmed to the bound.
    */
   function trim(): void {
     if (entries.size <= retained) return;
     for (const [id, entry] of entries) {
       if (entries.size <= retained) break;
-      if (entry.state === "reserved" && entry.cost > 0) continue;
+      if (entry.state === "reserved") continue;
       entries.delete(id);
       byRequest.delete(entry.requestId);
       counted.delete(id);
@@ -126,6 +138,7 @@ export function createMemoryBudget(options: {
     if (entry.state !== "reserved") return ok({ firstSettlement: false });
     const state = settlement.sent ? "sent" : "refunded";
     entries.set(reservationId, { ...entry, state });
+    pending -= 1;
     if (counted.has(reservationId)) {
       counted.delete(reservationId);
       if (state === "refunded") chargedUnits -= entry.cost;
@@ -149,7 +162,8 @@ export function createMemoryBudget(options: {
       if (
         typeof request.requestId !== "string" ||
         request.requestId.length === 0 ||
-        byRequest.has(request.requestId)
+        byRequest.has(request.requestId) ||
+        pending >= retained
       )
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
@@ -174,6 +188,7 @@ export function createMemoryBudget(options: {
       };
       entries.set(id, entry);
       byRequest.set(entry.requestId, id);
+      pending += 1;
       chargedUnits += request.cost;
       counted.add(id);
       trim();

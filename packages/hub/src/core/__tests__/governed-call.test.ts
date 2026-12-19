@@ -641,6 +641,42 @@ describe("an ordinary call", () => {
     expect(harness.budget.ledger()[0]?.state).toBe("refunded");
   });
 
+  test("a reserve that throws keeps its request for reconciliation", async () => {
+    const harness = createHarness();
+    const budget = {
+      ...harness.budget,
+      reserve: (attempt: Parameters<typeof harness.budget.reserve>[0]) =>
+        harness.budget
+          .reserve(attempt)
+          .then(() => Promise.reject(new Error("acknowledgement lost"))),
+    };
+    const result = await governedCall(
+      { ...harness, budget },
+      request(harness, succeeds),
+    );
+    expect(result.ok ? null : result.failure).toMatchObject({
+      code: "budget-unavailable",
+      requests: 0,
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: null,
+        sent: false,
+        request: { key: TRACKER, kind: "call", cost: 1 },
+      },
+    });
+    const reconciliation = result.ok
+      ? undefined
+      : result.failure.reconciliation;
+    if (reconciliation?.request === undefined)
+      throw new Error("the call must report its reconciliation request");
+    expect(harness.budget.charged()).toBe(1);
+    const settled = await harness.budget.settleRequest(reconciliation.request, {
+      sent: false,
+    });
+    expect(settled.ok && settled.value.firstSettlement).toBe(true);
+    expect(harness.budget.charged()).toBe(0);
+  });
+
   test("a failed late cleanup leaves the reservation for settleRequest", async () => {
     const harness = createHarness();
     const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });

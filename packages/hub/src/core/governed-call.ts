@@ -422,12 +422,19 @@ async function reserveOnBudget(
       resetAtMs: null,
       reconciliation: await unacknowledgedReserve(deps, request, reserved.late),
     };
+  // A reserve that threw may still have charged before its answer was lost,
+  // so the caller keeps the request identity that reconciles it.
   if (reserved.kind === "threw")
     return {
       ok: false,
       code: "budget-unavailable",
       resetAtMs: null,
-      reconciliation: null,
+      reconciliation: {
+        code: "budget-unavailable",
+        reservationId: null,
+        sent: false,
+        request,
+      },
     };
   if (!reserved.value.ok)
     return {
