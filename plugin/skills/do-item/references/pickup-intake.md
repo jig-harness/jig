@@ -39,11 +39,8 @@ implement, open a pull request or arm a drive.
    post no findings comment: free text stops here, and an issue key goes
    on to item 5.
 3. Run each scout named in the result with the task or full issue, the
-   repository instructions and the relevant context. Where the host admits
-   the `scout` worker role, run them on it as
-   [scout-workers.md](scout-workers.md) says, together with item 5's
-   footprint scout. Otherwise, or for a scout it does not answer, use the
-   harness's subagent tool with that scout's definition and the
+   repository instructions and the relevant context. Use the harness's
+   subagent tool with that scout's definition and the
    [scout role](#routing-delegated-work); when it is unavailable, read
    the definition and perform its checks in this session. The scouts gather
    context only. Collect their findings, evidence paths and unresolved
@@ -68,9 +65,8 @@ implement, open a pull request or arm a drive.
    code it concerns as the base branch has it (fetch the base first), and
    predict the paths its change would touch: the files, and a directory
    (ending in `/`) where the change's files within it cannot be named yet.
-   Run it on the `scout` worker role where the host admits it
-   ([scout-workers.md](scout-workers.md)), otherwise use the harness's
-   subagent tool with the scout role, briefed with this item; when it is
+   Run it through the harness's subagent tool with the scout role, briefed
+   with this item; when it is
    unavailable, do it in this session. The brief names the fetched base
    commit and has the scout read that revision, so the checkout it runs in
    cannot stand in for the base branch. Write the paths, one per line, to
@@ -98,9 +94,8 @@ mechanical CI or gate repair, resolve its role for the delegated runtime:
 bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
 ```
 
-Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`. A
-read-only scout then checks the host's `scout` worker role first
-([scout-workers.md](scout-workers.md)). The `ci_repair` role reads its
+Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`. The
+`ci_repair` role reads its
 repository configuration from the trusted base snapshot a driver names (`$DRIVE_PR_POLICY_BASE`, or
 `$DRIVE_PR_POLICY_BOUND` for a stacked pull request), never a pull
 request's own checkout, and a snapshot it cannot read fails the resolution;

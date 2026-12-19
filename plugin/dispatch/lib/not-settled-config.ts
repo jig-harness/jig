@@ -12,7 +12,12 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { duration } from "../../shared/duration.ts";
-import { type Checked, count, invalid, only } from "./machine-values.ts";
+import {
+  type Checked,
+  count,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 import {
   NOT_SETTLED_ENDS_KEPT,
   NOT_SETTLED_REARMS,

@@ -67,22 +67,15 @@ import {
   resolved,
   unresolved,
 } from "../../../../shared/agent-harness/account-identity.ts";
+import {
+  PROVIDER_IDENTITY_VARIABLE,
+  PROVIDER_MODEL_VARIABLE,
+} from "../../../../shared/machine-file/provider-variables.ts";
 
 /** The harness an account bills through, by its registered name (`shared/agent-harness`). */
 export type AccountVendor = HarnessName;
 
-/**
- * The variable a dispatcher's launch on a provider account sets to that
- * account's identity, `provider:<provider>:<fingerprint>`: the fingerprint
- * is of the account's credential reference and base URL, never of the key,
- * so the identity names the account the machine file declares. It is read
- * before any credential variable, since the launch also carries the
- * account's key, whose fingerprint would only name the key.
- */
-export const PROVIDER_IDENTITY_VARIABLE = "JIG_PROVIDER_IDENTITY";
-
-/** The provider account model the dispatcher pinned onto this launch's pass command. */
-export const PROVIDER_MODEL_VARIABLE = "JIG_PROVIDER_MODEL";
+export { PROVIDER_IDENTITY_VARIABLE, PROVIDER_MODEL_VARIABLE };
 
 /** A provider account's identity, as `PROVIDER_IDENTITY_VARIABLE` carries it. */
 export const PROVIDER_IDENTITY = /^provider:[a-z][a-z0-9-]*:[0-9a-f]{12}$/;

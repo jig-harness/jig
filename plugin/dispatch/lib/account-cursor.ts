@@ -1,6 +1,6 @@
 /** Equal-weight rotation cursors, kept apart from launch records whose retention expires. */
 import type { Database } from "bun:sqlite";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import type { LaunchRecord, ReadRecord } from "./launches.ts";
 
 /** One repository and stage's last admitted account, with the launch that recorded it. */

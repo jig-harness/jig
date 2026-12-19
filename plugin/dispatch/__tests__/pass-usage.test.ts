@@ -34,7 +34,7 @@ import {
 import {
   providerIdentity,
   setProviderAdmissionHold,
-} from "../lib/provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { settleProviderEnd } from "../lib/provider-pass-end.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 
