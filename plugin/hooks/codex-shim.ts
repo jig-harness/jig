@@ -13,18 +13,22 @@
  * plugin installed last.
  *
  * Which copy. `jig upgrade` copies this file to `~/.local/state/jig/hooks/<home key>/`
- * beside `turn-budget-guard.path`, one line naming the installed copy's guard.
- * The shim runs that guard with the payload on standard input and exits with
- * its status. A pointer that is missing, or names a guard that is gone, exits
- * 1 and says why on standard error, which Codex shows as a hook error: a
- * guard that is silent when it cannot run reads as checked and clear.
+ * beside `turn-budget-guard.path`, one line naming the installed copy's guard,
+ * and `turn-budget-guard.ts`, a module that re-exports it so the shim's
+ * in-process import is a fixed literal path. The shim runs that guard with
+ * the payload on standard input and exits with its status. A pointer that is
+ * missing, or names a guard that is gone, exits 1 and says why on standard
+ * error, which Codex shows as a hook error: a guard that is silent when it
+ * cannot run reads as checked and clear.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 /** The file beside the shim that names the installed copy's guard. */
 export const POINTER = "turn-budget-guard.path";
+
+/** The module beside the shim that re-exports the installed copy's guard. */
+export const GUARD = "turn-budget-guard.ts";
 
 /** The startup configuration beside the shim, read in place of a checkout's. */
 export const BUNFIG = "bunfig.toml";
@@ -43,7 +47,7 @@ function messageOf(error: unknown): string {
  */
 async function inProcessExit(guard: string): Promise<number | null> {
   try {
-    const mod = (await import(pathToFileURL(guard).href)) as {
+    const mod = (await import("./turn-budget-guard.ts")) as {
       runGuard?: () => Promise<number>;
     };
     if (typeof mod.runGuard === "function") return await mod.runGuard();

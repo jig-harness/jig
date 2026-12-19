@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { MAX_NARROW_SEPARATE_TESTS } from "./area-validation.ts";
+import {
+  FILES_PER_SHARD,
+  MAX_NARROW_SEPARATE_TESTS,
+  MAX_SHARDS,
+} from "./area-validation.ts";
 import {
   cachedReader,
   pkgFile,
@@ -9,7 +13,7 @@ import {
   tracked,
   wholeSuite,
 } from "./area-validation-jig-fixture.ts";
-import { testReach } from "./test-reach.ts";
+import { TEST_FILE, testReach } from "./test-reach.ts";
 
 test("on Jig's catalog negative controls still select real importers, drive-pr spawns and cross-boundary imports", () => {
   // 1. A package's replay test importing its handler is the package gate's,
@@ -54,16 +58,19 @@ test("on Jig's catalog tools/design, tools/packages and tools/procedures route t
   const designReached = testReach([designFile], tracked, cachedReader)
     .tests.filter((test) => !test.startsWith("tools/design/"))
     .map((test) => `./${test}`);
-  // Every shard of the leg carries the same paths.
-  const designLegs = testsOf(design.matrix);
-  expect(designLegs).toEqual(
-    designLegs.map((_, i) => ({
+  const designCount =
+    tracked.filter(
+      (file) => TEST_FILE.test(file) && file.startsWith("tools/design/"),
+    ).length + designReached.length;
+  const shards = Math.min(MAX_SHARDS, Math.ceil(designCount / FILES_PER_SHARD));
+  const designPaths = ["./tools/design/", ...designReached].join(" ");
+  expect(testsOf(design.matrix)).toEqual(
+    Array.from({ length: shards }, (_, i) => ({
       part: "tests",
-      shard: `${i + 1}/${designLegs.length}`,
-      paths: ["./tools/design/", ...designReached].join(" "),
+      shard: `${i + 1}/${shards}`,
+      paths: designPaths,
     })),
   );
-  expect(designLegs.length).toBeGreaterThan(0);
   // A path overlaps a directory when either one holds the other.
   const overlaps = (path: string | undefined, dir: string) =>
     path === undefined || path.startsWith(dir) || dir.startsWith(path);
