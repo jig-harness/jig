@@ -181,9 +181,7 @@ describe("the independent contract cases", () => {
       leases: { w7: { expiresAtMs: number } };
     };
     given.leases.w7.expiresAtMs = c.clockMs;
-    expect(
-      runCase({ ...c, given }, standIn(), protocol),
-    ).toEqual([]);
+    expect(runCase({ ...c, given }, standIn(), protocol)).toEqual([]);
   });
 
   test("refuses every retired legacy route", () => {
