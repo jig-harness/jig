@@ -200,4 +200,36 @@ describe("work-batch grouping", () => {
       ["3"],
     ]);
   });
+
+  test("excludes unprioritized, priority 0, and custom expedited priorities from batching", () => {
+    const highExpedited = createOverlapModel({
+      settings: { expedite: ["urgent", "high"] },
+    });
+    const groups = batchPickups(
+      [
+        item("high-1", { priority: 2, size: "small", areas: ["core"] }),
+        item("high-2", { priority: 2, size: "small", areas: ["core"] }),
+        item("unpri-1", {
+          priority: undefined,
+          size: "small",
+          areas: ["core"],
+        }),
+        item("zero-1", { priority: 0, size: "small", areas: ["core"] }),
+        item("med-1", { priority: 3, size: "small", areas: ["core"] }),
+        item("med-2", { priority: 3, size: "small", areas: ["core"] }),
+      ],
+      {
+        policy: POLICY,
+        inFlight: [],
+        overlapModel: highExpedited,
+      },
+    );
+    expect(groups.map((g) => g.memberItemIds)).toEqual([
+      ["high-1"],
+      ["high-2"],
+      ["unpri-1"],
+      ["zero-1"],
+      ["med-1", "med-2"],
+    ]);
+  });
 });

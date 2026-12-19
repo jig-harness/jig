@@ -156,7 +156,7 @@ function isBatchableSize(
   return !ownSizes.includes(normalized);
 }
 
-function isExpeditedCandidate(
+function isUnbatchablePriority(
   priority: number | undefined,
   model?: OverlapModel,
 ): boolean {
@@ -176,7 +176,7 @@ function isBatchable(
   if (
     candidate.batchAllowed === false ||
     candidate.relaunch === true ||
-    isExpeditedCandidate(candidate.priority, model)
+    isUnbatchablePriority(candidate.priority, model)
   ) {
     return false;
   }

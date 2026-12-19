@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  compareIds,
   DEFAULT_WEIGHTS,
   laneShares,
   type RankCandidate,
@@ -263,5 +264,30 @@ describe("priority lane ranking", () => {
     expect(ranked.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
     expect(ranked.pausedLanes.has("tactical")).toBe(true);
     expect(ranked.pausedLanes.has("peripheral")).toBe(true);
+  });
+
+  test("compareIds defines a strict total order across mixed numeric and non-numeric IDs", () => {
+    const ids = ["10a", "2", "10", "01", "1", "a2"];
+    // Verify antisymmetry and transitivity across every triple.
+    for (const a of ids) {
+      for (const b of ids) {
+        const ab = Math.sign(compareIds(a, b));
+        const ba = Math.sign(compareIds(b, a));
+        expect(ab + ba).toBe(0);
+        for (const c of ids) {
+          if (compareIds(a, b) < 0 && compareIds(b, c) < 0) {
+            expect(compareIds(a, c)).toBeLessThan(0);
+          }
+        }
+      }
+    }
+    expect([...ids].sort(compareIds)).toEqual([
+      "01",
+      "1",
+      "2",
+      "10",
+      "10a",
+      "a2",
+    ]);
   });
 });

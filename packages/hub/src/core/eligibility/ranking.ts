@@ -236,10 +236,12 @@ function selectObjective(
   };
 }
 
-/** Deterministic string comparison with numeric awareness for item keys. */
+/** Strict total order for item keys: pure-numeric IDs first (by value, then lex), then non-numeric IDs lexicographically. */
 export function compareIds(a: string, b: string): number {
   const numA = /^\d+$/.test(a) ? Number(a) : null;
   const numB = /^\d+$/.test(b) ? Number(b) : null;
+  if (numA !== null && numB === null) return -1;
+  if (numA === null && numB !== null) return 1;
   if (numA !== null && numB !== null && numA !== numB) return numA - numB;
   return a < b ? -1 : a > b ? 1 : 0;
 }

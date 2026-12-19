@@ -313,6 +313,7 @@ function evaluateTriggeredStallGate(
   const stallAtMs = pickupStallAtMs(item);
   if (stallAtMs === null || ctx.nowMs < stallAtMs || item.stall?.retryAllowed)
     return null;
+  const stallAttempt = Math.max(attempt, item.activeLease?.attempt ?? 1);
   const duty: EligibleDutyOffer | undefined =
     item.stall?.noticeAlreadySent === true
       ? undefined
@@ -323,7 +324,7 @@ function evaluateTriggeredStallGate(
           target: {
             dutyKind: "notice",
             noticeKey: `stalled-pickup:${item.workId}`,
-            occurrenceId: `${item.workId}@${attempt}:stalled`,
+            occurrenceId: `${item.workId}@${stallAttempt}:stalled`,
             itemId: item.itemId,
           },
           evidenceRevision: effectiveEvidenceRevisionOf(item),
@@ -337,7 +338,7 @@ function evaluateTriggeredStallGate(
     reasons: [{ code: "stalled-notice-pending" }],
     nextDeadlineMs: deadline,
     duty,
-    attempt,
+    attempt: stallAttempt,
   };
 }
 
@@ -627,6 +628,7 @@ export function collectRedBaseDuties(
     const paused =
       (repo.unfencedPriorWriters?.length ?? 0) > 0 ||
       (repo.unsettledInheritedEffects?.length ?? 0) > 0;
+    const sha = repo.defaultBranchSha?.trim() ?? "";
     if (
       !repo.enrolled ||
       !repo.coordinatorGranted ||
@@ -634,17 +636,17 @@ export function collectRedBaseDuties(
       repo.stopped === true ||
       repo.redBase !== true ||
       repo.redBaseCheckActive === true ||
-      repo.defaultBranchSha === undefined
+      sha.length === 0
     ) {
       continue;
     }
     duties.push({
-      workId: `${repo.repo}#red-base:${repo.defaultBranchSha.slice(0, 12)}`,
+      workId: `${repo.repo}#red-base:${sha.slice(0, 12)}`,
       repo: repo.repo,
       dutyKind: "red-base-check",
       target: {
         dutyKind: "red-base-check",
-        defaultBranchSha: repo.defaultBranchSha,
+        defaultBranchSha: sha,
       },
       evidenceRevision: 1,
       evaluationGeneration: 1,

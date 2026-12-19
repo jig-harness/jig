@@ -3,12 +3,14 @@
 // only the affected work items instead of sweeping every repository.
 import { globProblem } from "./glob.ts";
 import {
+  canonicalFootprint,
   createOverlapModel,
   evaluateFootprint,
   isOpenEndedFootprint,
   type OverlapModel,
   patienceKeyOf,
   reachesArea,
+  sharedUnits,
 } from "./overlap.ts";
 import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import {
@@ -143,6 +145,15 @@ function footprintImpactsItem(
     return true;
   }
   if (!fp.known || !changedFp.known) return false;
+  if (
+    sharedUnits(
+      canonicalFootprint(fp, model),
+      canonicalFootprint(changedFp, model),
+      model,
+    ).length > 0
+  ) {
+    return true;
+  }
   const ev = evaluateFootprint(fp, probe, model);
   return (
     ev.shares.length > 0 ||
@@ -203,6 +214,7 @@ function isEvaluatedOverlapDue(
   repoState: RepoState | undefined,
   nowMs: number,
 ): boolean {
+  if (hasInvalidRepoGlobs(repoState)) return true;
   const model = modelForRepo(repoState);
   const key = patienceKeyOf(item.priority);
   if (model.settings.expedite.includes(key)) return false;
