@@ -810,6 +810,29 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/"
 
+  proof-obligations:
+    title: "Compiled proof obligations and test retirement evidence"
+    category: tooling
+    paths:
+      - ".config/change-areas.yaml"
+      - ".github/workflows/gates.yml"
+      - ".claude/skills/proof-review/SKILL.md"
+      - "formal/lean-toolchain*"
+      - "plugin/shared/liveness.ts"
+      - "**/*.test.ts"
+      - "**/*.test.tsx"
+      - "formal/**/*.lean"
+      - "tools/formal/CheckObligations.lean"
+      - "tools/formal/check-formal.ts"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    review:
+      skills: [proof-review]
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
@@ -844,7 +867,7 @@ areas:
       - outputs:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
-        source: ["formal/**", "tools/formal/check-formal.ts"]
+        source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
