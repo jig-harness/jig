@@ -64,7 +64,7 @@ export type SendResult<Value> =
         | "cancelled";
     };
 
-export type CallFailureCode =
+type CallFailureCode =
   | HoldCause
   | "key-unregistered"
   | "deadline-passed"
@@ -79,7 +79,7 @@ export type CallFailureCode =
   | "defect";
 
 /** What the caller may rely on after a failed call. */
-export interface CallEvidence {
+interface CallEvidence {
   /** Requests that left the process: zero for a refusal. */
   readonly requests: 0 | 1;
   /** Whether the hold, not the dependency, refused the call. */
@@ -108,22 +108,20 @@ async function releaseUnsent(
   await budget.settle(reservation.id, { sent: false });
 }
 
+type CallOutcome<Value> = Outcome<Value, CallFailureCode, CallEvidence>;
+
 /**
- * One ordinary attempt. A held key refuses at once with zero requests, charging
- * nothing and counting nothing. A closed key reserves the budget, sends once, settles
- * the reservation as sent and, on an exhausted remote failure, opens the hold if the
- * key is still the closed revision the call was admitted under.
+ * Whether the call may still go out: not cancelled, inside its deadline, the
+ * store answering and the key not held. Answers the closed record it read, so
+ * an exhausted failure opens the hold only on that revision.
  */
-export async function governedCall<Value>(
+async function admitCall(
   deps: GovernedDependencies,
-  request: CallRequest<Value>,
-): Promise<Outcome<Value, CallFailureCode, CallEvidence>> {
-  const registration = deps.registry.get(request.key);
-  if (registration === undefined) return failed("key-unregistered", UNSENT);
+  request: CallRequest<unknown>,
+): Promise<Outcome<BreakerRecord, CallFailureCode, CallEvidence>> {
+  const read = await deps.store.read(request.key);
   if (request.deadline.aborted()) return failed("cancelled", UNSENT);
   if (request.deadline.expired()) return failed("deadline-passed", UNSENT);
-
-  const read = await deps.store.read(request.key);
   if (!read.ok) return failed("store-unavailable", UNSENT);
   const refusal = heldRefusal(read.value, deps.clock.wallMs());
   if (refusal !== null)
@@ -132,6 +130,75 @@ export async function governedCall<Value>(
       held: true,
       waitMs: refusal.waitMs,
     });
+  return ok(read.value);
+}
+
+/** The transport's answer, or `"thrown"` when it threw instead of answering. */
+async function sendOnce<Value>(
+  request: CallRequest<Value>,
+  registration: KeyRegistration,
+): Promise<SendResult<Value> | "thrown"> {
+  try {
+    return await request.send({
+      destination: registration.destination,
+      deadline: request.deadline,
+    });
+  } catch {
+    return "thrown";
+  }
+}
+
+/**
+ * Read a sent call's answer. Local interruption is checked before the transport's
+ * code: an aborted read the transport reports as unreachable never trips the breaker.
+ */
+async function interpret<Value>(
+  deps: GovernedDependencies,
+  request: CallRequest<Value>,
+  admitted: BreakerRecord,
+  result: SendResult<Value> | "thrown",
+): Promise<CallOutcome<Value>> {
+  if (result !== "thrown" && result.kind === "success") return ok(result.value);
+  if (request.deadline.aborted()) return failed("cancelled", SENT);
+  if (result === "thrown") return failed("defect", SENT);
+  if (result.kind === "refused") return failed(result.code, SENT);
+  if (!result.exhausted) return failed(result.cause, SENT);
+  const registration = deps.registry.get(request.key);
+  if (registration === undefined) return failed("key-unregistered", SENT);
+  const opened = await deps.store.transact(request.key, (current) => {
+    const next = openOnExhaustedFailure(
+      current,
+      registration,
+      momentOf(deps.clock),
+      {
+        cause: result.cause,
+        admittedRevision: admitted.revision,
+        floors: result.floors ?? [],
+      },
+    );
+    return { next, answer: next !== null };
+  });
+  return opened.ok
+    ? failed(result.cause, SENT)
+    : failed("store-unavailable", SENT);
+}
+
+/**
+ * One ordinary attempt. A held key refuses at once with zero requests, charging
+ * nothing and counting nothing. A closed key reserves the budget, checks again
+ * that it may send (another call may have opened the hold meanwhile, and a refusal
+ * then refunds the reservation), sends once, settles the reservation as sent and,
+ * on an exhausted remote failure, opens the hold if the key is still the closed
+ * revision the call was admitted under.
+ */
+export async function governedCall<Value>(
+  deps: GovernedDependencies,
+  request: CallRequest<Value>,
+): Promise<CallOutcome<Value>> {
+  const registration = deps.registry.get(request.key);
+  if (registration === undefined) return failed("key-unregistered", UNSENT);
+  const early = await admitCall(deps, request);
+  if (!early.ok) return early;
 
   const reserved = await deps.budget.reserve({
     key: request.key,
@@ -139,68 +206,15 @@ export async function governedCall<Value>(
     cost: request.cost,
   });
   if (!reserved.ok) return failed(reserved.failure.code, UNSENT);
-  const reservation = reserved.value;
-
-  if (request.deadline.expired()) {
-    await releaseUnsent(deps.budget, reservation);
-    return failed(
-      request.deadline.aborted() ? "cancelled" : "deadline-passed",
-      UNSENT,
-    );
+  const admitted = await admitCall(deps, request);
+  if (!admitted.ok) {
+    await releaseUnsent(deps.budget, reserved.value);
+    return admitted;
   }
 
-  // The hold is read again just before the send: another call may have opened it
-  // while this one waited for its reservation.
-  const recheck = await deps.store.read(request.key);
-  if (!recheck.ok) {
-    await releaseUnsent(deps.budget, reservation);
-    return failed("store-unavailable", UNSENT);
-  }
-  const admitted = recheck.value;
-  const lateRefusal = heldRefusal(admitted, deps.clock.wallMs());
-  if (lateRefusal !== null) {
-    await releaseUnsent(deps.budget, reservation);
-    return failed(lateRefusal.cause, {
-      requests: 0,
-      held: true,
-      waitMs: lateRefusal.waitMs,
-    });
-  }
-
-  let result: SendResult<Value>;
-  try {
-    result = await request.send({
-      destination: registration.destination,
-      deadline: request.deadline,
-    });
-  } catch {
-    await deps.budget.settle(reservation.id, { sent: true });
-    return failed("defect", SENT);
-  }
-  await deps.budget.settle(reservation.id, { sent: true });
-
-  if (result.kind === "success") return ok(result.value);
-  // Local interruption is checked before the transport's code is read: an aborted
-  // read the transport reports as unreachable never trips the breaker.
-  if (request.deadline.aborted()) return failed("cancelled", SENT);
-  if (result.kind === "refused") return failed(result.code, SENT);
-  if (result.exhausted) {
-    const opened = await deps.store.transact(request.key, (current) => {
-      const next = openOnExhaustedFailure(
-        current,
-        registration,
-        momentOf(deps.clock),
-        {
-          cause: result.cause,
-          admittedRevision: admitted.revision,
-          floors: result.floors ?? [],
-        },
-      );
-      return { next, answer: next !== null };
-    });
-    if (!opened.ok) return failed("store-unavailable", SENT);
-  }
-  return failed(result.cause, SENT);
+  const result = await sendOnce(request, registration);
+  await deps.budget.settle(reserved.value.id, { sent: true });
+  return interpret(deps, request, admitted.value, result);
 }
 
 /** What the probe's one read came to, as the registered check classifies it. */

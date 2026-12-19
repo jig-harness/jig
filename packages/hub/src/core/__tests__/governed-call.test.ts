@@ -182,6 +182,25 @@ describe("an ordinary call", () => {
     expect(harness.budget.charged()).toBe(1);
   });
 
+  test("a transport that throws after the caller cancelled reads as cancelled, not as a defect", async () => {
+    const harness = createHarness();
+    const controller = new AbortController();
+    const result = await governedCall(harness, {
+      key: TRACKER,
+      cost: 1,
+      deadline: startDeadline(harness.clock, {
+        allowancesMs: [30_000],
+        signal: controller.signal,
+      }),
+      send: () => {
+        controller.abort();
+        return Promise.reject(new Error("aborted"));
+      },
+    });
+    expect(result.ok ? "" : result.failure.code).toBe("cancelled");
+    expect((await recordOf(harness)).state).toBe("closed");
+  });
+
   test("a hold opened while the call reserved its budget refuses it unsent and refunds it", async () => {
     const harness = createHarness();
     // Another call fails and opens the hold while this one is reserving.

@@ -114,8 +114,8 @@ const SECRETS: readonly { name: string; text: string; secret: string }[] = [
   },
   {
     name: "macOS home path",
-    text: "wrote /Users/ophir/Projects/private/file.ts",
-    secret: "/Users/ophir",
+    text: "wrote /Users/someone/Projects/private/file.ts",
+    secret: "/Users/someone",
   },
   {
     name: "root home path",
@@ -124,8 +124,8 @@ const SECRETS: readonly { name: string; text: string; secret: string }[] = [
   },
   {
     name: "Windows profile path",
-    text: String.raw`C:\Users\ophir\AppData\file`,
-    secret: String.raw`C:\Users\ophir`,
+    text: String.raw`C:\Users\someone\AppData\file`,
+    secret: String.raw`C:\Users\someone`,
   },
   {
     name: "tilde path",
