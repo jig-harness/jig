@@ -453,7 +453,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     const child = Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] });
     code = await child.exited;
-    signalCode = child.signalCode ?? undefined;
+    if (child.signalCode !== null) signalCode = String(child.signalCode);
   } catch (error) {
     // Without a caller to report to, this process is the command: it ends with it.
     if (!process.send) throw error;
