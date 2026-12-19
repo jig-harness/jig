@@ -205,7 +205,7 @@ runMain("change-areas", () =>
   footer and catalog name around the table.
 - `lib/emit.ts` exports the plan's building blocks (`orderedUnion`,
   `shellQuote`, `hasUnmatchedFile`, `selectedProfiles`, `foldGenerated`,
-  `foldOwnTests`, `defaultValidation`), and `lib/resolve.ts` the resolver
+  `foldOwnTests`, `defaultValidation`), and `shared/change-areas/resolve.ts` the resolver
   (`seedGlobs`, `matchSeedAreas`, `applyImpliedClosure`, `resolveAreas`,
   `transitiveImpliedBy`, `changedFilesFromGit`), so a composer rebuilds its
   own policy in its own order.

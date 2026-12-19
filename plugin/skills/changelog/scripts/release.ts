@@ -33,7 +33,7 @@
 // (version files that disagree, `after_version`, no origin for the links of a
 // Common Changelog release); 2 a usage error, an invalid configuration or an
 // unreadable file.
-import { ChangelogError } from "./errors.ts";
+import { ChangelogError } from "../../../shared/changelog/errors.ts";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -42,22 +42,33 @@ import { errnoCode } from "../../../shared/errors.ts";
 import { run } from "../../../shared/proc.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
-import { banner } from "./banner.ts";
-import { type ChangeNote, nextVersion, rebaseLinks } from "./change-notes.ts";
-import { applyCommonChangelog, credited } from "./common-changelog.ts";
-import { loadResolved, type Placeholder, type Resolved } from "./config.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
+import {
+  type ChangeNote,
+  nextVersion,
+  rebaseLinks,
+} from "../../../shared/changelog/change-notes.ts";
+import {
+  applyCommonChangelog,
+  credited,
+} from "../../../shared/changelog/common-changelog.ts";
+import {
+  loadResolved,
+  type Placeholder,
+  type Resolved,
+} from "../../../shared/changelog/config.ts";
 import { recordUpdate } from "./consumer-actions-record.ts";
-import { releasedVersions } from "./formats.ts";
-import { creditOf, originLinks } from "./history.ts";
-import { applyKeepAChangelog } from "./keep-a-changelog.ts";
+import { releasedVersions } from "../../../shared/changelog/formats.ts";
+import { creditOf, originLinks } from "../../../shared/changelog/history.ts";
+import { applyKeepAChangelog } from "../../../shared/changelog/keep-a-changelog.ts";
 import {
   currentVersionOf,
   gitEnv,
   readNotes,
   tagsOf,
   tryGit,
-} from "./notes-dir.ts";
-import { withVersion } from "./versions.ts";
+} from "../../../shared/changelog/notes-dir.ts";
+import { withVersion } from "../../../shared/changelog/versions.ts";
 import { currentIso, isCalendarDate } from "../../../shared/time.ts";
 import {
   AFTER_VERSION_TIMEOUT_ENV,

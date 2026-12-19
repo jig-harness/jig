@@ -1,6 +1,6 @@
 /** Outages are shared by native scope without hiding each repository's aged reading. */
 import { expect, it } from "bun:test";
-import { LinearApiError } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+import { LinearApiError } from "../../shared/tracker/linear-transport.ts";
 import { emptyReport } from "../lib/tick-context.ts";
 import {
   dropRepeatedScopeFailures,

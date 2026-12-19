@@ -9,7 +9,7 @@ import type { InfraRecovery } from "./infra-recovery.ts";
 import type { CiAttempts } from "./ci-attempts.ts";
 import type { RoundFinish } from "../state/round-finish.ts";
 import type { CircuitLimits } from "./circuit-breaker.ts";
-import type { Stage } from "../../../../do-item/scripts/lib/routing.ts";
+import type { Stage } from "../../../../../shared/pickup/routing.ts";
 
 /** What a drive keeps of the reviewers `review.draft_skipping_reviewers` names. */
 export interface ReadyReviewers {

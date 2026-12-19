@@ -37,7 +37,7 @@ import { DEFAULT_PROBE_SHARE } from "../../shared/outbound/probe-share.ts";
 import {
   LINEAR_HOURLY_POINTS,
   LINEAR_HOURLY_REQUESTS,
-} from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
+} from "../../shared/tracker/linear-transport.ts";
 
 /** The scheduler a probe's job is written for. */
 export type SchedulerKind = "systemd" | "launchd" | "cron";

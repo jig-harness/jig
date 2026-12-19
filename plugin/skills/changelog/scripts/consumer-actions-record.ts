@@ -30,8 +30,8 @@ import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
-import { banner } from "./banner.ts";
-import { loadResolved } from "./config.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
+import { loadResolved } from "../../../shared/changelog/config.ts";
 import {
   actionId,
   type Declared,
@@ -39,9 +39,12 @@ import {
   type Level,
   readDeclaration,
   type Strength,
-} from "./consumer-actions.ts";
-import { type Format, releaseVersion } from "./formats.ts";
-import { blocks, fenced } from "./markdown-blocks.ts";
+} from "../../../shared/changelog/consumer-actions.ts";
+import {
+  type Format,
+  releaseVersion,
+} from "../../../shared/changelog/formats.ts";
+import { blocks, fenced } from "../../../shared/changelog/markdown-blocks.ts";
 
 /** The record's schema version; a reader refuses one it does not know. */
 export const RECORD_SCHEMA = 1;

@@ -28,10 +28,10 @@ import type {
   CanonicalState,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import { metadata, type Metadata } from "./served-metadata.ts";
 import { chainOf } from "./served-chain.ts";
-import { isUnavailable } from "../../../skills/do-item/scripts/lib/tracker/unavailable.ts";
+import { isUnavailable } from "../../../shared/tracker/unavailable.ts";
 import { noCredentialFailure, scopeFailureRow } from "./scope-failures.ts";
 import {
   claimsUnread,
@@ -79,8 +79,8 @@ import {
 import { freshAuthority, freshPulledAuthority } from "./served-authority.ts";
 import { childMergeEvidence, planKeys, servedPlan } from "./served-plan.ts";
 import type { ServedView, ServedViews } from "./served-reads.ts";
-import { releasedBelow } from "../../../skills/do-item/scripts/lib/epic-release.ts";
-import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
+import { releasedBelow } from "../../../shared/pickup/epic-release.ts";
+import type { LiveIssue } from "../../../shared/pickup/execution-plan.ts";
 import type { ServedPerson } from "../../../shared/machine-file/serve-config.ts";
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
 import { PERSON_HOLD, queueHold, type QueueHoldPolicy } from "../queue-rank.ts";

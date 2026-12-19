@@ -6,11 +6,11 @@ import {
   areasOf,
   loadCatalogFile,
   type ChangeAreaCatalog,
-} from "../change-areas-catalog.ts";
-import { ghCall, ghRepoEnv } from "../proc.ts";
+} from "../../../../../shared/change-areas/change-areas-catalog.ts";
+import { ghCall, ghRepoEnv } from "../../../../../shared/drive/proc.ts";
 import { isPerson } from "./park-frame.ts";
-import { ExitError, printCliErr } from "../cli.ts";
-import { optionalOverlayString } from "../overlay.ts";
+import { ExitError, printCliErr } from "../../../../../shared/drive/cli.ts";
+import { optionalOverlayString } from "../../../../../shared/drive/overlay.ts";
 
 function login(value: unknown, field: string): string {
   if (!isPerson(value))

@@ -3,7 +3,7 @@ import { JigError } from "../../../../shared/outcome.ts";
 import {
   parseTrackerConfig,
   type TrackerConfig,
-} from "../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../shared/tracker/config.ts";
 
 /** Resolve the filing team's command override before validating the tracker configuration. */
 export function deferralTrackerConfig(

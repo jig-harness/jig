@@ -6,7 +6,7 @@
  * is the fence a command runs once it holds the store's lock: the lease it
  * was admitted on must still be there, at the same generation.
  */
-import { fail, printCliErr } from "../cli.ts";
+import { fail, printCliErr } from "../../../../../shared/drive/cli.ts";
 import { resolveActor, worktreeRoot } from "./actor.ts";
 import { driveDb, inTransaction } from "./db.ts";
 import {

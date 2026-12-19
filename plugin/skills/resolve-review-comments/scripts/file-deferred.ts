@@ -71,23 +71,19 @@ import {
   reviewConfig,
   parseReviewConfig,
 } from "../../../shared/consumer.ts";
-import { facetsOf } from "../../do-item/scripts/lib/tracker/config.ts";
+import { facetsOf } from "../../../shared/tracker/config.ts";
 import {
   type Facets,
   type FacetSlot,
   facetValueOf,
   usable,
-} from "../../do-item/scripts/lib/tracker/facets/config.ts";
-import { readTaxonomy } from "../../do-item/scripts/lib/tracker/facets/complete.ts";
-import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import { issueKeysOrNull } from "../../do-item/scripts/lib/tracker/keys.ts";
-import type {
-  NewIssue,
-  Issue,
-  Tracker,
-} from "../../do-item/scripts/lib/tracker/port.ts";
-import type { Taxonomy } from "../../file-issue/scripts/lib/taxonomy.ts";
-import { validateLabels } from "../../file-issue/scripts/lib/validate.ts";
+} from "../../../shared/tracker/facets/config.ts";
+import { readTaxonomy } from "../../../shared/tracker/facets/complete.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { issueKeysOrNull } from "../../../shared/tracker/keys.ts";
+import type { NewIssue, Issue, Tracker } from "../../../shared/tracker/port.ts";
+import type { Taxonomy } from "../../../shared/taxonomy/taxonomy.ts";
+import { validateLabels } from "../../../shared/taxonomy/validate.ts";
 import {
   type CatalogSource,
   configuredCatalog,
@@ -101,7 +97,7 @@ import {
   DeferredSectionError,
   deferredEntries,
   withFiledEntry,
-} from "./lib/deferred-section.ts";
+} from "../../../shared/review-threads/deferred-section.ts";
 import {
   type DeferredReply,
   deferredReplies,

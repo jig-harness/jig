@@ -30,7 +30,7 @@ import {
 } from "../../../../../shared/outbound/github-budget.ts";
 import { localWriter } from "../../../../../shared/records/writer.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall } from "../proc.ts";
+import { ghCall } from "../../../../../shared/drive/proc.ts";
 import {
   CLAIM_MARKER,
   FORGE_BODY_LIMIT,

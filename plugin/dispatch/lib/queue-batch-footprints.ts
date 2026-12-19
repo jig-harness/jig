@@ -12,7 +12,7 @@
  *   preferred by direct shared file, then shared directory, then the lead's
  *   epic, breaking ties by the input's priority order.
  */
-import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { QueueIssue } from "../../shared/tracker/port.ts";
 import {
   canonical,
   evaluate,

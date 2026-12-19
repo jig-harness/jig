@@ -5,7 +5,7 @@
  * numbers are `PRIORITIES`'.
  */
 import { describe, expect, it } from "bun:test";
-import { parseFacetEntries } from "../scripts/lib/tracker/facets/config.ts";
+import { parseFacetEntries } from "../../../shared/tracker/facets/config.ts";
 import {
   ADAPTER_FACET_STORES,
   FACET_STORES,
@@ -13,17 +13,17 @@ import {
   NO_PRIORITY,
   PRIORITIES,
   PRIORITY_NAMES,
-} from "../scripts/lib/tracker/facets/facet-values.ts";
+} from "../../../shared/tracker/facets/facet-values.ts";
 import {
   priorityName,
   priorityNumber,
-} from "../scripts/lib/tracker/facets/values.ts";
+} from "../../../shared/tracker/facets/values.ts";
 import {
   NAMED_FACETS,
   PRIORITY_NUMBERS,
 } from "../../../shared/records/steward-record-shapes.ts";
-import { knownAdapters } from "../scripts/lib/tracker/index.ts";
-import { FACETS, type Facet } from "../scripts/lib/tracker/port.ts";
+import { knownAdapters } from "../../../shared/tracker/index.ts";
+import { FACETS, type Facet } from "../../../shared/tracker/port.ts";
 
 type Store = keyof typeof FACET_STORES;
 const STORES = Object.keys(FACET_STORES) as Store[];

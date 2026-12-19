@@ -33,7 +33,7 @@ import {
   repositoryId,
   sessionBlock,
   withGitDeadline,
-} from "../../skills/reflect/scripts/lib/context.ts";
+} from "../../shared/reflection/context.ts";
 import {
   derivedId,
   eventProblems,
@@ -41,12 +41,12 @@ import {
   nowAt,
   parseEvent,
   type ReflectionEvent,
-} from "../../skills/reflect/scripts/lib/events.ts";
+} from "../../shared/reflection/events.ts";
 import {
   parseReflection,
   type Reflection,
   type ReflectionSettings,
-} from "../../skills/reflect/scripts/lib/settings.ts";
+} from "../../shared/reflection/settings.ts";
 import {
   EXIT,
   failureOf,

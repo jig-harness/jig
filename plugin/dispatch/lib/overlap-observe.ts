@@ -17,14 +17,14 @@
  * it holds and names its session (`activePickup`); for another host's
  * pickup the newest record stands.
  */
-import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
-import type { ChangeAreaCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
+import type { ChangeAreaCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import type {
   FootprintCacheEntry,
   FootprintItem,
   FootprintReading,
-} from "../../skills/do-item/scripts/lib/tracker/footprint-port.ts";
-import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/footprint-port.ts";
+import type { Tracker } from "../../shared/tracker/port.ts";
 import { attempt, failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import { holds, type ReadRecord } from "./launches.ts";

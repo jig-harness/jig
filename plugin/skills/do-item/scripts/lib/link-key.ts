@@ -1,12 +1,12 @@
 import { readConfig } from "../../../../shared/consumer.ts";
-import { linkLineKey } from "./linked-pr.ts";
-import { trackerConfigFrom } from "./tracker/config.ts";
+import { linkLineKey } from "../../../../shared/pickup/linked-pr.ts";
+import { trackerConfigFrom } from "../../../../shared/tracker/config.ts";
 import {
   homeRepo,
   remoteUrl,
   repoFromRemote,
   slug,
-} from "./tracker/github/refs.ts";
+} from "../../../../shared/tracker/github/refs.ts";
 
 /**
  * The issue as the link line names it: qualified when the tracker is another

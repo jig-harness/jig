@@ -3,11 +3,8 @@ import { describe, expect, it } from "bun:test";
 import {
   type StartTracker,
   startForLine,
-} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
-import type {
-  PoolIssue,
-  TrackerUser,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../shared/tracker/start-for-line.ts";
+import type { PoolIssue, TrackerUser } from "../../shared/tracker/port.ts";
 
 const BOT: TrackerUser = { id: "U_bot", name: "factory-bot" };
 const DANA: TrackerUser = { id: "U_dana", name: "dana" };

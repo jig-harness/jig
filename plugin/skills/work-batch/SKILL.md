@@ -539,7 +539,7 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bu
 
 It reads no tracker. **Input**: a JSON array of issues in the tracker
 interface's pool form (`PoolIssue` in
-`${CLAUDE_SKILL_DIR}/../do-item/scripts/lib/tracker/port.ts`), every field
+`${CLAUDE_SKILL_DIR}/../../shared/tracker/port.ts`), every field
 required: `identifier`, `title`, `url` (or `null`), `priority` (0 none, 1
 urgent to 4 low), `createdAt`, `state` `{ id, name, type }`, `assignee`
 `{ id, name }` or `null`, `labels`, `hasOpenChildren`, and `truncated` (the

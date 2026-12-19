@@ -19,7 +19,7 @@ import {
   readGitHubRepositoryLogin,
   repositoryAuthorTrust,
 } from "../../../../shared/trusted-authors.ts";
-import { SECTION_ANCHOR } from "./deferred-section.ts";
+import { SECTION_ANCHOR } from "../../../../shared/review-threads/deferred-section.ts";
 
 const WRITE_ATTEMPTS = 3;
 

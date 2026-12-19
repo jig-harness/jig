@@ -4,11 +4,11 @@
  * three minutes or more after the issue's creation; and a clock a test
  * moves, whose `sleep` moves it on.
  */
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 
 /** Linear's three minutes, written here on purpose: not the adapter's own constant. */
 const WINDOW_MS = 3 * 60_000;

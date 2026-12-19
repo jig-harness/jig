@@ -24,7 +24,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git, gitRaw, splitNul, type GitResult } from "./git.ts";
+import {
+  git,
+  gitRaw,
+  splitNul,
+  type GitResult,
+} from "../../../../shared/conflicts/git.ts";
 
 /**
  * Settings for git calls on a throwaway index: none that would set a flag on

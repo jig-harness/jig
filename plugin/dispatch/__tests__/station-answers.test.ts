@@ -14,10 +14,7 @@ import { answerComment } from "../../shared/decisions/answer-record.ts";
 import { decisionDigest } from "../../shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import {
-  adfToMarkdown,
-  markdownToAdf,
-} from "../../skills/do-item/scripts/lib/tracker/jira/adf.ts";
+import { adfToMarkdown, markdownToAdf } from "../../shared/tracker/jira/adf.ts";
 import type { CommentLike } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import { parkAnswers } from "../../skills/drive-pr/scripts/lib/driver/park-answers.ts";
 import { stationContextOf, stationDecision } from "../lib/line-station.ts";
@@ -37,10 +34,7 @@ import {
   type StationPorts,
 } from "../lib/station-answers.ts";
 import type { Action, DispatchSection, RepoReport } from "../lib/types.ts";
-import type {
-  CommentFact,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { CommentFact, Tracker } from "../../shared/tracker/port.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
 import type { SharedContext } from "../lib/shared-launches.ts";
 import { stationPorts } from "../lib/station-ports.ts";

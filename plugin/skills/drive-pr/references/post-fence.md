@@ -139,9 +139,10 @@ enumeration, PR canonicalization for leading zeros and for values past
 but cannot be opened. A "small read-only lease reader" at that specification
 does not exist.
 
-The coupling is the deciding cost, not the size. `resolve-review-comments`
-already carries parity copies of `lib/cli.ts` and `lib/proc.ts`, but those copy
-*process plumbing*, whose contract belongs to the runtime. A lease reader would
+The coupling is the deciding cost, not the size. The process plumbing both
+skills use now has one source (`shared/drive/cli.ts` and
+`shared/drive/proc.ts`), packaged at build time into each installation, and
+its contract belongs to the runtime. A lease reader would
 copy `drive-pr`'s on-disk **file format** into a skill that ships to repositories
 with no `drive-pr` to produce one, and make every lease-schema change a
 two-skill change. A drifted copy is worse than no copy: it refuses posts a live
@@ -235,24 +236,17 @@ in which skipping costs anything. Read `references/terminal-states.md`
 § A tier-3 record also clears on *completion* for what it may and may not drop;
 nothing in this page's decision changes, and no new gate is owed.
 
-## Note: the existing parity copies have no drift gate
+## Note: the process plumbing has one shared source
 
-Recorded because it is the cost any future vendoring would inherit. `scripts/lib/cli.ts` and `scripts/lib/proc.ts`
-exist in both skills as deliberate parity copies — supersets of each other rather
-than byte-identical, since each skill's own needs have grown them apart — and
-**no gate fails when they drift**. A fix landing in one is ported to the
-other by hand; the file headers name each other so the search is one grep.
+`shared/drive/cli.ts` and `shared/drive/proc.ts` were parity copies between
+the two skills; they now have one source in `shared/drive/`, packaged at build
+time into each installation, so there is no copy left to drift and **no drift
+gate is owed**.
 
-That is not a theoretical exposure: `ghCall` — the deadline chokepoint both
-files exist for — has diverged in contract before, with a caller-supplied
-`timeoutSec` clamp present in one copy and structurally impossible in the
-other, until the clamp was ported by hand. A byte-comparison gate cannot work
-here (the copies are *meant* to differ), so a drift check would have to
-compare the *shared* export set symbol by symbol; none exists.
-
-None of that changes the decision above — it argues for it. The reason to keep
-the lease reader out of `resolve-review-comments` is precisely that a hand-ported
-copy drifts, and the copy that drifted here is the cheap one, whose contract
-belongs to the runtime. A copy of `drive-pr`'s lease rows' format would be the
-expensive one, and its drift would be silent in the direction that posts.
-This decision introduces no new copy, so it adds no gate.
+That does not change the decision above — it argues for it. The reason to keep
+the lease reader out of `resolve-review-comments` is still that a hand-ported
+copy of `drive-pr`'s lease rows' format would drift, and that drift would be
+silent in the direction that posts: the copy refuses posts a live drive would
+allow, or allows posts it would refuse, and reports neither. The lease format
+stays single-sourced in `drive-pr`, and this decision introduces no copy, so
+it adds no gate.

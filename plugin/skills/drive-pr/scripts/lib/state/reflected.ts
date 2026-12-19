@@ -35,7 +35,7 @@
  * advancing the acknowledgment without doing so writes a state
  * `isUsableState` immediately rejects on the very next read.
  */
-import { writeCliStdout } from "../cli.ts";
+import { writeCliStdout } from "../../../../../shared/drive/cli.ts";
 import { pruneRoundPaths } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 

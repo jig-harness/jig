@@ -5,7 +5,7 @@ import {
   ok,
   type Outcome,
 } from "../../../../shared/outcome.ts";
-import { ghCall } from "./proc.ts";
+import { ghCall } from "../../../../shared/drive/proc.ts";
 
 /**
  * Every timeline event, preserving why the forge or its response could not

@@ -6,8 +6,8 @@ import {
   loadChangelogConfig,
   parseChangelogSection,
   resolve,
-} from "../scripts/config.ts";
-import { detectFormat } from "../scripts/formats.ts";
+} from "../../../shared/changelog/config.ts";
+import { detectFormat } from "../../../shared/changelog/formats.ts";
 import {
   commit,
   git,

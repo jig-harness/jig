@@ -36,27 +36,40 @@ import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { swallow } from "../../../shared/errors.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
-import { type ChangeNote, parseNote } from "./change-notes.ts";
-import { banner } from "./banner.ts";
+import {
+  type ChangeNote,
+  parseNote,
+} from "../../../shared/changelog/change-notes.ts";
+import { banner } from "../../../shared/changelog/banner.ts";
 import {
   branchRules,
   type NoteEntries,
   twinDeclarations,
-} from "./consumer-actions.ts";
+} from "../../../shared/changelog/consumer-actions.ts";
 import { releasedIds } from "./consumer-actions-record.ts";
 import { ok } from "../../../shared/outcome.ts";
-import { checkBase } from "./branches.ts";
-import { creditRefusals, isBreaking } from "./common-changelog.ts";
+import { checkBase } from "../../../shared/changelog/branches.ts";
+import {
+  creditRefusals,
+  isBreaking,
+} from "../../../shared/changelog/common-changelog.ts";
 import {
   type ChangelogConfig,
   changes,
   configAtBase,
   loadChangelogConfig,
   resolve as resolveConfig,
-} from "./config.ts";
-import { releasedVersions, unreleasedSection } from "./formats.ts";
-import { fenced, heading } from "./markdown-blocks.ts";
-import { authorsIn, isBot, originLinks } from "./history.ts";
+} from "../../../shared/changelog/config.ts";
+import {
+  releasedVersions,
+  unreleasedSection,
+} from "../../../shared/changelog/formats.ts";
+import { fenced, heading } from "../../../shared/changelog/markdown-blocks.ts";
+import {
+  authorsIn,
+  isBot,
+  originLinks,
+} from "../../../shared/changelog/history.ts";
 import {
   checkReleasePullRequest,
   headRef,
@@ -71,8 +84,12 @@ import {
   readNotes,
   tryGit,
   workingTree,
-} from "./notes-dir.ts";
-import { currentVersion, type FileReader, versionIn } from "./versions.ts";
+} from "../../../shared/changelog/notes-dir.ts";
+import {
+  currentVersion,
+  type FileReader,
+  versionIn,
+} from "../../../shared/changelog/versions.ts";
 
 export interface CheckOptions extends NotesConfig {
   /** Path prefixes whose change ships only in a release, such as `plugin/`. */

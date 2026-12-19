@@ -8,8 +8,11 @@
  * `round-ceiling` instead, unless a person's override (`--past-ceiling`, or
  * the park's override answer) raises the ceiling by one block.
  */
-import { fail, isDigits } from "./../cli.ts";
-import { ghCall, helperTimeoutSeconds } from "./../proc.ts";
+import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
+import {
+  ghCall,
+  helperTimeoutSeconds,
+} from "../../../../../shared/drive/proc.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { rearmGrant, type SpentRounds } from "./../state/round-grant.ts";

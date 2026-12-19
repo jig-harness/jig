@@ -98,7 +98,7 @@ What is load-bearing about the numbers:
   of the existing shapes is an entry in `review.severity_formats`
   ([severity formats](../../../EXTENDING.md#severity-formats)); a field built
   differently (a new decoration, a new layout) is a new shape, added to
-  `scripts/lib/severity-formats.ts` deliberately with fixtures from the reviewer's
+  `shared/drive/severity-formats.ts` deliberately with fixtures from the reviewer's
   real comments. Or ask the reviewer to keep the old one.
 
   Code-scanning threads use their linked alert's rule severity instead of a

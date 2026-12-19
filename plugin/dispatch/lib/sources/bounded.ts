@@ -26,7 +26,7 @@ import {
   outboundFailure,
 } from "../../../shared/outbound/failure.ts";
 import { currentMs } from "../../../shared/time.ts";
-import type { RunHandle } from "../../../skills/drive-pr/scripts/lib/proc.ts";
+import type { RunHandle } from "../../../shared/drive/proc.ts";
 import type { ReadFailure } from "../types.ts";
 
 /** The tick's own bound: its deadline (epoch milliseconds) and the signal that fires there. */

@@ -10,13 +10,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
   parseIssueFact,
-} from "../../do-item/scripts/lib/tracker/linear.ts";
-import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   fetchAcceptedEpics,
   fetchEpicActivity,

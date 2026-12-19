@@ -10,7 +10,7 @@ import { describe, expect, it } from "bun:test";
 import type {
   Ancestry,
   ConflictEvidence,
-} from "../../drive-pr/scripts/lib/fractal-conflicts.ts";
+} from "../../../shared/drive/conflict-evidence.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
 import type { CohortListing, CohortPr } from "../scripts/lib/cohort.ts";
 import {

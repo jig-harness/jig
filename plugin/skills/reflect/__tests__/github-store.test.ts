@@ -11,9 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { run, tsArgv } from "../../../shared/proc.ts";
-import { eventText, type ReflectionEvent } from "../scripts/lib/events.ts";
+import {
+  eventText,
+  type ReflectionEvent,
+} from "../../../shared/reflection/events.ts";
 import { COMMENT_MARK, recordMarkdown } from "../scripts/lib/github/model.ts";
-import { parseReflection } from "../scripts/lib/settings.ts";
+import { parseReflection } from "../../../shared/reflection/settings.ts";
 import {
   EXIT,
   runStore,

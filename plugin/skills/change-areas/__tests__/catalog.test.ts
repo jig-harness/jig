@@ -14,7 +14,7 @@ import {
   profileOf,
   readCatalogFile,
   validateCatalog,
-} from "../scripts/lib/catalog.ts";
+} from "../../../shared/change-areas/catalog.ts";
 import { FIXTURE, fixture } from "./helpers.ts";
 
 const area = (extra: Record<string, unknown> = {}) => ({

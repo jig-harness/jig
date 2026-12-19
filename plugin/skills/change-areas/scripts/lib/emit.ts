@@ -27,8 +27,12 @@ import {
   profileOf,
   profileOrder,
   trackerOf,
-} from "./catalog.ts";
-import { matchSeedAreas, seedGlobs, transitiveImpliedBy } from "./resolve.ts";
+} from "../../../../shared/change-areas/catalog.ts";
+import {
+  matchSeedAreas,
+  seedGlobs,
+  transitiveImpliedBy,
+} from "../../../../shared/change-areas/resolve.ts";
 
 /** One resolution: what changed, what it seeded, what the closure reached. */
 export interface ResolutionContext {

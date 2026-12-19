@@ -29,8 +29,8 @@
  */
 import { hostname } from "node:os";
 import { SESSION_LEASE_MIN } from "../../../../../shared/liveness.ts";
-import { fail, isDigits } from "../cli.ts";
-import { pidAlive } from "../proc.ts";
+import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
+import { pidAlive } from "../../../../../shared/drive/proc.ts";
 import { outOfBandExitCode } from "../status/terminal-states.ts";
 import { createLock, LOCK_ACQUIRE_MAX_SEC } from "./lock.ts";
 

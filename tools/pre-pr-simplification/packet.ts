@@ -18,12 +18,12 @@ import { lensBrief } from "../../plugin/skills/review/scripts/lens-brief.ts";
 import {
   type Lens,
   parseLens,
-} from "../../plugin/skills/review/scripts/lens-file.ts";
+} from "../../plugin/shared/review-lenses/lens-file.ts";
 import {
   type LensConfig,
   type LensResult,
   selectLens,
-} from "../../plugin/skills/review/scripts/lens-selection.ts";
+} from "../../plugin/shared/review-lenses/lens-selection.ts";
 import type { ChangedFile } from "../blind-reading/diff.ts";
 import {
   type ContextFile,

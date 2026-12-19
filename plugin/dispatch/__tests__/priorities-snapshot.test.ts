@@ -4,10 +4,7 @@
  * missing facets are gaps, never a low priority.
  */
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  QueueIssue,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, QueueIssue } from "../../shared/tracker/port.ts";
 import { snapshotItem } from "../lib/priorities-snapshot.ts";
 
 function pool(over: Partial<PoolIssue> = {}): PoolIssue {

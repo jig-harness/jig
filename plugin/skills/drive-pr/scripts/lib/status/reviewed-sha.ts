@@ -34,15 +34,15 @@ import {
   readRemoteName,
 } from "../../../../../shared/consumer.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import { fetchTimeoutSeconds } from "../base-drift.ts";
+import { fetchTimeoutSeconds } from "../../../../../shared/drive/base-drift.ts";
 import { resolvePolicyBase } from "../driver/policy-base.ts";
-import { reviewerLabel } from "../overlay.ts";
+import { reviewerLabel } from "../../../../../shared/drive/overlay.ts";
 import {
   git,
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   type RunResult,
-} from "../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 import type { StatusReport } from "./evaluate.ts";
 import type { SkipNotice } from "./skip-notice.ts";
 

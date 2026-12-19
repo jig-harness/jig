@@ -6,7 +6,7 @@
  * `lib/state/` so sibling `drive-pr` scripts invoke them in-process while
  * humans, agents, and external callers retain the exact standalone CLI.
  */
-import { runMain } from "./lib/cli.ts";
+import { runMain } from "../../../shared/drive/cli.ts";
 import { executeDriveState } from "./lib/state/dispatch.ts";
 
 if (import.meta.main) {

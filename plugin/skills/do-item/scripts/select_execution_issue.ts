@@ -12,9 +12,8 @@
  * overlay (default `execution-plan-v1`).
  */
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "./lib/cli.ts";
-import { readConfig, withSource } from "../../../shared/consumer.ts";
-import { doItemSection } from "./lib/overlay.ts";
+import { parseArgs } from "../../../shared/pickup/cli.ts";
+import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
 import {
   DEFAULT_BLOCK,
   eligibleIssues,
@@ -24,43 +23,13 @@ import {
   planContradictions,
   type LiveIssue,
   readExecutionPlan,
-} from "./lib/execution-plan.ts";
-import { ANY_KEY_SOURCE } from "./lib/tracker/keys.ts";
-import { TrackerRequestError } from "./lib/tracker/port.ts";
+} from "../../../shared/pickup/execution-plan.ts";
+import { ANY_KEY_SOURCE } from "../../../shared/tracker/keys.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
 
 /** An issue key of any tracker: the plan is read without the tracker's configuration. */
 const KEY = new RegExp(`^${ANY_KEY_SOURCE}$`);
 const EDGE = new RegExp(`^${ANY_KEY_SOURCE}>${ANY_KEY_SOURCE}$`);
-
-/**
- * The configured block name; the default when the repository sets none. An
- * error names the file or variable that set the field.
- */
-export function executionPlanBlock(
-  overlay: Record<string, unknown> | null = readConfig(),
-): string {
-  try {
-    return blockName(overlay);
-  } catch (err) {
-    throw overlay === null
-      ? err
-      : withSource(overlay, ["do_item", "do_issue"], err);
-  }
-}
-
-function blockName(overlay: Record<string, unknown> | null): string {
-  const section = doItemSection(overlay);
-  if (section === undefined || section === null) return DEFAULT_BLOCK;
-  if (typeof section !== "object" || Array.isArray(section))
-    throw new Error("do_item must be a mapping");
-  const block = (section as Record<string, unknown>).execution_plan_block;
-  if (block === undefined || block === null) return DEFAULT_BLOCK;
-  if (typeof block !== "string" || !/^[A-Za-z0-9][\w.-]*$/.test(block))
-    throw new Error(
-      "do_item.execution_plan_block must be a fenced-block name such as execution-plan-v1",
-    );
-  return block;
-}
 
 /** A plan the tracker's `blocks` contradict is refused, naming both issues of each. */
 function refuseContradictions(

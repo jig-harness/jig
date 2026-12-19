@@ -1,6 +1,6 @@
 /**
  * A stateful Jira Cloud site for the planner's adapter test: the real Jira
- * adapter (`do-item/scripts/lib/tracker/jira/`) runs over a fake transport
+ * adapter (`shared/tracker/jira/`) runs over a fake transport
  * that answers each REST request in Jira's response shape from an in-memory
  * project, and applies each write to it, so the planner's read-backs and its
  * final re-read see what it wrote.
@@ -24,8 +24,8 @@ import {
   page,
   SITE,
 } from "../../do-item/__tests__/jira-fixtures.ts";
-import { markdownToAdf } from "../../do-item/scripts/lib/tracker/jira/adf.ts";
-import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
+import { markdownToAdf } from "../../../shared/tracker/jira/adf.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import type { PlanTracker } from "../scripts/lib/tracker-read.ts";
 
 /** The Size field's option for each size facet value, as the site's field keeps it. */

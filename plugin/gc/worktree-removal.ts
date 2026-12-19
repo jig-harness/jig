@@ -11,8 +11,8 @@
  * an agent tool made, which no runtime keeps records of, goes the same way
  * with `git worktree remove` as the last step.
  */
-import { main as journalMain } from "../skills/reflect/scripts/journal.ts";
-import { withGitDeadline } from "../skills/reflect/scripts/lib/context.ts";
+import { main as journalMain } from "../shared/reflection/journal-command.ts";
+import { withGitDeadline } from "../shared/reflection/context.ts";
 import { withoutLeakyGitEnv } from "../shared/guarded-git-spawn.ts";
 import { orcaEnvelope, orcaErrorText, orcaFailure } from "../shared/orca.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";

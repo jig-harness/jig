@@ -1,7 +1,12 @@
 /** Read driver policy and derive exit codes from the terminal-state contract. */
 import { readRemoteName } from "../../../../../shared/consumer.ts";
 
-import { isDigits, fail, shellQuote, testPacing } from "../cli.ts";
+import {
+  isDigits,
+  fail,
+  shellQuote,
+  testPacing,
+} from "../../../../../shared/drive/cli.ts";
 
 import { DRIVE_EXIT, driverOnlyExitCode } from "../status/terminal-states.ts";
 
@@ -13,9 +18,9 @@ import {
   passTransportRetriesSetting,
   DEFAULT_PASS_DEADLINE_RETRIES,
   DEFAULT_PASS_TRANSPORT_RETRIES,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 
-import { reflectionSwitch } from "../../../../reflect/scripts/lib/settings.ts";
+import { reflectionSwitch } from "../../../../../shared/reflection/settings.ts";
 
 // The words `mark-ready.ts` documents as its whole exit-0 STDOUT contract (its
 // own top-of-file comment). Exit 0 with anything else is a malformed or
@@ -383,7 +388,7 @@ export function passTimeoutSeconds(): number {
   // MILLISECOND delay: anything over 2147483647ms overflows and fires
   // IMMEDIATELY, killing the pass at once instead of after the generous
   // window this knob promises — the deadline inverted, exactly like the
-  // other timeout accessors in lib/proc.ts already guard against. `0` is
+  // other timeout accessors in shared/drive/proc.ts already guard against. `0` is
   // exempt: it means "disabled" here, never a delay handed to a timer.
   if (seconds !== 0 && seconds * 1000 > 2_147_483_647) return 90 * 60;
   return seconds;

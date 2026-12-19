@@ -13,7 +13,7 @@ import type {
   Assigner,
   PoolIssue,
   Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { readFailureOfError } from "../read-failures.ts";
 import { failureText } from "../../../shared/failure-text.ts";

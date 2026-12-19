@@ -27,7 +27,7 @@ import {
   type FieldExtensions,
   profileOf,
   readCatalogFile,
-} from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   generatedProblems,
   graphProblems,
@@ -39,7 +39,7 @@ import {
   defaultGitRunner,
   matchesGlob,
   matchSeedAreas,
-} from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+} from "../plugin/shared/change-areas/resolve.ts";
 import {
   ciAreas,
   ciMatrix,

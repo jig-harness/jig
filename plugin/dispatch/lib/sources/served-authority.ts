@@ -1,10 +1,7 @@
 /** Whether an item's assignment still rests on a repository writer, checked again just before it starts. */
 import { isEpicPickup } from "../../../shared/epic-pickup.ts";
-import { blocksWithin } from "../../../skills/do-item/scripts/lib/blocker-chain.ts";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import { blocksWithin } from "../../../shared/pickup/blocker-chain.ts";
+import type { PoolIssue, Tracker } from "../../../shared/tracker/port.ts";
 import { queueHold } from "../queue-rank.ts";
 import { freshStartRefusal, servedStartRefusal } from "./served-walk-inputs.ts";
 import type { ServedPolicy } from "./served.ts";

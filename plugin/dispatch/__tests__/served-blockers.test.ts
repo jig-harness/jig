@@ -4,8 +4,8 @@ import type {
   PoolIssue,
   StateContext,
   Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { renderExecutionPlan } from "../../skills/do-item/scripts/lib/execution-plan.ts";
+} from "../../shared/tracker/port.ts";
+import { renderExecutionPlan } from "../../shared/pickup/execution-plan.ts";
 import { dispatchSection } from "../lib/section.ts";
 import { freshServedPickup } from "../lib/sources/served.ts";
 import { readPickups } from "../lib/sources/tracker.ts";

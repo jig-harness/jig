@@ -43,7 +43,7 @@ import {
   openDatabase,
   openReadOnly,
 } from "../../../../../shared/records/db.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { importStateDir } from "./import.ts";
 
 /** The database's file name, in the state root. */

@@ -7,13 +7,13 @@ import {
   samePath,
 } from "../../../../shared/orca-workspace/git.ts";
 import type { DoctorLeftovers } from "./doctor.ts";
-import { attachedTree } from "./driven-branch.ts";
+import { attachedTree } from "../../../../shared/drive/driven-branch.ts";
 import {
   git,
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   unconcludedGitOpMarker,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 
 async function worktreePresence(
   worktree: string,

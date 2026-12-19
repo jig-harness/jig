@@ -1,7 +1,7 @@
 /** The steward sees facts per target, with unavailable reads and untrusted text explicit. */
 import { failed, ok } from "../../shared/outcome.ts";
 import { targetOf, type ReadRecord } from "./launches.ts";
-import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue } from "../../shared/tracker/port.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { lowBudget, optionalForgeReadsLeft } from "./tick-reads.ts";
 import {

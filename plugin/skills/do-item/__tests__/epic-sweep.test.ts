@@ -6,8 +6,8 @@ import {
   createProposal,
   readScopes,
   verifyApprovedScope,
-} from "../scripts/lib/epic-sweep-plan.ts";
-import type { Issue, IssueSummary } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/pickup/epic-sweep-plan.ts";
+import type { Issue, IssueSummary } from "../../../shared/tracker/port.ts";
 
 const epic: Issue = {
   id: "epic",

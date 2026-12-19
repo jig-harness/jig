@@ -8,7 +8,7 @@ import {
   trustedEntryFor,
   trustedLogin,
   trustVerdict,
-} from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+} from "../../shared/drive/trusted-automation.ts";
 import { mergeChecks } from "./merge-policy-checks.ts";
 import {
   MERGE_SIZES,

@@ -5,10 +5,7 @@
  * offer it for pickup.
  */
 import { describe, expect, it } from "bun:test";
-import type {
-  PoolIssue,
-  Tracker,
-} from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { PoolIssue, Tracker } from "../../shared/tracker/port.ts";
 import { dispatchSection } from "../lib/section.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";

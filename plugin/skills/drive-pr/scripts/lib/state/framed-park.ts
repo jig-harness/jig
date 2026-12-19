@@ -15,7 +15,7 @@ import {
   parkClasses,
   readPolicySnapshot,
 } from "../../../../../shared/autonomy.ts";
-import { fail, readStdinAll } from "../cli.ts";
+import { fail, readStdinAll } from "../../../../../shared/drive/cli.ts";
 import { layeredConfig } from "../../../../../shared/consumer.ts";
 import type { DriveState, ParkedItem } from "./schema.ts";
 import { parkRefusal } from "./rulings.ts";

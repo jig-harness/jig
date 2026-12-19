@@ -2,13 +2,13 @@ import { describe, expect, it } from "bun:test";
 import {
   facetInputs,
   parseTrackerConfig,
-} from "../scripts/lib/tracker/config.ts";
-import { resolveFacets } from "../scripts/lib/tracker/facets/config.ts";
+} from "../../../shared/tracker/config.ts";
+import { resolveFacets } from "../../../shared/tracker/facets/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
-import type { IncompleteQuery } from "../scripts/lib/tracker/port.ts";
+} from "../../../shared/tracker/linear.ts";
+import type { IncompleteQuery } from "../../../shared/tracker/port.ts";
 import {
   conn,
   gitHub,

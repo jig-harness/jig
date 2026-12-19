@@ -14,7 +14,7 @@
 // function type, so tests inject a fake and another host adds its own reader.
 import { spawnSync } from "../../../shared/guarded-git-spawn.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import { gitEnv } from "./notes-dir.ts";
+import { gitEnv } from "../../../shared/changelog/notes-dir.ts";
 
 export type Json = Record<string, unknown>;
 

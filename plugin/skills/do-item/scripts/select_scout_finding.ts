@@ -27,12 +27,12 @@
  * bug only a test catches.
  */
 
-import { defaultGitRunner } from "../../change-areas/scripts/lib/resolve.ts";
+import { defaultGitRunner } from "../../../shared/change-areas/resolve.ts";
 import {
   readJsonInput,
   INVALID_JSON_INPUT,
 } from "../../../shared/json-input.ts";
-import { parseArgs, runEntry } from "./lib/cli.ts";
+import { parseArgs, runEntry } from "../../../shared/pickup/cli.ts";
 import { currentMs, parseMs } from "../../../shared/time.ts";
 
 export interface ScoutFindingsComment {

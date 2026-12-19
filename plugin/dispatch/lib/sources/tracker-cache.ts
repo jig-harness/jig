@@ -1,5 +1,5 @@
 /** Opaque credentials keep readings in this process; identified credentials may reuse durable readings. */
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { Tracker } from "../../../shared/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 const trackers = new WeakMap<Tracker, PickupReads>();
 function memoryReads(): PickupReads {

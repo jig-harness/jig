@@ -20,7 +20,7 @@ it.skipIf(
       console.log("leader output");
       console.error("leader error");
     `;
-    const proc = join(import.meta.dir, "../scripts/lib/proc.ts");
+    const proc = join(import.meta.dir, "../../../shared/drive/proc.ts");
     const child = Bun.spawn(
       [
         process.execPath,

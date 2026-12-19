@@ -14,7 +14,7 @@ import {
   tsArgv,
   ciHoldTimeoutSeconds,
   driveStatusOnceTimeoutSeconds,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import { ciHold, driveStatus } from "./paths.ts";
 import { readCiState } from "./../ci-hold-state.ts";
@@ -25,7 +25,7 @@ import {
   stopFinalStatusRead,
 } from "./final-regate.ts";
 
-import { sleep } from "./../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { sayWaiting } from "./wait-line.ts";
 
 import {
@@ -37,7 +37,7 @@ import {
 
 import { span } from "./../../../../../shared/trace.ts";
 
-import { ciPolicy } from "./../ci-policy.ts";
+import { ciPolicy } from "../../../../../shared/drive/ci-policy.ts";
 
 import { announcePolicyBase } from "./policy-base.ts";
 

@@ -6,12 +6,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../shared/errors.ts";
-import { loadChangelogConfig } from "../../../changelog/scripts/config.ts";
+import { loadChangelogConfig } from "../../../../shared/changelog/config.ts";
 import {
   derivedFiles,
   type VersionFile,
   versionSpan,
-} from "../../../changelog/scripts/versions.ts";
+} from "../../../../shared/changelog/versions.ts";
 import {
   type Cause,
   isMechanical,
@@ -27,11 +27,14 @@ import {
   type GeneratedEntry,
   type PathClass,
   regenerateFor,
-} from "./classify.ts";
-import { parseRegionLines } from "./markers.ts";
-import type { ConflictedPath, Git } from "./replay.ts";
+} from "../../../../shared/conflicts/classify.ts";
+import { parseRegionLines } from "../../../../shared/conflicts/markers.ts";
+import type {
+  ConflictedPath,
+  Git,
+} from "../../../../shared/conflicts/replay.ts";
 import type { PathRecord, RegionRecord } from "./report.ts";
-import { kindOf } from "./snapshot.ts";
+import { kindOf } from "../../../../shared/conflicts/snapshot.ts";
 
 /** What the cause rules read beyond a path's three versions. */
 export interface PathSetup {

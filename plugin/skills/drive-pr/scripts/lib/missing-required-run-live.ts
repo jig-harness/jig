@@ -12,8 +12,8 @@ import { defaultBranchLabels } from "./default-branch-labels.ts";
 import { commandLabel } from "../../../../shared/pr-labels/projection.ts";
 import type { ParkedDecision } from "../../../../shared/decisions/park.ts";
 import { currentMs } from "../../../../shared/time.ts";
-import { testPacing } from "./cli.ts";
-import type { CiPolicy } from "./ci-policy.ts";
+import { testPacing } from "../../../../shared/drive/cli.ts";
+import type { CiPolicy } from "../../../../shared/drive/ci-policy.ts";
 import type { CheckRunLite } from "./ci-hold.ts";
 import { readCheckRuns, readPrSnapshot } from "./ci-hold-state.ts";
 import {
@@ -27,7 +27,7 @@ import {
   type WorkflowFile,
   workflowForCheck,
 } from "./missing-required-run.ts";
-import { git, gitCallTimeoutSeconds } from "./proc.ts";
+import { git, gitCallTimeoutSeconds } from "../../../../shared/drive/proc.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
 import { readCommitStatuses } from "./status/evidence.ts";
 import { readWorkflowRuns } from "./status/workflow-runs.ts";

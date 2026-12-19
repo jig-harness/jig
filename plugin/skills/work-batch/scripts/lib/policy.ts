@@ -52,22 +52,22 @@ import {
   catalogPathFromOverlay,
   areaOfLabel,
   parseAgentRouting,
-} from "../../../do-item/scripts/determine_agent.ts";
-import { doItemSection } from "../../../do-item/scripts/lib/overlay.ts";
+} from "../../../../shared/pickup/agent-routing.ts";
+import { doItemSection } from "../../../../shared/pickup/overlay.ts";
 import {
   facetsOf,
   parseTrackerConfig,
-} from "../../../do-item/scripts/lib/tracker/config.ts";
+} from "../../../../shared/tracker/config.ts";
 import {
   facetValueOf,
   type Facets,
   usable,
-} from "../../../do-item/scripts/lib/tracker/facets/config.ts";
-import type { CanonicalState } from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/facets/config.ts";
+import type { CanonicalState } from "../../../../shared/tracker/port.ts";
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
 
 export const DEFAULT_POINT_BUDGET = 16;
 export const DEFAULT_MAX_ITEMS = 6;

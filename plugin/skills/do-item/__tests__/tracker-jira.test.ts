@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { jiraModel } from "../scripts/lib/tracker/jira/model.ts";
-import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
-import { adfToMarkdown } from "../scripts/lib/tracker/jira/adf.ts";
-import { JiraApiError } from "../scripts/lib/tracker/jira/transport.ts";
+import { TrackerConfigError } from "../../../shared/tracker/config-error.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { jiraModel } from "../../../shared/tracker/jira/model.ts";
+import { TrackerRequestError } from "../../../shared/tracker/port.ts";
+import { adfToMarkdown } from "../../../shared/tracker/jira/adf.ts";
+import { JiraApiError } from "../../../shared/tracker/jira/transport.ts";
 import {
   assignable,
   type Call,

@@ -7,7 +7,7 @@ import {
   type TrustedAuthor,
   trustedAutomationOf,
   trustedLogin,
-} from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+} from "../../shared/drive/trusted-automation.ts";
 
 export const MERGE_SIZES = ["xs", "small", "medium", "large", "xl"] as const;
 type MergeSize = (typeof MERGE_SIZES)[number];

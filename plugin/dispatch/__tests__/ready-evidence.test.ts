@@ -5,7 +5,7 @@
  * merge, not a pull request serialized behind it and not a person's hold.
  */
 import { describe, expect, it } from "bun:test";
-import { parseCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../shared/change-areas/change-areas-catalog.ts";
 import type { PullDiff } from "../../skills/drive-pr/scripts/lib/pull-diff.ts";
 import type { BoardCard } from "../lib/board.ts";
 import type { LineReady } from "../lib/dashboard-contract.ts";
