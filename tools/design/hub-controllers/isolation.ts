@@ -18,15 +18,17 @@
  * build wrote it; one on generated or build output that is not there is
  * reported rather than taken as external. A `require` or `mock.module` call
  * is a module load unless an enclosing scope binds `require`, or binds `mock`
- * to something other than Bun's test `mock` imported from `bun:test`
- * (imported under any alias, or through a `bun:test` namespace member); a
- * parameter initializer sees the parameters, not the function body's hoisted
- * `var`s, and a `switch` discriminant is evaluated outside its cases' scope.
- * Every file whose transpiled source names `require` or `mock`, or calls
- * `import(`, is parsed and visited, so every member spelling
- * (`mock.module`, `mock["module"]`, `mock["\x6dodule"]`, ``mock[`module`]``)
- * is read as a module load; a file naming none of them can carry only
- * static imports and re-exports.
+ * to a value known not to be Bun's test `mock` imported from `bun:test`
+ * (imported under any alias, through a `bun:test` namespace member, or
+ * copied through a binding); a parameter or any binding whose value cannot
+ * be told may hold the loader, and a computed member of a known mock whose
+ * key is not a constant string fails closed. A parameter initializer sees
+ * the parameters, not the function body's hoisted `var`s, and a `switch`
+ * discriminant is evaluated outside its cases' scope. Every file whose
+ * transpiled source names `require` or `mock`, or calls `import(`, is parsed
+ * and visited, so every member spelling (`mock.module`, `mock["module"]`,
+ * `mock["\x6dodule"]`, ``mock[`module`]``) is read as a module load; a file
+ * naming none of them can carry only static imports and re-exports.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -556,6 +558,10 @@ function nodeOf(context: ResolutionContext, from: string): Node {
   let testOnly: string | undefined;
   let problem: string | undefined;
   for (const load of loads) {
+    if (load.problem !== undefined) {
+      problem ??= load.problem;
+      continue;
+    }
     if (load.specifier === null) {
       problem ??=
         "imports a computed module specifier, which the gate cannot inspect";

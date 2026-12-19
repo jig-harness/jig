@@ -581,7 +581,74 @@ describe("the isolation scan", () => {
       "plugin/y/named.ts: imports a test-only Hub controller module",
       "plugin/y/namespace-named.ts: imports a test-only Hub controller module",
       "plugin/y/namespace.ts: imports a test-only Hub controller module",
+      "plugin/y/shadowed-import.ts: imports a test-only Hub controller module",
       "plugin/y/type-mock.ts: imports a test-only Hub controller module",
+    ]);
+  });
+
+  test("tracks loader values through bindings and resolves computed mock members", () => {
+    const dir = sandbox();
+    put(
+      dir,
+      "plugin/y/alias.ts",
+      [
+        'import { mock as bunMock } from "bun:test";',
+        "const alias = bunMock;",
+        `alias.module(${JSON.stringify(TARGET)}, () => ({}));`,
+        "",
+      ].join("\n"),
+    );
+    put(
+      dir,
+      "plugin/y/namespace-alias.ts",
+      [
+        'import * as bunTest from "bun:test";',
+        "const alias = bunTest.mock;",
+        `alias.module(${JSON.stringify(TARGET)}, () => ({}));`,
+        "",
+      ].join("\n"),
+    );
+    put(
+      dir,
+      "plugin/y/computed-key.ts",
+      [
+        'import { mock } from "bun:test";',
+        'const key = "module";',
+        `mock[key](${JSON.stringify(TARGET)}, () => ({}));`,
+        "",
+      ].join("\n"),
+    );
+    put(
+      dir,
+      "plugin/y/computed-other.ts",
+      [
+        "const module = 'restore';",
+        `mock[module](${JSON.stringify(TARGET)});`,
+        "",
+      ].join("\n"),
+    );
+    put(
+      dir,
+      "plugin/y/computed-unknown.ts",
+      ["const key = pick();", `mock[key](${JSON.stringify(TARGET)});`, ""].join(
+        "\n",
+      ),
+    );
+    put(
+      dir,
+      "plugin/y/computed-shadowed.ts",
+      [
+        "const mock = { module: (_id: string) => 1 };",
+        'const key = "module";',
+        `mock[key](${JSON.stringify(TARGET)});`,
+        "",
+      ].join("\n"),
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "plugin/y/alias.ts: imports a test-only Hub controller module",
+      "plugin/y/computed-key.ts: imports a test-only Hub controller module",
+      "plugin/y/computed-unknown.ts: calls a computed member of Bun's test mock, which the gate cannot inspect",
+      "plugin/y/namespace-alias.ts: imports a test-only Hub controller module",
     ]);
   });
 

@@ -142,11 +142,14 @@ local form or a computed runtime import it cannot inspect, or a dependency it
 cannot read or parse, that a shipped file reaches: a hole in the graph cannot
 pass as clean. A `require` or `mock.module` call, in any literal member
 spelling such as `mock["module"]`, is a module load unless an enclosing
-scope binds `require`, or binds `mock` to something other than Bun's test
-`mock` imported from `bun:test` (imported under any alias, or through a
-`bun:test` namespace member); a parameter initializer sees the parameters,
-not the body's hoisted `var` bindings, and a `switch` discriminant is
-evaluated outside its cases' scope. The gate prepares the
+scope binds `require`, or binds `mock` to a value known not to be Bun's test
+`mock` imported from `bun:test` (imported under any alias, through a
+`bun:test` namespace member, or copied through a binding); a parameter or
+any binding whose value cannot be told may hold the loader, and a computed
+member of a known mock whose key is not a constant string fails closed. A
+parameter initializer sees the parameters, not the body's hoisted `var`
+bindings, and a `switch` discriminant is evaluated outside its cases' scope.
+The gate prepares the
 generated protocol bindings first, and a dependency on generated or build
 output that is not there is
 reported rather than taken as external. Test files under `__tests__` or named

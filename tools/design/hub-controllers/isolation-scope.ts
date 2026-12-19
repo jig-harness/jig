@@ -3,15 +3,18 @@
  * performs, and the lexical bindings that decide them.
  *
  * A `require` or `mock.module` call is a module load unless an enclosing scope
- * binds `require`, or binds `mock` to something other than Bun's test `mock`
- * imported from `bun:test` (imported under any alias, or through a `bun:test`
- * namespace member); a parameter initializer sees the parameters, not the
- * function body's hoisted `var`s, and a `switch` discriminant is evaluated
- * outside its cases' scope. Every file whose transpiled source names
- * `require` or `mock`, or calls `import(`, is parsed and visited, so every
- * member spelling (`mock.module`, `mock["module"]`, `mock["\x6dodule"]`,
- * ``mock[`module`]``) is read as a module load; a file naming none of them
- * can carry only static imports and re-exports.
+ * binds `require`, or binds `mock` to a value known not to be Bun's test `mock`
+ * imported from `bun:test` (imported under any alias, through a `bun:test`
+ * namespace member, or copied through a binding); a parameter or any binding
+ * whose value cannot be told may hold the loader, and a computed member of a
+ * known mock whose key is not a constant string fails closed. A parameter
+ * initializer sees the parameters, not the function body's hoisted `var`s,
+ * and a `switch` discriminant is evaluated outside its cases' scope. Every
+ * file whose transpiled source names `require` or `mock`, or calls `import(`,
+ * is parsed and visited, so every member spelling (`mock.module`,
+ * `mock["module"]`, `mock["\x6dodule"]`, ``mock[`module`]``) is read as a
+ * module load; a file naming none of them can carry only static imports and
+ * re-exports.
  */
 import { posix } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -94,38 +97,49 @@ function bindingChildren(pattern: AstNode): unknown[] {
 }
 
 /** What a lexical binding holds, where module-load recognition depends on it. */
-type Binding = "other" | "bun-mock" | "bun-test-namespace";
+type Binding = "other" | "unknown" | "bun-mock" | "bun-test-namespace";
+
+/** A lexical scope: what each name it binds holds, its `const` strings, and the scope that encloses it. */
+interface Scope {
+  readonly names: ReadonlyMap<string, Binding>;
+  readonly constants: ReadonlyMap<string, string>;
+  readonly parent: Scope | undefined;
+}
+
+interface MutableScope {
+  readonly names: Map<string, Binding>;
+  readonly constants: Map<string, string>;
+  readonly parent: Scope | undefined;
+}
+
+function openScope(parent: Scope | undefined): MutableScope {
+  return { names: new Map(), constants: new Map(), parent };
+}
 
 function patternNames(
   pattern: unknown,
-  into: Map<string, Binding>,
+  scope: MutableScope,
   binding: Binding = "other",
 ): void {
   if (!isNode(pattern)) return;
   if (pattern.type === "Identifier") {
-    into.set(String(pattern.name), binding);
+    scope.names.set(String(pattern.name), binding);
     return;
   }
   if (pattern.type === "TSParameterProperty") {
-    patternNames(pattern.parameter, into, binding);
+    patternNames(pattern.parameter, scope, binding);
     return;
   }
   if (pattern.type === "AssignmentPattern") {
-    patternNames(pattern.left, into, binding);
+    patternNames(pattern.left, scope, binding);
     return;
   }
   if (pattern.type === "RestElement") {
-    patternNames(pattern.argument, into, binding);
+    patternNames(pattern.argument, scope, binding);
     return;
   }
   for (const child of bindingChildren(pattern))
-    patternNames(child, into, binding);
-}
-
-/** A lexical scope: what each name it binds holds, and the scope that encloses it. */
-interface Scope {
-  readonly names: ReadonlyMap<string, Binding>;
-  readonly parent: Scope | undefined;
+    patternNames(child, scope, binding);
 }
 
 /** The binding of `name` in `scope` or the nearest scope that encloses it. */
@@ -140,10 +154,163 @@ function bindingOf(
   return undefined;
 }
 
-/** Adds the names a variable declaration binds. */
-function variableNames(node: AstNode, into: Map<string, Binding>): void {
-  for (const declarator of (node.declarations as AstNode[]) ?? [])
-    patternNames(declarator.id, into);
+/** The constant string `name` holds in `scope`, when no nearer binding shadows it. */
+function constantOf(
+  scope: Scope | undefined,
+  name: string,
+): string | undefined {
+  for (let current = scope; current !== undefined; current = current.parent) {
+    if (current.constants.has(name)) return current.constants.get(name);
+    if (current.names.has(name)) return undefined;
+  }
+  return undefined;
+}
+
+/** The constant string an expression evaluates to, when it is one. */
+function constantString(
+  node: unknown,
+  scope: Scope | undefined,
+): string | undefined {
+  if (!isNode(node)) return undefined;
+  if (TS_VALUE_WRAPPERS.has(node.type))
+    return constantString(node.expression, scope);
+  const literal = literalText(node);
+  if (literal !== null) return literal;
+  if (node.type === "Identifier") return constantOf(scope, String(node.name));
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    const left = constantString(node.left, scope);
+    const right = constantString(node.right, scope);
+    if (left !== undefined && right !== undefined) return left + right;
+  }
+  return undefined;
+}
+
+/** The member name a member expression reads: its spelling or a computed constant string. */
+function memberName(node: AstNode, scope: Scope | undefined): string | null {
+  if (node.computed === true)
+    return constantString(node.property, scope) ?? null;
+  return isNode(node.property) && node.property.type === "Identifier"
+    ? String(node.property.name)
+    : null;
+}
+
+/** Whether an expression is the `bun:test` namespace: yes, maybe or no. */
+function namespaceOf(
+  node: unknown,
+  scope: Scope | undefined,
+): "no" | "maybe" | "yes" {
+  if (!isNode(node)) return "no";
+  if (TS_VALUE_WRAPPERS.has(node.type))
+    return namespaceOf(node.expression, scope);
+  if (node.type !== "Identifier") return "no";
+  const binding = bindingOf(scope, String(node.name));
+  if (binding === "bun-test-namespace") return "yes";
+  return binding === "unknown" ? "maybe" : "no";
+}
+
+/** Whether a node names Bun's test `mock`: its import, alias, namespace member or the global. */
+function mockOf(
+  node: unknown,
+  scope: Scope | undefined,
+): "no" | "maybe" | "yes" {
+  if (!isNode(node)) return "no";
+  if (node.type === "Identifier") {
+    const binding = bindingOf(scope, String(node.name));
+    if (binding === undefined) return node.name === "mock" ? "yes" : "no";
+    if (binding === "bun-mock" || binding === "bun-test-namespace")
+      return "yes";
+    return binding === "unknown" ? "maybe" : "no";
+  }
+  if (node.type !== "MemberExpression") return "no";
+  const namespace = namespaceOf(node.object, scope);
+  if (namespace === "no") return "no";
+  const property = memberName(node, scope);
+  if (property === "mock") return "yes";
+  return property === null && namespace === "yes" ? "maybe" : "no";
+}
+
+/** The binding a value may carry: equal outcomes stay, a possible loader is unknown. */
+function mergedBindings(a: Binding, b: Binding): Binding {
+  if (a === b) return a;
+  return a === "other" && b === "other" ? "other" : "unknown";
+}
+
+/** The binding an expression's value carries, when it can be told. */
+function valueBinding(node: unknown, scope: Scope | undefined): Binding {
+  if (!isNode(node)) return "unknown";
+  if (TS_VALUE_WRAPPERS.has(node.type))
+    return valueBinding(node.expression, scope);
+  switch (node.type) {
+    case "Identifier": {
+      const binding = bindingOf(scope, String(node.name));
+      if (binding !== undefined) return binding;
+      return node.name === "mock" ? "bun-mock" : "other";
+    }
+    case "MemberExpression": {
+      if (namespaceOf(node.object, scope) !== "yes") return "unknown";
+      const property = memberName(node, scope);
+      if (property === "mock") return "bun-mock";
+      return property === null ? "unknown" : "other";
+    }
+    case "ConditionalExpression":
+      return mergedBindings(
+        valueBinding(node.consequent, scope),
+        valueBinding(node.alternate, scope),
+      );
+    case "LogicalExpression":
+      return mergedBindings(
+        valueBinding(node.left, scope),
+        valueBinding(node.right, scope),
+      );
+    case "AssignmentExpression":
+      return valueBinding(node.right, scope);
+    case "SequenceExpression": {
+      const expressions = node.expressions;
+      return valueBinding(
+        Array.isArray(expressions) ? expressions.at(-1) : undefined,
+        scope,
+      );
+    }
+    case "Literal":
+    case "TemplateLiteral":
+    case "ObjectExpression":
+    case "ArrayExpression":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+    case "ClassExpression":
+    case "NewExpression":
+    case "UnaryExpression":
+    case "UpdateExpression":
+    case "ThisExpression":
+      return "other";
+    default:
+      return "unknown";
+  }
+}
+
+/** Adds the names a variable declaration binds and the constant strings `const` holds. */
+function variableNames(node: AstNode, scope: MutableScope): void {
+  const declarators = (node.declarations as AstNode[]) ?? [];
+  for (const declarator of declarators)
+    patternNames(declarator.id, scope, "unknown");
+  for (const declarator of declarators) {
+    const init = declarator.init;
+    const binding =
+      node.kind === "const" && isNode(init)
+        ? valueBinding(init, scope)
+        : "unknown";
+    patternNames(declarator.id, scope, binding);
+    const id = declarator.id;
+    if (
+      node.kind === "const" &&
+      isNode(id) &&
+      id.type === "Identifier" &&
+      isNode(init)
+    ) {
+      const value = constantString(init, scope);
+      if (value !== undefined) scope.constants.set(String(id.name), value);
+    }
+  }
 }
 
 /** The declarations whose `id` binds a name directly in its own scope. */
@@ -169,7 +336,7 @@ function importBinding(source: string | null, specifier: AstNode): Binding {
   if (source !== BUN_TEST) return "other";
   if (
     specifier.type === "ImportSpecifier" &&
-    propertyName(specifier.imported) === "mock"
+    importedName(specifier.imported) === "mock"
   )
     return "bun-mock";
   if (specifier.type === "ImportNamespaceSpecifier")
@@ -178,47 +345,47 @@ function importBinding(source: string | null, specifier: AstNode): Binding {
 }
 
 /** The runtime names an import declaration binds. */
-function importNames(node: AstNode, into: Map<string, Binding>): void {
+function importNames(node: AstNode, scope: MutableScope): void {
   if (node.importKind === "type") return;
   const source = literalText(node.source);
   for (const specifier of (node.specifiers as AstNode[]) ?? [])
     if (specifier.importKind !== "type")
-      patternNames(specifier.local, into, importBinding(source, specifier));
+      patternNames(specifier.local, scope, importBinding(source, specifier));
 }
 
 /** The runtime names a declaration binds directly in its own scope. */
-function declaredNames(node: AstNode, into: Map<string, Binding>): void {
+function declaredNames(node: AstNode, scope: MutableScope): void {
   if (node.declare === true || node.importKind === "type") return;
-  if (NAMED_DECLARATIONS.has(node.type)) patternNames(node.id, into);
+  if (NAMED_DECLARATIONS.has(node.type)) patternNames(node.id, scope, "other");
   else if (node.type === "VariableDeclaration" && node.kind !== "var")
-    variableNames(node, into);
+    variableNames(node, scope);
 }
 
 /** The runtime names `node` declares, including an export's declaration. */
-function exportNames(node: AstNode, into: Map<string, Binding>): void {
-  if (isNode(node.declaration)) statementNames([node.declaration], into);
+function exportNames(node: AstNode, scope: MutableScope): void {
+  if (isNode(node.declaration)) statementNames([node.declaration], scope);
 }
 
 /** The runtime names a statement list binds directly in its own scope. */
 function statementNames(
   statements: readonly unknown[],
-  into: Map<string, Binding>,
+  scope: MutableScope,
 ): void {
   for (const statement of statements) {
     if (!isNode(statement)) continue;
-    if (statement.type === "ImportDeclaration") importNames(statement, into);
+    if (statement.type === "ImportDeclaration") importNames(statement, scope);
     else if (EXPORTED_DECLARATIONS.has(statement.type))
-      exportNames(statement, into);
-    else declaredNames(statement, into);
+      exportNames(statement, scope);
+    else declaredNames(statement, scope);
   }
 }
 
 /** The names `var` declarations hoist to the enclosing function or program scope. */
-function hoistedNames(node: AstNode, into: Map<string, Binding>): void {
+function hoistedNames(node: AstNode, scope: MutableScope): void {
   switch (node.type) {
     case "VariableDeclaration":
       if (node.declare !== true && node.kind === "var")
-        variableNames(node, into);
+        variableNames(node, scope);
       return;
     case "FunctionDeclaration":
     case "FunctionExpression":
@@ -229,40 +396,40 @@ function hoistedNames(node: AstNode, into: Map<string, Binding>): void {
     case "StaticBlock":
       return;
   }
-  for (const [, child] of runtimeChildren(node)) hoistedNames(child, into);
+  for (const [, child] of runtimeChildren(node)) hoistedNames(child, scope);
 }
 
 type ScopeBuilder = (node: AstNode, parent: Scope | undefined) => Scope;
 
 /** The scope a program or static block opens: its statements and hoisted `var`s. */
 function bodyScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  statementNames((node.body as unknown[]) ?? [], names);
-  hoistedNames(node, names);
-  return { names, parent };
+  const scope = openScope(parent);
+  statementNames((node.body as unknown[]) ?? [], scope);
+  hoistedNames(node, scope);
+  return scope;
 }
 
 /** The scope a block opens from its statements. */
 function blockScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  statementNames((node.body as unknown[]) ?? [], names);
-  return { names, parent };
+  const scope = openScope(parent);
+  statementNames((node.body as unknown[]) ?? [], scope);
+  return scope;
 }
 
 /** The scope a function's name and parameters open: no body `var` is in it. */
 function parameterScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  if (node.type === "FunctionExpression") patternNames(node.id, names);
+  const scope = openScope(parent);
+  if (node.type === "FunctionExpression") patternNames(node.id, scope, "other");
   for (const param of (node.params as unknown[]) ?? [])
-    patternNames(param, names);
-  return { names, parent };
+    patternNames(param, scope, "unknown");
+  return scope;
 }
 
 /** The scope a function body opens inside the parameters: its hoisted `var`s. */
 function functionBodyScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  if (isNode(node.body)) hoistedNames(node.body, names);
-  return { names, parent };
+  const scope = openScope(parent);
+  if (isNode(node.body)) hoistedNames(node.body, scope);
+  return scope;
 }
 
 /** Whether a node opens separate parameter and body scopes. */
@@ -276,14 +443,14 @@ function isFunction(node: AstNode): boolean {
 
 /** The scope a catch clause opens with its parameter. */
 function catchScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  patternNames(node.param, names);
-  return { names, parent };
+  const scope = openScope(parent);
+  patternNames(node.param, scope, "other");
+  return scope;
 }
 
 /** The scope a loop opens with a non-`var` declaration in its head. */
 function loopScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
+  const scope = openScope(parent);
   const declaration = node.type === "ForStatement" ? node.init : node.left;
   if (
     isNode(declaration) &&
@@ -291,23 +458,23 @@ function loopScope(node: AstNode, parent: Scope | undefined): Scope {
     declaration.declare !== true &&
     declaration.kind !== "var"
   )
-    variableNames(declaration, names);
-  return { names, parent };
+    variableNames(declaration, scope);
+  return scope;
 }
 
 /** The scope a switch opens from its cases' statements. */
 function switchScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
+  const scope = openScope(parent);
   for (const switchCase of (node.cases as AstNode[]) ?? [])
-    statementNames((switchCase.consequent as unknown[]) ?? [], names);
-  return { names, parent };
+    statementNames((switchCase.consequent as unknown[]) ?? [], scope);
+  return scope;
 }
 
 /** The scope a class expression opens with its name. */
 function classScope(node: AstNode, parent: Scope | undefined): Scope {
-  const names = new Map<string, Binding>();
-  patternNames(node.id, names);
-  return { names, parent };
+  const scope = openScope(parent);
+  patternNames(node.id, scope, "other");
+  return scope;
 }
 
 const SCOPE_BUILDERS: Readonly<Record<string, ScopeBuilder>> = {
@@ -332,7 +499,8 @@ function childScope(
   return build === undefined ? parent : build(node, parent);
 }
 
-function propertyName(node: unknown): string | null {
+/** The name an import specifier imports: an identifier or a string literal. */
+function importedName(node: unknown): string | null {
   if (!isNode(node)) return null;
   return node.type === "Identifier" ? String(node.name) : literalText(node);
 }
@@ -344,42 +512,28 @@ export type LoadMode = "import" | "require";
 export interface RuntimeLoad {
   readonly specifier: string | null;
   readonly mode: LoadMode;
+  /** Why the gate cannot inspect the load, when the load's member is computed. */
+  readonly problem?: string;
 }
 
-/** Whether a node names Bun's test `mock`: the global, a `bun:test` import or alias, or its namespace member. */
-function isBunMock(node: unknown, scope: Scope | undefined): boolean {
-  if (!isNode(node)) return false;
-  if (node.type === "Identifier") {
-    const binding = bindingOf(scope, String(node.name));
-    if (binding !== undefined)
-      return binding === "bun-mock" || binding === "bun-test-namespace";
-    return node.name === "mock";
-  }
-  return (
-    node.type === "MemberExpression" &&
-    isNode(node.object) &&
-    node.object.type === "Identifier" &&
-    bindingOf(scope, String(node.object.name)) === "bun-test-namespace" &&
-    propertyName(node.property) === "mock"
-  );
-}
-
-/** The load mode a call loads a module in: a `require` or `mock.module` no enclosing scope redefines. */
+/** The load mode a call loads a module in, or `computed-member` when a known mock's member cannot be told. */
 function loaderMode(
   callee: unknown,
   scope: Scope | undefined,
-): LoadMode | undefined {
+): LoadMode | "computed-member" | undefined {
   if (!isNode(callee)) return undefined;
   if (callee.type === "Identifier")
     return callee.name === "require" &&
       bindingOf(scope, "require") === undefined
       ? "require"
       : undefined;
-  return callee.type === "MemberExpression" &&
-    propertyName(callee.property) === "module" &&
-    isBunMock(callee.object, scope)
-    ? "import"
-    : undefined;
+  if (callee.type !== "MemberExpression") return undefined;
+  const mock = mockOf(callee.object, scope);
+  if (mock === "no") return undefined;
+  const property = memberName(callee, scope);
+  if (property === "module") return "import";
+  if (property !== null) return undefined;
+  return mock === "yes" ? "computed-member" : undefined;
 }
 
 /** The load a node performs at runtime, or `undefined` when it is not an import. */
@@ -406,14 +560,18 @@ function loadOf(
     }
     case "CallExpression": {
       const mode = loaderMode(node.callee, scope);
-      return mode === undefined
-        ? undefined
-        : {
-            specifier: literalText(
-              (node.arguments as unknown[] | undefined)?.[0],
-            ),
-            mode,
-          };
+      if (mode === undefined) return undefined;
+      const specifier = literalText(
+        (node.arguments as unknown[] | undefined)?.[0],
+      );
+      return mode === "computed-member"
+        ? {
+            specifier,
+            mode: "import",
+            problem:
+              "calls a computed member of Bun's test mock, which the gate cannot inspect",
+          }
+        : { specifier, mode };
     }
     default:
       return undefined;
