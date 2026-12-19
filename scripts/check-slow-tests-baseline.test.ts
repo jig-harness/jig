@@ -82,6 +82,7 @@ function withoutComparisonEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const {
+    GITHUB_BASE_REF: _baseRef,
     GITHUB_EVENT_NAME: _name,
     GITHUB_EVENT_PATH: _path,
     [BASE_ENV]: _base,
@@ -679,7 +680,8 @@ describe("check-slow-tests-baseline loosening", () => {
     ]);
     const event = join(root, "event.json");
     // A leaked push name selects the event parser. A leaked path alone
-    // selects the event's default branch instead of origin/HEAD.
+    // selects the event's default branch instead of origin/HEAD. A leaked
+    // pull request base takes precedence over either default.
     writeFileSync(
       event,
       JSON.stringify({
@@ -693,6 +695,7 @@ describe("check-slow-tests-baseline loosening", () => {
       {},
       {
         ...process.env,
+        GITHUB_BASE_REF: "outer-base",
         GITHUB_EVENT_NAME: "push",
         GITHUB_EVENT_PATH: event,
         [BASE_ENV]: "origin/outer-base",
@@ -701,7 +704,7 @@ describe("check-slow-tests-baseline loosening", () => {
     expectSpawnExit(
       inherited,
       1,
-      "an inherited push event cannot change the comparison",
+      "inherited CI settings cannot change the comparison",
     );
     expect(inherited.stderr.toString()).toContain("tests/b.test.ts");
     expectSpawnExit(
