@@ -238,6 +238,28 @@ export interface Rooted<
   release(): void;
 }
 
+/** How often a grace lets pending output and exits be delivered. */
+const GRACE_TURN_MS = 100;
+
+/**
+ * Call `expire` after `ms` in which this thread could have seen what it is
+ * waiting for, and return the function that stops the wait. A caller can
+ * block the thread for longer than the whole grace, and a single timer would
+ * then fire before the output or the exit that arrived meanwhile is
+ * delivered. The grace is counted in short turns instead, so a block costs
+ * it one turn, and the event loop delivers between turns.
+ */
+function afterGrace(ms: number, expire: () => void): () => void {
+  let left = Math.ceil(ms / GRACE_TURN_MS);
+  const timer = setInterval(() => {
+    left -= 1;
+    if (left > 0) return;
+    clearInterval(timer);
+    expire();
+  }, GRACE_TURN_MS);
+  return () => clearInterval(timer);
+}
+
 /**
  * Spawn `argv` as the transient root of its own process tree, and return the
  * handle that owns it. `timeoutSec` is the deadline, validated before
@@ -352,16 +374,16 @@ export function spawnRooted<
     },
     rootExited: async () => {
       if (exited(child)) return true;
-      let grace: ReturnType<typeof setTimeout> | undefined;
+      let stop: (() => void) | undefined;
       try {
         return await Promise.race([
           child.exited.then(() => true),
           new Promise<boolean>((settle) => {
-            grace = setTimeout(() => settle(false), KILL_GRACE_MS);
+            stop = afterGrace(KILL_GRACE_MS, () => settle(false));
           }),
         ]);
       } finally {
-        clearTimeout(grace);
+        stop?.();
       }
     },
     cleanupError: () => entry.cleanupError,
@@ -380,7 +402,8 @@ export const DRAIN_GRACE_MS = 2_000;
  * `DRAIN_GRACE_MS` after `ended`: a descendant that detached itself is
  * outside the tree's group, can inherit the pipe, and can keep it open after
  * the command it belongs to has ended, so a read that waited for it would
- * never complete. When the grace has passed, the read end is closed, so a
+ * never complete. Time in which the caller blocked this thread is not counted
+ * (`afterGrace`). When the grace has passed, the read end is closed, so a
  * descendant that still holds the write end no longer keeps this process.
  *
  * The answer is whether the stream was read to its end: `false` when the
@@ -403,7 +426,7 @@ export async function readWithin(
   // The command may end after the stream errors: the rejection is kept for
   // the race below rather than reported as unhandled.
   void drained.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
   let expired = false;
   try {
     await ended;
@@ -414,14 +437,14 @@ export async function readWithin(
         () => false,
       ),
       new Promise<boolean>((settle) => {
-        timer = setTimeout(() => {
+        stop = afterGrace(DRAIN_GRACE_MS, () => {
           expired = true;
           settle(false);
-        }, DRAIN_GRACE_MS);
+        });
       }),
     ]);
   } finally {
-    clearTimeout(timer);
+    stop?.();
     // Closing the read end lets this process settle while a descendant
     // still holds the write end.
     if (expired) await reader.cancel().catch(() => undefined);

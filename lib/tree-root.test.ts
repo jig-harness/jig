@@ -182,6 +182,29 @@ test("a descendant that detached itself holds the output no longer than the read
   expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
 }, 20_000);
 
+// The gate runner runs its repository checks on the thread that reads its
+// stages' output, and one can hold it for longer than the grace. Time in
+// which nothing could be read is not time the command kept the pipe open.
+test("a caller that blocks past the grace still reads the output to its end", async () => {
+  const tree = spawnRooted(
+    bun("process.stdout.write('x'.repeat(100_000)); process.exitCode = 3"),
+    { cwd, stdout: "pipe", stderr: "pipe", timeoutSec: 30 },
+  );
+  const output = readBounded(tree.child.stdout, tree.ended);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  const exited = tree.rootExited();
+  // Both graces have started, and neither the pipe's end nor the root's exit
+  // has been delivered yet.
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  Bun.sleepSync(DRAIN_GRACE_MS + 500);
+  const stdout = await output;
+  expect(await exited).toBe(true);
+  tree.release();
+  expect(end).toEqual({ code: 3, reported: true });
+  expect(stdout).toEqual({ text: "x".repeat(100_000), complete: true });
+}, 30_000);
+
 test.skipIf(process.platform === "win32")(
   "a root that has not exited stays owned after release, so its end still reaches it",
   async () => {
