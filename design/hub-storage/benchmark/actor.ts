@@ -12,6 +12,7 @@ import {
   isString,
 } from "../../../plugin/shared/guards.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { grantViewer } from "./grants.ts";
 import type { Decision } from "../../../packages/hub/src/storage/connection.ts";
 import { BenchmarkError } from "./errors.ts";
@@ -342,6 +343,11 @@ const writtenBytes = () =>
   );
 
 async function main(cfg: ActorConfig) {
+  const dir = scratchPath(cfg.dir, (name) => name.startsWith("bench_"));
+  if (dir === undefined)
+    throw new Defect(
+      `the journal directory ${cfg.dir} is not a benchmark scratch directory`,
+    );
   const store = openStore(cfg.target, cfg.layout);
   console.log("ready");
   const lines = createInterface({ input: process.stdin });
@@ -355,14 +361,15 @@ async function main(cfg: ActorConfig) {
   lines.close();
   const before = writtenBytes();
   const done = await roles[cfg.role](store, cfg, start);
+  checkResultFields(cfg.role, done);
   // Taken before the journal is written, which is no part of the load.
   const written = writtenBytes() - before;
   const summary = Object.fromEntries(
     Object.entries(done.timed as Timed).map(([k, v]) => [k, { sample: v }]),
   );
   appendFileSync(
-    join(cfg.dir, `journal-${cfg.role}${cfg.index}.jsonl`),
-    done.journal.map((e) => JSON.stringify(e)).join("\n") + "\n",
+    join(dir, `journal-${cfg.role}${cfg.index}.jsonl`),
+    `${done.journal.map((e) => JSON.stringify(e)).join("\n")}\n`,
   );
   console.log(
     `RESULT ${JSON.stringify({ timed: summary, extra: done.extra, busy: store.busy, written })}`,
@@ -377,46 +384,109 @@ const includes = <T extends string>(
   value: unknown,
 ): value is T => isString(value) && (list as readonly string[]).includes(value);
 
-/** A run's scratch path: a name in a `.jig-bench-*` directory under the home. */
-function isScratchPath(
+/** The timed and extra fields each role returns, the source for result checks. */
+export const actorResultFields: Record<
+  ActorConfig["role"],
+  { readonly timed: readonly string[]; readonly extra: readonly string[] }
+> = {
+  writer: { timed: ["wait", "lag"], extra: ["duplicates"] },
+  admission: { timed: ["admission"], extra: ["retries", "claims"] },
+  maintenance: { timed: ["prune", "redact"], extra: ["live"] },
+  reader: {
+    timed: ["page1", "page1Work", "page2"],
+    extra: ["emitted", "suppressed", "feeds"],
+  },
+};
+
+function checkResultFields(
+  role: ActorConfig["role"],
+  done: { timed: Record<string, number[]>; extra: object },
+) {
+  const want = actorResultFields[role];
+  const same = (actual: object, names: readonly string[]) =>
+    Object.keys(actual).length === names.length &&
+    names.every((name) => Object.hasOwn(actual, name));
+  if (!same(done.timed, want.timed) || !same(done.extra, want.extra))
+    throw new Defect(`role ${role} returned unexpected result fields`);
+}
+
+/** A scratch name: no separators or dot segments, only name characters. */
+const safeName = (value: string) =>
+  /^[A-Za-z0-9._-]+$/.test(value) && value !== "." && value !== "..";
+
+/** A run's scratch path: a name in a `.jig-bench-*` directory under the home.
+ * The path is rebuilt from its validated parts, never used as given. */
+function scratchPath(
   value: string,
   name: (base: string) => boolean,
-): boolean {
+): string | undefined {
   const path = resolve(value);
   const scratch = dirname(path);
-  return (
-    dirname(scratch) === resolve(homedir()) &&
-    basename(scratch).startsWith(".jig-bench-") &&
-    name(basename(path))
-  );
+  const scratchName = basename(scratch);
+  const base = basename(path);
+  if (dirname(scratch) !== resolve(homedir())) return undefined;
+  if (!safeName(scratchName) || !scratchName.startsWith(".jig-bench-"))
+    return undefined;
+  if (!safeName(base) || !name(base)) return undefined;
+  return join(homedir(), scratchName, base);
 }
 
 /** The journal directory is one run's scratch directory under the home. */
 const isJournalDir = (value: unknown): value is string =>
-  isString(value) && isScratchPath(value, (name) => name.startsWith("bench_"));
+  isString(value) &&
+  scratchPath(value, (name) => name.startsWith("bench_")) !== undefined;
 
-/** The target is a PostgreSQL URL or a SQLite file in the run's scratch directory. */
+/** A PostgreSQL URL for a benchmark database on the loopback host. */
+function isPostgresUrl(value: unknown): value is string {
+  if (!isString(value)) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch (error) {
+    swallow(error, "the PostgreSQL URL cannot be parsed");
+    return false;
+  }
+  let database: string;
+  try {
+    database = decodeURIComponent(url.pathname.slice(1));
+  } catch (error) {
+    swallow(error, "the database name in the PostgreSQL URL cannot be decoded");
+    return false;
+  }
+  return (
+    url.protocol === "postgres:" &&
+    url.hostname === "127.0.0.1" &&
+    safeName(database) &&
+    database.startsWith("bench_")
+  );
+}
+
+/** The target is a loopback PostgreSQL benchmark database or a SQLite file in
+ * the run's scratch directory. */
 function isRunTarget(value: unknown): value is Target {
   if (!isRecord(value)) return false;
-  if (value.engine === "postgres")
-    return isString(value.location) && value.location.startsWith("postgres://");
+  if (value.engine === "postgres") return isPostgresUrl(value.location);
   return (
     value.engine === "sqlite" &&
     isString(value.location) &&
-    isScratchPath(value.location, (name) => name.startsWith("bench_"))
+    scratchPath(value.location, (name) => name.startsWith("bench_")) !==
+      undefined
   );
 }
+
+const isCount = (value: unknown, min: number): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= min;
 
 function isActorConfig(value: unknown): value is ActorConfig {
   if (!isRecord(value)) return false;
   const { role, index, target, layout, dir, seconds, inject } = value;
   return (
     includes(roleNames, role) &&
-    typeof index === "number" &&
+    isCount(index, 0) &&
     isRunTarget(target) &&
     includes(layouts, layout) &&
     isJournalDir(dir) &&
-    typeof seconds === "number" &&
+    isCount(seconds, 2) &&
     (inject === undefined || includes(faults, inject))
   );
 }

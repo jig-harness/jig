@@ -27,11 +27,22 @@ const seed: JournalEvent[] = [
   { k: "item", seq: 101, item: moved },
 ];
 const window = { from: 5_000, to: 5_010 };
-const suppressedNarrowing: JournalEvent = {
-  ...pageOf(0, "work", 1, 101).event,
+const suppressedWindow = { from: 6_020, to: 6_030 };
+const narrowing: JournalEvent = {
+  k: "grant",
+  viewer: 0,
+  rev: 2,
+  repos: [3, 4, 5],
+  seq: 102,
+  record: { from: 5_990, to: 6_000 },
+  apply: { from: 6_005, to: 6_010 },
+};
+const suppressedOld: JournalEvent = {
+  ...pageOf(0, "work", 2, 100).event,
   emitted: false,
   reason: "grant",
   rows: [],
+  window: suppressedWindow,
 } as JournalEvent;
 
 function pageOf(
@@ -61,8 +72,9 @@ function pageOf(
 const good = () => pageOf(0, "work", 1, 101).event;
 const body = (row: { body: unknown }) => row.body as Record<string, unknown>;
 
-function verify(events: JournalEvent[], head = 101) {
-  return () => verifyJournal([...seed, suppressedNarrowing, ...events], head);
+function verify(events: JournalEvent[], head = 102) {
+  return () =>
+    verifyJournal([...seed, narrowing, suppressedOld, ...events], head);
 }
 function faultOf(run: () => void): FaultKind | undefined {
   try {
@@ -208,13 +220,13 @@ describe("the oracle accepts a correct journal and names each fault", () => {
     const narrowed: JournalEvent = {
       k: "grant",
       viewer: 0,
-      rev: 2,
+      rev: 3,
       repos: [3, 4, 5],
-      seq: 102,
+      seq: 103,
       record: { from: 1, to: 2 },
       apply: { from: 3, to: 4 },
     };
-    expect(faultOf(verify([good(), narrowed], 102))).toBe("after-narrowing");
+    expect(faultOf(verify([good(), narrowed], 103))).toBe("after-narrowing");
     const feed: JournalEvent = {
       k: "feed",
       viewer: 0,
@@ -224,22 +236,22 @@ describe("the oracle accepts a correct journal and names each fault", () => {
       window,
       deltas: [],
     };
-    expect(faultOf(verify([feed, narrowed], 102))).toBe("after-narrowing");
+    expect(faultOf(verify([feed, narrowed], 103))).toBe("after-narrowing");
     const id = good().rows[0]?.id ?? "";
     const purge: JournalEvent = {
       k: "purge",
-      seq: 102,
+      seq: 103,
       id,
       window: { from: 1, to: 2 },
     };
-    expect(faultOf(verify([good(), purge], 102))).toBe("after-purge");
+    expect(faultOf(verify([good(), purge], 103))).toBe("after-purge");
     const early: JournalEvent = {
       k: "purge",
-      seq: 102,
+      seq: 103,
       id,
       window: { from: 9_000, to: 9_001 },
     };
-    expect(faultOf(verify([good(), early], 102))).toBeUndefined();
+    expect(faultOf(verify([good(), early], 103))).toBeUndefined();
   });
 
   test("rejects two winners of one branch and a gap in the sequence", () => {
@@ -272,13 +284,28 @@ describe("the oracle accepts a correct journal and names each fault", () => {
       { ...pageOf(viewer, "work", 1, 100).event, grantRev: viewer ? 1 : 2 },
       pageOf(viewer, "work", 2, 100).event,
     ]);
+    const grant: JournalEvent = {
+      k: "grant",
+      viewer: 0,
+      rev: 2,
+      repos: [3, 4, 5],
+      seq: 101,
+      record: { from: 1, to: 2 },
+      apply: { from: 3, to: 4 },
+    };
+    const suppressed: JournalEvent = {
+      ...pageOf(0, "work", 2, 100).event,
+      emitted: false,
+      reason: "grant",
+      rows: [],
+    };
     const covered = (events: JournalEvent[]) =>
-      faultOf(() => verifyCoverage(events, 2));
+      faultOf(() => verifyCoverage([grant, suppressed, ...events], 2));
     expect(covered([...pages, ...feeds])).toBeUndefined();
     // A longer run must also have purged an item and narrowed viewer 1.
-    expect(faultOf(() => verifyCoverage([...pages, ...feeds], 4))).toBe(
-      "no-coverage",
-    );
+    expect(
+      faultOf(() => verifyCoverage([grant, suppressed, ...pages, ...feeds], 4)),
+    ).toBe("no-coverage");
     expect(covered([...pages.slice(0, -1), ...feeds])).toBe("no-coverage");
     expect(covered([...pages, ...feeds.slice(1)])).toBe("no-coverage");
     expect(
@@ -362,20 +389,7 @@ onLinux("short runs on SQLite drive the real operations", () => {
     const cases = layouts.flatMap((layout) =>
       injections.map((fault) => ({ layout, fault })),
     );
-    const results: Awaited<ReturnType<typeof run>>[] = [];
-    // Two runs at a time: each starts nine actors, so eight at once would put
-    // about 72 Bun processes on a small runner.
-    for (let i = 0; i < cases.length; i += 2)
-      results.push(
-        ...(await Promise.all(
-          cases
-            .slice(i, i + 2)
-            .map(({ layout, fault }) =>
-              run(["--layout", layout, "--inject", fault]),
-            ),
-        )),
-      );
-    for (const [i, result] of results.entries()) {
+    const check = (result: Awaited<ReturnType<typeof run>>, i: number) => {
       const { layout, fault } = cases[i] as (typeof cases)[number];
       const label = `${layout} ${fault}`;
       expectSpawnExit(result, 1, label);
@@ -387,6 +401,19 @@ onLinux("short runs on SQLite drive the real operations", () => {
         newer: "newer",
       }[fault];
       expect(result.stderr, label).toContain(`FAULT ${want}`);
+    };
+    // Two runs at a time: one run starts every actor `actorConfigs` returns,
+    // and the whole fault matrix at once would put several times as many Bun
+    // processes on a small runner.
+    for (let i = 0; i < cases.length; i += 2) {
+      const batch = await Promise.all(
+        cases
+          .slice(i, i + 2)
+          .map(({ layout, fault }) =>
+            run(["--layout", layout, "--inject", fault]),
+          ),
+      );
+      for (const [j, result] of batch.entries()) check(result, i + j);
     }
   }, 60_000);
 });

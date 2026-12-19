@@ -492,6 +492,7 @@ describe("symlinks resolve before the audit", () => {
     temps.push(root);
     write(root, ".gitignore", "node_modules\n");
     write(root, "packages/p/src/a.ts", "x");
+    write(root, "packages/p/src/b.ts", "x");
     mkdirSync(join(root, "node_modules"));
     symlinkSync("../packages/p", join(root, "node_modules/p"));
     const init = Bun.spawnSync(["git", "-C", root, "init", "-q"], {
@@ -499,8 +500,26 @@ describe("symlinks resolve before the audit", () => {
       stderr: "pipe",
     });
     expectSpawnExit(init, 0, "git init");
-    expect([...gitIgnored(root)(["node_modules/p/src/a.ts"])]).toEqual([
-      "node_modules/p/src/a.ts",
+    expect([
+      ...gitIgnored(root)([
+        "node_modules/p/src/a.ts",
+        "node_modules/p/src/b.ts",
+      ]),
+    ]).toEqual(["node_modules/p/src/a.ts", "node_modules/p/src/b.ts"]);
+  });
+
+  test("a path beyond a regular file is asked of git", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-trace-file-ignore-"));
+    temps.push(root);
+    write(root, ".gitignore", "package.json/child\n");
+    write(root, "package.json", "{}");
+    const init = Bun.spawnSync(["git", "-C", root, "init", "-q"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(init, 0, "git init");
+    expect([...gitIgnored(root)(["package.json/child"])]).toEqual([
+      "package.json/child",
     ]);
   });
 

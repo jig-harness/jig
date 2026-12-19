@@ -38,12 +38,15 @@ export function provisionRows(raw: Raw) {
 /** A provisioned SQLite file at the current schema version. */
 export function provisionSqlite(path: string) {
   const db = new Database(path, { create: true });
-  migrateHub(db);
-  provisionRows(sqliteRaw(db));
-  // Ten processes connect at once; switching the journal mode here spares them
-  // a race for the exclusive lock that the switch needs.
-  db.exec("PRAGMA journal_mode=WAL");
-  db.close();
+  try {
+    migrateHub(db);
+    provisionRows(sqliteRaw(db));
+    // Ten processes connect at once; switching the journal mode here spares them
+    // a race for the exclusive lock that the switch needs.
+    db.exec("PRAGMA journal_mode=WAL");
+  } finally {
+    db.close();
+  }
 }
 
 /** Grants for the ten viewers and fifty hosts, then every item's first

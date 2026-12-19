@@ -20,7 +20,7 @@ import { strictOptions } from "../../../lib/cli.ts";
 import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { isolatedPostgres, withCleanup } from "../trial/isolation.ts";
-import type { ActorConfig } from "./actor.ts";
+import { actorResultFields, type ActorConfig } from "./actor.ts";
 import { BenchmarkError } from "./errors.ts";
 import { type Engine, type Fault, faults } from "./layouts.ts";
 import {
@@ -215,8 +215,11 @@ function prepare(
   return {
     target: { engine, location },
     drop: () => {
-      admin.exec(`DROP DATABASE ${name} WITH (FORCE)`);
-      admin.close();
+      try {
+        admin.exec(`DROP DATABASE ${name} WITH (FORCE)`);
+      } finally {
+        admin.close();
+      }
     },
   };
 }
@@ -268,7 +271,8 @@ async function runOne(
         seconds: opts.seconds,
         inject: opts.inject,
       };
-      children.push(...actorConfigs(base).map(spawnActor));
+      const configs = actorConfigs(base);
+      for (const config of configs) children.push(spawnActor(config));
       for (const child of children) await nextLine(child, "ready");
       const store = openStore(target, layoutName);
       return await withCleanup(
@@ -295,13 +299,16 @@ async function runOne(
             sink.flush();
           }
           const results = await Promise.all(
-            children.map(async (c) =>
-              decodeJson(
+            children.map(async (c, i) => {
+              const role = configs[i]?.role;
+              if (role === undefined)
+                throw new Defect("an actor result has no configuration");
+              return decodeJson(
                 (await nextLine(c, "RESULT ")).slice(7),
-                isActorResult,
+                (value): value is ActorResult => isActorResult(value, role),
                 "actor result",
-              ),
-            ),
+              );
+            }),
           );
           const codes = await Promise.all(children.map((c) => c.proc.exited));
           if (codes.some((code) => code !== 0))
@@ -319,8 +326,9 @@ async function runOne(
         () => store.close(),
       );
     },
-    () => {
+    async () => {
       for (const child of children) child.proc.kill();
+      await Promise.all(children.map((child) => child.proc.exited));
       drop();
     },
   );
@@ -328,22 +336,32 @@ async function runOne(
 
 const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
+const isNumberArray = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every(isNumber);
+const hasKeys = (actual: object, names: readonly string[]) =>
+  Object.keys(actual).length === names.length &&
+  names.every((name) => Object.hasOwn(actual, name));
+const isTimedEntry = (value: unknown): value is { sample: number[] } =>
+  isRecord(value) &&
+  Object.keys(value).length === 1 &&
+  isNumberArray(value.sample);
 
-function isActorResult(value: unknown): value is ActorResult {
+function isActorResult(
+  value: unknown,
+  role: ActorConfig["role"],
+): value is ActorResult {
   if (!isRecord(value)) return false;
   const { timed, extra, busy, written } = value;
+  const want = actorResultFields[role];
   return (
     isNumber(busy) &&
     isNumber(written) &&
     isRecord(extra) &&
-    Object.values(extra).every(isNumber) &&
+    hasKeys(extra, want.extra) &&
+    want.extra.every((key) => isNumber(extra[key])) &&
     isRecord(timed) &&
-    Object.values(timed).every(
-      (entry) =>
-        isRecord(entry) &&
-        Array.isArray(entry.sample) &&
-        entry.sample.every(isNumber),
-    )
+    hasKeys(timed, want.timed) &&
+    want.timed.every((key) => isTimedEntry(timed[key]))
   );
 }
 
@@ -428,10 +446,21 @@ async function runAll(
       env,
       `env_${engine}_${Date.now()}`,
     );
-    const store = openStore(target, "copy");
-    environments.push({ target: engine, ...environment(store.raw, mix) });
-    store.close();
-    drop();
+    await withCleanup(
+      async () => {
+        const store = openStore(target, "copy");
+        await withCleanup(
+          async () => {
+            environments.push({
+              target: engine,
+              ...environment(store.raw, mix),
+            });
+          },
+          () => store.close(),
+        );
+      },
+      () => drop(),
+    );
   }
   return { reports, environments };
 }

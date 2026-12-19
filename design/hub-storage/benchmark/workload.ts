@@ -139,7 +139,7 @@ export const labelsOf = (item: Pick<ItemState, "n" | "labelShift">): string[] =>
     { length: 8 },
     (_, j) =>
       labelNames[(item.n + item.labelShift + j) % labelNames.length] ?? "",
-  ).sort();
+  ).sort((a, b) => a.localeCompare(b, "en"));
 
 const filler =
   "migrate the scheduling worker so long running reviews keep their lease while ".repeat(

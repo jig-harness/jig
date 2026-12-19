@@ -587,11 +587,27 @@ export function verifyJournal(events: JournalEvent[], head: number) {
     if (e.k === "page" && e.part === 2) judgeSnapshotPair(e, events);
     if (e.k === "feed") judgeFeed(e, grants, events, world);
   }
-  const suppressed = events.filter(
+  // The page viewer 0 built under the old grant and sent after it narrowed
+  // itself must be suppressed; a later grant revision commits before the send.
+  const narrowingBefore = (e: PageEvent) =>
+    events.some(
+      (g) =>
+        g.k === "grant" &&
+        g.viewer === 0 &&
+        g.rev > e.grantRev &&
+        g.seq > e.position &&
+        g.apply.to <= e.window.from,
+    );
+  const oldSuppressed = events.some(
     (e) =>
-      e.k === "page" && !e.emitted && e.reason === "grant" && e.viewer === 0,
-  ).length;
-  if (suppressed < 1)
+      e.k === "page" &&
+      !e.emitted &&
+      e.reason === "grant" &&
+      e.viewer === 0 &&
+      e.part === 2 &&
+      narrowingBefore(e),
+  );
+  if (!oldSuppressed)
     throw new OracleFault(
       "after-narrowing",
       "viewer 0 emitted the continuation it narrowed itself away from",
@@ -599,8 +615,10 @@ export function verifyJournal(events: JournalEvent[], head: number) {
 }
 
 /** A run that emitted nothing proves nothing: every viewer needs both pages
- * and a feed read, and the narrowed viewer a page under its new grant. A run
- * of four seconds or more also has to purge an item and narrow viewer 1. */
+ * and a feed read, the narrowed viewer a page under its new grant, and the
+ * continuation built before that narrowing must be suppressed. A run of three
+ * seconds or more has also read viewer 0's second page under the new grant;
+ * four seconds or more also has purged an item and narrowed viewer 1. */
 export function verifyCoverage(events: JournalEvent[], seconds: number) {
   if (
     seconds >= 4 &&
@@ -610,23 +628,49 @@ export function verifyCoverage(events: JournalEvent[], seconds: number) {
     )
   )
     throw new OracleFault("no-coverage", "no purge or no concurrent narrowing");
+  const narrowRev = events.reduce(
+    (rev, e) =>
+      e.k === "grant" && e.viewer === 0 ? Math.max(rev, e.rev) : rev,
+    1,
+  );
   const seen = new Set<string>();
   for (const e of events) {
     if (e.k === "feed") seen.add(`${e.viewer} feed`);
-    if (e.k !== "page" || !e.emitted) continue;
+    if (e.k !== "page") continue;
+    if (!e.emitted) {
+      if (
+        narrowRev > 1 &&
+        e.viewer === 0 &&
+        e.part === 2 &&
+        e.reason === "grant" &&
+        e.grantRev < narrowRev
+      )
+        seen.add("0 old page suppressed");
+      continue;
+    }
     seen.add(`${e.viewer} page ${e.part}`);
-    if (e.viewer === 0 && e.part === 1 && e.grantRev > 1)
+    if (
+      narrowRev > 1 &&
+      e.viewer === 0 &&
+      e.part === 1 &&
+      e.grantRev >= narrowRev
+    )
       seen.add("0 narrowed page 1");
   }
   const wanted = Array.from({ length: profile.viewers }, (_, v) => [
     `${v} page 1`,
     `${v} feed`,
-    // The continuation viewer 0 reads in the shortest run is the suppressed one.
-    ...(v === 0 ? ["0 narrowed page 1"] : [`${v} page 2`]),
+    ...(v === 0
+      ? [
+          "0 old page suppressed",
+          "0 narrowed page 1",
+          ...(seconds >= 3 ? ["0 page 2"] : []),
+        ]
+      : [`${v} page 2`]),
   ]).flat();
   const absent = wanted.find((w) => !seen.has(w));
   if (absent)
-    throw new OracleFault("no-coverage", `no emitted viewer ${absent}`);
+    throw new OracleFault("no-coverage", `no covered viewer ${absent}`);
 }
 
 /** Page 2 must not repeat page 1 of the same snapshot. */
@@ -669,8 +713,9 @@ const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 const isWindow = (value: unknown): value is Window =>
   isRecord(value) && isNumber(value.from) && isNumber(value.to);
+const isBody = (value: unknown): boolean => isString(value) || isRecord(value);
 const isRow = (value: unknown): value is { id: string; body: unknown } =>
-  isRecord(value) && isString(value.id);
+  isRecord(value) && isString(value.id) && isBody(value.body);
 const isItemState = (value: unknown): value is ItemState =>
   isRecord(value) &&
   isString(value.id) &&
@@ -708,7 +753,11 @@ const isFeedEvent = (value: unknown): value is FeedEvent =>
   isWindow(value.window) &&
   Array.isArray(value.deltas) &&
   value.deltas.every(
-    (delta) => isRecord(delta) && isNumber(delta.seq) && isString(delta.id),
+    (delta) =>
+      isRecord(delta) &&
+      isNumber(delta.seq) &&
+      isString(delta.id) &&
+      isBody(delta.body),
   );
 
 const isGrantEvent = (value: Record<string, unknown>): boolean =>
@@ -752,6 +801,7 @@ const EVENT_GUARDS: Record<
 /** A journal line, narrowed to the event union the oracle replays. */
 export function isJournalEvent(value: unknown): value is JournalEvent {
   if (!isRecord(value)) return false;
-  const guard = isString(value.k) ? EVENT_GUARDS[value.k] : undefined;
+  if (!isString(value.k) || !Object.hasOwn(EVENT_GUARDS, value.k)) return false;
+  const guard = EVENT_GUARDS[value.k];
   return guard?.(value) === true;
 }

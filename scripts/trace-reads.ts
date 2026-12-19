@@ -548,6 +548,17 @@ export interface Violation {
 /** Answers whether a repository path not in the tree is one git ignores. */
 export type IgnoredBy = (paths: string[]) => Set<string>;
 
+/** The stats of `path`, or undefined when it is absent or below a regular file. */
+function statOf(path: string) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    // A path through a regular file cannot be a symlink or exist below it.
+    if ((error as { code?: string }).code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 /** The repository path of the first symbolic link on `path`, if any. */
 function linkOn(root: string, path: string): string | undefined {
   let at = root;
@@ -555,7 +566,7 @@ function linkOn(root: string, path: string): string | undefined {
   for (const part of path.split("/")) {
     at = join(at, part);
     prefix = prefix === "" ? part : `${prefix}/${part}`;
-    const stat = lstatSync(at, { throwIfNoEntry: false });
+    const stat = statOf(at);
     if (stat === undefined) return undefined;
     if (stat.isSymbolicLink()) return prefix;
   }
@@ -589,13 +600,13 @@ export function gitIgnored(root: string): IgnoredBy {
     if (!paths.length) return new Set();
     // Git refuses a path beyond a symbolic link (`node_modules/<workspace
     // link>/...`); ask for the link's own path instead, which an ignore
-    // pattern can match.
-    const links = new Map<string, string>();
+    // pattern can match. One query asks for each link, for all its paths.
+    const links = new Map<string, string[]>();
     const plain: string[] = [];
     for (const path of paths) {
       const link = linkOn(root, path);
       if (link === undefined) plain.push(path);
-      else links.set(path, link);
+      else links.set(link, [...(links.get(link) ?? []), path]);
     }
     const ignored = new Set<string>();
     const collect = (result: ReturnType<typeof answer>, names: string[]) => {
@@ -609,14 +620,14 @@ export function gitIgnored(root: string): IgnoredBy {
       for (const name of names) if (found.has(name)) ignored.add(name);
     };
     if (plain.length) collect(answer(plain), plain);
-    for (const [path, link] of links) {
+    for (const [link, names] of links) {
       const result = answer([link]);
       if (result.exitCode !== 0 && result.exitCode !== 1)
         throw new TraceError(
           `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
         );
       if (result.stdout.toString().split("\0").includes(link))
-        ignored.add(path);
+        for (const name of names) ignored.add(name);
     }
     return ignored;
   };
