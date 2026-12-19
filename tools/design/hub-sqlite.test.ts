@@ -1,0 +1,143 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { migrateHub } from "../../design/hub-storage/sqlite-schema.ts";
+
+function seedV1(db: Database) {
+  db.exec(
+    readFileSync(
+      new URL("../../design/hub-storage/fixtures/hub-v1.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec(`PRAGMA application_id = 0x4a485542;
+    PRAGMA user_version = 1;
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO partition_head VALUES ('work','work',1,'a','digest'),('directory','directory',0,NULL,NULL);
+    INSERT INTO replay VALUES ('user','OP-SRC-05','key','work','digest','a','accepted',NULL,'message',1)`);
+}
+
+function checkCurrent(db: Database) {
+  expect(db.query("PRAGMA application_id").get()).toEqual({
+    application_id: 0x4a485542,
+  });
+  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+  expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+  expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
+  expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+}
+
+test("preserved migration steps match the current schema inputs", () => {
+  using migrated = new Database(":memory:");
+  migrateHub(migrated);
+  using defined = new Database(":memory:");
+  for (const file of ["authority.sql", "inventory.sql"])
+    defined.exec(
+      readFileSync(
+        new URL(`../../design/hub-storage/${file}`, import.meta.url),
+        "utf8",
+      ),
+    );
+  const schema =
+    "SELECT type,name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name";
+  expect(migrated.query(schema).values()).toEqual(
+    defined.query(schema).values(),
+  );
+});
+
+test("empty creation and reopening a Hub image", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  checkCurrent(db);
+  expect(db.query("SELECT * FROM instance_root").all()).toEqual([]);
+  using reopened = Database.deserialize(db.serialize());
+  migrateHub(reopened);
+  checkCurrent(reopened);
+});
+
+test("upgrade preserves Hub identity, work sequence and replay outcome", () => {
+  using db = new Database(":memory:");
+  seedV1(db);
+  migrateHub(db);
+  checkCurrent(db);
+  expect(
+    db
+      .query(
+        `SELECT instance_id, applied_seq, outcome FROM instance_root, partition_head JOIN replay USING(p) WHERE retry_key='key'`,
+      )
+      .get(),
+  ).toEqual({ instance_id: "sample", applied_seq: 1, outcome: "accepted" });
+});
+
+test("interruption rolls back inventory and version together before retry", () => {
+  using db = new Database(":memory:");
+  seedV1(db);
+  expect(() =>
+    migrateHub(db, () => {
+      checkCurrent(db);
+      throw new Error("interrupted");
+    }),
+  ).toThrow("interrupted");
+  using reopened = Database.deserialize(db.serialize());
+  expect(reopened.query("PRAGMA user_version").get()).toEqual({
+    user_version: 1,
+  });
+  expect(
+    reopened
+      .query("SELECT name FROM sqlite_schema WHERE name='source_item'")
+      .all(),
+  ).toEqual([]);
+  migrateHub(reopened);
+  checkCurrent(reopened);
+  expect(reopened.query("SELECT outcome FROM replay").get()).toEqual({
+    outcome: "accepted",
+  });
+});
+
+for (const version of [-1, 0, 3]) {
+  test(`reject unsupported Hub version ${version} without writes`, () => {
+    using db = new Database(":memory:");
+    seedV1(db);
+    db.exec(`PRAGMA user_version = ${version}`);
+    const before = db.serialize();
+    expect(() => migrateHub(db)).toThrow(/unsupported/i);
+    expect(db.serialize()).toEqual(before);
+  });
+}
+
+for (const sql of [
+  "CREATE TABLE unrelated(id INTEGER)",
+  "PRAGMA application_id = 42",
+  "PRAGMA user_version = 1",
+]) {
+  test(`refuse foreign state without writes: ${sql}`, () => {
+    using db = new Database(":memory:");
+    db.exec(sql);
+    const before = db.serialize();
+    expect(() => migrateHub(db)).toThrow(/foreign/i);
+    expect(db.serialize()).toEqual(before);
+  });
+}
+
+test("message uniqueness catches a duplicate even with distinct retry and operation keys", () => {
+  using db = new Database(":memory:");
+  seedV1(db);
+  migrateHub(db);
+  const duplicate = () =>
+    db.exec(
+      "INSERT INTO replay VALUES ('user','OP-SRC-05','other','work','digest','b','accepted',NULL,'message',2)",
+    );
+  expect(duplicate).toThrow(
+    /UNIQUE constraint failed: replay.caller, replay.operation, replay.message_id/,
+  );
+  db.exec("DROP INDEX replay_message");
+  duplicate();
+  expect(
+    db
+      .query(
+        "SELECT message_id FROM replay GROUP BY caller,operation,message_id HAVING count(*) > 1",
+      )
+      .get(),
+  ).toEqual({ message_id: "message" });
+  expect(() => migrateHub(db)).toThrow(/schema mismatch/i);
+});
