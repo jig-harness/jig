@@ -66,6 +66,7 @@ function coordinatorWriter(
     { ok: true }
   >["value"],
   options: HubRecoveryOptions,
+  now: () => number,
 ) {
   const { db, sqlite, reader, fence, capture } = connection;
   let turn = Promise.resolve();
@@ -221,7 +222,7 @@ function coordinatorWriter(
             host &&
             !hostGrantMatches(db, "work", {
               ...host,
-              nowMs: (options.now ?? Date.now)(),
+              nowMs: now(),
             })
           )
             return grantStale;
@@ -276,24 +277,19 @@ export async function recoverHubStorage(
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
   const { read, fence } = connection;
-  const writer = coordinatorWriter(connection, options);
+  const now = options.now ?? Date.now;
+  const writer = coordinatorWriter(connection, options, now);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   return success(
     Object.assign(
       {},
       directoryOperations(read, mutate),
       sourceOperations(read, mutate),
-      hostOperations(mutate),
-      workOperations(read, mutate),
-      claimOperations(writer.mutate),
-      effectOperations(
-        writer.mutate,
-        read,
-        fence.instanceId,
-        writer.sign,
-        options.now ?? Date.now,
-      ),
-      settlementOperations(writer.mutate, read, fence.instanceId),
+      hostOperations(mutate, now),
+      workOperations(read, mutate, now),
+      claimOperations(writer.mutate, now),
+      effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
+      settlementOperations(writer.mutate, read, fence.instanceId, now),
       evidenceOperations(
         writer.mutate,
         read,

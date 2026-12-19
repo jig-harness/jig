@@ -33,7 +33,12 @@ import {
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, type CheckedHost, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  decidedNow,
+  parseStoredJson,
+} from "./records.ts";
 import {
   checkWorkReplay,
   conflict,
@@ -330,8 +335,8 @@ export function effectOperations(
 ) {
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
-    reserveEffect(input: EffectReservation) {
-      validateAttempt(input);
+    reserveEffect(request: EffectReservation) {
+      validateAttempt(request);
       const {
         workId,
         attempt,
@@ -344,8 +349,7 @@ export function effectOperations(
         effectDigest,
         target,
         evidenceDeadlineAtMs,
-        nowMs,
-      } = input;
+      } = request;
       hexIdentity(reservationId);
       safeInteger(evidenceDeadlineAtMs, "effect evidence deadline");
       if (
@@ -358,7 +362,7 @@ export function effectOperations(
           "invalid-input",
           "invalid effect target or digest",
         );
-      const targets = input.exclusiveTargets.map(targetKey);
+      const targets = request.exclusiveTargets.map(targetKey);
       if (
         !targets.length ||
         new Set(targets.map(({ kind, id }) => canonicalJson([kind, id])))
@@ -369,9 +373,9 @@ export function effectOperations(
           "expected distinct authorized effect targets",
         );
       const identity = replayIdentity(
-        input.hostId,
+        request.hostId,
         "OP-EFF-01",
-        input,
+        request,
         {
           workId,
           attempt,
@@ -382,13 +386,15 @@ export function effectOperations(
           effectDigest,
           target,
         },
-        nowMs,
+        request.nowMs,
       );
       const body = canonicalJson(target);
       return mutate(
         "work",
         ["directory"],
         (tx, opId) => {
+          const input = decidedNow(request, now);
+          const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity);
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
@@ -434,18 +440,17 @@ export function effectOperations(
         { retryKey: identity.key },
       );
     },
-    async consumeEffect(input: ConsumeEffect) {
-      validateAttempt(input);
+    async consumeEffect(request: ConsumeEffect) {
+      validateAttempt(request);
       const {
         id,
         reservationId,
         invocationId,
-        nowMs,
         authorityGeneration,
         grantRevision,
         hostId,
         boot,
-      } = input;
+      } = request;
       identifier(id);
       hexIdentity(reservationId);
       hexIdentity(invocationId);
@@ -455,6 +460,8 @@ export function effectOperations(
         incarnation: boot,
       };
       const result = await mutate("work", ["directory"], (tx, opId) => {
+        const input = decidedNow(request, now);
+        const { nowMs } = input;
         const refusal = workAdmissionRefusal(tx, input);
         if (refusal) return refusal;
         const checked = unspentReservation(tx, input);
@@ -511,6 +518,26 @@ export function effectOperations(
       });
       if (result.ok) issuable.add(result.value);
       return result;
+    },
+    /** Sign a reservation receipt while the grant that reserved it is current. */
+    async signReservation<T>(reservationId: string, emit: () => T) {
+      const holder = first<{
+        host_id: string;
+        boot: string;
+        grant_rev: bigint;
+      }>(
+        read,
+        sql`SELECT a.host_id,a.boot,r.grant_rev FROM effect AS e
+          JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+          JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+          WHERE e.p='work' AND e.reservation=${reservationId}`,
+      );
+      if (!holder) return failure("invalid-input");
+      return sign(emit, {
+        hostId: holder.host_id,
+        boot: holder.boot,
+        grantRevision: safeInteger(holder.grant_rev, "attempt grant", 1),
+      });
     },
     async signAdmission<T>(
       receipt: AdmissionReceipt,

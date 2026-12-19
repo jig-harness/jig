@@ -11,6 +11,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { decidedNow } from "./records.ts";
 import {
   checkWorkReplay,
   conflict,
@@ -99,9 +100,9 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   return { ...unchanged, value };
 }
 
-export function claimOperations(mutate: RecoveryMutation) {
+export function claimOperations(mutate: RecoveryMutation, now: () => number) {
   return {
-    claimWork(input: KeyedWorkClaim) {
+    claimWork(request: KeyedWorkClaim) {
       const {
         workId,
         offerId,
@@ -111,18 +112,17 @@ export function claimOperations(mutate: RecoveryMutation) {
         evaluationGeneration,
         leaseId,
         expiresAtMs,
-        nowMs,
-      } = input;
+      } = request;
       [workId, offerId, leaseId].forEach(identifier);
       safeInteger(authorityGeneration, "claim authority generation", 1);
       safeInteger(expectedEvidenceRevision, "claim evidence revision", 1);
       safeInteger(evaluationGeneration, "claim evaluation generation", 1);
       safeInteger(expiresAtMs, "claim lease expiry");
-      safeInteger(nowMs, "claim time");
+      const receivedAtMs = safeInteger(request.nowMs, "claim time");
       const identity = replayIdentity(
-        input.hostId,
+        request.hostId,
         "OP-HOST-04",
-        input,
+        request,
         {
           workId,
           offerId,
@@ -130,12 +130,14 @@ export function claimOperations(mutate: RecoveryMutation) {
           evaluationGeneration,
           grantRevision,
         },
-        nowMs,
+        receivedAtMs,
       );
       return mutate(
         "work",
         ["directory"],
         (tx, opId) => {
+          const input = decidedNow(request, now);
+          const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity);
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")

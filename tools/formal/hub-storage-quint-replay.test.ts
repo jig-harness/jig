@@ -11,6 +11,7 @@ import type {
 } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   burnAttestationBytes,
+  type HubRecoveryOptions,
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
@@ -41,6 +42,7 @@ async function open(
   expectedFence: RecoveryFence,
   databasePath = f.config.databasePath,
   log: HostedRecoveryLog = f.anchor,
+  reason: HubRecoveryOptions["reason"] = "reconcile",
 ) {
   const result = await recoverHubStorage(
     { ...f.config, databasePath },
@@ -48,7 +50,7 @@ async function open(
       log,
       coordinator: f.anchor,
       expectedFence,
-      reason: "reconcile",
+      reason,
       now: () => 230,
     },
   );
@@ -117,7 +119,18 @@ async function replayIncompleteRecovery(actions: string[]) {
         ).toEqual({ applied_seq: 0 });
         const advanced = await f.anchor.readCoordinator(initial.instanceId);
         if (!advanced.ok) throw new Error(advanced.code);
-        using recovered = await open(f, advanced.value, backup);
+        await expect(open(f, advanced.value, backup)).rejects.toThrow(
+          "restore-required",
+        );
+        const current = await f.anchor.readCoordinator(initial.instanceId);
+        if (!current.ok) throw new Error(current.code);
+        using recovered = await open(
+          f,
+          current.value,
+          backup,
+          f.anchor,
+          "restore",
+        );
         expect(recovered.partitionHead("work")?.sequence).toBe(1);
         break;
       }

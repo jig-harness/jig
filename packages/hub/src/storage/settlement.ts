@@ -23,7 +23,7 @@ import {
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import type { CheckedHost } from "./records.ts";
+import { type CheckedHost, decidedNow } from "./records.ts";
 import {
   checkedGenerationAndGrant,
   checkReplay,
@@ -197,6 +197,7 @@ export function settlementOperations(
   mutate: RecoveryMutation,
   db: Queries,
   instanceId: string,
+  now: () => number,
 ) {
   return {
     burnTip(hostId: string, incarnation: string) {
@@ -237,7 +238,8 @@ export function settlementOperations(
         "work",
         ["directory"],
         (tx, opId) => {
-          if (!checkedGenerationAndGrant(tx, input)) return grantStale;
+          if (!checkedGenerationAndGrant(tx, decidedNow(input, now)))
+            return grantStale;
           const effect = matchingEffect(tx, input);
           if (!effect) return conflict("lease-lost");
           if (!identity)
@@ -273,7 +275,8 @@ export function settlementOperations(
         "work",
         ["directory"],
         (tx, opId) => {
-          if (!checkedGenerationAndGrant(tx, input)) return grantStale;
+          if (!checkedGenerationAndGrant(tx, decidedNow(input, now)))
+            return grantStale;
           const replay = checkReplay(tx, identity, "work");
           if (replay.kind === "conflict") return conflict("key-reused");
           if (replay.kind === "prior") return unchanged;

@@ -17,6 +17,7 @@ const REFUSALS = {
   "method-not-allowed": [405, "The route does not accept this method"],
   "stale-recovery-epoch": [409, "The request recovery epoch is not current"],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
+  "lease-expired": [409, "The lease lapsed before reply emission"],
   "already-consumed": [409, "The admission has been consumed"],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [

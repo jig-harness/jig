@@ -218,7 +218,7 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
-    "fence" | "sign" | "signAdmission"
+    "fence" | "sign" | "signAdmission" | "signReservation"
   >;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;

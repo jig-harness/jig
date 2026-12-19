@@ -217,7 +217,8 @@ function localPositions(db: Queries, fence: RecoveryFence) {
         Number(position.epoch) > fence.recoveryEpoch))
   )
     throw new RecoveryStopped("checkpoint-mismatch");
-  return { position: { serial, opId }, partitions, heads };
+  const epoch = position ? Number(position.epoch) : 0;
+  return { position: { serial, opId }, epoch, partitions, heads };
 }
 
 function verifyLocalEntry(
@@ -287,6 +288,10 @@ async function replay(
   reason: HubRecoveryOptions["reason"],
 ) {
   const local = localPositions(db, fence);
+  // A restore commits its new epoch and quarantine together. A database behind
+  // the anchor's epoch is an older copy or a restore that never committed.
+  if (reason === "reconcile" && local.epoch < fence.recoveryEpoch)
+    throw new RecoveryStopped("restore-required");
   const missing = await collectReplay(log, fence, local);
   // A coordinator stops at its first unconfirmed commit, so its own database
   // misses at most one decision. A longer gap is an older copy, which needs

@@ -5,6 +5,7 @@ import {
   journalLinkDigest,
   type JournalLinkFields,
 } from "../../packages/hub/src/storage/burn.ts";
+import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import {
   assignment,
@@ -166,4 +167,54 @@ export function chainLink(
     recordedAtMs: 200 + seq,
   };
   return { ...fields, entryDigest: journalLinkDigest(fields) };
+}
+
+export type Fixture = ReturnType<typeof recoveryFixture>;
+
+export async function open(
+  f: Fixture,
+  options: Partial<storage.HubRecoveryOptions> = {},
+) {
+  const result = await storage.recoverHubStorage(f.config, {
+    log: f.anchor,
+    coordinator: f.anchor,
+    expectedFence: initial,
+    reason: "reconcile",
+    now: () => 220,
+    ...options,
+  });
+  if (!result.ok) assert.fail(result.code);
+  return result.value;
+}
+
+/** Hold each append until the test lets it reach the independent log. */
+export function heldLog(f: Fixture) {
+  let arrived = Promise.withResolvers<void>();
+  let resume: PromiseWithResolvers<void> | undefined;
+  const log: HostedRecoveryLog = {
+    ...f.anchor,
+    async append(input) {
+      arrived.resolve();
+      await resume?.promise;
+      return f.anchor.append(input);
+    },
+  };
+  return {
+    log,
+    hold() {
+      arrived = Promise.withResolvers<void>();
+      resume = Promise.withResolvers<void>();
+      return { arrived: arrived.promise, release: resume.resolve };
+    },
+  };
+}
+
+export function hold(requestId: string) {
+  return {
+    action: "hold",
+    requestId,
+    actor: "operator",
+    revision: 1,
+    target: "unrelated",
+  } as const;
 }

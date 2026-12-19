@@ -3,15 +3,12 @@ import { Database } from "bun:sqlite";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { join } from "node:path";
 import { createSqliteViewerWorkStore } from "../../packages/hub/src/adapters/viewer/sqlite-work-store.ts";
-import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   burnAttestationBytes,
   canonicalDigest,
 } from "../../packages/hub/src/storage/burn.ts";
-import {
-  type HubRecoveryOptions,
-  recoverHubStorage,
-} from "../../packages/hub/src/storage/index.ts";
+import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import {
   accepted,
@@ -22,62 +19,18 @@ import {
 } from "./hub-storage-fixture.ts";
 import {
   chainLink,
+  heldLog,
+  hold,
   initial,
   invocationId,
   journal,
+  open,
   recoveryFixture,
   reservationId,
   reserveLaunch,
   runner,
   target,
 } from "./hub-storage-recovery-fixture.ts";
-
-type Fixture = ReturnType<typeof recoveryFixture>;
-
-async function open(f: Fixture, options: Partial<HubRecoveryOptions> = {}) {
-  const result = await recoverHubStorage(f.config, {
-    log: f.anchor,
-    coordinator: f.anchor,
-    expectedFence: initial,
-    reason: "reconcile",
-    now: () => 220,
-    ...options,
-  });
-  if (!result.ok) throw new Error(result.code);
-  return result.value;
-}
-
-/** Hold each append until the test lets it reach the independent log. */
-function heldLog(f: Fixture) {
-  let arrived = Promise.withResolvers<void>();
-  let resume: PromiseWithResolvers<void> | undefined;
-  const log: HostedRecoveryLog = {
-    ...f.anchor,
-    async append(input) {
-      arrived.resolve();
-      await resume?.promise;
-      return f.anchor.append(input);
-    },
-  };
-  return {
-    log,
-    hold() {
-      arrived = Promise.withResolvers<void>();
-      resume = Promise.withResolvers<void>();
-      return { arrived: arrived.promise, release: resume.resolve };
-    },
-  };
-}
-
-function hold(requestId: string) {
-  return {
-    action: "hold",
-    requestId,
-    actor: "operator",
-    revision: 1,
-    target: "unrelated",
-  } as const;
-}
 
 const key = generateKeyPairSync("ed25519");
 
@@ -431,15 +384,20 @@ test("a burn overtaken again after its one re-sign escalates and keeps its lock"
 
 test("an unconsumed reservation expires before it can be admitted", async () => {
   using f = recoveryFixture();
-  using hub = await open(f);
+  let clock = 220;
+  using hub = await open(f, { now: () => clock });
   const consume = await reserveLaunch(hub);
   const { expires_ms: expiresAtMs } = f.db
     .query<{ expires_ms: number }, []>("SELECT expires_ms FROM effect")
     .get() ?? { expires_ms: 0 };
   expect(expiresAtMs).toBeGreaterThan(consume.nowMs);
-  expect(
-    await hub.consumeEffect({ ...consume, nowMs: expiresAtMs }),
-  ).toMatchObject({ ok: false, code: "reservation-expired", status: 409 });
+  clock = expiresAtMs;
+  expect(await hub.consumeEffect(consume)).toMatchObject({
+    ok: false,
+    code: "reservation-expired",
+    status: 409,
+  });
+  clock = expiresAtMs - 1;
   expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
 });
 
@@ -508,12 +466,16 @@ test("refuses a change that recovery could not replay before appending it", asyn
     "invalid recovery row change",
   );
   f.db.exec("DROP TRIGGER cross_partition");
-  const tail = await f.anchor.readTail({
-    ...hub.fence,
-    partition: "work",
-    localHead: { seq: 0, digest: `sha256:${"0".repeat(64)}` },
+  expect(
+    await f.anchor.readTail({
+      ...hub.fence,
+      partition: "work",
+      localHead: EMPTY_RECOVERY_CHECKPOINT,
+    }),
+  ).toMatchObject({
+    ok: true,
+    value: { head: EMPTY_RECOVERY_CHECKPOINT, entries: [] },
   });
-  expect(tail.ok && tail.value.head.seq > 0).toBe(false);
   expect(await hub.recordWorkControl(hold("first"))).toEqual(accepted);
 });
 

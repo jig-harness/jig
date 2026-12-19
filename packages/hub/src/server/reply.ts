@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   isEffectAdmittedReply,
+  isEffectReservedReply,
   isWorkGrantedReply,
 } from "@jig/protocol/contract";
 import { reportDefect } from "./defect.ts";
 import {
+  type RefusalCode,
   type RequestFailure,
   requestFailure,
   RequestRefusal,
@@ -22,6 +24,8 @@ export interface ReplyContext {
   readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
   readonly authority: HubOptions["authority"];
+  /** Refusals waiting to be signed under the authority's fence. */
+  readonly refusals: { waiting: number };
   readonly now: () => number;
   readonly onDefect: HubOptions["onDefect"];
 }
@@ -211,6 +215,29 @@ async function signingRefusal(
   );
 }
 
+/** An unauthenticated caller can provoke refusals at no cost, and signing one
+ * takes the writer that decisions share. Further refusals go out unsigned, which
+ * a host treats as no answer from this Hub. */
+export const MAX_WAITING_REFUSALS = 8;
+
+async function guardRefusal(
+  context: ReplyContext,
+  authority: NonNullable<ReplyContext["authority"]>,
+  correlation: ReplyCorrelation,
+  frame: (sign: boolean) => ReplyFrame,
+) {
+  if (context.refusals.waiting >= MAX_WAITING_REFUSALS) return frame(false);
+  context.refusals.waiting += 1;
+  try {
+    const signed = await authority.sign(() => frame(true));
+    return signed.ok
+      ? signed.value
+      : await signingRefusal(context, authority, correlation, signed.code);
+  } finally {
+    context.refusals.waiting -= 1;
+  }
+}
+
 export async function guardHostFrame(
   context: ReplyContext,
   listener: HubListener,
@@ -222,9 +249,10 @@ export async function guardHostFrame(
   if (listener !== "host") return frame(true);
   const message = reply?.message;
   const admission = isEffectAdmittedReply(message) ? message : undefined;
+  const reservation = isEffectReservedReply(message) ? message : undefined;
   const claim = isWorkGrantedReply(message) ? message : undefined;
   if (!authority) {
-    return admission || claim
+    return admission || reservation || claim
       ? frameRefusal(
           context,
           listener,
@@ -234,8 +262,9 @@ export async function guardHostFrame(
         )
       : frame(true);
   }
+  if (!reply) return guardRefusal(context, authority, correlation, frame);
   // Capture the same payload the authority checks before awaiting the anchor.
-  const prepared = reply ? frame(false) : undefined;
+  const prepared = frame(false);
   const operation = replyKind(message);
   const receipt = admission?.payload;
   const grant = claim
@@ -246,27 +275,35 @@ export async function guardHostFrame(
       }
     : undefined;
   const late = () =>
-    reply &&
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;
+  const lapsed = () => claim && context.now() >= claim.payload.leaseExpiresAtMs;
+  let refused: RefusalCode | undefined;
   function render() {
-    if (late())
+    if (late()) refused = "deadline-passed";
+    else if (lapsed()) refused = "lease-expired";
+    if (refused)
       return frameRefusal(
         context,
         listener,
         correlation,
-        requestFailure("deadline-passed"),
+        requestFailure(refused),
       );
-    return prepared
-      ? signFrame(context, correlation, prepared, operation)
-      : frame(true);
+    return signFrame(context, correlation, prepared, operation);
   }
-  const signed = receipt
-    ? await authority.signAdmission(receipt, render)
-    : await authority.sign(render, grant);
+  const sign = () => {
+    if (receipt) return authority.signAdmission(receipt, render);
+    if (reservation)
+      return authority.signReservation(
+        reservation.payload.reservationId,
+        render,
+      );
+    return authority.sign(render, grant);
+  };
+  const signed = await sign();
   if (!signed.ok)
     return signingRefusal(context, authority, correlation, signed.code);
-  return late()
+  return !refused && late()
     ? frameRefusal(
         context,
         listener,

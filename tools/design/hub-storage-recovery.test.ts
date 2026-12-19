@@ -75,16 +75,19 @@ test("recovers a confirmed directory decision after the local COMMIT fails", asy
 
 test("replays a claim before offer freshness and checks current access first", async () => {
   using f = recoveryFixture();
+  let clock = 200;
   const outcome = await storage.recoverHubStorage(f.config, {
     log: f.anchor,
     coordinator: f.anchor,
     expectedFence: initial,
     reason: "reconcile",
+    now: () => clock,
   });
   if (!outcome.ok) throw new Error(outcome.code);
   using hub = outcome.value;
   const claim = await offerToRunner(hub);
   const first = await hub.claimWork(claim);
+  clock = 550;
   expect(first).toMatchObject({
     ok: true,
     changed: true,
@@ -94,7 +97,7 @@ test("replays a claim before offer freshness and checks current access first", a
   expect(
     await hub.claimWork({
       ...claim,
-      nowMs: 550,
+      nowMs: clock,
       leaseId: "unused-server-value",
     }),
   ).toMatchObject({
@@ -690,6 +693,7 @@ test("replays interleaved directory, source and work decisions from a genesis ba
     coordinator: f.anchor,
     expectedFence: initial,
     reason: "reconcile",
+    now: () => 200,
   });
   if (!opened.ok) throw new Error(opened.code);
   using hub = opened.value;

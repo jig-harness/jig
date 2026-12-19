@@ -114,10 +114,18 @@ lock. A restore also advances the epoch and records the quarantine deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
 
+The database must be newly provisioned and migrated, with every partition at
+sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
+decisions written through `openHubStorage` or the viewer work request store.
+It refuses a database that holds any, and a schema migration does not convert
+them.
+
 Use the `reconcile` reason after a crash, a lost append reply or a failed
-commit. Such a database misses at most one decision. An older copy that misses
-more returns `restore-required`, because a restored backup needs the epoch
-advance and quarantine of the `restore` reason.
+commit. Such a database misses at most one decision and carries the anchor's
+current recovery epoch. An older copy that misses more, or that carries an
+earlier epoch, returns `restore-required`. So does a database whose restore
+stopped before its local commit. Open each of them with the `restore` reason,
+which advances the epoch and starts a new quarantine.
 
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
@@ -128,9 +136,12 @@ refuses writes once independent authority has been established on its database,
 and so does the viewer work request store, whose log entries this recovery does
 not replay.
 
-Decisions and signatures in one process take the writer in arrival order. A
-waiting decision uses the request time its caller supplied, and the signing
-boundary checks the clock and the grant again. Contention with another process
+Decisions and signatures in one process take the writer in arrival order. Each
+decision reads the Hub clock from the `now` option after it takes the writer,
+so an offer, lease, reservation or grant that expired during the wait is
+refused. The request time its caller supplied is kept only as the time of
+receipt. The signing boundary checks the clock again, and for a claim,
+reservation or admission also the grant. Contention with another process
 returns `busy` before any append.
 
 Call `claimWork` with the authenticated host, the logical request and the lease
@@ -140,7 +151,9 @@ reservation, request and invocation as spent and returns a receipt only for
 the original decision. Pass the recovered storage as `startHub`'s `authority`
 to sign host replies under the live fence. Use the original admission payload
 object in `effect.admitted` so the signing boundary can spend its one reply
-right. The request adapter supplies the verified principal, enrollment key,
+right. At most eight refusals wait to be signed. Further ones are sent
+unsigned, so unauthenticated traffic cannot fill the queue that decisions share.
+The request adapter supplies the verified principal, enrollment key,
 source binding and canonical exclusive targets for each storage call.
 
 `burnTip` and `reconcileLocalBurn` use the original host and incarnation's

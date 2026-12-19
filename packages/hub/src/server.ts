@@ -322,6 +322,7 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
+    refusals: { waiting: 0 },
     now,
     accepting,
     onDefect: options.onDefect,

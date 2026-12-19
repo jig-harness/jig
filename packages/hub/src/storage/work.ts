@@ -19,6 +19,7 @@ import {
   parseStoredJson,
   canonicalJson,
   type CheckedHost,
+  decidedNow,
   hostGrantMatches,
   quarantined,
 } from "./records.ts";
@@ -472,7 +473,11 @@ function recordEvaluation(
   return true;
 }
 
-export function workOperations<Result>(db: Queries, mutate: Mutate<Result>) {
+export function workOperations<Result>(
+  db: Queries,
+  mutate: Mutate<Result>,
+  now?: () => number,
+) {
   return {
     recordWorkOffer(input: WorkOffer) {
       const offer = offerBody(input);
@@ -574,22 +579,17 @@ export function workOperations<Result>(db: Queries, mutate: Mutate<Result>) {
       });
     },
 
-    acquireOwnerLease(input: OwnerLease) {
-      const {
-        repository,
-        leaseId,
-        hostId,
-        boot,
-        grantRevision,
-        expiresAtMs,
-        nowMs,
-      } = input;
+    acquireOwnerLease(request: OwnerLease) {
+      const { repository, leaseId, hostId, boot, grantRevision, expiresAtMs } =
+        request;
       identifier(repository);
       identifier(leaseId);
-      safeInteger(nowMs, "owner lease time");
+      safeInteger(request.nowMs, "owner lease time");
       safeInteger(expiresAtMs, "owner lease expiry");
-      if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
       return mutate("work", ["directory"], (tx) => {
+        const input = decidedNow(request, now);
+        const { nowMs } = input;
+        if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
         if (quarantined(tx, nowMs) || !hostGrantMatches(tx, "work", input))
           return refuse("grant-unavailable");
         const prior = first<{
