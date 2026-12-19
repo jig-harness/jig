@@ -45,7 +45,8 @@ function recordHostObservation(
         "host observation revision",
         1,
       );
-      if (previous > revision) return unchanged;
+      if (previous > revision)
+        return source === "host-status" ? refuse("stale-revision") : unchanged;
       if (previous === revision)
         return prior.details === body ? unchanged : refuse("revision-conflict");
     }

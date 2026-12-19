@@ -1,11 +1,14 @@
 // Jig's gate set, stated once: the ordered stages `bun run gates` runs.
 //
-// Cheapest first. The always-loaded context budget, format, lint, types and
-// the repository checks take seconds and run before the minutes the tests and
-// build take, so a broken link is reported at the start of a run, not after
-// the suite. `--fast` runs only those stages, for the pre-push hook
-// (lefthook.yml); CI runs them all, as two parts at once (`JIG_GATES_PART`):
-// every stage but the tests, and the tests.
+// Cheapest first. Each run prepares the shared protocol, then the
+// always-loaded context budget, format, lint, types and the repository
+// checks take seconds before the minutes the tests and build take, so a
+// broken link is reported at the start of a run, not after the suite.
+// `--fast` runs the protocol preparation and those fast stages, for the
+// pre-push hook (lefthook.yml); CI runs the full set as two parts at once
+// (`JIG_GATES_PART`): `checks` runs every stage before the heavy ones but
+// the tests, and `tests` runs the tests; both parts prepare the shared
+// protocol first.
 //
 // Every stage reports. The stages are independent, so a failing one does not
 // end the run: each remaining stage still runs, the run ends with the list of
@@ -335,8 +338,9 @@ export function heavyStages(test: Stage): Stage[] {
 }
 
 /**
- * Which part of the gate set a run takes: `checks` is every stage but the
- * test stage, `tests` is the test stage alone. Unset runs both, as a local
+ * Which part of the gate set a run takes: both parts prepare the shared
+ * protocol first; `checks` then runs every stage but the test stage and
+ * `tests` runs the test stage. Unset runs both, as a local
  * `bun run gates` does. CI runs the two as parallel jobs (the matrix of
  * `.github/workflows/gates.yml`'s `gate-set` job), since the test stage is
  * most of the minutes and the rest reports in a couple. Under `--fast` the
@@ -364,11 +368,12 @@ export function partOf(
 }
 
 /**
- * What a run executes, in order: the stages that take seconds (the context
- * budget first, as in CI, where it runs before dependencies are installed;
- * then format, lint, types and the repository checks), and in a full run the
- * heavy stages after them. Each part prepares the shared protocol.
- * The `tests` part then runs the test stage and `checks` runs the other stages.
+ * What a run executes, in order: the shared protocol preparation first in
+ * every part, then the stages that take seconds (the context budget first,
+ * as in CI, where it runs before dependencies are installed; then format,
+ * lint, types and the repository checks), and in a full run the heavy
+ * stages after them. The `tests` part then runs the test stage and the
+ * `checks` part runs every other stage.
  */
 export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   const quick: Stage[] = [
@@ -452,9 +457,10 @@ export interface DispatchPlanOptions {
 }
 
 /**
- * A dispatched pass's stages: the fast ones, the protocol's generate step,
- * the change-scoped audit, the changed-file ratchet, the package gate when
- * packages or the package toolchain changed, and the reach-selected tests.
+ * A dispatched pass's stages: the fast ones (which include the shared
+ * protocol preparation), the change-scoped audit, the changed-file ratchet,
+ * the package gate when packages or the package toolchain changed, and the
+ * reach-selected tests.
  * The tests run through the suite's own runner with bounded parallelism and a
  * share of the host's test lock sized to their workers.
  */

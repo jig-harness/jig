@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm/sql";
 import {
   changed,
   compareBytes,
+  contention,
   first,
   HubStorageError,
   identifier,
@@ -34,6 +35,9 @@ export type ExclusiveTarget =
       readonly itemId: string;
     };
 
+/** An ordinary work offer. Owner-duty offers carry a duty marker and an
+ * expected owner lease ID and generation (OP-HOST-10–OP-HOST-16); they are
+ * not represented by this API and cannot be recorded or claimed through it. */
 export interface WorkOffer {
   readonly workId: string;
   readonly target: string;
@@ -49,6 +53,8 @@ export interface WorkOffer {
   readonly inputs: readonly SourcePosition[];
 }
 
+/** A claim for an ordinary work offer; owner-duty claims, which also carry
+ * an owner lease ID and generation, are excluded from this API. */
 export interface WorkClaim extends CheckedHost {
   readonly offerId: string;
   readonly leaseId: string;
@@ -150,6 +156,31 @@ function offerBody(input: WorkOffer) {
   return { version: 1, targets, inputs } as const;
 }
 
+function storedTargetId(kind: string, id: unknown): id is string {
+  if (typeof id !== "string" || !id) return false;
+  let value: unknown;
+  try {
+    value = JSON.parse(id);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(value) || value.some((part) => typeof part !== "string"))
+    return false;
+  const parts = value as string[];
+  if (kind === "branch") {
+    if (parts.length !== 3) return false;
+    const ref = parts[2];
+    if (!ref?.startsWith("refs/heads/") || ref === "refs/heads/") return false;
+  } else if (parts.length !== 2) return false;
+  if (parts.some((part) => !part)) return false;
+  try {
+    parts.forEach(identifier);
+  } catch {
+    return false;
+  }
+  return canonicalJson(parts) === id;
+}
+
 function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value: unknown = JSON.parse(body);
   if (
@@ -170,7 +201,7 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
         "id" in item &&
         Object.keys(item).length === 2 &&
         (item.kind === "branch" || item.kind === "tracker-assignment") &&
-        typeof item.id === "string",
+        storedTargetId(item.kind, item.id),
     ) ||
     !Array.isArray(value.inputs) ||
     !value.inputs.length ||
@@ -193,7 +224,44 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
-  return { version: 1, targets: value.targets, inputs: value.inputs };
+  const targets = value.targets as {
+    kind: "branch" | "tracker-assignment";
+    id: string;
+  }[];
+  if (
+    new Set(targets.map(({ kind, id }) => canonicalJson([kind, id]))).size !==
+    targets.length
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub work offer",
+    );
+  const inputs = value.inputs as {
+    partition: string;
+    target: string;
+    watermark: number;
+  }[];
+  try {
+    for (const { partition, target } of inputs) {
+      identifier(partition);
+      identifier(target);
+    }
+  } catch {
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub work offer",
+    );
+  }
+  if (
+    new Set(
+      inputs.map(({ partition, target }) => canonicalJson([partition, target])),
+    ).size !== inputs.length
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub work offer",
+    );
+  return { version: 1, targets, inputs };
 }
 
 function getOffer(tx: Queries, offerId: string) {
@@ -307,7 +375,11 @@ function claim(
 
 const ownerDrainMs = 60_000;
 
-function recordEvaluation(tx: Queries, input: WorkOffer): boolean {
+function recordEvaluation(
+  tx: Queries,
+  input: WorkOffer,
+  payload: string,
+): boolean {
   const { workId, target, evidenceRevision, evaluation, remaining } = input;
   const work = first<{
     target: string;
@@ -339,7 +411,14 @@ function recordEvaluation(tx: Queries, input: WorkOffer): boolean {
   )
     return false;
   if (evaluation === previousEvaluation)
-    return evidenceRevision === previousEvidence;
+    return (
+      evidenceRevision === previousEvidence &&
+      !first(
+        tx,
+        sql`SELECT 1 FROM offer WHERE p='work' AND work_id=${workId}
+          AND evaluation=${evaluation} AND payload<>${payload} LIMIT 1`,
+      )
+    );
   tx.run(sql`UPDATE work_order SET evaluation=${evaluation},evidence_rev=${evidenceRevision}
     WHERE p='work' AND work_id=${workId}`);
   tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId}
@@ -383,7 +462,8 @@ export function workOperations(db: Queries, mutate: Mutate) {
             )
           )
             return refuse("stale-evidence");
-          if (!recordEvaluation(tx, input)) return refuse("stale-evidence");
+          if (!recordEvaluation(tx, input, payload))
+            return refuse("stale-evidence");
           tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
           VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
           return changed;
@@ -396,14 +476,22 @@ export function workOperations(db: Queries, mutate: Mutate) {
       safeInteger(input.nowMs, "claim time");
       if (safeInteger(input.expiresAtMs, "claim lease expiry") <= input.nowMs)
         return refuse("lease-unavailable");
-      const offer = getOffer(db, input.offerId);
+      let offer: StoredOffer | undefined;
+      try {
+        offer = getOffer(db, input.offerId);
+      } catch (error) {
+        const refusal = contention(error);
+        if (refusal) return refusal;
+        throw error;
+      }
       if (!offer) return refuse("work-unavailable");
+      const found = offer;
       // The first read identifies which heads to lock. Re-read and compare
       // the immutable offer body under the writer lock before deciding.
-      const body = decodeOffer(offer.payload);
+      const body = decodeOffer(found.payload);
       const sources = body.inputs.map((position) => position.partition);
       return mutate("work", ["directory", ...sources], (tx) =>
-        claim(tx, input, offer.payload, body),
+        claim(tx, input, found.payload, body),
       );
     },
 

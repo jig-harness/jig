@@ -40,7 +40,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
   const { sqlite, db } = connect(config);
   const mutate = gatedWriter(db);
   return {
-    ...directoryOperations(mutate),
+    ...directoryOperations(db, mutate),
     ...sourceOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),

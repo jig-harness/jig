@@ -21,18 +21,51 @@ import {
 } from "./connection.ts";
 import { canonicalJson, repoPartition, trackerPartition } from "./records.ts";
 
+type SourceTrust = "connector" | "trusted";
+type SourceCoverage = "complete" | "partial" | "unknown";
+
+interface SourceObservationFields {
+  readonly trust: SourceTrust;
+  readonly coverage: SourceCoverage;
+}
+
 export type SourceObservation =
-  | { readonly kind: "tracker"; readonly observation: TrackerObservation }
-  | {
+  | (SourceObservationFields & {
+      readonly kind: "tracker";
+      readonly observation: TrackerObservation;
+    })
+  | (SourceObservationFields & {
       readonly kind: "forge";
       readonly repositoryId: string;
       readonly observation: ForgeObservation;
-    }
-  | {
+    })
+  | (SourceObservationFields & {
       readonly kind: "ci";
       readonly repositoryId: string;
       readonly observation: CiObservation;
-    };
+    });
+
+function sourceTrust(trust: unknown): SourceTrust {
+  if (trust !== "connector" && trust !== "trusted")
+    throw new HubStorageError(
+      "invalid-input",
+      "invalid source observation trust",
+    );
+  return trust;
+}
+
+function sourceCoverage(coverage: unknown): SourceCoverage {
+  if (
+    coverage !== "complete" &&
+    coverage !== "partial" &&
+    coverage !== "unknown"
+  )
+    throw new HubStorageError(
+      "invalid-input",
+      "invalid source observation coverage",
+    );
+  return coverage;
+}
 
 export interface SourcePosition {
   readonly partition: string;
@@ -162,6 +195,76 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
 }
 
+interface SourceDelta {
+  readonly kind: "tracker" | "forge" | "ci";
+  readonly entity: string;
+  readonly sourceRevision: number;
+  readonly trust: SourceTrust;
+  readonly coverage: SourceCoverage;
+}
+
+function decodeSourceDelta(value: unknown): SourceDelta | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    record.version !== 1 ||
+    (record.kind !== "tracker" &&
+      record.kind !== "forge" &&
+      record.kind !== "ci") ||
+    typeof record.entity !== "string" ||
+    !record.entity ||
+    typeof record.sourceRevision !== "number" ||
+    !Number.isSafeInteger(record.sourceRevision) ||
+    record.sourceRevision < 1 ||
+    (record.trust !== "connector" && record.trust !== "trusted") ||
+    (record.coverage !== "complete" &&
+      record.coverage !== "partial" &&
+      record.coverage !== "unknown")
+  )
+    return undefined;
+  return {
+    kind: record.kind,
+    entity: record.entity,
+    sourceRevision: record.sourceRevision,
+    trust: record.trust,
+    coverage: record.coverage,
+  };
+}
+
+function backedByTrustedObservation(
+  tx: Queries,
+  p: string,
+  target: string,
+  delta: SourceDelta,
+): boolean {
+  const observation = first<{
+    binding: string;
+    coverage: string;
+    details: string;
+  }>(
+    tx,
+    sql`SELECT binding,coverage,details FROM observation
+    WHERE p=${p} AND source=${delta.kind} AND event_id=${delta.entity}
+      AND revision=${delta.sourceRevision}`,
+  );
+  if (
+    !observation ||
+    observation.binding !== target ||
+    observation.coverage !== delta.coverage
+  )
+    return false;
+  const details: unknown = JSON.parse(observation.details);
+  if (typeof details !== "object" || details === null) return false;
+  const record = details as Record<string, unknown>;
+  return (
+    record.version === 1 &&
+    record.trust === "trusted" &&
+    record.coverage === delta.coverage &&
+    typeof record.observation === "object" &&
+    record.observation !== null
+  );
+}
+
 export function sourceEvidenceMatches(
   tx: Queries,
   input: SourcePosition,
@@ -181,18 +284,15 @@ export function sourceEvidenceMatches(
       AND confirmed.applied_ms IS NOT NULL
     WHERE w.p='work' AND w.source_p=${p} AND w.target=${target}`,
   );
-  const body: unknown = work && JSON.parse(work.value_body);
+  const body = work && decodeSourceDelta(JSON.parse(work.value_body));
   return (
     !!fence &&
     safeInteger(fence.latest, "source_fence.latest") === watermark &&
     !!work &&
     safeInteger(work.applied, "work_input.applied") === watermark &&
-    typeof body === "object" &&
-    body !== null &&
-    "version" in body &&
-    body.version === 1 &&
-    "kind" in body &&
-    (body.kind === "tracker" || body.kind === "forge" || body.kind === "ci") &&
+    body !== undefined &&
+    body.trust === "trusted" &&
+    backedByTrustedObservation(tx, p, target, body) &&
     !first(
       tx,
       sql`SELECT 1 FROM invalidation WHERE p=${p} AND target=${target} AND applied_ms IS NULL LIMIT 1`,
@@ -221,22 +321,43 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
 
     recordSourceObservation(input: SourceObservation) {
       const { partition, target, entity } = sourceKeys(input);
+      const trust = sourceTrust(input.trust);
+      const coverage = sourceCoverage(input.coverage);
       const { sourceRevision, observedAtMs } = input.observation;
       const body = canonicalJson({
         version: 1,
+        trust,
+        coverage,
         observation: input.observation,
       });
       const approval =
-        input.kind === "forge" ? input.observation.approvalEvidence : undefined;
+        input.kind === "forge" && input.observation.approvalEvidence
+          ? {
+              headSha: input.observation.headSha,
+              baseSha: input.observation.baseSha,
+              evidence: input.observation.approvalEvidence,
+            }
+          : undefined;
       const approvalBody =
         approval &&
         canonicalJson({
           version: 1,
-          decision: approval.forgeDecision,
-          events: approval.events,
-          ...(approval.requirementsDigest === undefined
+          decision: approval.evidence.forgeDecision,
+          coverage: approval.evidence.coverage,
+          baseRef: approval.evidence.baseRef,
+          headSha: approval.headSha,
+          baseSha: approval.baseSha,
+          ...(approval.evidence.decisionChangedAtMs === undefined
             ? {}
-            : { requirementsDigest: approval.requirementsDigest }),
+            : {
+                decisionChangedAtMs: approval.evidence.decisionChangedAtMs,
+              }),
+          ...(approval.evidence.requirementsDigest === undefined
+            ? {}
+            : {
+                requirementsDigest: approval.evidence.requirementsDigest,
+              }),
+          events: approval.evidence.events,
         });
       return mutate(partition, [], (tx) => {
         const prior = first<{ revision: bigint; details: string }>(
@@ -257,7 +378,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
             : unchanged;
         }
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
-          VALUES (${partition},${input.kind},${entity},${sourceRevision},${target},${observedAtMs},'partial',${body})`);
+          VALUES (${partition},${input.kind},${entity},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${entity},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
@@ -270,6 +391,8 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
             kind: input.kind,
             entity,
             sourceRevision,
+            trust,
+            coverage,
           }),
         );
         return changed;
@@ -283,14 +406,16 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       if (!isSha256Digest(input.bodyDigest))
         throw new HubStorageError("invalid-input", "invalid delivery digest");
       safeInteger(input.receivedAtMs, "delivery receipt time");
+      const providerDeliveryId =
+        input.providerDeliveryId === undefined
+          ? undefined
+          : identifier(input.providerDeliveryId);
       const body = canonicalJson({
         version: 1,
         authenticatedIdentity: identity,
         bodyDigest: input.bodyDigest,
         pendingRefresh: true,
-        ...(input.providerDeliveryId === undefined
-          ? {}
-          : { providerDeliveryId: input.providerDeliveryId }),
+        ...(providerDeliveryId === undefined ? {} : { providerDeliveryId }),
       });
       return mutate(partition, [], (tx) => {
         const prior = first<{ binding: string; body: string }>(
@@ -325,6 +450,17 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       return mutate("work", [p], (tx) => {
         const applied = appliedSource(tx, p, target)?.watermark ?? 0;
         if (applied >= watermark) return unchanged;
+        if (applied > 0) {
+          const confirmed = first<{ applied_ms: bigint | null }>(
+            tx,
+            sql`SELECT applied_ms FROM invalidation
+            WHERE p=${p} AND target=${target} AND watermark=${applied}`,
+          );
+          // The work row holds only the latest delta, so the previous
+          // watermark must be confirmed before a later one replaces it.
+          if (!confirmed || confirmed.applied_ms === null)
+            return refuse("stale-evidence");
+        }
         const next = first<{ watermark: bigint; delta: string }>(
           tx,
           sql`SELECT watermark,delta FROM invalidation
@@ -352,18 +488,14 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       safeInteger(appliedAtMs, "invalidation applied time");
       return mutate(p, ["work"], (tx) => {
         const applied = appliedSource(tx, p, target);
-        if (!applied || applied.watermark < watermark)
+        if (!applied || applied.watermark !== watermark)
           return refuse("stale-evidence");
         const obligation = first<{ delta: string; applied_ms: bigint | null }>(
           tx,
           sql`SELECT delta,applied_ms FROM invalidation
           WHERE p=${p} AND target=${target} AND watermark=${watermark}`,
         );
-        if (
-          !obligation ||
-          (applied.watermark === watermark &&
-            applied.delta !== obligation.delta)
-        )
+        if (!obligation || applied.delta !== obligation.delta)
           return refuse("stale-evidence");
         if (obligation.applied_ms !== null) return unchanged;
         tx.run(sql`UPDATE invalidation SET applied_ms=${appliedAtMs}

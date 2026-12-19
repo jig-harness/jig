@@ -19,6 +19,7 @@ export type StorageRefusal =
   | "busy"
   | "missing-partition"
   | "revision-conflict"
+  | "stale-revision"
   | "exclusive-target-conflict"
   | "stale-evidence"
   | "grant-unavailable"
@@ -28,8 +29,12 @@ export type StorageRefusal =
 export class HubStorageError extends Error {
   readonly code: "invalid-input" | "invalid-database";
 
-  constructor(code: HubStorageError["code"], message: string) {
-    super(message);
+  constructor(
+    code: HubStorageError["code"],
+    message: string,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(message, options);
     this.name = "HubStorageError";
     this.code = code;
   }
@@ -43,6 +48,7 @@ export type Decision =
       readonly code: "busy";
       readonly sqliteErrno: number;
       readonly sqliteCode?: string;
+      readonly cause?: unknown;
     };
 
 export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
@@ -177,17 +183,42 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
     );
 }
 
+function databaseFailure(error: unknown): HubStorageError {
+  if (error instanceof HubStorageError && error.code === "invalid-database")
+    return error;
+  return new HubStorageError(
+    "invalid-database",
+    error instanceof Error ? error.message : "invalid Hub database",
+    { cause: error },
+  );
+}
+
+function provisionedPath(databasePath: string): string {
+  let provisioned = false;
+  try {
+    provisioned = isAbsolute(databasePath) && statSync(databasePath).isFile();
+  } catch (error) {
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite requires a provisioned absolute database path",
+      { cause: error },
+    );
+  }
+  if (!provisioned)
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite requires a provisioned absolute database path",
+    );
+  return databasePath;
+}
+
 export function connect(config: ListenerStorageConfig) {
   const { databasePath, instance } = config;
   identifier(instance.instanceId);
   identifier(instance.manifestDigest);
   safeInteger(instance.generation, "pinned generation", 1);
-  if (!isAbsolute(databasePath) || !statSync(databasePath).isFile())
-    throw new HubStorageError(
-      "invalid-database",
-      "Hub SQLite requires a provisioned absolute database path",
-    );
-  const sqlite = new Database(databasePath, {
+  const path = provisionedPath(databasePath);
+  const sqlite = new Database(path, {
     readwrite: true,
     strict: true,
     safeIntegers: true,
@@ -196,7 +227,15 @@ export function connect(config: ListenerStorageConfig) {
     sqlite.exec(
       "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
     );
-    sqlite.transaction(() => verifyDatabase(sqlite, instance)).deferred();
+    sqlite
+      .transaction(() => {
+        try {
+          verifyDatabase(sqlite, instance);
+        } catch (error) {
+          throw databaseFailure(error);
+        }
+      })
+      .deferred();
     if (sqlite.query("PRAGMA main.journal_mode=WAL").values()[0]?.[0] !== "wal")
       throw new HubStorageError(
         "invalid-database",
@@ -250,7 +289,7 @@ export type Mutate = (
   decide: (tx: Queries) => Decision,
 ) => Decision;
 
-function contention(error: unknown): Decision | undefined {
+export function contention(error: unknown): Decision | undefined {
   const native =
     error instanceof Error && error.cause instanceof SQLiteError
       ? error.cause
@@ -259,12 +298,16 @@ function contention(error: unknown): Decision | undefined {
   const primary = native.errno & 0xff;
   // SQLite puts the primary result in the low byte of an extended result.
   if (primary !== 5 && primary !== 6) return undefined;
-  return {
+  const refusal: Decision = {
     ok: false,
     code: "busy",
     sqliteErrno: native.errno,
     ...(native.code === undefined ? {} : { sqliteCode: native.code }),
   };
+  // Keep the native failure (message, stack and outer query) reachable for
+  // diagnostics without changing the refusal's serialized shape.
+  Object.defineProperty(refusal, "cause", { value: native, enumerable: false });
+  return refusal;
 }
 
 /** SQLite's writer lock covers all partitions. Check the existing logical

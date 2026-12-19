@@ -4,6 +4,7 @@
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
+# Each leg prepares the shared protocol first.
 # The drive-pr suite is long too, so it runs in its own job, split the same way
 # (the catalog's separate suites, read by scripts/gates.ts), and the dashboard
 # browser suite runs in its own job; the workspace packages run in their own
@@ -263,8 +264,8 @@ jobs:
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
-          # the test files (scripts/gates.ts). Together the legs run every
-          # stage once.
+          # the test files (scripts/gates.ts). Each leg prepares the shared
+          # protocol; together the legs run every other stage once.
           JIG_GATES_PART: ${{ matrix.part }}
           # The live read-audit test fails here when strace is missing
           # instead of being skipped.

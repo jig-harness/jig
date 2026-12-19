@@ -106,8 +106,66 @@ function validatePropagation(input: GrantPropagation) {
   safeInteger(input.revision, "grant propagation revision", 1);
 }
 
-export function directoryOperations(mutate: Mutate) {
+function decodePropagation(changeBody: string): boolean {
+  const body: unknown = JSON.parse(changeBody);
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("version" in body) ||
+    body.version !== 1 ||
+    !("enabled" in body) ||
+    typeof body.enabled !== "boolean" ||
+    Object.keys(body).length !== 2
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub grant propagation",
+    );
+  return body.enabled;
+}
+
+export function directoryOperations(db: Queries, mutate: Mutate) {
   return {
+    /** Latest unconfirmed propagation for each subject of one destination. */
+    pendingDirectoryGrants(destination: string): GrantPropagation[] {
+      const d = identifier(destination);
+      if (d === "directory")
+        throw new HubStorageError(
+          "invalid-input",
+          "directory cannot propagate to itself",
+        );
+      return db
+        .all<{ subject: string; revision: bigint; destination: string }>(
+          sql`SELECT propagation.subject,propagation.revision,propagation.destination
+          FROM propagation
+          WHERE propagation.p='directory' AND propagation.destination=${d}
+            AND propagation.confirmed_ms IS NULL
+            AND propagation.revision=(
+              SELECT max(latest.revision) FROM propagation AS latest
+              WHERE latest.p='directory' AND latest.subject=propagation.subject
+                AND latest.destination=propagation.destination)
+          ORDER BY propagation.subject COLLATE BINARY`,
+        )
+        .map((row) => ({
+          subject: identifier(row.subject),
+          revision: safeInteger(row.revision, "grant propagation revision", 1),
+          destination: identifier(row.destination),
+        }));
+    },
+
+    /** Destinations that have not confirmed a grant revision yet. */
+    outstandingDirectoryGrants(subject: string, revision: number): string[] {
+      const s = identifier(subject);
+      const r = safeInteger(revision, "grant propagation revision", 1);
+      return db
+        .all<{ destination: string }>(
+          sql`SELECT destination FROM propagation
+          WHERE p='directory' AND subject=${s} AND revision=${r}
+            AND confirmed_ms IS NULL
+          ORDER BY destination COLLATE BINARY`,
+        )
+        .map((row) => identifier(row.destination));
+    },
     recordDirectoryGrant(input: DirectoryGrant) {
       const subject = identifier(input.subject);
       const actor = identifier(input.actor);
@@ -169,23 +227,10 @@ export function directoryOperations(mutate: Mutate) {
         const obligation = propagation(tx, input);
         if (!grant || grant.grant_rev !== BigInt(revision) || !obligation)
           return refuse("grant-unavailable");
-        const body: unknown = JSON.parse(obligation.change_body);
-        if (
-          typeof body !== "object" ||
-          body === null ||
-          !("version" in body) ||
-          body.version !== 1 ||
-          !("enabled" in body) ||
-          typeof body.enabled !== "boolean" ||
-          Object.keys(body).length !== 2
-        )
-          throw new HubStorageError(
-            "invalid-database",
-            "invalid stored Hub grant propagation",
-          );
+        const enabled = decodePropagation(obligation.change_body);
         const next = {
           ...grant,
-          enabled: body.enabled && grant.enabled === 1n ? 1n : 0n,
+          enabled: enabled && grant.enabled === 1n ? 1n : 0n,
         };
         const local = readAccess(tx, destination, subject);
         if (local && local.grant_rev >= next.grant_rev)
@@ -204,11 +249,33 @@ export function directoryOperations(mutate: Mutate) {
       return mutate("directory", [destination], (tx) => {
         const obligation = propagation(tx, input);
         const local = readAccess(tx, destination, subject);
+        const grant = readAccess(tx, "directory", subject);
         if (!obligation || !local || local.grant_rev < BigInt(revision))
           return refuse("grant-unavailable");
+        const enabled = decodePropagation(obligation.change_body);
+        const expected = enabled ? 1n : 0n;
+        if (local.grant_rev === BigInt(revision)) {
+          if (local.enabled !== expected) return refuse("grant-unavailable");
+          if (
+            grant &&
+            grant.grant_rev === BigInt(revision) &&
+            !sameAccess(local, { ...grant, enabled: expected })
+          )
+            return refuse("grant-unavailable");
+        } else if (
+          !first(
+            tx,
+            sql`SELECT 1 FROM propagation
+            WHERE p='directory' AND subject=${subject} AND destination=${destination}
+              AND revision=${local.grant_rev}`,
+          )
+        ) {
+          return refuse("grant-unavailable");
+        }
         if (obligation.confirmed_ms !== null) return unchanged;
         tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
-          WHERE p='directory' AND subject=${subject} AND revision=${revision} AND destination=${destination}`);
+          WHERE p='directory' AND subject=${subject} AND destination=${destination}
+            AND revision<=${revision} AND confirmed_ms IS NULL`);
         return changed;
       });
     },

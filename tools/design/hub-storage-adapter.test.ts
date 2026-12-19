@@ -16,6 +16,7 @@ import {
   type HubStorage,
   type ListenerStorageConfig,
   openHubStorage,
+  repoPartition,
   type SourcePosition,
   trackerPartition,
   type WorkClaim,
@@ -35,8 +36,11 @@ function fixture() {
   db.exec(`
     INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
     INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),
-      ('work','work',0,NULL,NULL),('repo:repository','repo',0,NULL,NULL),
+      ('work','work',0,NULL,NULL),
       ('host:runner','host',0,NULL,NULL),('tracker:tracker','tracker',0,NULL,NULL)`);
+  db.query("INSERT INTO partition_head VALUES (?, 'repo', 0, NULL, NULL)").run(
+    repoPartition("forge", "repository"),
+  );
   return {
     config,
     db,
@@ -56,6 +60,8 @@ const observation = {
   state: "open",
 } as const;
 
+const trusted = { trust: "trusted", coverage: "complete" } as const;
+
 test("refuses a foreign instance, absent bootstrap heads and unsafe stored integers", () => {
   using f = fixture();
   expect(() =>
@@ -64,13 +70,62 @@ test("refuses a foreign instance, absent bootstrap heads and unsafe stored integ
       instance: { ...instance, instanceId: "other" },
     }),
   ).toThrow(/instance identity/);
+  let missing: unknown;
+  try {
+    openHubStorage({
+      ...f.config,
+      databasePath: join(f.dir, "missing.sqlite"),
+    });
+  } catch (error) {
+    missing = error;
+  }
+  expect(missing).toMatchObject({
+    name: "HubStorageError",
+    code: "invalid-database",
+  });
+  expect((missing as Error).cause).toBeInstanceOf(Error);
+  const foreign = join(f.dir, "foreign.sqlite");
+  {
+    using raw = new Database(foreign, { create: true });
+    raw.exec("CREATE TABLE other (id INTEGER)");
+  }
+  let foreignError: unknown;
+  try {
+    openHubStorage({ ...f.config, databasePath: foreign });
+  } catch (error) {
+    foreignError = error;
+  }
+  expect(foreignError).toMatchObject({
+    name: "HubStorageError",
+    code: "invalid-database",
+    message: "foreign SQLite database",
+  });
+  expect((foreignError as Error).cause).toBeInstanceOf(Error);
+  f.db.exec("UPDATE instance_root SET generation=9007199254740993");
+  let badGeneration: unknown;
+  try {
+    openHubStorage(f.config);
+  } catch (error) {
+    badGeneration = error;
+  }
+  expect(badGeneration).toMatchObject({
+    name: "HubStorageError",
+    code: "invalid-database",
+  });
+  expect((badGeneration as Error).message).toMatch(/instance_root\.generation/);
+  expect((badGeneration as Error).cause).toBeInstanceOf(Error);
+  f.db.exec("UPDATE instance_root SET generation=1");
   f.db.exec("DELETE FROM partition_head WHERE p='work'");
   expect(() => openHubStorage(f.config)).toThrow(/work partition/);
   f.db.exec(`INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL);
     DELETE FROM partition_head WHERE p='directory'`);
   expect(() => openHubStorage(f.config)).toThrow(/directory partition/);
-  f.db.exec(`INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL);
-    INSERT INTO source_fence VALUES ('repo:repository','target',9007199254740993)`);
+  f.db.exec(
+    `INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL)`,
+  );
+  f.db
+    .query("INSERT INTO source_fence VALUES (?,'target',9007199254740993)")
+    .run(repoPartition("forge", "repository"));
   expect(() => openHubStorage(f.config)).toThrow(/source_fence.*latest/);
   f.db.exec("UPDATE source_fence SET latest=1.5");
   expect(() => openHubStorage(f.config)).toThrow(/source_fence.*latest/);
@@ -88,7 +143,7 @@ test("rolls back the source record, fence, refresh obligation and head together"
     WHEN NEW.p='tracker:tracker' BEGIN SELECT RAISE(ABORT,'forced rollback'); END`);
   let failure: unknown;
   try {
-    store.recordSourceObservation({ kind: "tracker", observation });
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation });
   } catch (error) {
     failure = error;
   }
@@ -99,7 +154,7 @@ test("rolls back the source record, fence, refresh obligation and head together"
   expect(store.partitionHead("tracker:tracker")?.sequence).toBe(0);
   f.db.exec("DROP TRIGGER stop_head");
   expect(
-    store.recordSourceObservation({ kind: "tracker", observation }),
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
   ).toEqual({ ok: true, changed: true });
   expect(store.partitionHead("tracker:tracker")?.sequence).toBe(1);
   expect(
@@ -109,10 +164,11 @@ test("rolls back the source record, fence, refresh obligation and head together"
     applied_ms: null,
   });
   expect(
-    store.recordSourceObservation({ kind: "tracker", observation }),
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
   ).toEqual({ ok: true, changed: false });
   expect(
     store.recordSourceObservation({
+      ...trusted,
       kind: "tracker",
       observation: { ...observation, title: "different" },
     }),
@@ -160,7 +216,7 @@ function propagate(store: HubStorage, destination: string) {
 
 function sourcePosition(store: HubStorage): SourcePosition {
   expect(
-    store.recordSourceObservation({ kind: "tracker", observation }),
+    store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
   ).toEqual(accepted);
   const position = store.nextSourceInvalidation(
     trackerPartition(observation.sourceInstanceId),
@@ -241,6 +297,7 @@ test("refreshes a stable work order and invalidates prior offers without resetti
   expect(offer(store, "stable", position, branch)).toEqual(accepted);
   expect(
     store.recordSourceObservation({
+      ...trusted,
       kind: "tracker",
       observation: { ...observation, sourceRevision: 2 },
     }),
@@ -261,6 +318,16 @@ test("refreshes a stable work order and invalidates prior offers without resetti
     inputs: [latest],
   };
   expect(store.recordWorkOffer(refresh)).toEqual(accepted);
+  expect(store.recordWorkOffer({ ...refresh, offerId: "next-again" })).toEqual(
+    accepted,
+  );
+  expect(
+    store.recordWorkOffer({
+      ...refresh,
+      offerId: "other-targets",
+      targets: [assignment],
+    }),
+  ).toEqual({ ok: false, code: "stale-evidence" });
   expect(
     f.db.query("SELECT status FROM offer WHERE offer_id='stable'").get(),
   ).toEqual({ status: "invalidated" });
@@ -307,12 +374,18 @@ test("a contended writer returns the SQLite code as a typed refusal", () => {
   const write = gatedWriter(db);
   f.db.exec("BEGIN IMMEDIATE");
   try {
-    expect(write("tracker:tracker", [], () => accepted)).toEqual({
+    const refusal = write("tracker:tracker", [], () => accepted);
+    expect(refusal).toEqual({
       ok: false,
       code: "busy",
       sqliteCode: "SQLITE_BUSY",
       sqliteErrno: 5,
     });
+    expect(Object.keys(refusal)).not.toContain("cause");
+    if (refusal.ok || refusal.code !== "busy")
+      throw new TypeError("expected a busy refusal");
+    expect(refusal.cause).toBeInstanceOf(Error);
+    expect((refusal.cause as Error).message).toMatch(/locked/i);
   } finally {
     f.db.exec("ROLLBACK");
   }
@@ -335,6 +408,12 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     authenticatedIdentity: "delivery",
     providerDeliveryId: "hint",
   };
+  expect(() =>
+    store.recordWebhookDelivery({
+      ...delivery,
+      providerDeliveryId: 7 as never,
+    }),
+  ).toThrow(/invalid Hub identifier/);
   expect(store.recordWebhookDelivery(delivery)).toEqual(accepted);
   expect(
     store.recordWebhookDelivery({
@@ -359,6 +438,10 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     code: "stale-evidence",
   });
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
+  expect(store.applySourceInvalidation(confirmation)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
   expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
   expect(offer(store, "hint", hint, branch)).toEqual({
     ok: false,
@@ -366,6 +449,7 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   });
   expect(
     store.recordSourceObservation({
+      ...trusted,
       kind: "tracker",
       observation: { ...observation, sourceRevision: 2 },
     }),
@@ -377,6 +461,10 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   });
   expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual(accepted);
   expect(store.confirmSourceInvalidation(confirmation, 190)).toEqual(unchanged);
+  expect(store.confirmSourceInvalidation(hint, 195)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
   expect(offer(store, "confirmed", confirmation, branch)).toEqual(accepted);
   expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
@@ -416,7 +504,13 @@ test("records host status and monotonic checkpoints only under the current propa
       ...status,
       payload: { ...status.payload, hostSampleSeq: 1 },
     }),
-  ).toEqual(unchanged);
+  ).toEqual({ ok: false, code: "stale-revision" });
+  expect(
+    store.recordHostStatus(host, {
+      ...status,
+      payload: { ...status.payload, sampledAtMs: 195 },
+    }),
+  ).toEqual({ ok: false, code: "revision-conflict" });
   expect(store.acknowledgeHostFeed(host, ack)).toEqual(accepted);
   expect(
     store.acknowledgeHostFeed(host, {
@@ -516,6 +610,271 @@ test("commits owner leases and stops in work, and refuses missing logical locks"
   });
 });
 
+test("records forge and CI observations in the canonical repository partition", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const forgeObservation = {
+    sourceInstanceId: "forge",
+    repo: "owner/repository",
+    prNumber: 7,
+    sourceRevision: 1,
+    observedAtMs: 120,
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    mergeableState: "clean",
+    unresolvedThreadCount: 0,
+    approvalEvidence: {
+      baseRef: "main",
+      forgeDecision: "approved",
+      coverage: "partial",
+      decisionChangedAtMs: 110,
+      requirementsDigest: `sha256:${"c".repeat(64)}`,
+      events: [] as never[],
+    },
+  } as const;
+  expect(
+    store.recordSourceObservation({
+      trust: "trusted",
+      coverage: "partial",
+      kind: "forge",
+      repositoryId: "repository",
+      observation: forgeObservation,
+    }),
+  ).toEqual(accepted);
+  const forgePosition = store.nextSourceInvalidation(
+    repoPartition("forge", "repository"),
+  );
+  expect(forgePosition).toEqual({
+    partition: repoPartition("forge", "repository"),
+    target: '["pull",7]',
+    watermark: 1,
+  });
+  const approval = f.db
+    .query<{ body: string }, []>(
+      "SELECT body FROM event_record WHERE family='approval'",
+    )
+    .get();
+  expect(JSON.parse(approval?.body ?? "null")).toEqual({
+    version: 1,
+    decision: "approved",
+    coverage: "partial",
+    baseRef: "main",
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    decisionChangedAtMs: 110,
+    requirementsDigest: `sha256:${"c".repeat(64)}`,
+    events: [],
+  });
+  expect(
+    f.db.query("SELECT coverage FROM observation WHERE source='forge'").get(),
+  ).toEqual({ coverage: "partial" });
+  const ciObservation = {
+    sourceInstanceId: "forge",
+    repo: "owner/repository",
+    provider: "github-actions",
+    runId: "run",
+    runAttempt: 1,
+    headSha: "a".repeat(40),
+    checkName: "gates",
+    sourceRevision: 1,
+    observedAtMs: 130,
+    status: "passed",
+  } as const;
+  expect(
+    store.recordSourceObservation({
+      trust: "trusted",
+      coverage: "complete",
+      kind: "ci",
+      repositoryId: "repository",
+      observation: ciObservation,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.nextSourceInvalidation(repoPartition("forge", "repository"))?.target,
+  ).toBe(`["commit","${"a".repeat(40)}"]`);
+  expect(
+    f.db.query("SELECT coverage FROM observation WHERE source='ci'").get(),
+  ).toEqual({ coverage: "complete" });
+});
+
+test("connector observations are hints and cannot authorize work", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(
+    store.recordSourceObservation({
+      trust: "connector",
+      coverage: "complete",
+      kind: "tracker",
+      observation,
+    }),
+  ).toEqual(accepted);
+  const position = store.nextSourceInvalidation(trackerPartition("tracker"));
+  if (!position) throw new TypeError("expected the connector invalidation");
+  expect(store.applySourceInvalidation(position)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(position, 110)).toEqual(accepted);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  expect(offer(store, "connector-hint", position, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+});
+
+test("resumes pending grant propagation and verifies the applied state before confirming", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  expect(store.pendingDirectoryGrants("work")).toEqual([
+    { subject: grant.subject, revision: 1, destination: "work" },
+  ]);
+  expect(store.outstandingDirectoryGrants(grant.subject, 1)).toEqual([
+    "host:runner",
+    "work",
+  ]);
+  expect(
+    store.applyDirectoryGrant({
+      subject: grant.subject,
+      revision: 1,
+      destination: "work",
+    }),
+  ).toEqual(accepted);
+  f.db.exec(
+    "UPDATE access_revision SET enabled=0 WHERE p='work' AND subject='runner'",
+  );
+  expect(
+    store.confirmDirectoryGrant(
+      { subject: grant.subject, revision: 1, destination: "work" },
+      110,
+    ),
+  ).toEqual({ ok: false, code: "grant-unavailable" });
+  f.db.exec(
+    "UPDATE access_revision SET enabled=1 WHERE p='work' AND subject='runner'",
+  );
+  expect(
+    store.recordDirectoryGrant({
+      ...grant,
+      revision: 2,
+      destinations: ["work", "host:runner"],
+      enabled: false,
+    }),
+  ).toEqual(accepted);
+  expect(store.pendingDirectoryGrants("work")).toEqual([
+    { subject: grant.subject, revision: 2, destination: "work" },
+  ]);
+  expect(
+    store.applyDirectoryGrant({
+      subject: grant.subject,
+      revision: 1,
+      destination: "work",
+    }),
+  ).toEqual({ ok: false, code: "grant-unavailable" });
+  expect(
+    store.applyDirectoryGrant({
+      subject: grant.subject,
+      revision: 2,
+      destination: "work",
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.confirmDirectoryGrant(
+      { subject: grant.subject, revision: 1, destination: "work" },
+      120,
+    ),
+  ).toEqual(accepted);
+  expect(store.outstandingDirectoryGrants(grant.subject, 1)).toEqual([
+    "host:runner",
+  ]);
+  expect(
+    store.confirmDirectoryGrant(
+      { subject: grant.subject, revision: 2, destination: "work" },
+      125,
+    ),
+  ).toEqual(accepted);
+  expect(store.pendingDirectoryGrants("work")).toEqual([]);
+  expect(store.outstandingDirectoryGrants(grant.subject, 2)).toEqual([
+    "host:runner",
+  ]);
+});
+
+test("keeps a partially spent work order's remaining budget when it refreshes", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const position = sourcePosition(store);
+  const record = (
+    offerId: string,
+    evaluation: number,
+    evidenceRevision: number,
+    remaining: number,
+    input: SourcePosition = position,
+  ) =>
+    store.recordWorkOffer({
+      ...host,
+      workId: "spent",
+      offerId,
+      target: "spent",
+      evaluation,
+      evidenceRevision,
+      remaining,
+      expiresAtMs: 500,
+      targets: [branch],
+      inputs: [input],
+    });
+  expect(record("first", 1, 1, 2)).toEqual(accepted);
+  expect(
+    store.claimWork({
+      ...host,
+      offerId: "first",
+      leaseId: "first",
+      expiresAtMs: 400,
+    }),
+  ).toEqual(accepted);
+  expect(
+    f.db.query("SELECT remaining FROM work_order WHERE work_id='spent'").get(),
+  ).toEqual({ remaining: 1 });
+  expect(
+    store.recordSourceObservation({
+      ...trusted,
+      kind: "tracker",
+      observation: { ...observation, sourceRevision: 2 },
+    }),
+  ).toEqual(accepted);
+  const latest = { ...position, watermark: 2 };
+  expect(store.applySourceInvalidation(latest)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(latest, 120)).toEqual(accepted);
+  expect(record("next", 2, 2, 99, latest)).toEqual(accepted);
+  expect(
+    f.db.query("SELECT remaining FROM work_order WHERE work_id='spent'").get(),
+  ).toEqual({ remaining: 1 });
+});
+
+test("refuses a stored work offer that breaks the offer invariants", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const position = sourcePosition(store);
+  expect(offer(store, "stored", position, branch)).toEqual(accepted);
+  const invalid = {
+    version: 1,
+    targets: [{ kind: "branch", id: "[]" }],
+    inputs: [
+      {
+        partition: position.partition,
+        target: position.target,
+        watermark: 1,
+      },
+    ],
+  };
+  f.db
+    .query("UPDATE offer SET payload=? WHERE offer_id='stored'")
+    .run(JSON.stringify(invalid));
+  expect(() => store.claimWork(claimInput("stored"))).toThrow(
+    /invalid stored Hub work offer/,
+  );
+});
+
 function competingClaim(
   config: ListenerStorageConfig,
   configPath: string,
@@ -582,19 +941,15 @@ for (const target of [branch, assignment]) {
     using a = competingClaim(f.config, configPath, "a");
     using b = competingClaim(f.config, configPath, "b");
     expect(await Promise.all([a.line(), b.line()])).toEqual(["ready", "ready"]);
-    // Keep the SQLite writer lock until both contenders are entering their
-    // decision. Each has opened and verified its own connection.
-    f.db.exec("BEGIN IMMEDIATE");
-    try {
-      a.child.stdin.end();
-      b.child.stdin.end();
-      expect(await Promise.all([a.line(), b.line()])).toEqual([
-        "claiming",
-        "claiming",
-      ]);
-    } finally {
-      f.db.exec("COMMIT");
-    }
+    // Both connections are open and verified; release both contenders at once
+    // so their claim decisions race on the SQLite writer lock. Contention
+    // itself is witnessed deterministically by the single-writer test above.
+    a.child.stdin.end();
+    b.child.stdin.end();
+    expect(await Promise.all([a.line(), b.line()])).toEqual([
+      "claiming",
+      "claiming",
+    ]);
     await Promise.all([
       expectSpawnExited(a.child, 0),
       expectSpawnExited(b.child, 0),
