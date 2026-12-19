@@ -323,7 +323,7 @@ development and shipped as a version.
 
 ### The dispatcher
 
-The dispatcher (`jig dispatch`) runs from [`main`'s release](https://github.com/jig-harness/jig/blob/main/plugin/MECHANISMS.md#the-dispatchers-tick)
+The dispatcher (`jig dispatch`) runs from [`main`'s release](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/MECHANISMS.md#the-dispatchers-tick)
 until the hosted hub's cutover; this line has no tick, wrapper, receipts,
 outcome log, dashboard or notifications. A drive armed by hand keeps
 its own records (ledger, lease, mailbox), described below.
