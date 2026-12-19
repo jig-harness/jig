@@ -13,6 +13,7 @@ import type {
   HubAuthMode,
   HubListener,
   HubPrincipal,
+  HubRequestDeadline,
   ViewerPrincipal,
 } from "./types.ts";
 import type { RequestTarget } from "./wire.ts";
@@ -113,7 +114,7 @@ export async function authenticateHost(
   headers: Headers,
   body: Uint8Array,
   proof: HostSignatureProof,
-  signal: AbortSignal,
+  { signal, deadlineAtMs }: HubRequestDeadline,
 ): Promise<HubPrincipal> {
   const { instanceId, recoveryEpoch, now, auth } = context;
   const identity = readHostIdentity(headers, recoveryEpoch);
@@ -125,6 +126,7 @@ export async function authenticateHost(
   const credential = await auth.credential?.(
     { instanceId, credentialId: identity.credentialId, path: target.path },
     signal,
+    deadlineAtMs,
   );
   signal.throwIfAborted();
   if (
@@ -149,6 +151,7 @@ export async function authenticateHost(
       retainUntilAtMs: proof.retainUntilAtMs,
     },
     signal,
+    deadlineAtMs,
   );
   signal.throwIfAborted();
   if (record === "reused") throw new RequestRefusal("nonce-reused");
@@ -195,7 +198,7 @@ async function authenticateFeed(
   context: AuthContext,
   path: string,
   headers: Headers,
-  signal: AbortSignal,
+  { signal, deadlineAtMs }: HubRequestDeadline,
 ): Promise<{
   kind: "bearer" | "front";
   viewer: ViewerPrincipal | undefined;
@@ -209,13 +212,13 @@ async function authenticateFeed(
     return {
       kind: "bearer",
       viewer: token
-        ? await auth.bearer?.({ instanceId, token }, signal)
+        ? await auth.bearer?.({ instanceId, token }, signal, deadlineAtMs)
         : undefined,
     };
   }
   const viewer =
     secret && context.authMode !== "hub" && path !== "/mcp"
-      ? await auth.front?.({ instanceId, secret }, signal)
+      ? await auth.front?.({ instanceId, secret }, signal, deadlineAtMs)
       : undefined;
   return { kind: "front", viewer };
 }
@@ -226,21 +229,27 @@ export async function authenticateViewer(
   target: RequestTarget,
   headers: Headers,
   requiresCsrf: boolean,
-  signal: AbortSignal,
+  deadline: HubRequestDeadline,
 ): Promise<HubPrincipal> {
   const { instanceId, auth } = context;
+  const { signal, deadlineAtMs } = deadline;
   let viewer: ViewerPrincipal | undefined;
   let kind: "session" | "front" | "bearer";
   if (listener === "auth") {
     kind = "session";
     const token = sessionCookie(headers);
-    if (token) viewer = await auth.session?.({ instanceId, token }, signal);
+    if (token)
+      viewer = await auth.session?.(
+        { instanceId, token },
+        signal,
+        deadlineAtMs,
+      );
   } else {
     ({ kind, viewer } = await authenticateFeed(
       context,
       target.path,
       headers,
-      signal,
+      deadline,
     ));
   }
   signal.throwIfAborted();

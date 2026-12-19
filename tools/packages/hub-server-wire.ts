@@ -16,6 +16,7 @@ export interface WireRequest {
   headers?: readonly Header[];
   body?: string | Uint8Array;
   deadlineMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface WireReply {
@@ -56,6 +57,7 @@ function openRequest(target: URL, message: WireRequest) {
     resolve,
     reject,
   } = Promise.withResolvers<WireReply>();
+  const timeout = AbortSignal.timeout(message.deadlineMs ?? 5_000);
   const outgoing = request(
     {
       hostname: target.hostname,
@@ -64,7 +66,9 @@ function openRequest(target: URL, message: WireRequest) {
       path: message.path,
       headers: headers.flat(),
       agent: false,
-      signal: AbortSignal.timeout(message.deadlineMs ?? 5_000),
+      signal: message.signal
+        ? AbortSignal.any([message.signal, timeout])
+        : timeout,
     },
     (incoming) => {
       const chunks: Buffer[] = [];

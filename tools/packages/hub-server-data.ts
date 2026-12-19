@@ -15,6 +15,7 @@ export const SESSION = "test-session";
 export const BEARER = "test-bearer";
 export const BUSY_RETRY_MS = 1_250;
 export const RATE_RETRY_MS = 2_500;
+export const MANIFEST_DIGEST = `sha256:${"a".repeat(64)}`;
 export const JOIN_POLL_TOKEN = Buffer.from("test-join-poll-token").toString(
   "base64url",
 );
@@ -34,6 +35,7 @@ export type RunningScenario = "both" | "front" | "quarantined";
 
 export type UnsafeScenario =
   | "package-digest"
+  | "manifest-digest"
   | "schema-version"
   | "recovery-position"
   | "recovery-epoch";
@@ -55,4 +57,9 @@ export type FixtureMessage =
     }
   | { readonly type: "dispatch"; readonly id: string }
   | { readonly type: "request"; readonly id: string }
+  | {
+      readonly type: "cancelled";
+      readonly id: string;
+      readonly deadlineAtMs: number;
+    }
   | { readonly type: "statistics"; readonly statistics: Statistics };

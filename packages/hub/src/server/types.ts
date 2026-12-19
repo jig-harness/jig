@@ -12,6 +12,8 @@ export interface HubAddress {
 }
 
 export interface HubStartupEvidence {
+  /** Digest of the verified release manifest for the tested package set. */
+  readonly expectedManifestDigest: string;
   /** Approved digest from the release manifest. */
   readonly expectedPackageDigest: string;
   /** Digest measured on the installed artifact by the supervisor. */
@@ -72,7 +74,13 @@ export type HubPrincipal =
   | { readonly kind: "webhook"; readonly source: WebhookSource }
   | { readonly kind: "challenge" };
 
-export interface HubRateLimitRequest {
+export interface HubRequestDeadline {
+  /** Absolute deadline in epoch milliseconds for the whole request. */
+  readonly deadlineAtMs: number;
+  readonly signal: AbortSignal;
+}
+
+export interface HubRateLimitRequest extends HubRequestDeadline {
   readonly instanceId: string;
   readonly listener: HubListener;
   readonly method: string;
@@ -85,6 +93,7 @@ export interface HubRateLimitRequest {
 type IngressHook<Input, Result> = (
   input: Input,
   signal: AbortSignal,
+  deadlineAtMs: number,
 ) => Awaitable<Result>;
 
 export interface HubAuth {

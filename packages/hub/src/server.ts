@@ -43,6 +43,7 @@ export type {
   HubRateLimitRequest,
   HubReply,
   HubRequest,
+  HubRequestDeadline,
   HubStartupEvidence,
   RunningHub,
   ViewerPrincipal,
@@ -174,7 +175,8 @@ function copyHandlers(handlers: HubHandlers | undefined): HubHandlers {
 
 /** Verify the release and recovery position, then bind isolated audience listeners. */
 export async function startHub(options: HubOptions): Promise<RunningHub> {
-  const { authMode, addresses, compatibleDigests } = checkStartup(options);
+  const { authMode, addresses, compatibleDigests, expectedManifestDigest } =
+    checkStartup(options);
   const clock = options.now ?? (() => Temporal.Now.instant().epochMilliseconds);
   const now = () => {
     const time = clock();
@@ -200,6 +202,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
     auth: { ...options.auth },
     handlers: copyHandlers(options.handlers),
     compatibleDigests,
+    expectedManifestDigest,
     lanes: createLanes(options.lanes),
     challengeQuota: createChallengeQuota(),
     quarantineActive: options.startup.recovery.quarantineActive,

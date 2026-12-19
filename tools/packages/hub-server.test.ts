@@ -10,6 +10,7 @@ import {
   FRONT_SECRET,
   INSTANCE_ID,
   JOIN_POLL_TOKEN,
+  MANIFEST_DIGEST,
   ORIGIN,
   RATE_RETRY_MS,
   RECOVERY_EPOCH,
@@ -157,6 +158,40 @@ describe("installed Hub listeners", () => {
     verifyHubReply(reply, hub.hubKey, nonce);
     refusal(reply, status, code);
     return reply;
+  }
+
+  async function checkRenewal(id: string): Promise<void> {
+    const signed = hostMessage(renewPath, renewMessage(id));
+    const reply = await sendRequest(hub.address("host"), {
+      ...signed.message,
+      deadlineMs: 2_000,
+    });
+    expect(reply.status).toBe(200);
+    verifyHubReply(reply, hub.hubKey, signed.nonce, "lease.renewed");
+  }
+
+  async function withHeldBodies(
+    count: number,
+    request: WireRequest,
+    check: (replies: readonly Promise<WireReply>[]) => Promise<void>,
+  ): Promise<void> {
+    const holds: ReturnType<typeof holdRequestBody>[] = [];
+    try {
+      for (let index = 0; index < count; index += 1) {
+        const id = `held-body-${index}`;
+        const held = holdRequestBody(hub.address("host"), {
+          ...request,
+          headers: [...(request.headers ?? []), ["X-Test-Held-Request", id]],
+        });
+        held.reply.catch(() => undefined);
+        holds.push(held);
+        await hub.incoming(id);
+      }
+      await check(holds.map(({ reply }) => reply));
+    } finally {
+      for (const held of holds) held.close();
+      await Promise.allSettled(holds.map(({ reply }) => reply));
+    }
   }
 
   test("isolates all audience routes on direct sockets and through an HTTP reverse proxy", async () => {
@@ -455,12 +490,14 @@ describe("installed Hub listeners", () => {
           ownerEligible: false,
         }),
       );
-      await signedRefusal(
+      const refused = await signedRefusal(
         incompatible.message,
         426,
         "version-incompatible",
         incompatible.nonce,
       );
+      expect(result(refused).payload.reason).toContain("Reinstall");
+      expect(result(refused).payload.reason).toContain(MANIFEST_DIGEST);
     }
     const signed = hostMessage(statusPath, valid);
     const response = await sendRequest(hub.address("host"), signed.message);
@@ -680,36 +717,23 @@ describe("installed Hub listeners", () => {
     ]);
   });
 
-  test("keeps renewal execution available while an unauthenticated body is held", async () => {
-    const socket = hub.address("host");
+  test("admits a signed renewal with all renewal body slots held", async () => {
     const id = "decode-held-renew";
     const stalled = hostMessage(renewPath, renewMessage(id), {
       credentialId: "unknown-host",
     });
-    const holding = holdRequestBody(socket, {
-      ...stalled.message,
-      headers: [
-        ...(stalled.message.headers ?? []),
-        ["X-Test-Held-Request", id],
-      ],
+    await withHeldBodies(8, stalled.message, async (replies) => {
+      await checkRenewal("verified-renew");
+      const first = await Promise.race(
+        replies.map(async (response, index) => ({
+          index,
+          reply: await response,
+        })),
+      );
+      expect(first.index).toBe(0);
+      verifyHubReply(first.reply, hub.hubKey, stalled.nonce);
+      expect(first.reply.status).toBeGreaterThanOrEqual(400);
     });
-    const closed = holding.reply.catch(() => undefined);
-    try {
-      await hub.incoming(id);
-      const signed = hostMessage(renewPath, renewMessage("verified-renew"));
-      const renewed = await sendRequest(socket, {
-        ...signed.message,
-        deadlineMs: 2_000,
-      });
-      expect(renewed.status).toBe(200);
-      verifyHubReply(renewed, hub.hubKey, signed.nonce, "lease.renewed");
-      const expired = await holding.reply;
-      verifyHubReply(expired, hub.hubKey, stalled.nonce);
-      refusal(expired, 504, "deadline-passed");
-    } finally {
-      holding.close();
-      await closed;
-    }
     const after = await hub.statistics();
     expect(after.decodes[id]).toBeUndefined();
     expect(after.dispatches.some((request) => request.id === id)).toBe(false);
@@ -718,7 +742,7 @@ describe("installed Hub listeners", () => {
     ).toBe(false);
   });
 
-  test("signs challenge overloads with the challenge from a single decode", async () => {
+  test("signs challenge overloads after one decode even with all body slots held", async () => {
     const socket = hub.address("host");
     const heldId = "decode-held-join";
     const joinId = "a".repeat(32);
@@ -740,20 +764,23 @@ describe("installed Hub listeners", () => {
       const epochChallenge = Buffer.from("overload-epoch-challenge").toString(
         "base64url",
       );
-      const busy = await signedRefusal(
-        {
-          path: "/v1/epoch",
-          body: JSON.stringify(
-            message(shedId, "epoch.fetch", { challenge: epochChallenge }),
-          ),
-        },
-        503,
-        "hub-busy",
-        epochChallenge,
-      );
-      expect(result(busy)).toMatchObject({
-        replyTo: shedId,
-        meta: { retryMs: BUSY_RETRY_MS },
+      const request = {
+        path: "/v1/epoch",
+        body: JSON.stringify(
+          message(shedId, "epoch.fetch", { challenge: epochChallenge }),
+        ),
+      };
+      await withHeldBodies(4, request, async () => {
+        const busy = await signedRefusal(
+          request,
+          503,
+          "hub-busy",
+          epochChallenge,
+        );
+        expect(result(busy)).toMatchObject({
+          replyTo: shedId,
+          meta: { retryMs: BUSY_RETRY_MS },
+        });
       });
     } finally {
       hub.release();
@@ -767,49 +794,47 @@ describe("installed Hub listeners", () => {
     expect(after.decodes[shedId]).toBe(1);
   });
 
-  test("refuses excess challenge ingress before decoding or returning a retry delay", async () => {
-    const socket = hub.address("host");
-    const id = "decode-ingress-overload";
-    const epoch = hostMessage(
-      "/v1/epoch",
-      message(id, "epoch.fetch", {
-        challenge: Buffer.from("ingress-overload-challenge").toString(
-          "base64url",
-        ),
-      }),
-    );
-    const held = [0, 1, 2, 3].map((index) => {
-      const requestId = `held-challenge-${index}`;
-      const request = holdRequestBody(socket, {
-        ...epoch.message,
-        headers: [["X-Test-Held-Request", requestId]],
-      });
-      return {
-        requestId,
-        ...request,
-        closed: request.reply.catch(() => undefined),
-      };
-    });
+  test("signs a handler timeout and releases the renewal lane", async () => {
+    const id = "held-renew-handler";
+    const signed = hostMessage(renewPath, renewMessage(id));
     try {
-      for (const { requestId } of held) await hub.incoming(requestId);
-      const busy = await signedRefusal(epoch.message, 503, "hub-busy", "");
-      expect(result(busy).meta?.retryMs).toBeUndefined();
-      const signed = hostMessage(
-        renewPath,
-        renewMessage("renew-with-full-ingress"),
+      await signedRefusal(
+        { ...signed.message, deadlineMs: 2_750 },
+        504,
+        "deadline-passed",
+        signed.nonce,
       );
-      const renewed = await sendRequest(socket, {
-        ...signed.message,
-        deadlineMs: 2_000,
-      });
-      expect(renewed.status).toBe(200);
-      verifyHubReply(renewed, hub.hubKey, signed.nonce, "lease.renewed");
+      expect((await hub.cancelled(id)).deadlineAtMs).toBe(CLOCK_MS + 2_000);
+      await checkRenewal("renew-after-deadline");
     } finally {
-      for (const request of held) request.close();
-      await Promise.all(held.map(({ closed }) => closed));
+      hub.release();
     }
-    expect((await hub.statistics()).decodes[id]).toBeUndefined();
   });
+
+  test("cancels rate limiting on disconnect and releases the renewal lane", async () => {
+    const credentialId = "held-rate-host";
+    const signed = hostMessage(renewPath, renewMessage("held-rate"), {
+      credentialId,
+    });
+    const client = new AbortController();
+    const request = sendRequest(hub.address("host"), {
+      ...signed.message,
+      signal: client.signal,
+    });
+    const closed = request.catch(() => undefined);
+    try {
+      await hub.incoming(credentialId);
+      client.abort();
+      expect((await hub.cancelled(credentialId)).deadlineAtMs).toBe(
+        CLOCK_MS + 2_000,
+      );
+      await checkRenewal("renew-after-disconnect");
+    } finally {
+      client.abort();
+      hub.release();
+      await closed;
+    }
+  }, 7_000);
 
   test("sheds signed normal traffic while renewals and the other dedicated lanes complete", async () => {
     const socket = hub.address("host");
@@ -934,6 +959,7 @@ test("serves the verified recovery epoch and signs refusals during quarantine", 
 
 test.each([
   ["package-digest", "package-incompatible"],
+  ["manifest-digest", "package-incompatible"],
   ["schema-version", "schema-incompatible"],
   ["recovery-position", "recovery-unsafe"],
   ["recovery-epoch", "recovery-unsafe"],

@@ -10,6 +10,7 @@ type ReplySigner = ReturnType<typeof createHubReplySigner>;
 export interface ReplyContext {
   readonly instanceId: string;
   readonly recoveryEpoch: number;
+  readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
   readonly now: () => number;
 }
@@ -114,7 +115,10 @@ export function frameRefusal(
         : { replyTo: correlation.replyTo }),
       payload: {
         code: refused.code,
-        reason: refused.message,
+        reason:
+          refused.code === "version-incompatible"
+            ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
+            : refused.message,
         ...(refused.code === "internal-defect" ? { traceId } : {}),
       },
       meta: {

@@ -170,6 +170,8 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
       receive("dispatch", (message) => message.id === id),
     incoming: (id: string) =>
       receive("request", (message) => message.id === id),
+    cancelled: (id: string) =>
+      receive("cancelled", (message) => message.id === id),
     release: () => child.send("release"),
     async statistics() {
       child.send("statistics");

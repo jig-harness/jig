@@ -14,12 +14,12 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
   webhooks: 4,
 };
 
-export const INGRESS_DEADLINE_MS: Record<Lane, number> = {
-  normal: 45_000,
-  renew: 1_000,
-  ack: 1_000,
-  effect: 2_000,
-  result: 2_000,
+export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
+  normal: 40_000,
+  renew: 2_000,
+  ack: 2_000,
+  effect: 5_000,
+  result: 5_000,
   challenge: 2_000,
   webhooks: 45_000,
 };
@@ -39,18 +39,32 @@ export function laneFor(
   return path.startsWith("/v1/effect/") ? "effect" : "normal";
 }
 
-function lanePool(
-  capacity: Record<Lane, number>,
-  retryMs: (lane: Lane) => number | undefined,
-) {
+function lanePool(capacity: Record<Lane, number>, retryMs: number) {
   const active = new Map<Lane, number>();
   return function enter(lane: Lane): () => void {
     const count = active.get(lane) ?? 0;
     if (count >= capacity[lane]) {
-      throw new RequestRefusal("hub-busy", retryMs(lane));
+      throw new RequestRefusal("hub-busy", retryMs);
     }
     active.set(lane, count + 1);
     return () => active.set(lane, (active.get(lane) ?? 1) - 1);
+  };
+}
+
+function uploadPool() {
+  const active = new Map<Lane, Set<() => void>>();
+  return function enter(lane: Lane, expire: () => void): () => void {
+    const uploads = active.get(lane) ?? new Set<() => void>();
+    active.set(lane, uploads);
+    if (uploads.size >= DEFAULT_CAPACITY[lane]) {
+      const oldest = uploads.values().next().value;
+      if (oldest) {
+        uploads.delete(oldest);
+        oldest();
+      }
+    }
+    uploads.add(expire);
+    return () => uploads.delete(expire);
   };
 }
 
@@ -66,11 +80,9 @@ export function createLanes(config: HubLanes = {}) {
     }
   }
   return {
-    // At the hard limit, a challenge reply has no body challenge to echo.
-    ingress: lanePool(DEFAULT_CAPACITY, (lane) =>
-      lane === "challenge" ? undefined : retryMs,
-    ),
-    execution: lanePool(capacity, () => retryMs),
+    upload: uploadPool(),
+    authentication: lanePool(DEFAULT_CAPACITY, retryMs),
+    execution: lanePool(capacity, retryMs),
   };
 }
 

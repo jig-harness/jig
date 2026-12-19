@@ -8,6 +8,7 @@ import type {
   HubOptions,
   HubReply,
   HubRequest,
+  HubRequestDeadline,
   RunningHub,
 } from "../../packages/hub/src/server/types.ts";
 import {
@@ -21,6 +22,7 @@ import {
   INCARNATION,
   INSTANCE_ID,
   JOIN_POLL_TOKEN,
+  MANIFEST_DIGEST,
   ORIGIN,
   RATE_RETRY_MS,
   RECOVERY_EPOCH,
@@ -46,8 +48,24 @@ function envelope(request: HubRequest) {
   return request.message as { id: string; payload: Record<string, unknown> };
 }
 
-function holdRequest(): Promise<void> {
-  return new Promise((resolve) => heldRequests.add(resolve));
+function holdRequest(
+  { signal, deadlineAtMs }: HubRequestDeadline,
+  id?: string,
+): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  function abort() {
+    if (id !== undefined) {
+      send({ type: "cancelled", id, deadlineAtMs });
+    }
+    resolve();
+  }
+  heldRequests.add(resolve);
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  return promise.finally(() => {
+    heldRequests.delete(resolve);
+    signal.removeEventListener("abort", abort);
+  });
 }
 
 function releaseRequests(): void {
@@ -93,7 +111,7 @@ const handlers: HubHandlers = {
   host: {
     "host.status": dispatch(async (request) => {
       const { id, payload } = envelope(request);
-      if (id.startsWith("held-status-")) await holdRequest();
+      if (id.startsWith("held-status-")) await holdRequest(request);
       if (id === "handler-defect")
         throw new HubFixtureError("private diagnostic detail");
       return reply(request, "host.status.recorded", {
@@ -101,8 +119,12 @@ const handlers: HubHandlers = {
         serverTimeMs: CLOCK_MS,
       });
     }),
-    "lease.renew": dispatch((request) =>
-      reply(request, "lease.renewed", {
+    "lease.renew": dispatch(async (request) => {
+      const { id } = envelope(request);
+      if (id === "held-renew-handler") {
+        await holdRequest(request, id);
+      }
+      return reply(request, "lease.renewed", {
         serverTimeMs: CLOCK_MS,
         results: [
           {
@@ -111,8 +133,8 @@ const handlers: HubHandlers = {
             leaseExpiresAtMs: CLOCK_MS + 60_000,
           },
         ],
-      }),
-    ),
+      });
+    }),
     "host.ack": dispatch((request) =>
       reply(request, "host.acked", {
         ackedStreamSeq: envelope(request).payload.streamSeq,
@@ -141,7 +163,7 @@ const handlers: HubHandlers = {
     ),
     "join.status": dispatch(async (request) => {
       const { challenge, joinId } = envelope(request).payload;
-      await holdRequest();
+      await holdRequest(request);
       return reply(request, "join.status", {
         challenge,
         joinId,
@@ -187,6 +209,8 @@ function options(
     instanceId: INSTANCE_ID,
     recoveryEpoch: RECOVERY_EPOCH,
     startup: {
+      expectedManifestDigest:
+        scenario === "manifest-digest" ? "bad-digest" : MANIFEST_DIGEST,
       expectedPackageDigest:
         scenario === "package-digest" ? "0".repeat(64) : packageDigest,
       packageDigest,
@@ -220,9 +244,12 @@ function options(
     auth: {
       credential({ credentialId }) {
         if (
-          !["active-host", "rate-limited-host", "revoked-host"].includes(
-            credentialId,
-          )
+          ![
+            "active-host",
+            "held-rate-host",
+            "rate-limited-host",
+            "revoked-host",
+          ].includes(credentialId)
         )
           return undefined;
         return {
@@ -257,11 +284,17 @@ function options(
       webhook: ({ source, headers, body }) =>
         source === "github" &&
         headers.get("x-hub-signature-256") === webhookSignature(body),
-      rateLimit: ({ principal }) =>
-        principal.kind === "host" &&
-        principal.credentialId === "rate-limited-host"
+      async rateLimit(request) {
+        const { principal } = request;
+        if (principal.kind !== "host") return undefined;
+        if (principal.credentialId === "held-rate-host") {
+          send({ type: "request", id: principal.credentialId });
+          await holdRequest(request, principal.credentialId);
+        }
+        return principal.credentialId === "rate-limited-host"
           ? RATE_RETRY_MS
-          : undefined,
+          : undefined;
+      },
     },
   };
 }

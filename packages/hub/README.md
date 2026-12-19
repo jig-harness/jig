@@ -12,8 +12,9 @@ installed `main.js`. Importing the module opens no sockets. The caller
 supplies the addresses, [Hub instance](../../GLOSSARY.md#hub-instance),
 signing key, authentication adapters and operation handlers. Before calling
 it, the supervisor must measure the installed package independently of the
-approved digest, read the database schema version and verify the local and
-external recovery checkpoints. Startup compares that evidence before
+approved package digest, supply the digest of the verified release manifest,
+read the database schema version and verify the local and external recovery
+checkpoints and quarantine status. Startup compares that evidence before
 binding any listener. Stop the instance before changing its
 [recovery epoch](../../GLOSSARY.md#recovery-epoch).
 
@@ -30,7 +31,14 @@ The feed listener accepts browser traffic through a trusted front in
 `front` and `both` modes. In `hub` and `both` modes the auth listener
 serves browser sessions. Supply the public dashboard origin and a
 viewer-specific [CSRF](../../GLOSSARY.md#csrf) token for browser writes.
-Call `stop()` on the returned handle to close the listeners.
+
+A request has one deadline across body reading, authentication, rate checks
+and operation handling. Adapters and handlers must honor the cancellation
+signal and finish promptly on cancellation. Their slots remain occupied
+until they settle, so a timed-out operation cannot silently double the
+work in flight. Under pressure the listener can cancel the oldest incomplete
+upload to accept another request on the same lane. Call `stop()` on the
+returned handle to close the listeners.
 
 ## Independent Hub recovery log
 

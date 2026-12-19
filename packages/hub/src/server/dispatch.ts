@@ -7,12 +7,13 @@ import {
   checkedInstance,
   checkEpoch,
 } from "./auth.ts";
+import { type RequestScope, withinRequestDeadline } from "./deadline.ts";
 import {
   type createChallengeQuota,
   type createLanes,
-  INGRESS_DEADLINE_MS,
   type Lane,
   laneFor,
+  REQUEST_DEADLINE_MS,
 } from "./lanes.ts";
 import { RequestRefusal } from "./refusal.ts";
 import {
@@ -45,6 +46,7 @@ import type {
   HubRateLimitRequest,
   HubReply,
   HubRequest,
+  HubRequestDeadline,
   WebhookSource,
 } from "./types.ts";
 import {
@@ -75,23 +77,18 @@ async function authenticate(
   body: Uint8Array,
   proof: HostSignatureProof | undefined,
   candidates: readonly ListenerRoute[],
-  signal: AbortSignal,
+  deadline: HubRequestDeadline,
 ): Promise<HubPrincipal> {
-  checkedInstance(headers, context.instanceId);
   if (listener === "host") {
-    if (proof) {
-      return await authenticateHost(
-        context,
-        target,
-        headers,
-        body,
-        proof,
-        signal,
-      );
-    }
-    if (target.path === "/v1/join-redeem")
-      checkEpoch(headers, context.recoveryEpoch);
-    return { kind: "challenge" };
+    if (!proof) throw new RequestRefusal("invalid-request");
+    return await authenticateHost(
+      context,
+      target,
+      headers,
+      body,
+      proof,
+      deadline,
+    );
   }
   if (listener === "webhooks") {
     const first = candidates[0];
@@ -106,7 +103,8 @@ async function authenticate(
           headers: new Headers(headers),
           body: new Uint8Array(body),
         },
-        signal,
+        deadline.signal,
+        deadline.deadlineAtMs,
       )) !== true
     ) {
       throw new RequestRefusal("unauthorized");
@@ -119,7 +117,7 @@ async function authenticate(
     target,
     headers,
     browserWrite(listener, target.path, target.method, candidates),
-    signal,
+    deadline,
   );
 }
 
@@ -141,7 +139,7 @@ async function checkChallenge(
   context: DispatchContext,
   request: HubRequest,
   challenge: string | undefined,
-  signal: AbortSignal,
+  deadline: HubRequestDeadline,
 ): Promise<void> {
   const { path, message } = request;
   if (!challenge) throw new RequestRefusal("invalid-request");
@@ -163,7 +161,8 @@ async function checkChallenge(
         path,
         message,
       },
-      signal,
+      deadline.signal,
+      deadline.deadlineAtMs,
     )) !== true
   ) {
     throw new RequestRefusal("unauthorized");
@@ -386,30 +385,25 @@ interface AuthenticatedRequest {
   readonly prepared?: PreparedRequest;
 }
 
-async function readAuthenticatedRequest(
+async function authenticateRequest(
   context: DispatchContext,
   listener: HubListener,
   raw: IncomingMessage,
   headers: Headers,
   route: RoutedRequest,
   correlation: ReplyCorrelation,
-  signal: AbortSignal,
+  scope: RequestScope,
 ): Promise<AuthenticatedRequest> {
   const { target, candidates, proof, maxBytes } = route;
-  const rawBody = await readBody(raw, maxBytes, signal);
-  signal.throwIfAborted();
-  const principal = await authenticate(
-    context,
-    listener,
-    target,
-    headers,
-    rawBody,
-    proof,
-    candidates,
-    signal,
+  // An upload can be replaced only while its body reader owns a slot.
+  const releaseUpload = context.lanes.upload(route.lane, scope.expire);
+  const rawBody = await readBody(raw, maxBytes, scope.deadline.signal).finally(
+    releaseUpload,
   );
-  signal.throwIfAborted();
-  const request: HubRequest = {
+  scope.check();
+  checkedInstance(headers, context.instanceId);
+  const request = {
+    ...scope.deadline,
     instanceId: context.instanceId,
     recoveryEpoch: context.recoveryEpoch,
     listener,
@@ -417,61 +411,99 @@ async function readAuthenticatedRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
-    principal,
     message: undefined,
     rawBody,
   };
-  if (principal.kind !== "challenge") return { request };
-
-  // An overload reply on the challenge lane must carry the body challenge.
-  const prepared = prepareRequest(context, request, candidates, correlation);
-  await checkChallenge(context, prepared.request, correlation.nonce, signal);
-  return { request, prepared };
+  if (target.path === "/v1/join-redeem") {
+    checkEpoch(headers, context.recoveryEpoch);
+  }
+  // Read the challenge once before either verification or execution can shed it.
+  const prepared =
+    route.lane === "challenge"
+      ? prepareRequest(
+          context,
+          { ...request, principal: { kind: "challenge" } },
+          candidates,
+          correlation,
+        )
+      : undefined;
+  scope.check();
+  const releaseAuth = context.lanes.authentication(route.lane);
+  try {
+    if (prepared) {
+      await checkChallenge(
+        context,
+        prepared.request,
+        correlation.nonce,
+        scope.deadline,
+      );
+      return { request: prepared.request, prepared };
+    }
+    const principal = await authenticate(
+      context,
+      listener,
+      target,
+      headers,
+      rawBody,
+      proof,
+      candidates,
+      scope.deadline,
+    );
+    return { request: { ...request, principal } };
+  } finally {
+    releaseAuth();
+  }
 }
 
-async function admit(
+async function runRequest(
   context: DispatchContext,
   listener: HubListener,
   raw: IncomingMessage,
   headers: Headers,
   route: RoutedRequest,
   correlation: ReplyCorrelation,
-): Promise<AuthenticatedRequest> {
-  const release = context.lanes.ingress(route.lane);
-  const controller = new AbortController();
-  const refused = Promise.withResolvers<never>();
-  function cancel(error: RequestRefusal) {
-    controller.abort(error);
-    refused.reject(error);
-  }
-  const disconnected = () => cancel(new RequestRefusal("invalid-request"));
-  const timeoutMs = INGRESS_DEADLINE_MS[route.lane];
-  const deadline = performance.now() + timeoutMs;
-  const timer = setTimeout(
-    () => cancel(new RequestRefusal("deadline-passed")),
+): Promise<HubReply> {
+  const timeoutMs =
+    route.target.path === "/v1/join-redeem"
+      ? 5_000
+      : REQUEST_DEADLINE_MS[route.lane];
+  return await withinRequestDeadline(
+    raw.socket,
+    context.now(),
     timeoutMs,
+    async (scope) => {
+      const { request, prepared } = await authenticateRequest(
+        context,
+        listener,
+        raw,
+        headers,
+        route,
+        correlation,
+        scope,
+      );
+      scope.check();
+      const leave = context.lanes.execution(route.lane);
+      try {
+        if (request.principal.kind === "challenge") {
+          context.challengeQuota(
+            request.path,
+            request.remoteAddress,
+            context.now(),
+          );
+        }
+        await checkRate(context, request);
+        scope.check();
+        const selected =
+          prepared ??
+          prepareRequest(context, request, route.candidates, correlation);
+        scope.check();
+        return await dispatchMessage(context, selected, correlation);
+      } finally {
+        // Reclaim capacity when the cooperative hook or handler settles.
+        leave();
+      }
+    },
   );
-  raw.socket.once("close", disconnected);
-  try {
-    // Keep counting a slow authentication hook until it settles.
-    const admission = readAuthenticatedRequest(
-      context,
-      listener,
-      raw,
-      headers,
-      route,
-      correlation,
-      controller.signal,
-    ).finally(release);
-    const authenticated = await Promise.race([admission, refused.promise]);
-    if (performance.now() >= deadline) {
-      throw new RequestRefusal("deadline-passed");
-    }
-    return authenticated;
-  } finally {
-    raw.socket.off("close", disconnected);
-    clearTimeout(timer);
-  }
 }
 
 export async function dispatch(
@@ -483,32 +515,16 @@ export async function dispatch(
   if (raw.method) correlation.method = raw.method;
   let headers: Headers | undefined;
   let route: RoutedRequest | undefined;
-  let leave: (() => void) | undefined;
   try {
     headers = readHeaders(raw);
     route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");
-    const { request, prepared } = await admit(
+    const reply = await runRequest(
       context,
       listener,
       raw,
       headers,
       route,
-      correlation,
-    );
-    leave = context.lanes.execution(route.lane);
-    if (request.principal.kind === "challenge") {
-      context.challengeQuota(
-        request.path,
-        request.remoteAddress,
-        context.now(),
-      );
-    }
-    await checkRate(context, request);
-    const reply = await dispatchMessage(
-      context,
-      prepared ??
-        prepareRequest(context, request, route.candidates, correlation),
       correlation,
     );
     return frameReply(context, listener, correlation, reply);
@@ -523,7 +539,5 @@ export async function dispatch(
       if (nonce !== undefined) correlation.nonce = nonce;
     }
     return frameRefusal(context, listener, correlation, error);
-  } finally {
-    leave?.();
   }
 }

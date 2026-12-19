@@ -110,6 +110,7 @@ export function checkStartup(options: HubOptions): {
   authMode: HubAuthMode;
   addresses: ReadonlyMap<HubListener, HubAddress>;
   compatibleDigests: ReadonlySet<string>;
+  expectedManifestDigest: string;
 } {
   const { startup, instanceId, recoveryEpoch } = options;
   const authMode = options.authMode ?? "front";
@@ -132,6 +133,13 @@ export function checkStartup(options: HubOptions): {
       "The installed Hub digest is outside the release manifest",
     );
   }
+  const expectedManifestDigest = digestHex(startup.expectedManifestDigest);
+  if (!expectedManifestDigest) {
+    throw new HubStartupError(
+      "package-incompatible",
+      "The release manifest digest is invalid",
+    );
+  }
   checkStorageEvidence(startup, recoveryEpoch);
   const compatibleDigests = new Set([expected]);
   for (const digest of startup.compatiblePackageDigests ?? []) {
@@ -152,5 +160,5 @@ export function checkStartup(options: HubOptions): {
   if (authMode !== "front") {
     addresses.set("auth", bindAddress(options.listeners.auth, "auth"));
   }
-  return { authMode, addresses, compatibleDigests };
+  return { authMode, addresses, compatibleDigests, expectedManifestDigest };
 }
