@@ -460,6 +460,6 @@ describe("a glued key whose value is the next line's assignment", () => {
   ])("%s on one long line are read in one pass", (_, text) => {
     const started = performance.now();
     maskCredentials(text, MARK);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 });

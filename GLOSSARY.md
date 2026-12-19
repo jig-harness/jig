@@ -708,6 +708,9 @@ make, use the entry's term instead.
 - <a id="quint"></a>**Quint** — a language for modeling how a system
   changes in steps. A model checker such as Apalache searches for steps
   that break a rule within chosen bounds.
+- <a id="apalache"></a>**Apalache** — the model checker Quint calls. It
+  examines every sequence of steps up to a stated length and returns a
+  counterexample trace when a rule can break.
 - <a id="lean"></a>**Lean** — a proof assistant. Lean 4 checks that the
   argument for a statement follows from its definitions and assumptions.
 - <a id="turborepo"></a>**Turborepo** (Turbo) — a tool that orders

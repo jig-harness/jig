@@ -836,7 +836,27 @@ areas:
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
-    paths: ["formal/**", "tools/formal/**"]
+    # The hosted Hub's model checker also reads the verification chapter and
+    # the protocol catalogs and matrix, and runs on the shared helpers below,
+    # so a change to any of those runs it.
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
+      - "tools/packages/child.ts"
+      - "lib/tree-root.ts"
+      - "lib/bounded-shell.ts"
+      - "lib/findings.ts"
+      - "lib/record.ts"
+      - "lib/cli.ts"
+      - "plugin/shared/time.ts"
+      - "plugin/shared/guarded-git-spawn.ts"
+      - "plugin/shared/guards.ts"
+      - "plugin/shared/outcome.ts"
+      - "plugin/shared/errors.ts"
+      - "plugin/shared/log.ts"
+      - "plugin/shared/dropped.ts"
     workspace: []
     impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none
