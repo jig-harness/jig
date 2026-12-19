@@ -29,19 +29,30 @@ import type { StagedFile } from "./contract.ts";
 import type { ReadOnlyMount } from "./sandbox.ts";
 import { pathProblem } from "./staged-paths.ts";
 
+/** How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. */
+export const stagePrefix = (): string => "/tmp/jig-check-";
+
 /** A test's random scope, told apart from another concurrently running suite's. */
 export const STAGE_SCOPE_ENV = "JIG_CHECK_STAGE_SCOPE";
 
 const STAGE_SCOPE = /^[a-z0-9]{16}$/;
 
 /**
- * How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. A test's scope, when `JIG_CHECK_STAGE_SCOPE` names one, only widens the random name; it never chooses the directory.
+ * How the path of a staging directory starts for this process: the base
+ * prefix, widened by an opaque digest of a test's scope while one is active.
+ * Hashing keeps caller-chosen text out of the path a check can read, and a
+ * scope applies only to test runs and only when it is 16 lowercase
+ * alphanumerics. A scope never chooses the directory.
  */
-export const stagePrefix = (scope?: string): string => {
-  const chosen = scope ?? process.env[STAGE_SCOPE_ENV];
-  return chosen !== undefined && STAGE_SCOPE.test(chosen)
-    ? `/tmp/jig-check-${chosen}_`
-    : "/tmp/jig-check-";
+export const scopedStagePrefix = (scope?: string): string => {
+  const chosen =
+    scope ??
+    (process.env.NODE_ENV === "test"
+      ? process.env[STAGE_SCOPE_ENV]
+      : undefined);
+  if (chosen === undefined || !STAGE_SCOPE.test(chosen)) return stagePrefix();
+  const opaque = sha256(`stage scope ${chosen}`).slice(0, 16);
+  return `${stagePrefix()}${opaque}_`;
 };
 
 export interface Stage {
@@ -55,7 +66,7 @@ export function openStage(): Outcome<Stage, "unwritable"> {
   const made = attempt(
     "unwritable",
     "the staging directory could not be made",
-    () => mkdtempSync(stagePrefix()),
+    () => mkdtempSync(scopedStagePrefix()),
   );
   if (!made.ok) return made;
   const directory = made.value;

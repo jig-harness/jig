@@ -34,6 +34,25 @@ const file = (path: string, text = path): StagedFile => {
 };
 const modeOf = (path: string) => statSync(path).mode & 0o777;
 
+/** The directory a child process's `openStage` made, with `env` over the test process's. */
+function stageDirectory(env: Record<string, string | undefined>): string {
+  const source = `
+    import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
+    const stage = openStage();
+    if (!stage.ok) throw new Error(stage.failure.reason);
+    console.log(stage.value.directory);
+    stage.value.remove();`;
+  const childEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries({ ...process.env, ...env }))
+    if (value !== undefined) childEnv[key] = value;
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [process.execPath, "-e", source],
+    { env: childEnv, stdout: "pipe", stderr: "pipe" },
+  );
+  expectSpawnExit({ exitCode, stdout, stderr }, 0);
+  return stdout.toString().trim();
+}
+
 // Its files' permission bits are part of the promise, and Windows has none.
 describe.skipIf(process.platform === "win32")("a stage", () => {
   test("is a new directory of the owner's alone, named after nothing on the host, and is removed whole", () => {
@@ -75,28 +94,31 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
     expect(stdout.toString()).toMatch(/^\/tmp\/jig-check-\w+\n$/);
   });
 
-  test("names a test's stages by its random scope, and ignores a scope that is not one", () => {
-    const source = `
-      import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
-      const stage = openStage();
-      if (!stage.ok) throw new Error(stage.failure.reason);
-      console.log(stage.value.directory);
-      stage.value.remove();`;
-    for (const [scope, expected] of [
-      ["0123456789abcdef", /^\/tmp\/jig-check-0123456789abcdef_\w{6}\n$/],
-      ["../a-host-name", /^\/tmp\/jig-check-\w{6}\n$/],
-    ] as const) {
-      const { exitCode, stdout, stderr } = Bun.spawnSync(
-        [process.execPath, "-e", source],
-        {
-          env: { ...process.env, [STAGE_SCOPE_ENV]: scope },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
-      expectSpawnExit({ exitCode, stdout, stderr }, 0);
-      expect(stdout.toString()).toMatch(expected);
-    }
+  test("names a test's stages by an opaque digest of its scope, and ignores a scope that is not one", () => {
+    const digestOf = (directory: string) =>
+      /^\/tmp\/jig-check-([0-9a-f]{16})_\w{6}$/.exec(directory)?.[1];
+    const chosen = "customera1234567";
+    const first = stageDirectory({ [STAGE_SCOPE_ENV]: chosen });
+    expect(first).not.toContain("customer");
+    const digest = digestOf(first);
+    expect(digest).toBeDefined();
+    expect(stageDirectory({ [STAGE_SCOPE_ENV]: chosen })).toStartWith(
+      `/tmp/jig-check-${digest}_`,
+    );
+    expect(
+      digestOf(stageDirectory({ [STAGE_SCOPE_ENV]: "0123456789abcdef" })),
+    ).not.toBe(digest);
+    expect(stageDirectory({ [STAGE_SCOPE_ENV]: "../a-host-name" })).toMatch(
+      /^\/tmp\/jig-check-\w{6}$/,
+    );
+  });
+
+  test("leaves a scope from the environment out of a production launch's stages", () => {
+    const directory = stageDirectory({
+      NODE_ENV: undefined,
+      [STAGE_SCOPE_ENV]: "customera1234567",
+    });
+    expect(directory).toMatch(/^\/tmp\/jig-check-\w{6}$/);
   });
 
   test("writes each file read-only, with exactly the bytes given", () => {

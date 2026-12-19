@@ -61,6 +61,7 @@ confinedTest(
     try {
       const result = verify([], {
         HOME: homedir(),
+        NODE_ENV: "test",
         // No search path: the programs it runs are the system's own.
         PATH: "/nonexistent",
         XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,

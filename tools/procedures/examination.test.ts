@@ -302,6 +302,7 @@ describe("a refused examination leaves no file and no process behind", () => {
             {
               env: {
                 HOME: homedir(),
+                NODE_ENV: "test",
                 XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
                 [STAGE_SCOPE_ENV]: scope,
               },

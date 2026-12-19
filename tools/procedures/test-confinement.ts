@@ -18,7 +18,7 @@ import type {
   StagedFile,
 } from "./contract.ts";
 import { type Examination, examineHost } from "./examination.ts";
-import { stagePrefix } from "./staging.ts";
+import { scopedStagePrefix } from "./staging.ts";
 
 /** How long one test with real launches may take on a busy machine. */
 export const TIMEOUT = 120_000;
@@ -53,14 +53,14 @@ export function newStageScope(): string {
 
 /** Remove every staging directory of `scope`, for a child that ended before it could remove its own. */
 export function removeStageScope(scope: string): void {
-  const prefix = stagePrefix(scope);
+  const prefix = scopedStagePrefix(scope);
   for (const name of readdirSync(dirname(prefix)))
     if (name.startsWith(basename(prefix)))
       rmSync(join(dirname(prefix), name), { recursive: true, force: true });
 }
 
 /** The processes that work in a staging directory, where it is gone too. */
-export function stagedProcesses(prefix = stagePrefix()): string[] {
+export function stagedProcesses(prefix = scopedStagePrefix()): string[] {
   return readdirSync("/proc").filter((name) => {
     try {
       return readlinkSync(`/proc/${name}/cwd`).startsWith(prefix);
@@ -72,7 +72,7 @@ export function stagedProcesses(prefix = stagePrefix()): string[] {
 }
 
 /** Every staging directory of `prefix` on this machine, and every process that works in one. */
-function traces(prefix = stagePrefix()): string[] {
+function traces(prefix = scopedStagePrefix()): string[] {
   const directories = readdirSync(dirname(prefix))
     .filter((name) => name.startsWith(basename(prefix)))
     .map((name) => join(dirname(prefix), name));
@@ -86,7 +86,7 @@ function traces(prefix = stagePrefix()): string[] {
  * and a forgotten process lasts for a minute.
  */
 export function watchTraces(scope?: string): () => Promise<void> {
-  const prefix = stagePrefix(scope);
+  const prefix = scopedStagePrefix(scope);
   const before = new Set(traces(prefix));
   return async () => {
     const made = traces(prefix).filter((trace) => !before.has(trace));
