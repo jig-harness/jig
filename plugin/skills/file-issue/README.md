@@ -211,7 +211,18 @@ that no directly matched area carries is a gap in the catalog, to be fixed
 there.
 
 Without a diff or without a catalog, the labels come from the description,
-against each flag's written conditions in the taxonomy.
+against each flag's written conditions and each category's and label's
+`notes` in the taxonomy.
+
+In both cases, a label of a category the taxonomy does not mark
+`recommended` is added when the issue is the work its notes name and left
+off unrelated issues: `recommended: false` only stops `validate-labels.ts`
+warning when it is absent, and a label such as a delivery program's may
+choose the pull request's base branch. A `field_only: true` category,
+which is never recommended, is selected the same way when its notes name
+the work: its value is never filed as a label, is left out of the labels
+to write, and is a step a person owes on the tracker field after filing
+([the label validator](#the-label-validator)).
 
 An issue filed from a diff, or from paths the person filing named, also
 gets those paths recorded as its predicted
