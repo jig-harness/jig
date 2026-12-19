@@ -889,8 +889,8 @@ areas:
     # tables, the pull-request label projection, the table of commands a
     # repository supplies, the records registry, the record envelope's codec,
     # the follow-up marker's tables, the forge claims' tables and shapes, the
-    # rule matcher's tables, the stations an address names, the verbs of
-    # `jig send`, the issue facets' closed lists, the tables of a decision
+    # rule matcher's tables, the stations an address names, the issue
+    # facets' closed lists, the tables of a decision
     # waiting for a person and its answers, and the steward records' tables
     # and shapes, and its base comparison
     # reads change notes through the changelog skill's scripts.
@@ -973,7 +973,6 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/shared/send-verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"

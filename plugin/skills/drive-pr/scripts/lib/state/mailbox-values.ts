@@ -2,8 +2,8 @@
  * The closed values of the drive mailbox (`mailbox.ts`): the kinds of message
  * a sender appends to the inbox, the directives a `directive` message
  * carries, the statuses of the outbox's records, and the fields of each
- * file's lines, each with what it means to a reader. The mailbox's parsers,
- * its command line and `jig send` take their lists from these tables; the
+ * file's lines, each with what it means to a reader. The mailbox's parsers and
+ * command line take their lists from these tables. The
  * Jig Protocol's chapter on the drive mailbox (`plugin/protocol/mailbox.md`)
  * is generated from them.
  *

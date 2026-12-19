@@ -81,7 +81,7 @@ export function branchPattern(values: Record<string, unknown>): string {
 /**
  * The tracker configuration of a repository's configuration `values`: GitHub
  * Issues with no repository named are the forge repository `slug`'s own.
- * The tick and `jig send` both derive their tracker here, from the default
+ * The tick derives its tracker here, from the default
  * branch's values.
  */
 export function trackerConfigOf(
