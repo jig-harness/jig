@@ -22,6 +22,16 @@ export interface Deletion {
   areas: string[];
 }
 
+/** The counts, exit status and failing tests of one run. */
+export interface RunCounts {
+  testFiles: number;
+  tests: number;
+  failed: number;
+  skipped: number;
+  exit: number;
+  failures: string[];
+}
+
 /** One timed run of an area's checks. */
 export interface RunTiming {
   /** Wall time from the moment the run held the host's test lock to its exit. */
@@ -33,16 +43,10 @@ export interface RunTiming {
 }
 
 /** The release's own checks of one area, run against its installed tree. */
-export interface AreaRun {
+export interface AreaRun extends RunCounts {
   area: string;
-  testFiles: number;
-  tests: number;
-  failed: number;
-  skipped: number;
-  exit: number;
-  failures: string[];
   cold: RunTiming;
-  warm: RunTiming | null;
+  warm: (RunTiming & RunCounts) | null;
 }
 
 /** How a workflow on the deletion list keeps its proof. */
@@ -96,16 +100,22 @@ function isTiming(value: unknown): value is RunTiming {
   );
 }
 
+function isCounts(value: Record<string, unknown>): boolean {
+  return (
+    ["testFiles", "tests", "failed", "skipped", "exit"].every(
+      (key) => typeof value[key] === "number",
+    ) && isStrings(value.failures)
+  );
+}
+
 function isRun(value: unknown): value is AreaRun {
   return (
     isRecord(value) &&
     typeof value.area === "string" &&
-    ["testFiles", "tests", "failed", "skipped", "exit"].every(
-      (key) => typeof value[key] === "number",
-    ) &&
-    isStrings(value.failures) &&
+    isCounts(value) &&
     isTiming(value.cold) &&
-    (value.warm === null || isTiming(value.warm))
+    (value.warm === null ||
+      (isRecord(value.warm) && isCounts(value.warm) && isTiming(value.warm)))
   );
 }
 
@@ -114,7 +124,9 @@ function isRow(value: unknown): value is ReplayRow {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.deletion === "string" &&
-    (value.disposition === "replayed" || value.disposition === "retired")
+    (value.disposition === "replayed"
+      ? isStrings(value.areas)
+      : value.disposition === "retired" && typeof value.retirement === "string")
   );
 }
 
@@ -136,10 +148,10 @@ export function isReplayRecord(value: unknown): value is ReplayRecord {
 const readJson = (path: string): unknown =>
   existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
 
-/** The deletion list, or the reason it cannot be read; an absent list lists nothing. */
+/** The deletion list, or the reason it cannot be read; the list is required. */
 export function readDeletions(parityDir: string): Deletion[] | string {
   const record = readJson(join(parityDir, DELETIONS_FILE));
-  if (record === undefined) return [];
+  if (record === undefined) return `${DELETIONS_FILE} is missing`;
   return isRecord(record) &&
     Array.isArray(record.deletions) &&
     record.deletions.every(isDeletion)
@@ -205,12 +217,16 @@ export function runAreas(deletions: Deletion[]): string[] {
 const inside = (area: string, parent: string): boolean =>
   area === parent || area.startsWith(`${parent}/`);
 
-const passed = (run: AreaRun): boolean =>
-  run.exit === 0 && run.failed === 0 && run.tests > 0;
+const passed = (run: RunCounts): boolean =>
+  run.exit === 0 && run.failed === 0 && run.tests > run.skipped;
+
+/** Whether the cold run and, when recorded, the warm run each pass. */
+const passes = (run: AreaRun): boolean =>
+  passed(run) && (run.warm === null || passed(run.warm));
 
 /** Whether a passing run covers the area: a run of the area itself or of one containing it. */
 function covered(runs: AreaRun[], area: string): boolean {
-  return runs.some((run) => inside(area, run.area) && passed(run));
+  return runs.some((run) => inside(area, run.area) && passes(run));
 }
 
 function listProblems(
@@ -246,11 +262,27 @@ function lastReplay(
   return { record, tag };
 }
 
-const rowKey = (r: ReplayRow) => `${r.id}\0${r.deletion}\0${r.disposition}`;
+const sameStrings = (
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.length === b.length &&
+    a.every((value, index) => value === b[index]));
+
+/** Whether an archived row is the complete row the deletion list derives. */
+const sameRow = (a: ReplayRow, b: ReplayRow): boolean =>
+  a.id === b.id &&
+  a.deletion === b.deletion &&
+  a.disposition === b.disposition &&
+  sameStrings(a.areas, b.areas) &&
+  a.retirement === b.retirement;
 
 /** A derived row the record does not archive, or a kept one no passing run covers. */
 function rowProblems(record: ReplayRecord, row: ReplayRow): string[] {
-  const archived = record.workflows.some((r) => rowKey(r) === rowKey(row));
+  const archived = record.workflows.some((r) => sameRow(r, row));
   const uncovered =
     row.disposition === "replayed"
       ? (row.areas ?? []).filter((area) => !covered(record.runs, area))

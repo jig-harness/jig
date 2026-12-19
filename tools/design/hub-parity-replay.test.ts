@@ -138,6 +138,46 @@ describe("the archived replay", () => {
     expect(problems(dir).some((p) => p.startsWith("cli:send:"))).toBe(true);
   });
 
+  test("a run with only skipped tests is no proof", () => {
+    const dir = parityCopy();
+    editRecord(dir, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/send");
+      if (run === undefined) throw new Error("no plugin/send run");
+      run.skipped = run.tests;
+    });
+    expect(problems(dir).some((p) => p.startsWith("cli:send:"))).toBe(true);
+  });
+
+  test("a warm run that skipped its checks fails the area's proof", () => {
+    const dir = parityCopy();
+    editRecord(dir, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/worker");
+      if (run === undefined || run.warm === null)
+        throw new Error("no warm plugin/worker run");
+      run.warm.skipped = run.warm.tests;
+    });
+    expect(problems(dir).some((p) => p.startsWith("cli:worker"))).toBe(true);
+  });
+
+  test("a warm run without its own counts is not a replay record", () => {
+    const dir = parityCopy();
+    editRecord(dir, (record) => {
+      const run = record.runs.find((r) => r.area === "plugin/hub");
+      if (run === undefined || run.warm === null)
+        throw new Error("no warm plugin/hub run");
+      delete (run.warm as unknown as Record<string, unknown>).tests;
+    });
+    expect(
+      problems(dir).some((p) => p.includes("is not a replay record")),
+    ).toBe(true);
+  });
+
+  test("the deletion list is required, not read as empty", () => {
+    const dir = parityCopy();
+    rmSync(join(dir, DELETIONS_FILE));
+    expect(problems(dir)).toContain(`${DELETIONS_FILE} is missing`);
+  });
+
   test("a replay of other bytes than the captured release is refused", () => {
     const dir = parityCopy();
     editRecord(dir, (record) => {
@@ -178,5 +218,42 @@ describe("the archived replay", () => {
     expect(problems(dir)).toContain(
       `${DELETIONS_FILE}: #3654 lists cli:nothing, which names no workflow of the inventory`,
     );
+  });
+
+  test("a changed area list or retirement reference no longer matches the record", () => {
+    const areas = parityCopy();
+    editRecord(areas, (record) => {
+      const row = record.workflows.find((w) => w.id === "cli:send");
+      if (row === undefined || row.areas === undefined)
+        throw new Error("no replayed cli:send row");
+      row.areas = ["plugin/send", "plugin/ask"];
+    });
+    expect(
+      problems(areas).some((p) => p.includes("does not list cli:send")),
+    ).toBe(true);
+
+    const retirement = parityCopy();
+    editRecord(retirement, (record) => {
+      const row = record.workflows.find((w) => w.id === "cli:dispatch");
+      if (row === undefined) throw new Error("no cli:dispatch row");
+      row.retirement = "design/hub-protocol/catalog.md#other";
+    });
+    expect(
+      problems(retirement).some((p) =>
+        p.includes("does not list cli:dispatch"),
+      ),
+    ).toBe(true);
+  });
+
+  test("a deletion list that adds an already-replayed area fails the stale row", () => {
+    const dir = parityCopy();
+    editDeletions(dir, (list) => {
+      const deletion = list.find((d) => d.issue === "#3654");
+      if (deletion === undefined) throw new Error("no #3654 deletion");
+      deletion.areas.push("plugin/hub");
+    });
+    expect(
+      problems(dir).some((p) => p.includes("does not list cli:worker")),
+    ).toBe(true);
   });
 });

@@ -6,7 +6,7 @@
   "files": 2489,
   "runner": "bun scripts/test.ts ./<area>/ in the release's own tree, installed outside the checkout",
   "bun": "1.4.4",
-  "installMs": 389,
+  "installMs": 297,
   "runs": [
     {
       "area": "dashboard",
@@ -17,12 +17,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 108826,
+        "wallMs": 103376,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 120725,
+        "testFiles": 78,
+        "tests": 852,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 105656,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -36,12 +42,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 47983,
+        "wallMs": 42667,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 53083,
+        "testFiles": 17,
+        "tests": 135,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 43174,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -55,12 +67,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 736481,
+        "wallMs": 434238,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 692935,
+        "testFiles": 522,
+        "tests": 5727,
+        "failed": 0,
+        "skipped": 5,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 421633,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -74,12 +92,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 16596,
+        "wallMs": 13007,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 14590,
+        "testFiles": 69,
+        "tests": 723,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 13882,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -93,12 +117,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 60026,
+        "wallMs": 51939,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 53998,
+        "testFiles": 18,
+        "tests": 154,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 52099,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -112,12 +142,18 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 12328,
+        "wallMs": 8543,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
       "warm": {
-        "wallMs": 10752,
+        "testFiles": 10,
+        "tests": 136,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 8590,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }

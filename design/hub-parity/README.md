@@ -244,31 +244,38 @@ last captured release. It fetches the release tag into a shallow checkout
 outside the checkout it runs from, refuses it unless its commit and its
 shipped files are the captured record's commit and digest, installs its
 locked dependencies, and runs the release's own test command on each
-listed area, once cold and once warm on the same install. The runs get
-the caller's environment without Jig's session and launch variables
-(`JIG_*` other than the browser's, `DRIVE_PR_*`, `CLAUDE_CODE_*`, `CI`) and
-without Git's repository overrides. It archives each run in
-`replays/<tag>.json`: the counts of files, tests, failures and skips, the
-exit status, the names of the first 20 failing tests, and per run the wall time from
-the moment it held the host's test lock, the time to its first failing
-test (`null` when none failed) and the lock wait. The dashboard's browser
-tests need a Chromium-compatible browser (`JIG_CHROMIUM`); without one
-they are skipped, and the record shows them as skipped.
+listed area, once cold and once warm on the same install. Every setup
+command and every area run has a deadline and ends its whole process tree
+when the deadline expires. The runs get the caller's environment without
+Jig's session and launch variables (`JIG_*` other than the browser's,
+`DRIVE_PR_*`, `CLAUDE_CODE_*`, `CI`) and without Git's repository
+overrides. It archives each run in `replays/<tag>.json`: for the cold run
+and for the warm run each, the counts of files, tests, failures and
+skips, the exit status, the names of the first 20 failing tests, and the
+run's wall time from the moment it held the host's test lock, the time to
+its first failing test (`null` when none failed) and the lock wait. The
+dashboard's browser tests need a Chromium-compatible browser
+(`JIG_CHROMIUM`); the replay sets `JIG_REQUIRE_BROWSER=1`, so a host
+without one fails the dashboard run instead of skipping its browser
+checks, and tests the host's platform cannot run are still recorded as
+skipped.
 
-A kept workflow keeps its proof when a passing run (exit status 0, no
-failure, at least one test) covers each area its deletion lists, by a
-run of that area or of one containing it. A workflow the inventory
-retires needs no run: its retirement row is its record. The parity check
-fails when a listed prefix names no workflow, when a listed workflow is
-installed by no captured release (dispatcher actions excepted), when the
-record is missing, replays other bytes than the last captured release,
-lacks a run of a listed area or does not list a workflow as the deletion
-list derives it, and when a kept workflow is left without a passing run.
-`--check` reports the same without running anything. An area deletion
-that drops a check cites the record, or the workflow's retirement row,
-for each workflow it affects. The record belongs to the last captured
-release, so capturing a later release fails the parity check until the
-replay runs against it.
+A kept workflow keeps its proof when a passing cold run and, when
+recorded, a passing warm run (exit status 0, no failure, at least one
+executed test) cover each area its deletion lists, by a run of that area
+or of one containing it. A workflow the inventory retires needs no run:
+its retirement row is its record. The parity check fails when the
+deletion list is missing, when a listed prefix names no workflow, when a
+listed workflow is installed by no captured release (dispatcher actions
+excepted), when the record is missing, replays other bytes than the last
+captured release, lacks a run of a listed area or does not list a
+workflow as the deletion list derives it (its id, deletion, disposition
+and areas or retirement), and when a kept workflow is left without a
+passing run. `--check` reports the same without running anything. An
+area deletion that drops a check cites the record, or the workflow's
+retirement row, for each workflow it affects. The record belongs to the
+last captured release, so capturing a later release fails the parity
+check until the replay runs against it.
 
 ## Review cases
 

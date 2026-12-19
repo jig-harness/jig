@@ -15,6 +15,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { isShipped } from "../../plugin/artifact.ts";
+import {
+  readBounded,
+  readWithin,
+  spawnRooted,
+} from "../../../lib/tree-root.ts";
 import { withoutLeakyGitEnv } from "../../../plugin/shared/guarded-git-spawn.ts";
 import { loadReleases, type ReleaseRecord, readInventory } from "./baseline.ts";
 import { treeDigest } from "./release.ts";
@@ -32,6 +37,8 @@ import {
 
 /** The release's own test command; the area follows it. */
 const RUNNER = ["bun", "scripts/test.ts"];
+/** How long one setup command may run before its process tree is ended. */
+const SETUP_TIMEOUT_SEC = 1800;
 /** How many failing test names a run archives. */
 const FAILURES_KEPT = 20;
 /** Environment a dispatched or driven session sets that must not reach the release's tests. */
@@ -53,16 +60,46 @@ export interface ReplayOptions {
   log: (line: string) => void;
 }
 
-function spawnOk(cmd: string[], cwd: string, what: string): string {
-  const result = Bun.spawnSync(cmd, {
+export async function spawnOk(
+  cmd: string[],
+  cwd: string,
+  what: string,
+  timeoutSec = SETUP_TIMEOUT_SEC,
+): Promise<string> {
+  const tree = spawnRooted(cmd, {
     cwd,
     env: withoutLeakyGitEnv(),
     stdout: "pipe",
     stderr: "pipe",
+    timeoutSec,
   });
-  if (result.exitCode !== 0)
-    throw new ReplayError(`${what}: ${result.stderr.toString().trim()}`);
-  return result.stdout.toString().trim();
+  const output = Promise.all([
+    readBounded(tree.child.stdout, tree.ended),
+    readBounded(tree.child.stderr, tree.ended),
+  ]);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  const [stdout, stderr] = await output;
+  const gone = await tree.rootExited();
+  const cleanup = tree.cleanupError();
+  tree.release();
+  const failed =
+    tree.timedOut() ||
+    !end.reported ||
+    !gone ||
+    cleanup !== undefined ||
+    !stdout.complete ||
+    !stderr.complete ||
+    end.code !== 0;
+  if (failed) {
+    const reason =
+      cleanup ??
+      (tree.timedOut()
+        ? `timed out after ${timeoutSec}s`
+        : end.startError?.message || stderr.text.trim() || `exit ${end.code}`);
+    throw new ReplayError(`${what}: ${reason}`);
+  }
+  return stdout.text.trim();
 }
 
 /** A fresh directory outside the checkout. */
@@ -78,17 +115,29 @@ function outsideDir(repo: string, prefix: string): string {
  * release's own checks run in a checkout, as its CI ran them, and some refuse
  * or read what a checkout holds.
  */
-function checkoutTag(root: string, repo: string, record: ReleaseRecord): void {
-  spawnOk(["git", "init", "-q"], root, "git init");
+async function checkoutTag(
+  root: string,
+  repo: string,
+  record: ReleaseRecord,
+): Promise<void> {
+  await spawnOk(["git", "init", "-q"], root, "git init");
   const ref = `refs/tags/${record.tag}`;
   const fetch = ["git", "fetch", "-q", "--depth", "1", "--no-tags"];
-  spawnOk([...fetch, `file://${repo}`, ref], root, `git fetch ${record.tag}`);
-  spawnOk(
+  await spawnOk(
+    [...fetch, `file://${repo}`, ref],
+    root,
+    `git fetch ${record.tag}`,
+  );
+  await spawnOk(
     ["git", "checkout", "-q", "--detach", "FETCH_HEAD"],
     root,
     "git checkout",
   );
-  const head = spawnOk(["git", "rev-parse", "HEAD"], root, "git rev-parse");
+  const head = await spawnOk(
+    ["git", "rev-parse", "HEAD"],
+    root,
+    "git rev-parse",
+  );
   if (head !== record.commit)
     throw new ReplayError(
       `${record.tag}: the checked-out commit is not the captured ${record.commit}`,
@@ -104,17 +153,17 @@ function verifyShipped(root: string, record: ReleaseRecord): void {
 }
 
 /** The release's whole tree, outside the checkout, with its dependencies installed. */
-function install(
+async function install(
   repo: string,
   record: ReleaseRecord,
-): { root: string; installMs: number } {
+): Promise<{ root: string; installMs: number }> {
   const root = outsideDir(repo, "jig-hub-replay-");
   try {
-    checkoutTag(root, repo, record);
+    await checkoutTag(root, repo, record);
     verifyShipped(root, record);
     const started = performance.now();
     const args = ["bun", "install", "--frozen-lockfile", "--ignore-scripts"];
-    spawnOk(args, root, "bun install");
+    await spawnOk(args, root, "bun install");
     return { root, installMs: Math.round(performance.now() - started) };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
@@ -129,6 +178,7 @@ function sessionFreeEnv(cache: string): Record<string, string> {
   );
   return {
     ...Object.fromEntries(kept),
+    JIG_REQUIRE_BROWSER: "1",
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
   };
 }
@@ -163,17 +213,21 @@ class RunWatch {
       this.failures.push(failed[1] ?? "");
   }
 
-  async read(stream: ReadableStream<Uint8Array>): Promise<void> {
+  async read(
+    stream: ReadableStream<Uint8Array>,
+    ended: Promise<unknown>,
+  ): Promise<boolean> {
     const decoder = new TextDecoder();
     let pending = "";
-    for await (const chunk of stream) {
+    const complete = await readWithin(stream, ended, (chunk) => {
       const lines = (pending + decoder.decode(chunk, { stream: true })).split(
         "\n",
       );
       pending = lines.pop() ?? "";
       for (const line of lines) this.line(line);
-    }
+    });
     this.line(pending + decoder.decode());
+    return complete;
   }
 
   timing(ended: number): RunTiming {
@@ -187,27 +241,42 @@ class RunWatch {
   }
 }
 
-type TimedRun = Omit<AreaRun, "cold" | "warm"> & { timing: RunTiming };
+export type TimedRun = Omit<AreaRun, "cold" | "warm"> & {
+  timing: RunTiming;
+};
 
 /** One run of an area's checks, timed from the moment it held the host's test lock. */
-async function runArea(
+export async function runArea(
   root: string,
   area: string,
   env: Record<string, string>,
   timeoutMs: number,
 ): Promise<TimedRun> {
   const watch = new RunWatch();
-  const child = Bun.spawn([...RUNNER, `./${area}/`], {
+  const tree = spawnRooted([...RUNNER, `./${area}/`], {
     cwd: root,
     env,
     stdout: "pipe",
     stderr: "pipe",
-    stdin: "ignore",
+    timeoutSec: timeoutMs / 1000,
   });
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-  await Promise.all([watch.read(child.stdout), watch.read(child.stderr)]);
-  const exit = await child.exited;
-  clearTimeout(timer);
+  const output = Promise.all([
+    watch.read(tree.child.stdout, tree.ended),
+    watch.read(tree.child.stderr, tree.ended),
+  ]);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  const [stdoutRead, stderrRead] = await output;
+  const gone = await tree.rootExited();
+  const cleanup = tree.cleanupError();
+  tree.release();
+  const failed =
+    tree.timedOut() ||
+    !end.reported ||
+    !gone ||
+    cleanup !== undefined ||
+    !stdoutRead ||
+    !stderrRead;
   const ran = lastMatch(watch.output, /Ran (\d+) tests? across (\d+) files?/);
   return {
     area,
@@ -215,7 +284,7 @@ async function runArea(
     tests: Number(ran?.[1] ?? 0),
     failed: count(watch.output, "fail"),
     skipped: count(watch.output, "skip"),
-    exit,
+    exit: failed ? -1 : end.code,
     failures: watch.failures,
     timing: watch.timing(performance.now()),
   };
@@ -238,14 +307,19 @@ function target(parityDir: string): {
   return { deletions, captured };
 }
 
-/** Fold a warm run into its cold one: its timing, and any failure it adds. */
+/** Record a warm run's own counts and timing beside its cold run's. */
 function withWarm(run: AreaRun, again: TimedRun): AreaRun {
   return {
     ...run,
-    exit: run.exit || again.exit,
-    failed: Math.max(run.failed, again.failed),
-    failures: [...new Set([...run.failures, ...again.failures])],
-    warm: again.timing,
+    warm: {
+      testFiles: again.testFiles,
+      tests: again.tests,
+      failed: again.failed,
+      skipped: again.skipped,
+      exit: again.exit,
+      failures: again.failures,
+      ...again.timing,
+    },
   };
 }
 
@@ -301,7 +375,7 @@ export async function replayRelease(
   const cache = outsideDir(repo, "jig-hub-replay-cache-");
   let root: string | null = null;
   try {
-    const installed = install(repo, captured);
+    const installed = await install(repo, captured);
     root = installed.root;
     const tree = installed.root;
     const missing = areas.filter((area) => !existsSync(join(tree, area)));
