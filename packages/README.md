@@ -54,6 +54,13 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
+- Relay sends a person's answer or assignment from the browser straight to
+  GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
+  `app/src/github.ts` is its only door there, and `relay.html`'s content
+  security policy allows no other outside address. Serve the page over HTTPS,
+  or from loopback on a desktop, or it sends nothing. The app writes the answer
+  record itself, since a package cannot import `plugin/`;
+  `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
   proof mapping is the obligation `dispatcher.route-work-order` in
   `boundaries.json`, and its replay is `replay/route-work-order.test.ts`.
