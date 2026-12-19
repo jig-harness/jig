@@ -1,5 +1,5 @@
 /**
- * The answer `jig send` writes: its text is checked as one line within its
+ * The answer record's text is checked as one line within its
  * limit, the comment carries the record envelope in its own marker, and the
  * re-arm's rule for a person's answer reads it as one while it still refuses
  * every comment with any other hidden marker, a damaged record among them.
@@ -19,7 +19,6 @@ import {
   ANSWER_TEXT_MAX,
   answerComment,
   structuredAnswerText,
-  answerKeyFault,
   answerTextFault,
   withoutAnswerRecord,
 } from "../scripts/lib/answer-comment.ts";
@@ -51,10 +50,6 @@ describe("answerTextFault", () => {
     expect(answerTextFault("y".repeat(ANSWER_TEXT_MAX + 1))).toContain(
       `past the ${ANSWER_TEXT_MAX}`,
     );
-    expect(answerKeyFault("PRRT_k1")).toBeNull();
-    expect(answerKeyFault("two words")).toContain("without spaces");
-    expect(answerKeyFault("a\u007fb")).toContain("cannot be written");
-    expect(answerKeyFault("a\u202eb")).toContain("cannot be written");
   });
 });
 
@@ -214,7 +209,7 @@ describe("the answers the dashboard's Send writes from a browser", () => {
     AT,
   );
 
-  it("are one comment per decision, each the record jig send writes, naming the browser as its host", () => {
+  it("are one comment per decision, each naming the browser as its host", () => {
     expect(comments.map((c) => c.key)).toEqual(["F_k1", "F_k2"]);
     const [first, other] = comments;
     expect(first?.body.split("\n").slice(0, 2)).toEqual([

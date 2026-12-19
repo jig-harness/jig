@@ -1,12 +1,12 @@
 /**
- * Read-only inspection of `jig worker`'s slot leases, shared by `jig worker`
- * and the dispatcher.
+ * Read-only inspection of legacy isolated-brief slot leases, shared by the
+ * earlier runner and the dispatcher.
  *
  * A worker records its slot as a lease file under
  * `<stateDir>/leases/<lease-id>.json`, judged here with `liveness.ts`
  * (`isAliveSync`) so a crashed worker's lease never holds its slot while
  * foreign or unverifiable leases stay counted (fail closed). Nothing here
- * reaps a lease or writes anything: `jig worker` does that under its leases
+ * reaps a lease or writes anything: the earlier runner did that under its leases
  * lock (`worker/leases.ts`), and the dispatcher only counts what is active.
  */
 import { readFileSync } from "node:fs";
@@ -40,7 +40,7 @@ export type WorkerLeaseInspection =
   | { kind: "empty" }
   | { kind: "unreadable"; reason: string };
 
-/** Root directory for transient `jig worker` state outside any repository checkout. */
+/** Root directory for transient isolated-brief state outside any repository checkout. */
 export function defaultWorkerStateRoot(): string {
   return join(homedir(), ".local", "state", "jig", "workers");
 }

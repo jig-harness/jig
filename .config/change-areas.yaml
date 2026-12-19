@@ -836,7 +836,27 @@ areas:
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
-    paths: ["formal/**", "tools/formal/**"]
+    # The hosted Hub's model checker also reads the verification chapter and
+    # the protocol catalogs and matrix, and runs on the shared helpers below,
+    # so a change to any of those runs it.
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
+      - "tools/packages/child.ts"
+      - "lib/tree-root.ts"
+      - "lib/bounded-shell.ts"
+      - "lib/findings.ts"
+      - "lib/record.ts"
+      - "lib/cli.ts"
+      - "plugin/shared/time.ts"
+      - "plugin/shared/guarded-git-spawn.ts"
+      - "plugin/shared/guards.ts"
+      - "plugin/shared/outcome.ts"
+      - "plugin/shared/errors.ts"
+      - "plugin/shared/log.ts"
+      - "plugin/shared/dropped.ts"
     workspace: []
     impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none
@@ -869,8 +889,8 @@ areas:
     # tables, the pull-request label projection, the table of commands a
     # repository supplies, the records registry, the record envelope's codec,
     # the follow-up marker's tables, the forge claims' tables and shapes, the
-    # rule matcher's tables, the stations an address names, the verbs of
-    # `jig send`, the issue facets' closed lists, the tables of a decision
+    # rule matcher's tables, the stations an address names, the issue
+    # facets' closed lists, the tables of a decision
     # waiting for a person and its answers, and the steward records' tables
     # and shapes, and its base comparison
     # reads change notes through the changelog skill's scripts.
@@ -953,7 +973,6 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/shared/send-verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"

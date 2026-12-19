@@ -304,11 +304,18 @@ async function typecheck(
   cwd: string,
   pkg: PackageInfo,
 ): Promise<Outcome> {
-  const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
   const done = await run(
-    [process.execPath, tsc, "-p", ".", "--noEmit", "--listFiles"],
+    [
+      process.execPath,
+      "check",
+      "-p",
+      ".",
+      "--noEmit",
+      "--listFiles",
+      "--no-pretty",
+    ],
     cwd,
-    "tsc",
+    "bun check",
   );
   const windows = process.platform === "win32";
   const mine = ownFiles(done.output, cwd, windows).length;

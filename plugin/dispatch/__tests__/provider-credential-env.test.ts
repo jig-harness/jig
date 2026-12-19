@@ -8,7 +8,7 @@ import {
   credentialOnlyVariables,
   namedVariables,
   withheldNames,
-} from "../lib/credential-env.ts";
+} from "../../shared/machine-file/credential-env.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { resolveCredential } from "../lib/provider-credential.ts";
 import { endLaunch, supervisorEnvironment } from "../lib/provider-launch.ts";

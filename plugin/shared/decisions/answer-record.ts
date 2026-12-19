@@ -1,7 +1,6 @@
 /**
  * A person's answer to a parked question as one pull-request comment, the
- * `drive-answer` record, written by `jig send … answer` and by the dispatch
- * dashboard's Send alike:
+ * `drive-answer` record, written on the forge:
  *
  *   answer <key>: <text>
  *   note <key>: <note>
@@ -18,9 +17,8 @@
  * record then carries the digest (`decision`) and the option chosen and its
  * form (`choice`) as payload fields. The record stays at version 1: a reader
  * that does not know a payload field ignores it. The hidden marker holds the
- * record envelope, which names the writer: `jig send` names its login and
- * its host (as a digest, like every record on the forge), the dashboard's
- * Send its login and `BROWSER_HOST`. A comment carrying any other hidden
+ * record envelope, which names the writer's login and host (as a digest,
+ * like every record on the forge). A comment carrying any other hidden
  * marker is a script's and never a person's answer; this record is the one
  * marker an answer may carry, so the readers take it out
  * (`withoutAnswerRecord`) before they apply that rule and before they hand
@@ -31,12 +29,6 @@
  * agrees with its answer line, which is how a person who shares that identity
  * answers. On a tracker other than the forge the same record sits on the
  * item's comment, with no pull request in it.
- *
- * An answer the dashboard's act route sent (`jig send` run with
- * `JIG_SEND_VIA=hub`) carries the payload field `via: "hub"`. It says how
- * the answer reached `jig send`, and it is never proof that a person gave
- * it: no reader in Jig takes such an answer as an attested class's answer
- * (GLOSSARY.md, "Attested class").
  *
  * One comment answers one key, so a card of several decisions is sent as
  * one comment per decision (`cardAnswerComments`).
@@ -134,7 +126,7 @@ export function answerRecordStart(body: string): number {
   return body.indexOf(ANSWER_OPEN);
 }
 
-/** What the record of an answer `jig send` wrote says. */
+/** What the record of an answer says. */
 export interface SentAnswer {
   /** The decision's key, as the record's key names it. */
   key: string;
@@ -198,9 +190,9 @@ function cardAnswerParts(
 }
 
 /**
- * One comment per decision a card answers, each the `drive-answer` record
- * `jig send` writes for its key: the answer line (and a pick's note line)
- * the card's Copy takes for that decision, then the record.
+ * One comment per decision a card answers: the answer line (and a pick's
+ * note line) the card's Copy takes for that decision, then its
+ * `drive-answer` record.
  */
 export function cardAnswerComments(
   answers: ReadonlyArray<{ key: string; digest?: string; answer: CardAnswer }>,
