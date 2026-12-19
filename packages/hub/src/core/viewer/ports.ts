@@ -92,7 +92,10 @@ export interface ViewerTokenTransaction {
 
 export interface ViewerTokenDirectory {
   /** One consistent directory read, indexed by hash and restricted to viewer credentials. */
-  find(hash: string): Awaitable<
+  find(
+    hash: string,
+    signal: AbortSignal,
+  ): Awaitable<
     ViewerResult<{
       token: ViewerTokenRecord;
       grant: LiveViewerGrant;
@@ -103,6 +106,7 @@ export interface ViewerTokenDirectory {
   >;
   read<T>(
     principalId: string,
+    signal: AbortSignal,
     read: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
   ): Promise<ViewerResult<T>>;
   /** Subscribe before rechecking authorization so a held poll cannot miss a withdrawal. */

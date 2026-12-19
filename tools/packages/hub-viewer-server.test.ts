@@ -144,7 +144,7 @@ async function viewerDirectory(options: {
     };
   };
   const directory: ViewerTokenDirectory = {
-    find(hash) {
+    find(hash, _signal) {
       const token = [...records.values()].find(
         (record) => record.secretHash === hash,
       );
@@ -161,7 +161,7 @@ async function viewerDirectory(options: {
         subscribers.delete(callback);
       };
     },
-    async read(id, read) {
+    async read(id, _signal, read) {
       const grant = grants.get(id);
       return grant
         ? read(transaction(grant))
@@ -204,11 +204,27 @@ async function viewerDirectory(options: {
   };
 }
 
+async function waitUntil(
+  condition: () => boolean,
+  timeoutMs = 2_000,
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (!condition()) {
+    if (performance.now() >= deadline)
+      throw new Error("Condition was not met before the deadline.");
+    await Bun.sleep(1);
+  }
+}
+
 async function openFixture(
   options: {
     dropAppendConfirmation?: boolean;
     cliRepositories?: string[];
     initialRepositories?: string[];
+    pauseFailures?: number;
+    holdChanges?: { entered: () => void; proceed: Promise<void> };
+    changesFailure?: { entered: () => void; failure: Promise<unknown> };
+    onDefect?: (event: { traceId: string; category: string }) => void;
   } = {},
 ) {
   const path = mkdtempSync(join(tmpdir(), "jig-viewer-store-"));
@@ -235,6 +251,8 @@ async function openFixture(
   );
   const entries: RecoveryEntry[] = [];
   let paused = false;
+  let pauseFailures = options.pauseFailures ?? 0;
+  let pauseCalls = 0;
   const recovery: RecoveryLogPort = {
     async append(entry) {
       expect(
@@ -304,6 +322,11 @@ async function openFixture(
       },
       applyControl: () => applyControl(db),
       pause: () => {
+        pauseCalls++;
+        if (pauseFailures > 0) {
+          pauseFailures--;
+          throw new Error("The shared pause could not be established.");
+        }
         paused = true;
       },
     });
@@ -345,6 +368,20 @@ async function openFixture(
     "thread.get": readNotFound,
     "host.capacity": readNotFound,
     async "viewer.changes"(_payload, { signal }) {
+      if (options.holdChanges !== undefined) {
+        options.holdChanges.entered();
+        await options.holdChanges.proceed;
+        return succeed({
+          cursor: "held-cursor",
+          streamSeq: 13,
+          updates: [],
+          removals: [],
+        });
+      }
+      if (options.changesFailure !== undefined) {
+        options.changesFailure.entered();
+        await options.changesFailure.failure;
+      }
       await new Promise<void>((resolve) => {
         signal.addEventListener(
           "abort",
@@ -364,7 +401,7 @@ async function openFixture(
       });
     },
   };
-  const handler = (db: Database) =>
+  const handler = (db: Database, onDefect = options.onDefect) =>
     createPrivateViewerFeed({
       instanceId: "hub",
       directory,
@@ -372,6 +409,7 @@ async function openFixture(
       projection,
       requests: workStore(db),
       nowMs: () => now,
+      ...(onDefect === undefined ? {} : { onDefect }),
       async browserTokenSession(request, write) {
         if (
           write &&
@@ -399,6 +437,7 @@ async function openFixture(
     holdNextWrite,
     replaceRepositories,
     handler,
+    pauseCalls: () => pauseCalls,
     restore(entry: RecoveryEntry) {
       const recovered = applyRecoveredViewerRequest(database, entry, () =>
         applyControl(database),
@@ -812,6 +851,146 @@ test("an uncertain append pauses admission and a verified replay restores the or
   } finally {
     if (restarted) await restarted.stop(true);
     await server.stop(true);
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("a failed shared pause keeps admission closed and retries the transition", async () => {
+  const { path, database, handler, entries, pauseCalls } = await openFixture({
+    dropAppendConfirmation: true,
+    pauseFailures: 1,
+  });
+  const fetch = handler(database);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await fetch(
+        new Request("https://viewer.invalid/feed/requests/retry", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${tokens.cli}`,
+          },
+          body: JSON.stringify(frame("work.retry", retry)),
+        }),
+      );
+      expect(result.status).toBe(503);
+      expect(await result.json()).toMatchObject({
+        payload: { code: "recovery-paused" },
+      });
+    }
+    expect(entries).toHaveLength(1);
+    expect(pauseCalls()).toBe(2);
+  } finally {
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("a late failure from abandoned viewer work reaches the defect callback", async () => {
+  const entered = Promise.withResolvers<void>();
+  const failure = Promise.withResolvers<never>();
+  const defects: { traceId: string; category: string }[] = [];
+  const { path, database, handler } = await openFixture({
+    changesFailure: {
+      entered: () => entered.resolve(),
+      failure: failure.promise,
+    },
+    onDefect: (event) => defects.push(event),
+  });
+  const fetch = handler(database);
+  try {
+    const controller = new AbortController();
+    const pending = fetch(
+      new Request("https://viewer.invalid/feed/changes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${tokens.cli}`,
+        },
+        body: JSON.stringify(
+          frame("viewer.changes", { cursor: "cursor", waitMs: 30_000 }),
+        ),
+        signal: controller.signal,
+      }),
+    );
+    await entered.promise;
+    controller.abort();
+    const response = await pending;
+    expect(response.status).toBe(504);
+    failure.reject(new Error("late local failure"));
+    await waitUntil(() => defects.length === 1);
+    expect(defects[0]).toEqual({
+      traceId: expect.any(String),
+      category: "unknown",
+    });
+  } finally {
+    failure.reject(new Error("test cleanup"));
+    database.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("admission stays accounted until abandoned viewer work settles", async () => {
+  let entered = 0;
+  const allEntered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const { path, database, handler } = await openFixture({
+    holdChanges: {
+      entered: () => {
+        entered++;
+        if (entered === 128) allEntered.resolve();
+      },
+      proceed: proceed.promise,
+    },
+  });
+  const fetch = handler(database);
+  const changes = (signal?: AbortSignal) =>
+    fetch(
+      new Request("https://viewer.invalid/feed/changes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${tokens.cli}`,
+        },
+        body: JSON.stringify(
+          frame("viewer.changes", { cursor: "cursor", waitMs: 30_000 }),
+        ),
+        ...(signal === undefined ? {} : { signal }),
+      }),
+    );
+  try {
+    const controllers: AbortController[] = [];
+    const pending: Promise<Response>[] = [];
+    for (let index = 0; index < 128; index++) {
+      const controller = new AbortController();
+      controllers.push(controller);
+      pending.push(changes(controller.signal));
+    }
+    await allEntered.promise;
+    for (const controller of controllers) controller.abort();
+    for (const response of pending) expect((await response).status).toBe(504);
+    const blocked = await changes();
+    expect(blocked.status).toBe(503);
+    expect(await blocked.json()).toMatchObject({
+      payload: { code: "hub-busy" },
+    });
+    proceed.resolve();
+    const deadline = performance.now() + 2_000;
+    for (;;) {
+      const retried = await changes();
+      if (retried.status !== 503) {
+        expect(retried.status).toBe(200);
+        break;
+      }
+      if (performance.now() >= deadline)
+        throw new Error(
+          "Admission permit was not released after work settled.",
+        );
+      await Bun.sleep(1);
+    }
+  } finally {
+    proceed.resolve();
     database.close();
     rmSync(path, { recursive: true, force: true });
   }

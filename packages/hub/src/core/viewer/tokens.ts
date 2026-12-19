@@ -373,8 +373,9 @@ export function createViewerTokens(
     list(
       actor: TokenActor,
       payload: ViewerTokenListRequest["payload"],
+      signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenListReply["payload"]>> {
-      return directory.read(ownerOf(actor), async (transaction) => {
+      return directory.read(ownerOf(actor), signal, async (transaction) => {
         const now = nowMs();
         const current = currentActor(actor, transaction, now);
         if (!current.ok) return current;

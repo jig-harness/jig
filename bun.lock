@@ -44,6 +44,9 @@
     "packages/harness": {
       "name": "@jig/harness",
       "version": "0.0.0",
+      "bin": {
+        "jig": "./src/main.ts",
+      },
       "dependencies": {
         "@jig/protocol": "workspace:*",
       },

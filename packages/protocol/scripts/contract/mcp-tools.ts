@@ -9,6 +9,7 @@ function selfContained(
   documents: ReadonlyMap<string, CompiledDocument>,
 ): Json {
   const defs: Json = {};
+  const pending = new Set<string>();
 
   function rewrite(value: unknown, from: string): unknown {
     if (Array.isArray(value)) return value.map((child) => rewrite(child, from));
@@ -28,9 +29,10 @@ function selfContained(
             `MCP schema reference ${child} from ${from} is not defined`,
           );
         // Definition names are globally unique (checked by the contract generator).
-        if (!Object.hasOwn(defs, name)) {
-          defs[name] = null;
+        if (!Object.hasOwn(defs, name) && !pending.has(name)) {
+          pending.add(name);
           defs[name] = rewrite(definition, target);
+          pending.delete(name);
         }
         return [field, `#/$defs/${name}`];
       }),

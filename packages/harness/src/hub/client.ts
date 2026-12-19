@@ -213,9 +213,10 @@ export function connectHub(
     const deadline = AbortSignal.timeout(viewerDeadlineMs(route));
     const requestSignal = AbortSignal.any([signal, deadline]);
     const started = performance.now();
+    const { method, path, body } = written.wire;
+    let response: Response;
     try {
-      const { method, path, body } = written.wire;
-      const response = await fetch(new URL(path, url), {
+      response = await fetch(new URL(path, url), {
         method,
         ...(body ? { body } : {}),
         headers: {
@@ -229,7 +230,13 @@ export function connectHub(
         redirect: "error",
         signal: requestSignal,
       });
-      const requestId = isJsonObject(request) ? request.id : undefined;
+    } catch {
+      return requestSignal.aborted
+        ? failure("deadline-passed", "The Hub request reached its deadline.")
+        : failure("dependency-unavailable", "The Hub connection failed.");
+    }
+    const requestId = isJsonObject(request) ? request.id : undefined;
+    try {
       return await decodeReply(
         route,
         response,
@@ -240,9 +247,9 @@ export function connectHub(
         requestSignal,
       );
     } catch {
-      return deadline.aborted
+      return requestSignal.aborted
         ? failure("deadline-passed", "The Hub request reached its deadline.")
-        : failure("dependency-unavailable", "The Hub connection failed.");
+        : failure("internal-defect", "The Hub reply could not be processed.");
     }
   }
 

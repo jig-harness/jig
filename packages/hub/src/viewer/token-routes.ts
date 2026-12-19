@@ -22,7 +22,7 @@ function outcome(
   signal: AbortSignal,
 ): Promise<ViewerResult<object>> {
   if (request.kind === "viewer.token.list")
-    return tokens.list(actor, request.payload);
+    return tokens.list(actor, request.payload, signal);
   if (request.kind === "viewer.token.revoke")
     return tokens.revoke(actor, request.payload, signal);
   if (!("session" in actor))

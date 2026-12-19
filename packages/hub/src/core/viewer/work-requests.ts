@@ -6,7 +6,7 @@ import type {
   WorkRetryRequest,
   WorkStopRequest,
 } from "@jig/protocol/contract";
-import { sha256 } from "./authority.ts";
+import { compareStrings, sha256 } from "./authority.ts";
 import {
   type Awaitable,
   refuse,
@@ -99,7 +99,7 @@ export const canonicalWorkArguments = (
     payload,
     Object.keys(payload)
       .filter((key) => key !== "idempotencyKey")
-      .sort(),
+      .sort(compareStrings),
   );
 
 function precondition(request: WorkRequest, work: ScopedWork, now: number) {

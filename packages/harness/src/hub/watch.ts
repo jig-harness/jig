@@ -26,6 +26,25 @@ const RECONNECT_CODES = new Set([
   "hub-busy",
   "rate-limited",
 ]);
+const MAX_RECONNECT_RETRIES = 8;
+const MIN_RECONNECT_MS = 250;
+const MAX_RECONNECT_MS = 10_000;
+
+/**
+ * Returns the next reconnect delay. The delay stays positive and below the
+ * maximum backoff, and an undefined result means the retry budget is spent.
+ */
+export function reconnectDelay(
+  retries: number,
+  random: () => number = Math.random,
+): number | undefined {
+  if (retries >= MAX_RECONNECT_RETRIES) return undefined;
+  const ceiling = Math.min(
+    MAX_RECONNECT_MS,
+    MIN_RECONNECT_MS * 2 ** Math.min(retries, 6),
+  );
+  return MIN_RECONNECT_MS + random() * (ceiling - MIN_RECONNECT_MS);
+}
 
 type Grant = Pick<
   ViewerHelloReply["payload"],
@@ -234,8 +253,8 @@ async function recoverPoll(
   }
   if (!RECONNECT_CODES.has(code) || performance.now() >= watch.expiresAt)
     throw error;
-  const backoff =
-    Math.random() * Math.min(10_000, 250 * 2 ** Math.min(retries, 6));
+  const backoff = reconnectDelay(retries);
+  if (backoff === undefined) throw error;
   const wait = Math.max(backoff, retryMs ?? 0);
   await delay(
     Math.min(wait, Math.max(0, watch.expiresAt - performance.now())),

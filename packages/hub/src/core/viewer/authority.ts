@@ -30,8 +30,11 @@ function tokenCredential(authorization: string | null): string | undefined {
   return raw && TOKEN.test(raw) ? raw : undefined;
 }
 
+export const compareStrings = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 export const uniqueSorted = <T extends string>(values: readonly T[]): T[] =>
-  [...new Set(values)].sort();
+  [...new Set(values)].sort(compareStrings);
 
 export const intersect = <T extends string>(
   left: readonly T[],
@@ -125,8 +128,9 @@ export function createViewerAuthority(
   async function resolveHash(
     tokenHash: string,
     audience: ViewerAudience,
+    signal: AbortSignal,
   ): Promise<ViewerResult<BearerViewerAccess>> {
-    const found = await directory.find(tokenHash);
+    const found = await directory.find(tokenHash, signal);
     if (!found.ok) return found;
     const { token, grant } = found.value;
     if (token.secretHash !== tokenHash)
@@ -192,6 +196,7 @@ export function createViewerAuthority(
     async authorize(
       header: string | null,
       audience: ViewerAudience,
+      signal: AbortSignal,
     ): Promise<ViewerResult<BearerViewerAccess>> {
       const credential = tokenCredential(header);
       if (credential === undefined)
@@ -199,12 +204,17 @@ export function createViewerAuthority(
           "unauthorized",
           "A scoped viewer bearer token is required.",
         );
-      return resolveHash(await sha256(credential), audience);
+      return resolveHash(await sha256(credential), audience, signal);
     },
     async recheck(
       previous: BearerViewerAccess,
+      signal: AbortSignal,
     ): Promise<ViewerResult<AccessCheck>> {
-      const current = await resolveHash(previous.tokenHash, previous.audience);
+      const current = await resolveHash(
+        previous.tokenHash,
+        previous.audience,
+        signal,
+      );
       if (!current.ok) return current;
       const access = current.value;
       if (!sameCredential(previous, access))

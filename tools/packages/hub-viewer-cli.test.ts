@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { cliRequest } from "../../packages/harness/src/hub/arguments.ts";
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
+import { reconnectDelay } from "../../packages/harness/src/hub/watch.ts";
 import type {
   ViewerBatchReply,
   ViewerHelloReply,
@@ -304,4 +305,48 @@ test("watch reloads an expired cursor and withholds an interrupted split batch o
     await server.stop(true);
     await rm(directory, { force: true, recursive: true });
   }
+});
+
+test("a cancelled Hub call keeps cancellation separate from transport failure", async () => {
+  const server = fixture(() =>
+    Response.json(
+      frame("error", { code: "hub-busy", reason: "busy" }, "response"),
+    ),
+  );
+  try {
+    const controller = new AbortController();
+    const connection = connectHub(
+      { JIG_HUB_URL: server.url.origin, JIG_HUB_TOKEN: "fixture-token" },
+      controller.signal,
+    );
+    expect("client" in connection).toBe(true);
+    if (!("client" in connection)) return;
+    expect((await connection.client.hello()).ok).toBe(true);
+    controller.abort();
+    const result = await connection.client.call(
+      "viewer.changes",
+      cliRequest("viewer.changes", { cursor: "start-cursor", waitMs: 30_000 }),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { payload: { code: "deadline-passed" } },
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("reconnect delays stay positive and bounded in attempts", () => {
+  let retries = 0;
+  for (;;) {
+    const low = reconnectDelay(retries, () => 0);
+    if (low === undefined) break;
+    expect(low).toBeGreaterThanOrEqual(250);
+    const high = reconnectDelay(retries, () => 1);
+    expect(high).toBeLessThanOrEqual(10_000);
+    expect(high).toBeGreaterThanOrEqual(low);
+    retries++;
+    expect(retries).toBeLessThan(100);
+  }
+  expect(retries).toBeGreaterThan(0);
 });

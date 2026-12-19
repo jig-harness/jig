@@ -314,12 +314,14 @@ export function createSqliteViewerWorkStore(
 ): ViewerWorkStore {
   const { database, recovery, withWriters, readWork, applyControl, nowMs } =
     options;
-  let paused = false;
+  let halted = false;
+  let sharedPaused = false;
   const pause = () => {
-    if (!paused) {
-      paused = true;
+    halted = true;
+    if (!sharedPaused) {
       try {
         options.pause();
+        sharedPaused = true;
       } catch (error) {
         reportDiagnostic(options.onDiagnostic, {
           phase: "transaction",
@@ -346,7 +348,7 @@ export function createSqliteViewerWorkStore(
   return {
     async write(access, signal, decide) {
       return withWriters(signal, async () => {
-        if (paused) return pauseFailure();
+        if (halted) return pause();
         if (signal.aborted)
           return refuse(
             "deadline-passed",
@@ -401,7 +403,7 @@ export function createSqliteViewerWorkStore(
           };
           const current = writeAccess(options, access);
           const result = current.ok ? await decide(transaction) : current;
-          if (result.ok && !paused) {
+          if (result.ok && !halted) {
             database.exec("COMMIT");
             return result;
           }
@@ -418,7 +420,7 @@ export function createSqliteViewerWorkStore(
       });
     },
     findRequest(requestId, signal) {
-      if (paused || options.fence() === undefined) return pauseFailure();
+      if (halted || options.fence() === undefined) return pause();
       if (signal.aborted)
         return refuse("deadline-passed", "The receipt lookup expired.");
       try {

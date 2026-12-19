@@ -47,6 +47,16 @@ import { serveTokenRequest } from "./token-routes.ts";
 type Route = { name: string; endpoint: Endpoint };
 type Incoming = CliCalls[keyof CliCalls]["request"];
 type ErrorResponse = (failure: ViewerFailure) => Response;
+type DefectEvent = {
+  traceId: string;
+  category: "syntax" | "type" | "range" | "unknown";
+};
+type WorkObserver = (running: Promise<unknown>) => void;
+type GuardOptions = {
+  onLate: (error: unknown) => void;
+  observe?: WorkObserver;
+  onNarrowing?: (current: BearerViewerAccess) => Response;
+};
 type Destination =
   | { audience: "mcp"; failure: ErrorResponse; deadlineMs: number }
   | {
@@ -134,10 +144,7 @@ export interface PrivateViewerFeedOptions {
   requests: ViewerWorkStore;
   nowMs: () => number;
   /** Receives only a trace ID and the exception category. */
-  onDefect?: (event: {
-    traceId: string;
-    category: "syntax" | "type" | "range" | "unknown";
-  }) => void;
+  onDefect?: (event: DefectEvent) => void;
   /**
    * From the trusted browser listener only. For a write this verifies Origin
    * and the synchronizer token along with the human session.
@@ -148,19 +155,69 @@ export interface PrivateViewerFeedOptions {
   ) => Promise<ViewerResult<TokenSession>>;
 }
 
+function isCancellation(error: unknown, signal: AbortSignal): boolean {
+  return (
+    error === signal.reason ||
+    (error instanceof DOMException &&
+      (error.name === "AbortError" || error.name === "TimeoutError"))
+  );
+}
+
 async function untilAbort<T>(
   signal: AbortSignal,
   work: () => Promise<T>,
+  options: {
+    observe?: WorkObserver | undefined;
+    onLate?: ((error: unknown) => void) | undefined;
+  } = {},
 ): Promise<T | undefined> {
   if (signal.aborted) return undefined;
   const aborted = Promise.withResolvers<undefined>();
   const cancel = () => aborted.resolve(undefined);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    return await Promise.race([work(), aborted.promise]);
+    const running = work();
+    options.observe?.(running);
+    void running.then(
+      () => undefined,
+      (error: unknown) => {
+        if (signal.aborted && !isCancellation(error, signal))
+          options.onLate?.(error);
+      },
+    );
+    return await Promise.race([running, aborted.promise]);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
+}
+
+/** Keeps admission until the observed operations settle after the response. */
+function admissionScope(permit: () => void): {
+  observe: WorkObserver;
+  finish: () => void;
+} {
+  const active = new Set<Promise<unknown>>();
+  let finished = false;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    permit();
+  };
+  const settled = (running: Promise<unknown>) => () => {
+    active.delete(running);
+    if (finished && active.size === 0) release();
+  };
+  return {
+    observe(running) {
+      active.add(running);
+      void running.then(settled(running), settled(running));
+    },
+    finish() {
+      finished = true;
+      if (active.size === 0) release();
+    },
+  };
 }
 
 async function bodyOf(
@@ -195,25 +252,35 @@ async function bodyOf(
   }
 }
 
+function reportDefect(
+  onDefect: PrivateViewerFeedOptions["onDefect"],
+  error: unknown,
+): DefectEvent {
+  const event: DefectEvent = {
+    traceId: crypto.randomUUID(),
+    category:
+      error instanceof SyntaxError
+        ? "syntax"
+        : error instanceof TypeError
+          ? "type"
+          : error instanceof RangeError
+            ? "range"
+            : "unknown",
+  };
+  try {
+    onDefect?.(event);
+  } catch {
+    // Diagnostics are outside the viewer response.
+  }
+  return event;
+}
+
 function serveDefect(
   error: unknown,
   failureResponse: ErrorResponse,
   onDefect: PrivateViewerFeedOptions["onDefect"],
 ): Response {
-  const traceId = crypto.randomUUID();
-  const category =
-    error instanceof SyntaxError
-      ? "syntax"
-      : error instanceof TypeError
-        ? "type"
-        : error instanceof RangeError
-          ? "range"
-          : "unknown";
-  try {
-    onDefect?.({ traceId, category });
-  } catch {
-    // Diagnostics are outside the viewer response.
-  }
+  const { traceId } = reportDefect(onDefect, error);
   return failureResponse({
     ...refuse("internal-defect", "The Hub could not serve the viewer request."),
     traceId,
@@ -257,7 +324,7 @@ async function guard(
   nowMs: () => number,
   failureResponse: ErrorResponse,
   call: (signal: AbortSignal) => Promise<Response>,
-  onNarrowing?: (current: BearerViewerAccess) => Response,
+  options: GuardOptions,
 ): Promise<Response> {
   const changed = new AbortController();
   let changes = 0;
@@ -275,14 +342,19 @@ async function guard(
     onDeadline: ViewerFailure,
   ): Promise<Response | undefined> {
     const observedChanges = changes;
-    const check = await untilAbort(deadline, () => authority.recheck(access));
+    const check = await untilAbort(
+      deadline,
+      () => authority.recheck(access, deadline),
+      { onLate: options.onLate, observe: options.observe },
+    );
     if (check === undefined || deadline.aborted)
       return failureResponse(onDeadline);
     if (!check.ok) return failureResponse(check);
     if (changes !== observedChanges) return failureResponse(accessChanged);
     if (check.value.change === "narrowed")
       return (
-        onNarrowing?.(check.value.access) ?? failureResponse(accessChanged)
+        options.onNarrowing?.(check.value.access) ??
+        failureResponse(accessChanged)
       );
     return undefined;
   }
@@ -290,7 +362,10 @@ async function guard(
   try {
     const early = await checkGrant(admissionExpired);
     if (early !== undefined) return early;
-    const response = await untilAbort(signal, () => call(signal));
+    const response = await untilAbort(signal, () => call(signal), {
+      onLate: options.onLate,
+      observe: options.observe,
+    });
     const late = await checkGrant(deliveryExpired);
     if (late !== undefined) return late;
     if (expiry.aborted)
@@ -345,6 +420,9 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     nowMs,
     browserTokenSession,
   } = options;
+  const reportLateDefect = (error: unknown) => {
+    reportDefect(options.onDefect, error);
+  };
   const authority = createViewerAuthority(instanceId, directory, nowMs);
   const tokens = createViewerTokens(instanceId, directory, tokenPageKey, nowMs);
   const operate = createViewerOperations(
@@ -399,31 +477,35 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     route: Route,
     authenticate: NonNullable<PrivateViewerFeedOptions["browserTokenSession"]>,
   ): Promise<Response> {
-    const answered = await untilAbort(deadline, async () => {
-      const writing = route.name !== "viewer.token.list";
-      const origin = request.headers.get("origin");
-      if (
-        writing &&
-        (!origin || origin === "null" || !request.headers.get("x-jig-csrf"))
-      )
-        return feedError(
-          refuse(
-            "csrf-failed",
-            "The browser token request needs Origin and CSRF proof.",
-          ),
-        );
-      const session = await authenticate(request, writing);
-      if (!session.ok) return feedError(session);
-      const permit = admit(session.value.principalId);
-      if (typeof permit !== "function") return feedError(permit);
-      try {
-        return await serveTokens(request, deadline, route, {
-          session: session.value,
-        });
-      } finally {
-        permit();
-      }
-    });
+    const answered = await untilAbort(
+      deadline,
+      async () => {
+        const writing = route.name !== "viewer.token.list";
+        const origin = request.headers.get("origin");
+        if (
+          writing &&
+          (!origin || origin === "null" || !request.headers.get("x-jig-csrf"))
+        )
+          return feedError(
+            refuse(
+              "csrf-failed",
+              "The browser token request needs Origin and CSRF proof.",
+            ),
+          );
+        const session = await authenticate(request, writing);
+        if (!session.ok) return feedError(session);
+        const permit = admit(session.value.principalId);
+        if (typeof permit !== "function") return feedError(permit);
+        try {
+          return await serveTokens(request, deadline, route, {
+            session: session.value,
+          });
+        } finally {
+          permit();
+        }
+      },
+      { onLate: reportLateDefect },
+    );
     return answered ?? feedError(deliveryExpired);
   }
 
@@ -464,8 +546,12 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     route: Route,
     access: BearerViewerAccess,
     deadline: AbortSignal,
+    observe: WorkObserver,
   ): Promise<Response> {
-    const body = await untilAbort(deadline, () => bodyOf(request, deadline));
+    const body = await untilAbort(deadline, () => bodyOf(request, deadline), {
+      onLate: reportLateDefect,
+      observe,
+    });
     if (body === undefined || deadline.aborted)
       return feedError(admissionExpired);
     if (!body.ok) return feedError(body);
@@ -491,7 +577,11 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         const response = serialize(cli, route.name, result.value);
         return response.ok ? jsonResponse(response.value) : feedError(response);
       },
-      (current) => narrowingReset(message.id, current, nowMs()),
+      {
+        onLate: reportLateDefect,
+        observe,
+        onNarrowing: (current) => narrowingReset(message.id, current, nowMs()),
+      },
     );
   }
 
@@ -502,14 +592,17 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     deadline: AbortSignal,
   ): Promise<Response> {
     const { failure, audience } = destination;
-    const authorized = await untilAbort(deadline, () =>
-      authority.authorize(authorization, audience),
+    const authorized = await untilAbort(
+      deadline,
+      () => authority.authorize(authorization, audience, deadline),
+      { onLate: reportLateDefect },
     );
     if (authorized === undefined) return failure(admissionExpired);
     if (!authorized.ok) return failure(authorized);
     const access = authorized.value;
     const permit = admit(access.principalId);
     if (typeof permit !== "function") return failure(permit);
+    const scope = admissionScope(permit);
 
     try {
       // Self-revocation authenticates again inside the directory transaction.
@@ -518,8 +611,13 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         destination.audience === "cli" &&
         destination.route.name === "viewer.token.revoke"
       ) {
-        const revoked = await untilAbort(deadline, () =>
-          serveTokens(request, deadline, destination.route, { bearer: access }),
+        const revoked = await untilAbort(
+          deadline,
+          () =>
+            serveTokens(request, deadline, destination.route, {
+              bearer: access,
+            }),
+          { onLate: reportLateDefect, observe: scope.observe },
         );
         return revoked ?? failure(deliveryExpired);
       }
@@ -527,7 +625,13 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         destination.audience === "cli" &&
         destination.route.name === "viewer.changes"
       )
-        return await servePoll(request, destination.route, access, deadline);
+        return await servePoll(
+          request,
+          destination.route,
+          access,
+          deadline,
+          scope.observe,
+        );
       return await guard(
         authority,
         access,
@@ -535,9 +639,10 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         nowMs,
         failure,
         (signal) => serveView(request, destination, access, signal),
+        { onLate: reportLateDefect, observe: scope.observe },
       );
     } finally {
-      permit();
+      scope.finish();
     }
   }
 
