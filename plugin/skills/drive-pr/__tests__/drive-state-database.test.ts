@@ -25,7 +25,11 @@ import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { RECORD_KINDS } from "../../../shared/records/registry.ts";
-import { DB_FILE, DRIVE_DB_VERSION } from "../scripts/lib/state/db.ts";
+import {
+  DB_FILE,
+  DRIVE_DB_VERSION,
+  MIGRATIONS,
+} from "../scripts/lib/state/db.ts";
 import { isFormerFile } from "../scripts/lib/state/import.ts";
 import { leaseRef } from "../scripts/lib/state/lease.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
@@ -117,6 +121,13 @@ describe("the records registry", () => {
       ].sort(),
     );
     for (const kind of tables) expect(kind.version).toBe(DRIVE_DB_VERSION);
+  });
+
+  it("keeps the released version 11 as backlog_verification and appends retained after it", () => {
+    expect(MIGRATIONS[10]?.sql).toContain("CREATE TABLE backlog_verification");
+    expect(MIGRATIONS[11]?.sql).toContain(
+      "ALTER TABLE driver_records ADD COLUMN retained",
+    );
   });
 });
 

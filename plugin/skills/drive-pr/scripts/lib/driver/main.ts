@@ -92,12 +92,8 @@ import { stopPickup } from "./stop-pickup.ts";
 import { armCommand, quotaRefusal, readDriveState } from "./rearm.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
-import {
-  armLedger,
-  ledgerIdentity,
-  ledgerSettlement,
-  publishStartup,
-} from "./ledger.ts";
+import { armLedger, ledgerIdentity, publishStartup } from "./ledger.ts";
+import { ledgerSettlement } from "./ledger-settlement.ts";
 
 import { cardAfterDrive } from "./orca-card.ts";
 import { writeClosingReport } from "./closing-report.ts";

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** Scoped resources also remain reachable when a signal or process.exit skips scope disposal. */
 type CleanupSignal = "SIGINT" | "SIGTERM" | "SIGHUP" | "SIGBREAK";
 type SignalHandler = (signal: CleanupSignal) => void | Promise<void>;
@@ -160,8 +162,20 @@ export function beginShutdown(): void {
   registry.shutdownRequested = true;
 }
 
+/** Work a signal handler started on purpose after shutdown began. */
+const lastWork = new AsyncLocalStorage<true>();
+
+/**
+ * Run `work`, a signal handler's own last commands, although shutdown has
+ * begun: everything it awaits may start commands, and nothing else may. The
+ * caller bounds how long it waits.
+ */
+export function duringShutdown<T>(work: () => Promise<T>): Promise<T> {
+  return lastWork.run(true, work);
+}
+
 export function shutdownRequested(): boolean {
-  return registry.shutdownRequested;
+  return registry.shutdownRequested && lastWork.getStore() !== true;
 }
 
 /** Cooperative shutdown follows the same cancellation-before-release order as signals. */
