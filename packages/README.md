@@ -47,7 +47,11 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   the root test run so CI executes each replay once).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The install test copies it to a fresh
+  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
+  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  `bun run --cwd packages/app build` from the repository root to produce
+  them. Only those browser files belong on the viewer origin. Keep `main.js`
+  for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its

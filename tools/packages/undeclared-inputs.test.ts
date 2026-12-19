@@ -20,6 +20,13 @@ import { buildPackage, UndeclaredInputError } from "./build-package.ts";
 import { copyWorkspace } from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
+const appFiles = [
+  "main.js",
+  "package.json",
+  "relay.html",
+  "relay.js",
+  "styles.css",
+];
 const SLOW = 120_000;
 
 let scratch: string;
@@ -88,7 +95,25 @@ describe.skipIf(
     "a clean build passes the input check",
     async () => {
       const built = await buildPackage(scratch, "packages/app");
-      expect(built.files).toEqual(["main.js", "package.json"]);
+      expect(built.files).toEqual(appFiles);
+    },
+    SLOW,
+  );
+
+  test(
+    "the browser bundle cannot import a private Hub module",
+    async () => {
+      await edited(
+        {
+          "packages/hub/src/private.ts": "console.log('server only');",
+          "packages/app/src/relay.ts": 'import "../../hub/src/private.ts";',
+        },
+        async () => {
+          await expect(buildPackage(scratch, "packages/app")).rejects.toThrow(
+            UndeclaredInputError,
+          );
+        },
+      );
     },
     SLOW,
   );
@@ -170,7 +195,7 @@ describe.skipIf(
         },
         async () => {
           const built = await buildPackage(scratch, "packages/app");
-          expect(built.files).toEqual(["main.js", "package.json"]);
+          expect(built.files).toEqual(appFiles);
         },
       );
     },

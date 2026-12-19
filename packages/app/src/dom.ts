@@ -1,0 +1,95 @@
+type Child = Node | string | number | false | undefined | null;
+
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = "",
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  for (const child of children) {
+    if (child != null && child !== false)
+      node.append(child instanceof Node ? child : String(child));
+  }
+  return node;
+}
+
+export function button(text: string, style = "button"): HTMLButtonElement {
+  const node = h("button", style, text);
+  node.type = "button";
+  return node;
+}
+
+export function link(
+  text: string,
+  href: string,
+  className = "",
+): HTMLAnchorElement {
+  const node = h("a", className, text);
+  node.href = href;
+  return node;
+}
+
+export function sourceLink(
+  text: string,
+  href: string | undefined,
+): HTMLElement {
+  if (href && URL.canParse(href)) {
+    const url = new URL(href);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      const node = link(text, url.href, "source-link");
+      node.rel = "noopener noreferrer";
+      node.target = "_blank";
+      return node;
+    }
+  }
+  return h("span", "source-id", text);
+}
+
+export function choice(value: string, label = value): HTMLOptionElement {
+  const node = h("option", "", label);
+  node.value = value;
+  return node;
+}
+
+export function words(value: string): string {
+  const label = value.replaceAll("-", " ");
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+const displayTime = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export function timestamp(ms: number): HTMLSpanElement {
+  return h(
+    "span",
+    "",
+    Number.isFinite(ms) && Math.abs(ms) <= 8.64e15
+      ? displayTime.format(ms)
+      : "Timestamp unavailable",
+  );
+}
+
+export function notice(text: string): HTMLElement {
+  return h("p", "notice", text);
+}
+
+export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
+  const active = document.activeElement;
+  const key =
+    active instanceof HTMLElement && node.contains(active)
+      ? active.dataset.focus
+      : undefined;
+  node.replaceChildren(...children);
+  if (key) {
+    const replacement = [
+      ...node.querySelectorAll<HTMLElement>("[data-focus]"),
+    ].find((element) => element.dataset.focus === key);
+    (replacement ?? node).focus({ preventScroll: true });
+  }
+}
