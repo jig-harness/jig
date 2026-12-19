@@ -956,16 +956,19 @@ describe("scripts/test.ts with a test file that fails to load", () => {
       "a-fail.test.ts": failing,
       "b-load.test.ts": unloadable,
     });
-    expect(failures.tests.map((t) => t.name)).toEqual(["ordinary failure"]);
+    expect(failures.tests.map((t) => t.name).sort()).toEqual([
+      "(unhandled error)",
+      "ordinary failure",
+    ]);
     expect(failures.recordedGaps).toEqual([
-      "leg: bun counted 2 failure(s) but the report lists 1",
       "leg: bun reported 1 error(s) outside any test, such as a test file that failed to load",
     ]);
   });
 
-  test("a load error alone still leaves a record that names no test", () => {
+  test("a load error alone still leaves a record that names the file", () => {
     const failures = run({ "b-load.test.ts": unloadable });
-    expect(failures.tests).toEqual([]);
+    expect(failures.tests.map((t) => t.name)).toEqual(["(unhandled error)"]);
+    expect(failures.tests[0]?.file).toEndWith("b-load.test.ts");
     expect(failures.producers).toEqual(["leg"]);
     expect(failures.recordedGaps.join("\n")).toContain(
       "error(s) outside any test",
