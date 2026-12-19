@@ -47,6 +47,8 @@ export type RecoveryFailureCode =
   | "stale-fence"
   | "checkpoint-mismatch"
   | "unknown-head"
+  | "invalid-anchor-evidence"
+  | "tail-limit-exceeded"
   | "local-ahead"
   | "history-gap"
   | "entry-digest-mismatch"

@@ -25,10 +25,21 @@ for the operator, each with its own connection credentials.
   cannot substitute for a verified chain.
 
 An `unavailable` append may have committed. Pause decisions and signing,
-advance the coordinator fence, then inspect the verified tail to settle the
-outcome. Each operation has a configurable client timeout, 5 seconds by
+read the current coordinator state and confirm a successful fence advance
+before inspecting the verified tail. If the advance returns `unavailable`,
+read the current state again and obtain a successful advance before reading
+the tail. Each operation has a configurable client timeout, 5 seconds by
 default. A deadline expiring during synchronization leaves the transaction
-outcome unknown until recovery.
+outcome unknown until recovery. On a deadline the adapter discards the operation's connection and attempts
+to terminate its database session using a separate connection with the same
+login role.
+An optional `onDiagnostic` callback receives deadline and database error
+events with a driver or server code when available.
+
+Tail verification fetches history in pages. The returned tail and each
+individual entry are subject to the adapter's configurable `maxTailBytes`
+budget, 64 MiB by default. A read that exceeds it returns
+`tail-limit-exceeded`. Increase the budget for larger recoveries.
 
 ## PostgreSQL setup
 
@@ -49,7 +60,8 @@ remote addresses and rejects connection URL overrides. Direct connections
 to `127.0.0.1` or `[::1]` allow plaintext for trusted local fixtures.
 Use verified TLS for production connections, including local tunnels.
 
-Apply these files in order as the owner of the anchor tables and routines.
+As the owner of the anchor tables and routines, set the setup session's
+search path with `SET search_path TO public;` and apply these files in order.
 
 1. [Anchor schema](../../design/hub-storage/anchor.sql)
 2. [Immutable payload schema](src/recovery-log/payload.sql)

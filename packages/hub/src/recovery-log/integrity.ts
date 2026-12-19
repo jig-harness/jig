@@ -214,15 +214,51 @@ function verifyEntry(
     payload: row.bytes,
     decidedTransition: row.decided_transition,
   };
-  if (
-    !validCounter(entry.coordinatorFenceToken, 1) ||
-    entry.coordinatorFenceToken > request.coordinatorFenceToken ||
-    entry.expectedPrevDigest !== previous.digest ||
-    entryDigest(entry) !== entry.digest
-  ) {
+  if (!matchesEntry(request, previous, entry)) {
     return failure("entry-digest-mismatch");
   }
   return success(entry);
+}
+
+function matchesEntry(
+  request: ReadRecoveryTail,
+  previous: RecoveryCheckpoint,
+  entry: RecoveryEntry,
+): boolean {
+  return (
+    validCounter(entry.coordinatorFenceToken, 1) &&
+    entry.coordinatorFenceToken <= request.coordinatorFenceToken &&
+    entry.expectedPrevDigest === previous.digest &&
+    entryDigest(entry) === entry.digest
+  );
+}
+
+export function tailVerifier(
+  request: ReadRecoveryTail,
+  head: RecoveryCheckpoint,
+) {
+  let previous = EMPTY_RECOVERY_CHECKPOINT;
+  let localDigest = previous.digest;
+  const entries: RecoveryEntry[] = [];
+  return {
+    add(row: EntryRow) {
+      const checked = verifyEntry(request, previous, head, row);
+      if (!checked.ok) return checked;
+      const entry = checked.value;
+      if (entry.seq === request.localHead.seq) localDigest = entry.digest;
+      if (entry.seq > request.localHead.seq) entries.push(entry);
+      previous = { seq: entry.seq, digest: entry.digest };
+      return checked;
+    },
+    finish(): RecoveryResult<RecoveryTail> {
+      if (previous.seq !== head.seq) return failure("history-gap");
+      if (previous.digest !== head.digest)
+        return failure("entry-digest-mismatch");
+      if (request.localHead.digest !== localDigest)
+        return failure("checkpoint-mismatch");
+      return success({ head, entries });
+    },
+  };
 }
 
 export function verifyTail(
@@ -231,20 +267,10 @@ export function verifyTail(
   rows: readonly EntryRow[],
 ): RecoveryResult<RecoveryTail> {
   if (request.localHead.seq > head.seq) return failure("local-ahead");
-  let previous = EMPTY_RECOVERY_CHECKPOINT;
-  let localDigest = previous.digest;
-  const entries: RecoveryEntry[] = [];
+  const verifier = tailVerifier(request, head);
   for (const row of rows) {
-    const checked = verifyEntry(request, previous, head, row);
+    const checked = verifier.add(row);
     if (!checked.ok) return checked;
-    const entry = checked.value;
-    if (entry.seq === request.localHead.seq) localDigest = entry.digest;
-    if (entry.seq > request.localHead.seq) entries.push(entry);
-    previous = entry;
   }
-  if (previous.seq !== head.seq) return failure("history-gap");
-  if (previous.digest !== head.digest) return failure("entry-digest-mismatch");
-  if (request.localHead.digest !== localDigest)
-    return failure("checkpoint-mismatch");
-  return success({ head, entries });
+  return verifier.finish();
 }

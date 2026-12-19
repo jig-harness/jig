@@ -173,8 +173,9 @@ test("kills the writer before and after append and retains acknowledged entries 
     const restarted = await f.anchor();
     const replay = accepted(await tail(restarted.value));
     expect(replay.head).toEqual(head);
-    expect(replay.entries.map(({ seq, opId }) => ({ seq, opId }))).toEqual([
-      { seq: 1, opId: "stop" },
+    const { recoveryEpoch: _epoch, payload, ...entry } = decision("stop");
+    expect(replay.entries).toEqual([
+      { ...entry, ...head, payload: { ...new Uint8Array(payload) } },
     ]);
   } finally {
     await f.close();
