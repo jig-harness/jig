@@ -1,5 +1,5 @@
 /**
- * The uninstall commands of the dispatcher, its dashboard reader, resource
+ * The uninstall commands of the dispatcher, resource
  * collection and the hub remove a launchd job whose plist is not UTF-8, and
  * a removal that fails puts the plist back byte for byte. Each case runs the
  * real entry point in a child with a home of its own, `process.platform`
@@ -19,7 +19,6 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { dashboardJobSpec } from "../../dispatch/dashboard-install.ts";
 import { dispatchJobSpec, probeJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
 import { hubJobSpec } from "../../hub/process/install.ts";
@@ -39,11 +38,6 @@ const CALLERS: Record<string, Caller> = {
     labels: [dispatchJobSpec(5).label, probeJobSpec().label],
     call: `(await import(${JSON.stringify(join(plugin, "dispatch/install.ts"))})).installDispatch({ intervalMs: null, confirm: true, uninstall: true }, script, null)`,
     restored: "the previous scheduler jobs are restored",
-  },
-  dashboard: {
-    labels: [dashboardJobSpec().label],
-    call: `(await import(${JSON.stringify(join(plugin, "dispatch/dashboard-install.ts"))})).dashboardInstall(true, true, script)`,
-    restored: "previous dashboard job restored",
   },
   gc: {
     labels: [gcJobSpec().label],
