@@ -678,7 +678,9 @@ describe("an ordinary call", () => {
     await harness.clock.advance(0);
     expect(harness.budget.charged()).toBe(1);
     expect(harness.budget.ledger()[0]?.state).toBe("reserved");
-    if (reconciliation?.request === undefined) return;
+    expect(reconciliation?.request).toBeDefined();
+    if (reconciliation?.request === undefined)
+      throw new Error("the call must report its reconciliation request");
     const settled = await budget.settleRequest(
       reconciliation.request.requestId,
       { sent: false },

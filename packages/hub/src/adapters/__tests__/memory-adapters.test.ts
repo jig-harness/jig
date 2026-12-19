@@ -273,6 +273,54 @@ describe("memory budget", () => {
     expect(budget.ledger()).toHaveLength(0);
   });
 
+  test("retains an early unsent settlement's tombstone instead of evicting or charging it", async () => {
+    const budget = createMemoryBudget({
+      capacity: 4,
+      maxRetainedReservations: 2,
+    });
+    const first = attempt(1);
+    const early = await budget.settleRequest(first.requestId, {
+      sent: false,
+    });
+    expect(early.ok && early.value.firstSettlement).toBe(true);
+    const second = await budget.settleRequest(attempt(1).requestId, {
+      sent: false,
+    });
+    expect(second.ok && second.value.firstSettlement).toBe(true);
+    const overflow = await budget.settleRequest(attempt(1).requestId, {
+      sent: false,
+    });
+    expect(overflow.ok ? "" : overflow.failure.code).toBe("budget-unavailable");
+    const late = await budget.reserve(first);
+    expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(0);
+    expect(budget.ledger()).toHaveLength(0);
+  });
+
+  test("an evicted settled request is unknown, not a new early settlement", async () => {
+    const budget = createMemoryBudget({
+      capacity: 4,
+      maxRetainedReservations: 2,
+    });
+    const first = attempt(1);
+    const reserved = await budget.reserve(first);
+    if (!reserved.ok) throw new Error("the fixture budget must reserve");
+    await budget.settle(reserved.value.id, { sent: true });
+    for (let index = 0; index < 2; index += 1) {
+      const next = await budget.reserve(attempt(1));
+      if (!next.ok) throw new Error("the fixture budget must reserve");
+      await budget.settle(next.value.id, { sent: true });
+    }
+    const settled = await budget.settleRequest(first.requestId, {
+      sent: false,
+    });
+    expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
+    const before = budget.charged();
+    const again = await budget.reserve(first);
+    expect(again.ok ? "" : again.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(before);
+  });
+
   test("trims settled reservations that were reserved together", async () => {
     const budget = createMemoryBudget({
       capacity: 10,

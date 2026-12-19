@@ -4,6 +4,9 @@
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
 // that wall time, and only a bounded number of settled reservations keep their record.
+// A request settled before its reservation exists keeps that settlement until the
+// reserve arrives: an unsent late reserve is refused and a sent one charged once. A
+// settled reservation evicted from the bounded record is unknown, not a new settlement.
 import type { HubClock, TimeTrust } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type {
@@ -51,8 +54,13 @@ export function createMemoryBudget(options: {
   const entries = new Map<string, LedgerEntry>();
   // Each retained request identity to its reservation id.
   const byRequest = new Map<string, string>();
-  // Requests settled before any reservation existed, by their settlement.
-  const settledRequests = new Map<string, boolean>();
+  // Requests settled before their reservation arrived, by their settlement.
+  // Retained until that reserve terminates, so a late reserve cannot charge
+  // a request already settled unsent.
+  const earlySettlements = new Map<string, boolean>();
+  // Settled requests whose reservation is no longer retained, by whether the
+  // record came from a refused late reserve or an evicted reservation.
+  const settledRequests = new Map<string, "early" | "evicted">();
   // The reservations whose cost sits in the current balance.
   const counted = new Set<string>();
   let chargedUnits = 0;
@@ -89,6 +97,15 @@ export function createMemoryBudget(options: {
     resetAtMs = undefined;
   }
 
+  /** Remember a settled request whose reservation is not retained, in a bounded window. */
+  function rememberSettled(requestId: string, kind: "early" | "evicted"): void {
+    if (settledRequests.size >= retained) {
+      const oldest = settledRequests.keys().next().value;
+      if (oldest !== undefined) settledRequests.delete(oldest);
+    }
+    settledRequests.set(requestId, kind);
+  }
+
   /** Keep at most `retained` settled reservations; unsettled ones stay until they settle. */
   function trim(): void {
     if (entries.size <= retained) return;
@@ -97,6 +114,7 @@ export function createMemoryBudget(options: {
       if (entry.state === "reserved") continue;
       entries.delete(id);
       byRequest.delete(entry.requestId);
+      rememberSettled(entry.requestId, "evicted");
     }
   }
 
@@ -123,14 +141,6 @@ export function createMemoryBudget(options: {
     return ok({ firstSettlement: true });
   }
 
-  function settledEarly(requestId: string, sent: boolean): void {
-    if (settledRequests.size >= retained) {
-      const oldest = settledRequests.keys().next().value;
-      if (oldest !== undefined) settledRequests.delete(oldest);
-    }
-    settledRequests.set(requestId, sent);
-  }
-
   return {
     charged: () => {
       refill();
@@ -142,16 +152,20 @@ export function createMemoryBudget(options: {
       if (
         typeof request.requestId !== "string" ||
         request.requestId.length === 0 ||
-        byRequest.has(request.requestId)
+        byRequest.has(request.requestId) ||
+        settledRequests.has(request.requestId)
       )
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
-      const early = settledRequests.get(request.requestId);
-      if (early === false)
+      const early = earlySettlements.get(request.requestId);
+      if (early === false) {
+        earlySettlements.delete(request.requestId);
+        rememberSettled(request.requestId, "early");
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
+      }
       if (
         !Number.isSafeInteger(request.cost) ||
         request.cost < 0 ||
@@ -172,6 +186,7 @@ export function createMemoryBudget(options: {
       };
       entries.set(id, entry);
       byRequest.set(entry.requestId, id);
+      if (early === true) earlySettlements.delete(request.requestId);
       chargedUnits += request.cost;
       if (early !== true) counted.add(id);
       trim();
@@ -186,9 +201,18 @@ export function createMemoryBudget(options: {
       const reservationId = byRequest.get(requestId);
       if (reservationId !== undefined)
         return Promise.resolve(settleOne(reservationId, settlement));
-      if (settledRequests.has(requestId))
+      const settled = settledRequests.get(requestId);
+      if (settled !== undefined)
+        return Promise.resolve(
+          settled === "evicted"
+            ? failed("reservation-unknown")
+            : ok({ firstSettlement: false }),
+        );
+      if (earlySettlements.has(requestId))
         return Promise.resolve(ok({ firstSettlement: false }));
-      settledEarly(requestId, settlement.sent);
+      if (earlySettlements.size >= retained)
+        return Promise.resolve(failed("budget-unavailable"));
+      earlySettlements.set(requestId, settlement.sent);
       return Promise.resolve(ok({ firstSettlement: true }));
     },
   };
