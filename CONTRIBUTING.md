@@ -799,6 +799,23 @@ outside its inputs or whose inputs the model cannot bound: declare the file
 in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
 Checks listed in `ALWAYS_RUN` are not audited.
 
+The same planner, on the same base, decides which of the gate stages in
+`STAGE_MODELS` (`scripts/gates-scope.ts`) a change owes. A stage is left out
+only when every changed file matches at least one area's path pattern, all
+matching areas use the catalog's `docs` profile, and none of the files is a
+stage input under the same rules as generated-file checks. Generated-source
+matches and implied areas still contribute to the area validation plan.
+Full runs and edits the planner cannot follow keep every stage selected
+by the run profile.
+Today the listed stage is `bun run build`. Its input model covers the
+source trees it walks, the imports it follows and the fixtures its smoke
+tests read, including fixture Markdown.
+The code scanners, the ratchet, format and lint read documents across the
+repository, so a docs change still runs them. In CI the checks leg runs
+each listed stage under the same read audit (`scripts/gates-stage-scope.ts`)
+and fails one that reads a file outside its model: declare the file in the
+stage's `source`, or take the stage out of `STAGE_MODELS`.
+
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each
 must stay byte for byte what its generator writes, so their entry is their
