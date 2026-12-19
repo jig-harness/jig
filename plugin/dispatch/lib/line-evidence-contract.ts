@@ -282,12 +282,6 @@ export interface QuestionRecord {
 /** The question an act answers, as the server found it on its own line: beside a plan's and a send's answer, and in the act log. */
 export type ActQuestion = Pick<QuestionRecord, "id" | "version" | "receiver">;
 
-/** What an act says of the question it answers: the question; why the line that would name it did not read; or neither, for another act, an answer to several questions at once, and a question the line does not name. */
-export interface ActAsked {
-  question?: ActQuestion;
-  questionUnread?: string;
-}
-
 /** The sessions a host runs and the account slots it has, as its own line counted them. */
 export interface HostCapacity {
   busy: number | null;

@@ -49,9 +49,9 @@ here reaches every repository at once.
   from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command's components** (`gc/`, `dispatch/`, `hub/`) implement
-  `runtime/component.ts` and register in `jig.ts` beside non-job commands
-  (`ask/`, `send/`, `budget/`, each a `CommandComponent`); `runtime/verbs.ts`
+- **The `jig` command's components** (`gc/`, `dispatch/`) implement
+  `runtime/component.ts` and register in `jig.ts` beside the non-job command
+  `budget/` (a `CommandComponent`); `runtime/verbs.ts`
   reaches them only through that interface. Installed jobs run copies of
   `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
   earlier releases, so cross-release CLI flags, `installed-job.ts` format and
@@ -65,13 +65,12 @@ here reaches every repository at once.
   human-readable `reason`, and never throws; I/O edges wrap throws with
   `attempt`. A bug is a `Defect` (`shared/outcome.ts`); a refused CLI is
   `ExitError(USAGE_EXIT, …)`; a failure that must travel to a skill-script
-  catch subclasses `JigError`. In `dispatch/`, `gc/` and `hub/`,
+  catch subclasses `JigError`. In `dispatch/` and `gc/`,
   `scripts/check-throws.ts` fails any other throw.
 - **The hub's core is portable** ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
-  `hub/core/` reaches its platform only through `hub/core/ports.ts` under
-  `hub/core/unit.ts`'s `runUnit` deadline/signal, and imports no `bun:` or
-  `node:` module, package or runtime global (`Bun`, `process`); enforced by
-  `scripts/check-portability.ts` (including portable shared modules).
+  The hosted hub's core and the shared modules
+  declared portable import no `bun:` or `node:` module, package or runtime
+  global (`Bun`, `process`); enforced by `scripts/check-portability.ts`.
 - **Time is Temporal** ([ADR-0018](../docs/adr/ADR-0018-time-is-temporal.md)).
   Use `shared/time.ts` (`currentMs`, `currentIso`, `isoFromMs`, `parseMs`) and
   `Temporal.Instant` (stored as UTC to the millisecond, never bare

@@ -334,11 +334,11 @@ import { systemClock } from "../../../shared/clock.ts";
 import { forgeLimitHeld, limitLine, reportLimit } from "./lib/forge-limit.ts";
 import {
   pollDependencies,
+  pollFingerprint,
   readStatusPolling,
   StatusPollPacing,
 } from "./lib/status/poll-pacing.ts";
 import { boundedRealpath, limitedAtStart } from "./lib/status/pre-report.ts";
-import { openHubWait, waitBeforePoll } from "./lib/status/hub-wait.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -669,11 +669,10 @@ async function main(
       );
     }
   }
-  const hubWait = openHubWait(pollPacing, interval * 1000, owner, repo, pr);
   const deadline = currentMs() + timeout * 1000;
   let firstEvaluationDone = false;
   const ctx = {
-    ...definedFields({ waitingCache, hubReads: hubWait?.reads }),
+    ...definedFields({ waitingCache }),
     budgetLeftSec: (): number | undefined =>
       firstEvaluationDone
         ? Math.ceil((deadline - currentMs()) / 1000)
@@ -1351,11 +1350,6 @@ async function main(
   let iterations = 0;
 
   for (;;) {
-    // The hub hold gates this iteration's forge work, so nothing leaves during it.
-    if (hubWait && !(await hubWait.beforeEvaluation(waitingCache, deadline)))
-      return stopForPollBudget(
-        "the hub retry hold extends past the poll budget",
-      );
     // The first evaluation is owed even if startup used the poll window.
     // Later iterations and their reconciliation work need time left.
     const spent = budgetLeftMs() <= 0;
@@ -1768,10 +1762,7 @@ async function main(
         }
         const fits = intervalFits();
         if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
-        if (
-          !fits ||
-          !(await waitBeforePoll(pollPacing, hubWait, report, deadline))
-        ) {
+        if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
           report.reason = `${report.reason} (gave up after ${timeout}s)`;
           await emit(4, false);
           return 4;
@@ -1938,3 +1929,19 @@ async function main(
 }
 
 if (import.meta.main) runMain("drive-status.ts", () => executeDriveStatus());
+
+/**
+ * Wait before the next poll as `StatusPollPacing` does; a reviewer's wait
+ * backs off up to its own ceiling. True when the caller polls now.
+ */
+function waitBeforePoll(
+  pacing: StatusPollPacing,
+  report: StatusReport,
+  deadline: number,
+): Promise<boolean> {
+  const ceiling =
+    report.state === "AWAITING_REVIEWER"
+      ? reviewerPollMaxSeconds() * 1000
+      : undefined;
+  return pacing.wait(pollFingerprint(report), deadline, undefined, ceiling);
+}

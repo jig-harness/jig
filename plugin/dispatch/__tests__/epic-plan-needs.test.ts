@@ -12,7 +12,6 @@ import {
 import { readServedPickups } from "../lib/sources/served.ts";
 import { dropRepeatedItemNeeds } from "../lib/sources/served-repo.ts";
 import { buildLine } from "../lib/line.ts";
-import { personAct } from "../../ask/lib/waiting.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import type { Unplaced } from "../lib/types.ts";
 import { issue } from "./served-fixtures.ts";
@@ -211,9 +210,6 @@ describe("the epic's need on the line", () => {
       reason: need.reason,
     });
     expect(line.queue.map((q) => q.why)).toEqual([summary.reason]);
-    expect(personAct("epic-plan")).toBe(
-      "re-run the epic's planner or remove its plan",
-    );
   });
 
   it("is reported once across repositories that read the same tracker", () => {

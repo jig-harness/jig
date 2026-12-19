@@ -89,7 +89,7 @@ third of a shared credential's spend, and below it the hub waited and the
 per-host fixes came first. The measurement
 ([#1459](https://github.com/jig-harness/jig/issues/1459)) has been taken
 and the first wave is built and documented in
-[plugin/hub/README.md](../../plugin/hub/README.md), with its live
+[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md), with its live
 acceptance week
 ([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
 correctness tails open
@@ -555,7 +555,7 @@ requires a separate decision.
 cutover. PostgreSQL for managed databases and larger teams is the first
 infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
 covers both before implementation. Define one logical model and named,
-atomic changes through [`StoragePort`](../../plugin/hub/core/storage.ts).
+atomic changes through [`StoragePort`](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts).
 Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
 operations and migrations. Keep the portability gate and register each
 table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules

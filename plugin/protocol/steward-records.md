@@ -5,7 +5,7 @@ Version 1 · provisional, moved by [plan item 50](https://github.com/jig-harness
 The [steward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is
 an agent pass a [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 host starts when a repository holds stopped or waiting work that no rule of
-the line settles, or when a person requests one (`jig send` `start`), which
+the line settles, or when a person requests one, which
 can be with an empty backlog and so an empty digest. It reads a digest of
 that work, including logs, handoffs
 and tracker text that anyone could have written, so it is never allowed to

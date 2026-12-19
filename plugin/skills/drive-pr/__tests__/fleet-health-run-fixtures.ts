@@ -6,7 +6,7 @@ import type { RunDeps } from "../scripts/fleet-health.ts";
 import { parseConfig } from "../scripts/lib/fleet-health-config.ts";
 import type { PrListing } from "../scripts/lib/fleet-health-sources.ts";
 
-export const AT = "2026-09-05T00:00:00Z";
+const AT = "2026-09-05T00:00:00Z";
 const UNTIL = Date.parse("2026-09-15T00:00:00Z");
 export const OPTS = {
   until: "2026-09-15",

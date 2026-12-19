@@ -430,7 +430,7 @@ test("a list of test paths a leg cannot carry, or could not pass on, runs the wh
 test("a test path is a directory or a test file inside the repository", () => {
   for (const good of [
     "./scripts/",
-    "./plugin/send/__tests__/a.test.ts",
+    "./plugin/budget/__tests__/a.test.ts",
     "./website/src/b.test.tsx",
     "./root.test.ts",
   ])
@@ -520,9 +520,7 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   const [leg] = testsOf(matrix);
   const paths = leg?.paths?.split(" ") ?? [];
   expect(paths).toContain("./plugin/dispatch/");
-  expect(paths).toContain(
-    "./plugin/send/__tests__/send-tracker-answer.test.ts",
-  );
+  expect(paths).toContain("./plugin/gc/__tests__/integration.test.ts");
   // Nothing already under a listed directory is listed again.
   expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
     "./plugin/dispatch/",

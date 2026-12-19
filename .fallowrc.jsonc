@@ -11,9 +11,6 @@
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
     "plugin/skills/*/scripts/**/*.ts",
-    // The code that was a skill's scripts and is now shared between skill
-    // groups keeps the entry treatment the skills' scripts have.
-    "plugin/shared/{tracker,pickup,drive,changelog,followup,taxonomy,change-areas,conflicts,review-threads,review-lenses,reflection}/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],
   // Declaring `workspaces` in the root package.json (packages/*) stops fallow

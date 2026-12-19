@@ -20,8 +20,6 @@ import {
   type PersonPickupHold,
 } from "./person-pickup-holds.ts";
 import { readPickupConditions } from "./tick-pickup-conditions.ts";
-import { directTrackerOf } from "./hub-github-tracker.ts";
-import type { HubPullLookup } from "./hub-pull-reads.ts";
 import { endedPassOver } from "./actions/pickup-hold.ts";
 import type { ReadRecord } from "./launches.ts";
 import { batchSafePickups } from "./queue-batch-areas.ts";
@@ -94,8 +92,6 @@ export interface TrackerRequest {
   records: readonly ReadRecord[];
   /** The tracker the tick opened while it gathered the queues, reused here. */
   preparedTracker?: Tracker | undefined;
-  /** Hub copy lookup for single pull requests (plan merge proofs and pickup-condition liveness). */
-  hubPull?: HubPullLookup | undefined;
 }
 
 /** The tracker's failed record, carrying the class of the call that failed it. */
@@ -140,7 +136,6 @@ function mergeReaderOf(
     config: ReturnType<typeof trackerConfigOf>;
     keySource: string | undefined;
     bound: TickBound | undefined;
-    hubPull?: HubPullLookup | undefined;
   },
   pool: Pool,
   failures: unknown[],
@@ -163,7 +158,6 @@ function mergeReaderOf(
     bound: from.bound,
     pool,
     onFailure: (error) => failures.push(error),
-    ...(from.hubPull === undefined ? {} : { hubPull: from.hubPull }),
   });
 }
 
@@ -258,7 +252,6 @@ export async function readTracker(
       return { ...tracked, partial: true };
     }
     const tracker = request.preparedTracker ?? openTracker(config, repo.path);
-    const directTracker = directTrackerOf(tracker);
     const options = {
       people: request.people,
       nowMs,
@@ -297,11 +290,10 @@ export async function readTracker(
         root: request.root,
         checkout: repo.path,
         apply: request.settleConditions === true,
-        tracker: directTracker,
+        tracker,
         bound,
         records,
         view,
-        ...(request.hubPull === undefined ? {} : { hubPull: request.hubPull }),
       },
       report,
     );
@@ -333,28 +325,18 @@ export async function readTracker(
       bound,
     };
     const proofPool = proofPoolOf(reads.pool);
-    // Launch-time checks at use (`freshParentHold`) read live on the forge
-    // rather than reusing the observe phase's hub copy (ADR-0016).
     tracked.servedPolicy = servedPolicyOf(
       { values, repo, config, serveDefaults: request.serveDefaults },
-      mergeReaderOf(directTracker, mergeScope, proofPool, mergeFailures),
+      mergeReaderOf(tracker, mergeScope, proofPool, mergeFailures),
     );
     tracked.servedPolicy.personHold = (key) => {
       const hold = byKey.get(key);
       return hold === undefined ? null : pickupHoldReason(hold);
     };
-    const observeMergeEvidence =
-      request.hubPull === undefined
-        ? tracked.servedPolicy.mergeEvidence
-        : mergeReaderOf(
-            directTracker,
-            { ...mergeScope, hubPull: request.hubPull },
-            proofPool,
-            mergeFailures,
-          );
+    const observeMergeEvidence = tracked.servedPolicy.mergeEvidence;
     const reading = await readPickups(
       () => {
-        tracked.tracker = directTracker;
+        tracked.tracker = tracker;
         return tracker;
       },
       section,

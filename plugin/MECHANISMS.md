@@ -282,12 +282,7 @@ development and shipped as a version.
   dispatcher's include the ticks of the last day that ran with no tracker
   credential, `dispatch/lib/keyless-doctor.ts`), the
   last receipts and the repository's configuration fit, and names a fix for
-  each failure; it changes nothing. `jig ask` (`ask/cli.ts`), registered
-  beside the components with no job of its own (`CommandComponent`), reads
-  a station's records through their owners' exports and prints one answer;
-  it writes no record. `jig send` (`send/cli.ts`), registered the same way,
-  reads the station through `jig ask`'s readers, refuses a request it cannot
-  take, and writes one record through the writer its owner exports.
+  each failure; it changes nothing.
 - **Reasoned.** None. A person installs and checks, a person or a timer
   upgrades; no session is involved.
 - **If it fails.** A job that cannot find the installed copy stops with a
@@ -512,8 +507,7 @@ development and shipped as a version.
   members are held, each on its own `updatedAt`, and the rest of the batch is
   picked up again without them.
   The answer and its next owner are written together. An ended launch's
-  outcome keeps that handoff, deriving it where the line fixes it; `jig ask`
-  prints it as `last.next`.
+  outcome keeps that handoff, deriving it where the line fixes it.
 - **Boundary.** The tick tunes none of its own settings. A class that keeps
   recurring is a finding: where reflection is on, the tick records it, once
   a week, as a finding about the dispatcher in the reflection store
@@ -629,7 +623,7 @@ development and shipped as a version.
   protects the disable during a database restore. Undo seals only after
   each enrolled host answers a fresh challenge with both its configured
   claim and its running ticks clear. The disable file keeps the resulting
-  higher generation. [Repository owners](hub/README.md#repository-owners).
+  higher generation. [Repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).
 - **If it fails.** An end the wrapper could not write is one line on its
   output, and the next tick writes it. A claim whose host never writes its
   end holds its pull request until a person deletes the comment; a forge that
@@ -689,8 +683,8 @@ development and shipped as a version.
   was revoked (`skills/drive-pr/scripts/assert-post-allowed.ts`); a ledger
   version it cannot read (exit 1).
 - **Answers to parked decisions.** One parser reads whole-comment
-  `approve` and `choose <option>` answers and their notes for re-arm, the
-  dispatcher, `jig ask` and `jig send`. It uses each person's latest edit,
+  `approve` and `choose <option>` answers and their notes for re-arm and the
+  dispatcher. It uses each person's latest edit,
   keeps other text as a free answer, and leaves conflicting choices or
   notes disputed. Any person's answer prevents a provisional decision.
 - **Base-branch autonomy policy.** The driver resolves the base from the
@@ -850,8 +844,8 @@ development and shipped as a version.
   else failed, exits 9, the `unauthorized` class's status, with its own
   row in the failure ledger told at once (`dispatch/lib/no-credential.ts`,
   `dispatch/lib/line-keyless.ts`); `jig budget` and `jig doctor` name the
-  missing key with its callers, and the dispatch dashboard and
-  `jig ask --waiting` name the kept reading's time and the reason for each
+  missing key with its callers, and the dispatch dashboard names the kept
+  reading's time and the reason for each
   such repository (`dispatch/lib/line-unread.ts`). A person fixes
   credentials or configuration; a missing adapter is a Jig change.
 
@@ -1035,7 +1029,6 @@ and fixes its call. What the script settles, and what the model decides:
 | [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`skills/accept-epic/scripts/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`skills/do-item/scripts/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
 | [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`skills/work-batch/scripts/candidates.ts`); each issue's claim (`skills/do-item/scripts/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
 | [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`skills/design-brief-builder/scripts/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
-| [operator](skills/operator/SKILL.md) | what each answer reads and each request is checked against and writes: `jig ask` and `jig send` (`ask/cli.ts`, `send/cli.ts`) | which address and verb a person's sentence means, how the answer reads in sentences, and whether the person said to send |
 | [github-actions](skills/github-actions/SKILL.md), [programmatic-execution](skills/programmatic-execution/SKILL.md), [promote-memory](skills/promote-memory/SKILL.md) | none: they have no scripts of their own | all of it: the workflow review, the analysis script it writes, the lesson promoted |
 
 ## Where the boundary rests on instructions
@@ -1078,8 +1071,8 @@ stops a model. A team that runs passes unattended should know which:
   their workspace membership rule for Scout Findings. A pass using the same
   credential as a person, or holding the person's tracker credential, can still
   post a comment those scripts would trust, and one holding the dispatcher's own
-  login or tracker credential, shared or dedicated, can write the record
-  `jig send` writes. Only the instructions prohibit those actions.
+  login or tracker credential, shared or dedicated, can write the records
+  the dispatcher writes. Only the instructions prohibit those actions.
   Delegated-merge admission does not compensate for this risk: it does not
   authenticate these comments, and the App credential is readable by a pass
   running as the host user. Revisit this boundary only when a pass has an
@@ -1113,11 +1106,6 @@ stops a model. A team that runs passes unattended should know which:
   of its instructions. Revisit this when a pass has a credential that cannot
   write as the person or closure reads an attested human confirmation a pass
   cannot create.
-- **Sending a person's command.** `jig send` refuses a person's commands
-  in a session the line started (`JIG_LAUNCH`), but in a person's own
-  session it cannot tell their yes from the model's: that the operator
-  sends only on the person's instruction, after showing the dry run, is a
-  rule of its instructions.
 - **Resolving a thread (direct mutation outside the hook and push verification
   are accepted risks).**
   `skills/resolve-review-comments/scripts/resolve-thread.ts` refuses resolution

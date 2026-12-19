@@ -131,9 +131,8 @@ const drizzleImports = (text: string, file = "source.ts") =>
   runtimeImports(text, file).filter((path) => /^drizzle-orm(\/|$)/.test(path));
 
 test("the copied plugin imports no Drizzle package at run time", () => {
-  // The compile check below declares Drizzle's module names so the vendored
-  // declarations resolve; that must not let a run-time import of the unshipped
-  // package pass. Each executable extension is read with its own loader.
+  // Drizzle is a workspace dependency and is unavailable in the copied plugin.
+  // Each executable extension is read with its own loader.
   const source = 'export { sql } from "drizzle-orm";';
   expect(
     drizzleImports(`${source}\nawait import("drizzle-orm/sqlite-core");`),

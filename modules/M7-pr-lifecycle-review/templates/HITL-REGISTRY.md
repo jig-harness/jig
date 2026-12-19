@@ -40,7 +40,7 @@ one of a closed list: **Merge**, **Decide** (choose among the framed options),
 **Authorize** (allow what only a person may), **Reply** (answer a person's
 thread), **Do** (perform steps outside the line) or **Investigate**. A
 dashboard groups what waits on a person by it, so a reader sees what each
-item asks of them before reading it. Jig's dashboard and `jig ask` know the
+item asks of them before reading it. Jig's dashboard knows the
 acts of the classes below; a class of your own reads Decide there until Jig
 reads this column.
 

@@ -47,7 +47,7 @@ import {
 import { questionId } from "./question-record.ts";
 
 /** How far back the line's settled list reaches. */
-export const SETTLED_WINDOW_MS = 24 * 3_600_000;
+const SETTLED_WINDOW_MS = 24 * 3_600_000;
 /** The most entries the line carries, newest first. */
 const SETTLED_LIMIT = 100;
 /** Held and refused answers are read in pages of this many rows, until the list is full or the window is read to its start. */

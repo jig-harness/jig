@@ -117,10 +117,6 @@ describe("what counts as an import", () => {
     for (const path of [
       "plugin/dispatch/lib/state.ts",
       "plugin/chat/webhook.ts",
-      "plugin/hub/core/ports.ts",
-      "plugin/send/cli.ts",
-      "plugin/ask/cli.ts",
-      "plugin/worker/leases.ts",
       "dashboard/src/main.ts",
     ])
       expect(isRetiring(path)).toBe(true);

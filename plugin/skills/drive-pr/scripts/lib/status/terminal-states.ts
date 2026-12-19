@@ -467,7 +467,7 @@ export const TERMINAL_STATES: Readonly<
       stop: "used its round budget without converging",
       cause: "deadline",
       next: {
-        step: "Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`jig send drive@<repo> <PR> rearm`, or `--rearm-budget` on the arm command), or take the work over.",
+        step: "Read the handoff file for what keeps the review open, then re-arm the drive, which grants it one more round budget (`--rearm-budget` on the arm command), or take the work over.",
         owner: "person",
         act: "Investigate",
       },

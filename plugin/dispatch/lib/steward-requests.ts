@@ -19,7 +19,7 @@ import type { LogRow } from "./log.ts";
 import { insertLogRow } from "./log-insert.ts";
 import { stateDb, statePath } from "./state.ts";
 import { inTransaction } from "../../shared/records/db.ts";
-import { stewardBudgetSpent, type StewardRun } from "./steward.ts";
+import type { StewardRun } from "./steward.ts";
 
 function holdsState(state: LaunchState): boolean {
   return (
@@ -86,20 +86,6 @@ export function countedRuns(
       .map((r) => r.record.id),
   );
   return runs.filter((run) => !released.has(run.id));
-}
-
-/** The first rule that refuses a pass of `repo` at `now`, or `null` when none does. */
-export function stewardRefusal(
-  records: readonly ReadRecord[],
-  runs: readonly StewardRun[],
-  repo: string,
-  now: number,
-): StewardRefusal | null {
-  if (stewardHeld(records, repo))
-    return { rule: "held", reason: STEWARD_RULES.held };
-  if (stewardBudgetSpent(countedRuns(records, runs), now))
-    return { rule: "budget", reason: STEWARD_RULES.budget };
-  return null;
 }
 
 /**

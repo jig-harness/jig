@@ -1087,8 +1087,8 @@ conflict repair while unanswered items stay parked; the `wide` autonomy
 exception may also unpark `escalated` items nobody has answered. Any person's
 answer, including a disputed answer, prevents a provisional decision.
 A comment the drive itself writes (one
-opening with an outcome token, or carrying a hidden marker other than the
-record of an answer `jig send` wrote) is never an answer.
+opening with an outcome token, or carrying a hidden marker other than an
+answer's record) is never an answer.
 
 Replacing a driver that still holds its locks is a **takeover**,
 `drive.ts` with `--take-over`, decided before any lock is taken by the holder's

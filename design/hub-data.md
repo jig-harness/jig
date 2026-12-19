@@ -7,8 +7,8 @@ checks helped and what the work cost.
 
 This chapter of the [hosted hub proposal](hosted-hub.md) describes the
 live dashboard and the evidence behind comparisons. Today the
-[hub](../plugin/hub/README.md) already keeps source facts, but its
-[dashboard reader](../plugin/hub/core/feed-world-load.ts) looks up
+[hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) already keeps source facts, but its
+[dashboard reader](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/feed-world-load.ts) looks up
 targets named in host reports. The proposed page starts with the sources.
 
 ## The live inventory
@@ -327,7 +327,7 @@ rival publishers needs a unique claim on the real source branch.
 Cover retention, aggregation, archive and deletion, isolation under
 concurrency, migrations, backup and restore.
 
-Keep the [storage port](../plugin/hub/core/storage.ts) shaped around
+Keep the [storage port](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts) shaped around
 operations such as claiming work or consuming a reservation. The core
 asks for the whole decision. Each adapter owns its [Drizzle](../GLOSSARY.md#drizzle)
 [table declarations](https://orm.drizzle.team/docs/sql-schema-declaration),

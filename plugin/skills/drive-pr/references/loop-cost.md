@@ -273,10 +273,7 @@ charge whose request may still be on its way to GitHub when a probe answers
 stays counted until a probe that provably includes it)
 and stops sampling after a run of consecutive failures — see
 `scripts/lib/fleet-health-budget.ts` for the floors and the header of
-`fleet-health.ts`. On a host enrolled with a hub, it reads each
-pull request's reviews and drive ledger from the hub's copy when that copy is
-whole and current, and asks GitHub only for the
-rest; a hub it cannot read is a caveat in the report, never a gap. What it
+`fleet-health.ts`. What it
 asks GitHub for a pull request (its reviews, comments, changed files and
 body) it asks as conditional requests, each page revalidated with the ETag
 an earlier run kept (`scripts/lib/fleet-health-reads.ts`), so a page that
