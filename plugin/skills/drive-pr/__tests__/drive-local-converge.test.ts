@@ -38,15 +38,18 @@ describe("drive-local convergence", () => {
       const forge = recordedForge(repo, [{ mergeable: "CONFLICTING" }, {}]);
       const reason = "ledger ownership could not be established";
       const write = forge.writeLedger;
+      let attempts = 0;
       if (failure === "read") {
         Object.assign(forge, {
           ledgerGeneration: async () => ({ ok: false, reason }),
         });
       } else {
-        forge.writeLedger = (pr, ledger) =>
-          failure === "admission" || forge.ledgers.length > 0
+        forge.writeLedger = (pr, ledger) => {
+          attempts += 1;
+          return failure === "admission" || attempts === 2
             ? Promise.resolve({ ok: false, reason })
             : write(pr, ledger);
+        };
       }
       const ran: string[] = [];
       const clock = steppedClock();
@@ -73,6 +76,13 @@ describe("drive-local convergence", () => {
         failure === "publication" ? ["conflict.resolve"] : [],
       );
       expect(forge.calls.every((call) => call === "read")).toBe(true);
+      if (failure === "publication") {
+        const closing = parseLedger(forge.ledgers.at(-1) ?? "");
+        expect(closing).toMatchObject({
+          kind: "ledger",
+          ledger: { driver: { state: "stopped", exit: outcome.exit } },
+        });
+      }
     });
   }
 

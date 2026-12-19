@@ -100,7 +100,8 @@ async function writeLedger(
   phase: string,
   end?: { exit: number; personStop?: LedgerFacts["personStop"] },
 ): Promise<ForgeWrite> {
-  if (run.ledgerFailure !== null)
+  // A stopped ledger can close the acquisition after a transient write failure.
+  if (end === undefined && run.ledgerFailure !== null)
     return { ok: false, reason: run.ledgerFailure };
   const ownership = await run.deps.records.renew();
   if (!ownership.ok) {

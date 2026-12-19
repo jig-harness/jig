@@ -22,6 +22,8 @@ small local loop that runs the same round tasks a dispatcher runs.
   session lease as a driver session does
   and verifies forge ledger ownership before running round tasks, pushing,
   replying or resolving threads. A refused ledger write stops the loop.
+  The loop attempts to mark the ledger stopped while it still owns the
+  session lease and the forge ledger.
   It honours the mailbox's `hold-push` and `pause`, fetches the base branch from the configured remote before each round, and runs
   the agent with `drive.pass_args` (or `--pass-args`) and no permission mode
   of its own. `--dry-run` prints the next round task and changes nothing.
