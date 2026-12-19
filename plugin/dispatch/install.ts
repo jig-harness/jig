@@ -35,12 +35,17 @@
  * applying runs apart), and one that fails or hangs then never delays a
  * sweep, nor a sweep it.
  */
-import { resolve } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { ExitError, failureExit } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { log } from "../shared/log.ts";
 import { type Failure, failed, ok, type Outcome } from "../shared/outcome.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
+import { withFileLock } from "../shared/file-lock.ts";
+import { swallow } from "../shared/errors.ts";
+import { isRecord } from "../shared/guards.ts";
+import { decodeIdentity, isAliveSync } from "../shared/liveness.ts";
 import { jobPresent } from "../runtime/installed-job.ts";
 import { capturedEnvironment } from "../runtime/job-environment.ts";
 import type { JobSpec } from "../runtime/job-spec.ts";
@@ -74,6 +79,7 @@ import {
   MIN_TICK_DEADLINE_MS,
   tickBudgetMs,
 } from "./lib/machine-config.ts";
+import { currentMs } from "../shared/time.ts";
 import { stateRoot } from "./receipts.ts";
 import { WAKE_ATTEMPTS, WAKE_SPACING_MS } from "../shared/wake.ts";
 
@@ -414,6 +420,98 @@ function localNote(change: JobChange): string | null {
   );
 }
 
+/** The job an earlier release's `jig dispatch dashboard --install` wrote; no command runs it any more. */
+export function retiredDashboardJobSpec(): JobSpec {
+  return {
+    name: "jig-dispatch-dashboard",
+    label: "dev.jig.dispatch-dashboard",
+    description: "Jig read-only dashboard reader",
+    timerDescription: "Retry the dashboard reader every minute",
+    stateRoot: retiredReaderRoot(),
+    args: ["dispatch", "dashboard", "--scheduled"],
+    schedule: { everyMinutes: 1, afterExit: true },
+    deadlineSec: 86400,
+  };
+}
+
+/**
+ * The removal of the retired dashboard job, written with every install and
+ * removal: `updateJobs` leaves a job that is not there alone, so a host
+ * that never had one changes nothing, and a preview does not list it.
+ */
+function retiredDashboardChange(): JobChange {
+  return { spec: retiredDashboardJobSpec(), remove: true };
+}
+
+/** Where an earlier release's dashboard reader kept its marker and access file. */
+function retiredReaderRoot(): string {
+  return join(stateRoot(), "dashboard");
+}
+
+/**
+ * Whether an earlier release's access record names a reader whose process is
+ * confirmed dead: false for a record that cannot be read, a record without a
+ * readable identity and a reader whose liveness cannot be established, so the
+ * caller keeps failing closed.
+ */
+function deadReaderRecorded(access: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(access, "utf8"));
+  } catch (error) {
+    swallow(error, "the retired reader's access record is unreadable");
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  const identity = decodeIdentity(parsed.identity);
+  if (identity === null) return false;
+  const verdict = isAliveSync(identity);
+  return verdict.ok && verdict.value.state === "dead";
+}
+
+/**
+ * Stop a dashboard reader an earlier release left running: its install
+ * marker (`enabled`) is what the reader polls to keep serving, so removing
+ * it makes the reader exit, and it removes its access file (`access.json`)
+ * as it stops. Holds the reader's own lock while it checks, so a tick that
+ * read the marker before it was removed cannot write its access file after
+ * the check; an access file whose recorded reader is confirmed dead is
+ * removed as stale. Waits up to `waitMs` for that; false, with what to
+ * inspect on standard error, when the reader is still there or its liveness
+ * cannot be established. A reader directory is checked under the reader's
+ * lock even when neither file is there, since a tick that already read the
+ * marker may still be starting; only a missing reader directory is true
+ * without waiting.
+ */
+export async function retireDashboardReader(
+  root: string = retiredReaderRoot(),
+  waitMs = 10_000,
+): Promise<boolean> {
+  const access = join(root, "access.json");
+  if (!existsSync(root)) return true;
+  const deadline = currentMs() + waitMs;
+  rmSync(join(root, "enabled"), { force: true });
+  const locked = await withFileLock(
+    root,
+    async () => {
+      while (existsSync(access) && currentMs() < deadline) {
+        if (deadReaderRecorded(access)) {
+          rmSync(access, { force: true });
+          return true;
+        }
+        await Bun.sleep(100);
+      }
+      return !existsSync(join(root, "enabled")) && !existsSync(access);
+    },
+    { root, name: "reader", waitMs: Math.max(0, deadline - currentMs()) },
+  );
+  if (locked?.value === true) return true;
+  log.error(
+    `The dashboard job is removed but its reader has not stopped; stop the process named in ${access}`,
+  );
+  return false;
+}
+
 /** Print each job's preview, the probes' floors and the loop's cron note; false when a preview could not be built. */
 function printPreviews(
   changes: JobChange[],
@@ -454,6 +552,7 @@ export async function installDispatch(
   const forge = probes.intervals.find((p) => p.service === "forge");
   const jira = probes.intervals.find((p) => p.service === "jira");
   const linear = probes.intervals.find((p) => p.service === "linear");
+  const retired = retiredDashboardChange();
   const changes: JobChange[] = [
     {
       spec: dispatchJobSpec(
@@ -476,9 +575,19 @@ export async function installDispatch(
       spec: linearProbeJobSpec(machine, process.env, captured, linear?.minutes),
       remove: options.uninstall || linear === undefined,
     },
+    retired,
     localChange(options, machine, captured),
   ];
-  if (!printPreviews(changes, probes)) return 1;
+  if (
+    !printPreviews(
+      changes.filter((change) => change !== retired),
+      probes,
+    )
+  )
+    return 1;
+  console.log(
+    "A dashboard job an earlier release installed is removed too, where this host has one.",
+  );
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;
@@ -497,6 +606,6 @@ export async function installDispatch(
     const updated = await updateJobs(changes);
     if (!updated.ok) return failureExit(updated.failure);
     for (const line of updated.value) console.log(line);
-    return 0;
+    return (await retireDashboardReader()) ? 0 : 1;
   });
 }

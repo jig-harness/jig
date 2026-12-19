@@ -442,8 +442,8 @@ class StandIn implements ContractSubject {
       refuseIf(
         num(reservation?.expiresAtMs) <= clockMs,
         409,
-        "already-consumed",
-        "the reservation expired",
+        "reservation-expired",
+        "the reservation expired unconsumed",
       ),
       refuseIf(
         lease?.leaseId !== p.leaseId || lease?.attempt !== p.attempt,
