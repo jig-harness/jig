@@ -1,24 +1,20 @@
 # Workspace packages
 
-This directory holds the stand-in packages for Jig's hosted hub work. They
-ship nothing. They exist so the build checks (see
-[tools/packages](../tools/packages/README.md)) have real boundaries to
-exercise before any real runtime is built on top of them: a shared contract,
-the packages that consume it, handlers with proofs, and a map of who
-releases what.
+This directory holds the packages for Jig's hosted hub work. The
+[package checks](../tools/packages/README.md) enforce the boundaries between
+the shared contract, its consumers and their release lines.
 
-The package entry points are stand-ins that report which protocol they were
-built against. The workspace also contains the hosted hub contract in
-`protocol` (below), the [independent recovery log](hub/README.md), and the
-hub's first real core module,
-[source bindings](hub/src/core/source-bindings/README.md). When the real
-package entry points land (the standalone
-harness, the hub server, the app, the dispatcher and the integration runtime,
-as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
-describes them), they replace these directories one at a time and keep the
-names, the boundary map and the tasks, so the checks carry over.
+The harness includes the [Hub command line](harness/README.md).
+The Hub exports the [viewer endpoints](hub/README.md#private-viewer-ingress),
+the [independent recovery log](hub/README.md) and
+[source bindings](hub/src/core/source-bindings/README.md). The workspace
+also holds the hub's portable core and adapters (both in `hub`). Each
+package can report its protocol and exercise its own bindings in the
+install checks. The
+[hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+describes the complete installations.
 
-| Package | Stand-in for | Release line |
+| Package | Role | Release line |
 | --- | --- | --- |
 | `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The standalone local harness. | `harness-v` |
@@ -51,7 +47,11 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   the root test run so CI executes each replay once).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The install test copies it to a fresh
+  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
+  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  `bun run --cwd packages/app build` from the repository root to produce
+  them. Only those browser files belong on the viewer origin. Keep `main.js`
+  for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
@@ -132,7 +132,7 @@ browser build that carried the host's routes could be made to issue them.
 So the contract generates one [audience binding](../GLOSSARY.md#audience-binding)
 per kind of client, from the registry, under `generated/contract/bindings/`:
 
-| Binding | Client | Routes | Built into (stand-in) |
+| Binding | Client | Routes | Built into |
 | --- | --- | --- | --- |
 | `browser` | The dashboard | Viewer and sign-in listeners (`feed`, `auth`) | `app` |
 | `host` | A dispatcher on an enrolled host | The `host` listener, without the integration intake | `dispatcher` |
@@ -182,8 +182,8 @@ writer as the endpoint's direction and to `readRequest` as the directions it
 reads, so the worker cannot send the dispatcher's commands. Replies and deliveries are written and read only when
 they are one of the route's declared messages.
 
-Each stand-in's `src/main.ts` builds in the bindings of the table above
-(the hub stand-in all the hub answers). Given the path of a file of steps,
+Each package's `src/main.ts` builds in the bindings of the table above
+(the Hub includes every binding it serves). Given the path of a file of steps,
 the installed program writes or reads each step's message through its
 bindings and prints the results; without one it prints its report as
 before. `bun tools/design/verify-hub-bindings.ts` builds every stand-in into
@@ -203,6 +203,46 @@ read, and expects each refusal. It fails when a client's artifact holds the
 path or request kind of a route only other bindings hold, when another
 artifact does not hold that string (so the scan could not see it), or when
 an artifact imports anything but the allowed built-in modules.
+
+## The hub's portable core and adapters
+
+`hub/src/core/` is the part of the hub that runs unchanged on every platform
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+`scripts/check-portability.ts` reads it automatically: no `bun:` or `node:`
+import, no package import (a type-only import from `@jig/protocol/contract`
+is fine) and no runtime global. A handled failure is a value with a closed
+code ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)), never a thrown
+error and never free text. What lives there today follows
+[hub resilience](../design/hub-resilience.md) and
+[hub observability](../design/hub-observability.md):
+
+- `clock.ts`: the [clock source](../GLOSSARY.md#clock-source) port (wall time,
+  elapsed time, a cancellable sleep and a random sample), the deadline that
+  takes the smaller of the remaining elapsed and wall allowances so a clock
+  correction cannot extend a live call, and the check that refuses probes on
+  untrusted time.
+- `bounded-wait.ts`: one awaited hub operation bounded by its deadline and
+  cancellation, rechecking both clocks on bounded sleep slices so a wall-clock
+  step ends a hanging wait.
+- `breaker.ts`, `breaker-registry.ts`, `breaker-store.ts`, `backoff.ts`,
+  `outbound-budget.ts` and `governed-call.ts`: the durable
+  [circuit breaker](../GLOSSARY.md#circuit-breaker) per registered dependency
+  key, its single-permit recovery probe, and the one outbound budget every
+  attempt (probes and failed calls included) is charged against exactly once.
+  `health-holds.ts` projects the holds into the Health contract without a
+  destination, owner, fence or reason.
+- `redact.ts`, `log-record.ts` and `logger.ts`: a logger that builds each
+  record from validated fields (never free text), scrubs credentials, diffs
+  and private paths as a last check, and bounds its queue so a failing or
+  stalled writer never blocks a caller.
+
+`hub/src/adapters/` holds what needs a platform: the system clock, the
+in-memory breaker store and budget (the isolated storage until the database
+adapters land), a plain JSON-lines writer on standard error and a writer that
+routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
+inside that one adapter. `hub/src/main.ts` is still the stand-in entry point.
+Tests sit beside the code in `__tests__/` and use a scripted clock, so none
+waits in real time.
 
 ## The boundary map
 

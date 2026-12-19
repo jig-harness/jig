@@ -27,6 +27,7 @@ import {
   RATE_RETRY_MS,
   RECOVERY_EPOCH,
   SESSION,
+  type SentMessage,
   type StartupScenario,
   type Statistics,
   webhookSignature,
@@ -42,7 +43,11 @@ const defects: Statistics["defects"][number][] = [];
 const retainedNonces = new Set<string>();
 
 function send(value: FixtureMessage): void {
-  process.send?.(value);
+  const sent: SentMessage = {
+    sentAtMs: Temporal.Now.instant().epochMilliseconds,
+    message: value,
+  };
+  process.send?.(sent);
 }
 
 function envelope(request: HubRequest) {
@@ -389,6 +394,7 @@ async function main(): Promise<void> {
         break;
       case "release":
         releaseRequests();
+        send({ type: "released" });
         break;
       case "stop": {
         releaseRequests();

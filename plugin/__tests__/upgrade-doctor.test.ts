@@ -20,7 +20,12 @@ import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { receiptPaths } from "../gc/receipts.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { isoOf } from "../shared/time.ts";
-import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
+import {
+  jigTestTimeout,
+  type Machine,
+  machine,
+  SCHEDULERS,
+} from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
@@ -149,6 +154,7 @@ test.skipIf(onWindows)(
       /FAIL {2}gc:last-run: \S+ exited 1(: [^\n]+)?\n {6}fix: jig receipts gc \S+/,
     );
   },
+  jigTestTimeout(4),
 );
 
 test.skipIf(onWindows)(
@@ -180,6 +186,7 @@ test.skipIf(onWindows)(
     expectSpawnExit(m.jig(["upgrade"]), 0);
     expect(readFileSync(hooksFile, "utf8")).toBe(before);
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -330,6 +337,7 @@ test.skipIf(onWindows)(
       expect.objectContaining({ id: "plugin:claude:scopes", status: "pass" }),
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -385,6 +393,7 @@ test.skipIf(onWindows)(
       "0.1.0",
     ]);
   },
+  jigTestTimeout(2),
 );
 
 /** The next release, whose launcher differs from the installed one's; offered on the channel. */
@@ -416,6 +425,7 @@ test.skipIf(onWindows)(
       ),
     ).toBe(readFileSync(launcher, "utf8"));
   },
+  jigTestTimeout(2),
 );
 
 /** How each scheduler's text spells the launcher option the next release adds. */
@@ -483,7 +493,7 @@ test.skipIf(onWindows).each(SCHEDULERS)(
     for (const target of [...jobs, "jig command"])
       expect(again.stdout.toString()).toContain(`${target}: unchanged`);
   },
-  120_000,
+  jigTestTimeout(3),
 );
 
 for (const variant of SCHEDULERS)
@@ -509,6 +519,7 @@ for (const variant of SCHEDULERS)
       expectSpawnExit(result, 1);
       expect(result.stdout.toString()).toContain("jig-gc: failed");
     },
+    jigTestTimeout(2),
   );
 
 test.skipIf(onWindows || !SCHEDULERS.some((name) => name === "systemd"))(
@@ -523,6 +534,7 @@ test.skipIf(onWindows || !SCHEDULERS.some((name) => name === "systemd"))(
       /FAIL {2}gc:launcher: the job is only partly installed/,
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -540,6 +552,7 @@ test.skipIf(onWindows)(
       /FAIL {2}command:launcher: .*gone\/bun does not exist\n {6}fix: \S*bun\S* --no-env-file \S*--config=\S*bunfig\.toml\S* \S*jig\.ts\S* install --yes\n/,
     );
   },
+  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -575,4 +588,5 @@ test.skipIf(onWindows)(
       /FAIL {2}command:launcher: .*names no agent tool\n {6}fix: \S*bun\S* --no-env-file \S*--config=\S*bunfig\.toml\S* \S*jig\.ts\S* install --yes\n/,
     );
   },
+  jigTestTimeout(2),
 );

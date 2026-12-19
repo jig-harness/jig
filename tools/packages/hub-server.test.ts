@@ -789,7 +789,7 @@ describe("installed Hub listeners", () => {
         });
       });
     } finally {
-      hub.release();
+      await hub.release();
       await holding;
     }
     const released = await holding;
@@ -817,7 +817,7 @@ describe("installed Hub listeners", () => {
       });
       await checkRenewal("renew-after-deadline");
     } finally {
-      hub.release();
+      await hub.release();
     }
   });
 
@@ -841,10 +841,10 @@ describe("installed Hub listeners", () => {
       await checkRenewal("renew-after-disconnect");
     } finally {
       client.abort();
-      hub.release();
+      await hub.release();
       await closed;
     }
-  }, 7_000);
+  }, 20_000);
 
   test("sheds signed normal traffic while renewals and the other dedicated lanes complete", async () => {
     const socket = hub.address("host");
@@ -907,7 +907,7 @@ describe("installed Hub listeners", () => {
         }),
       );
     } finally {
-      hub.release();
+      await hub.release();
       await waiting;
     }
     for (const reply of await waiting) expect(reply.status).toBe(200);

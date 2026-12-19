@@ -208,25 +208,31 @@ function namespaceOf(
   return binding === "unknown" ? "maybe" : "no";
 }
 
-/** Whether a node names Bun's test `mock`: its import, alias, namespace member or the global. */
-function mockOf(
-  node: unknown,
-  scope: Scope | undefined,
-): "no" | "maybe" | "yes" {
-  if (!isNode(node)) return "no";
-  if (node.type === "Identifier") {
-    const binding = bindingOf(scope, String(node.name));
-    if (binding === undefined) return node.name === "mock" ? "yes" : "no";
-    if (binding === "bun-mock" || binding === "bun-test-namespace")
-      return "yes";
-    return binding === "unknown" ? "maybe" : "no";
-  }
-  if (node.type !== "MemberExpression") return "no";
+type MockKind = "no" | "maybe" | "yes";
+
+/** The mock provenance an identifier binding carries. */
+function identifierMock(node: AstNode, scope: Scope | undefined): MockKind {
+  const binding = bindingOf(scope, String(node.name));
+  if (binding === undefined) return node.name === "mock" ? "yes" : "no";
+  if (binding === "bun-mock" || binding === "bun-test-namespace") return "yes";
+  return binding === "unknown" ? "maybe" : "no";
+}
+
+/** The mock provenance a `bun:test` namespace member carries. */
+function memberMock(node: AstNode, scope: Scope | undefined): MockKind {
   const namespace = namespaceOf(node.object, scope);
   if (namespace === "no") return "no";
   const property = memberName(node, scope);
   if (property === "mock") return "yes";
   return property === null && namespace === "yes" ? "maybe" : "no";
+}
+
+/** Whether a node names Bun's test `mock`: its import, alias, namespace member or the global. */
+function mockOf(node: unknown, scope: Scope | undefined): MockKind {
+  if (!isNode(node)) return "no";
+  if (node.type === "Identifier") return identifierMock(node, scope);
+  if (node.type !== "MemberExpression") return "no";
+  return memberMock(node, scope);
 }
 
 /** The binding a value may carry: equal outcomes stay, a possible loader is unknown. */
@@ -235,23 +241,24 @@ function mergedBindings(a: Binding, b: Binding): Binding {
   return a === "other" && b === "other" ? "other" : "unknown";
 }
 
-/** The binding an expression's value carries, when it can be told. */
-function valueBinding(node: unknown, scope: Scope | undefined): Binding {
-  if (!isNode(node)) return "unknown";
-  if (TS_VALUE_WRAPPERS.has(node.type))
-    return valueBinding(node.expression, scope);
+/** The binding an identifier's value carries. */
+function identifierValue(node: AstNode, scope: Scope | undefined): Binding {
+  const binding = bindingOf(scope, String(node.name));
+  if (binding !== undefined) return binding;
+  return node.name === "mock" ? "bun-mock" : "other";
+}
+
+/** The binding a `bun:test` namespace member's value carries. */
+function memberValue(node: AstNode, scope: Scope | undefined): Binding {
+  if (namespaceOf(node.object, scope) !== "yes") return "unknown";
+  const property = memberName(node, scope);
+  if (property === "mock") return "bun-mock";
+  return property === null ? "unknown" : "other";
+}
+
+/** The binding a wrapping or compound expression carries, when it can be told. */
+function compoundValue(node: AstNode, scope: Scope | undefined): Binding {
   switch (node.type) {
-    case "Identifier": {
-      const binding = bindingOf(scope, String(node.name));
-      if (binding !== undefined) return binding;
-      return node.name === "mock" ? "bun-mock" : "other";
-    }
-    case "MemberExpression": {
-      if (namespaceOf(node.object, scope) !== "yes") return "unknown";
-      const property = memberName(node, scope);
-      if (property === "mock") return "bun-mock";
-      return property === null ? "unknown" : "other";
-    }
     case "ConditionalExpression":
       return mergedBindings(
         valueBinding(node.consequent, scope),
@@ -271,21 +278,35 @@ function valueBinding(node: unknown, scope: Scope | undefined): Binding {
         scope,
       );
     }
-    case "Literal":
-    case "TemplateLiteral":
-    case "ObjectExpression":
-    case "ArrayExpression":
-    case "FunctionExpression":
-    case "ArrowFunctionExpression":
-    case "ClassExpression":
-    case "NewExpression":
-    case "UnaryExpression":
-    case "UpdateExpression":
-    case "ThisExpression":
-      return "other";
     default:
       return "unknown";
   }
+}
+
+/** The expression types whose value is never Bun's test `mock`. */
+const OTHER_EXPRESSIONS = new Set([
+  "Literal",
+  "TemplateLiteral",
+  "ObjectExpression",
+  "ArrayExpression",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ClassExpression",
+  "NewExpression",
+  "UnaryExpression",
+  "UpdateExpression",
+  "ThisExpression",
+]);
+
+/** The binding an expression's value carries, when it can be told. */
+function valueBinding(node: unknown, scope: Scope | undefined): Binding {
+  if (!isNode(node)) return "unknown";
+  if (TS_VALUE_WRAPPERS.has(node.type))
+    return valueBinding(node.expression, scope);
+  if (node.type === "Identifier") return identifierValue(node, scope);
+  if (node.type === "MemberExpression") return memberValue(node, scope);
+  if (OTHER_EXPRESSIONS.has(node.type)) return "other";
+  return compoundValue(node, scope);
 }
 
 /** Adds the names a variable declaration binds and the constant strings `const` holds. */

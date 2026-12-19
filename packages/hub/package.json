@@ -5,6 +5,7 @@
   "type": "module",
   "main": "./src/main.ts",
   "exports": {
+    ".": "./src/main.ts",
     "./server": "./src/server.ts",
     "./storage": "./src/storage/index.ts",
     "./recovery-log": "./src/recovery-log/port.ts",
@@ -12,6 +13,7 @@
   },
   "dependencies": {
     "@jig/protocol": "workspace:*",
+    "@logtape/logtape": "2.4.2",
     "drizzle-orm": "0.45.4"
   },
   "scripts": {
