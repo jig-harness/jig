@@ -161,9 +161,9 @@ describe("local Git registry", () => {
   test("a branch git cannot read is an error, never an absent branch", async () => {
     const dir = await bareRegistry(true);
     writeFileSync(join(dir, "refs", "heads", BRANCH), "not an object ID\n");
-    expect(new LocalGitRefStore(dir).readRef(BRANCH)).rejects.toBeInstanceOf(
-      RegistryOperationError,
-    );
+    await expect(
+      new LocalGitRefStore(dir).readRef(BRANCH),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
     expect(await new LocalGitRefStore(dir).readRef("missing")).toBeNull();
   });
 
