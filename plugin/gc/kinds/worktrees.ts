@@ -77,10 +77,7 @@ import { DEFAULT_REGENERABLE_PATHS } from "../regenerable-paths.ts";
 import { currentMs } from "../../shared/time.ts";
 import { readWorktreeOwner } from "../../shared/process-worktree-owner.ts";
 import { exclusiveGcLock } from "../../shared/gc-lock.ts";
-import {
-  processWorktreeIdle,
-  retireProcessWorktreeCompletions,
-} from "../process-worktrees.ts";
+import { processWorktreeIdle } from "../process-worktrees.ts";
 import { snapshotBaseHooks } from "./worktree-base-hooks.ts";
 import {
   managedCheckoutProof,
@@ -313,7 +310,6 @@ async function collectThroughOrca(
   legacy: LegacyPolicy | undefined,
   content: WorktreeContentPolicy,
   identity: WorktreeIdentity | undefined,
-  retireCompletions?: () => Outcome<void>,
 ): Promise<Collected> {
   const { id, guard } = orcaWorktree;
   const { launched } = guard;
@@ -402,12 +398,11 @@ async function collectThroughOrca(
       );
     }
     return released(
-      completionRetirementResult(
+      removalResult(
         { phrase: "through Orca", method: "orca worktree rm" },
         resource,
         removed.value,
         archived,
-        retireCompletions,
       ),
     );
   } catch (error) {
@@ -428,29 +423,6 @@ async function collectThroughOrca(
     if (snapshot !== null)
       rmSync(snapshot.dir, { recursive: true, force: true });
   }
-}
-/** The `failed` result of an evidence retirement that failed after a removal, or null. */
-function retirementFailure(
-  resource: Resource,
-  removed: { hook: string | null },
-  retired: Outcome<void> | undefined,
-  how: { phrase: string; method: string },
-  archived: Archived | null,
-): Collected | null {
-  if (retired === undefined || retired.ok) return null;
-  return {
-    outcome: "failed",
-    reason: `removed ${how.phrase}, but completion evidence retirement failed: ${retired.failure.reason}`,
-    details: {
-      ...(isMapping(resource.details) ? resource.details : {}),
-      removal: { method: how.method, hook: removed.hook, parked: true },
-      completionEvidence: {
-        outcome: "failed",
-        reason: retired.failure.reason,
-      },
-      ...(archived === null ? {} : { archive: archived }),
-    },
-  };
 }
 /** The answer for an Orca claim that needs no collection: unreadable, gone or superseded; null for any other. */
 function settledClaim(
@@ -477,7 +449,7 @@ async function checkProcessOwner(
   final: WorktreeIdentity,
   orca: string | undefined,
 ): Promise<Outcome<void>> {
-  const idle = await processWorktreeIdle(resource.id, repository, final);
+  const idle = await processWorktreeIdle(repository, final);
   if (!idle.ok) return idle;
   if (orca === undefined) return ok(undefined);
   const managed = await orcaWorktrees(orca, repository);
@@ -515,7 +487,6 @@ async function collectAgentWorktree(
   identity: WorktreeIdentity | undefined,
   content: WorktreeContentPolicy,
   checkOwner?: () => Promise<Outcome<void>>,
-  retireCompletions?: () => Outcome<void>,
 ): Promise<Collected> {
   let archived: Archived | null = null;
   const log = (line: string): void => {
@@ -578,12 +549,11 @@ async function collectAgentWorktree(
         content,
       );
     return withArchive(
-      completionRetirementResult(
+      removalResult(
         { phrase: "with git", method: "git worktree remove" },
         resource,
         removed.value,
         archived,
-        retireCompletions,
       ),
     );
   } catch (error) {
@@ -616,22 +586,13 @@ function withArchiveOf(
     },
   };
 }
-/** A failed evidence retirement still records that removal took place. */
-function completionRetirementResult(
+/** The `collected` answer for a removal that took place. */
+function removalResult(
   how: { phrase: string; method: string },
   resource: Resource,
   removed: { hook: string | null },
   archived: Archived | null,
-  retireCompletions: (() => Outcome<void>) | undefined,
 ): Collected {
-  const failure = retirementFailure(
-    resource,
-    removed,
-    retireCompletions?.(),
-    how,
-    archived,
-  );
-  if (failure !== null) return failure;
   return {
     outcome: "collected",
     reason: `removed ${how.phrase}: ${removed.hook === null ? `no ${HOOKS_DIR}/remove` : `ran ${HOOKS_DIR}/remove`}, parked reflection findings,${archiveNote(archived)} ${how.method}`,
@@ -945,9 +906,6 @@ export function worktreesKind(
           processOwned && final !== undefined
             ? () => checkProcessOwner(resource, repository, final, orca)
             : undefined,
-          processOwned && final !== undefined
-            ? () => retireProcessWorktreeCompletions(resource.id, repository)
-            : undefined,
         );
       }
       const id = orcaId(resource);
@@ -966,7 +924,6 @@ export function worktreesKind(
               legacy(),
               content,
               final,
-              () => retireProcessWorktreeCompletions(resource.id, repository),
             ),
         );
       return {

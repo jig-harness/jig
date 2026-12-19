@@ -58,7 +58,6 @@ user's own fetches. See
 | `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; any other eligible worktree remains report-only. |
 | `receipts`   | Machine kind; removes receipts past retention while preserving the latest completed report for each repository and kind. Unfinished receipts and runs whose inventory failed never take that place. Removes the one-time archives of collected worktrees' ignored content past the same retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `orca-terminals` | Machine kind, planned when the machine entry names Orca's command (`orca.command`); closes [run tabs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) whose run was killed before it closed its own tab, and parked run tabs nobody returned to ([below](#run-tabs)). |
-| `dispatch-state` | Machine kind, planned on every machine; bounds the dispatcher's state database. Cuts each steward digest a newer run of the same repository replaced, once its own pass no longer runs, to its backlog, remit, refused orders and the entries its own records name (the run keeps its time, submission, records and the whole digest's SHA-256), removes cached pickup reads no tick has read or written for seven days (never the delegated merge's journal), and compacts the file after each removal. A report run reads the database without writing it. The first compaction after a large cut rebuilds the file once, holding its write lock for a few seconds; a dispatcher tick waits for it up to its busy timeout. A machine with a dispatcher's state database keeps a gc job for this kind even with no repository entries. Each table's retention is in [RECORDS.md](../RECORDS.md#how-long-the-dispatch-state-database-keeps-its-rows). |
 
 Scratch creators use `shared/gc-lock.ts` to hold shared admission while
 creating a scope and writing its owner record. Collectors take exclusive
@@ -396,14 +395,17 @@ digest of the clone's absolute path. Git's primary checkout is never removed.
 From before creation or reattachment until the launch record names the
 checkout, the opener holds shared `worktrees` admission. Before its create
 hook runs it writes `jig-process-owner.json` in the worktree's Git directory:
-the repository, branch, launch ids and recorded process identities. A caller
+the repository, branch, launch ids, the launches whose process is not yet
+recorded, and recorded process identities. A caller
 publishes its launch's checkout before the opener releases admission.
 
 The collector includes the runs root even when the host uses another runtime.
-A process owner is collectible only when every launch it names, and every
-other launch naming the checkout, has a readable recorded exit and every
-recorded wrapper, supervisor and child identity is dead. Missing or malformed
-records keep the checkout. Orca lists every Git worktree of a repository whose
+A process owner is collectible only when every process identity its owner
+record lists is dead; gc reads no dispatcher state. An owner record written within
+the last day that still lists a launch as pending is a start that has not
+recorded its process yet (a reattachment keeps earlier launches' identities
+beside the new launch) and keeps the checkout; a launch leaves the pending
+list when its process identity is recorded, so a finished run does not. Missing or malformed records keep the checkout. Orca lists every Git worktree of a repository whose
 external worktrees it shows, so a process-owned checkout is often listed by
 Orca too. It is then collectible only when both runtimes' evidence says it is
 finished: the process owner's (above) and Orca's registry, which must show no
@@ -416,8 +418,8 @@ collected only when its commits are already on the base branch.
 
 Collection holds exclusive admission through its final proof, the base
 branch's remove hook, reflection parking and `git worktree remove`. After
-the hook and immediately before removal it reads the owner, launches,
-processes and checkout identity again. A launch admitted before collection
+the hook and immediately before removal it reads the owner,
+processes and checkout identity again. An owner published before collection
 therefore keeps the tree; no opener can enter during collection.
 
 ### Detached worktrees
