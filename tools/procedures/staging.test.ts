@@ -141,9 +141,11 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
 
 /** A process that opens a stage, prints where, and then does what `after` says. */
 const stageThen = (after: string) => `
+  import { statSync } from "node:fs";
   import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
   const stage = openStage();
   if (!stage.ok) throw new Error(stage.failure.reason);
+  if (!statSync(stage.value.directory).isDirectory()) throw new Error("stage is missing");
   console.log(stage.value.directory);
   ${after}`;
 

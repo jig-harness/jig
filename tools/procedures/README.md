@@ -89,9 +89,10 @@ request is refused.
 - **A killed replay may leave a `jig-check-*` directory** in `/tmp`. It
   holds copies of the check, its inputs and the runtime. On Linux, opening
   another stage as the same user and in the same process namespace reclaims
-  stages whose owner has exited. To clean up directories from versions that
-  did not record an owner, stop all procedure runs that share that temporary
-  directory, then remove the leftover staging directories owned by your user.
+  private stages whose recorded owner PID no longer exists. Stages with
+  missing or unreadable owner records can remain. To clean up leftovers
+  manually, stop all procedure runs that share that temporary directory,
+  then remove the leftover staging directories owned by your user.
 
 ## Tests
 

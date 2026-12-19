@@ -6,8 +6,9 @@
  * there, so what the check runs is what was recorded. The whole directory is
  * removed when the launch ends, and when this process is told to stop. A
  * process killed outright removes nothing, so each directory names the
- * process that made it, and the next one opened on the machine removes every
- * directory whose process has ended.
+ * process that made it. On Linux, opening a stage reclaims private directories
+ * owned by the same user when their owner tag identifies a process in the
+ * same PID namespace and that PID no longer exists.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -91,7 +92,10 @@ function ended(pid: number): boolean {
 
 /** Reclaim this user's stages whose owning process has ended. */
 export function sweepEndedStages(): void {
-  const namespace = namespaceId();
+  sweepInNamespace(namespaceId());
+}
+
+function sweepInNamespace(namespace: string | null): void {
   const uid = process.geteuid?.();
   if (namespace !== null && uid !== undefined) sweepEnded(namespace, uid);
 }
@@ -143,8 +147,7 @@ function stageOwnerEnded(directory: string, namespace: string): boolean {
 /** A new staging directory. */
 export function openStage(): Outcome<Stage, "unwritable"> {
   const namespace = namespaceId();
-  const uid = process.geteuid?.();
-  if (namespace !== null && uid !== undefined) sweepEnded(namespace, uid);
+  sweepInNamespace(namespace);
   const owner = namespace === null ? null : `${namespace}-${process.pid}`;
   const made = attempt(
     "unwritable",
