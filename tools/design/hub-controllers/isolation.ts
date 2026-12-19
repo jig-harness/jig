@@ -132,6 +132,21 @@ function localFile(tree: Tree, from: string, path: string): string | undefined {
   );
 }
 
+/** The repository file an installed or workspace package specifier loads, as `resolveSpecifier` returns it. */
+function packageFile(tree: Tree, specifier: string): string | null | undefined {
+  const name = packageName(specifier);
+  const workspace = tree.workspaces.get(name);
+  if (workspace === undefined)
+    return tree.installed.has(name) ? null : undefined;
+  const [manifest, exports] = workspace;
+  const entry = `.${specifier.slice(name.length)}`;
+  if (!isRecord(exports) || !Object.hasOwn(exports, entry)) return undefined;
+  const target = exports[entry];
+  return typeof target === "string"
+    ? localFile(tree, manifest, target)
+    : undefined;
+}
+
 /** The repository file `specifier` loads, `null` for code from elsewhere, `undefined` when it cannot be told. */
 function resolveSpecifier(
   tree: Tree,
@@ -141,20 +156,9 @@ function resolveSpecifier(
   if (/^\.{1,2}\//u.test(specifier)) return localFile(tree, from, specifier);
   const builtin = specifier.replace(/^node:/u, "");
   if (REFUSED_MODULES.has(builtin)) return undefined;
-  if (BUILTINS.has(builtin) || /^bun(?::|$)/u.test(specifier)) return null;
-  const name = packageName(specifier);
-  const workspace = tree.workspaces.get(name);
-  if (workspace === undefined)
-    return tree.installed.has(name) ? null : undefined;
-  const [manifest, exports] = workspace;
-  const entry = `.${specifier.slice(name.length)}`;
-  const target =
-    isRecord(exports) && Object.hasOwn(exports, entry)
-      ? exports[entry]
-      : undefined;
-  return typeof target === "string"
-    ? localFile(tree, manifest, target)
-    : undefined;
+  return BUILTINS.has(builtin) || /^bun(?::|$)/u.test(specifier)
+    ? null
+    : packageFile(tree, specifier);
 }
 
 /** Whether the module declares its own top-level `function require`. */
@@ -199,6 +203,12 @@ function refusedForm(
   return cannotInspect("uses require or createRequire");
 }
 
+const childNodes = (node: AstNode): AstNode[] =>
+  Object.entries(node)
+    .flatMap(([key, value]): unknown[] => (key === "parent" ? [] : [value]))
+    .flat()
+    .filter(isNode);
+
 const textOf = (node: AstNode): string =>
   node.type === "TemplateElement"
     ? String((node.value as { cooked?: unknown }).cooked)
@@ -231,10 +241,7 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
       problem ??= refusedForm(node, parent, ownRequire);
       if (NAMES_TEST_ONLY.test(textOf(node))) problem ??= NAMED;
     }
-    for (const [key, value] of Object.entries(node))
-      if (key !== "parent")
-        for (const child of Array.isArray(value) ? value : [value])
-          if (isNode(child)) visit(child, node);
+    for (const child of childNodes(node)) visit(child, node);
   };
   visit(program);
   return { loads, ...(problem === undefined ? {} : { problem }) };
