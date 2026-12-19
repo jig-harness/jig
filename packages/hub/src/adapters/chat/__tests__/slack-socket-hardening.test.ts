@@ -75,7 +75,9 @@ describe("Slack Socket Mode connection resilience", () => {
             sockets += 1;
             current = ws;
           },
-          message() {},
+          message() {
+            // Frames from the client are not needed here.
+          },
         },
       });
     return {
@@ -135,7 +137,14 @@ describe("Slack Socket Mode connection resilience", () => {
     const silent = Bun.listen({
       hostname: "127.0.0.1",
       port: 0,
-      socket: { data() {}, open() {} },
+      socket: {
+        data() {
+          // Accepts the TCP connection and never answers the handshake.
+        },
+        open() {
+          // No upgrade response is ever written.
+        },
+      },
     });
     const api = Bun.serve({
       hostname: "127.0.0.1",
