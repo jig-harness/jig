@@ -18,7 +18,14 @@ import {
 
 type Message = Extract<
   NonNullable<BrowserCalls[keyof BrowserCalls]["request"]>,
-  { kind: "viewer.hello" | "viewer.snapshot" | "viewer.changes" | "work.list" }
+  {
+    kind:
+      | "viewer.hello"
+      | "viewer.snapshot"
+      | "viewer.changes"
+      | "work.list"
+      | "host.capacity";
+  }
 >;
 
 function fixture(
@@ -26,6 +33,7 @@ function fixture(
     message: Message,
     signal: AbortSignal,
   ) => Promise<Response> | Response,
+  capabilities = hello.capabilities,
 ): ViewerProtocol {
   const transport: ViewerTransport = (wire, headers, signal) => {
     expect(headers.get("traceparent")).toMatch(
@@ -33,7 +41,7 @@ function fixture(
     );
     const read = readRequest(browser, wire, {
       versions: [1],
-      capabilities: hello.capabilities,
+      capabilities,
     });
     if (!read.ok) throw new Error(read.reason);
     return Promise.resolve(handle(read.message as Message, signal));
@@ -195,6 +203,7 @@ test("narrowing a grant clears the view before a late scoped lookup arrives", as
         lookup.resolve(message);
         return listReply.promise;
       }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
       if (!message.payload.waitMs)
         return respond(message, "viewer.batch", heartbeat);
       activePoll.resolve(message);
@@ -355,6 +364,196 @@ test("a 403 error envelope on a scoped lookup clears the view", async () => {
       (state) => state.authority === undefined && state.view === undefined,
     );
     expect(cleared.problem).toBe("Hub authorization changed. (unauthorized)");
+  } finally {
+    viewer.dispose();
+  }
+});
+
+const capacity = {
+  ...scope,
+  items: [],
+  page: { ...snapshot.page, totalEstimate: 0 },
+};
+
+const fleetReader: typeof hello.capabilities = ["work.read", "health.read"];
+
+function capacityViewer(
+  reply: (message: Message) => Response | Promise<Response>,
+): LiveViewer {
+  return new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "host.capacity") return reply(message);
+      if (message.kind === "viewer.changes" && message.payload.waitMs)
+        return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+}
+
+test("host capacity reads a page through the browser binding", async () => {
+  const asked: Message["payload"][] = [];
+  const viewer = capacityViewer((message) => {
+    asked.push(message.payload);
+    return respond(message, "host.capacity", capacity);
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const signal = new AbortController().signal;
+    const page = await viewer.capacity(
+      { limit: 200, pageCursor: "page-two" },
+      signal,
+    );
+    expect(page.items).toEqual([]);
+    expect(asked).toEqual([{ limit: 200, pageCursor: "page-two" }]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a capacity page that contradicts its own cursor is refused", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(message, "host.capacity", {
+      ...capacity,
+      page: { ...capacity.page, hasMore: true, nextCursor: "page-two" },
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    await expect(
+      viewer.capacity({ pageCursor: "page-two" }, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "cursor-invalid" });
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a capacity reply under a narrowed grant is dropped with the old view", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(message, "host.capacity", {
+      ...capacity,
+      grantRevision: scope.grantRevision + 1,
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const { scopeEpoch } = viewer.state;
+    await expect(
+      viewer.capacity({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "grant-changed" });
+    await until(viewer, (state) => state.scopeEpoch > scopeEpoch);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a refused capacity read sets when the Hub takes the next one", async () => {
+  const viewer = capacityViewer((message) =>
+    respond(
+      message,
+      "error",
+      { code: "rate-limited", reason: "Too many reads", retryMs: 60_000 },
+      429,
+    ),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const { now } = viewer.state;
+    await expect(
+      viewer.capacity({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "rate-limited" });
+    expect(viewer.capacityFrom).toBeGreaterThanOrEqual(now + 60_000);
+    viewer.reauthenticate();
+    // Reauthentication keeps the Hub's remaining wait.
+    expect(viewer.capacityFrom).toBeGreaterThan(0);
+    expect(viewer.capacityFrom).toBeLessThanOrEqual(now + 60_000);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a capacity read survives a feed update split across pages", async () => {
+  const held = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const viewer = new LiveViewer(
+    fixture(async (message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "host.capacity") {
+        first.resolve();
+        await held.promise;
+        return respond(message, "host.capacity", capacity);
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.partIndex !== undefined) return pending(signal);
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      await first.promise;
+      return respond(message, "viewer.batch", firstPart);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const page = viewer.capacity({}, new AbortController().signal);
+    await until(viewer, (state) => state.phase === "catching-up");
+    // Work rows are between two revisions, so only capacity may read here.
+    await expect(
+      viewer.list({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "offline" });
+    held.resolve();
+    expect((await page).items).toEqual([]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a health refresh replaces the summary without losing feed rows", async () => {
+  let health = snapshot.health;
+  const asked: Message["payload"][] = [];
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        asked.push(message.payload);
+        return respond(message, "viewer.snapshot", { ...snapshot, health });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    health = { ...snapshot.health, degradedSources: ["forge"] };
+    await viewer.refreshHealth(new AbortController().signal);
+    const state = viewer.state;
+    expect(state.view?.health.degradedSources).toEqual(["forge"]);
+    expect(state.view?.rows.size).toBe(1);
+    expect(asked).toEqual([
+      { views: ["work", "merge", "health"], limit: 50 },
+      { views: ["health"], limit: 50 },
+    ]);
   } finally {
     viewer.dispose();
   }

@@ -1,6 +1,8 @@
 import type {
   FeedReceiptGetRequest,
   FeedThreadGetRequest,
+  HostCapacityRequest,
+  PageInfo,
   ViewerChangesRequest,
   ViewerHelloReply,
   WorkListRequest,
@@ -25,7 +27,12 @@ import {
 
 type Authority = ViewerHelloReply["payload"];
 type Phase = "connecting" | "catching-up" | "live" | "offline" | "unavailable";
-type DataRoute = "work.list" | "work.show" | "receipt.get" | "thread.get";
+type DataRoute =
+  | "work.list"
+  | "work.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get";
 type ScopeStamp = Pick<
   Authority,
   "grantRevision" | "grantExpiresAtMs" | "serverTimeMs"
@@ -49,6 +56,12 @@ const lostCursor = new Set([
   "feed-sequence",
 ]);
 
+function hasHealth(capabilities: readonly string[]): boolean {
+  return capabilities.some(
+    (name) => name === "health.read" || name === "fleet.read",
+  );
+}
+
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
@@ -68,6 +81,15 @@ function scopeMatches(a: Authority, b: Authority): boolean {
     a.grantRevision === b.grantRevision &&
     a.scopeDigest === b.scopeDigest
   );
+}
+
+function checkPage(page: PageInfo, sentCursor: string | undefined): void {
+  if (
+    page.hasMore !== (page.nextCursor !== null) ||
+    (page.nextCursor !== null && page.nextCursor === sentCursor)
+  ) {
+    throw new ViewerError("cursor-invalid");
+  }
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -95,6 +117,8 @@ export class LiveViewer {
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
   #dataVersion = 0;
+  #capacityFrom = 0;
+  #capacityUntilLocal = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -152,14 +176,92 @@ export class LiveViewer {
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
     const page = await this.#query("work.list", payload, signal);
-    if (
-      page.page.hasMore !== (page.page.nextCursor !== null) ||
-      (page.page.nextCursor !== null &&
-        page.page.nextCursor === payload.pageCursor)
-    ) {
-      throw new ViewerError("cursor-invalid");
-    }
+    checkPage(page.page, payload.pageCursor);
     return page;
+  }
+
+  /** When the Hub takes the next capacity read. It outlives any one view. */
+  get capacityFrom(): number {
+    if (this.#capacityFrom) return this.#capacityFrom;
+    const remaining = this.#capacityUntilLocal - this.#clock.mark();
+    return remaining > 0 ? this.#clock.now() + remaining : 0;
+  }
+
+  async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
+    try {
+      const page = await this.#query("host.capacity", payload, signal);
+      checkPage(page.page, payload.pageCursor);
+      return page;
+    } catch (error) {
+      if (error instanceof ViewerError && error.retryMs) {
+        this.#capacityFrom = this.#clock.now() + error.retryMs;
+        this.#capacityUntilLocal = this.#clock.mark() + error.retryMs;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Reads the current health summary without restarting the feed, so a due
+   * probe gets fresh evidence while the change poll is quiet.
+   */
+  async refreshHealth(signal: AbortSignal): Promise<void> {
+    const { authority, phase, scopeEpoch, view } = this.state;
+    const connection = this.#loop;
+    if (!authority || phase !== "live" || !connection || !view)
+      throw new ViewerError("offline");
+    if (!hasHealth(authority.capabilities))
+      throw new ViewerError("outside-scope");
+    const active = AbortSignal.any([signal, connection.signal]);
+    try {
+      const health = await this.#healthSnapshot(authority, active, scopeEpoch);
+      if (this.#view === view) this.#commit({ ...view, health }, true);
+    } catch (error) {
+      if (this.#authorityLost(error, active, scopeEpoch))
+        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+      throw error;
+    }
+  }
+
+  async #healthSnapshot(
+    authority: Authority,
+    active: AbortSignal,
+    scopeEpoch: number,
+  ): Promise<CommittedView["health"]> {
+    const pages = new SnapshotAssembly();
+    let cursor: string | undefined;
+    while (true) {
+      const sent = this.#clock.mark();
+      const reply = await this.#protocol.read(
+        "viewer.snapshot",
+        {
+          views: ["health"],
+          limit: 50,
+          ...(cursor === undefined ? {} : { pageCursor: cursor }),
+        },
+        authority.capabilities,
+        active,
+      );
+      active.throwIfAborted();
+      if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      const result = pages.add(reply.payload);
+      if (typeof result !== "string") return result.health;
+      cursor = result;
+    }
+  }
+
+  #authorityLost(
+    error: unknown,
+    active: AbortSignal,
+    scopeEpoch: number,
+  ): boolean {
+    return (
+      !active.aborted &&
+      scopeEpoch === this.#scopeEpoch &&
+      error instanceof ViewerError &&
+      lostAuthority.has(error.code)
+    );
   }
 
   async show(workId: string, signal: AbortSignal) {
@@ -197,7 +299,11 @@ export class LiveViewer {
   ) {
     const { authority, phase, scopeEpoch, view } = this.state;
     const connection = this.#loop;
-    if (!authority || phase !== "live" || !connection)
+    // Host capacity carries no work rows, so a feed update leaves it usable.
+    const alone = kind === "host.capacity";
+    const readable = (at: Phase) =>
+      at === "live" || (alone && at === "catching-up");
+    if (!authority || !readable(phase) || !connection)
       throw new ViewerError("offline");
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
@@ -212,7 +318,8 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      if (view?.rows !== this.#view?.rows || this.#phase !== "live") {
+      const rowsMoved = !alone && view?.rows !== this.#view?.rows;
+      if (rowsMoved || !readable(this.#phase)) {
         throw new ViewerError("superseded");
       }
       return reply.payload as Exclude<
@@ -234,6 +341,12 @@ export class LiveViewer {
 
   #forget(): void {
     const hadAuthority = this.#authority || this.#view;
+    if (this.#capacityFrom) {
+      const remaining = this.#capacityFrom - this.#clock.now();
+      this.#capacityUntilLocal =
+        remaining > 0 ? this.#clock.mark() + remaining : 0;
+      this.#capacityFrom = 0;
+    }
     this.#authority = undefined;
     this.#view = undefined;
     this.#clock.clear();
@@ -339,11 +452,7 @@ export class LiveViewer {
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
     const views: ("work" | "merge" | "health")[] = ["work", "merge"];
-    if (
-      authority.capabilities.some(
-        (c) => c === "fleet.read" || c === "health.read",
-      )
-    ) {
+    if (hasHealth(authority.capabilities)) {
       views.push("health");
     }
     let cursor: string | undefined;
