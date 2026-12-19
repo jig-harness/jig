@@ -797,3 +797,17 @@ test("records connector approval decisions and deduplicates retained same-head e
     ).toEqual([]);
   });
 });
+
+test("exhausted storage sequence cannot be reported as a bad connector request", async () => {
+  await withIntake(async ({ db, report }) => {
+    db.exec(
+      "UPDATE partition_head SET applied_seq=9007199254740991 WHERE p='tracker:tracker'",
+    );
+    refused(
+      await report({ kind: "tracker.observed", observations: [tracker] }),
+      500,
+      "internal-defect",
+    );
+    expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+  });
+});

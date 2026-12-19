@@ -288,7 +288,7 @@ export function readHead(db: Queries, partition: string) {
   );
   return (
     row && {
-      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+      sequence: storedInteger(row.applied_seq, "partition_head.applied_seq"),
       operationId: row.op_id,
       entryDigest: row.entry_digest,
     }
@@ -347,7 +347,7 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
           }
           const result = decide(tx);
           if (!result.ok || !result.changed) throw new NoChange(result);
-          const next = safeInteger(
+          const next = storedInteger(
             (sequence ?? Number.NaN) + 1,
             "next partition sequence",
           );

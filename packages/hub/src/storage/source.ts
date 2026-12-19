@@ -441,7 +441,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       };
       function recordRepeat(prior: PriorObservation) {
         if (
-          safeInteger(prior.revision, "observation.revision", 1) !==
+          storedInteger(prior.revision, "observation.revision", 1) !==
           sourceRevision
         )
           return unchanged;

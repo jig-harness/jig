@@ -33,13 +33,20 @@ function comparison(evidence: ApprovalEvidence) {
 }
 
 function readPage(body: string) {
-  const page = parseStoredJson(body);
+  const stored = parseStoredJson(body) as {
+    evidence?: unknown;
+    sourceRevision?: unknown;
+  } | null;
+  const page = stored?.evidence;
   if (!isApprovalEvidence(page) || !page.historySnapshot)
     throw new HubStorageError(
       "invalid-database",
       "invalid stored approval page",
     );
-  return page;
+  return {
+    evidence: page,
+    sourceRevision: storedInteger(stored?.sourceRevision, "slice revision", 1),
+  };
 }
 
 function assemble(
@@ -56,7 +63,8 @@ function assemble(
   SELECT body,occurred_ms FROM event_record
   WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
   ORDER BY revision LIMIT 1024`);
-  const events = pages.flatMap(({ body }) => readPage(body).events);
+  const slices = pages.map(({ body }) => readPage(body));
+  const events = slices.flatMap((slice) => slice.evidence.events);
   const source = {
     forgeId: observation.sourceInstanceId,
     repoId: repositoryId,
@@ -65,6 +73,20 @@ function assemble(
   const canonical = canonicalJson({ source, ...comparison(evidence), events });
   const digest = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
   if (digest !== snapshot.snapshotDigest) invalid();
+  // A delayed page may complete the current snapshot, but cannot restore
+  // history superseded by a later connector observation of this pull.
+  const latest = Math.max(...slices.map((slice) => slice.sourceRevision));
+  const target = canonicalJson(["pull", observation.prNumber]);
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM observation
+    WHERE p=${partition} AND source='forge' AND revision>${latest}
+    AND (event_id=${`connector:${target}`} OR
+      (event_id=${target} AND json_extract(details,'$.trust')='connector')) LIMIT 1`,
+    )
+  )
+    return;
   const observedAtMs = Math.max(
     ...pages.map((page) =>
       storedInteger(page.occurred_ms, "snapshot timestamp"),
@@ -86,7 +108,8 @@ function retainedPages(
   entity: string,
   page: number,
   binding: string,
-  body: string,
+  evidence: ApprovalEvidence,
+  sourceRevision: number,
 ) {
   const existing = first<{
     binding: string;
@@ -101,8 +124,10 @@ function retainedPages(
   );
   if (existing && existing.binding !== binding) invalid();
   if (existing?.duplicate) {
-    if (existing.duplicate !== body) invalid();
-    return undefined;
+    const previous = readPage(existing.duplicate);
+    if (canonicalJson(previous.evidence) !== canonicalJson(evidence)) invalid();
+    if (previous.sourceRevision >= sourceRevision) return undefined;
+    return Number(existing.pages) - 1;
   }
   return Number(existing?.pages ?? 0);
 }
@@ -131,11 +156,21 @@ export function recordApprovalSlice(
     observation.headSha,
     observation.baseSha,
   ]);
-  const body = canonicalJson(evidence);
-  const retained = retainedPages(tx, partition, entity, page, binding, body);
+  const { sourceRevision } = observation;
+  const body = canonicalJson({ evidence, sourceRevision });
+  const retained = retainedPages(
+    tx,
+    partition,
+    entity,
+    page,
+    binding,
+    evidence,
+    sourceRevision,
+  );
   if (retained === undefined) return false;
   tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
- VALUES (${partition},'connector-slice',${entity},${page + 1},${binding},${observation.observedAtMs},${body})`);
+ VALUES (${partition},'connector-slice',${entity},${page + 1},${binding},${observation.observedAtMs},${body})
+ ON CONFLICT(p,family,entity,revision) DO UPDATE SET body=excluded.body,occurred_ms=excluded.occurred_ms`);
   if (retained + 1 === totalPages)
     assemble(tx, partition, entity, observation, repositoryId, evidence);
   return true;

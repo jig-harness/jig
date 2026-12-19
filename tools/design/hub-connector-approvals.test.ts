@@ -120,63 +120,85 @@ test("a correction cannot move an approval after a dismissal in a prior slice", 
   expect(save([{ ...approval, revision: 2, occurredAtMs: 11 }])).toBe(true);
 });
 
-test("approval pages assemble before the outer revision fence, even final page first", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  const first = report([approval], { coverage: "partial" });
-  const last = report([dismissal], { coverage: "partial" });
-  const snapshotDigest = approvalHistorySnapshotDigest(
-    { forgeId: "forge", repoId: "repository", pullId: "1" },
-    [first.approvalEvidence, last.approvalEvidence].filter(
-      (e) => e !== undefined,
-    ),
-  );
-  if (!snapshotDigest) throw new TypeError("no digest");
-  function save(o: ForgeObservation, page: number, digest = snapshotDigest) {
-    const evidence = o.approvalEvidence;
-    if (!evidence || !digest) throw new TypeError("no approval");
-    return store.recordConnectorBatch(
-      [
-        {
-          kind: "forge",
-          repositoryId: "repository",
-          trust: "connector",
-          coverage: "partial",
-          observation: {
-            ...o,
-            sourceRevision: page + 11,
-            approvalEvidence: {
-              ...evidence,
-              historySnapshot: {
-                snapshotDigest: digest,
-                page,
-                totalPages: 2,
-                complete: page === 1,
+test.each([false, true])(
+  "approval pages assemble final page first, superseded=%s",
+  (superseded) => {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    const first = report([approval], { coverage: "partial" });
+    const last = report([dismissal], { coverage: "partial" });
+    const snapshotDigest = approvalHistorySnapshotDigest(
+      { forgeId: "forge", repoId: "repository", pullId: "1" },
+      [first.approvalEvidence, last.approvalEvidence].filter(
+        (e) => e !== undefined,
+      ),
+    );
+    if (!snapshotDigest) throw new TypeError("no digest");
+    function save(o: ForgeObservation, page: number, digest = snapshotDigest) {
+      const evidence = o.approvalEvidence;
+      if (!evidence || !digest) throw new TypeError("no approval");
+      return store.recordConnectorBatch(
+        [
+          {
+            kind: "forge",
+            repositoryId: "repository",
+            trust: "connector",
+            coverage: "partial",
+            observation: {
+              ...o,
+              sourceRevision: page + 11,
+              approvalEvidence: {
+                ...evidence,
+                historySnapshot: {
+                  snapshotDigest: digest,
+                  page,
+                  totalPages: 2,
+                  complete: page === 1,
+                },
               },
             },
           },
-        },
-      ],
-      () => undefined,
-    );
-  }
-  const events = () =>
-    f.db
-      .query(
-        "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
-      )
-      .values();
-  expect(save(last, 1).ok).toBe(true);
-  expect(events()).toEqual([]);
-  expect(save(first, 0)).toMatchObject({
-    ok: true,
-    payload: { ignoredStaleCount: 1 },
-  });
-  expect(events()).toEqual([[10], [12]]);
-  expect(save(first, 0).ok).toBe(true);
-  expect(save(last, 0)).toEqual({ ok: false, code: "invalid-input" });
-  const bad = `sha256:${"f".repeat(64)}`;
-  expect(save(first, 0, bad).ok).toBe(true);
-  expect(save(last, 1, bad)).toEqual({ ok: false, code: "invalid-input" });
-  expect(events()).toEqual([[10], [12]]);
-});
+        ],
+        () => undefined,
+      );
+    }
+    const events = () =>
+      f.db
+        .query(
+          "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
+        )
+        .values();
+    expect(save(last, 1).ok).toBe(true);
+    expect(events()).toEqual([]);
+    if (superseded) {
+      expect(
+        store.recordConnectorBatch(
+          [
+            {
+              kind: "forge",
+              repositoryId: "repository",
+              trust: "connector",
+              coverage: "partial",
+              observation: {
+                ...report([], { coverage: "partial" }),
+                sourceRevision: 20,
+              },
+            },
+          ],
+          () => undefined,
+        ).ok,
+      ).toBe(true);
+    }
+    expect(save(first, 0)).toMatchObject({
+      ok: true,
+      payload: { ignoredStaleCount: 1 },
+    });
+    expect(events()).toEqual(superseded ? [] : [[10], [12]]);
+    expect(save(first, 0).ok).toBe(true);
+    expect(save(last, 0)).toEqual({ ok: false, code: "invalid-input" });
+    const bad = `sha256:${"f".repeat(64)}`;
+    expect(save(first, 0, bad).ok).toBe(true);
+    expect(save(last, 1, bad)).toEqual({ ok: false, code: "invalid-input" });
+    expect(events()).toEqual(superseded ? [] : [[10], [12]]);
+  },
+);
