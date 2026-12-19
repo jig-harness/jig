@@ -54,7 +54,6 @@ import {
 } from "./lib/dashboard-capacity.ts";
 import type { Answer, RowsAnswer } from "./lib/dashboard-contract.ts";
 import type { DashboardHub } from "./lib/dashboard-config.ts";
-import { hubDashboardSource } from "./lib/dashboard-hub-source.ts";
 import type { prReader } from "./lib/dashboard-pr.ts";
 import { queryLog } from "./lib/dashboard-log.ts";
 import {
@@ -548,7 +547,6 @@ function wrapSourceWithGrants(
 function resolveDashboardSource(
   root: string,
   source: DashboardSource | undefined,
-  hub: DashboardHub | undefined,
   readPr: ReturnType<typeof prReader> | undefined,
   liveWorkers: boolean,
   viewerGrants?: readonly ViewerScope[],
@@ -557,10 +555,6 @@ function resolveDashboardSource(
     return viewerGrants === undefined
       ? source
       : wrapSourceWithGrants(source, viewerGrants);
-  if (hub !== undefined)
-    return viewerGrants === undefined
-      ? hubDashboardSource(hub)
-      : wrapSourceWithGrants(hubDashboardSource(hub), viewerGrants);
   return localDashboardSource(root, readPr, liveWorkers, viewerGrants);
 }
 
@@ -672,7 +666,6 @@ export function serveDashboard(options: {
   const source = resolveDashboardSource(
     root,
     options.source,
-    options.hub,
     options.readPr,
     options.liveWorkers ?? snapshot === null,
     options.viewerGrants,

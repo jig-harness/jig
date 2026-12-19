@@ -1,7 +1,6 @@
 /**
  * Server-side viewer-grant enforcement tests across `StateAnswer`, `RowsAnswer`,
- * `/capacity`, `/receipt`, and hub-sourced snapshots (`foldHubSnapshot` +
- * `filterHealthForGrant`). Proves ungranted repositories and out-of-scope
+ * `/capacity` and `/receipt`. Proves ungranted repositories and out-of-scope
  * machine/fleet details are excluded from both individual records and every
  * derived aggregate count before serialization.
  */
@@ -9,10 +8,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { foldHubSnapshot } from "../../hub/core/feed-fold.ts";
-import { filterHealthForGrant } from "../../hub/core/feed-wire.ts";
-import { evaluateHealth } from "../../hub/core/health.ts";
-import { metricWindows } from "../../hub/core/metric-windows.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import { type Dashboard, serveDashboard } from "../dashboard.ts";
@@ -827,177 +822,5 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
     expect(aliceRes.status).toBe(200);
     const alice = (await aliceRes.json()) as Answer<LineHealth>;
     expect(alice.ok && alice.value).toMatchObject({ busy: 2, slots: 4 });
-  });
-
-  test("hub foldHubSnapshot and filterHealthForGrant strip ungranted repos and fleet internals for scoped viewers", () => {
-    const rawHealth = evaluateHealth({
-      now: NOW_MS,
-      since: NOW_MS - 60_000,
-      jobs: [
-        {
-          job: {
-            id: "world-sweep",
-            cadenceMs: 60_000,
-            graceMs: 30_000,
-            maxRunMs: 30_000,
-            redAfter: 3,
-          },
-          runs: [],
-        },
-      ],
-      hosts: [
-        {
-          host: "h1",
-          lastReportAt: NOW_MS - 5_000,
-          cadenceMs: 120_000,
-          graceMs: 60_000,
-        },
-        {
-          host: "h2",
-          lastReportAt: NOW_MS - 5_000,
-          cadenceMs: 120_000,
-          graceMs: 60_000,
-        },
-      ],
-      sources: [{ source: "github", lastAt: NOW_MS - 2_000 }],
-      sinks: [
-        {
-          sink: "collector",
-          set: true,
-          lastAttemptAt: NOW_MS - 1_000,
-          lastSuccessAt: NOW_MS - 1_000,
-          lastCode: null,
-        },
-      ],
-      windows: metricWindows(() => NOW_MS),
-      budgets: [],
-      spend: [
-        { repository: "acme/one", requests: 10, baseline: 100 },
-        { repository: "acme/secret", requests: 90, baseline: 100 },
-      ],
-      walks: [],
-    });
-
-    const bobGrant = {
-      viewer: "bob@example.com",
-      repositories: ["acme/one"] as const,
-    };
-    const filteredHealth = filterHealthForGrant(
-      rawHealth,
-      new Set(["h1"]),
-      bobGrant,
-    );
-    expect(filteredHealth.jobs).toEqual([]);
-    expect(filteredHealth.sinks).toEqual([]);
-    expect(filteredHealth.feeds.map((f) => f.feed)).toEqual(["host:h1"]);
-    expect(
-      filteredHealth.thresholds.some((t) => t.signal.includes("acme/secret")),
-    ).toBe(false);
-
-    // Even if a host projection's line slice accidentally includes an ungranted repo need,
-    // foldHubSnapshot with viewerScope strips it before returning.
-    const folded = foldHubSnapshot({
-      hosts: [
-        {
-          host: "h1",
-          name: "Cedar",
-          incarnation: "inc-1",
-          version: "0.429.0",
-          repositories: ["acme/one", "acme/secret"],
-          lastReportAt: NOW_MS - 5_000,
-          health: "green",
-        },
-        {
-          host: "h2",
-          name: "Pine",
-          incarnation: "inc-2",
-          version: "0.429.0",
-          repositories: ["acme/secret"],
-          lastReportAt: NOW_MS - 3_600_000,
-          health: "stale",
-        },
-      ],
-      projections: [
-        {
-          host: "h1",
-          incarnation: "inc-1",
-          repository: "acme/one",
-          foldVersion: 2,
-          revision: 1,
-          reportedAt: NOW_MS,
-          line: {
-            runId: "r1",
-            startedAt: NOW_ISO,
-            finishedAt: NOW_ISO,
-            plugin: "0.429.0",
-            exitStatus: 0,
-            repo: {
-              slug: "acme/one",
-              path: "/srv/one",
-              stages: ["drive"],
-              refused: null,
-              failedReads: [],
-              notes: [],
-            },
-            sessions: [],
-            needs: [
-              {
-                cause: "parked",
-                stage: "rearm",
-                repo: "acme/one",
-                target: "PR #1",
-                pr: 1,
-                item: null,
-                url: "https://github.com/acme/one/pull/1",
-                title: "Visible",
-                since: NOW_ISO,
-                reason: "visible",
-                decisions: [],
-                notified: null,
-                workspaces: [],
-              },
-              {
-                cause: "parked",
-                stage: "rearm",
-                repo: "acme/secret",
-                target: "PR #9",
-                pr: 9,
-                item: null,
-                url: "https://github.com/acme/secret/pull/9",
-                title: "Leaked",
-                since: NOW_ISO,
-                reason: "leaked",
-                decisions: [],
-                notified: null,
-                workspaces: [],
-              },
-            ],
-            queue: [],
-            ready: [],
-            carried: [],
-            parks: [],
-            settled: [],
-            answeredHolds: [],
-          },
-          ledgers: [],
-          pickups: [],
-          launches: [],
-        },
-      ],
-      health: rawHealth,
-      nowMs: NOW_MS,
-      viewerScope: bobGrant,
-    });
-
-    expect(folded).not.toBeNull();
-    if (folded === null) return;
-    expect(folded.needs.map((n) => n.repo)).toEqual(["acme/one"]);
-    expect(folded.hosts?.map((h) => h.host)).toEqual(["h1"]);
-    expect(folded.hosts?.[0]?.repositories).toEqual(["acme/one"]);
-    expect(folded.hubHealth?.jobs).toEqual([]);
-    expect(folded.health?.fleetResourcesVisible).toBe(false);
-    expect(folded.health?.capacity).toBeNull();
-    expect(folded.summary?.needs).toBe(1);
-    expect(folded.summary?.hosts).toBe(1);
   });
 });

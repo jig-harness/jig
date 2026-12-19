@@ -212,7 +212,7 @@ check them against fresh model output in CI.
 
 ### Checking storage adapters
 
-Extend the [storage contract tests](../plugin/hub/storage/__tests__/contract.ts)
+Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
 with the same inputs, races and failure points on each real engine.
 Replay the same model traces against each adapter and compare allowed
 outcomes, durable records, externally visible effects and refusals.

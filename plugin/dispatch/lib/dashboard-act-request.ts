@@ -1,20 +1,15 @@
 /**
  * An act request's body, read and checked for the act route
  * (`dashboard-acts.ts`): a JSON object sent as `application/json`, within
- * its size; for a plan, an address that names its repository, a verb
- * `jig send` knows other than `merge`, and bounded arguments, none of which
- * can turn the route's `--dry-run` into a word. `jig send` checks the rest.
+ * its size. Every act runs `jig send`, which this release does not carry,
+ * so each verb is refused with that reason; `merge` keeps its own refusal.
  */
-import { parseAddress } from "../../shared/address.ts";
 import { isRecord } from "../../shared/guards.ts";
-import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { isVerb } from "../../send/lib/verbs.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
 import type { InboxReceiver } from "./dashboard-relay-contract.ts";
 
 /** The largest act request body. */
 const BODY_BYTES = 16 * 1024;
-/** The most arguments after the verb. */
-const MAX_ARGS = 16;
 /** The longest string in a request. */
 const MAX_TEXT = 1000;
 /** How long the body may take to arrive; a slower client is cut off. */
@@ -68,76 +63,6 @@ function shortText(value: unknown): value is string {
   return typeof value === "string" && value !== "" && value.length <= MAX_TEXT;
 }
 
-function argsOf(value: unknown): Outcome<string[], "args-refused"> {
-  if (value === undefined) return ok([]);
-  if (!Array.isArray(value) || value.length > MAX_ARGS)
-    return failed(
-      "args-refused",
-      `args must be a list of at most ${MAX_ARGS} strings`,
-    );
-  if (!value.every((arg) => typeof arg === "string" && arg.length <= MAX_TEXT))
-    return failed(
-      "args-refused",
-      `each argument must be a string of at most ${MAX_TEXT} characters`,
-    );
-  // The route adds --dry-run itself, and nothing may turn it into a word.
-  if (value.some((arg) => arg === "--" || arg.startsWith("--dry-run")))
-    return failed("args-refused", "args may not hold -- or --dry-run");
-  return ok(value as string[]);
-}
-
-const RECEIVER_STATIONS = new Set(["drive", "followup", "pickup", "park"]);
-
-function optionalShortText(
-  value: unknown,
-  field: string,
-): Outcome<string | undefined, "act-malformed"> {
-  if (value === undefined) return ok(undefined);
-  return shortText(value)
-    ? ok(value)
-    : failed(
-        "act-malformed",
-        `${field} must be a non-empty string of at most ${MAX_TEXT} characters`,
-      );
-}
-
-function optionalReceiverField(
-  value: unknown,
-  field: string,
-): Outcome<string | null | undefined, "act-malformed"> {
-  if (value === undefined || value === null) return ok(value);
-  return shortText(value)
-    ? ok(value)
-    : failed("act-malformed", `receiver.${field} must be a bounded string`);
-}
-
-function optionalReceiver(
-  value: unknown,
-): Outcome<InboxReceiver | undefined, "act-malformed"> {
-  if (value === undefined) return ok(undefined);
-  if (!isRecord(value))
-    return failed("act-malformed", "receiver must be an object");
-  if (
-    typeof value.station !== "string" ||
-    !RECEIVER_STATIONS.has(value.station) ||
-    !shortText(value.address)
-  )
-    return failed(
-      "act-malformed",
-      "receiver must name a valid station and address",
-    );
-  const host = optionalReceiverField(value.host, "host");
-  if (!host.ok) return host;
-  const hostName = optionalReceiverField(value.hostName, "hostName");
-  if (!hostName.ok) return hostName;
-  return ok({
-    station: value.station as InboxReceiver["station"],
-    address: value.address,
-    ...(host.value === undefined ? {} : { host: host.value }),
-    ...(hostName.value === undefined ? {} : { hostName: hostName.value }),
-  });
-}
-
 /** The act `body` asks for, checked. */
 export function actRequest(
   body: Record<string, unknown>,
@@ -155,52 +80,11 @@ export function actRequest(
       "merge-refused",
       "merging stays a person's act at the terminal",
     );
-  if (!isVerb(verb))
-    return refused(
-      400,
-      "verb-refused",
-      `${JSON.stringify(verb)} is not a verb of jig send`,
-    );
-  const written = parseAddress(address);
-  if (!written.ok)
-    return refused(400, "address-refused", written.failure.reason);
-  const { station, repo, key } = written.value;
-  if (repo === null)
-    return refused(
-      400,
-      "address-refused",
-      "the address must name its repository",
-    );
-  const args = argsOf(body.args);
-  if (!args.ok) return refused(400, args.failure.code, args.failure.reason);
-  const questionId = optionalShortText(body.questionId, "questionId");
-  if (!questionId.ok)
-    return refused(400, questionId.failure.code, questionId.failure.reason);
-  const optionVersion = optionalShortText(body.optionVersion, "optionVersion");
-  if (!optionVersion.ok)
-    return refused(
-      400,
-      optionVersion.failure.code,
-      optionVersion.failure.reason,
-    );
-  const receiver = optionalReceiver(body.receiver);
-  if (!receiver.ok)
-    return refused(400, receiver.failure.code, receiver.failure.reason);
-  const name = repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
-  return ok({
-    address,
-    station,
-    repo,
-    key: key.replace(/^#/, ""),
-    verb,
-    args: args.value,
-    target: `${station}@${name}#${key.replace(/^#/, "").toLowerCase()}`,
-    ...(questionId.value === undefined ? {} : { questionId: questionId.value }),
-    ...(optionVersion.value === undefined
-      ? {}
-      : { optionVersion: optionVersion.value }),
-    ...(receiver.value === undefined ? {} : { receiver: receiver.value }),
-  });
+  return refused(
+    501,
+    "verb-refused",
+    `${JSON.stringify(verb)} runs jig send, which this release does not carry; act with the released plugin`,
+  );
 }
 
 /** What a refused plan's log line says was asked: the body's fields, where they are of the right kind. */

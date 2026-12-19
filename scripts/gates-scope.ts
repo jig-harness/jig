@@ -72,8 +72,6 @@ export const ROUTING_ENTRIES: readonly string[] = [
  * reads through io_uring, which the read audit cannot see.
  */
 export const ALWAYS_RUN: Readonly<Record<string, string>> = {
-  "bun tools/hub/migrations.ts --check":
-    "compares the migrations with origin/main's, read through git",
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
   "bun tools/design/verify-hub-freeze.ts --check":

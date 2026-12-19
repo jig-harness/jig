@@ -173,13 +173,11 @@ test("the audit schema's dispatch.person spells out the shared login pattern", (
   for (const value of NOT_LOGINS) expect(login.test(value)).toBe(false);
 });
 
-describe("readers that ask the forge client", () => {
+describe("the ledger reader that asks the forge client", () => {
   const LEDGER_FORGE = join(
     import.meta.dir,
     "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts",
   );
-  const ASK_FORGE = join(import.meta.dir, "../../ask/lib/forge.ts");
-  const ASK_READING = join(import.meta.dir, "../../ask/lib/reading.ts");
 
   /** What `gh api user` answers, `-i` (headers first) or `--jq .login`. */
   const gh = (login: string) => `#!/usr/bin/env bun
@@ -199,10 +197,7 @@ else process.stdout.write("HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\
         code: `process.env.JIG_GH_CACHE = "off";
 process.env.JIG_FORGE_BUDGET = "off";
 const ledger = await import(${JSON.stringify(LEDGER_FORGE)});
-const ask = await import(${JSON.stringify(ASK_FORGE)});
-const { reading } = await import(${JSON.stringify(ASK_READING)});
-const asked = await ask.readLogin(reading());
-console.log(JSON.stringify({ resolved: await ledger.resolveLogin(), asked: asked.ok ? asked.value : asked.failure.code }));`,
+console.log(JSON.stringify({ resolved: await ledger.resolveLogin() }));`,
       });
       expectSpawnExit(result, 0);
       return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
@@ -211,16 +206,13 @@ console.log(JSON.stringify({ resolved: await ledger.resolveLogin(), asked: asked
     }
   }
 
-  test("resolveLogin and readLogin take an Enterprise Managed User and a bot", async () => {
+  test("resolveLogin takes an Enterprise Managed User and a bot", async () => {
     for (const login of ["mona_acme", "example-bot[bot]"])
-      expect(await read(login)).toEqual({ resolved: login, asked: login });
+      expect(await read(login)).toEqual({ resolved: login });
   });
 
-  test("resolveLogin and readLogin refuse a login that is malformed", async () => {
+  test("resolveLogin refuses a login that is malformed", async () => {
     for (const login of ["_mona", "mona/acme"])
-      expect(await read(login)).toEqual({
-        resolved: null,
-        asked: "unreadable",
-      });
+      expect(await read(login)).toEqual({ resolved: null });
   });
 });

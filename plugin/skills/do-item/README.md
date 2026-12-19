@@ -39,8 +39,7 @@ the same repository is open or another item on the configured tracker is
 still active. The dispatcher keeps the pickup's claim and resumes it in
 its worktree after the pull request merges or the item closes. If the
 pull request closes unmerged, the dispatcher asks a person to resolve
-the dependency. A person can place a conditional hold from the line.
-See [pickup holds](../../README.md#telling-a-station-what-to-do).
+the dependency.
 
 ## Scope carve-outs from planned GitHub epics
 
@@ -87,7 +86,7 @@ whatever the route's scouts: it reads the code and records the paths the
 work would touch as the item's predicted paths (below), still without
 claiming it.
 
-On a host that configures the [`jig worker`](../../README.md#running-isolated-workers)
+On a host that configures the [`jig worker`](https://github.com/jig-harness/jig/blob/main/plugin/README.md#running-isolated-workers)
 role `scout`, every read-only scout (a route's scouts, the bug pattern
 pre-scout and the footprint scout) runs as one parallel read-only worker
 run on that host account instead of the session's own subagents, each

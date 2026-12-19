@@ -3,8 +3,8 @@
 **What problem this solves.** Someone opens a pull request while the
 team's dispatchers are offline. A reviewer should see it on their phone,
 follow the checks and know what still needs their attention. Today the
-[hub](../GLOSSARY.md) [looks up targets from host reports](../plugin/hub/core/feed-world-load.ts)
-and [updates existing cards](../plugin/hub/core/feed-world-overlay.ts).
+[hub](../GLOSSARY.md) [looks up targets from host reports](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/feed-world-load.ts)
+and [updates existing cards](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/feed-world-overlay.ts).
 Even a perfectly current copy of the repository can leave a new pull
 request off the page.
 
@@ -18,7 +18,7 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 [reliability](hub-reliability.md) and [verification](hub-verification.md).
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
-The [hub guide](../plugin/hub/README.md) describes the released service.
+The [hub guide](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) describes the released service.
 The proposal changes no installed behavior.
 
 ## What a team chooses
@@ -82,7 +82,7 @@ with read-only source access and credentials limited to reporting
 observations. Each **remote host** adds a dispatcher to its local setup
 without installing the server. Each worker is a task invocation.
 
-Split the [current operator commands](../plugin/hub/command.ts) by
+Split the [current operator commands](https://github.com/jig-harness/jig/blob/main/plugin/hub/command.ts) by
 where they run. The server package includes an administrative command
 for approval, revocation, backup and recovery without any agent tools.
 The dispatcher package includes host commands to join, inspect status
@@ -584,7 +584,7 @@ updates, channel promotion and [scheduled upgrades](../plugin/README.md#automati
 Retain a verified, pinned offline copy of the full release for revocation,
 draining and recovery. Keep the candidate isolated.
 
-Disable new starts. Drain active work and undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
+Disable new starts. Drain active work and undo [offline owner releases](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#return-ownership-to-the-hub)
 while previous peers can acknowledge revocation. Stop old timers,
 launchers and agents. Revoke old credentials and prevent every previous
 automation identity from publishing at the sources. Verify this against

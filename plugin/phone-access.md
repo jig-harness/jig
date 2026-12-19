@@ -13,8 +13,7 @@ This guide sets up the better path: a **private HTTPS address** that opens in
 the phone's ordinary browser with no token in it, put in front of the
 dashboard by a [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md). It also describes the
 plain private-HTTP fallback and what it costs. Neither path writes
-through the host unless you turn on [acts](#acts), which hand a confirmed
-command from the front to `jig send` on the host. Without them, the page's
+through the host: the [act route](#acts) refuses every command. The page's
 one write is Send, which posts from the phone's browser straight to GitHub
 (below).
 
@@ -29,8 +28,7 @@ copying a command or an answer line; Send, which posts a parked decision's
 answer from the phone's own browser to GitHub with a token kept in that
 browser ([the plugin README](README.md#the-dispatcher) says how); and links
 to the forge and the tracker. It excludes chat, steering and every other
-write, and nothing it does writes through the host, except through
-[acts](#acts) where the host's owner turns them on.
+write, and nothing it does writes through the host.
 
 **Stage 1 has no per-repository viewer grants.** A front here authenticates
 one owner, and that owner sees the dashboard's complete state root: every
@@ -256,18 +254,15 @@ socket file itself.
 
 ## Acts
 
-With acts on, the host takes a command from the page through the front and
-runs it as `jig send`, which stays the only writer. They are off until you
-turn them on, work only through the private socket above, and only for a
-tailnet login you list on a device your tailnet's policy grants. Every send
-and every refused act request is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`
-(a send writes a `started` line first, so one with no later line did not
-finish). The file moves to `acts.jsonl.1` past 4 MiB, replacing the one
-before; delete both to erase the record. The route is an API: the dashboard
-page does not offer a control for it yet, so use it with `curl` from a
-granted device. Stopping the dashboard reader stops a send in flight; a
-reader killed outright cannot, so check the target before acting again.
-Merging is never an act: it stays a person's act at the terminal.
+With acts on, the host takes a command from the page through the front,
+checks who sent it, and refuses it: this release has no command for the
+route to run, so it writes nothing. Acts are off until you turn them on,
+work only through the private socket above, and only for a tailnet login
+you list on a device your tailnet's policy grants. Every refused act request
+is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`. The file
+moves to `acts.jsonl.1` past 4 MiB, replacing the one before; delete both to
+erase the record. The route is an API: the dashboard page offers no control
+for it. Merging is never an act: it stays a person's act at the terminal.
 
 1. **Grant the devices.** In the tailnet policy file, give the devices you
    act from the capability `jig-harness.dev/cap/dashboard` with the value

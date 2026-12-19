@@ -11,25 +11,16 @@
  * world-view-child.ts).
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentIso, currentMs } from "../../shared/time.ts";
-import {
-  KEY_HEADER,
-  NONCE_HEADER,
-  SIGNATURE_HEADER,
-  signedBody,
-} from "../../hub/core/host-wire.ts";
+import { currentIso } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
 import type { ForgeRead } from "../lib/tick-forge.ts";
 import type { DrivenPr, LedgerClass } from "../lib/types.ts";
 import { keepStewardRun, submitStewardRecords } from "../lib/steward.ts";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { FRESHNESS_BOUND_MS, forgeFacts } from "../lib/world-view.ts";
-import { hubRetryPath } from "../lib/hub-budget-counts.ts";
-import { readLine } from "../lib/line-store.ts";
 import {
   assignedIssue,
   BASE_SHA,
@@ -42,7 +33,6 @@ import {
   type World,
   world,
 } from "./fixtures.ts";
-import { holdHubCredentials } from "./hub-copy-fixture.ts";
 import {
   account,
   claimed,
@@ -425,125 +415,3 @@ describe("each forge fact's freshness class", () => {
   });
 });
 
-describe("an enrolled tick's direct fallback", () => {
-  it("holds owner effects when an unlisted enrollment's credentials cannot be read", async () => {
-    const w = fixture();
-    const credentials = join(dispatchState(w), "hub", "credentials.json");
-    mkdirSync(join(dispatchState(w), "hub"), { recursive: true });
-    writeFileSync(credentials, "invalid private state", { mode: 0o600 });
-    const r = await w.dispatch(["--json"]);
-    expectSpawnExit(r, 0);
-    const receipt = JSON.parse(r.stdout) as TickReceipt;
-    expect(receipt.hub?.code).toBe("credentials-unavailable");
-    expect(
-      receipt.repos[0]?.actions.some((action) => action.target === "#12"),
-    ).toBe(true);
-  });
-
-  for (const defect of [
-    "unsigned",
-    "wrong key",
-    "wrong nonce",
-    "old version",
-    "offline",
-  ] as const) {
-    it(`reads locally when hello answers with ${defect}`, async () => {
-      const w = fixture();
-      withOrigin(w);
-      const identity = generateKeyPairSync("ed25519");
-      const signer =
-        defect === "wrong key" ? generateKeyPairSync("ed25519") : identity;
-      const fingerprint = createHash("sha256")
-        .update(identity.publicKey.export({ type: "spki", format: "der" }))
-        .digest("hex");
-      const requests: string[] = [];
-      const server = Bun.serve({
-        port: 0,
-        hostname: "127.0.0.1",
-        fetch(request) {
-          requests.push(new URL(request.url).pathname);
-          const status = defect === "old version" ? 409 : 200;
-          const body = JSON.stringify(
-            defect === "old version"
-              ? {
-                  error: {
-                    code: "incompatible-version",
-                    reason: "release window",
-                  },
-                }
-              : {
-                  repositories: [SLUG],
-                  knownIncarnation: false,
-                  acknowledgement: 0,
-                },
-          );
-          if (defect === "unsigned") return new Response(body, { status });
-          const nonce =
-            defect === "wrong nonce"
-              ? "another-nonce"
-              : (request.headers.get(NONCE_HEADER) ?? "");
-          return new Response(body, {
-            status,
-            headers: {
-              [KEY_HEADER]: signer.publicKey
-                .export({ type: "spki", format: "der" })
-                .toString("base64url"),
-              [SIGNATURE_HEADER]: sign(
-                null,
-                Buffer.from(signedBody(nonce, status, body)),
-                signer.privateKey,
-              ).toString("base64url"),
-            },
-          });
-        },
-      });
-      try {
-        const url = server.url.origin;
-        if (defect === "offline") await server.stop(true);
-        machineFile(
-          w,
-          [account(w, "a", "a@example.com")],
-          { hub: { url, fingerprint } },
-          ["pickup"],
-        );
-        holdHubCredentials(w, url, fingerprint);
-        if (defect === "offline") {
-          const root = dispatchState(w);
-          mkdirSync(root, { recursive: true });
-          const now = currentMs();
-          writeFileSync(
-            hubRetryPath(root, fingerprint),
-            JSON.stringify({
-              since: now - 60 * 60_000,
-              retryAt: now + 60_000,
-              code: "unreachable",
-            }),
-          );
-        }
-        const r = await w.dispatch(["--json"]);
-        expectSpawnExit(r, 0);
-        const receipt = JSON.parse(r.stdout) as TickReceipt;
-        expect(requests).toEqual(defect === "offline" ? [] : ["/v1/hello"]);
-        expect(receipt.hub?.since).toBeDefined();
-        if (defect === "old version")
-          expect(receipt.hub?.code).toBe("incompatible-version");
-        if (defect === "offline") {
-          expect(receipt.hub?.needsAttention).toBe(true);
-          const line = readLine(dispatchState(w));
-          expect(line.ok && line.value?.needs).toContainEqual(
-            expect.objectContaining({
-              target: "hub-unreachable",
-              repo: "host",
-            }),
-          );
-        }
-        expect(
-          receipt.repos[0]?.actions.some((action) => action.target === "#12"),
-        ).toBe(true);
-        expect(w.trackerOps()).toContain("TrackerDispatchQueue");
-      } finally {
-        await server.stop(true);
-      }
-    });
-  }
-});

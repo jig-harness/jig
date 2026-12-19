@@ -391,7 +391,7 @@ function tallyWorkerLease(
  * that cannot be read, or a lease that cannot be read, is `unreadable`, and
  * the account admits no new launch until it reads.
  */
-function workerSlotsOn(stateDir: string): {
+export function workerSlotsOn(stateDir: string): {
   byAccount: Map<string, number>;
   unreadable?: string;
 } {

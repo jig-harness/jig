@@ -1,8 +1,6 @@
 /**
- * `GET /health` (`lib/dashboard-source.ts`): its windows on the host's clock,
- * the figures over this host's own log and line, and the same figures over a
- * hub's rows and hosts, with the slots withheld from a viewer who may read
- * only some repositories.
+ * `GET /health` (`lib/dashboard-source.ts`): its windows on the host's clock
+ * and the figures over this host's own log and line.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,7 +10,6 @@ import { isoFromMs } from "../../shared/time.ts";
 import { serveDashboard } from "../dashboard.ts";
 import type { LineHealth } from "../lib/dashboard-contract.ts";
 import { healthQuery } from "../lib/dashboard-source.ts";
-import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import { type LogRow, writeRow } from "../lib/log.ts";
 import { localDashboardSource } from "../lib/dashboard-source.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
@@ -202,88 +199,4 @@ describe("GET /health on a host", () => {
   });
 });
 
-/** A feed that answers `snapshot` and `log.rows` as a hub does, for a viewer of `repositories`. */
-function feed(repositories: "all" | string[], capacity: boolean) {
-  const hosts = ["east", "west"].map((name, i) => ({
-    host: name,
-    name,
-    incarnation: "inc-1",
-    version: null,
-    repositories: ["acme/web"],
-    lastReportAt: NOW,
-    health: i === 0 ? "green" : "stale",
-  }));
-  const answers: Record<string, object> = {
-    "host.capacity": {
-      viewer: { id: "a@example.com", repositories },
-      hosts: hosts.map((entry) => ({
-        ...entry,
-        ...(capacity ? { capacity: { busy: 2, slots: 4 } } : {}),
-      })),
-    },
-    "log.rows": { rows: [...ROWS, ...ROWS], total: 6, truncated: false },
-  };
-  const asked: Array<{ op: string; params: Record<string, unknown> }> = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      const body = (await request.json()) as (typeof asked)[number];
-      asked.push(body);
-      return Response.json({ ok: true, value: answers[body.op] });
-    },
-  });
-  cleanups.push(() => void server.stop(true));
-  return {
-    asked,
-    source: hubDashboardSource({ url: `http://127.0.0.1:${server.port}` }),
-  };
-}
 
-describe("GET /health over a hub", () => {
-  it("counts a merge two hosts reported once, and leaves the stale host's slots out", async () => {
-    const { source, asked } = feed("all", true);
-    const answer = await source.health(new URLSearchParams(), NOW, "a");
-    expect(answer.ok && answer.value).toMatchObject({
-      outcomes: { merged: 1 },
-      cycle: { samples: 1 },
-      busy: 2,
-      slots: 4,
-      partial: true,
-      staleHosts: ["west"],
-    });
-    // Two reads of the feed, whatever the number of rows.
-    expect(asked.map((a) => a.op)).toEqual(["host.capacity", "log.rows"]);
-  });
-
-  it("narrows to one host, and asks the hub for that host's rows", async () => {
-    const { source, asked } = feed("all", true);
-    const answer = await source.health(
-      new URLSearchParams({ host: "west" }),
-      NOW,
-      "a",
-    );
-    expect(answer.ok && answer.value).toMatchObject({
-      hosts: [{ host: "west", busy: null }],
-      slots: null,
-    });
-    expect(asked[1]?.params.host).toBe("west");
-  });
-
-  it("says the slots are withheld from a viewer of some repositories", async () => {
-    const { source } = feed(["acme/web"], false);
-    const answer = await source.health(new URLSearchParams(), NOW, "a");
-    expect(answer.ok && answer.value).toMatchObject({
-      outcomes: { merged: 1 },
-      busy: null,
-      slots: null,
-      gaps: [
-        {
-          field: "slots",
-          reason:
-            "what a host runs is shown to a viewer of the whole fleet only",
-        },
-      ],
-    });
-  });
-});

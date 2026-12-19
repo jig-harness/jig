@@ -1,6 +1,6 @@
 /**
- * The uninstall commands of the dispatcher, its dashboard reader, resource
- * collection and the hub remove a launchd job whose plist is not UTF-8, and
+ * The uninstall commands of the dispatcher, its dashboard reader and resource
+ * collection remove a launchd job whose plist is not UTF-8, and
  * a removal that fails puts the plist back byte for byte. Each case runs the
  * real entry point in a child with a home of its own, `process.platform`
  * reading `darwin` and a fake `launchctl` on `PATH`, so no job of the host
@@ -22,7 +22,6 @@ import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { dashboardJobSpec } from "../../dispatch/dashboard-install.ts";
 import { dispatchJobSpec, probeJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
-import { hubJobSpec } from "../../hub/process/install.ts";
 import { dump } from "../../shared/yaml.ts";
 
 const plugin = resolve(import.meta.dir, "../..");
@@ -49,11 +48,6 @@ const CALLERS: Record<string, Caller> = {
     labels: [gcJobSpec().label],
     call: `(await import(${JSON.stringify(join(plugin, "gc/install.ts"))})).install({ repository: repo, script, confirm: true, uninstall: true, machine: true })`,
     restored: "machine configuration and previous scheduler job restored",
-  },
-  hub: {
-    labels: [hubJobSpec().label],
-    call: `(await import(${JSON.stringify(join(plugin, "hub/process/install.ts"))})).installHub({ confirm: true, remove: true, machine: true, script })`,
-    restored: "the previous job is restored",
   },
 };
 

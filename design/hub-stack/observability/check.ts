@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { otlpLogs } from "../../../plugin/hub/process/otlp.ts";
 
 export function checkOutput(directory: string) {
   const run = Bun.spawnSync(
@@ -34,33 +33,7 @@ export function checkOutput(directory: string) {
     },
   ]);
 
-  // Check the released log encoder's field mapping independently of LogTape.
-  const body = otlpLogs(
-    events.map(({ code, traceId, spanId }) => ({
-      kind: "event",
-      name: "hub.job.failed",
-      code,
-      at: 1,
-      unit: "job",
-      fields: { traceId, spanId },
-    })),
-    "trial",
-  );
-  const json = JSON.stringify(body);
-  assert(!json.includes("trial-only-private-value"));
-  const logs = JSON.parse(json).resourceLogs[0].scopeLogs[0].logRecords;
-  assert.equal(logs.length, events.length);
-  for (const [index, event] of events.entries()) {
-    assert.equal(logs[index].body.stringValue, event.name);
-    assert.deepEqual(logs[index].attributes, [
-      { key: "jig.kind", value: { stringValue: "event" } },
-      { key: "jig.unit", value: { stringValue: "job" } },
-      { key: "jig.code", value: { stringValue: event.code } },
-      { key: "traceId", value: { stringValue: event.traceId } },
-      { key: "spanId", value: { stringValue: event.spanId } },
-    ]);
-  }
   console.log(
-    "Interleaved contexts, structured stderr, stdout and OTLP attributes passed.",
+    "Interleaved contexts, structured stderr and stdout passed.",
   );
 }

@@ -16,17 +16,13 @@ import {
   writeCodexLogin,
 } from "../../shared/__tests__/codex-login-fixtures.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { sendWorld } from "../../send/__tests__/send-fixtures.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
 import { applyNotices } from "../lib/actions/notify.ts";
 import {
   type MachineAccount,
   readMachineConfig,
 } from "../lib/machine-config.ts";
-import {
-  scanOutsideQuotaReports,
-  writeOutsideQuotaReport,
-} from "../lib/outside-quota.ts";
+import { writeOutsideQuotaReport } from "../lib/outside-quota.ts";
 import {
   retireStaleSharedAccountQuotaRecords,
   sharedAccountQuotaActions,
@@ -690,83 +686,6 @@ describe("outside-consumer quota-failure channel", () => {
     expect("admitted" in afterBackoff).toBe(true);
   });
 
-  it("accepts outside-consumer reports through jig send account@host#<name> quota-failure", async () => {
-    const w = sendWorld();
-    try {
-      const codexDir = join(w.home, ".codex-shared");
-      mkdirSync(join(w.home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(w.home, ".jig", "dispatch.yaml"),
-        `repositories: []
-accounts:
-  - name: codex-shared
-    vendor: codex
-    config_dir: ${codexDir}
-    identity: shared@example.com
-    outside_consumers: [review-service]
-    reserve:
-      weekly: 20
-`,
-      );
-      const dry = await w.send(
-        [
-          "account@host#codex-shared",
-          "quota-failure",
-          "--consumer",
-          "review-service",
-          "--window",
-          "weekly",
-          "--reset-at",
-          WEEKLY_RESET_ISO,
-          "--reason",
-          "quota exhausted during review",
-          "--dry-run",
-        ],
-        w.home,
-      );
-      expectSpawnExit(dry, 0);
-      expect(dry.stdout).toContain("outside-quota");
-
-      const sent = await w.send(
-        [
-          "account@host#codex-shared",
-          "quota-failure",
-          "--consumer",
-          "review-service",
-          "--window",
-          "weekly",
-          "--reset-at",
-          WEEKLY_RESET_ISO,
-          "--reason",
-          "quota exhausted during review",
-        ],
-        w.home,
-      );
-      expectSpawnExit(sent, 0);
-
-      const account = codexAccount(codexDir, {
-        outsideConsumers: ["review-service"],
-        reserve: { weekly: 20 },
-      });
-      const { reports } = scanOutsideQuotaReports(
-        account,
-        NOW_MS,
-        WALL_BACKOFF_MS,
-        w.state,
-        false,
-      );
-      expect(reports).toHaveLength(1);
-      expect(reports[0]).toMatchObject({
-        account: "codex-shared",
-        consumer: "review-service",
-        window: "weekly",
-        resetAt: WEEKLY_RESET_ISO,
-      });
-    } finally {
-      closeStateDb(w.state);
-      w.close();
-    }
-  });
 });
 
 describe("jig dispatch line --json output for Codex usage and reserve", () => {

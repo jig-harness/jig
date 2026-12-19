@@ -306,17 +306,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/work-batch/ ./plugin/shared/__tests__/"
 
-  hub:
-    title: "The hub server (jig hub)"
-    category: skill
-    paths: ["plugin/hub/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/hub/"
-
   runtime:
     title: "The jig command lifecycle runtime"
     category: library
@@ -327,28 +316,6 @@ areas:
     validation:
       profile: area
       ownTests: "bun run test ./plugin/runtime/"
-
-  ask:
-    title: "Operator queries (jig ask)"
-    category: skill
-    paths: ["plugin/ask/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/ask/"
-
-  send:
-    title: "Operator commands (jig send)"
-    category: skill
-    paths: ["plugin/send/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/send/"
 
   hooks:
     title: "Plugin lifecycle hooks"
@@ -526,17 +493,6 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/steward/"
 
-  operator:
-    title: "operator skill"
-    category: skill
-    paths: ["plugin/skills/operator/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: plugin
-    validation:
-      profile: area
-      ownTests: "bun run test ./plugin/skills/operator/"
-
   modules:
     title: "The practice modules: reference, templates and module pages"
     category: docs
@@ -583,31 +539,6 @@ areas:
           a phone loads it (ADR-0001), with the licence of each package the
           bundler read. dashboard/build.test.ts rebuilds and
           compares the files as well.
-      - outputs:
-          - "plugin/hub/storage/migrations/0000_hub.sql"
-          - "plugin/hub/storage/migrations/meta/0000_snapshot.json"
-          - "plugin/hub/storage/migrations/meta/_journal.json"
-        source:
-          - "plugin/hub/storage/schema.ts"
-          - "package.json"
-          - "bun.lock"
-          - "tools/hub/migrations.ts"
-        command: "bun tools/hub/migrations.ts"
-        check: "bun tools/hub/migrations.ts --check"
-        parallel: true
-        notes: >-
-          The hub's storage migrations, which drizzle-kit generates from the
-          schema and each adapter applies when the hub starts. The check
-          generates into a copy of the folder under .context/ and fails on
-          any file a fresh generation adds or changes, and on any table or
-          index the checked-in migrations build otherwise than one migration
-          freshly generated from the schema, which finds an SQL file edited by
-          hand (drizzle-kit's snapshot does not). A branch whose schema
-          change meets another branch's migration takes the other's as it
-          is, drops its own and regenerates: migrations are never merged by
-          hand. A migration the command adds is listed here with it.
-          drizzle-kit's JSON is laid out as Biome formats it, so the
-          formatter leaves it as derived.
       - outputs: ["plugin/consumer-actions.json"]
         source:
           - "CHANGELOG.md"
@@ -1082,7 +1013,6 @@ areas:
           - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
-          - "plugin/ask/lib/drive.ts"
           - "plugin/shared/orca-tabs.ts"
           - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
           - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"

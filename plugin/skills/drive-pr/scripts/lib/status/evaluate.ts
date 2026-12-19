@@ -101,7 +101,6 @@ import { strandedRunNote } from "./stranded-run.ts";
 import { readFailure } from "./probe-stop.ts";
 import { terminal } from "./terminal-states.ts";
 import type { WaitingEvaluationCache } from "./waiting-cache.ts";
-import { hubCopy, type HubReads, SERVED_STOP, servedStop } from "./hub-copy.ts";
 import { emptyReport, type StatusReport } from "./status-report.ts";
 export { emptyReport, type StatusReport } from "./status-report.ts";
 
@@ -123,8 +122,6 @@ export interface EvaluateContext {
   budgetLeftSec?: () => number | undefined;
   /** Only polling invocations opt in; --once gathers all evidence directly. */
   waitingCache?: WaitingEvaluationCache;
-  /** A polling invocation on a host enrolled in a hub: waits read from its copy (`hub-copy.ts`). */
-  hubReads?: HubReads;
 }
 
 export {
@@ -134,26 +131,16 @@ export {
   STALLED_MIN_AGE_SEC,
 } from "./stranded-run.ts";
 
-/**
- * One evaluation, whose observed reads share one reading per resource: from
- * the hub's copy where it serves the wait (`hub-copy.ts`), which leaves the
- * waiting cache nothing to reuse, else as without a hub.
- */
+/** One evaluation, whose observed reads share one reading per resource. */
 export async function evaluate(
   ctx: EvaluateContext,
   report: StatusReport,
 ): Promise<number> {
   return withObservedEvaluation(async () => {
     const fresh = () => evaluateFresh(ctx, report);
-    const served =
-      (await ctx.hubReads?.evaluate(report, fresh, ctx.budgetLeftSec?.())) ??
-      null;
-    if (served === null)
-      return ctx.waitingCache
-        ? ctx.waitingCache.evaluate(ctx, report, fresh)
-        : fresh();
-    ctx.waitingCache?.forget();
-    return served;
+    return ctx.waitingCache
+      ? ctx.waitingCache.evaluate(ctx, report, fresh)
+      : fresh();
   });
 }
 
@@ -305,7 +292,6 @@ async function evaluateFresh(
       ? readFailure(report, stop.reason)
       : terminal(report, stop.state, stop.reason);
   async function stillOnHead(): Promise<number> {
-    if (servedStop()) return readFailure(report, SERVED_STOP);
     if (unstampedSkipPolicy !== null) {
       const stale = await recheckUnstampedSkipPolicy(
         ctx.pr,
@@ -417,7 +403,6 @@ async function evaluateFresh(
   // Self-contained like `stillOnHead`: sets the report and returns the exit
   // code directly, rather than a boolean the caller has to reinterpret.
   async function closedSinceOpen(): Promise<number> {
-    if (servedStop()) return readFailure(report, SERVED_STOP);
     // A conditional REST read, for the same reason the sweep's
     // liveness probe is: state is ALL this asks for, so an unchanged PR answers
     // `304` and spends nothing from the rate limit.
@@ -451,16 +436,14 @@ async function evaluateFresh(
   // path, one dialect. An unchanged pull request answers `304` and the kept
   // reading is reused; a failed or unusable answer falls back to one full
   // read, and a read that still fails is INDETERMINATE, retried by the caller.
-  const snapshot =
-    hubCopy()?.pullSnapshot() ??
-    (await readPrSnapshot(
+  const snapshot = await readPrSnapshot(
       ctx.owner,
       ctx.repo,
       ctx.pr,
       "snapshot",
       undefined,
       ctx.budgetLeftSec,
-    ));
+    );
   if (!snapshot.ok) {
     if (snapshot.budgetSpent)
       return terminal(report, "POLL_BUDGET_SPENT", snapshot.reason);
@@ -864,7 +847,6 @@ async function evaluateFresh(
     report.reviewedShaSource = "comment-marker";
   }
 
-  if (servedStop()) return readFailure(report, SERVED_STOP);
   const threads = await unresolvedThreads(
     ctx.listThreadsScript,
     ctx.pr,

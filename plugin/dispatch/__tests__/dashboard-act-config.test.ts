@@ -190,7 +190,7 @@ describe("jig send's plan read back", () => {
     expect(writesAsLogin("no rows")).toBeNull();
   });
 
-  it("drops the line's variables and marks the send as the hub's", () => {
+  it("drops the line's variables", () => {
     expect(
       sendEnvironment({
         HOME: "/h",
@@ -198,9 +198,8 @@ describe("jig send's plan read back", () => {
         JIG_DISPATCHED_FROM: "d",
         DRIVE_PR_STATE: "s",
         JIG_HOME: "/j",
-        JIG_SEND_VIA: "other",
         UNSET: undefined,
       }),
-    ).toEqual({ HOME: "/h", JIG_HOME: "/j", JIG_SEND_VIA: "hub" });
+    ).toEqual({ HOME: "/h", JIG_HOME: "/j" });
   });
 });

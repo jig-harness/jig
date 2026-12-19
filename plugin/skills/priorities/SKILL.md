@@ -1,6 +1,6 @@
 ---
 name: priorities
-description: "Validate or update a repository priorities/v1 record or host lane weights, preview dispatcher shortlist changes, or run a progress review. Never starts work (do-item) or commands stations (operator)."
+description: "Validate or update a repository priorities/v1 record or host lane weights, preview dispatcher shortlist changes, or run a progress review. Never starts work (do-item) or drives a pull request (drive-pr)."
 argument-hint: "[validate | weights | shortlist | review | the change you want]"
 disable-model-invocation: true
 ---
@@ -24,7 +24,7 @@ directory.
 
 It never launches work, never writes the tracker and never changes an
 issue's Priority field. To start an item hand over to `/jig:do-item`; to
-hold, release or drive a station, to `/jig:operator`.
+drive a pull request, to `/jig:drive-pr`.
 
 ## Which change
 

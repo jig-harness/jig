@@ -4,11 +4,7 @@
  * forge's (`lib/change-probe.ts`) by default, or Linear's
  * (`lib/change-probe-linear.ts`), which asks each Linear scope the tick
  * recorded once and wakes every repository of a scope that changed, each
- * on its own timer. An enrolled host reads its hub's change feed first.
- * Its scheduled probes share that answer and fall back to their own
- * service when the feed fails. The feed carries forge and Linear changes,
- * so a Jira probe always runs its own, with the host's divided share.
- * Without `--apply` the command says which
+ * on its own timer. Without `--apply` the command says which
  * repositories it would wake and writes nothing; when no `--service` is
  * named it also previews Jira's changes on hosts with Jira scopes, while
  * `--service forge` runs only the forge probe. With it, it wakes each
@@ -42,7 +38,6 @@ import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import type { WaitEnd } from "../shared/wake.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
-import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
 import {
   type JiraProbeDeps,
   type JiraProbeReport,
@@ -62,20 +57,9 @@ import {
   SIGNED_IN_ACCOUNT,
 } from "./lib/change-probe-credentials.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
-import {
-  forgeProbeMs,
-  jiraProbeMs,
-  linearProbeMs,
-} from "./lib/probe-config.ts";
-import {
-  type HubProbeDeps,
-  type HubProbeReport,
-  type HubProbeService,
-  liveHubProbe,
-  probeHub,
-} from "./lib/hub-probe.ts";
+import { jiraProbeMs } from "./lib/probe-config.ts";
 import { failureText } from "../shared/failure-text.ts";
-import { requestTickHere, wakeTickHere } from "./lib/wake-tick.ts";
+import { wakeTickHere } from "./lib/wake-tick.ts";
 import { trackerConfigOf } from "../skills/do-item/scripts/lib/dispatch-section.ts";
 import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
 import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
@@ -109,16 +93,6 @@ export async function wakeHere(
   by: string = PROBE_REQUESTER,
 ): Promise<Outcome<string, "failed">> {
   return describeWake(await wakeTickHere(path, reason, by));
-}
-
-function requestProbeWake(
-  path: string,
-  reason: string,
-  by: string,
-): Outcome<() => Promise<Outcome<string, "failed">>, "failed"> {
-  const request = requestTickHere(path, reason, by);
-  if (!request.ok) return request;
-  return ok(async () => describeWake(await request.value()));
 }
 
 function describeWake(
@@ -484,135 +458,6 @@ function printProbe(
   if (jira !== null) console.log(formatJira(jira));
 }
 
-function formatHubProbe(
-  report: Exclude<
-    Awaited<ReturnType<typeof probeHub>>,
-    { status: "unavailable" } | null
-  >,
-): string {
-  if (report.status !== "probed")
-    return "probe hub: another probe is reading the feed or already received this cycle's answer";
-  return [
-    `probe hub: ${repositories(report.paths.length)} named by the change feed`,
-    ...report.paths.map(
-      (path) =>
-        `  ${path}: ${report.wakes?.[path] ?? "would be woken (no --apply)"}`,
-    ),
-    ...keptLines(report),
-  ].join("\n");
-}
-
-/**
- * Whether the feed can answer this job. It carries forge and Linear
- * changes and no Jira partition, so a Jira probe never reads it and keeps
- * its own service instead.
- */
-function hubProbeEnabled(
-  options: ProbeOptions,
-  machine: MachineConfig,
-): boolean {
-  if (options.jira === true) return false;
-  if (options.service === "linear") return linearProbeMs(machine) !== null;
-  if (forgeProbeMs(machine) !== null) return true;
-  return !options.apply && jiraProbeMs(machine) !== null;
-}
-
-function hubProbeService(options: ProbeOptions): HubProbeService {
-  if (options.service === "linear") return "linear";
-  return "forge";
-}
-
-/**
- * Whether this job may read Jira, the one service the feed never carries.
- * Its answer is always the host's own, so it spends the divided share of
- * the hosts' budget whether or not the hub answers — a dry run's preview
- * reads it beside the forge's when no `--service` is named, and `--jira`
- * reads it as its whole job.
- */
-function readsJira(options: ProbeOptions, machine: MachineConfig): boolean {
-  return options.jira === true || jiraProbeMs(machine) !== null;
-}
-
-function logOwnerRenewal(report: { ownerRenewal?: string }): void {
-  if (report.ownerRenewal !== undefined)
-    console.error(
-      `jig dispatch probe: owner lease renewal failed: ${report.ownerRenewal}`,
-    );
-}
-
-function hubProbeUnavailable(
-  machine: MachineConfig,
-  report: Extract<HubProbeReport, { status: "unavailable" }>,
-): null {
-  useFallbackCountsFor(machine, true);
-  console.error(
-    `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
-  );
-  for (const line of keptLines(report))
-    console.error(`jig dispatch probe: ${line.trim()}`);
-  return null;
-}
-
-async function hubJiraPreview(
-  options: ProbeOptions,
-  machine: MachineConfig,
-  jira: () => Promise<JiraProbeReport>,
-): Promise<JiraProbeReport | null> {
-  if (options.apply || options.service !== undefined) return null;
-  return jiraDryRun(machine, jira);
-}
-
-function printHubProbe(
-  options: ProbeOptions,
-  report: Exclude<HubProbeReport, { status: "unavailable" }>,
-  tracker: JiraProbeReport | null,
-): void {
-  if (options.json) {
-    console.log(
-      formatJson(tracker === null ? report : { ...report, jira: tracker }),
-    );
-    return;
-  }
-  console.log(formatHubProbe(report));
-  if (tracker !== null) console.log(formatJira(tracker));
-}
-
-function hubProbeResult(
-  report: HubProbeReport,
-  tracker: JiraProbeReport | null,
-): number {
-  if (report.status === "probed" && report.unkept !== undefined)
-    return PROBE_UNKEPT_EXIT;
-  return tracker === null ? 0 : jiraProbeExit(tracker);
-}
-
-/** Print the feed's result. A missing result leaves this job to its own service. */
-async function hubProbeMain(
-  options: ProbeOptions,
-  machine: MachineConfig,
-  deps: Partial<HubProbeDeps>,
-  jira: () => Promise<JiraProbeReport>,
-): Promise<number | null> {
-  if (!hubProbeEnabled(options, machine)) return null;
-  const report = await probeHub(
-    machine,
-    options.apply,
-    {
-      ...liveHubProbe,
-      requestWake: requestProbeWake,
-      ...deps,
-    },
-    hubProbeService(options),
-  );
-  if (report === null) return null;
-  logOwnerRenewal(report);
-  if (report.status === "unavailable")
-    return hubProbeUnavailable(machine, report);
-  const tracker = await hubJiraPreview(options, machine, jira);
-  printHubProbe(options, report, tracker);
-  return hubProbeResult(report, tracker);
-}
-
 /** Print the forge probe and any Jira preview requested alongside it. */
 async function forgeProbeMain(
   options: ProbeOptions,
@@ -647,7 +492,6 @@ export async function probeMain(
   machine: MachineConfig | null,
   deps: Partial<ProbeDeps> = {},
   linearDeps: Partial<LinearProbeDeps> = {},
-  hubDeps: Partial<HubProbeDeps> = {},
   jiraDeps: Partial<JiraProbeDeps> = {},
 ): Promise<number> {
   if (machine === null)
@@ -658,18 +502,12 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
-  // A Jira read is never the feed's, so it is always the host's own; the rest
-  // of the job falls back only while the hub does not answer.
-  const ownService = readsJira(options, machine);
-  useFallbackCountsFor(machine, ownService ? true : undefined);
   const jira = () =>
     probeJira(machine, options.apply, {
       ...liveJiraProbe,
       wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
       ...jiraDeps,
     });
-  const hubExit = await hubProbeMain(options, machine, hubDeps, jira);
-  if (hubExit !== null) return hubExit;
   if (options.jira === true) {
     const report = await jira();
     console.log(options.json ? formatJson(report) : formatJira(report));

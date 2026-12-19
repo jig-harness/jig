@@ -4,13 +4,11 @@
  * jobs use (`--no-env-file`, `gc/bunfig.toml`), this plugin's own `jig.ts`,
  * then the words. Its environment is the reader's without the line's
  * variables (`JIG_LAUNCH` above all, so a person's verbs are not refused as
- * a launched session's) and with `JIG_SEND_VIA=hub`, which marks the answer
- * record it writes. Past its deadline it is killed.
+ * a launched session's). Past its deadline it is killed.
  */
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { VIA_VARIABLE } from "../../send/lib/via.ts";
 import { LINE_VARIABLE } from "./wake-tick.ts";
 
 const PLUGIN = resolve(import.meta.dir, "..", "..");
@@ -70,7 +68,6 @@ export function sendEnvironment(
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(base))
     if (value !== undefined && !LINE_VARIABLE.test(name)) env[name] = value;
-  env[VIA_VARIABLE] = "hub";
   return env;
 }
 

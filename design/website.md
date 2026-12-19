@@ -132,7 +132,7 @@ it does not make the shipped skills themselves Orca-only.
 | What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: items 40 and 50 |
 | What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks and merge button |
 | What runs by itself | One place to watch and steer the line, growing from the dispatch dashboard | Planned redesign: item 42. The [existing dashboard](../plugin/README.md#the-dispatcher) already accepts answers on eligible needs |
-| What runs by itself | Hub across machines and dispatchers | [Optional hub](../plugin/hub/README.md) available. Remaining coordination work is tracked in item 49. |
+| What runs by itself | Hub across machines and dispatchers | [Optional hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) available. Remaining coordination work is tracked in item 49. |
 | What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
 | What runs by itself | Plain-process sessions, independent of a workspace runtime | Planned: [sessions design issue](https://github.com/jig-harness/jig/issues/1017) |
 | What a team gets | An audit of where it stands, and repository code statistics | Shipped: `audit`, `code-stats`; planned additions: items 8 and 20 |

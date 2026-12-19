@@ -1,5 +1,5 @@
 /**
- * Pure, portable builders for durable Inbox decision metadata
+ * Pure builders for durable Inbox decision metadata
  * (`InboxDecisionMetadata`): durable question identifiers, option versions,
  * target receivers, authenticated actor metadata, supporting evidence lines,
  * and separate send-submission vs station-receipt outcome tracking.
@@ -8,7 +8,7 @@
  * both snapshot readers and act/confirmation flows bind answers to exact
  * question occurrences and option sets.
  */
-import { sha256 } from "../../hub/core/sha256.ts";
+import { createHash } from "node:crypto";
 import type { LineDecision, LineNeed } from "./dashboard-contract.ts";
 import type {
   InboxActorMetadata,
@@ -17,6 +17,11 @@ import type {
   InboxReceiver,
   InboxSubmissionStatus,
 } from "./dashboard-relay-contract.ts";
+
+/** The lower-case hex SHA-256 of `value`'s UTF-8 bytes. */
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
 
 /** Context describing the need and host that owns a decision. */
 export interface InboxDecisionContext {

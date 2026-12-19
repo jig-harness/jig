@@ -43,7 +43,6 @@ import {
   readMergeReads,
   writeMergeReads,
 } from "./merge-reads.ts";
-import type { HubDriveReads } from "./hub-pull-reads.ts";
 import { readDrives } from "./sources/ledgers.ts";
 import { forgetClosedParkThreads } from "./sources/park-threads.ts";
 import type { Pool } from "./pool.ts";
@@ -116,8 +115,6 @@ export interface ForgeReads {
   threadsHeld?: ReadonlyMap<number, number>;
   /** The changed files of each open pull request the hub's copy served at its head (`ForgeRead.filesHeld`). */
   filesHeld?: ReadonlyMap<number, string[]>;
-  /** Hub-served parked threads, check runs and reviews for open pull requests. */
-  driveHub?: HubDriveReads;
   repository(path: string): Promise<RepositoryOutcome>;
   pullRequestComments(
     slug: string,
@@ -190,7 +187,6 @@ function driveReadOptions(
         ? {}
         : { policy: section.reviewerFailures }),
     },
-    ...(reads.driveHub === undefined ? {} : { hub: reads.driveHub }),
   };
 }
 
