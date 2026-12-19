@@ -75,6 +75,8 @@ away from the desk, nobody does, and the work waits at the next station. The
 [dispatcher](GLOSSARY.md) is a small program on the machine that runs the
 agent sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.
+The plugin released from `main` ships the dispatcher, and this development
+line replaces it with the hosted hub.
 
 ### What it starts
 
@@ -118,8 +120,8 @@ macOS, and a host on x64 Windows can choose it. A host that uses Orca sets `runt
 file. Another runtime, Herdr among them, joins as a further
 implementation of the same interface once it can list a host's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an
-account. The dispatcher ships in the plugin, and
-[the `jig` command](plugin/README.md#the-jig-command) installs its timer and
+account. On `main`'s release,
+[the `jig` command](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-jig-command) installs its timer and
 checks it.
 
 ### What reaches a person

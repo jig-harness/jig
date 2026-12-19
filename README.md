@@ -27,7 +27,9 @@ merges. A follow-up then settles what the merge leaves open.
 
 With nobody at the keyboard, the [dispatcher](GLOSSARY.md) keeps the line
 moving. It restarts a review that stopped on something a machine can
-settle, and tells a person about each stop only a person can settle.
+settle, and tells a person about each stop only a person can settle. The
+plugin released from `main` ships it, and this development line replaces it
+with the hosted hub.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:

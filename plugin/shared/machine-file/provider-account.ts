@@ -91,8 +91,6 @@ import { microsOf } from "../outbound/provider-money.ts";
  */
 const PROVIDER_ADMISSION_HOLD: string | null = null;
 
-const admissionHold: string | null = PROVIDER_ADMISSION_HOLD;
-
 /**
  * Why `account` is held back from every launch; `null` when it is not. A
  * provider account whose harness has no route to its provider in the
@@ -111,8 +109,8 @@ export function providerHold(
     provider.protocol,
   );
   if (unrouted !== null) return `configured, not admitted: ${unrouted}`;
-  if (admissionHold !== null)
-    return `configured, not admitted: ${admissionHold}`;
+  if (PROVIDER_ADMISSION_HOLD !== null)
+    return `configured, not admitted: ${PROVIDER_ADMISSION_HOLD}`;
   if (provider.protocol !== undefined)
     return pinnedProfileHold(provider, account.configDir);
   if (provider.baseUrl !== null) {

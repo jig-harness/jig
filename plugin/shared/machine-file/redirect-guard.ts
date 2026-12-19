@@ -10,13 +10,6 @@ import type { Harness, ProviderProtocol } from "./provider-environment.ts";
 /** How a launch directs its harness to the per-launch loopback forwarder. */
 type RedirectGuardMode = "env" | "codex-config";
 
-type GuardSupportCheck = (
-  harness: Harness,
-  protocol?: ProviderProtocol,
-) => boolean;
-
-const guardSupportOverride: GuardSupportCheck | null = null;
-
 const PROTOCOL_GUARD_MODE: Readonly<
   Record<ProviderProtocol, { harness: Harness; mode: RedirectGuardMode }>
 > = {
@@ -36,8 +29,6 @@ function redirectGuardMode(
   harness: Harness,
   protocol?: ProviderProtocol,
 ): RedirectGuardMode | null {
-  if (guardSupportOverride !== null && !guardSupportOverride(harness, protocol))
-    return null;
   if (protocol === undefined) return BUILTIN_GUARD_MODE[harness] ?? null;
   const entry = PROTOCOL_GUARD_MODE[protocol];
   return entry?.harness === harness ? entry.mode : null;

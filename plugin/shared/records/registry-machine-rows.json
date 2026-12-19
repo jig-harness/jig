@@ -73,7 +73,7 @@
     [
       "scheduled-job",
       "runtime/scheduler.ts",
-      "a systemd user timer, a launchd job or a crontab line per component job, and its launcher copy under ~/.local/state/jig/<component>/launcher/ (the dispatcher's change probe: ~/.local/state/jig/dispatch/probe/launcher/)",
+      "a systemd user timer, a launchd job or a crontab line per component job, and its launcher copy under ~/.local/state/jig/<component>/launcher/",
       0,
       "A component's job in the platform's scheduler and the launcher copy it runs, which `jig install` writes and `jig uninstall` removes."
     ],

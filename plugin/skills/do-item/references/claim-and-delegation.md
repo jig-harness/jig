@@ -194,10 +194,9 @@ Exit `0` is the claim. Exit `3` is a refusal. An epic or an issue with sub-issue
 `"why": "epic"`. Work proceeds through its children. The claim also refuses an
 issue already `in_progress`, `pr_open` or `blocked`, or assigned to someone
 else; its state is not one `do_item.claim_from` lets work start from
-(`"why": "state"`); a claim in an interactive session (`JIG_LAUNCH` unset),
-without `--work-batch`, found an open `blocked_by` relation, or one whose
-blocker cannot be read (`"why": "blockers"`; a claim in a session the line
-started reads no blockers);
+(`"why": "state"`); a claim without `--work-batch`, in any session, found an
+open `blocked_by` relation, or one whose blocker cannot be read
+(`"why": "blockers"`);
 the repository's `do_item.preflight_command` refused it (`"why": "preflight"`
 in the JSON, its reason on stderr: that command runs inside `claim`, before
 the lock, so nothing here calls it); or, with `do_item.claim_marker`, another
@@ -214,7 +213,8 @@ claim's writes still stand), never reset the item yourself. A refusal by the
 repository's start rules (`state`, `blockers` or `preflight`) is not cleared
 by a person telling you to proceed: the item changes, or the repository's
 rules change and the pickup is retried by hand. The one exception is a refusal
-the JSON marks `"overridable": true` (open blockers, or a preflight refusal
+the JSON marks `"overridable": true`, as it does only in an interactive
+session (open blockers, or a preflight refusal
 the repository's command tagged as one for blockers alone), and only through
 the blocker override below. The dispatcher reconsiders a `preflight` refusal,
 which records the item's timestamp, only when that timestamp changes, so a rule

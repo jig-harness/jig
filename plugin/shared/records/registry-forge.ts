@@ -136,6 +136,22 @@ export const FORGE: RecordKind[] = [
     meaning:
       "A person's answer to one parked question, written on the forge: the re-arm reads its `answer <key>:` line from a trusted author and hands the answer to the next pass. The same record answers a need's decision, on a tracker item too, where it is how the dispatcher tells a person's answer from its own identity's other comments. Each person's latest answer counts.",
   },
+  plain(
+    "forge",
+    "dispatch-command-label",
+    "shared/pr-labels/projection.ts",
+    "a command label on the pull request (`jig:drive`, `jig:rearm`, `jig:hold`), which a person writes",
+    0,
+    "A person's command on a pull request. `hold` keeps a drive and a follow-up from writing their state labels, and a drive that writes its state label removes `drive`. A dispatcher on `main`'s release reads `drive` to arm a drive, `rearm` to re-arm one and `hold` to stand down; nothing in this release starts a drive from a label.",
+  ),
+  plain(
+    "forge",
+    "dispatch-state-label",
+    "shared/pr-labels/write.ts",
+    "a state label on the pull request (`jig:driving`, `jig:parked`, …)",
+    0,
+    "Where a pull request's drive or follow-up stands (`driving`, `parked`, …), written by the drive or the follow-up as it changes, for people and boards to filter by; never read to decide what to start.",
+  ),
   {
     name: "ai-review-summary",
     medium: "forge",

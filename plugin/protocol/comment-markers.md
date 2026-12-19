@@ -163,6 +163,8 @@ key, the earliest comment wins.
 | `drive-merge-ready` | forge | a forge claim, which has a chapter of its own: [Forge claims: takeover and merge-ready](forge-claims.md) |
 | `scanner-finding-reply` | forge | its marker line is written by the session the resolve-review-comments skill instructs, not by Jig's code, so the registry holds no marker for it; [RECORDS.md](../RECORDS.md) gives its form |
 | `ci-hold-label` | forge | a label on the pull request, not a hidden marker |
+| `dispatch-command-label` | forge | a label on the pull request, not a hidden marker |
+| `dispatch-state-label` | forge | a label on the pull request, not a hidden marker |
 | `tracker-claim` | tracker | the item's own assignee and state on the tracker, not a hidden marker |
 | `deferred-issue` | tracker | an issue whose description names the finding, not a hidden marker |
 | `reflection-escalation` | tracker | an issue's label and a line of its description, not a hidden marker |

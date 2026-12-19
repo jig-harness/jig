@@ -101,8 +101,8 @@ Under `plugin/` this holds as follows:
 ## Extraction (decisions-become-checks)
 
 [`scripts/check-throws.ts`](../../scripts/check-throws.ts), which `bun run
-gates` runs, reads the syntax of every file under `plugin/dispatch/`,
-`plugin/gc/` and `plugin/hub/` and fails on any `throw` that is not `throw new Defect(…)`,
+gates` runs, reads the syntax of every TypeScript file under `plugin/gc/`,
+outside its tests, and fails on any `throw` that is not `throw new Defect(…)`,
 `throw new ExitError(USAGE_EXIT, …)` or a rethrow of the enclosing `catch`
 clause's binding. A defect boundary catches what is thrown; it does not
 throw, so the boundaries need no exception of their own. The shared code,

@@ -555,18 +555,11 @@ its own records (ledger, lease, mailbox), described below.
   assigned to someone else (exit 3) and, after writing, stands down when a
   re-read finds another assignee, no longer finds this identity assigned,
   or finds no issue or a state other than `in_progress` (exit 4). Two
-  concurrent claims on this host share a file mutex across worktrees. In an
-  interactive session it refuses an item with an open or unreadable blocker
-  too (exit 3), unless the person passes `--override-blockers "<reason>"`,
+  concurrent claims on this host share a file mutex across worktrees. It
+  refuses an item with an open or unreadable blocker too (exit 3), unless a
+  person in an interactive session passes `--override-blockers "<reason>"`,
   which clears only that refusal and is recorded on the item.
-  `claim --for <identity>` preserves the served person's sole assignment
-  and checks writer provenance, holds, blockers and inherited ancestry live.
-  GitHub adds an inherited assignee without replacing another one; Linear
-  and Jira, which hold one assignee and offer no conditional write, assign
-  and then verify through the issue's history that the assignment replaced
-  nobody, putting back anyone it did replace
-  (`skills/do-item/scripts/lib/tracker/assign-verified.ts`); either way a
-  detected race stands down. The mutex is machine-local, and two hosts
+  The mutex is machine-local, and two hosts
   claiming with the same identity write the same assignee and state, which
   the re-read cannot tell apart. With `do_item.claim_marker`, the claim
   marker is the token between hosts
@@ -701,8 +694,8 @@ Jig itself.
   workflow deploys every push to `main`. `scripts/website-sync.ts` lists the
   commits since the site was last checked and writes that record
   (`website/content-sync.yaml`) with `--advance`.
-- **Reasoned.** The follow-up session (`/followup`, in
-  `.claude/skills/followup/`) checks the
+- **Reasoned.** The follow-up session (`/jig:followup`, with this
+  repository's arms from `followup.arms` in `.config/jig.yaml`) checks the
   deploy and what the merge changed on the site; the site-update session
   edits the hand-written copy the build does not reach.
 - **If it fails.** A failed deploy run is owed in the follow-up's website

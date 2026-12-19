@@ -111,8 +111,8 @@ follows the same steps:
 | `authority` | What the follow-up may do, as the repository's configuration tightens it |
 | `release` | What the release arm reads: the merge's change notes and whether each still waits for a release, and the changelog skill's status report from a throwaway checkout of the integration branch |
 
-`scripts/marker.ts` honours the follow-up marker: `claim <PR>` posts a
-person's run's marker and exits 3 when an earlier one holds the follow-up,
+`scripts/marker.ts` honours the follow-up marker, and posts as the signed-in
+forge account: `claim <PR>` posts a person's run's marker and exits 3 when an earlier one holds the follow-up,
 `check|done|failed <PR> --comment <id>` re-reads it before an outside act,
 marks it done (setting `followed-up`) or records a failed run
 (`followup-failed`, marker left as it is). Exits: 0 done, 1 the forge could not

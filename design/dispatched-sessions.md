@@ -367,7 +367,8 @@ in the tick changes but the new `endRun`. The implementation is
    resolve to a drive letter makes every worktree's answer unknown, as an incomplete
    listing does everywhere. On Windows the machine file
    defaults to `orca` and accepts `runtime: process`.
-   `.github/workflows/windows-process-runtime.yml` verifies it on a
+   [`main`'s Windows process-runtime workflow](https://github.com/jig-harness/jig/blob/main/.github/workflows/windows-process-runtime.yml)
+   verifies it on a
    GitHub-hosted Windows runner, as a standard local user the job creates: it
    checks that
    a process in a worktree, or in a directory under it, keeps the worktree

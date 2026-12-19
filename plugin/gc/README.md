@@ -45,7 +45,7 @@ and confirm `jig install gc --repo <repository> --yes`, even without changing
 its repository configuration: older installed bounds deliberately grant no
 authority for that new default. A confirmed `worktrees` kind
 covers the agent tool's directory in the clone's primary checkout
-([below](#worktrees-an-agent-tool-makes)) and the process opener's derived runs root ([below](#worktrees-the-process-opener-makes)), as well as the confirmed roots. Git hooks and the file-system
+([below](#worktrees-an-agent-tool-makes)) and the process runtime's derived runs root ([below](#worktrees-the-process-runtime-makes)), as well as the confirmed roots. Git hooks and the file-system
 monitor are disabled for these calls; transport and credential settings the
 user configured (an SSH command, a credential helper) apply as they do to the
 user's own fetches. See
@@ -382,12 +382,13 @@ process in it) is never changed. When it is on a branch, the reason names
 the branch and the command that releases it while keeping every file and
 commit: `git -C <tree> switch --detach`.
 
-### Worktrees the process opener makes
+### Worktrees the process runtime makes
 
-The shared opener (`shared/workspace-open.ts`) gives Orca and the process
-opener the same branch selection, upstream repair, expected-head check and
-once-per-checkout create hook. The process opener (`shared/process-worktree.ts`)
-creates plain git worktrees under `$JIG_HOME/worktrees/<repository>/`, where
+This line opens no such worktree: the process opener ships with the
+dispatcher, in the release on `main`. The collector still recognizes the
+worktrees it left, through the owner record that
+`shared/process-worktree-owner.ts` reads. The opener creates plain git
+worktrees under `$JIG_HOME/worktrees/<repository>/`, where
 `JIG_HOME` defaults to `~/.jig` and the repository directory name includes a
 digest of the clone's absolute path. Git's primary checkout is never removed.
 

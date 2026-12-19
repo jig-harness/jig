@@ -75,7 +75,7 @@ it posted: that claim is this session's, so use that id and post none of
 your own. Run by hand, claim it before any arm acts:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" claim <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" claim <PR>
 ```
 
 Only exit `0` holds the follow-up (it prints `{"pr": …, "comment": <id>}`);
@@ -545,9 +545,9 @@ Then end as `settle` says:
 
 | Ending | When | Run by hand | Started by the dispatcher |
 |---|---|---|---|
-| done | every arm settled | `bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
+| done | every arm settled | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
 | wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
-| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" failed <PR> --comment <marker>` | record failed |
+| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/marker.ts" failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and

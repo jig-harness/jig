@@ -17,9 +17,11 @@ release: minor
   `followup` claims a merged pull request with its own `scripts/marker.ts
   claim|check|done|failed` in place of `jig dispatch marker`.
   `drive-pr`, `do-item`, `followup`, `gc`, `budget`, `audit` and `priorities`
-  keep working with no dispatcher. **Consumer action:** required at machine.
-  Keep every host that runs the dispatcher on `main`'s release. Before
-  upgrading a host to this line, uninstall the dispatcher with the old
-  release (`jig uninstall dispatch --machine --yes`) so no timer calls a
-  command this line lacks.
-  **Detect:** `text:jig dispatch`, `text:/jig:steward`, `text:/jig:capacity`.
+  keep working with no dispatcher. **Consumer action:** required at machine, instructions.
+  Keep hosts that run the dispatcher on `main`'s release. Before upgrading a
+  host, run `jig uninstall dispatch --machine --yes` with the old release. In
+  custom follow-up commands, replace `jig dispatch marker` with followup's
+  `marker.ts`. Remove `drives.ts --report` and the claim options `--for` and
+  `--ancestor` from runbooks.
+  **Detect:** `text:jig dispatch`, `text:/jig:steward`, `text:/jig:capacity`,
+  `text:drives.ts --report`.

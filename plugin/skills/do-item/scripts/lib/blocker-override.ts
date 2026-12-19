@@ -4,12 +4,11 @@
  *
  * An item with an open `blocked_by` relation waits on that blocker: one
  * whose state is not completed, canceled or duplicate, or one that cannot be
- * read, since an unreadable blocker is not known to be finished. An
- * interactive plain claim (`tracker.ts claim` with `JIG_LAUNCH` unset and
- * without `--work-batch`) refuses such an item with nothing written
- * (`"why": "blockers"`, the blockers and the consequence statement in its
- * JSON). A claim in a session the line started reads no blockers here: the
- * session's launcher chose the item.
+ * read, since an unreadable blocker is not known to be finished. A plain
+ * claim (`tracker.ts claim` without `--work-batch`) refuses such an item
+ * with nothing written (`"why": "blockers"`, the blockers and the
+ * consequence statement in its JSON), in a drive's pass as in an interactive
+ * session: whatever started the session says nothing about the item.
  *
  * A person who knowingly decides to start the work anyway passes
  * `--override-blockers "<reason>"` (`claim-options.ts` refuses it outside an
@@ -201,13 +200,17 @@ const named = (b: OpenBlocker) =>
 export function blockersRefusal(
   key: string,
   blockers: OpenBlocker[],
+  interactive: boolean,
 ): ClaimResult {
+  const waits = `${plain(key)} waits on ${blockers.map(named).join(", ")}`;
   return {
     outcome: "refused",
     issue: key,
     why: "blockers",
-    overridable: true,
-    reason: `${plain(key)} waits on ${blockers.map(named).join(", ")}: a person may start it ahead of them with --override-blockers "<reason>"`,
+    ...(interactive ? { overridable: true as const } : {}),
+    reason: interactive
+      ? `${waits}: a person may start it ahead of them with --override-blockers "<reason>"`
+      : `${waits}: only a person in an interactive session may start it ahead of them`,
     blockers,
     consequence: OVERRIDE_CONSEQUENCE,
   };
@@ -291,12 +294,14 @@ export type BlockerGate =
   | { override: BlockerOverride | null };
 
 export interface GateInput {
-  /**
-   * The claim reads blockers at all: a plain claim (not a work-batch
-   * member's) in an interactive session (`JIG_LAUNCH` unset). A claim in a
-   * session the line started leaves blockers to its launcher.
-   */
+  /** The claim reads blockers at all: a plain claim, not a work-batch member's. */
   applies: boolean;
+  /**
+   * A person is there to override a refusal: an interactive session
+   * (`JIG_LAUNCH` unset). Elsewhere the refusal stands and is not marked
+   * overridable.
+   */
+  interactive: boolean;
   /** `--override-blockers`' reason, when the person gave one. */
   reason: string | undefined;
   /** The preflight command's blocker refusal the reason clears, when it refused. */
@@ -314,8 +319,8 @@ export interface GateInput {
 }
 
 /**
- * Before the claim lock and any write: refuse an interactive plain claim of
- * an item with open blockers, unless the person overrides them, in which
+ * Before the claim lock and any write: refuse a plain claim of an item with
+ * open blockers, unless the person overrides them, in which
  * case the blockers and the consequence are printed and the override
  * returned for the claim to record. A refusal the claim would meet anyway
  * (the item in progress, in `pr_open`, outside `do_item.claim_from`, or
@@ -332,7 +337,9 @@ export async function blockerGate(
   if (input.reason === undefined) {
     if (blockers.length === 0) return { override: null };
     const anyway = await input.admission();
-    return { refusal: anyway ?? blockersRefusal(key, blockers) };
+    return {
+      refusal: anyway ?? blockersRefusal(key, blockers, input.interactive),
+    };
   }
   if (blockers.length === 0 && input.preflight === null) {
     (input.say ?? console.error)(
@@ -353,17 +360,18 @@ export async function blockerGate(
 
 /**
  * A preflight refusal as the claim returns it. One the command tagged as for
- * blockers alone stays overridable only where the gate applies and the
+ * blockers alone stays overridable only where the gate applies, in an
+ * interactive session, and the
  * claim would not refuse anyway; elsewhere the override cannot clear it, so
  * it is not marked.
  */
 export async function preflightRefusal(
   refusal: ClaimResult,
-  input: Pick<GateInput, "applies" | "admission">,
+  input: Pick<GateInput, "applies" | "interactive" | "admission">,
 ): Promise<ClaimResult> {
   if (refusal.outcome !== "refused" || refusal.overridable !== true)
     return refusal;
-  if (!input.applies) {
+  if (!input.applies || !input.interactive) {
     const { overridable: _dropped, ...unmarked } = refusal;
     return unmarked;
   }

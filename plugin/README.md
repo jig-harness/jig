@@ -462,8 +462,9 @@ point it at the `stable` branch where the sync lets you choose one.
 
 Use Antigravity CLI (`agy`) for interactive Jig sessions. Google restricts
 third-party wrappers around consumer Antigravity accounts, so start and drive
-your own session. For an unattended Jig review loop, hand the pull request to
-a configured Jig scheduler. [Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/)
+your own session. For an unattended Jig review loop, have a scheduler
+of your own run `drive-pr` in an agent that allows unattended use.
+[Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/)
 
 Install Bun, Git and Antigravity CLI first. Tracker and review commands also
 need the credentials and tools listed under [Requirements](#requirements).

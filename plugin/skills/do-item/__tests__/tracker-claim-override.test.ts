@@ -24,7 +24,7 @@ import { type Blocker, cli } from "./claim-cli.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "preflight-fixture.ts");
 const REASON = "the person decided to start ahead of #3";
-// An interactive session: no launch record, whatever the test runner inherits.
+// An interactive session: no launch named, whatever the test runner inherits.
 const INTERACTIVE = { JIG_LAUNCH: "" };
 const OPEN: Blocker = {
   number: 3,
@@ -123,13 +123,29 @@ describe("a plain claim and the item's open blockers", () => {
   });
 });
 
-describe("a claim that reads no blockers", () => {
-  it("claims in a session the line started without reading its blockers", async () => {
-    const out = await claim([OPEN], { env: { JIG_LAUNCH: "launch-1" } });
+describe("which claims read the item's blockers", () => {
+  it("refuses an open blocker in a session the line started, a drive's pass among them, offering no override", async () => {
+    for (const launch of ["drive-pr 12 driver 1", "launch-1"]) {
+      const out = await claim([OPEN], { env: { JIG_LAUNCH: launch } });
+      expectSpawnExit(out, 3, launch);
+      const result = JSON.parse(out.stdout);
+      expect(result).toMatchObject({
+        outcome: "refused",
+        why: "blockers",
+        reason: expect.stringContaining("#5 waits on #3 (Todo)"),
+      });
+      expect(result.overridable).toBeUndefined();
+      expect(out.stderr).not.toContain("--override-blockers");
+      expect(out.writes).toEqual([]);
+    }
+  });
+
+  it("claims an unblocked item in a drive's pass", async () => {
+    const out = await claim([CLOSED], {
+      env: { JIG_LAUNCH: "drive-pr 12 driver 1" },
+    });
     expectSpawnExit(out, 0);
-    const result = JSON.parse(out.stdout);
-    expect(result).toMatchObject({ outcome: "claimed" });
-    expect(result.override).toBeUndefined();
+    expect(JSON.parse(out.stdout).outcome).toBe("claimed");
   });
 
   it("claims as before for a work-batch member", async () => {

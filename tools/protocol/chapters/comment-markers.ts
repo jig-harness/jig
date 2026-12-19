@@ -174,6 +174,8 @@ export const EXCLUSIONS: Readonly<Record<string, string>> = {
   "scanner-finding-reply":
     "its marker line is written by the session the resolve-review-comments skill instructs, not by Jig's code, so the registry holds no marker for it; [RECORDS.md](../RECORDS.md) gives its form",
   "ci-hold-label": LABEL,
+  "dispatch-command-label": LABEL,
+  "dispatch-state-label": LABEL,
   "tracker-claim": ITEM,
   "deferred-issue":
     "an issue whose description names the finding, not a hidden marker",

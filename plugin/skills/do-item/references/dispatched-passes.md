@@ -67,11 +67,10 @@ the `jig dispatch report` command for its closing report. In such a pass:
   how far the claim got (nothing written, assigned, or moved to its working
   state), and the tracker refuses every request until the reset, so do not
   re-read the item or finish the transition by hand: the claim run again
-  after the reset repeats every start check (sole assignee, holds,
-  blockers, ancestry, `claim_from`) before it writes. An inherited claim
-  that stopped after it assigned the item, or after it moved it, is refused
-  by those checks on the re-run (the item is no longer unassigned, or no
-  longer in `claim_from`): that refusal is a stop for a person, recorded as
+  after the reset repeats every start check (assignee, state, blockers,
+  `claim_from`) before it writes. A claim that stopped after it moved the
+  item is refused by those checks on the re-run (the item is already in
+  progress): that refusal is a stop for a person, recorded as
   `failed`, because no step here finishes a partial claim. After a successful
   claim the item is this pass's: wait for the reset where the deadline
   allows, else record `failed` as for any other stop.

@@ -74,7 +74,6 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
-import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -168,9 +167,9 @@ const repoRoot = join(plugin, "..");
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
 const priorityDefaults = {
-  "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
-  "priorities.start_policy.hold_bug_other": DEFAULT_START_POLICY.holdOtherBugs,
-  "priorities.start_policy.objective_bugs": DEFAULT_START_POLICY.objectiveBugs,
+  "priorities.start_policy.unallocated": "start",
+  "priorities.start_policy.hold_bug_other": false,
+  "priorities.start_policy.objective_bugs": false,
 };
 const under = (prefix: string) =>
   schema.fields

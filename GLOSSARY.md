@@ -2101,17 +2101,11 @@ make, use the entry's term instead.
   otherwise escalate a call no *decision class* reserves: a review thread
   answered with a reply outcome (`rejected`, `wont-fix` or `deferred`, never
   a fix) marked `**provisional**`, or a `decide` ruling marked so. It is
-  recorded, listed first in the *morning report*, and reversed by a comment
+  recorded on the pull request and reversed by a comment
   from an owner, member or collaborator, after which the drive parks it for
   that person; unresolving the thread alone reverses nothing. It is
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
-- **Morning report** — what `drives.ts --report` prints for a person after
-  an unattended night: for each pull request this clone drove or the
-  account authored or drove, its terminal state and what it means, the
-  *provisional decisions* first, takeovers and re-arms, parked decisions,
-  issues filed and deferred findings not yet filed
-  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
   is holding open until its fix is pushed, which carries no new finding: a
   confirmation marked with the bot's confirmation marker, or a chat
@@ -2748,12 +2742,12 @@ make, use the entry's term instead.
   history rows and board, so each is written once. They coordinate launches
   and never authorize an act a person takes
   ([plugin/RECORDS.md](plugin/RECORDS.md)).
-- **Component (of the `jig` command)** — one of the machine-level tools the
-  plugin's `jig` command joins into one command line: resource collection
-  (`jig gc`) and the *dispatcher* (`jig dispatch`). Each defines its command
-  beside its code, and `jig` combines them, so help and shell completion
-  cover every component the same way; each also implements one interface
-  the *lifecycle verbs* act through. A component is a program that runs,
+- **Component (of the `jig` command)** — a machine-level tool the plugin's
+  `jig` command joins into one command line. Resource collection (`jig gc`)
+  is the one it has; the release on `main` also has the *dispatcher*. A
+  component defines its command beside its code, and `jig` combines them, so
+  help and shell completion cover every component the same way; each also
+  implements one interface the *lifecycle verbs* act through. A component is a program that runs,
   unlike Jig's practice modules, which are documented practices.
 - **Lifecycle verb (of the `jig` command)** — a command that acts the same
   way on every *component* of the `jig` command, rather than doing one
@@ -2784,7 +2778,7 @@ make, use the entry's term instead.
   Jig is built toward one; the merge stays a person's.
 - **Provisional decision** — a decision an agent takes under the `wide`
   *autonomy level* because nobody is there to ask, marked as such where it
-  is taken and listed first in the morning report, so a person can reverse
+  is taken, so a person can reverse
   it before the merge. Under `wide`, a drive that parked re-arms once every
   unanswered item is provisionally decided, where the item's class allows
   it ([configuration](plugin/CONFIGURATION.md#autonomy)).
@@ -3022,7 +3016,7 @@ make, use the entry's term instead.
   transport* asks it before each request and tells it what each answer
   said; the dispatcher's own reads keep to a share of each limit
   (`outbound_share`,
-  [configuration reference](plugin/CONFIGURATION.md)).
+  [configuration reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - **Cost ledger** — the record of what Jig's calls to outside systems
   cost: for each hour, system, credential, named operation and caller, the
   requests sent, the cost in the system's own unit (a tracker's complexity
@@ -3229,7 +3223,8 @@ make, use the entry's term instead.
   each stop only a person settles today, and starts pickups and follow-ups
   where its *session runtime* can bind a session to the account it bills;
   the rest is [ROADMAP.md](ROADMAP.md) item 33. It is Jig's first
-  *control plane*.
+  *control plane*. It ships with the release on `main`; on the `hub-1.0`
+  branch the hosted hub replaces it.
 - **Tick** — one run of the *dispatcher*: read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
@@ -3956,7 +3951,7 @@ make, use the entry's term instead.
   the workspace's comment and on the launch record, and a workspace the
   dispatcher creates is named by its first part (`⚙ dispatched · rearm
   #456`). A person may rename the workspace; the mark outlives the name,
-  so the morning report still lists the workspace as dispatched.
+  so the workspace still reads as dispatched.
 - **Run tab** — a terminal tab Jig opens in a workspace to run a drive or
   another stage of the line: one `drive-pr` arms a drive in, or one the
   *dispatcher* launches into. Jig records each one it opens. A run the

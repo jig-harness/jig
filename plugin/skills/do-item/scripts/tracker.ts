@@ -38,10 +38,7 @@
  * `blocked`, or assigned to anyone else (exit 3, nothing written), assigns it to that identity and moves it
  * to `in_progress`, then reads it again and stands down (exit 4) when
  * another claim landed first. The reason is printed on stderr and in the
- * JSON on stdout. In a pickup the dispatcher started (`JIG_LAUNCH` names
- * its launch record), a claim that landed is noted on that record, so the
- * dispatcher counts the item as its pickup's however soon the pass ends.
- * Claim lock contention exits 12 with `"why": "lock"` and no write.
+ * JSON on stdout. Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
  * Where the repository's default branch sets `do_item.preflight_command`,
  * `claim` first runs it, before the claim lock and any write, with the
@@ -63,11 +60,11 @@
  * person. `"marker"` in the JSON says whether the read after the write
  * confirmed it.
  *
- * In an interactive session (`JIG_LAUNCH` unset or blank), a claim without
- * `--work-batch` refuses an item with open
- * or unreadable blockers (exit 3, `"why": "blockers"`); a person's
- * `--override-blockers <reason>` (`=<reason>` for one that begins with
- * `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
+ * A claim without `--work-batch` refuses an item with open or unreadable
+ * blockers (exit 3, `"why": "blockers"`), in a drive's pass as in an
+ * interactive session. In an interactive session (`JIG_LAUNCH` unset or
+ * blank) a person's `--override-blockers <reason>` (`=<reason>` for one
+ * that begins with `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
  * and the claim records it (`lib/blocker-override.ts`, `lib/claim-options.ts`).
  *
  * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
@@ -158,6 +155,7 @@ import { launchOf } from "../../../shared/launched-session.ts";
 import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
   type BlockerGate,
+  type BlockerOverride,
   blockerGate,
   postCommentChecked,
   preflightRefusal,
@@ -425,8 +423,8 @@ interface Operation {
 }
 
 /**
- * `claim`: run the repository's start rules before taking the lock. Under
- * the lock, reconcile an existing claim or apply those rules to a new one.
+ * `claim`: apply the repository's start rules before taking the lock, then
+ * write the claim under it.
  */
 async function claim(
   key: string,
@@ -443,24 +441,22 @@ async function claim(
   const read = await claimSettingsFromDefaultBranch(root, overlay);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
-  const launch = launchOf();
   const rules = await startRules(tracker, root, overlay, normalized, shape, {
-    applies: !workBatch && launch === null,
+    applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
   });
-  if ("refusal" in rules && launch === null) return rules.refusal;
-  const override = "override" in rules ? rules.override : null;
+  if ("refusal" in rules) return rules.refusal;
   const result = await withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
-    () => writeNewClaim(tracker, root, normalized, { rules, settings }),
+    () => writeNewClaim(tracker, root, normalized, rules.override, settings),
   );
   if (result.outcome === "retry") return result;
   return withOverrideRecorded(
     tracker,
     result,
-    override,
+    rules.override,
     settings.overrideLabel,
   );
 }
@@ -470,21 +466,15 @@ async function writeNewClaim(
   tracker: Tracker,
   root: string,
   key: string,
-  {
-    rules,
-    settings,
-  }: {
-    rules: BlockerGate;
-    settings: ClaimSettings;
-  },
+  override: BlockerOverride | null,
+  settings: ClaimSettings,
 ) {
-  if ("refusal" in rules) return rules.refusal;
   const blocked = await blockedClaimRefusal(tracker, key);
   if (blocked !== null) return blocked;
   const body = () =>
     claimIssue(tracker, key, { claimFrom: settings.claimFrom ?? null });
   return settings.claimMarker
-    ? claimWithMarkerFor(tracker, root, key, rules.override, body)
+    ? claimWithMarkerFor(tracker, root, key, override, body)
     : body();
 }
 
@@ -507,6 +497,7 @@ async function startRules(
 ): Promise<BlockerGate> {
   const gate = {
     applies: options.applies,
+    interactive: launchOf() === null,
     admission: () =>
       refusalBeforeWrite(tracker, key, {
         claimFrom: options.claimFrom ?? null,

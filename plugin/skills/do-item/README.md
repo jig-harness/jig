@@ -199,15 +199,13 @@ picks up from one queue.
 
 ### Starting ahead of open blockers
 
-A claim a person makes in an interactive session (not a driven one, and
-without `--work-batch`)
-also refuses an item with an open blocker: a `blocked_by` relation to an
+A claim without `--work-batch` also refuses an item with an open blocker: a `blocked_by` relation to an
 item that is not finished, or one that cannot be read, since an unreadable
 blocker is not known to be finished. Nothing is written, and the refusal
 lists the blockers and what starting early risks. A claim that would be
 refused anyway (the item already in progress, say) reports that refusal
-instead. A claim in a session the line started reads no blockers: its
-launcher chose the item. When a person
+instead. The check runs in every session, a dispatched one included.
+When a person
 knowingly decides to start the work anyway, they say so in an interactive
 session, and the claim runs again with `--override-blockers "<reason>"`.
 That clears the blocker refusal, and a preflight refusal the repository's

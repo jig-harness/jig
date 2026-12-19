@@ -107,7 +107,7 @@ test("the launcher takes the recorded programs, then the collector's arguments",
   );
 });
 
-test("only collection's scheduled tick upgrade the plugin first", () => {
+test("only collection's scheduled run upgrades the plugin first", () => {
   expect(upgradesFirst(["gc", "--scheduled"])).toBe(true);
   expect(upgradesFirst(["dispatch", "--apply"])).toBe(false);
   expect(upgradesFirst(["gc", "--collect"])).toBe(false);

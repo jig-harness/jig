@@ -197,11 +197,6 @@ groups:
         - "policy-base.ts > fails closed when the base cannot be fetched, rather than reading a stale ref"
         - "policy-base.ts > leaves the variable empty when the base is not in the clone, and the drive fails closed"
         - "policy-base.ts > takes the integration branch the default branch's configuration declares, not the remote default"
-      plugin/skills/drive-pr/__tests__/tree-drivers.test.ts:
-        - "treeDrivers > cannot tell for a clone whose state directory has no database"
-        - "treeDrivers > cannot tell for a clone with a drive identity and no state at this root"
-        - "treeDrivers > names a live driver holding the tree's lock, and none once it is released"
-        - "treeDrivers > names a live session lease of the tree"
       plugin/skills/drive-pr/__tests__/worktree-identity.test.ts:
         - "a database's identity is stable, and a database created again has another"
   - platform: windows

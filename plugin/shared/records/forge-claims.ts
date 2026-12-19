@@ -497,10 +497,9 @@ function listedFrom(
 
 /**
  * Every comment on `target`, as the forge's issue-comment objects, or why
- * they could not be read: the one listing `list` reads, for a reader that
- * shares it between several kinds (`listedFrom`).
+ * they could not be read.
  */
-export async function listComments(
+async function listComments(
   target: ClaimTarget,
   deadline: Deadline = {},
 ): Promise<Outcome<unknown[], "unreadable">> {

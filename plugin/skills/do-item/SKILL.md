@@ -360,7 +360,7 @@ pre-flight.
    Always emit `command`, model, permission mode, and verified observability
    handles (`handles.list`, `handles.stop`, verified driver log path) in the
    status message and tracker comment. Act on `status` (`armed`,
-   `already-live`, `unconfirmed`, `spawn`, `owed`, `print`), checking a
+   `already-live`, `unconfirmed`, `spawn`, `print`, `failed`), checking a
    spawned drive once a few seconds later:
    - Exit `11` on the **per-PR** lock → already driven; report holder/doctor
      verdict (or `--take-over` only if `WEDGED`), never retry.
