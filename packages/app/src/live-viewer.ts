@@ -15,7 +15,7 @@ import {
   diagnostic,
   diagnosticDetail,
   ViewerError,
-  ViewerProtocol,
+  type ViewerProtocol,
 } from "./protocol.ts";
 import {
   BatchAssembly,
@@ -98,7 +98,7 @@ export class LiveViewer {
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(protocol = new ViewerProtocol(), clock = new ServerClock()) {
+  constructor(protocol: ViewerProtocol, clock = new ServerClock()) {
     this.#protocol = protocol;
     this.#clock = clock;
   }

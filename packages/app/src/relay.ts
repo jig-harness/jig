@@ -1,7 +1,9 @@
+import { browser } from "@jig/protocol/bindings/browser";
 import { button, choice, h, link } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { SearchPalette } from "./palette.ts";
+import { ViewerProtocol } from "./protocol.ts";
 import { relayHref, relayRoute } from "./routes.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
@@ -68,7 +70,10 @@ function current(linkNode: HTMLAnchorElement, selected: boolean): void {
   else linkNode.removeAttribute("aria-current");
 }
 
-function mountRelay(root: HTMLElement, viewer = new LiveViewer()): () => void {
+function mountRelay(
+  root: HTMLElement,
+  viewer = new LiveViewer(new ViewerProtocol(browser)),
+): () => void {
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(phone);

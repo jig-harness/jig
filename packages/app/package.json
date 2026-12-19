@@ -7,6 +7,11 @@
     "@jig/protocol": "workspace:*",
     "happy-dom": "21.0.4"
   },
+  "exports": {
+    ".": "./src/main.ts",
+    "./relay": "./src/relay.ts",
+    "./styles.css": "./src/styles.css"
+  },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
     "build": "bun ../../tools/packages/task.ts build",

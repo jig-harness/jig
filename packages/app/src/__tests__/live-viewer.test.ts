@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  browser,
-  readRequest,
-  writeReply,
-  type BrowserCalls,
-} from "@jig/protocol/bindings/browser";
+import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import { readRequest, writeReply } from "@jig/protocol/binding-runtime";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { desktopCommand, mergeStatus } from "../merge-evidence.ts";
 import { ViewerProtocol, type ViewerTransport } from "../protocol.ts";
+import { browser } from "./binding.ts";
 import {
   checking,
   firstPart,
@@ -41,7 +38,7 @@ function fixture(
     if (!read.ok) throw new Error(read.reason);
     return Promise.resolve(handle(read.message as Message, signal));
   };
-  return new ViewerProtocol(transport);
+  return new ViewerProtocol(browser, transport);
 }
 
 function respond(request: Message, kind: string, payload: unknown): Response {

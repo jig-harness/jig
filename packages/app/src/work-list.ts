@@ -234,16 +234,17 @@ export class WorkList {
 
   #listedRow(result: ViewerRowUpdate, roster: Roster): ListedRow | undefined {
     const current = roster.get(result.workId);
-    if (!current) {
-      const recentlyClosed =
-        result.closedAtMs != null ||
-        result.state === "closed" ||
-        result.state === "merged" ||
-        result.workflowState === "done" ||
-        result.workflowState === "cancelled";
-      if (!this.#query.filter.includeRecentlyDone || !recentlyClosed)
-        return undefined;
-    }
+    const recentlyClosed =
+      result.closedAtMs != null ||
+      result.state === "closed" ||
+      result.state === "merged" ||
+      result.workflowState === "done" ||
+      result.workflowState === "cancelled";
+    // The scoped list decides membership; the committed roster only supplies
+    // the row whose evidence an action can use. A closed result outside the
+    // roster stays hidden until the query asks for recently done work.
+    if (!current && recentlyClosed && !this.#query.filter.includeRecentlyDone)
+      return undefined;
     const row = current ?? result;
     const status = mergeStatus(row, this.#state.now);
     if (

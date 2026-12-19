@@ -4,6 +4,8 @@ import { Window } from "happy-dom";
 import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
+import { ViewerProtocol } from "../protocol.ts";
+import { browser } from "./binding.ts";
 import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 
 let window: Window;
@@ -52,7 +54,7 @@ function setup(
     page?: Partial<typeof snapshot.page>;
   },
 ) {
-  const viewer = new LiveViewer();
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
   const ids = new Map<string, ViewerRowUpdate>([
     [first.workId, first],
     [second.workId, second],
@@ -193,6 +195,60 @@ test("Work shows recently done list results outside the committed roster", async
     await until(() => work.root.textContent?.includes("Completed issue"));
   } finally {
     work.dispose();
+  }
+});
+
+test("Work and Merge keep active list results outside the committed roster", async () => {
+  const target = {
+    forgeId: "forge",
+    repoId: "example/app",
+    pullId: "pull10",
+    prNumber: 10,
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    baseRef: "main",
+    evidenceRevision: 11,
+  };
+  const title = "Server-listed active pull request";
+  const active: ViewerRowUpdate = {
+    ...ready,
+    workId: "w10",
+    prNumber: 10,
+    title,
+    evidenceRevision: 11,
+    mergeTarget: target,
+    approval: {
+      target,
+      sourceRevision: 11,
+      observedAtMs: NOW,
+      expiresAtMs: NOW + 600_000,
+      coverage: "complete",
+      forgeDecision: "approved",
+      jigRequirement: "none",
+      jigReason: "none",
+      humanHeadApproval: "present",
+      blockersComplete: true,
+      approvalWait: "none",
+    },
+  };
+  const fixture = setup(() => ({
+    items: [active],
+    page: { hasMore: false, nextCursor: null, totalEstimate: 1 },
+  }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  const merge = new WorkList(fixture.viewer, "merge", () => undefined);
+  try {
+    await until(
+      () =>
+        work.root.textContent?.includes(title) === true &&
+        merge.root.textContent?.includes(title) === true,
+    );
+    expect(work.root.textContent).toContain("Approval evidence stale");
+    expect(merge.root.textContent).toContain("Approval evidence stale");
+    expect(merge.root.textContent).toContain("Ready to merge");
+  } finally {
+    work.dispose();
+    merge.dispose();
   }
 });
 

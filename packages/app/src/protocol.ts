@@ -1,10 +1,10 @@
 import type { ErrorEnvelope } from "@jig/protocol/contract";
+import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import {
-  type BrowserCalls,
-  browser,
+  type AudienceBinding,
   createClient,
   type Wire,
-} from "@jig/protocol/bindings/browser";
+} from "@jig/protocol/binding-runtime";
 
 type Route =
   | "viewer.hello"
@@ -91,8 +91,13 @@ function randomHex(bytes: number): string {
 
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
+  readonly #binding: AudienceBinding<BrowserCalls>;
 
-  constructor(transport: ViewerTransport = send) {
+  constructor(
+    binding: AudienceBinding<BrowserCalls>,
+    transport: ViewerTransport = send,
+  ) {
+    this.#binding = binding;
     this.#transport = transport;
   }
 
@@ -111,7 +116,7 @@ export class ViewerProtocol {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
     const client = createClient(
-      browser,
+      this.#binding,
       { versions: [1], capabilities },
       async (wire) => {
         const response = await this.#transport(wire, headers, deadline);
