@@ -128,9 +128,9 @@ export class ViewerProtocol {
     const request = { kind, v: 1, id, payload } as BrowserCalls[N]["request"];
     const result = await client.call(kind, request);
     deadline.throwIfAborted();
+    const unauthorized = status === 401 || status === 403;
     if (!result.ok) {
-      const code =
-        status === 401 || status === 403 ? "unauthorized" : result.code;
+      const code = unauthorized ? "unauthorized" : result.code;
       throw new ViewerError(code, undefined, undefined, result);
     }
     const answer = result.message;
@@ -142,15 +142,13 @@ export class ViewerProtocol {
     }
     if (answer.kind === "error") {
       throw new ViewerError(
-        answer.payload.code,
+        unauthorized ? "unauthorized" : answer.payload.code,
         answer.meta?.traceId ?? answer.payload.traceId,
         answer.payload.retryMs ?? answer.meta?.retryMs ?? undefined,
       );
     }
     if (status === undefined || status < 200 || status >= 300) {
-      throw new ViewerError(
-        status === 401 || status === 403 ? "unauthorized" : "invalid-reply",
-      );
+      throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
     }
     return answer as Reply<N>;
   }

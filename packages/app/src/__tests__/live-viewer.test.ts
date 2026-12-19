@@ -41,7 +41,12 @@ function fixture(
   return new ViewerProtocol(browser, transport);
 }
 
-function respond(request: Message, kind: string, payload: unknown): Response {
+function respond(
+  request: Message,
+  kind: string,
+  payload: unknown,
+  status = 200,
+): Response {
   const reply = writeReply(browser, request.kind, {
     kind,
     payload,
@@ -51,6 +56,7 @@ function respond(request: Message, kind: string, payload: unknown): Response {
   });
   if (!reply.ok) throw new Error(reply.reason);
   return new Response(reply.body, {
+    status,
     headers: { "content-type": "application/json" },
   });
 }
@@ -270,4 +276,86 @@ test("invalid replies retain the binding refusal without exposing the reply", as
   await expect(request).rejects.toMatchObject({
     cause: expect.objectContaining({ ok: false, reason: expect.any(String) }),
   });
+});
+
+test("authorization statuses turn error envelopes into unauthorized", async () => {
+  for (const status of [401, 403]) {
+    const protocol = fixture((message) =>
+      respond(
+        message,
+        "error",
+        {
+          code: "outside-scope",
+          reason: "The caller lacks access to this operation",
+        },
+        status,
+      ),
+    );
+    await expect(
+      protocol.read(
+        "work.list",
+        {},
+        ["work.read"],
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "unauthorized" });
+  }
+});
+
+test("other error envelopes keep their code", async () => {
+  const protocol = fixture((message) =>
+    respond(
+      message,
+      "error",
+      { code: "invalid-request", reason: "The request is invalid" },
+      400,
+    ),
+  );
+  await expect(
+    protocol.read("work.list", {}, ["work.read"], new AbortController().signal),
+  ).rejects.toMatchObject({ code: "invalid-request" });
+});
+
+test("a 403 error envelope on a scoped lookup clears the view", async () => {
+  let hellos = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
+        return hellos === 1
+          ? respond(message, "viewer.hello", hello)
+          : pending(signal);
+      }
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "work.list")
+        return respond(
+          message,
+          "error",
+          {
+            code: "outside-scope",
+            reason: "The caller lacks access to this operation",
+          },
+          403,
+        );
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const outcome = await viewer.list({}, new AbortController().signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(outcome).toMatchObject({ code: "unauthorized" });
+    const cleared = await until(
+      viewer,
+      (state) => state.authority === undefined && state.view === undefined,
+    );
+    expect(cleared.problem).toBe("Hub authorization changed. (unauthorized)");
+  } finally {
+    viewer.dispose();
+  }
 });
