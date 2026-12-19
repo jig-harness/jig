@@ -45,6 +45,16 @@ export type RunJobList =
   | { ok: true; jobs: Array<Record<string, unknown>> }
   | { ok: false; reason: string };
 
+/** The run and job statuses the GitHub API reports. */
+export const RUN_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "in_progress",
+  "completed",
+  "waiting",
+  "requested",
+  "pending",
+]);
+
 const isPositiveInteger = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 
@@ -66,6 +76,13 @@ const isJobEntry = (job: unknown): job is Record<string, unknown> =>
   (job.steps === undefined ||
     (Array.isArray(job.steps) && job.steps.every(isStepRow)));
 
+/** Whether a job entry names itself and reports a status GitHub does not. */
+const hasUnrecognisedStatus = (job: unknown): boolean =>
+  isRecord(job) &&
+  typeof job.name === "string" &&
+  typeof job.status === "string" &&
+  !RUN_STATUSES.has(job.status);
+
 /**
  * Parse a workflow run's job listing response; every job entry must be well
  * formed, every job id distinct and the listing complete, or the run's failed
@@ -84,6 +101,12 @@ export function parseRunJobList(stdout: string): RunJobList {
       reason: "the run's job listing was malformed or incomplete",
     };
   const listed = value.jobs as unknown[];
+  const unrecognised = listed.find(hasUnrecognisedStatus);
+  if (isRecord(unrecognised))
+    return {
+      ok: false,
+      reason: `job ${String(unrecognised.name)} has the unrecognised status ${String(unrecognised.status)}`,
+    };
   if (!listed.every(isJobEntry))
     return {
       ok: false,
