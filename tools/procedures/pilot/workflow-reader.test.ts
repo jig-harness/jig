@@ -758,6 +758,22 @@ describe("workflow_scope", () => {
     expect(await withStep(`${setUp}\n          just browser`)).toMatchObject({
       state: "unknown",
     });
+    const routing = `- run: |
+          required=true
+          if [ "$EVENT" = pull_request ]; then
+            catalog=$(git diff --name-only HEAD^1 HEAD -- .config/change-areas.yaml)
+            if [ -z "$catalog" ]; then
+              required=false
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"`;
+    expect(await withStep(routing)).toEqual({
+      suite: "browser",
+      state: "no-job",
+    });
+    expect(await withStep(`${routing}\n          just browser`)).toMatchObject({
+      state: "unknown",
+    });
   });
 
   it("names every other job that runs a suite, and apart from them those that may", async () => {

@@ -41,11 +41,11 @@ test("the formal proof job runs only for the formal-proofs area, under the CI ho
   const jobs = await gatesJobs();
   const formal = jobs["formal-proofs"];
   expect(jobs.areas?.outputs?.formal_selected).toBe(
-    "${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '\"formal-proofs\"') }}",
+    `\${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '"formal-proofs"') }}`,
   );
   expect(formal?.needs).toBe("areas");
   expect(formal?.if).toBe(
-    "${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}",
+    `\${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
   );
 });
 
@@ -67,7 +67,7 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
     (step.run ?? "").includes("required jobs did not pass"),
   );
   expect(status?.env?.FORMAL_SELECTED).toBe(
-    "${{ needs.areas.outputs.formal_selected == 'true' }}",
+    `\${{ needs.areas.outputs.formal_selected == 'true' }}`,
   );
   expect(status?.run).toBeDefined();
   for (const [selected, result, exit] of [
