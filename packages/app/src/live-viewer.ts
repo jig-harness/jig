@@ -5,6 +5,8 @@ import type {
   PageInfo,
   ViewerChangesRequest,
   ViewerHelloReply,
+  ViewerInboxItem,
+  ViewerSnapshotRequest,
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
@@ -16,7 +18,9 @@ import {
 import {
   diagnostic,
   diagnosticDetail,
+  type Mutation,
   ViewerError,
+  ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
 import {
@@ -33,17 +37,31 @@ type DataRoute =
   | "host.capacity"
   | "receipt.get"
   | "thread.get";
-type ScopeStamp = Pick<
-  Authority,
-  "grantRevision" | "grantExpiresAtMs" | "serverTimeMs"
-> &
-  Partial<Pick<Authority, "scopeDigest">>;
+type SessionRoute =
+  | DataRoute
+  | "viewer.snapshot"
+  | "request.show"
+  | "viewer.token.list"
+  | Mutation;
+type Answer<N extends SessionRoute> = Exclude<
+  BrowserCalls[N]["reply"],
+  { kind: "error" }
+>["payload"];
+type ScopeStamp = Partial<
+  Pick<
+    Authority,
+    "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
+  >
+>;
+/** Pages one fresh Inbox read may take before the question counts as unread. */
+const INBOX_PAGES_MAX = 10;
 
 const lostAuthority = new Set([
   "unauthorized",
   "token-revoked",
   "credential-revoked",
   "credential-suspended",
+  "csrf-failed",
   "grant-stale",
   "grant-changed",
   "instance-mismatch",
@@ -74,6 +92,13 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
+}
+
+/** Host capacity carries no work rows, so a feed update leaves it usable. */
+function readable(kind: SessionRoute, phase: Phase): boolean {
+  return (
+    phase === "live" || (kind === "host.capacity" && phase === "catching-up")
+  );
 }
 
 function scopeMatches(a: Authority, b: Authority): boolean {
@@ -197,9 +222,14 @@ export class LiveViewer {
     );
   }
 
+  /**
+   * The Hub counts a person's reads together, so a wait it asked of one holds
+   * them all. A change is still sent: the Hub decides it.
+   */
   #assertRetryReady(): void {
-    if (this.capacityFrom > this.state.now)
-      throw new ViewerError("rate-limited");
+    const remaining = this.#retryUntilLocal - this.#clock.mark();
+    if (remaining > 0)
+      throw new ViewerRefusal("rate-limited", undefined, remaining);
   }
 
   async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
@@ -244,7 +274,7 @@ export class LiveViewer {
   }
 
   async #readSnapshot(
-    views: ("work" | "merge" | "health")[],
+    views: ViewerSnapshotRequest["payload"]["views"],
     authority: Authority,
     signal: AbortSignal,
     pageLimit = Number.POSITIVE_INFINITY,
@@ -253,6 +283,7 @@ export class LiveViewer {
     const scopeEpoch = this.#scopeEpoch;
     let cursor: string | undefined;
     for (let page = 0; page < pageLimit; page += 1) {
+      this.#assertRetryReady();
       const sent = this.#clock.mark();
       const reply = await this.#protocol.read(
         "viewer.snapshot",
@@ -315,19 +346,81 @@ export class LiveViewer {
     return item;
   }
 
+  /** The question as the Hub holds it now, read outside the feed. */
+  async inboxItem(
+    inboxId: string,
+    repoId: string,
+    signal: AbortSignal,
+  ): Promise<ViewerInboxItem | undefined> {
+    let cursor: string | undefined;
+    for (let page = 0; page < INBOX_PAGES_MAX; page += 1) {
+      const part = await this.#call(
+        "viewer.snapshot",
+        {
+          views: ["inbox"],
+          repoFilter: repoId,
+          limit: 200,
+          ...(cursor === undefined ? {} : { pageCursor: cursor }),
+        },
+        signal,
+      );
+      const item = part.inbox.find((entry) => entry.inboxId === inboxId);
+      if (item) return item;
+      if (part.page.nextCursor === null) return undefined;
+      cursor = part.page.nextCursor;
+    }
+    throw new ViewerError("payload-too-large");
+  }
+
+  /** A change the Hub records. Repeat it only with the same idempotency key. */
+  change<N extends Mutation>(
+    kind: N,
+    payload: BrowserCalls[N]["request"]["payload"],
+    signal: AbortSignal,
+  ): Promise<Answer<N>> {
+    const csrfToken = this.#authority?.csrfToken;
+    if (csrfToken === undefined)
+      return Promise.reject(new ViewerRefusal("csrf-failed"));
+    return this.#call(kind, payload, signal, csrfToken);
+  }
+
+  request(requestId: string, signal: AbortSignal) {
+    return this.#call("request.show", { requestId }, signal);
+  }
+
+  tokens(pageCursor: string | undefined, signal: AbortSignal) {
+    return this.#call(
+      "viewer.token.list",
+      { limit: 50, ...(pageCursor === undefined ? {} : { pageCursor }) },
+      signal,
+    );
+  }
+
   async #query<N extends DataRoute>(
     kind: N,
     payload: BrowserCalls[N]["request"]["payload"],
     signal: AbortSignal,
-  ) {
-    const { authority, phase, scopeEpoch, view } = this.state;
+  ): Promise<Answer<N>> {
+    const { view } = this.state;
+    const answer = await this.#call(kind, payload, signal);
+    const rowsMoved =
+      kind !== "host.capacity" && view?.rows !== this.#view?.rows;
+    if (rowsMoved || !readable(kind, this.#phase))
+      throw new ViewerError("superseded");
+    return answer;
+  }
+
+  async #call<N extends SessionRoute>(
+    kind: N,
+    payload: BrowserCalls[N]["request"]["payload"],
+    signal: AbortSignal,
+    csrfToken?: string,
+  ): Promise<Answer<N>> {
+    const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
-    // Host capacity carries no work rows, so a feed update leaves it usable.
-    const alone = kind === "host.capacity";
-    const readable = (at: Phase) =>
-      at === "live" || (alone && at === "catching-up");
-    if (!authority || !readable(phase) || !connection)
-      throw new ViewerError("offline");
+    if (!authority || !readable(kind, phase) || !connection)
+      throw new ViewerRefusal("offline");
+    if (csrfToken === undefined) this.#assertRetryReady();
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {
@@ -336,19 +429,15 @@ export class LiveViewer {
         payload,
         authority.capabilities,
         active,
+        csrfToken,
       );
       active.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      // A revoked token's reply carries neither a grant nor a time.
+      const stamp = "serverTimeMs" in reply.payload ? reply.payload : {};
+      this.#checkStamp(stamp, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      const rowsMoved = !alone && view?.rows !== this.#view?.rows;
-      if (rowsMoved || !readable(this.#phase)) {
-        throw new ViewerError("superseded");
-      }
-      return reply.payload as Exclude<
-        BrowserCalls[N]["reply"],
-        { kind: "error" }
-      >["payload"];
+      return reply.payload as Answer<N>;
     } catch (error) {
       this.#recordRefusal(error);
       if (
@@ -443,6 +532,7 @@ export class LiveViewer {
   }
 
   async #hello(signal: AbortSignal): Promise<Authority> {
+    this.#assertRetryReady();
     const sent = this.#clock.mark();
     const reply = await this.#protocol.read(
       "viewer.hello",
@@ -472,7 +562,11 @@ export class LiveViewer {
     authority: Authority,
     signal: AbortSignal,
   ): Promise<CommittedView> {
-    const views: ("work" | "merge" | "health")[] = ["work", "merge"];
+    const views: ViewerSnapshotRequest["payload"]["views"] = [
+      "work",
+      "merge",
+      "inbox",
+    ];
     if (hasHealth(authority.capabilities)) {
       views.push("health");
     }
@@ -491,6 +585,7 @@ export class LiveViewer {
       waitMs: wait ? 30_000 : 0,
     };
     while (true) {
+      this.#assertRetryReady();
       const sent = this.#clock.mark();
       const reply = await this.#protocol.read(
         "viewer.changes",
@@ -527,17 +622,27 @@ export class LiveViewer {
     sent?: number,
   ): void {
     const authority = this.#authority;
-    if (!authority || stamp.grantRevision < authority.grantRevision)
+    // A reply about a token carries no grant of its own.
+    const revision = stamp.grantRevision ?? authority?.grantRevision;
+    if (
+      !authority ||
+      revision === undefined ||
+      revision < authority.grantRevision
+    )
       throw new ViewerError("superseded");
     if (
-      stamp.grantRevision !== authority.grantRevision ||
+      revision !== authority.grantRevision ||
       (stamp.scopeDigest !== undefined &&
         stamp.scopeDigest !== authority.scopeDigest)
     ) {
       throw new ViewerError("grant-changed");
     }
-    this.#clock.observe(Math.max(metaTime ?? 0, stamp.serverTimeMs), sent);
-    this.#grantUntil = Math.min(this.#grantUntil, stamp.grantExpiresAtMs);
+    const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
+    if (serverTime > 0) this.#clock.observe(serverTime, sent);
+    this.#grantUntil = Math.min(
+      this.#grantUntil,
+      stamp.grantExpiresAtMs ?? this.#grantUntil,
+    );
     if (this.#clock.now() >= this.#grantUntil)
       throw new ViewerError("grant-stale");
   }
