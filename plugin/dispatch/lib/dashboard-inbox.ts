@@ -39,7 +39,7 @@ interface InboxDecisionContext {
  * station-framed decision occurrence. Stable across snapshot refreshes for
  * the same occurrence; changes if the decision is re-framed or re-parked.
  */
-export function durableQuestionId(input: {
+function durableQuestionId(input: {
   readonly repo: string;
   readonly target: string;
   readonly key: string;
@@ -60,7 +60,7 @@ export function durableQuestionId(input: {
  * Derive a deterministic option-version fingerprint over the decision's
  * framing digest and presented options (ids, names, changes, costs, order).
  */
-export function optionVersionOf(decision: LineDecision): string {
+function optionVersionOf(decision: LineDecision): string {
   const payload = JSON.stringify({
     digest: decision.digest ?? null,
     options: (decision.options ?? []).map((o, idx) => ({
