@@ -4,11 +4,15 @@
 // directly or through any resolved dependency. The check parses the import
 // graph, so normalized paths, dependency chains, computed runtime imports and
 // dependencies in excluded directories are followed or fail closed, and
-// import-shaped text in comments or strings is not an import.
+// import-shaped text in comments or strings is not an import. A dependency on
+// generated or build output is inspected only when it is there; the protocol
+// generator prepares the generated bindings it reads, and a failure to
+// generate or read them fails closed.
 //
 // Exit 1 on a finding, 2 when it cannot check.
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
+import { ensureGenerated } from "../tools/design/hub-controllers/codec.ts";
 import { isolationIssues } from "../tools/design/hub-controllers/isolation.ts";
 
 const RULE = "controller-isolation";
@@ -16,6 +20,8 @@ const RULE = "controller-isolation";
 export function checkControllerIsolation(root = "."): number {
   let result: ReturnType<typeof isolationIssues>;
   try {
+    const generated = ensureGenerated(root);
+    if (generated !== undefined) return couldNotCheck(RULE, generated);
     result = isolationIssues(root);
   } catch (error) {
     return couldNotCheck(

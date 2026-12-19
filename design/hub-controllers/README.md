@@ -137,7 +137,11 @@ the runtime resolves, follows a dependency into an excluded directory when the
 repository tracks it or the build wrote it, and reports a local form or a
 computed runtime import it cannot inspect, or a dependency it cannot read or
 parse, that a shipped file reaches: a hole in the graph cannot pass as clean.
-Test files under `__tests__` or named as tests do not ship and are not roots.
+A `require` or `mock.module` call is a module load only where no enclosing
+scope binds that name. The gate prepares the generated protocol bindings
+first, and a dependency on generated or build output that is not there is
+reported rather than taken as external. Test files under `__tests__` or named
+as tests do not ship and are not roots.
 The code cannot tell whether a new handler merely repeats a sample, so each
 batch's own contract cases and review must show its handler does the work.
 

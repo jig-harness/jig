@@ -11,7 +11,9 @@
  * read or parse, is reported rather than skipped: an import graph with a
  * hole cannot show the boundary. A local dependency in an excluded
  * directory is still read and followed when the repository tracks it or the
- * build wrote it.
+ * build wrote it; one on generated or build output that is not there is
+ * reported rather than taken as external. A `require` or `mock.module` call
+ * is a module load unless a scope enclosing it binds that name.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -175,42 +177,140 @@ function patternNames(pattern: unknown, into: Set<string>): void {
   for (const child of bindingChildren(pattern)) patternNames(child, into);
 }
 
-/** Every name the file declares, so a local `require` or `mock` is not a module loader. */
-function declaredNames(program: AstNode): Set<string> {
-  const names = new Set<string>();
-  const visit = (node: AstNode) => {
-    switch (node.type) {
-      case "VariableDeclarator":
-        patternNames(node.id, names);
+/** A lexical scope: the names it binds, and the scope that encloses it. */
+interface Scope {
+  readonly names: ReadonlySet<string>;
+  readonly parent: Scope | undefined;
+}
+
+/** Whether `name` is bound in `scope` or one of the scopes that encloses it. */
+function isBound(scope: Scope | undefined, name: string): boolean {
+  for (let current = scope; current !== undefined; current = current.parent)
+    if (current.names.has(name)) return true;
+  return false;
+}
+
+/** Adds the names a variable declaration binds. */
+function variableNames(node: AstNode, into: Set<string>): void {
+  for (const declarator of (node.declarations as AstNode[]) ?? [])
+    patternNames(declarator.id, into);
+}
+
+/** The runtime names a statement list binds directly in its own scope. */
+function statementNames(
+  statements: readonly unknown[],
+  into: Set<string>,
+): void {
+  for (const statement of statements) {
+    if (!isNode(statement)) continue;
+    switch (statement.type) {
+      case "ImportDeclaration":
+        if (statement.importKind === "type") break;
+        for (const specifier of (statement.specifiers as AstNode[]) ?? [])
+          if (specifier.importKind !== "type")
+            patternNames(specifier.local, into);
+        break;
+      case "VariableDeclaration":
+        if (statement.declare !== true && statement.kind !== "var")
+          variableNames(statement, into);
         break;
       case "FunctionDeclaration":
-      case "FunctionExpression":
-      case "ArrowFunctionExpression":
-        patternNames(node.id, names);
-        for (const param of (node.params as unknown[]) ?? [])
-          patternNames(param, names);
-        break;
       case "ClassDeclaration":
-      case "ClassExpression":
-        patternNames(node.id, names);
-        break;
-      case "CatchClause":
-        patternNames(node.param, names);
-        break;
+      case "TSEnumDeclaration":
+      case "TSModuleDeclaration":
       case "TSImportEqualsDeclaration":
-        if (node.importKind !== "type") patternNames(node.id, names);
-        return;
-      case "ImportDeclaration":
-        if (node.importKind === "type") return;
-        for (const specifier of (node.specifiers as AstNode[]) ?? [])
-          if (specifier.importKind !== "type")
-            patternNames(specifier.local, names);
-        return;
+        if (statement.declare !== true && statement.importKind !== "type")
+          patternNames(statement.id, into);
+        break;
+      case "ExportNamedDeclaration":
+      case "ExportDefaultDeclaration":
+        if (isNode(statement.declaration))
+          statementNames([statement.declaration], into);
+        break;
     }
-    for (const [, child] of runtimeChildren(node)) visit(child);
-  };
-  visit(program);
-  return names;
+  }
+}
+
+/** The names `var` declarations hoist to the enclosing function or program scope. */
+function hoistedNames(node: AstNode, into: Set<string>): void {
+  switch (node.type) {
+    case "VariableDeclaration":
+      if (node.declare !== true && node.kind === "var")
+        variableNames(node, into);
+      return;
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+    case "ClassDeclaration":
+    case "ClassExpression":
+    case "TSModuleDeclaration":
+    case "StaticBlock":
+      return;
+  }
+  for (const [, child] of runtimeChildren(node)) hoistedNames(child, into);
+}
+
+/** The scope `node` opens inside `parent`, or `parent` when it opens none. */
+function childScope(
+  node: AstNode,
+  parent: Scope | undefined,
+): Scope | undefined {
+  switch (node.type) {
+    case "Program":
+    case "StaticBlock": {
+      const names = new Set<string>();
+      statementNames((node.body as unknown[]) ?? [], names);
+      hoistedNames(node, names);
+      return { names, parent };
+    }
+    case "BlockStatement":
+    case "TSModuleBlock": {
+      const names = new Set<string>();
+      statementNames((node.body as unknown[]) ?? [], names);
+      return { names, parent };
+    }
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression": {
+      const names = new Set<string>();
+      if (node.type === "FunctionExpression") patternNames(node.id, names);
+      for (const param of (node.params as unknown[]) ?? [])
+        patternNames(param, names);
+      if (isNode(node.body)) hoistedNames(node.body, names);
+      return { names, parent };
+    }
+    case "CatchClause": {
+      const names = new Set<string>();
+      patternNames(node.param, names);
+      return { names, parent };
+    }
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement": {
+      const names = new Set<string>();
+      const declaration = node.type === "ForStatement" ? node.init : node.left;
+      if (
+        isNode(declaration) &&
+        declaration.type === "VariableDeclaration" &&
+        declaration.declare !== true &&
+        declaration.kind !== "var"
+      )
+        variableNames(declaration, names);
+      return { names, parent };
+    }
+    case "SwitchStatement": {
+      const names = new Set<string>();
+      for (const switchCase of (node.cases as AstNode[]) ?? [])
+        statementNames((switchCase.consequent as unknown[]) ?? [], names);
+      return { names, parent };
+    }
+    case "ClassExpression": {
+      const names = new Set<string>();
+      patternNames(node.id, names);
+      return { names, parent };
+    }
+  }
+  return parent;
 }
 
 function propertyName(node: unknown): string | null {
@@ -218,17 +318,17 @@ function propertyName(node: unknown): string | null {
   return node.type === "Identifier" ? String(node.name) : literalText(node);
 }
 
-/** Whether a call loads a module: an undeclared `require` or `mock.module`. */
-function isLoader(callee: unknown, declared: ReadonlySet<string>): boolean {
+/** Whether a call loads a module: a `require` or `mock.module` no enclosing scope binds. */
+function isLoader(callee: unknown, scope: Scope | undefined): boolean {
   if (!isNode(callee)) return false;
   if (callee.type === "Identifier")
-    return callee.name === "require" && !declared.has("require");
+    return callee.name === "require" && !isBound(scope, "require");
   return (
     callee.type === "MemberExpression" &&
     isNode(callee.object) &&
     callee.object.type === "Identifier" &&
     callee.object.name === "mock" &&
-    !declared.has("mock") &&
+    !isBound(scope, "mock") &&
     propertyName(callee.property) === "module"
   );
 }
@@ -236,7 +336,7 @@ function isLoader(callee: unknown, declared: ReadonlySet<string>): boolean {
 /** The specifier a node loads at runtime, `null` when it is computed, or `undefined` when it is not an import. */
 function importOf(
   node: AstNode,
-  declared: ReadonlySet<string>,
+  scope: Scope | undefined,
 ): string | null | undefined {
   switch (node.type) {
     case "ImportDeclaration":
@@ -256,7 +356,7 @@ function importOf(
         : undefined;
     }
     case "CallExpression":
-      return isLoader(node.callee, declared)
+      return isLoader(node.callee, scope)
         ? literalText((node.arguments as unknown[] | undefined)?.[0])
         : undefined;
     default:
@@ -310,14 +410,14 @@ function runtimeImportsOf(file: string, source: string): Array<string | null> {
   if (parsed.errors.length > 0)
     throw new UnreadableSource("Failed to scan imports");
   const program = parsed.program as unknown as AstNode;
-  const declared = declaredNames(program);
   const found: Array<string | null> = [];
-  const visit = (node: AstNode) => {
-    const specifier = importOf(node, declared);
+  const visit = (node: AstNode, scope: Scope | undefined): void => {
+    const inner = childScope(node, scope);
+    const specifier = importOf(node, inner);
     if (specifier !== undefined) found.push(specifier);
-    for (const [, child] of runtimeChildren(node)) visit(child);
+    for (const [, child] of runtimeChildren(node)) visit(child, inner);
   };
-  visit(program);
+  visit(program, undefined);
   return found;
 }
 
@@ -442,13 +542,6 @@ function isExternal(path: string): boolean {
   return path.split("/").some((part) => EXTERNAL.has(part));
 }
 
-/** Whether a path names generated or build output, which a checkout may not have yet. */
-function isBuildOutput(path: string): boolean {
-  return path
-    .split("/")
-    .some((part) => part === "generated" || part === "dist");
-}
-
 /** Whether `path` is a regular file on disk. */
 function isFileOnDisk(root: string, path: string): boolean {
   const target = statSync(join(root, path), { throwIfNoEntry: false });
@@ -500,7 +593,6 @@ function targetResolution(
   const lexical = testOnlyTarget(base);
   if (lexical !== undefined) return { kind: "test-only", to: lexical };
   if (isExternal(base)) return { kind: "external" };
-  if (isBuildOutput(base)) return { kind: "external" };
   return { kind: "uninspectable", specifier };
 }
 
