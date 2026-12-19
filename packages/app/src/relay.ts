@@ -5,6 +5,7 @@ import { CredentialsView } from "./credentials-view.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
 import { button, choice, h, link } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
+import { FleetHealth } from "./fleet-health.ts";
 import { InboxView } from "./inbox-view.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
@@ -94,6 +95,10 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Merge", "Pull requests with current or pending merge evidence."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
+  health: [
+    "Fleet Health",
+    "Capacity, usage and holds on the hosts you can see.",
+  ],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
 
@@ -119,9 +124,10 @@ function mountRelay(
   brand.append(mark, h("span", "", "Jig"));
   const work = link("Work", "#work");
   const merge = link("Merge", "#merge");
+  const health = link("Health", "#health");
   const inbox = link("Inbox", "#inbox");
   const account = link("Account", "#account");
-  const nav = h("nav", "relay-nav", work, merge, inbox, account);
+  const nav = h("nav", "relay-nav", work, merge, health, inbox, account);
   nav.setAttribute("aria-label", "Relay");
   const find = button("Search", "button search-button");
   const platform = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -143,7 +149,7 @@ function mountRelay(
       h("div", "app-controls", phase, find, themeControl(signal)),
     ),
   );
-  const skip = link("Skip to content", "#relay-main", "skip-link");
+  const skip = link("Skip to main content", "#relay-main", "skip-link");
   const title = h("h1");
   title.tabIndex = -1;
   const guidance = h("p", "view-hint");
@@ -177,7 +183,7 @@ function mountRelay(
   root.replaceChildren(skip, header, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
-  let content: { dispose(): void } | undefined;
+  let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
   let defaultSelection: string | undefined;
   let autoSelect = route.section === "merge" && !route.workId;
@@ -218,6 +224,11 @@ function mountRelay(
       refresh = () => view.update(state, route.workId);
       content = view;
       grid.replaceChildren(view.root, view.detail);
+    } else if (route.section === "health") {
+      const fleet = new FleetHealth(viewer, route.hostId);
+      refresh = () => fleet.update(state, route.hostId);
+      content = fleet;
+      grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
       const tokens = new CommandTokens(
         viewer,
@@ -245,6 +256,7 @@ function mountRelay(
     const inWork = section === "work" || section === "epic";
     current(work, inWork);
     current(merge, section === "merge");
+    current(health, section === "health");
     current(inbox, section === "inbox");
     current(account, section === "account");
     current(queue, section === "work");
@@ -271,16 +283,16 @@ function mountRelay(
     if (phase.textContent !== nextPhase) phase.textContent = nextPhase;
     phase.dataset.phase = state.phase;
     const sourceCount = state.view?.health.degradedSources.length ?? 0;
-    const health =
+    const activeHosts =
       state.authority?.fleetScope === "all"
         ? state.view?.health.activeHosts
         : undefined;
     const message = [
       state.problem,
       sourceCount ? "Source coverage is partial." : undefined,
-      health === undefined
+      activeHosts === undefined
         ? undefined
-        : `${health} ${health === 1 ? "host" : "hosts"} online.`,
+        : `${activeHosts} ${activeHosts === 1 ? "host" : "hosts"} online.`,
     ]
       .filter(Boolean)
       .join(" ");
@@ -332,7 +344,11 @@ function mountRelay(
         const panel = grid.querySelector<HTMLElement>(".work-detail");
         panel?.focus({ preventScroll: true });
         if (narrow.matches) panel?.scrollIntoView({ block: "start" });
-      } else {
+      } else if (
+        route.section !== "health" ||
+        !content?.root?.contains(document.activeElement)
+      ) {
+        // Choosing a host keeps focus on the filter or card that chose it.
         title.focus({ preventScroll: true });
       }
     },

@@ -1,10 +1,18 @@
-const SECTIONS = ["work", "merge", "epic", "inbox", "account"] as const;
+const SECTIONS = [
+  "work",
+  "merge",
+  "epic",
+  "health",
+  "inbox",
+  "account",
+] as const;
 export type Section = (typeof SECTIONS)[number];
 export type Route = {
   section: Section;
   epicId?: string;
   /** The selected record: a `workId`, or an `inboxId` in the Inbox. */
   workId?: string;
+  hostId?: string;
 };
 
 function subject(value: string | undefined): string | undefined {
@@ -17,6 +25,10 @@ function subject(value: string | undefined): string | undefined {
 
 export function relayRoute(hash: string): Route {
   const [view, second, third] = hash.replace(/^#/, "").split("/");
+  if (view === "health") {
+    const hostId = subject(second);
+    return { section: view, ...(hostId ? { hostId } : {}) };
+  }
   const section = SECTIONS.find((name) => name === view) ?? "work";
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
@@ -25,6 +37,10 @@ export function relayRoute(hash: string): Route {
     ...(epicId ? { epicId } : {}),
     ...(workId ? { workId } : {}),
   };
+}
+
+export function hostHref(hostId?: string): string {
+  return hostId ? `#health/${encodeURIComponent(hostId)}` : "#health";
 }
 
 export function relayHref(
