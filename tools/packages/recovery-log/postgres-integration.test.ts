@@ -8,6 +8,7 @@ import {
 import { decision, initialFence } from "./fixture.ts";
 
 const address = process.env.JIG_RECOVERY_POSTGRES_TEST_URL;
+const standbyAddress = process.env.JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL;
 const sqlFiles = [
   "../../../design/hub-storage/anchor.sql",
   "../../../packages/hub/src/recovery-log/payload.sql",
@@ -22,6 +23,21 @@ test.skipIf(!address)(
       throw new Error(
         "The integration test requires a disposable local jig_recovery_test database",
       );
+    if (!standbyAddress) {
+      throw new Error(
+        "Set JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL to verify replay",
+      );
+    }
+    const standbyUrl = new URL(standbyAddress);
+    if (
+      standbyUrl.hostname !== "127.0.0.1" ||
+      standbyUrl.pathname !== "/jig_recovery_test" ||
+      standbyUrl.port === url.port
+    ) {
+      throw new Error(
+        "Provide a distinct local standby URL for jig_recovery_test",
+      );
+    }
     const owner = new SQL(url, { max: 1 });
     const roleUrl = (role: string) => {
       const login = new URL(url);
@@ -40,6 +56,7 @@ test.skipIf(!address)(
       onDiagnostic: ({ kind }) => events.push(kind),
     });
     const writerDb = new SQL(writerUrl);
+    const standby = new SQL(standbyUrl, { max: 1 });
     try {
       await owner`SET search_path TO public`;
       for (const file of sqlFiles)
@@ -62,7 +79,11 @@ test.skipIf(!address)(
 
       const { payload, ...fixture } = decision("first");
       const input = { ...fixture, payload: new Uint8Array(payload) };
-      const first = await writer.append(input);
+      const callerInput = { ...input, payload: new Uint8Array(input.payload) };
+      const pendingAppend = writer.append(callerInput);
+      callerInput.opId = "changed";
+      callerInput.payload.fill(0);
+      const first = await pendingAppend;
       expect(first.ok).toBe(true);
       if (!first.ok) throw new Error(first.code);
       const tailRequest = {
@@ -70,8 +91,14 @@ test.skipIf(!address)(
         partition: "work",
         localHead: EMPTY_RECOVERY_CHECKPOINT,
       };
+      const callerTail = {
+        ...tailRequest,
+        localHead: { ...tailRequest.localHead },
+      };
+      const pendingTail = writer.readTail(callerTail);
+      callerTail.localHead.seq = 100;
       const { recoveryEpoch: _epoch, ...entry } = input;
-      expect(await writer.readTail(tailRequest)).toEqual({
+      expect(await pendingTail).toEqual({
         ok: true,
         value: { head: first.value, entries: [{ ...entry, ...first.value }] },
       });
@@ -124,7 +151,10 @@ test.skipIf(!address)(
           return row?.ready === true;
         });
       }
-      const advanced = await operator.advanceFence(initialFence, "reconcile");
+      const callerFence = { ...initialFence };
+      const pendingFence = operator.advanceFence(callerFence, "reconcile");
+      callerFence.coordinatorFenceToken = 100;
+      const advanced = await pendingFence;
       expect(advanced).toEqual({
         ok: true,
         value: { ...initialFence, coordinatorFenceToken: 2 },
@@ -183,6 +213,32 @@ test.skipIf(!address)(
         await smallReader.close();
       }
 
+      const [replica] = await standby<{ in_recovery: boolean }[]>`
+        SELECT pg_is_in_recovery() AS in_recovery
+      `;
+      expect(replica?.in_recovery).toBe(true);
+      const [position] = await owner<{ lsn: string }[]>`
+        SELECT pg_current_wal_insert_lsn()::text AS lsn
+      `;
+      if (!position) throw new Error("Missing primary WAL position");
+      await waitFor(async () => {
+        const [row] = await standby<{ ready: boolean }[]>`
+          SELECT pg_last_wal_replay_lsn() >= ${position.lsn}::pg_lsn AS ready
+        `;
+        return row?.ready === true;
+      }, "standby replay");
+      const entries = (db: SQL) => db`
+        SELECT entry.*, payload.bytes
+        FROM public.recovery_entry AS entry
+        JOIN public.recovery_payload AS payload
+          ON payload.instance_id = entry.instance_id AND payload.digest = entry.payload_digest
+        WHERE entry.instance_id = 'hub' AND entry.p = 'work'
+        ORDER BY entry.seq
+      `;
+      const primaryEntries = await entries(owner);
+      expect(primaryEntries).toHaveLength(34);
+      expect(await entries(standby)).toEqual(primaryEntries);
+
       await owner`UPDATE public.anchor_head SET digest = 'invalid' WHERE instance_id = 'hub'`;
       expect(await writer.readTail(activeTail)).toEqual({
         ok: false,
@@ -204,19 +260,21 @@ test.skipIf(!address)(
         shortWriter.close(),
         writerDb.close(),
         owner.close(),
+        standby.close(),
       ]);
     }
   },
   30_000,
 );
 
-async function waitFor(check: () => Promise<boolean>) {
+async function waitFor(
+  check: () => Promise<boolean>,
+  operation = "synchronous replication configuration",
+) {
   const deadline = performance.now() + 5_000;
   do {
     if (await check()) return;
     await Bun.sleep(25);
   } while (performance.now() < deadline);
-  throw new Error(
-    "Timed out waiting for the synchronous replication configuration",
-  );
+  throw new Error(`Timed out waiting for ${operation}`);
 }

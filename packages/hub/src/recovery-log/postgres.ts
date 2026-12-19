@@ -338,10 +338,13 @@ export function openPostgresRecoveryLog(
   return {
     close,
     async append(input) {
+      const request = { ...input };
+      if (request.payload instanceof Uint8Array) {
+        request.payload = new Uint8Array(request.payload);
+      }
+      const invalid = validateAppend(request);
+      if (invalid) return failure(invalid);
       return bounded(async (deadline, db) => {
-        const request = { ...input };
-        const invalid = validateAppend(request);
-        if (invalid) return failure(invalid);
         const {
           instanceId,
           partition,
@@ -361,7 +364,7 @@ export function openPostgresRecoveryLog(
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_store_payload(
               ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
-              ${payloadDigest}, ${new Uint8Array(payload)}::bytea
+              ${payloadDigest}, ${payload}::bytea
             ) AS result
           `;
           return row?.result;
@@ -384,10 +387,9 @@ export function openPostgresRecoveryLog(
       });
     },
     async readTail(input) {
+      const request = { ...input, localHead: { ...input.localHead } };
+      if (!validTail(request)) return failure("invalid-input");
       return bounded((deadline, db) => {
-        const request = { ...input, localHead: { ...input.localHead } };
-        if (!validTail(request))
-          return Promise.resolve(failure("invalid-input"));
         return db.begin(
           "isolation level repeatable read read only",
           async (query) => {
@@ -433,8 +435,8 @@ export function openPostgresRecoveryCoordinator(
       });
     },
     async advanceFence(input, reason) {
+      const expected = { ...input };
       return bounded(async (deadline, db) => {
-        const expected = { ...input };
         if (
           !validFence(expected) ||
           (reason !== "reconcile" && reason !== "restore")

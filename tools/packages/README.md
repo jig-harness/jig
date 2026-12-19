@@ -245,9 +245,11 @@ synchronous replication. Use a disposable cluster because those roles and
 the database fixtures stay in place after the test.
 
 Run the suite with a local database owner URL for a login that can create roles
-and change the standby setting.
+and change the standby setting. Provide a separate URL for the standby so the
+test can verify that the acknowledged entries and payloads replayed there.
 
 ```sh
 JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_test \
+JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
