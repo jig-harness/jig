@@ -169,9 +169,22 @@ describe("the independent contract cases", () => {
       expect(runCase(c, standIn(), protocol)).toEqual([]);
       expect(
         runCase(expectingCode(c, "already-consumed"), standIn(), protocol),
-      ).not.toEqual([]);
+      ).toContain(
+        'reply.payload.code: expected "already-consumed", got "reservation-expired"',
+      );
     });
   }
+
+  test("an expired reservation takes precedence over an expired lease", () => {
+    const c = caseNamed("consume-expired-reservation");
+    const given = structuredClone(c.given) as {
+      leases: { w7: { expiresAtMs: number } };
+    };
+    given.leases.w7.expiresAtMs = c.clockMs;
+    expect(
+      runCase({ ...c, given }, standIn(), protocol),
+    ).toEqual([]);
+  });
 
   test("refuses every retired legacy route", () => {
     for (const route of ["/v1/claim", "/v1/check", "/v1/end"]) {
