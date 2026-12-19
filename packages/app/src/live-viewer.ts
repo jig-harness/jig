@@ -56,6 +56,12 @@ const lostCursor = new Set([
   "feed-sequence",
 ]);
 
+function hasHealth(capabilities: readonly string[]): boolean {
+  return capabilities.some(
+    (name) => name === "health.read" || name === "fleet.read",
+  );
+}
+
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
@@ -112,6 +118,7 @@ export class LiveViewer {
   #scopeEpoch = 0;
   #dataVersion = 0;
   #capacityFrom = 0;
+  #capacityUntilLocal = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -175,7 +182,9 @@ export class LiveViewer {
 
   /** When the Hub takes the next capacity read. It outlives any one view. */
   get capacityFrom(): number {
-    return this.#capacityFrom;
+    if (this.#capacityFrom) return this.#capacityFrom;
+    const remaining = this.#capacityUntilLocal - this.#clock.mark();
+    return remaining > 0 ? this.#clock.now() + remaining : 0;
   }
 
   async capacity(payload: HostCapacityRequest["payload"], signal: AbortSignal) {
@@ -184,10 +193,75 @@ export class LiveViewer {
       checkPage(page.page, payload.pageCursor);
       return page;
     } catch (error) {
-      if (error instanceof ViewerError && error.retryMs)
+      if (error instanceof ViewerError && error.retryMs) {
         this.#capacityFrom = this.#clock.now() + error.retryMs;
+        this.#capacityUntilLocal = this.#clock.mark() + error.retryMs;
+      }
       throw error;
     }
+  }
+
+  /**
+   * Reads the current health summary without restarting the feed, so a due
+   * probe gets fresh evidence while the change poll is quiet.
+   */
+  async refreshHealth(signal: AbortSignal): Promise<void> {
+    const { authority, phase, scopeEpoch, view } = this.state;
+    const connection = this.#loop;
+    if (!authority || phase !== "live" || !connection || !view)
+      throw new ViewerError("offline");
+    if (!hasHealth(authority.capabilities))
+      throw new ViewerError("outside-scope");
+    const active = AbortSignal.any([signal, connection.signal]);
+    try {
+      const health = await this.#healthSnapshot(authority, active, scopeEpoch);
+      if (this.#view === view) this.#commit({ ...view, health }, true);
+    } catch (error) {
+      if (this.#authorityLost(error, active, scopeEpoch))
+        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+      throw error;
+    }
+  }
+
+  async #healthSnapshot(
+    authority: Authority,
+    active: AbortSignal,
+    scopeEpoch: number,
+  ): Promise<CommittedView["health"]> {
+    const pages = new SnapshotAssembly();
+    let cursor: string | undefined;
+    while (true) {
+      const sent = this.#clock.mark();
+      const reply = await this.#protocol.read(
+        "viewer.snapshot",
+        {
+          views: ["health"],
+          limit: 50,
+          ...(cursor === undefined ? {} : { pageCursor: cursor }),
+        },
+        authority.capabilities,
+        active,
+      );
+      active.throwIfAborted();
+      if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      const result = pages.add(reply.payload);
+      if (typeof result !== "string") return result.health;
+      cursor = result;
+    }
+  }
+
+  #authorityLost(
+    error: unknown,
+    active: AbortSignal,
+    scopeEpoch: number,
+  ): boolean {
+    return (
+      !active.aborted &&
+      scopeEpoch === this.#scopeEpoch &&
+      error instanceof ViewerError &&
+      lostAuthority.has(error.code)
+    );
   }
 
   async show(workId: string, signal: AbortSignal) {
@@ -267,11 +341,16 @@ export class LiveViewer {
 
   #forget(): void {
     const hadAuthority = this.#authority || this.#view;
+    if (this.#capacityFrom) {
+      const remaining = this.#capacityFrom - this.#clock.now();
+      this.#capacityUntilLocal =
+        remaining > 0 ? this.#clock.mark() + remaining : 0;
+      this.#capacityFrom = 0;
+    }
     this.#authority = undefined;
     this.#view = undefined;
     this.#clock.clear();
     this.#grantUntil = 0;
-    this.#capacityFrom = 0;
     if (hadAuthority) {
       this.#scopeEpoch += 1;
       this.#dataVersion += 1;
@@ -373,11 +452,7 @@ export class LiveViewer {
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
     const views: ("work" | "merge" | "health")[] = ["work", "merge"];
-    if (
-      authority.capabilities.some(
-        (c) => c === "fleet.read" || c === "health.read",
-      )
-    ) {
+    if (hasHealth(authority.capabilities)) {
       views.push("health");
     }
     let cursor: string | undefined;

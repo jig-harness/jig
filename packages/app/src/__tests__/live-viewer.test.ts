@@ -474,7 +474,9 @@ test("a refused capacity read sets when the Hub takes the next one", async () =>
     ).rejects.toMatchObject({ code: "rate-limited" });
     expect(viewer.capacityFrom).toBeGreaterThanOrEqual(now + 60_000);
     viewer.reauthenticate();
-    expect(viewer.capacityFrom).toBe(0);
+    // Reauthentication keeps the Hub's remaining wait.
+    expect(viewer.capacityFrom).toBeGreaterThan(0);
+    expect(viewer.capacityFrom).toBeLessThanOrEqual(now + 60_000);
   } finally {
     viewer.dispose();
   }
@@ -516,6 +518,42 @@ test("a capacity read survives a feed update split across pages", async () => {
     ).rejects.toMatchObject({ code: "offline" });
     held.resolve();
     expect((await page).items).toEqual([]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a health refresh replaces the summary without losing feed rows", async () => {
+  let health = snapshot.health;
+  const asked: Message["payload"][] = [];
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        asked.push(message.payload);
+        return respond(message, "viewer.snapshot", { ...snapshot, health });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    health = { ...snapshot.health, degradedSources: ["forge"] };
+    await viewer.refreshHealth(new AbortController().signal);
+    const state = viewer.state;
+    expect(state.view?.health.degradedSources).toEqual(["forge"]);
+    expect(state.view?.rows.size).toBe(1);
+    expect(asked).toEqual([
+      { views: ["work", "merge", "health"], limit: 50 },
+      { views: ["health"], limit: 50 },
+    ]);
   } finally {
     viewer.dispose();
   }

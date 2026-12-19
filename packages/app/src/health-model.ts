@@ -96,6 +96,22 @@ export function nextHoldDeadline(
   return next;
 }
 
+/** Whether a hold's probe deadline passed without a newer health report. */
+export function holdRefreshDue(
+  health: ViewerHealthSummary | undefined,
+  now: number,
+): boolean {
+  for (const { recovery } of health?.hubCircuitBreakers?.holds ?? []) {
+    if (recovery.state === "operator") continue;
+    const due =
+      recovery.state === "half-open"
+        ? recovery.probeExpiresAtMs
+        : recovery.nextProbeAtMs;
+    if (now >= due) return true;
+  }
+  return false;
+}
+
 /** What the hold evidence establishes when it lists no holds. */
 export function emptyHolds(holds: Holds | undefined, live: boolean): string {
   if (!holds) return "Hold state unknown.";
