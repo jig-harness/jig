@@ -17,9 +17,10 @@
  * Warnings (the label set may be written):
  *   - more labels of a category than its `max`;
  *   - no label of a `recommended` category;
- *   - a label of a `field_only` category: the taxonomy knows it, but its
- *     value is set on the tracker field after filing, so it is listed in
- *     `fieldOnly` and left out of `labels`, the set a filing writes.
+ *   - a label of a `field_only` category: the taxonomy knows it, but a
+ *     person must set its value on the tracker field after filing, so it is
+ *     listed in `fieldOnly` and left out of `labels`, the set a filing
+ *     writes.
  *
  * Given the issue's facets, the type, the size and the priority are checked
  * as the facets they are (plugin/skills/file-issue/README.md):
@@ -322,7 +323,7 @@ function fieldOnlyLabels(parsed: ParsedLabels, categories: LabelCategory[]) {
     labels: present.flatMap((c) => c.found),
     warnings: present.map(({ id, found }) => {
       const many = found.length > 1;
-      return `${quoted(found)} ${many ? "are values" : "is a value"} of field-only category '${id}': set ${many ? "them" : "it"} on the tracker field after filing, not as ${many ? "labels" : "a label"} (left out of the labels to write)`;
+      return `${quoted(found)} ${many ? "are values" : "is a value"} of field-only category '${id}': a person must set ${many ? "them" : "it"} on the tracker field after filing, not as ${many ? "labels" : "a label"} (left out of the labels to write)`;
     }),
   };
 }

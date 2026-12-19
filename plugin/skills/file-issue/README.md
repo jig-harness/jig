@@ -184,7 +184,8 @@ the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that a person must set the value on the
-tracker field after filing, and is left out of the labels to write. `--check-tracker` also rejects a label
+tracker field after filing, not as a label, and is left out of the labels
+to write. `--check-tracker` also rejects a label
 the tracker does not have and a name the tracker has more than one label
 of, matching names exactly, case included, as the tracker scripts do when
 they write. Exit `1` means the taxonomy is missing or fails

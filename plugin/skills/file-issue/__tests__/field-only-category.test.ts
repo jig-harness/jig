@@ -145,7 +145,7 @@ describe("the label validator and a field-only category", () => {
     expect(result.fieldOnly).toEqual(["fixversion:2.4", "fixversion:3.0.1"]);
     expect(result.parsed.unknown).toEqual([]);
     expect(result.warnings).toEqual([
-      "'fixversion:2.4', 'fixversion:3.0.1' are values of field-only category 'fixversion': set them on the tracker field after filing, not as labels (left out of the labels to write)",
+      "'fixversion:2.4', 'fixversion:3.0.1' are values of field-only category 'fixversion': a person must set them on the tracker field after filing, not as labels (left out of the labels to write)",
     ]);
     expect(declaresLabel(taxonomy, "fixversion:2.4")).toBe(true);
   });
@@ -221,7 +221,7 @@ describe("validate-labels.ts with a field-only category", () => {
     expect(code).toBe(0);
     expect(out).toContain("VALID (2 labels)");
     expect(out).toContain(
-      "WARNING: 'fixversion:2.4' is a value of field-only category 'fixversion': set it on the tracker field after filing, not as a label",
+      "WARNING: 'fixversion:2.4' is a value of field-only category 'fixversion': a person must set it on the tracker field after filing, not as a label",
     );
     expect(opened()).toBe(0);
   });
