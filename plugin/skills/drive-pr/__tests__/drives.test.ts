@@ -1168,8 +1168,8 @@ describe("drives.ts --stop", () => {
       const built = Bun.spawnSync(
         [
           process.execPath,
-          "build",
-          "--compile",
+          "compile",
+          "--trim",
           source,
           "--outfile",
           executable,
