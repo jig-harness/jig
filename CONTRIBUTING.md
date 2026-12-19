@@ -361,7 +361,7 @@ for the whole set. The stages below are listed cheapest first.
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,
-   resource collection or the hub but a defect, the usage exit or a rethrow
+   resource collection but a defect, the usage exit or a rethrow
    (`scripts/check-throws.ts`,
    [ADR-0012](docs/adr/ADR-0012-failures-as-values.md)); nothing one runtime
    alone gives (a `bun:` or `node:` module, a package, the `Bun`, `process`
@@ -981,11 +981,6 @@ work as part of the plugin:
   Optique, the command-line parser, built by `bun tools/plugin/vendor-optique.ts`
   from the names `tools/plugin/optique-entry.ts` lists, so a script that
   needs another of its functions adds the name there and runs that command.
-  Drizzle, the object-relational mapper the hub's storage is written with,
-  is built the same way by `bun tools/plugin/vendor-drizzle.ts`, from two
-  entries in one split build: `plugin/shared/vendor/drizzle.mjs` holds the
-  portable parts, `drizzle-bun-sqlite.mjs` the `bun:sqlite` driver and its
-  migrator, and both import `drizzle-shared.mjs`.
 - **Windows cancellation:** follow the scope and reconsideration conditions
   in [ADR-0008](docs/adr/ADR-0008-windows-cancellation-uses-captured-process-identities.md)
   when changing process launch, cancellation or the evidence that a
@@ -1051,10 +1046,10 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`, `plugin/hub/`)
-each implement `plugin/runtime/component.ts` and are registered in
-`plugin/jig.ts`, beside commands with no job to install (`ask/`, `send/`,
-`budget/`, each a `CommandComponent`); the lifecycle verbs
+The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`) each
+implement `plugin/runtime/component.ts` and are registered in `plugin/jig.ts`,
+beside `budget/`, a command with no job to install (a `CommandComponent`); the
+lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
 scheduler and launcher code lives in `plugin/runtime/`.
 

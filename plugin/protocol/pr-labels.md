@@ -148,8 +148,7 @@ requests a hold keeps off.
 
 <!-- /protocol:generated -->
 
-Send a rearm with [`jig send`](addresses.md#the-verbs-of-jig-send). The command binds the
-request to the stopped drive. Its label expires when the drive moves on or
+A rearm label binds the request to the stopped drive. It expires when the drive moves on or
 the pull request closes.
 
 How the dispatcher reads each label, and the settings that turn them on:

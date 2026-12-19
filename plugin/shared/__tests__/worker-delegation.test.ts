@@ -566,7 +566,7 @@ function manifestFile(briefs: object[]): string {
 }
 
 describe("command line", () => {
-  test("admit on a host with no worker roles falls back with the check's reason", () => {
+  test("admit falls back to native execution when the worker command is unavailable", () => {
     const home = mkdtempSync(join(tmpdir(), "jig-worker-delegation-"));
     scratch.push(home);
     const result = run(
@@ -576,8 +576,12 @@ describe("command line", () => {
     expectSpawnExit(result, 0);
     expect(JSON.parse(result.stdout.toString())).toMatchObject({
       use: false,
-      code: "refused",
-      reason_code: "role-not-configured",
+      retry: false,
+      code: "check-failed",
+      reason_code: null,
+      reason: expect.stringContaining(
+        "Unexpected option or subcommand: `worker`",
+      ),
       resolved_model: "standard",
     });
   });

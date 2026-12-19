@@ -77,7 +77,7 @@ so a host crash repeats only a review that never finished. Opt-in automatic
 closure on a clean `ACCEPT` waits for separate pass credentials or attested
 human confirmation, the shared-login risk recorded in the
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions). Next,
-`jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
+one view combines one epic's tracker and line state. `/jig:do-epic`
 then lets a person steer one epic from planning to closure, on a dispatch
 host or locally without one.
 
@@ -163,15 +163,14 @@ work end to end, with its correspondence. A card shows the drive's round and how
 which review threads wait on a person rather than a bot. A pull request held
 back from CI on purpose reads held, never failing. A pickup shows its
 progress before its pull request exists. The dashboard reads the records the line
-keeps and stores no copy of them. On a host, the dashboard only reads unless its
-owner turns on the act route, which hands a person's confirmed command to `jig send`. A laptop serves the page to any browser, and shows every
+keeps and stores no copy of them. On a host, the dashboard only reads. A laptop serves the page to any browser, and shows every
 host when the team runs the hub (item 49). Every view works without Orca. A team that uses
 Orca opens the dashboard in Orca's own browser. A phone reaches a host's page
 through a front on a private network. Phone access is required, with read-only
 views, visible copy controls and links to pull requests and issues. Tailscale
 Serve is the first such front. The front names who is looking and shows each person only their
-own repositories. A chat with the [operator](GLOSSARY.md), the agent a
-person asks about the line, explains why work is stuck and drafts what to
+own repositories. A chat with an agent a
+person asks about the line explains why work is stuck and drafts what to
 do. A person confirms every action, and the words of an answer are always
 theirs. A person answers a parked decision from the page with Send, which
 posts from their own browser with their own GitHub token; the host never

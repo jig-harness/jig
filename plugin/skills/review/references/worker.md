@@ -14,7 +14,7 @@ holding this skill's `SKILL.md`. The commands run the plugin's own `jig`
 command through Bun, so they need no `jig` on `PATH`.
 
 A host can run a review's read-only passes on another of its accounts
-through [`jig worker`](../../../README.md#running-isolated-workers), so the
+through [`jig worker`](https://github.com/jig-harness/jig/blob/main/plugin/README.md#running-isolated-workers), so the
 session running the review does not spend its own tokens on them. Using a
 worker is optional, and the review keeps the same briefs, findings and
 summary whichever way a pass runs. It never changes a pull request's

@@ -2,8 +2,8 @@
  * Server-side viewer-grant enforcement for `LineSnapshot`, `StateAnswer`,
  * `RowsAnswer`, and hub-sourced snapshots.
  *
- * Portable (zero `node:` / `bun:` imports) so both `plugin/dispatch/` and
- * `plugin/hub/core/` enforce identical grant semantics before serialization:
+ * Portable (zero `node:` / `bun:` imports) so the dispatcher and the
+ * hosted hub's core enforce identical grant semantics before serialization:
  * - Ungranted repositories are excluded from every row collection, host
  *   repository list, dependency-hold reference, filter option list, recurring
  *   class list, and derived aggregate count.
@@ -329,7 +329,7 @@ function filterHealthPart(
  * repositories and out-of-scope machine/fleet details from both individual
  * records and every derived aggregate count.
  */
-export function filterLineSnapshotForViewer(
+function filterLineSnapshotForViewer(
   line: LineSnapshot,
   scope: ViewerScope,
   options?: { readonly healthScoped?: boolean },

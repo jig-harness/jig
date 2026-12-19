@@ -25,7 +25,6 @@ import {
   type TickBound,
 } from "./sources/bounded.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
-import { heldPullLiveness, type HubPullLookup } from "./hub-pull-reads.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { readFailureOf } from "./read-failures.ts";
@@ -46,7 +45,6 @@ interface ConditionRead {
   bound?: TickBound | undefined;
   records: readonly ReadRecord[];
   view?: import("./sources/served-reads.ts").ServedView | undefined;
-  hubPull?: HubPullLookup | undefined;
 }
 
 type LinkInput = Pick<ConditionRead, "tracker" | "slug" | "root" | "bound"> & {
@@ -59,12 +57,6 @@ async function prState(
   input: ConditionRead,
   bound: TickBound,
 ): Promise<ConditionObservation> {
-  const held = await input.hubPull?.(pr, "pickup-condition");
-  const served = held == null ? null : heldPullLiveness(held);
-  // On `--apply`, confirm terminal states (`cleared`, `closed-unmerged`) live
-  // on the forge before `settlePickupHold` permanently mutates local state
-  // (ADR-0016 check at use); waiting ticks and dry runs stay on the hub copy.
-  if (served === "open" || (served !== null && !input.apply)) return ok(served);
   if (ended(bound)) return failed("unreadable", "the tick's deadline passed");
   const timeoutSec = secondsLeft(bound);
   const read = await readPrLiveness(String(pr), {
