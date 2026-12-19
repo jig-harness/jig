@@ -438,6 +438,11 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     code: "stale-evidence",
   });
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
+  expect(store.applySourceInvalidation(confirmation)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
   for (const observedAtMs of [
     observation.observedAtMs - 50,
     observation.observedAtMs,
@@ -453,11 +458,6 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
       }),
     ).toEqual(unchanged);
   }
-  expect(store.applySourceInvalidation(confirmation)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
   expect(
     f.db
       .query("SELECT latest FROM source_fence WHERE p=? AND target=?")
@@ -723,6 +723,17 @@ test("records forge and CI observations in the canonical repository partition", 
   expect(
     store.nextSourceInvalidation(repoPartition("forge", "repository")),
   ).toEqual({ ...position, watermark: 2 });
+  expect(
+    store.recordSourceObservation({
+      ...ci,
+      observation: { ...ciObservation, checkName: "other" },
+    }),
+  ).toEqual(accepted);
+  expect(
+    f.db
+      .query("SELECT latest FROM source_fence WHERE p=? AND target=?")
+      .get(position.partition, position.target),
+  ).toEqual({ latest: 3 });
 });
 
 test("trusted source revisions can confirm equal or newer connector hints", () => {
