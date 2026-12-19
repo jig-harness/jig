@@ -24,6 +24,5 @@ packages/*/generated/
 packages/*/.evidence/
 .turbo/
 
-# The test suite's stand-in Jig home (lib/test-jig-config-preload.ts): tests
-# write scratch under it while repository-wide checks list the tree.
-/lib/fixtures/no-jig-home/
+# Scratch written under the test suite's stand-in Jig home while checks list the tree.
+/lib/fixtures/no-jig-home/tmp/

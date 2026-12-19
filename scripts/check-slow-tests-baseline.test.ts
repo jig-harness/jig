@@ -90,9 +90,10 @@ function runCheck(
   root: string,
   extraArgs: string[] = ["--base", "main"],
   env: Record<string, string | undefined> = {},
+  parentEnv = process.env,
 ) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...extraArgs, root], {
-    env: { ...withoutActionsEvent(withoutLeakyGitEnv(process.env)), ...env },
+    env: { ...withoutActionsEvent(withoutLeakyGitEnv(parentEnv)), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -667,9 +668,18 @@ describe("check-slow-tests-baseline loosening", () => {
       "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
     const root = addedEntryRepo(message);
     expectSpawnExit(
-      runCheck(root),
+      runCheck(
+        root,
+        ["--base", "main"],
+        {},
+        {
+          ...process.env,
+          GITHUB_EVENT_NAME: "push",
+          GITHUB_EVENT_PATH: join(root, "event.json"),
+        },
+      ),
       1,
-      "outside a push event the last paragraph decides",
+      "an inherited push event cannot change the default trailer policy",
     );
     expectSpawnExit(
       runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),

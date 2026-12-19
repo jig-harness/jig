@@ -326,6 +326,22 @@ describe("the check", () => {
     expect(checkRetiringBoundary(scratch({ [KEPT]: "export {};\n" }))).toBe(2);
   });
 
+  test("keeps test Jig scratch out of Git's repository listing", () => {
+    const home = "lib/fixtures/no-jig-home";
+    const dir = scratch({
+      ".gitignore": readRegularFile(join(root, ".gitignore")),
+      [`${home}/tmp/sentinel.ts`]: "export {};\n",
+      [`${home}/jig.yaml`]: "",
+    });
+    const result = Bun.spawnSync(["git", "init"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(result, 0);
+    expect(repoFiles(dir)).toEqual([".gitignore", `${home}/jig.yaml`]);
+  });
+
   test("passes this repository", () => {
     const r = Bun.spawnSync(
       [process.execPath, join(import.meta.dir, "check-retiring-boundary.ts")],
