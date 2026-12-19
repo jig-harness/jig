@@ -289,7 +289,7 @@ comment write.
 **Waking the dispatcher.** The worker is subscribed to
 `agent.status.changed`, `workspace.created` and `workspace.removed`. On a
 status change to `waiting`, `blocked` or `done`
-in a repository with `.config/jig.yaml`, it runs `jig dispatch --apply
+in a repository with `.config/jig.yaml`, on `main`'s release it runs `jig dispatch --apply
 --repo <path>` for that repository, the invocation the timer makes, so the
 machine file alone decides what a tick starts and the plugin passes no
 flag a person reserves. It shows the tick's one-line receipt as an in-app

@@ -299,8 +299,8 @@ registry, a stop or hold a person placed, and any recovery whose safety the
 line does not check itself.
 
 **Watch for idle capacity.** At each such check, also compare the sessions
-running with the slots the accounts offer. On a host that runs the
-dispatcher, a fresh session reads the newest tick's line read-only
+running with the slots the accounts offer. On a host that runs `main`'s
+release dispatcher, a fresh session reads the newest tick's line read-only
 (`jig dispatch line --json`, or the dispatch dashboard's Running and Queue
 views). Otherwise it compares the started items the tracker shows in progress
 with the sessions the person means to run, and marks what it cannot read as

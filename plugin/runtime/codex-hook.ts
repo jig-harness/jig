@@ -9,8 +9,9 @@
  * hooks file) and `jig upgrade` registers this one instead: its command runs
  * `hooks/codex-shim.ts`, copied to `~/.local/state/jig/hooks/<home key>/` (one directory per Codex home), which runs the
  * guard of the installed plugin copy named in a pointer file written beside
- * it. A release moves the pointer; the definition stays, and one approval
- * (`/hooks` in Codex) stands.
+ * it, and imports it in-process through a re-export module written beside
+ * the shim. A release moves the pointer and the re-export; the definition
+ * stays, and one approval (`/hooks` in Codex) stands.
  *
  * The refresh adds the entry as the last `PreToolUse` group, so the trust
  * records Codex keys by group position for the other hooks keep their place,
@@ -28,6 +29,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isMapping as isRecord } from "../shared/config-layers.ts";
 import { errnoCode } from "../shared/errors.ts";
 import {
@@ -38,7 +40,7 @@ import {
   type Outcome,
 } from "../shared/outcome.ts";
 import { renameWithRetry } from "../shared/rename-with-retry.ts";
-import { BUNFIG, POINTER } from "../hooks/codex-shim.ts";
+import { BUNFIG, GUARD, POINTER } from "../hooks/codex-shim.ts";
 import type { RefreshResult } from "./refresh.ts";
 
 /** The shim's file name, which marks a handler as this entry. */
@@ -290,6 +292,11 @@ export function refreshCodexHook(places: HookPlaces = {}): RefreshResult {
     if (readOptional(join(directory, BUNFIG)) !== BUNFIG_TEXT) {
       writeAtomically(join(directory, BUNFIG), BUNFIG_TEXT);
       wrote.push(`wrote ${join(directory, BUNFIG)}`);
+    }
+    const guardModule = `export * from ${JSON.stringify(pathToFileURL(guard).href)};\n`;
+    if (readOptional(join(directory, GUARD)) !== guardModule) {
+      writeAtomically(join(directory, GUARD), guardModule);
+      wrote.push(`linked ${join(directory, GUARD)} to ${guard}`);
     }
     if (readOptional(pointer) !== `${guard}\n`) {
       writeAtomically(pointer, `${guard}\n`);
