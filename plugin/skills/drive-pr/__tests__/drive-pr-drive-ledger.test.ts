@@ -9,25 +9,35 @@
  */
 import { describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   type Ledger,
   ledgerFromState,
+  parseLedger,
   renderClaim,
   renderLedger,
 } from "../scripts/lib/state/ledger.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import { worktreePathKey } from "../scripts/lib/state/actor.ts";
-import { cloneId } from "../scripts/lib/state/ledger-mirror.ts";
+import { cloneId, hostLabel } from "../scripts/lib/state/ledger-mirror.ts";
+import { writeDriverRecord } from "../scripts/lib/ledger-stop.ts";
 import {
   type Fixture,
   makeScratchRepo,
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import { runDriveIn, state } from "./drive-loop-harness.ts";
+import {
+  awaitFixtureMarker,
+  blockedPassScript,
+  runDriveIn,
+  spawnDriveIn,
+  state,
+} from "./drive-loop-harness.ts";
+import { deadPid } from "./ledger-stop-fixtures.ts";
 import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
@@ -237,6 +247,53 @@ describe("drive.ts and another clone's driver", () => {
     expectSpawnExit({ ...r, stdout: null }, 13);
     expect(r.stderr).toContain("driven from another clone");
     expect(r.stderr).not.toContain("--take-over");
+    expect(r.stderr).toContain("It may also have died");
+    expect(r.stderr).toMatch(/a takeover is admitted from \d{4}-\d\d-\d\dT/);
+  });
+
+  it("goes by the beat the other clone's ledger declares: no takeover inside a few beats, one past them", async () => {
+    for (const [minutesOld, beatSeconds, exit, says] of [
+      [8, 180, 11, "within its 9-minute lease window"],
+      [10, 180, 5, "past its 9-minute lease window"],
+      [10, undefined, 11, "within its 240-minute lease window"],
+    ] as const) {
+      const driver = {
+        state: "running" as const,
+        heartbeat: new Date(Date.now() - minutesOld * 60_000).toISOString(),
+        ...(beatSeconds === undefined ? {} : { beatSeconds }),
+      };
+      const { dir, stateDir, tree } = withComments(
+        `beat-${minutesOld}-${beatSeconds ?? "none"}`,
+        { prState: "MERGED" },
+        [comment(500, body(ledger(4, 3, driver)))],
+      );
+      const r = await runDriveIn(
+        dir,
+        stateDir,
+        ["--take-over", ...PASS],
+        tree,
+        LEDGER_ON,
+      );
+      expectSpawnExit({ ...r, stdout: null }, exit);
+      expect(r.stderr).toContain(says);
+    }
+  }, 60_000);
+
+  it("names the takeover to a plain arm once the other clone's heartbeat has lapsed", async () => {
+    const lapsed = {
+      state: "running" as const,
+      heartbeat: new Date(Date.now() - 600_000).toISOString(),
+      beatSeconds: 180,
+    };
+    const { dir, stateDir, tree } = withComments(
+      "beside-lapsed",
+      { prState: "MERGED" },
+      [comment(500, body(ledger(4, 3, lapsed)))],
+    );
+    const r = await runDriveIn(dir, stateDir, PASS, tree, LEDGER_ON);
+    expectSpawnExit({ ...r, stdout: null }, 13);
+    expect(r.stderr).toContain("It counts as dead, so a takeover is admitted");
+    expect(r.stderr).toContain("--take-over");
   });
 
   for (const command of ["arm", "takeover"]) {
@@ -279,7 +336,7 @@ describe("drive.ts and another clone's driver", () => {
       LEDGER_ON,
     );
     expectSpawnExit({ ...r, stdout: null }, 11);
-    expect(r.stderr).toContain("within the 240-minute lease window");
+    expect(r.stderr).toContain("within its 240-minute lease window");
   });
 
   it("stands down when a rival's claim on the same generation came first", async () => {
@@ -338,6 +395,81 @@ describe("drive.ts and another clone's driver", () => {
     ]);
     expect(s.takeovers[0].fromActor).toBe(OTHER_ACTOR);
   });
+});
+
+/**
+ * PR #999 driven at round 0 by another clone of this host, its heartbeat
+ * seconds old: the driver record there names `pid`, its locks released.
+ */
+function onThisHost(name: string, pid: number) {
+  const started = new Date(Date.now() - 60_000).toISOString();
+  const clone = "0123456789abcdef";
+  const staged = withComments(name, { prState: "MERGED" }, [
+    comment(
+      500,
+      body(
+        ledger(1, 0, {
+          state: "running",
+          clone: `${clone}@${hostLabel()}`,
+          started,
+          beatSeconds: 180,
+        }),
+      ),
+    ),
+  ]);
+  const other = join(dirname(staged.stateDir), clone);
+  mkdirSync(other, { recursive: true });
+  writeDriverRecord(other, "999", {
+    worktree: join(dirname(staged.tree), "another-tree"),
+    started,
+    pid,
+    host: hostname(),
+    released: true,
+  });
+  return staged;
+}
+
+describe("drive.ts and another clone's driver on this host", () => {
+  it("arms at once past a driver that died in round 0 with its heartbeat fresh, with or without --take-over", async () => {
+    for (const [name, args] of [
+      ["plain", PASS],
+      ["takeover", ["--take-over", ...PASS]],
+    ] as const) {
+      const { dir, stateDir, tree } = onThisHost(
+        `gone-${name}`,
+        await deadPid(),
+      );
+      const r = await runDriveIn(dir, stateDir, [...args], tree, LEDGER_ON);
+      expectSpawnExit({ ...r, stdout: null }, 5);
+      expect(r.stderr).toContain("this host shows its run ended");
+      expect(r.stderr).toContain("claimed PR #999's drive");
+    }
+  }, 60_000);
+
+  it("refuses both while that driver still runs", async () => {
+    const sleeper = Bun.spawn(
+      [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    try {
+      for (const [name, args, exit] of [
+        ["plain", PASS, 13],
+        ["takeover", ["--take-over", ...PASS], 11],
+      ] as const) {
+        const { dir, stateDir, tree } = onThisHost(
+          `alive-${name}`,
+          sleeper.pid,
+        );
+        const r = await runDriveIn(dir, stateDir, [...args], tree, LEDGER_ON);
+        expectSpawnExit({ ...r, stdout: null }, exit);
+        // Alive here, it keeps the long window although its ledger beats.
+        expect(r.stderr).toContain("within its 240-minute lease window");
+      }
+    } finally {
+      sleeper.kill("SIGKILL");
+      await sleeper.exited;
+    }
+  }, 60_000);
 });
 
 describe("drive.ts --take-over and this clone's driver the ledger still names running", () => {
@@ -505,4 +637,70 @@ describe("drive.ts stands down at a round boundary on a newer claim", () => {
     expect(r.stderr).toContain("comment 600, which beats");
     expect(r.stderr.match(/RAN_THE_PASS/g)?.length).toBe(1);
   }, 120_000);
+});
+
+/** The driver of the last drive ledger the stub forge was sent. */
+function lastDriver(dir: string): Ledger["driver"] {
+  const bodies = readFileSync(join(dir, "posted.jsonl"), "utf8")
+    .split(/(?=\{"body":)/)
+    .filter((post) => post.includes("drive-pr-ledger-data"))
+    .map((post) => (JSON.parse(post) as { body: string }).body);
+  const parsed = parseLedger(bodies.at(-1) ?? "");
+  if (parsed?.kind !== "ledger") throw new Error("no ledger was posted");
+  return parsed.ledger.driver;
+}
+
+describe("the ledger a drive leaves as it ends", () => {
+  const WORK = { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] };
+
+  it("says stopped with exit 1 once a pass failed", async () => {
+    const { dir, stateDir, tree } = withComments("pass-failed", WORK, []);
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", ": pass for 999; exit 3"],
+      tree,
+      LEDGER_ON,
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    expect(lastDriver(dir)).toMatchObject({ state: "stopped", exit: 1 });
+  }, 60_000);
+
+  it("declares the beat while a pass runs, and says stopped once a signal ended it", async () => {
+    const { dir, stateDir, tree } = withComments("signalled", WORK, []);
+    const started = join(dir, "pass-started");
+    const driver = spawnDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--",
+        "sh",
+        "-c",
+        `: pass for 999\n${blockedPassScript(started, join(dir, "never"))}`,
+      ],
+      tree,
+      LEDGER_ON,
+    );
+    try {
+      expect(await awaitFixtureMarker(started)).toBe(true);
+      const running = lastDriver(dir);
+      expect(running).toMatchObject({ state: "running", beatSeconds: 180 });
+      driver.kill("SIGTERM");
+      const [stdout, stderr, exitCode] = await Promise.all([
+        driver.stdout instanceof ReadableStream
+          ? new Response(driver.stdout).text()
+          : "",
+        new Response(driver.stderr).text(),
+        driver.exited,
+      ]);
+      expectSpawnExit({ stdout, stderr, exitCode }, 143);
+    } finally {
+      driver.kill("SIGKILL");
+      await driver.exited;
+    }
+    const ended = lastDriver(dir);
+    expect(ended.state).toBe("stopped");
+    expect(ended.beatSeconds).toBeUndefined();
+  }, 60_000);
 });

@@ -17,7 +17,7 @@ const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
-const DRIVE_DB = 11;
+const DRIVE_DB = 12;
 const REFLECT = "skills/reflect/scripts/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
@@ -101,7 +101,7 @@ export const DRIVE_STATE: RecordKind[] = [
     "drive-ledger-driver",
     `${DRIVE}lib/ledger-stop.ts`,
     "driver_records",
-    "The driver a clone last started for a pull request, so that a stop from outside it (`drives.ts --stop`, `--doctor`, crash recovery) marks the ledger only while the ledger still names that driver, never a successor.",
+    "The driver a clone last started for a pull request, so that a stop from outside it (`drives.ts --stop`, `--doctor`, crash recovery) marks the ledger only while the ledger still names that driver, never a successor. It keeps the retained decision when the driver ended keeping its locks and its ledger write did not land.",
   ),
   {
     ...driveFile(
