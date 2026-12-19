@@ -50,11 +50,18 @@ export interface FixtureRepo {
   head: string;
 }
 
+/** Set the identity that the worker's own merge subprocess uses in this fixture. */
+export function configureFixtureIdentity(dir: string): void {
+  gitIn(dir, "config", "user.name", GIT_ENV.GIT_COMMITTER_NAME);
+  gitIn(dir, "config", "user.email", GIT_ENV.GIT_COMMITTER_EMAIL);
+}
+
 /** A repository on branch `feature`, whose change to `a.txt` conflicts with `main`'s. */
 export function conflictingRepo(root: string): FixtureRepo {
   const dir = join(root, "repo");
   mkdirSync(dir, { recursive: true });
   gitIn(dir, "init", "-q", "-b", "main");
+  configureFixtureIdentity(dir);
   writeFileSync(join(dir, "a.txt"), "start\n");
   gitIn(dir, "add", "a.txt");
   gitIn(dir, "commit", "-q", "-m", "start");

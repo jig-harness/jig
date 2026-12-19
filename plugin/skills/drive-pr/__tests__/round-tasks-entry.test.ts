@@ -135,7 +135,7 @@ describe("round-task entry point", () => {
         outputRoot: join(loopRoot, "out"),
       },
       {
-        forge: recordedForge(repo, [{ failedChecks: [failing] }, {}]),
+        forge: recordedForge(repo, [{ failedChecks: [failing] }, {}, {}]),
         records: localRecords({
           stateDir: join(loopRoot, "state", "clone"),
           pr: LOOP_OPTIONS.pr,

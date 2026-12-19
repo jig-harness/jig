@@ -21,13 +21,44 @@
  */
 import { isAbsolute } from "node:path";
 import { currentMs } from "../../../shared/time.ts";
-import { runMain } from "./lib/cli.ts";
+import { ExitError, runMain } from "./lib/cli.ts";
 import { commandAgent } from "./lib/round-tasks/agent.ts";
 import { WORKER_EXIT } from "./lib/round-tasks/orders.ts";
 import { runRoundTask } from "./lib/round-tasks/run.ts";
 
 /** The protocol's cap on one order frame. */
 const FRAME_MAX_BYTES = 64 * 1024;
+
+const FRAME_READ_TIMEOUT_MS = 30_000;
+
+async function readFrame(): Promise<unknown> {
+  const reader = Bun.stdin.stream().getReader();
+  const bytes = Buffer.alloc(FRAME_MAX_BYTES);
+  let length = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("stdin read timed out")),
+      FRAME_READ_TIMEOUT_MS,
+    );
+  });
+  try {
+    for (;;) {
+      const { done, value } = await Promise.race([reader.read(), deadline]);
+      if (done) return JSON.parse(bytes.toString("utf8", 0, length));
+      if (length + value.byteLength > bytes.length)
+        throw new ExitError(
+          WORKER_EXIT.invalidRequest,
+          "the frame exceeds 64 KiB",
+        );
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } finally {
+    clearTimeout(timer);
+    void reader.cancel().catch(() => undefined);
+  }
+}
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -43,16 +74,11 @@ async function main(): Promise<number> {
     );
     return WORKER_EXIT.invalidRequest;
   }
-  const raw = await Bun.stdin.text();
-  if (Buffer.byteLength(raw) > FRAME_MAX_BYTES) {
-    console.error("invalid-request: the frame exceeds 64 KiB");
-    return WORKER_EXIT.invalidRequest;
-  }
   let frame: unknown;
   try {
-    frame = JSON.parse(raw);
-  } catch {
-    console.error("invalid-request: stdin is not one JSON frame");
+    frame = await readFrame();
+  } catch (error) {
+    console.error(`invalid-request: ${String(error)}`);
     return WORKER_EXIT.invalidRequest;
   }
   const result = await runRoundTask(frame, {

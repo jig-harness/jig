@@ -99,6 +99,11 @@ async function writeLedger(
   phase: string,
   end?: { exit: number; personStop?: LedgerFacts["personStop"] },
 ): Promise<void> {
+  const ownership = await run.deps.records.renew();
+  if (!ownership.ok) {
+    run.deps.log(`ledger not written: ${ownership.why}`);
+    return;
+  }
   run.ledgerGeneration += 1;
   const ledger = ledgerOf({
     pr: run.opts.pr,
@@ -313,10 +318,27 @@ async function oneRound(
     observedAtMs: now,
   });
   deps.log(`round ${round}: ${task} on ${view.headSha.slice(0, 12)}`);
-  const result = await runRoundTask(order, {
-    ...deps.task,
-    outputRoot: opts.outputRoot,
-  });
+  let heartbeat = Promise.resolve();
+  const timer = setInterval(() => {
+    heartbeat = heartbeat
+      .then(async () => {
+        const renewed = await deps.records.renew();
+        if (!renewed.ok) deps.log(`lease renewal refused: ${renewed.why}`);
+      })
+      .catch((error: unknown) =>
+        deps.log(`lease renewal failed: ${String(error)}`),
+      );
+  }, 15_000);
+  let result: Awaited<ReturnType<typeof runRoundTask>>;
+  try {
+    result = await runRoundTask(order, {
+      ...deps.task,
+      outputRoot: opts.outputRoot,
+    });
+  } finally {
+    clearInterval(timer);
+    await heartbeat;
+  }
   const reply = result.reply;
   run.rounds.push({
     round,
@@ -359,6 +381,10 @@ async function published(
     {
       workspace: opts.workspace,
       outputRoot: opts.outputRoot,
+      async checkOwnership() {
+        const renewed = await deps.records.renew();
+        return renewed.ok ? renewed : { ok: false, reason: renewed.why };
+      },
       pushHeld: () => deps.records.pushHeld(),
     },
     deps.forge,

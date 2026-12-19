@@ -7,13 +7,21 @@
  * push); and the drive ledger the forge port writes.
  */
 import { ExitError } from "../../../../../shared/cli.ts";
-import { driveDb } from "../state/db.ts";
+import { driveDb, inTransaction } from "../state/db.ts";
 import {
   claimLease,
-  clearLease,
+  leaseRef,
+  treeLeaseRef,
+  readLease,
+  readTreeLease,
+  removeLease,
+  removeTreeLease,
+  type Lease,
+  type TreeLease,
   DRIVE_HELD_ELSEWHERE_EXIT,
   SESSION_LEASE_HELD_EXIT,
 } from "../state/lease.ts";
+import { sameAdmission } from "../state/lease-records.ts";
 import {
   ackDirective,
   nextDriverGeneration,
@@ -73,10 +81,15 @@ export interface LocalRecords {
 async function admit(
   stateDir: string,
   pr: string,
-): Promise<{ ok: true; held: boolean } | Refused> {
+): Promise<{ ok: true; lease: Lease; treeLease: TreeLease } | Refused> {
   try {
     const admission = await claimLease(stateDir, pr, LOCAL_COMMAND);
-    if (admission.lease !== null) return { ok: true, held: true };
+    if (admission.lease !== null && admission.treeLease !== null)
+      return {
+        ok: true,
+        lease: admission.lease,
+        treeLease: admission.treeLease,
+      };
     return {
       ok: false,
       exit: SESSION_LEASE_HELD_EXIT,
@@ -115,24 +128,53 @@ function gateOf(ctx: RecordsContext, generation: number): MailboxGate {
 /** The records of one run of the loop in `ctx`. */
 export function localRecords(ctx: RecordsContext): LocalRecords {
   const pr = String(ctx.pr);
-  let held = false;
+  let held: Awaited<ReturnType<typeof admit>> | null = null;
+  const { db } = driveDb(ctx.stateDir);
+  const ref = (lease: Lease) => leaseRef(ctx.stateDir, pr, lease.actor);
+  const treeRef = (lease: TreeLease) => treeLeaseRef(ctx.stateDir, lease.actor);
+  const owns = (admitted: Extract<NonNullable<typeof held>, { ok: true }>) =>
+    sameAdmission(readLease(ref(admitted.lease)), admitted.lease) &&
+    sameAdmission(
+      readTreeLease(treeRef(admitted.treeLease)),
+      admitted.treeLease,
+    );
+  const lost: Refused = {
+    ok: false,
+    exit: SESSION_LEASE_HELD_EXIT,
+    why: "this drive lost its lease",
+  };
   const records: LocalRecords = {
     ctx,
     generation: 0,
     async claim() {
       const admitted = await admit(ctx.stateDir, pr);
       if (!admitted.ok) return admitted;
-      held = true;
+      held = admitted;
       records.generation = nextDriverGeneration(driveDb(ctx.stateDir), pr);
       return { ok: true };
     },
     async renew() {
+      if (held?.ok !== true || !owns(held)) return lost;
       const renewed = await admit(ctx.stateDir, pr);
-      return renewed.ok ? { ok: true } : renewed;
+      if (!renewed.ok) return renewed;
+      if (
+        held?.ok !== true ||
+        !sameAdmission(renewed.lease, held.lease) ||
+        !sameAdmission(renewed.treeLease, held.treeLease)
+      )
+        return lost;
+      held = renewed;
+      return { ok: true };
     },
     async release() {
-      if (held) await clearLease(ctx.stateDir, pr);
-      held = false;
+      const admitted = held;
+      if (admitted?.ok === true)
+        inTransaction(db, () => {
+          if (!owns(admitted)) return;
+          removeLease(ref(admitted.lease));
+          removeTreeLease(treeRef(admitted.treeLease));
+        });
+      held = null;
     },
     gate: () => gateOf(ctx, records.generation),
     pushHeld: () => isPushHeld(ctx.mailboxDir, pr),

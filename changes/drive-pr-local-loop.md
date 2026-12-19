@@ -20,7 +20,7 @@ small local loop that runs the same round tasks a dispatcher runs.
   means no conflict, no failed or pending check and no unresolved thread on
   the head it last read, not the driver's certified convergence. It takes the
   session lease as a driver session does, honours the mailbox's `hold-push`
-  and `pause`, fetches the base and head branches before each round, and runs
+  and `pause`, fetches the base branch from the configured remote before each round, and runs
   the agent with `drive.pass_args` (or `--pass-args`) and no permission mode
   of its own. `--dry-run` prints the next round task and changes nothing.
 - `drive-pr`'s `scripts/round-task.ts` runs one round task from a
@@ -28,4 +28,4 @@ small local loop that runs the same round tasks a dispatcher runs.
   prints its proposal or refusal, with the worker exit codes of the hub
   protocol: the entry point a dispatcher calls, shared with the local loop.
 - `do-item`'s arm step says that a pickup with no dispatcher or hub hands its
-  pull request to the local loop.
+  pull request to the local loop once any human checkpoint has clearance.

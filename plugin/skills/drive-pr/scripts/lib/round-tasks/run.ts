@@ -12,7 +12,9 @@
  * replies a `review-reply` artifact, and a short `evidence` artifact names
  * the resulting head. It never pushes, posts or resolves.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { swallow } from "../../../../../shared/errors.ts";
+import { isRecord } from "../../../../../shared/guards.ts";
 import { join } from "node:path";
 import {
   type OrderKind,
@@ -21,11 +23,13 @@ import {
   type UsageMetrics,
   WORKER_EXIT,
 } from "./orders.ts";
+import { unconcludedGitOpMarker } from "../proc.ts";
 import { propose } from "./propose.ts";
 import { refuse, type RoundTaskResult } from "./reply.ts";
 import { readOrder } from "./validate.ts";
 import {
   abortMerge,
+  gitOut,
   hasCommit,
   headOf,
   mergeBase,
@@ -73,18 +77,48 @@ export interface RoundTaskDeps {
   nowMs: () => number;
 }
 
-function snapshotFault(order: RoundOrder): string | null {
+function verifiedSnapshot(order: RoundOrder): {
+  bytes?: Buffer;
+  fault?: string;
+} {
   const snap = order.payload.snapshot;
-  if (snap.mode !== "file-ref") return null;
+  if (snap.mode !== "file-ref") return {};
   let bytes: Buffer;
   try {
     bytes = readFileSync(snap.snapshotRef);
   } catch {
-    return `the snapshot ${snap.snapshotRef} does not read`;
+    return { fault: `the snapshot ${snap.snapshotRef} does not read` };
   }
   return sha256Digest(bytes) === snap.snapshotDigest
-    ? null
-    : "the snapshot's digest does not match the order";
+    ? { bytes }
+    : { fault: "the snapshot's digest does not match the order" };
+}
+
+function snapshotThreads(bytes: Buffer | undefined) {
+  let snapshot: unknown;
+  try {
+    snapshot = JSON.parse(bytes?.toString("utf8") ?? "");
+  } catch (error) {
+    swallow(error, "snapshot thread assignment is unreadable");
+    return null;
+  }
+  if (!isRecord(snapshot) || !Array.isArray(snapshot.threads)) return null;
+  const threads = [];
+  const seen = new Set<string>();
+  for (const t of snapshot.threads) {
+    if (
+      !isRecord(t) ||
+      typeof t.threadId !== "string" ||
+      typeof t.threadRevision !== "number" ||
+      !Number.isSafeInteger(t.threadRevision) ||
+      t.threadRevision < 1 ||
+      seen.has(t.threadId)
+    )
+      return null;
+    seen.add(t.threadId);
+    threads.push({ threadId: t.threadId, threadRevision: t.threadRevision });
+  }
+  return threads;
 }
 
 /** Run one round task for an untrusted frame. */
@@ -121,8 +155,22 @@ async function runOrder(
   const workspace = p.execution.workspaceRef;
   if (deps.nowMs() >= p.execution.deadlineAtMs)
     return refuse(order, "deadline-passed", "the order's deadline has passed");
-  const snapFault = snapshotFault(order);
-  if (snapFault !== null) return refuse(order, "digest-mismatch", snapFault);
+  const snapshot = verifiedSnapshot(order);
+  if (snapshot.fault !== undefined)
+    return refuse(order, "digest-mismatch", snapshot.fault);
+  if (
+    order.kind === "review.respond" &&
+    order.payload.threadsInSnapshot === true
+  ) {
+    const threads = snapshotThreads(snapshot.bytes);
+    if (threads === null)
+      return refuse(
+        order,
+        "proposal-mismatch",
+        "the verified snapshot has no valid thread assignment",
+      );
+    order = { ...order, payload: { ...order.payload, threads } };
+  }
   const head = await headOf(workspace);
   if (head !== p.headSha)
     return refuse(
@@ -130,7 +178,28 @@ async function runOrder(
       "stale-revision",
       `the workspace is at ${head ?? "an unreadable head"}, not the order's ${p.headSha}`,
     );
+  const operations = await unconcludedGitOpMarker(120, { cwd: workspace });
+  const status = await gitOut(workspace, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+    "--ignore-submodules=none",
+  ]);
+  const index = await gitOut(workspace, ["ls-files", "-v", "-z"]);
+  if (
+    !operations.ok ||
+    operations.marker !== null ||
+    status !== "" ||
+    index === null ||
+    index.split("\0").some((entry) => /^[a-zS] /.test(entry))
+  )
+    return refuse(
+      order,
+      "stale-revision",
+      "the workspace must be readable and clean before running a round task",
+    );
   const outDir = join(deps.outputRoot, p.execution.outputDir);
+  mkdirSync(outDir, { recursive: true });
   const startedAtMs = deps.nowMs();
   const run = await runProcedure(order, workspace, outDir, deps);
   if ("refusal" in run) return refuse(order, run.code, run.refusal);

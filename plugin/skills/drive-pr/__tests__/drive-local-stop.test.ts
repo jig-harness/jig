@@ -50,6 +50,7 @@ describe("drive-local stop and records", () => {
     // Two rounds of work are recorded; the stop must leave the second unread.
     const forge = recordedForge(repo, [
       { mergeable: "CONFLICTING", failedChecks: [failing] },
+      {}, // Before pushing the conflict repair.
       { failedChecks: [failing] },
     ]);
     const ran: string[] = [];

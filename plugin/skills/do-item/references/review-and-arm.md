@@ -367,7 +367,10 @@ The review loop does not start itself. An unarmed PR waits on human memory,
 and most of the loop's calendar time is lost in exactly that seam. Arming is
 part of opening the PR.
 
-A level-1 pickup (a person runs `do-item` on work no dispatcher or hub
+If the issue carries an uncleared `hitl` checkpoint, use the print-only
+path in step 1 and stop after printing.
+
+With clearance or without a checkpoint, a level-1 pickup (a person runs `do-item` on work no dispatcher or hub
 manages) hands its PR to drive-pr's local loop instead of the steps below:
 `bun "<skill-dir>/../drive-pr/scripts/drive-local.ts" <PR>`, started the way
 step 2's `spawn` starts a command, its exit and log reported as step 3

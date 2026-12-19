@@ -15,6 +15,7 @@ import { isRecord } from "../../../../../shared/guards.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 import { fail } from "../cli.ts";
 import { ghCall, git } from "../proc.ts";
+import { newerClaim } from "../state/ledger.ts";
 import {
   readLedgerSnapshot,
   readLogin,
@@ -87,13 +88,54 @@ function classify(c: Record<string, unknown>): "pending" | FailedCheck | null {
   };
 }
 
+const CHECK_STATUS = new Set([
+  "COMPLETED",
+  "IN_PROGRESS",
+  "QUEUED",
+  "REQUESTED",
+  "WAITING",
+  "PENDING",
+]);
+const CHECK_OUTCOME = new Set([
+  ...FAILED,
+  "SUCCESS",
+  "NEUTRAL",
+  "SKIPPED",
+  "STALE",
+]);
+const CONTEXT_STATE = new Set([
+  "ERROR",
+  "EXPECTED",
+  "FAILURE",
+  "PENDING",
+  "SUCCESS",
+]);
+
+function validCheck(c: unknown): c is Record<string, unknown> {
+  if (!isRecord(c)) return false;
+  if (c.__typename === "CheckRun")
+    return (
+      typeof c.name === "string" &&
+      CHECK_STATUS.has(String(c.status)) &&
+      (c.status === "COMPLETED"
+        ? CHECK_OUTCOME.has(String(c.conclusion))
+        : c.conclusion === "")
+    );
+  return (
+    c.__typename === "StatusContext" &&
+    typeof c.context === "string" &&
+    CONTEXT_STATE.has(String(c.state))
+  );
+}
+
 function checksOf(rollup: unknown): {
   failed: FailedCheck[];
   pending: string[];
-} {
+} | null {
+  if (!Array.isArray(rollup) || !rollup.every(validCheck)) return null;
   const failed: FailedCheck[] = [];
   const pending: string[] = [];
-  for (const c of Array.isArray(rollup) ? rollup.filter(isRecord) : []) {
+  for (const c of rollup) {
     const kind = classify(c);
     if (kind === "pending")
       pending.push(String(c.name ?? c.context ?? "check").slice(0, 128));
@@ -122,6 +164,31 @@ function threadsOf(data: unknown): ReviewThread[] | string {
     return "the review-threads answer holds no threads";
   if (page.pageInfo?.hasNextPage !== false)
     return "the pull request has more than 100 review threads, which the loop does not page through";
+  for (const t of page.nodes) {
+    if (
+      !isRecord(t) ||
+      typeof t.isResolved !== "boolean" ||
+      typeof t.id !== "string"
+    )
+      return "the review-threads answer contains a malformed thread";
+    if (t.isResolved) continue;
+    if (
+      !isRecord(t.comments) ||
+      !Array.isArray(t.comments.nodes) ||
+      t.comments.nodes.length === 0 ||
+      t.comments.totalCount !== t.comments.nodes.length ||
+      !t.comments.nodes.every(
+        (c) =>
+          isRecord(c) &&
+          typeof c.body === "string" &&
+          typeof c.createdAt === "string" &&
+          Number.isFinite(parseMs(c.createdAt)) &&
+          (c.author === null ||
+            (isRecord(c.author) && typeof c.author.login === "string")),
+      )
+    )
+      return "an unresolved review thread has incomplete or malformed comments";
+  }
   return threadNodes(page.nodes);
 }
 
@@ -155,28 +222,35 @@ function viewOf(
   slug: string,
   pr: number,
   threads: ReviewThread[],
-): PrView {
+): ForgeRead {
   const checks = checksOf(view.statusCheckRollup);
+  if (checks === null)
+    return { ok: false, reason: "the check rollup is missing or malformed" };
   const state = String(view.state);
   const mergeable = String(view.mergeable);
   return {
-    // An unrecognised state reads as closed: the loop stops rather than acts.
-    state: STATES.has(state) ? (state as PrView["state"]) : "CLOSED",
-    repo: slug.toLowerCase(),
-    number: pr,
-    branch: String(view.headRefName),
-    headSha: String(view.headRefOid),
-    ...(typeof view.baseRefName === "string" && view.baseRefName !== ""
-      ? { baseBranch: view.baseRefName }
-      : {}),
-    baseSha: String(view.baseRefOid),
-    mergeable: MERGEABLE.has(mergeable) ? (mergeable as Mergeable) : "UNKNOWN",
-    failedChecks: checks.failed,
-    pendingChecks: checks.pending,
-    threads,
-    ...(typeof view.title === "string" && view.title !== ""
-      ? { title: view.title }
-      : {}),
+    ok: true,
+    view: {
+      // An unrecognised state reads as closed: the loop stops rather than acts.
+      state: STATES.has(state) ? (state as PrView["state"]) : "CLOSED",
+      repo: slug.toLowerCase(),
+      number: pr,
+      branch: String(view.headRefName),
+      headSha: String(view.headRefOid),
+      ...(typeof view.baseRefName === "string" && view.baseRefName !== ""
+        ? { baseBranch: view.baseRefName }
+        : {}),
+      baseSha: String(view.baseRefOid),
+      mergeable: MERGEABLE.has(mergeable)
+        ? (mergeable as Mergeable)
+        : "UNKNOWN",
+      failedChecks: checks.failed,
+      pendingChecks: checks.pending,
+      threads,
+      ...(typeof view.title === "string" && view.title !== ""
+        ? { title: view.title }
+        : {}),
+    },
   };
 }
 
@@ -190,6 +264,7 @@ export async function ghForge(): Promise<Forge> {
     fail(1, `drive-local.ts: gh repo view: ${r.stderrTail.trim()}`);
   const slug = r.stdout.trim();
   const [owner = "", name = ""] = slug.split("/");
+  const claimFloors = new Map<number, number>();
   let login: string | null | undefined;
   const me = async (): Promise<string | null> => {
     if (login === undefined) {
@@ -226,11 +301,16 @@ export async function ghForge(): Promise<Forge> {
       if (!threads.ok) return threads;
       const open = threadsOf(threads.value);
       if (typeof open === "string") return { ok: false, reason: open };
-      return { ok: true, view: viewOf(view.value, slug, pr, open) };
+      return viewOf(view.value, slug, pr, open);
     },
     async ledgerGeneration(pr) {
       const snapshot = await readLedgerSnapshot(String(pr), await me());
-      return typeof snapshot === "string" ? 0 : snapshot.maxGeneration;
+      if (typeof snapshot === "string") return 0;
+      claimFloors.set(
+        pr,
+        Math.max(0, ...snapshot.claims.map((claim) => claim.id)),
+      );
+      return snapshot.maxGeneration;
     },
     async push(workspace, branch, expectedHeadSha) {
       const ref = `refs/heads/${branch}`;
@@ -270,13 +350,34 @@ export async function ghForge(): Promise<Forge> {
       ]);
     },
     async writeLedger(pr, ledger) {
-      const w = await writeLedger(String(pr), await me(), (snapshot) => ({
-        ...ledger,
-        generation: snapshot.maxGeneration + 1,
-      }));
-      return w.kind === "failed"
-        ? { ok: false, reason: w.reason }
-        : { ok: true };
+      const floor = claimFloors.get(pr);
+      if (floor === undefined)
+        return {
+          ok: false,
+          reason: "the drive did not establish its initial ledger position",
+        };
+      const w = await writeLedger(String(pr), await me(), (snapshot) => {
+        if (newerClaim(snapshot.claims, floor, ledger.driver.clone) !== null)
+          return "a newer takeover claim owns the drive ledger";
+        const parsed = snapshot.canonical?.parsed;
+        if (parsed?.kind === "ledger") {
+          const previous = parsed.ledger.driver;
+          const same =
+            previous.clone === ledger.driver.clone &&
+            previous.actor === ledger.driver.actor &&
+            previous.started === ledger.driver.started;
+          if (
+            !same &&
+            (previous.state === "running" ||
+              snapshot.maxGeneration >= ledger.generation)
+          )
+            return "another acquisition owns the drive ledger";
+        }
+        return { ...ledger, generation: snapshot.maxGeneration + 1 };
+      });
+      return w.kind === "written"
+        ? { ok: true }
+        : { ok: false, reason: w.reason };
     },
   };
 }

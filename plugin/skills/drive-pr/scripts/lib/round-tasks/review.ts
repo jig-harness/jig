@@ -75,6 +75,8 @@ export function reviewProposal(
       refusal: `a reply names thread ${stray.threadId} at a revision the order did not assign`,
     };
   const byThread = new Map(draft.map((r) => [r.threadId, r]));
+  if (byThread.size !== draft.length)
+    return { refusal: `${REPLIES_DRAFT} holds duplicate thread replies` };
   const outcomes = order.payload.threads.map((t) => {
     const reply = byThread.get(t.threadId);
     const disposition =

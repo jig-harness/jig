@@ -37,11 +37,31 @@ describe("drive-local convergence", () => {
     const forge = recordedForge(repo, [
       // Round 1 sees all three problems; the conflict goes first.
       { mergeable: "CONFLICTING", failedChecks: [failing], threads: [thread] },
+      {}, // Before pushing the conflict repair.
       // Round 2: merged with the base, the check still fails.
       { failedChecks: [failing], threads: [thread] },
+      {}, // Before pushing the CI repair.
       // Round 3: the check reruns, then passes; the thread is still open.
       { pendingChecks: ["unit tests"], threads: [thread] },
       { threads: [thread] },
+      {}, // Before pushing the review fix.
+      { threads: [thread] }, // Before the reply.
+      {
+        threads: [
+          {
+            ...thread,
+            threadRevision: 2,
+            comments: [
+              ...thread.comments,
+              {
+                author: "driver",
+                body: "Done in the latest commit.",
+                createdAtMs: 2,
+              },
+            ],
+          },
+        ],
+      }, // Before resolution.
       // Nothing is left.
       {},
     ]);

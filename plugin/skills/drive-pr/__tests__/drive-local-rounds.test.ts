@@ -17,6 +17,7 @@ import { resolveActor } from "../scripts/lib/state/actor.ts";
 import { appendDirective } from "../scripts/lib/state/mailbox.ts";
 import {
   committingAgent,
+  configureFixtureIdentity,
   conflictingRepo,
   type FixtureRepo,
   gitIn,
@@ -80,6 +81,7 @@ function remoteOnlyBase(root: string): FixtureRepo {
     bare,
     ws,
   );
+  configureFixtureIdentity(ws);
   return { dir: ws, base: origin.base, head: origin.head };
 }
 
@@ -98,7 +100,7 @@ describe("drive-local rounds", () => {
     const { outcome } = await loopOn(
       root,
       repo,
-      [{ mergeable: "CONFLICTING", baseBranch: "main" }, {}],
+      [{ mergeable: "CONFLICTING", baseBranch: "main" }, {}, {}],
       committingAgent(ran),
     );
     expect(outcome.state).toBe("CONVERGED");
@@ -112,7 +114,7 @@ describe("drive-local rounds", () => {
     const { outcome } = await loopOn(
       root,
       repo,
-      // No base branch is named, so the fetch brings only the head.
+      // The forge did not name a base branch to fetch.
       [{ mergeable: "CONFLICTING" }, { mergeable: "CONFLICTING" }],
       committingAgent([]),
     );
@@ -142,7 +144,11 @@ describe("drive-local rounds", () => {
     const { outcome, forge } = await loopOn(
       root,
       repo,
-      [{ threads: [thread] }, { threads: [{ ...thread, threadRevision: 2 }] }],
+      [
+        { threads: [thread] },
+        { threads: [thread] },
+        { threads: [{ ...thread, threadRevision: 2 }] },
+      ],
       deferring,
     );
     expect(outcome.state).toBe("HITL_PARKED");
