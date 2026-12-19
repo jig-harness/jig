@@ -2943,11 +2943,15 @@ restarted has died and frees its slot.
 
 #### Moving from owner leases to standalone ownership
 
-Before enabling an upgraded dispatcher on a repository that used owner
-leases, drain old ticks and owner-only passes. Set `owner: true` on exactly
-one host per repository and `owner: false` on every other host. Clear any
-legacy `owner_release_proof` on the selected owner to enable standalone
-ownership.
+For a repository that used owner leases, stop or fence all old dispatch
+timers and owner-only launchers across its hosts before enabling standalone
+ownership. Keep them fenced throughout the upgrade. Wait for in-flight ticks
+and owner-only passes to finish and for the old owner lease to expire or be
+released. Standalone ownership does not check the old lease.
+
+Set `owner: true` on exactly one upgraded host per repository and
+`owner: false` on every other host. Clear any legacy
+`owner_release_proof` on the selected owner to enable standalone ownership.
 
 #### Host-local dispatch settings
 
