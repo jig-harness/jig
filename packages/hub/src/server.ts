@@ -35,6 +35,13 @@ import type {
 import { readHeaders } from "./server/wire.ts";
 
 export type { Failure, Outcome } from "./server/outcome.ts";
+export {
+  createSourceIntakeHandlers,
+  type IntegrationIdentity,
+  type IntegrationIntakeGrant,
+  type IntegrationSourceBinding,
+  type SourceIntakeOptions,
+} from "./server/intake.ts";
 export type {
   HostCredential,
   HostNonce,

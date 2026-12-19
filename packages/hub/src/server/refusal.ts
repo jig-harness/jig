@@ -9,12 +9,17 @@ const REFUSALS = {
   "signature-invalid": [401, "The request signature is invalid"],
   "nonce-reused": [401, "The request nonce has already been used"],
   "outside-scope": [403, "The caller lacks access to this operation"],
+  "grant-stale": [403, "The caller grant is no longer current"],
   "credential-suspended": [403, "The credential is suspended"],
   "instance-mismatch": [403, "The request is for another Hub instance"],
   "csrf-failed": [403, "The browser origin or synchronizer token is invalid"],
   "not-found": [404, "The route is unavailable on this listener"],
   "method-not-allowed": [405, "The route does not accept this method"],
   "stale-recovery-epoch": [409, "The request recovery epoch is not current"],
+  "stale-revision": [
+    409,
+    "The source revision conflicts with existing evidence",
+  ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [

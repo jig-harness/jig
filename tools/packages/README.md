@@ -237,6 +237,7 @@ still denies and records calls to bind a socket.
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
+| `integration-restart-fixture.ts` | Test process for interrupting and restarting the installed poller. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
