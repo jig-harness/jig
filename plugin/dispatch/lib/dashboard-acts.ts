@@ -87,13 +87,6 @@ import type {
   InboxSubmissionStatus,
 } from "./dashboard-relay-contract.ts";
 
-/** The paths the act route answers. */
-export const ACT_PATHS: ReadonlySet<string> = new Set([
-  "/acts",
-  "/act/plan",
-  "/act/send",
-]);
-
 /** How long a plan's nonce may be sent. */
 const NONCE_MS = 5 * 60_000;
 /** The most plans, and separately the most sends, that start in a rolling minute. */
@@ -109,18 +102,6 @@ export interface ActReply {
 export interface ActSettings {
   logins: readonly string[];
   front: string;
-}
-
-/** The act route's settings from the machine file; `null`, and no act route, when it does not turn acts on. */
-export function actSettings(
-  machine: {
-    dashboardActs: { logins: string[] } | null;
-    dashboardFront: string | null;
-  } | null,
-): ActSettings | null {
-  const acts = machine?.dashboardActs;
-  const front = machine?.dashboardFront;
-  return acts == null || front == null ? null : { logins: acts.logins, front };
 }
 
 /** `logins` are lower-cased; `front`'s origin is the one an act comes from. */

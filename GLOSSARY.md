@@ -982,6 +982,13 @@ make, use the entry's term instead.
   current and every required fact reaches its reader, every stored record
   kind is registered, no conflict is open and the regression cases hold.
   See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
+- <a id="independent-contract-case"></a>**Independent contract case** — a
+  black-box expectation for one protocol operation, written by hand from the
+  protocol and workflow documents rather than produced by the contract
+  generator: the request and caller, the expected reply, the state change and
+  the effects that must not happen. Because it shares nothing with the
+  generator, it can catch a mistake the generator repeats. See
+  [the hosted hub's contract cases](design/hub-contract-cases/README.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
@@ -3401,8 +3408,9 @@ make, use the entry's term instead.
   to it still to make, keeps its existing handling and is not reported as
   carried.
 - **Dispatch dashboard** — the page a person watches and steers the
-  execution line from, and the process that serves it. Today
-  `jig dispatch dashboard` serves one host's *dispatcher*: what is safe to
+  execution line from, and the process that serves it. Its
+  source and `jig dispatch dashboard` have left the `hub-1.0` branch; the
+  page showed one host's *dispatcher*: what is safe to
   merge, what waits on the person, what runs and what is queued. Planned:
   each *piece of work* on a card, a page per piece of work with its thread,
   and a chat with the *operator* that explains and drafts and never sends.
@@ -3438,10 +3446,8 @@ make, use the entry's term instead.
   in one place on every card of a view, and a tap anywhere on the card that
   is not a link, a button or a field.
 - **QR code** (quick response code) — a square barcode a phone camera can
-  scan to open an address. `jig dispatch dashboard --access` draws one of
-  the *dispatch dashboard*'s private, token-free front address
-  ([plugin/phone-access.md](plugin/phone-access.md)); scanning transfers the
-  address and does not authenticate the reader.
+  scan to open an address; scanning transfers the address and does not
+  authenticate the reader.
 - **Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the

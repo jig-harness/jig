@@ -64,7 +64,7 @@ export interface HealthAggregationInput {
 }
 
 /** Exact median of raw numeric samples; `null` when empty. */
-export function pooledMedian(values: readonly number[]): number | null {
+function pooledMedian(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const lo = sorted[(sorted.length - 1) >> 1] as number;

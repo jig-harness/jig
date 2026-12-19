@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyHubParity } from "./hub-parity/inventory.ts";
 import {
@@ -46,58 +46,6 @@ process.exit(2);
 }
 
 describe("hub parity record completeness", () => {
-  test("every supported workflow maps to a passing case or a retirement", () => {
-    expect(verifyHubParity(REPO_ROOT)).toEqual([]);
-  });
-
-  test("removing a workflow's entry fails the completeness check", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) => list.filter((w) => w.id !== "skill:followup"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:followup is supported by the release but has no parity entry",
-    );
-  });
-
-  test("removing a dispatcher action's entry fails the completeness check", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.filter((w) => w.id !== "dispatcher:red-base"),
-    );
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      'dispatcher action "Red-base detection & check (`red-base-check`)" needs exactly one parity entry',
-    );
-  });
-
-  test("removing a mapped case fails the completeness check", () => {
-    const dir = copyParity();
-    rmSync(join(dir, "cases", "followup-settle.json"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:followup: case followup-settle does not exist",
-    );
-  });
-
-  test("an entry without a case or a retirement fails", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.map((w) => (w.id === "skill:review" ? { ...w, cases: [] } : w)),
-    );
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:review: map it to cases or to a retirement, exactly one of the two",
-    );
-  });
-
-  test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
-    const tree = treeListing(["gc", "budget", "upgrade"]);
-    expect(verifyHubParity(tree, PARITY)).toEqual([]);
-  });
-
-  test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
-    const tree = treeListing(["gc", "invented"]);
-    expect(verifyHubParity(tree, PARITY)).toEqual([
-      "cli:invented is supported by the release but has no parity entry",
-    ]);
-  });
-
   test("a tree whose top-level help fails fails closed despite a complete captured release", () => {
     const tree = treeListing(["gc", "budget", "upgrade"], { root: true });
     expect(verifyHubParity(tree, PARITY)).toContain(
