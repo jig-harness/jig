@@ -209,6 +209,19 @@ describe("memory budget", () => {
     });
   });
 
+  test("refuses every reservation when capacity is not a usable number", async () => {
+    for (const capacity of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
+      const budget = createMemoryBudget({ capacity });
+      const refused = await budget.reserve(attempt(1));
+      expect(refused.ok ? "" : refused.failure).toEqual({
+        code: "budget-unavailable",
+        resetAtMs: null,
+      });
+      expect(budget.charged()).toBe(0);
+      expect(budget.ledger()).toHaveLength(0);
+    }
+  });
+
   test("keeps only a bounded record of settled reservations and a running balance", async () => {
     const budget = createMemoryBudget({
       capacity: 10,
@@ -443,6 +456,27 @@ describe("memory budget", () => {
     for (const id of reserved) await budget.settle(id, { sent: true });
     expect(budget.ledger().length).toBeLessThanOrEqual(2);
     expect(budget.charged()).toBe(4);
+  });
+
+  test("keeps zero-cost reservations within the bounded record", async () => {
+    const budget = createMemoryBudget({
+      capacity: 10,
+      maxRetainedReservations: 2,
+    });
+    const requests = [attempt(0), attempt(0), attempt(0)];
+    const reserved: string[] = [];
+    for (const request of requests) {
+      const result = await budget.reserve(request);
+      if (!result.ok) throw new Error("the fixture budget must reserve");
+      reserved.push(result.value.id);
+    }
+    expect(budget.ledger()).toHaveLength(2);
+    expect(budget.charged()).toBe(0);
+    const evicted = await budget.settle(reserved[0] ?? "", { sent: true });
+    expect(evicted.ok ? "" : evicted.failure.code).toBe("reservation-unknown");
+    const kept = await budget.settle(reserved[2] ?? "", { sent: false });
+    expect(kept.ok && kept.value.firstSettlement).toBe(true);
+    expect(budget.charged()).toBe(0);
   });
 
   test("a sent settlement keeps the charge once, however often it is reported", async () => {

@@ -3,7 +3,9 @@
 // settlement keeps the charge when a request left the process (or might have) and refunds
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
-// that wall time, and only a bounded number of settled reservations keep their record.
+// that wall time, and only a bounded number of settled or zero-cost reservations keep
+// their record; a capacity that is not a non-negative safe integer refuses every
+// reservation rather than admitting them unchecked.
 // The bounded ledger is the only request-identity record: an identity with no
 // retained reservation is unknown, so `settleRequest` settles nothing and reports
 // `reservation-unknown` instead of charging or acknowledging it, a reconciliation
@@ -93,14 +95,19 @@ export function createMemoryBudget(options: {
     resetAtMs = undefined;
   }
 
-  /** Keep at most `retained` settled reservations; unsettled ones stay until they settle. */
+  /**
+   * Keep at most `retained` settled or zero-cost reservations; a charged
+   * reservation still waiting to settle stays until it settles, and the
+   * validated capacity bounds how many of those there are.
+   */
   function trim(): void {
     if (entries.size <= retained) return;
     for (const [id, entry] of entries) {
       if (entries.size <= retained) break;
-      if (entry.state === "reserved") continue;
+      if (entry.state === "reserved" && entry.cost > 0) continue;
       entries.delete(id);
       byRequest.delete(entry.requestId);
+      counted.delete(id);
     }
   }
 
@@ -135,6 +142,10 @@ export function createMemoryBudget(options: {
     ledger: () => [...entries.values()],
     reserve(request) {
       refill();
+      if (!Number.isSafeInteger(options.capacity) || options.capacity < 0)
+        return Promise.resolve(
+          failed("budget-unavailable", { resetAtMs: nextReset() }),
+        );
       if (
         typeof request.requestId !== "string" ||
         request.requestId.length === 0 ||
