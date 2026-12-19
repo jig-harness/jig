@@ -27,6 +27,10 @@ polling schedule. Supply these options for each call.
   reads, elapsed time and source spend allowed in one call. The poller
   charges the declared read ceiling for every attempted read. The checkpoint
   retains the last read admission time across calls and restarts.
+- Optional `onDiagnostic` with a synchronous callback for local troubleshooting.
+  The callback receives the original exception or validation detail, which
+  can contain private paths or source data. The poll result carries status
+  and progress.
 
 An observation reader returns one typed batch and a durable next cursor.
 A terminal page can be empty, in which case the poller keeps its acknowledged

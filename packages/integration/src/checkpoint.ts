@@ -16,7 +16,9 @@ import {
   type InventoryBoundary,
   type InventoryPayload,
   isIntakeRequest,
+  type PollDiagnosticHandler,
   PollStopped,
+  reportDiagnostic,
 } from "./intake.ts";
 
 export type Cursor = string | null;
@@ -133,41 +135,116 @@ function validCheckpoint(value: unknown, target: string): value is Checkpoint {
   );
 }
 
-export function loadCheckpoint(path: string, target: string): Checkpoint {
-  let fd: number;
+function closeFile(fd: number): PollStopped | undefined {
   try {
-    fd = openSync(
-      path,
-      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-    );
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return {
-        version: 1,
-        target,
-        cursor: null,
-        incomplete: false,
-        gapInProgress: false,
-      };
-    throw new PollStopped("checkpoint-unavailable");
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxCheckpointBytes)
-      throw new PollStopped("invalid-checkpoint");
-    const value: unknown = JSON.parse(readFileSync(fd, "utf8"));
-    if (!validCheckpoint(value, target))
-      throw new PollStopped("invalid-checkpoint");
-    return value;
-  } catch {
-    throw new PollStopped("invalid-checkpoint");
-  } finally {
     closeSync(fd);
+    return undefined;
+  } catch (cause) {
+    return new PollStopped("checkpoint-unavailable", {
+      operation: "checkpoint-close",
+      cause,
+    });
   }
 }
 
+function useFile<T>(
+  fd: number,
+  diagnostic: PollDiagnosticHandler | undefined,
+  use: (fd: number) => T,
+): T {
+  let result: T;
+  try {
+    result = use(fd);
+  } catch (cause) {
+    const failure = closeFile(fd);
+    if (failure) reportDiagnostic(diagnostic, failure);
+    throw cause;
+  }
+  const failure = closeFile(fd);
+  if (failure) throw failure;
+  return result;
+}
+
+function openCheckpoint(path: string): number | undefined {
+  try {
+    return openSync(
+      path,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    );
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return undefined;
+    throw new PollStopped("checkpoint-unavailable", {
+      operation: "checkpoint-open",
+      cause,
+    });
+  }
+}
+
+function readCheckpoint(
+  fd: number,
+  diagnostic: PollDiagnosticHandler | undefined,
+): string {
+  try {
+    return useFile(fd, diagnostic, (file) => {
+      const stat = fstatSync(file);
+      if (!stat.isFile() || stat.size > maxCheckpointBytes)
+        throw new PollStopped("invalid-checkpoint", {
+          operation: "checkpoint-validate",
+          cause: "The checkpoint must be a regular file of at most 2 MiB",
+        });
+      return readFileSync(file, "utf8");
+    });
+  } catch (cause) {
+    if (cause instanceof PollStopped) throw cause;
+    throw new PollStopped("checkpoint-unavailable", {
+      operation: "checkpoint-read",
+      cause,
+    });
+  }
+}
+
+function parseCheckpoint(text: string, target: string): Checkpoint {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (cause) {
+    throw new PollStopped("invalid-checkpoint", {
+      operation: "checkpoint-parse",
+      cause,
+    });
+  }
+  if (!validCheckpoint(value, target))
+    throw new PollStopped("invalid-checkpoint", {
+      operation: "checkpoint-validate",
+      cause: "The checkpoint does not match the target or its required fields",
+    });
+  return value;
+}
+
+export function loadCheckpoint(
+  path: string,
+  target: string,
+  diagnostic: PollDiagnosticHandler | undefined,
+): Checkpoint {
+  const fd = openCheckpoint(path);
+  if (fd === undefined)
+    return {
+      version: 1,
+      target,
+      cursor: null,
+      incomplete: false,
+      gapInProgress: false,
+    };
+  return parseCheckpoint(readCheckpoint(fd, diagnostic), target);
+}
+
 /** Write and flush the replacement before changing the directory entry. */
-export function saveCheckpoint(path: string, state: Checkpoint): void {
+export function saveCheckpoint(
+  path: string,
+  state: Checkpoint,
+  diagnostic: PollDiagnosticHandler | undefined,
+): void {
   const parent = dirname(path);
   const temporary = join(
     parent,
@@ -177,30 +254,34 @@ export function saveCheckpoint(path: string, state: Checkpoint): void {
   try {
     const fd = openSync(temporary, "wx", 0o600);
     temporaryExists = true;
-    try {
-      writeFileSync(fd, JSON.stringify(state));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    useFile(fd, diagnostic, (file) => {
+      writeFileSync(file, JSON.stringify(state));
+      fsyncSync(file);
+    });
     renameSync(temporary, path);
     temporaryExists = false;
     if (process.platform !== "win32") {
       const dir = openSync(parent, "r");
-      try {
-        fsyncSync(dir);
-      } finally {
-        closeSync(dir);
-      }
+      useFile(dir, diagnostic, fsyncSync);
     }
-  } catch {
-    throw new PollStopped("checkpoint-unavailable");
+  } catch (cause) {
+    if (cause instanceof PollStopped) throw cause;
+    throw new PollStopped("checkpoint-unavailable", {
+      operation: "checkpoint-write",
+      cause,
+    });
   } finally {
     if (temporaryExists) {
       try {
         rmSync(temporary, { force: true });
-      } catch {
-        // The atomic replacement failed. This private temporary file may remain.
+      } catch (cause) {
+        reportDiagnostic(
+          diagnostic,
+          new PollStopped("checkpoint-unavailable", {
+            operation: "checkpoint-cleanup",
+            cause,
+          }),
+        );
       }
     }
   }

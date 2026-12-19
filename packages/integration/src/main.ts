@@ -14,6 +14,8 @@ export type {
 export type {
   IntakeTransport,
   InventoryBoundary,
+  PollDiagnostic,
+  PollDiagnosticHandler,
   PollStatus,
 } from "./intake.ts";
 

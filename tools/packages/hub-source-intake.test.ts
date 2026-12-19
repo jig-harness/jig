@@ -108,6 +108,7 @@ type ResponseMessage = { status: number; body: string };
 async function withIntake(
   run: (fixture: IntakeFixture) => Promise<void>,
   readGrant: SourceIntakeOptions["readGrant"] = () => grant,
+  now: () => number = () => CLOCK_MS,
 ) {
   using f = fixture();
   const instance = {
@@ -128,7 +129,6 @@ async function withIntake(
   const connector = generateKeyPairSync("ed25519");
   const hubKey = generateKeyPairSync("ed25519");
   const nonces = new Set<string>();
-  const now = () => CLOCK_MS;
   const unexpected: Record<string, () => never> = {};
   for (const name of Object.keys(host.routes)) {
     if (name === "work.claim" || name.startsWith("effect."))
@@ -465,6 +465,73 @@ test("rechecks the grant in the deciding transaction", async () => {
       return ++lookups === 1 ? grant : { ...grant, revision: 2 };
     },
   );
+});
+
+test.each([
+  {
+    name: "grant expiry",
+    elapsedMs: 100,
+    expiresAtMs: CLOCK_MS + 100,
+    status: 403,
+    code: "grant-stale",
+  },
+  {
+    name: "request deadline",
+    elapsedMs: 5_000,
+    expiresAtMs: grant.expiresAtMs,
+    status: 504,
+    code: "deadline-passed",
+  },
+])(
+  "rolls back the intake batch on $name at commit",
+  async ({ elapsedMs, expiresAtMs, status, code }) => {
+    let time = CLOCK_MS;
+    let lookups = 0;
+    await withIntake(
+      async ({ db, report }) => {
+        refused(
+          await report({
+            kind: "tracker.observed",
+            observations: [tracker, { ...tracker, itemId: "second" }],
+          }),
+          status,
+          code,
+        );
+        expect(lookups).toBe(3);
+        expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+        expect(db.query("SELECT * FROM source_fence").all()).toEqual([]);
+        expect(db.query("SELECT * FROM invalidation").all()).toEqual([]);
+        expect(
+          db.query("SELECT * FROM partition_head WHERE applied_seq <> 0").all(),
+        ).toEqual([]);
+      },
+      () => {
+        // Initial admission and entry to the transaction both see a live grant.
+        if (++lookups === 3) time += elapsedMs;
+        return { ...grant, expiresAtMs };
+      },
+      () => time,
+    );
+  },
+);
+
+test("treats a corrupt persisted watermark as a Hub defect and rolls back", async () => {
+  await withIntake(async ({ db, report }) => {
+    db.exec(`
+      CREATE TRIGGER corrupt_watermark AFTER INSERT ON source_fence
+      BEGIN
+        UPDATE source_fence SET latest=0 WHERE p=NEW.p AND target=NEW.target;
+      END
+    `);
+    refused(
+      await report({ kind: "tracker.observed", observations: [tracker] }),
+      500,
+      "internal-defect",
+    );
+    expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+    expect(db.query("SELECT * FROM source_fence").all()).toEqual([]);
+    expect(db.query("SELECT * FROM invalidation").all()).toEqual([]);
+  });
 });
 
 test("refuses ambiguous tracker scopes and ungranted tracker fact families", async () => {

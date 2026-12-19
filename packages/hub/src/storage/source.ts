@@ -17,6 +17,7 @@ import {
   type Queries,
   refuse,
   safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -148,8 +149,10 @@ function addInvalidation(
     tx,
     sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
   );
-  const previous = prior ? safeInteger(prior.latest, "source_fence.latest") : 0;
-  const watermark = safeInteger(previous + 1, "next source watermark", 1);
+  const previous = prior
+    ? storedInteger(prior.latest, "source_fence.latest", 1)
+    : 0;
+  const watermark = storedInteger(previous + 1, "next source watermark", 1);
   tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
     ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
   tx.run(

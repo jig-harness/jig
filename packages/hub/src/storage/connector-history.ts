@@ -4,7 +4,7 @@ import type {
   WorkflowTransition,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, safeInteger } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 
 function validEvents(
@@ -69,7 +69,7 @@ export function recordConnectorTrackerHistory(
     );
     if (previous) {
       if (previous.kind !== event.eventKind) return false;
-      const revision = safeInteger(previous.revision, "delivery revision", 1);
+      const revision = storedInteger(previous.revision, "delivery revision", 1);
       if (revision === event.revision && previous.body !== body) return false;
       if (revision >= event.revision) return true;
     }

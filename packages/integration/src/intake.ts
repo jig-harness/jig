@@ -41,12 +41,51 @@ export type PollStatus =
   | "invalid-reply"
   | "local-contention";
 
+export interface PollDiagnostic {
+  code: PollStatus;
+  operation:
+    | "checkpoint-open"
+    | "checkpoint-read"
+    | "checkpoint-parse"
+    | "checkpoint-validate"
+    | "checkpoint-write"
+    | "checkpoint-close"
+    | "checkpoint-cleanup"
+    | "source-read"
+    | "read-pace"
+    | "hub-send"
+    | "request-validation"
+    | "reply-validation"
+    | "hub-refusal";
+  cause: unknown;
+}
+
+export type PollDiagnosticHandler = (diagnostic: PollDiagnostic) => undefined;
+
 export class PollStopped extends Error {
   readonly code: PollStatus;
+  readonly operation: PollDiagnostic["operation"] | undefined;
 
-  constructor(code: PollStatus) {
-    super(code);
+  constructor(code: PollStatus, detail?: Omit<PollDiagnostic, "code">) {
+    super(code, detail && { cause: detail.cause });
     this.code = code;
+    this.operation = detail?.operation;
+  }
+}
+
+export function reportDiagnostic(
+  handler: PollDiagnosticHandler | undefined,
+  failure: PollStopped,
+): void {
+  if (!handler || failure.operation === undefined) return;
+  try {
+    handler({
+      code: failure.code,
+      operation: failure.operation,
+      cause: failure.cause,
+    });
+  } catch {
+    // Preserve the polling outcome if the diagnostic callback fails.
   }
 }
 
@@ -77,7 +116,11 @@ export function checkRequest(request: IntakeRequest): void {
     peer,
     endpoint,
   );
-  if (!written.ok) throw new PollStopped("invalid-request");
+  if (!written.ok)
+    throw new PollStopped("invalid-request", {
+      operation: "request-validation",
+      cause: written.reason,
+    });
   const maxBytes = (request.kind === "ci.observed" ? 256 : 1024) * kibibyte;
   if (Buffer.byteLength(written.wire.body) > maxBytes)
     throw new PollStopped("payload-too-large");
@@ -86,20 +129,23 @@ export function checkRequest(request: IntakeRequest): void {
 /** Bound the caller's wait and pass cancellation through to the adapter. */
 export async function bounded<T>(
   signal: AbortSignal,
+  operation: PollDiagnostic["operation"],
   call: () => Promise<T>,
 ): Promise<T> {
-  if (signal.aborted) throw new PollStopped("deadline-passed");
+  const interrupted = () =>
+    new PollStopped("deadline-passed", { operation, cause: signal.reason });
+  if (signal.aborted) throw interrupted();
   let onAbort: () => void = () => undefined;
   const stopped = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new PollStopped("deadline-passed"));
+    onAbort = () => reject(interrupted());
     signal.addEventListener("abort", onAbort, { once: true });
   });
   try {
     return await Promise.race([call(), stopped]);
-  } catch (error) {
-    if (error instanceof PollStopped) throw error;
-    if (signal.aborted) throw new PollStopped("deadline-passed");
-    throw new PollStopped("dependency-unavailable");
+  } catch (cause) {
+    if (cause instanceof PollStopped) throw cause;
+    const code = signal.aborted ? "deadline-passed" : "dependency-unavailable";
+    throw new PollStopped(code, { operation, cause });
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
@@ -119,7 +165,17 @@ function checkObservationReceipt(
     message.payload.acceptedCount + message.payload.ignoredStaleCount !==
       request.payload.observations.length
   )
-    throw new PollStopped("invalid-reply");
+    throw new PollStopped("invalid-reply", {
+      operation: "reply-validation",
+      cause: "The receipt does not account for each submitted observation",
+    });
+}
+
+function badReply(cause: string): PollStopped {
+  return new PollStopped("invalid-reply", {
+    operation: "reply-validation",
+    cause,
+  });
 }
 
 export async function sendRequest(
@@ -137,20 +193,26 @@ export async function sendRequest(
     async (wire) => {
       const answer = await send(wire, signal);
       if (Buffer.byteLength(answer) > 256 * kibibyte)
-        throw new PollStopped("invalid-reply");
+        throw badReply("The reply body exceeds 256 KiB");
       return answer;
     },
     endpoint,
   );
-  const reply = await bounded(signal, () => client.call(request.kind, request));
-  if (!reply.ok) throw new PollStopped("invalid-reply");
+  const reply = await bounded(signal, "hub-send", () =>
+    client.call(request.kind, request),
+  );
+  if (!reply.ok) throw badReply(reply.reason);
   const message = reply.message;
   if (message.kind === "error") {
     if (message.replyTo !== undefined && message.replyTo !== request.id)
-      throw new PollStopped("invalid-reply");
-    throw new PollStopped(message.payload.code);
+      throw badReply("The refusal does not match the request");
+    throw new PollStopped(message.payload.code, {
+      operation: "hub-refusal",
+      cause: message.payload.reason,
+    });
   }
-  if (message.replyTo !== request.id) throw new PollStopped("invalid-reply");
+  if (message.replyTo !== request.id)
+    throw badReply("The acknowledgement does not match the request");
   checkObservationReceipt(request, message);
   return message;
 }

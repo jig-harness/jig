@@ -78,6 +78,23 @@ export function safeInteger(
   return number;
 }
 
+/** An invalid persisted number is a storage defect, independent of the request. */
+export function storedInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  try {
+    return safeInteger(value, field, minimum);
+  } catch (cause) {
+    throw new HubStorageError(
+      "invalid-database",
+      `invalid stored Hub integer: ${field}`,
+      { cause },
+    );
+  }
+}
+
 export function isIdentifier(value: unknown): value is string {
   return (
     typeof value === "string" &&

@@ -269,7 +269,7 @@ function refuseStorageOutcome(failure: StorageFailure): never {
     case "revision-conflict":
       throw new RequestRefusal("stale-revision");
     case "busy":
-      throw new RequestRefusal("hub-busy");
+      throw new RequestRefusal("hub-busy", undefined, failure.cause);
     default:
       throw new RequestRefusal("recovery-paused");
   }

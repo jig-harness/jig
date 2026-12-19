@@ -2,13 +2,14 @@ import type { IntakeAcceptedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
 import { recordConnectorTrackerHistory } from "./connector-history.ts";
+import { recordApprovalSlice } from "./connector-snapshots.ts";
 import {
   changed,
   first,
   HubStorageError,
   type Mutate,
   type Queries,
-  safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -19,6 +20,22 @@ import {
 
 type EvidenceAssignments =
   IntakeAcceptedReply["payload"]["assignedEvidenceRevisions"];
+
+interface BatchMember {
+  readonly input: SourceObservation;
+  readonly partition: string;
+  readonly target: string;
+}
+
+function batchMember(input: SourceObservation): BatchMember {
+  if (input.trust !== "connector")
+    throw new HubStorageError(
+      "invalid-input",
+      "expected connector observation",
+    );
+  const { partition, target } = sourceKeys(input);
+  return { input, partition, target };
+}
 
 function subjectId(source: SourceObservation): string {
   switch (source.kind) {
@@ -31,20 +48,41 @@ function subjectId(source: SourceObservation): string {
   }
 }
 
+function retainApprovalPage(
+  tx: Queries,
+  { partition, input }: BatchMember,
+): boolean {
+  return (
+    input.kind === "forge" &&
+    input.observation.approvalEvidence?.historySnapshot !== undefined &&
+    recordApprovalSlice(tx, partition, input.observation, input.repositoryId)
+  );
+}
+
+function recordObservationHistory(
+  tx: Queries,
+  { input, partition }: BatchMember,
+): boolean {
+  switch (input.kind) {
+    case "forge":
+      return (
+        input.observation.approvalEvidence?.historySnapshot !== undefined ||
+        recordConnectorApprovals(tx, partition, input.observation)
+      );
+    case "tracker":
+      return recordConnectorTrackerHistory(tx, partition, input.observation);
+    case "ci":
+      return true;
+  }
+}
+
 function recordHistoryAndReadRevision(
   tx: Queries,
-  partition: string,
-  input: SourceObservation,
+  member: BatchMember,
 ): EvidenceAssignments[number] {
-  const validHistory =
-    input.kind === "forge"
-      ? recordConnectorApprovals(tx, partition, input.observation)
-      : input.kind !== "tracker" ||
-        recordConnectorTrackerHistory(tx, partition, input.observation);
-  if (!validHistory)
+  if (!recordObservationHistory(tx, member))
     throw new HubStorageError("invalid-input", "invalid connector history");
-
-  const { target } = sourceKeys(input);
+  const { input, partition, target } = member;
   const fence = first<{ latest: bigint }>(
     tx,
     sql`
@@ -58,14 +96,14 @@ function recordHistoryAndReadRevision(
     );
   return {
     subjectId: subjectId(input),
-    evidenceRevision: safeInteger(fence.latest, "source evidence revision", 1),
+    evidenceRevision: storedInteger(fence.latest, "source_fence.latest", 1),
   };
 }
 
 function applyObservations(
   tx: Queries,
   partition: string,
-  observations: readonly SourceObservation[],
+  members: readonly BatchMember[],
   assignments: EvidenceAssignments,
 ) {
   const source = sourceOperations(tx, (candidate, locks, decide) => {
@@ -73,18 +111,15 @@ function applyObservations(
       throw new HubStorageError("invalid-input", "mixed source partitions");
     return decide(tx);
   });
-  for (const input of observations) {
-    if (input.trust !== "connector")
-      throw new HubStorageError(
-        "invalid-input",
-        "expected connector observation",
-      );
-    const decision = source.recordSourceObservation(input);
+  let retainedPage = false;
+  for (const member of members) {
+    if (retainApprovalPage(tx, member)) retainedPage = true;
+    const decision = source.recordSourceObservation(member.input);
     if (!decision.ok) return decision;
     if (decision.changed)
-      assignments.push(recordHistoryAndReadRevision(tx, partition, input));
+      assignments.push(recordHistoryAndReadRevision(tx, member));
   }
-  return assignments.length === 0 ? unchanged : changed;
+  return retainedPage || assignments.length > 0 ? changed : unchanged;
 }
 
 const invalidInput = { ok: false, code: "invalid-input" } as const;
@@ -96,19 +131,25 @@ export function sourceBatchOperations(mutate: Mutate) {
       observations: readonly SourceObservation[],
       checkGrant: () => void,
     ) {
-      const firstInput = observations[0];
-      if (!firstInput) return invalidInput;
       try {
-        const { partition } = sourceKeys(firstInput);
+        const members = observations.map(batchMember);
+        const partition = members[0]?.partition;
+        if (
+          !partition ||
+          members.some((member) => member.partition !== partition)
+        )
+          return invalidInput;
         const assignedEvidenceRevisions: EvidenceAssignments = [];
         const result = mutate(partition, ["directory"], (tx) => {
           checkGrant();
-          return applyObservations(
+          const decision = applyObservations(
             tx,
             partition,
-            observations,
+            members,
             assignedEvidenceRevisions,
           );
+          if (decision.ok) checkGrant();
+          return decision;
         });
         if (!result.ok) return result;
         const acceptedCount = assignedEvidenceRevisions.length;

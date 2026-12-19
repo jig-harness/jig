@@ -15,8 +15,10 @@ import {
   type InventoryBoundary,
   type InventoryPayload,
   type IntakeTransport,
+  type PollDiagnosticHandler,
   PollStopped,
   type PollStatus,
+  reportDiagnostic,
   sendRequest,
 } from "./intake.ts";
 import {
@@ -44,6 +46,8 @@ export interface PollOptions {
   /** Send through the caller's governed, authenticated Hub transport. */
   send: IntakeTransport;
   signal?: AbortSignal;
+  /** Synchronous callback for private local diagnostics. */
+  onDiagnostic?: PollDiagnosticHandler;
 }
 
 export interface PollResult {
@@ -199,6 +203,15 @@ function checkpointMatches(
   );
 }
 
+function reportFailure(
+  error: unknown,
+  diagnostic: PollDiagnosticHandler | undefined,
+): PollStatus {
+  if (!(error instanceof PollStopped)) throw error;
+  reportDiagnostic(diagnostic, error);
+  return error.code;
+}
+
 /** One bounded polling run. Each checkpoint belongs to a single source reader. */
 export async function poll(options: PollOptions): Promise<PollResult> {
   const { limits, source } = options;
@@ -214,8 +227,12 @@ export async function poll(options: PollOptions): Promise<PollResult> {
   try {
     const absolute = resolve(options.checkpointPath);
     path = join(realpathSync(dirname(absolute)), basename(absolute));
-  } catch {
-    return { ...initial, status: "checkpoint-unavailable" };
+  } catch (cause) {
+    const failure = new PollStopped("checkpoint-unavailable", {
+      operation: "checkpoint-open",
+      cause,
+    });
+    return { ...initial, status: reportFailure(failure, options.onDiagnostic) };
   }
   if (active.has(path)) return { ...initial, status: "local-contention" };
   active.add(path);
@@ -228,8 +245,7 @@ export async function poll(options: PollOptions): Promise<PollResult> {
   try {
     return await pollPages(options, path, deadline, deadlineAt);
   } catch (error) {
-    if (!(error instanceof PollStopped)) throw error;
-    return { ...initial, status: error.code };
+    return { ...initial, status: reportFailure(error, options.onDiagnostic) };
   } finally {
     clearTimeout(timer);
     active.delete(path);
@@ -237,7 +253,7 @@ export async function poll(options: PollOptions): Promise<PollResult> {
 }
 
 async function pollPages(
-  { target, limits, source, send }: PollOptions,
+  { target, limits, source, send, onDiagnostic }: PollOptions,
   path: string,
   deadline: AbortSignal,
   deadlineAt: number,
@@ -250,16 +266,20 @@ async function pollPages(
     target.factFamily,
     source.kind,
   ]);
-  let state = loadCheckpoint(path, key);
+  let state = loadCheckpoint(path, key, onDiagnostic);
   if (!checkpointMatches(state, target, source))
-    throw new PollStopped("invalid-checkpoint");
+    throw new PollStopped("invalid-checkpoint", {
+      operation: "checkpoint-validate",
+      cause:
+        "The stored page or scan does not match the checkpoint scope and position",
+    });
   let pages = 0;
   let reads = 0;
   let spend = 0;
   let lastReadElapsedMs: number | undefined;
 
   function save(next: Checkpoint): void {
-    saveCheckpoint(path, next);
+    saveCheckpoint(path, next, onDiagnostic);
     state = next;
   }
 
@@ -309,7 +329,11 @@ async function pollPages(
         response.kind !== "intake.inventory.boundary" ||
         !boundaryMatches(response.payload, target)
       )
-        throw new PollStopped("invalid-reply");
+        throw new PollStopped("invalid-reply", {
+          operation: "reply-validation",
+          cause:
+            "The inventory boundary does not match the target or its time window",
+        });
       if (response.payload.expiresAtMs <= wallMs())
         throw new PollStopped("scan-boundary-expired");
       save({
@@ -354,7 +378,9 @@ async function pollPages(
     reads += 1;
     spend += source.readCost;
     if (source.kind === "observations") {
-      const observed = await bounded(deadline, () => source.readPage(context));
+      const observed = await bounded(deadline, "source-read", () =>
+        source.readPage(context),
+      );
       const page = observationPage(observed, context, target);
       if (!page) return progress({ ...state }, true, observed.gap ?? false);
       preparePending(page);
@@ -362,7 +388,7 @@ async function pollPages(
     }
 
     if (!scan) throw new PollStopped("invalid-checkpoint");
-    const inventory = await bounded(deadline, () =>
+    const inventory = await bounded(deadline, "source-read", () =>
       source.readPage({
         ...context,
         pageSeq: scan.pageSeq,
@@ -385,7 +411,7 @@ async function pollPages(
     const pause = Math.max(savedPause, elapsedPause);
     if (pause >= deadlineAt - performance.now()) return result("rate-limited");
     if (pause > 0) {
-      await bounded(deadline, () =>
+      await bounded(deadline, "read-pace", () =>
         wait(pause, undefined, { signal: deadline }),
       );
       return undefined;
@@ -416,10 +442,18 @@ async function pollPages(
     }
     return result("page-limit");
   } catch (error) {
-    if (!(error instanceof PollStopped)) throw error;
-    if (error.code === "scan-boundary-expired" && source.kind === "inventory") {
-      save({ ...withoutScan(state), incomplete: true, lastGapAtMs: wallMs() });
+    const status = reportFailure(error, onDiagnostic);
+    if (status === "scan-boundary-expired" && source.kind === "inventory") {
+      try {
+        save({
+          ...withoutScan(state),
+          incomplete: true,
+          lastGapAtMs: wallMs(),
+        });
+      } catch (clearError) {
+        return result(reportFailure(clearError, onDiagnostic));
+      }
     }
-    return result(error.code);
+    return result(status);
   }
 }

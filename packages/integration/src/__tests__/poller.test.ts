@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,7 +14,7 @@ import type {
   IntakeInventorySubmitRequest,
   TrackerObservedRequest,
 } from "@jig/protocol/contract";
-import { poll, type PollOptions } from "../main.ts";
+import { poll, type PollDiagnostic, type PollOptions } from "../main.ts";
 
 const peer = { versions: [1] };
 const target = {
@@ -111,6 +111,162 @@ async function fixture(use: (options: PollOptions) => Promise<void>) {
 }
 
 describe("private reporting poller", () => {
+  test.each(["source-read", "hub-send"] as const)(
+    "keeps the original %s failure in private diagnostics",
+    async (operation) => {
+      await fixture(async (options) => {
+        const cause = new Error("private adapter detail");
+        const fail = async () => {
+          throw cause;
+        };
+        const diagnostics: PollDiagnostic[] = [];
+        const outcome = await poll({
+          ...options,
+          ...(operation === "source-read"
+            ? {
+                source: {
+                  kind: "observations",
+                  readCost: 2,
+                  readPage: fail,
+                } as const,
+              }
+            : { send: fail }),
+          onDiagnostic(diagnostic) {
+            diagnostics.push(diagnostic);
+          },
+        });
+        expect(outcome).toMatchObject({
+          status: "dependency-unavailable",
+          pages: 0,
+          reads: 1,
+        });
+        expect(JSON.stringify(outcome)).not.toContain(cause.message);
+        expect(diagnostics).toEqual([
+          { code: "dependency-unavailable", operation, cause },
+        ]);
+        expect(diagnostics[0]?.cause).toBe(cause);
+      });
+    },
+  );
+
+  test("distinguishes malformed checkpoint JSON from filesystem errors", async () => {
+    await fixture(async (options) => {
+      const diagnostics: unknown[] = [];
+      const scoped: PollOptions = {
+        ...options,
+        onDiagnostic(diagnostic) {
+          diagnostics.push(diagnostic);
+        },
+      };
+      await writeFile(options.checkpointPath, "{broken");
+      expect(await poll(scoped)).toMatchObject({
+        status: "invalid-checkpoint",
+        reads: 0,
+      });
+      expect(diagnostics).toEqual([
+        {
+          code: "invalid-checkpoint",
+          operation: "checkpoint-parse",
+          cause: expect.any(SyntaxError),
+        },
+      ]);
+      diagnostics.length = 0;
+      await writeFile(options.checkpointPath, "{}");
+      expect(await poll(scoped)).toMatchObject({
+        status: "invalid-checkpoint",
+        reads: 0,
+      });
+      expect(diagnostics).toEqual([
+        {
+          code: "invalid-checkpoint",
+          operation: "checkpoint-validate",
+          cause: expect.any(String),
+        },
+      ]);
+      diagnostics.length = 0;
+      expect(
+        await poll({
+          ...scoped,
+          checkpointPath: join(
+            options.checkpointPath,
+            "missing-directory",
+            "checkpoint",
+          ),
+        }),
+      ).toMatchObject({ status: "checkpoint-unavailable", reads: 0 });
+      expect(diagnostics).toEqual([
+        {
+          code: "checkpoint-unavailable",
+          operation: "checkpoint-open",
+          cause: expect.any(Error),
+        },
+      ]);
+    });
+  });
+
+  test("retains the generated binding reason when a hub reply is malformed", async () => {
+    await fixture(async (options) => {
+      const diagnostics: unknown[] = [];
+      const outcome = await poll({
+        ...options,
+        async send() {
+          return "{}";
+        },
+        onDiagnostic(diagnostic) {
+          diagnostics.push(diagnostic);
+        },
+      });
+      expect(outcome).toMatchObject({ status: "invalid-reply", pages: 0 });
+      expect(diagnostics).toEqual([
+        {
+          code: "invalid-reply",
+          operation: "reply-validation",
+          cause: expect.stringContaining("none of its replies"),
+        },
+      ]);
+      expect(JSON.stringify(outcome)).not.toContain("none of its replies");
+    });
+  });
+
+  test("keeps a generated outbound request refusal private", async () => {
+    await fixture(async (options) => {
+      const diagnostics: PollDiagnostic[] = [];
+      let sends = 0;
+      const outcome = await poll({
+        ...options,
+        source: {
+          kind: "observations",
+          readCost: 2,
+          async readPage() {
+            return {
+              kind: "tracker.observed",
+              observations: [{ ...tracker("item-1"), state: "" }],
+              nextCursor: "page-2",
+              done: false,
+            };
+          },
+        },
+        async send() {
+          sends += 1;
+          return "{}";
+        },
+        onDiagnostic(diagnostic) {
+          diagnostics.push(diagnostic);
+        },
+      });
+      expect(outcome).toMatchObject({ status: "invalid-request", pages: 0 });
+      expect(diagnostics).toEqual([
+        {
+          code: "invalid-request",
+          operation: "request-validation",
+          cause: expect.stringContaining("fails its schema"),
+        },
+      ]);
+      expect(JSON.stringify(outcome)).not.toContain("fails its schema");
+      expect(sends).toBe(0);
+    });
+  });
+
   test("stops at the page cap and resumes at the acknowledged cursor", async () => {
     await fixture(async (options) => {
       const first = await poll({
@@ -199,12 +355,16 @@ describe("private reporting poller", () => {
     await fixture(async (options) => {
       const aside = `${options.checkpointPath}.pending`;
       const attempts: string[] = [];
+      const diagnostics: PollDiagnostic[] = [];
       const limits = { ...options.limits, maxPages: 1 };
       try {
         expect(
           await poll({
             ...options,
             limits,
+            onDiagnostic(diagnostic) {
+              diagnostics.push(diagnostic);
+            },
             async send(wire, signal) {
               attempts.push(wire.body);
               const reply = await options.send(wire, signal);
@@ -215,6 +375,13 @@ describe("private reporting poller", () => {
             },
           }),
         ).toMatchObject({ status: "checkpoint-unavailable", pages: 0 });
+        expect(diagnostics).toEqual([
+          {
+            code: "checkpoint-unavailable",
+            operation: "checkpoint-write",
+            cause: expect.any(Error),
+          },
+        ]);
       } finally {
         await rm(options.checkpointPath, { recursive: true, force: true });
         await rename(aside, options.checkpointPath);

@@ -1,10 +1,17 @@
-import type {
-  ApprovalEvidence,
-  ForgeObservation,
+import {
+  isApprovalReviewEvent,
+  isApprovalRequestEvent,
+  type ApprovalEvidence,
+  type ForgeObservation,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, safeInteger } from "./connection.ts";
-import { canonicalJson } from "./records.ts";
+import {
+  first,
+  type Queries,
+  HubStorageError,
+  storedInteger,
+} from "./connection.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
 
 type Occurrence = ApprovalEvidence["events"][number];
 
@@ -59,24 +66,14 @@ function updateLifecycle(
   return true;
 }
 
-function validHistory(history: ApprovalEvidence, observed: number) {
+export function validHistory(history: ApprovalEvidence, observed: number) {
   if (!validSnapshot(history, observed)) return false;
   const seen = new Set<string>();
-  const records = new Map<string, Lifecycle>();
   for (const event of history.events) {
     if (seen.has(event.eventId) || event.occurredAtMs > observed) return false;
     seen.add(event.eventId);
-    if (!recordOccurrence(records, event)) return false;
   }
-  for (const record of records.values()) {
-    if (
-      record.submitted === undefined
-        ? history.coverage === "complete"
-        : record.submitted > (record.withdrawn ?? Infinity)
-    )
-      return false;
-  }
-  return true;
+  return validLifecycle(history.events, history.coverage === "complete");
 }
 
 function validSnapshot(history: ApprovalEvidence, observed: number): boolean {
@@ -107,11 +104,89 @@ export function recordConnectorApprovals(
   const evidence = observation.approvalEvidence;
   if (!evidence) return true;
   if (!validHistory(evidence, observation.observedAtMs)) return false;
-  const binding = canonicalJson(["pull", observation.prNumber]);
-  return evidence.events.every((event) =>
-    recordApproval(tx, partition, binding, observation.prNumber, event),
-  );
+  const groups = new Map<string, Occurrence[]>();
+  for (const event of evidence.events) {
+    const binding = lifecycleBinding(observation.prNumber, event);
+    const events = groups.get(binding) ?? [];
+    events.push(event);
+    groups.set(binding, events);
+  }
+  for (const [binding, events] of groups) {
+    if (!retainedOrderValid(tx, partition, binding, events)) return false;
+    for (const event of events) {
+      if (!recordApproval(tx, partition, binding, observation.prNumber, event))
+        return false;
+    }
+  }
+  return true;
 }
+
+function lifecycleBinding(pr: number, event: Occurrence) {
+  if ("reviewId" in event) return canonicalJson([pr, "review", event.reviewId]);
+  if ("requestId" in event)
+    return canonicalJson([pr, "request", event.requestId]);
+  return canonicalJson([pr, "requirements", event.eventId]);
+}
+
+interface StoredOccurrence {
+  body: string;
+  revision: bigint;
+  occurred_ms: bigint;
+}
+
+function readOccurrence(row: StoredOccurrence) {
+  const fields = parseStoredJson(row.body);
+  if (!fields || typeof fields !== "object")
+    throw new HubStorageError("invalid-database", "invalid approval fields");
+  const event = {
+    ...fields,
+    revision: storedInteger(row.revision, "approval revision", 1),
+    occurredAtMs: storedInteger(row.occurred_ms, "approval time"),
+  };
+  if (!isApprovalReviewEvent(event) && !isApprovalRequestEvent(event))
+    throw new HubStorageError("invalid-database", "invalid retained approval");
+  return event;
+}
+
+// Merge corrections by event identity before checking the timeline so a
+// report can repair both timestamps together, in either delivery order.
+function retainedOrderValid(
+  tx: Queries,
+  partition: string,
+  binding: string,
+  events: Occurrence[],
+) {
+  if (events[0]?.action === "requirements-changed") return true;
+  const current = new Map(events.map((event) => [event.eventId, event]));
+  const prior = tx.all<StoredOccurrence>(sql`
+  SELECT body,revision,occurred_ms FROM event_record AS e
+  WHERE p=${partition} AND binding=${binding} AND family='connector-approval'
+    AND revision=(SELECT MAX(revision) FROM event_record
+    WHERE p=e.p AND family=e.family AND entity=e.entity)`);
+  for (const row of prior) {
+    const event = readOccurrence(row);
+    if ((current.get(event.eventId)?.revision ?? 0) < event.revision)
+      current.set(event.eventId, event);
+  }
+  return validLifecycle(current.values());
+}
+
+function validLifecycle(events: Iterable<Occurrence>, complete = false) {
+  const lifecycle = new Map<string, Lifecycle>();
+  for (const event of events) {
+    if (!recordOccurrence(lifecycle, event)) return false;
+  }
+  for (const record of lifecycle.values()) {
+    if (
+      record.submitted === undefined
+        ? complete
+        : record.submitted > (record.withdrawn ?? Infinity)
+    )
+      return false;
+  }
+  return true;
+}
+
 function recordApproval(
   tx: Queries,
   partition: string,
@@ -134,11 +209,11 @@ function recordApproval(
   );
   if (prior) {
     if (prior.body !== body) return false;
-    const revision = safeInteger(prior.revision, "approval revision", 1);
+    const revision = storedInteger(prior.revision, "approval revision", 1);
     if (revision > event.revision) return true;
     if (revision === event.revision) {
       if (
-        safeInteger(prior.occurred_ms, "approval time") !== event.occurredAtMs
+        storedInteger(prior.occurred_ms, "approval time") !== event.occurredAtMs
       )
         return false;
       return true;

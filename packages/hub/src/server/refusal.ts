@@ -61,9 +61,9 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number) {
-    const failure = requestFailure(code, retryMs);
-    super(failure.reason);
+  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
+    const failure = requestFailure(code, retryMs, cause);
+    super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }
 }

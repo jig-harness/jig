@@ -1,3 +1,4 @@
+import { approvalHistorySnapshotDigest } from "./hub-approval-evidence.ts";
 import { expect, test } from "bun:test";
 import type {
   ApprovalEvidence,
@@ -6,7 +7,10 @@ import type {
 } from "../../packages/protocol/src/contract/entry.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { recordConnectorApprovals } from "../../packages/hub/src/storage/connector-approvals.ts";
-import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import {
+  openHubStorage,
+  repoPartition,
+} from "../../packages/hub/src/storage/index.ts";
 import { fixture } from "./hub-storage-fixture.ts";
 
 const approval: ApprovalReviewEvent = {
@@ -100,4 +104,79 @@ test("connector history rejects ambiguous events and false completion", () => {
       report([dismissal], { coverage: "partial" }),
     ),
   ).toBe(true);
+});
+
+test("a correction cannot move an approval after a dismissal in a prior slice", () => {
+  using f = fixture();
+  const tx = drizzle(f.db);
+  const save = (events: ApprovalEvidence["events"]) =>
+    recordConnectorApprovals(
+      tx,
+      "repo:sample",
+      report(events, { coverage: "partial" }),
+    );
+  expect(save([approval, dismissal])).toBe(true);
+  expect(save([{ ...approval, revision: 2, occurredAtMs: 13 }])).toBe(false);
+  expect(save([{ ...approval, revision: 2, occurredAtMs: 11 }])).toBe(true);
+});
+
+test("approval pages assemble before the outer revision fence, even final page first", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const first = report([approval], { coverage: "partial" });
+  const last = report([dismissal], { coverage: "partial" });
+  const snapshotDigest = approvalHistorySnapshotDigest(
+    { forgeId: "forge", repoId: "repository", pullId: "1" },
+    [first.approvalEvidence, last.approvalEvidence].filter(
+      (e) => e !== undefined,
+    ),
+  );
+  if (!snapshotDigest) throw new TypeError("no digest");
+  function save(o: ForgeObservation, page: number, digest = snapshotDigest) {
+    const evidence = o.approvalEvidence;
+    if (!evidence || !digest) throw new TypeError("no approval");
+    return store.recordConnectorBatch(
+      [
+        {
+          kind: "forge",
+          repositoryId: "repository",
+          trust: "connector",
+          coverage: "partial",
+          observation: {
+            ...o,
+            sourceRevision: page + 11,
+            approvalEvidence: {
+              ...evidence,
+              historySnapshot: {
+                snapshotDigest: digest,
+                page,
+                totalPages: 2,
+                complete: page === 1,
+              },
+            },
+          },
+        },
+      ],
+      () => undefined,
+    );
+  }
+  const events = () =>
+    f.db
+      .query(
+        "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
+      )
+      .values();
+  expect(save(last, 1).ok).toBe(true);
+  expect(events()).toEqual([]);
+  expect(save(first, 0)).toMatchObject({
+    ok: true,
+    payload: { ignoredStaleCount: 1 },
+  });
+  expect(events()).toEqual([[10], [12]]);
+  expect(save(first, 0).ok).toBe(true);
+  expect(save(last, 0)).toEqual({ ok: false, code: "invalid-input" });
+  const bad = `sha256:${"f".repeat(64)}`;
+  expect(save(first, 0, bad).ok).toBe(true);
+  expect(save(last, 1, bad)).toEqual({ ok: false, code: "invalid-input" });
+  expect(events()).toEqual([[10], [12]]);
 });
