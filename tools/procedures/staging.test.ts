@@ -18,7 +18,7 @@ import { join, relative } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
-import { openStage, stageCopies, stageFiles } from "./staging.ts";
+import { openStage, stageCopies, stageFiles, stagePrefix } from "./staging.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "staging-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -136,5 +136,69 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
       ok: false,
       failure: { code: "digest-mismatch" },
     });
+  });
+});
+
+/** A process that opens a stage, prints where, and then does what `after` says. */
+const stageThen = (after: string) => `
+  import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
+  const stage = openStage();
+  if (!stage.ok) throw new Error(stage.failure.reason);
+  console.log(stage.value.directory);
+  ${after}`;
+
+/** Open a stage here, which judges every other one, and remove it again. */
+function openAndRemove(): void {
+  const stage = openStage();
+  if (!stage.ok) throw new Error(stage.failure.reason);
+  stage.value.remove();
+}
+
+// Whether a process has ended is read from the process namespace in /proc.
+describe.skipIf(process.platform !== "linux")("a stage left behind", () => {
+  test("by a process killed outright is removed by the next stage opened", () => {
+    const { signalCode, stdout, stderr } = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        stageThen('process.kill(process.pid, "SIGKILL");'),
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect({ signalCode, stderr: stderr.toString() }).toEqual({
+      signalCode: "SIGKILL",
+      stderr: "",
+    });
+    const left = stdout.toString().trim();
+    expect(left).toStartWith(stagePrefix());
+    expect(existsSync(left)).toBe(true);
+    openAndRemove();
+    expect(existsSync(left)).toBe(false);
+  });
+
+  test("by a process that still runs, or naming no process, is kept", async () => {
+    const running = Bun.spawn(
+      [process.execPath, "-e", stageThen("await Bun.sleep(60_000);")],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const unnamed = mkdtempSync(stagePrefix());
+    try {
+      const reader = running.stdout.getReader();
+      let printed = "";
+      while (!printed.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        printed += new TextDecoder().decode(value);
+      }
+      const held = printed.trim();
+      expect(held).toStartWith(stagePrefix());
+      openAndRemove();
+      expect(existsSync(held)).toBe(true);
+      expect(existsSync(unnamed)).toBe(true);
+    } finally {
+      running.kill("SIGTERM");
+      await running.exited;
+      rmSync(unnamed, { recursive: true, force: true });
+    }
   });
 });
