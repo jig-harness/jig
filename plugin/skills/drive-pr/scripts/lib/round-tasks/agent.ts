@@ -4,9 +4,11 @@
  * snapshot file, the output directory, and the proposal-only rule: commit,
  * never push, post or resolve.
  *
- * The command is `claude -p … --output-format json` by default; `command`
- * replaces its leading words for another harness (the prompt stays its last
- * argument), and the model `default` passes no `--model`. Its JSON result's `usage` fills the reply's token counts when
+ * The command is `claude <pass args> -p --output-format json` by default, the
+ * pass args being the host's opt-in (`drive.pass_args` or `--pass-args`,
+ * none by default); `command` replaces its leading words for another harness
+ * (the prompt stays its last argument), and the model `default` passes no
+ * `--model`. Its JSON result's `usage` fills the reply's token counts when
  * present.
  */
 import { join } from "node:path";
@@ -79,17 +81,15 @@ function usageFrom(
     : {};
 }
 
-/** An agent runner that starts `command` (default `claude -p`) in the workspace. */
+/** The default agent command, with the host's opt-in pass args before `-p`. */
+export function claudeCommand(passArgs: readonly string[]): string[] {
+  return ["claude", ...passArgs, "-p", "--output-format", "json"];
+}
+
+/** An agent runner that starts `command` (default `claude -p`, no pass args) in the workspace. */
 export function commandAgent(
   nowMs: () => number,
-  command: readonly string[] = [
-    "claude",
-    "-p",
-    "--permission-mode",
-    "bypassPermissions",
-    "--output-format",
-    "json",
-  ],
+  command: readonly string[] = claudeCommand([]),
 ): AgentRunner {
   return async (req) => {
     const p = req.order.payload;
@@ -112,7 +112,10 @@ export function commandAgent(
       typeof result?.result === "string" ? result.result : r.stdout
     ).trim();
     return {
-      ok: r.code === 0,
+      ok: r.code === 0 && !r.timedOut,
+      exitCode: r.code,
+      timedOut: r.timedOut,
+      stderrTail: r.stderrTail.slice(-512),
       summary: (text.split("\n").at(-1) ?? "").slice(0, 512),
       checksPassed: false,
       provider: command[0] === "claude" ? "anthropic" : "local",

@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type OrderKind,
+  type RefusalCode,
   type RoundOrder,
   type UsageMetrics,
   WORKER_EXIT,
@@ -25,9 +26,11 @@ import { refuse, type RoundTaskResult } from "./reply.ts";
 import { readOrder } from "./validate.ts";
 import {
   abortMerge,
+  hasCommit,
   headOf,
   mergeBase,
   mergeInProgress,
+  resetTo,
   sha256Digest,
 } from "./workspace.ts";
 
@@ -43,8 +46,15 @@ export interface AgentRequest {
 
 /** What the procedure reports back. */
 export interface AgentRun {
+  /** Whether the procedure finished: a failed or timed-out run proposes nothing. */
   ok: boolean;
   summary: string;
+  /** The procedure's exit code, when it ran as a process. */
+  exitCode?: number;
+  /** Whether the procedure was stopped at the order's deadline. */
+  timedOut?: boolean;
+  /** The tail of what the procedure printed on stderr. */
+  stderrTail?: string;
   /** Whether the procedure's local verification passed. */
   checksPassed: boolean;
   inputTokens?: number;
@@ -123,9 +133,60 @@ async function runOrder(
   const outDir = join(deps.outputRoot, p.execution.outputDir);
   const startedAtMs = deps.nowMs();
   const run = await runProcedure(order, workspace, outDir, deps);
-  if ("refusal" in run) return refuse(order, "proposal-mismatch", run.refusal);
+  if ("refusal" in run) return refuse(order, run.code, run.refusal);
   const usage = usageOf(order, run.agent, startedAtMs, deps.nowMs());
   return propose(order, workspace, outDir, run.agent, usage);
+}
+
+type Refusal = { refusal: string; code: RefusalCode };
+type Procedure = { agent: AgentRun } | Refusal;
+
+const mismatch = (refusal: string): Refusal => ({
+  refusal,
+  code: "proposal-mismatch",
+});
+
+/** A conflict round's base merge: `null` when it stopped on conflicts for the procedure to resolve. */
+async function startBaseMerge(
+  workspace: string,
+  baseSha: string,
+): Promise<Procedure | null> {
+  if (!(await hasCommit(workspace, baseSha)))
+    return {
+      code: "stale-revision",
+      refusal: `the workspace does not hold the base commit ${baseSha}: fetch the pull request's base branch into it`,
+    };
+  const merged = await mergeBase(workspace, baseSha);
+  if (merged.outcome === "failed")
+    return mismatch(
+      `the base merge failed before any conflict: ${merged.detail}`,
+    );
+  if (merged.outcome === "stopped") return null;
+  return {
+    agent: {
+      ok: true,
+      summary: "The base merged without conflicts.",
+      checksPassed: false,
+    },
+  };
+}
+
+/** Why a procedure's run proposes nothing, or `null` when its result stands. */
+function failedRun(
+  agent: AgentRun,
+  order: RoundOrder,
+  nowMs: number,
+): Refusal | null {
+  if (agent.timedOut === true || nowMs >= order.payload.execution.deadlineAtMs)
+    return {
+      code: "deadline-passed",
+      refusal: "the procedure ran past the order's deadline",
+    };
+  if (agent.ok) return null;
+  const tail = (agent.stderrTail ?? "").trim();
+  return mismatch(
+    `the procedure failed (exit ${agent.exitCode ?? "unknown"})${tail === "" ? "" : `: ${tail}`}`,
+  );
 }
 
 async function runProcedure(
@@ -133,7 +194,7 @@ async function runProcedure(
   workspace: string,
   outDir: string,
   deps: RoundTaskDeps,
-): Promise<{ agent: AgentRun } | { refusal: string }> {
+): Promise<Procedure> {
   const req: AgentRequest = {
     kind: order.kind,
     order,
@@ -142,22 +203,20 @@ async function runProcedure(
     snapshotPath: order.payload.snapshot.snapshotRef,
   };
   if (order.kind === "conflict.resolve") {
-    const merged = await mergeBase(workspace, order.payload.baseSha);
-    if (merged === "failed")
-      return { refusal: "the base merge failed before any conflict" };
-    if (merged === "clean")
-      return {
-        agent: {
-          ok: true,
-          summary: "The base merged without conflicts.",
-          checksPassed: false,
-        },
-      };
+    const merge = await startBaseMerge(workspace, order.payload.baseSha);
+    if (merge !== null) return merge;
   }
   const agent = await deps.agent(req);
+  const failed = failedRun(agent, order, deps.nowMs());
+  if (failed !== null) {
+    const reset = await resetTo(workspace, order.payload.headSha);
+    return reset === null ? failed : mismatch(`${failed.refusal}; ${reset}`);
+  }
   if (order.kind === "conflict.resolve" && (await mergeInProgress(workspace))) {
-    await abortMerge(workspace);
-    return { refusal: "the procedure left the base merge unresolved" };
+    const aborted = await abortMerge(workspace);
+    return mismatch(
+      `the procedure left the base merge unresolved${aborted === null ? "" : `; ${aborted}`}`,
+    );
   }
   return { agent };
 }

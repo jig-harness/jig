@@ -6,29 +6,38 @@
  * point (`../round-tasks/run.ts`), publishes the proposal with the person's
  * own credentials (`publish.ts`), and records the round in the ledger and
  * the lease. It repeats until the pull request converges, ends, parks,
- * a person stops it, or the round budget is spent.
+ * a person stops it, or the round budget is spent. Its convergence is a read,
+ * not a certificate: no conflict, no failed or pending check and no
+ * unresolved thread on the head it last read.
  *
  * It imports nothing from the dispatcher, the hub or the old driver.
  */
+import { join } from "node:path";
 import type { RoundReply } from "../round-tasks/orders.ts";
 import { runRoundTask, type RoundTaskDeps } from "../round-tasks/run.ts";
+import { SESSION_LEASE_HELD_EXIT } from "../state/lease.ts";
+import { cloneId } from "../state/clone-id.ts";
+import { DRIVE_EXIT, TERMINAL_STATES } from "../status/terminal-states.ts";
 import { type Decision, decide } from "./decide.ts";
 import type { Forge, PrView } from "./forge.ts";
 import { buildOrder } from "./frames.ts";
 import { publish } from "./publish.ts";
 import { type LedgerFacts, ledgerOf, type LocalRecords } from "./records.ts";
+import { fetchPr } from "./sync.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 
 /** The drive's exit vocabulary (`plugin/protocol/drive-exits.md`), for the states this loop ends in. */
 export const LOCAL_EXIT = {
-  CONVERGED: 0,
-  INDETERMINATE: 1,
-  POLL_BUDGET_SPENT: 4,
-  PR_NOT_OPEN: 5,
-  MAX_ROUNDS: 6,
-  HITL_PARKED: 8,
-  DRIVE_HELD_BY_OTHER_WORKTREE: 13,
-  MAILBOX_STOPPED: 18,
+  CONVERGED: DRIVE_EXIT.CONVERGED,
+  INDETERMINATE: DRIVE_EXIT.INDETERMINATE,
+  POLL_BUDGET_SPENT: TERMINAL_STATES.POLL_BUDGET_SPENT.exitCode,
+  PR_NOT_OPEN: DRIVE_EXIT.PR_NOT_OPEN,
+  MAX_ROUNDS: DRIVE_EXIT.MAX_ROUNDS,
+  HITL_PARKED: DRIVE_EXIT.HITL_PARKED,
+  DRIVE_HELD_BY_OTHER_WORKTREE: DRIVE_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE,
+  MAILBOX_STOPPED: DRIVE_EXIT.MAILBOX_STOPPED,
+  MAILBOX_PAUSE_TIMEOUT: DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT,
+  SESSION_LEASE_HELD: SESSION_LEASE_HELD_EXIT,
 } as const;
 
 export type LocalExitName = keyof typeof LOCAL_EXIT;
@@ -42,7 +51,7 @@ export interface LoopOptions {
   maxRounds: number;
   /** How long one round task may run. */
   roundTimeoutMs: number;
-  /** How long the loop waits for pending checks or mergeability before it stops. */
+  /** How long the loop waits for pending checks, mergeability or a mailbox pause before it stops. */
   waitBudgetMs: number;
   pollMs: number;
 }
@@ -79,7 +88,11 @@ interface Run {
   startedAt: string;
   narrative: string[];
   lastHead: string;
+  /** The last round's refusal, `code: reason`, while no later round has published. */
+  lastRefusal: string | null;
 }
+
+type End = [LocalExitName, string];
 
 async function writeLedger(
   run: Run,
@@ -94,7 +107,7 @@ async function writeLedger(
     phase,
     headSha: run.lastHead,
     actor: run.deps.records.ctx.actor,
-    clone: run.deps.records.ctx.stateDir,
+    clone: cloneId(run.deps.records.ctx.stateDir),
     startedAt: run.startedAt,
     narrative: run.narrative.slice(-20),
     ...(end === undefined ? {} : { exit: end.exit }),
@@ -120,23 +133,70 @@ async function finish(
   return { exit, state, reason, rounds: run.rounds };
 }
 
-/** Read until the pull request needs no wait, within the wait budget. */
+/** The mailbox at a round boundary or a wait: how it ends the run, or `null` to go on. */
+async function mailboxEnd(run: Run): Promise<LoopOutcome | null> {
+  const { records, clock } = run.deps;
+  const pauseDeadline = clock.nowMs() + run.opts.waitBudgetMs;
+  for (;;) {
+    const gate = records.gate();
+    if (gate.kind === "clear") return null;
+    if (gate.kind === "unreadable")
+      return finish(
+        run,
+        "INDETERMINATE",
+        `the mailbox does not read: ${gate.why}`,
+      );
+    if (gate.kind === "stop") {
+      await records.ackStop(gate.id);
+      return finish(run, "MAILBOX_STOPPED", `stopped by directive ${gate.id}`, {
+        at: currentIso(),
+        reason: `mailbox stop ${gate.id}`,
+      });
+    }
+    if (clock.nowMs() + run.opts.pollMs > pauseDeadline)
+      return finish(
+        run,
+        "MAILBOX_PAUSE_TIMEOUT",
+        `paused by directive ${gate.by} past the wait budget`,
+      );
+    run.deps.log(`paused by directive ${gate.by}`);
+    const renewed = await renewOrEnd(run);
+    if (renewed !== null) return renewed;
+    await clock.sleep(run.opts.pollMs);
+  }
+}
+
+/** Renew the lease; the run's end when another session took it over. */
+async function renewOrEnd(run: Run): Promise<LoopOutcome | null> {
+  const renewed = await run.deps.records.renew();
+  if (renewed.ok) return null;
+  return finish(run, stateOfExit(renewed.exit), renewed.why);
+}
+
+const stateOfExit = (exit: number): LocalExitName =>
+  exit === LOCAL_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE
+    ? "DRIVE_HELD_BY_OTHER_WORKTREE"
+    : "SESSION_LEASE_HELD";
+
+/** Read until the pull request needs no wait, within the wait budget; a person's stop ends the wait. */
 async function settledRead(
   run: Run,
-): Promise<
-  { view: PrView; decision: Decision } | { fail: LocalExitName; reason: string }
-> {
+): Promise<{ view: PrView; decision: Decision } | { end: LoopOutcome }> {
   const { forge, clock } = run.deps;
   const deadline = clock.nowMs() + run.opts.waitBudgetMs;
   for (;;) {
+    const stopped = await mailboxEnd(run);
+    if (stopped !== null) return { end: stopped };
     const read = await forge.read(run.opts.pr);
-    if (!read.ok) return { fail: "INDETERMINATE", reason: read.reason };
+    if (!read.ok)
+      return { end: await finish(run, "INDETERMINATE", read.reason) };
     const decision = decide(read.view);
     if (decision.kind !== "wait") return { view: read.view, decision };
     if (clock.nowMs() + run.opts.pollMs > deadline)
-      return { fail: "POLL_BUDGET_SPENT", reason: decision.why };
+      return { end: await finish(run, "POLL_BUDGET_SPENT", decision.why) };
     run.deps.log(`waiting: ${decision.why}`);
-    run.deps.records.renew();
+    const renewed = await renewOrEnd(run);
+    if (renewed !== null) return { end: renewed };
     await clock.sleep(run.opts.pollMs);
   }
 }
@@ -146,28 +206,31 @@ export async function runLocalLoop(
   opts: LoopOptions,
   deps: LoopDeps,
 ): Promise<LoopOutcome> {
-  const claimed = deps.records.claim();
-  if (!claimed.ok)
-    return {
-      exit: LOCAL_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE,
-      state: "DRIVE_HELD_BY_OTHER_WORKTREE",
-      reason: `another working tree drives this pull request: ${claimed.holder}`,
-      rounds: [],
-    };
+  const claimed = await deps.records.claim();
+  if (!claimed.ok) {
+    const state = stateOfExit(claimed.exit);
+    deps.log(`${state} (exit ${claimed.exit}): ${claimed.why}`);
+    return { exit: claimed.exit, state, reason: claimed.why, rounds: [] };
+  }
   deps.log(`driver generation ${deps.records.generation}`);
   const run: Run = {
-    opts,
+    // Each run writes under its own driver generation, so no earlier run's output is read.
+    opts: {
+      ...opts,
+      outputRoot: join(opts.outputRoot, `g${deps.records.generation}`),
+    },
     deps,
     rounds: [],
     ledgerGeneration: await deps.forge.ledgerGeneration(opts.pr),
     startedAt: currentIso(),
     narrative: [],
     lastHead: "",
+    lastRefusal: null,
   };
   try {
     return await rounds(run);
   } finally {
-    deps.records.release();
+    await deps.records.release();
   }
 }
 
@@ -177,7 +240,7 @@ function boundaryEnd(
   view: PrView,
   decision: Decision,
   lastSignature: string,
-): [LocalExitName, string] | null {
+): End | null {
   if (decision.kind === "ended")
     return ["PR_NOT_OPEN", `the pull request is ${decision.why}`];
   if (decision.kind === "converged")
@@ -188,7 +251,8 @@ function boundaryEnd(
   if (signatureOf(view, decision) === lastSignature)
     return [
       "HITL_PARKED",
-      `the last ${decision.task} round left the pull request where it was`,
+      run.lastRefusal ??
+        `the last ${decision.task} round left the pull request where it was`,
     ];
   return null;
 }
@@ -201,28 +265,33 @@ function signatureOf(view: PrView, decision: Decision): string {
 }
 
 async function rounds(run: Run): Promise<LoopOutcome> {
-  const { deps } = run;
   let lastSignature = "";
   for (;;) {
-    const stop = deps.records.stopRequested();
-    if (stop !== null) {
-      await deps.records.ackStop(stop);
-      return finish(run, "MAILBOX_STOPPED", `stopped by directive ${stop}`, {
-        at: currentIso(),
-        reason: `mailbox stop ${stop}`,
-      });
-    }
     const read = await settledRead(run);
-    if ("fail" in read) return finish(run, read.fail, read.reason);
+    if ("end" in read) return read.end;
     const { view, decision } = read;
     run.lastHead = view.headSha;
     const end = boundaryEnd(run, view, decision, lastSignature);
     if (end !== null) return finish(run, ...end);
     if (decision.kind !== "task") continue;
     lastSignature = signatureOf(view, decision);
+    const fetched = await fetchPr(run.opts.workspace, view);
+    if (fetched !== null)
+      run.deps.log(`the round goes on unfetched: ${fetched}`);
     const ended = await oneRound(run, view, decision.task);
     if (ended !== null) return ended;
   }
+}
+
+/** A review round whose outcomes leave threads to a person: the threads, or `null`. */
+function leftToPerson(reply: RoundReply): string | null {
+  if (reply.kind !== "review.proposed") return null;
+  const left = reply.payload.threadOutcomes.filter(
+    (t) => t.disposition === "deferred" || t.disposition === "needs-human",
+  );
+  return left.length === 0
+    ? null
+    : left.map((t) => `${t.threadId} (${t.disposition})`).join(", ");
 }
 
 async function oneRound(
@@ -263,18 +332,49 @@ async function oneRound(
       result.error ?? `the round task exited ${result.exit}`,
     );
   if (reply.kind === "worker.refused") {
-    run.narrative.push(`round ${round} ${task} refused: ${reply.payload.code}`);
-    if (reply.payload.code === "stale-revision") return null;
+    const refusal = `${reply.payload.code}: ${reply.payload.reason}`;
+    run.narrative.push(`round ${round} ${task} refused: ${refusal}`);
+    deps.log(`round ${round} refused: ${refusal}`);
+    run.lastRefusal = refusal;
+    return reply.payload.code === "stale-revision"
+      ? null
+      : finish(run, "HITL_PARKED", refusal);
+  }
+  return published(run, { round, task, order, reply });
+}
+
+async function published(
+  run: Run,
+  r: {
+    round: number;
+    task: string;
+    order: ReturnType<typeof buildOrder>;
+    reply: Exclude<RoundReply, { kind: "worker.refused" }>;
+  },
+): Promise<LoopOutcome | null> {
+  const { opts, deps } = run;
+  const out = await publish(
+    r.reply,
+    r.order,
+    {
+      workspace: opts.workspace,
+      outputRoot: opts.outputRoot,
+      pushHeld: () => deps.records.pushHeld(),
+    },
+    deps.forge,
+  );
+  if (!out.ok) return finish(run, "INDETERMINATE", out.reason);
+  run.lastRefusal = null;
+  run.narrative.push(`round ${r.round} ${r.task}: ${r.reply.payload.summary}`);
+  const left = leftToPerson(r.reply);
+  if (left !== null)
     return finish(
       run,
       "HITL_PARKED",
-      `${reply.payload.code}: ${reply.payload.reason}`,
+      `review threads left to a person: ${left}`,
     );
-  }
-  const published = await publish(reply, order, opts, deps.forge);
-  if (!published.ok) return finish(run, "INDETERMINATE", published.reason);
-  run.narrative.push(`round ${round} ${task}: ${reply.payload.summary}`);
-  deps.records.renew();
-  await writeLedger(run, task);
+  const renewed = await renewOrEnd(run);
+  if (renewed !== null) return renewed;
+  await writeLedger(run, r.task);
   return null;
 }

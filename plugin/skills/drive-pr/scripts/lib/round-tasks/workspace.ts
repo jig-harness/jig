@@ -1,7 +1,7 @@
 /**
- * The git reads and the one git write (the conflict round's base merge) a
- * round task makes in its workspace, and the files it writes under its
- * output directory.
+ * The git reads and the git writes a round task makes in its workspace (the
+ * conflict round's base merge, and the reset that drops a failed procedure's
+ * commits), and the files it writes under its output directory.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -20,12 +20,53 @@ export async function gitOut(
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
+/** A git failure: the command and the tail of what it printed on stderr. */
+export class GitFailure extends Error {}
+
+/** Run git in `workspace`; its stdout. A failed git throws a `GitFailure` naming it. */
+async function gitStrict(workspace: string, args: string[]): Promise<string> {
+  const r = await git(args, { cwd: workspace, timeoutSec: GIT_TIMEOUT_SEC });
+  if (r.code !== 0)
+    throw new GitFailure(
+      `git ${args[0]} failed (exit ${r.code}): ${r.stderrTail.trim()}`,
+    );
+  return r.stdout;
+}
+
+/** Whether the workspace holds `sha` as a commit. */
+export async function hasCommit(
+  workspace: string,
+  sha: string,
+): Promise<boolean> {
+  const r = await git(["cat-file", "-e", `${sha}^{commit}`], {
+    cwd: workspace,
+    timeoutSec: GIT_TIMEOUT_SEC,
+  });
+  return r.code === 0;
+}
+
+/** Put the workspace back at `sha`, dropping what a failed procedure left; git's complaint, or `null`. */
+export async function resetTo(
+  workspace: string,
+  sha: string,
+): Promise<string | null> {
+  if (await mergeInProgress(workspace)) {
+    const aborted = await abortMerge(workspace);
+    if (aborted !== null) return aborted;
+  }
+  const r = await git(["reset", "--hard", "-q", sha], {
+    cwd: workspace,
+    timeoutSec: GIT_TIMEOUT_SEC,
+  });
+  return r.code === 0 ? null : `git reset: ${r.stderrTail.trim()}`;
+}
+
 /** The workspace's HEAD commit, or `null` when it cannot be read. */
 export function headOf(workspace: string): Promise<string | null> {
   return gitOut(workspace, ["rev-parse", "HEAD"]);
 }
 
-/** Whether `ancestor` is an ancestor of (or equal to) `HEAD`. */
+/** Whether `ancestor` is an ancestor of (or equal to) `HEAD`; a git failure other than "not an ancestor" throws. */
 export async function descendsFrom(
   workspace: string,
   ancestor: string,
@@ -34,16 +75,22 @@ export async function descendsFrom(
     cwd: workspace,
     timeoutSec: GIT_TIMEOUT_SEC,
   });
-  return r.code === 0;
+  if (r.code === 0) return true;
+  if (r.code === 1) return false;
+  throw new GitFailure(
+    `git merge-base failed (exit ${r.code}): ${r.stderrTail.trim()}`,
+  );
 }
 
-/** The commits on `HEAD` that `since` does not have, newest first. */
+/** The commits on `HEAD` that `since` does not have, newest first; a git failure throws. */
 export async function commitsSince(
   workspace: string,
   since: string,
 ): Promise<string[]> {
-  const out = await gitOut(workspace, ["rev-list", `${since}..HEAD`]);
-  return out === null || out === "" ? [] : out.split("\n");
+  const out = (
+    await gitStrict(workspace, ["rev-list", `${since}..HEAD`])
+  ).trim();
+  return out === "" ? [] : out.split("\n");
 }
 
 /** Whether a merge is stopped in the workspace (its `MERGE_HEAD` exists). */
@@ -55,37 +102,34 @@ export async function mergeInProgress(workspace: string): Promise<boolean> {
   return r.code === 0;
 }
 
-/** Merge `baseSha` into `HEAD`: `clean` when git concluded it, `stopped` on conflicts. */
+/** Merge `baseSha` into `HEAD`: `clean` when git concluded it, `stopped` on conflicts, `failed` with git's stderr tail. */
 export async function mergeBase(
   workspace: string,
   baseSha: string,
-): Promise<"clean" | "stopped" | "failed"> {
+): Promise<
+  { outcome: "clean" | "stopped" } | { outcome: "failed"; detail: string }
+> {
   const r = await git(["merge", "--no-edit", "--no-ff", baseSha], {
     cwd: workspace,
     timeoutSec: GIT_TIMEOUT_SEC,
   });
-  if (r.code === 0) return "clean";
-  return (await mergeInProgress(workspace)) ? "stopped" : "failed";
+  if (r.code === 0) return { outcome: "clean" };
+  if (await mergeInProgress(workspace)) return { outcome: "stopped" };
+  return { outcome: "failed", detail: r.stderrTail.trim() };
 }
 
-/** Abandon a stopped merge, leaving the workspace at its head. */
-export async function abortMerge(workspace: string): Promise<void> {
-  await git(["merge", "--abort"], {
+/** Abandon a stopped merge, leaving the workspace at its head; git's complaint when the abort failed, else `null`. */
+export async function abortMerge(workspace: string): Promise<string | null> {
+  const r = await git(["merge", "--abort"], {
     cwd: workspace,
     timeoutSec: GIT_TIMEOUT_SEC,
   });
+  return r.code === 0 ? null : `git merge --abort: ${r.stderrTail.trim()}`;
 }
 
-/** The binary diff from `from` to `HEAD`. */
-export async function diffSince(
-  workspace: string,
-  from: string,
-): Promise<string | null> {
-  const r = await git(["diff", "--binary", from, "HEAD"], {
-    cwd: workspace,
-    timeoutSec: GIT_TIMEOUT_SEC,
-  });
-  return r.code === 0 ? r.stdout : null;
+/** The binary diff from `from` to `HEAD`; a git failure throws. */
+export function diffSince(workspace: string, from: string): Promise<string> {
+  return gitStrict(workspace, ["diff", "--binary", from, "HEAD"]);
 }
 
 /** `sha256:<hex>` of `bytes`, the protocol's digest form. */

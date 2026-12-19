@@ -3,7 +3,9 @@
  * person's own credentials. A patch is published by pushing the workspace's
  * head, guarded by the order's head; a review round's replies are posted, and
  * the threads they settle resolved. The patch artifact's digest is checked
- * against the workspace first, so what is pushed is what was proposed.
+ * against the workspace first, so what is pushed is what was proposed, and a
+ * mailbox `hold-push` (or a mailbox whose hold state does not read) is
+ * checked immediately before the push and refuses it.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,45 +23,62 @@ import type { ForgeWrite, ForgeWriter } from "./forge.ts";
 
 type Proposed = Exclude<RoundReply, { kind: "worker.refused" }>;
 
+/** What publication needs besides the forge: where the round ran, and the mailbox's push hold. */
+export interface PublishContext {
+  workspace: string;
+  outputRoot: string;
+  /** Whether a push is held right now; an unknown hold state is held. */
+  pushHeld(): { blocked: boolean; reason: string };
+}
+
+type ArtifactRead =
+  | { kind: "absent" }
+  | { kind: "bad"; why: string }
+  | { kind: "read"; bytes: string };
+
 function artifactBytes(
   outputRoot: string,
   artifacts: ArtifactRef[],
   kind: ArtifactRef["kind"],
-): string | null {
+): ArtifactRead {
   const ref = artifacts.find((a) => a.kind === kind);
-  if (ref === undefined) return null;
+  if (ref === undefined) return { kind: "absent" };
   let bytes: string;
   try {
     bytes = readFileSync(join(outputRoot, ref.relativePath), "utf8");
   } catch (error) {
     swallow(error, `the ${kind} artifact does not read`);
-    return null;
+    return { kind: "bad", why: `the ${kind} artifact does not read` };
   }
-  return sha256Digest(bytes) === ref.digest ? bytes : null;
+  return sha256Digest(bytes) === ref.digest
+    ? { kind: "read", bytes }
+    : { kind: "bad", why: `the ${kind} artifact's digest does not match` };
 }
 
 async function pushPatch(
   reply: Proposed,
   order: RoundOrder,
-  opts: { workspace: string; outputRoot: string },
+  ctx: PublishContext,
   forge: ForgeWriter,
 ): Promise<ForgeWrite> {
-  const patch = artifactBytes(
-    opts.outputRoot,
-    reply.payload.artifacts,
-    "patch",
-  );
-  if (patch === null)
-    return { ok: false, reason: "the patch artifact is missing or altered" };
-  const now = await diffSince(opts.workspace, order.payload.headSha);
-  if (now === null || sha256Digest(now) !== sha256Digest(patch))
+  const patch = artifactBytes(ctx.outputRoot, reply.payload.artifacts, "patch");
+  if (patch.kind !== "read")
+    return {
+      ok: false,
+      reason:
+        patch.kind === "bad" ? patch.why : "the patch artifact is missing",
+    };
+  const now = await diffSince(ctx.workspace, order.payload.headSha);
+  if (sha256Digest(now) !== sha256Digest(patch.bytes))
     return {
       ok: false,
       reason: "the workspace no longer holds the proposed patch",
     };
   const branch =
     "branch" in order.payload ? order.payload.branch : await branchOf(order);
-  return forge.push(opts.workspace, branch, order.payload.headSha);
+  const held = ctx.pushHeld();
+  if (held.blocked) return { ok: false, reason: held.reason };
+  return forge.push(ctx.workspace, branch, order.payload.headSha);
 }
 
 /** A review order names no branch; the snapshot the loop staged does. */
@@ -93,8 +112,9 @@ async function postReplies(
     reply.payload.artifacts,
     "review-reply",
   );
-  if (raw === null) return { ok: true };
-  const replies = repliesOf(raw);
+  if (raw.kind === "absent") return { ok: true };
+  if (raw.kind === "bad") return { ok: false, reason: raw.why };
+  const replies = repliesOf(raw.bytes);
   if (replies === null)
     return { ok: false, reason: "the review-reply artifact holds no replies" };
   for (const r of replies) {
@@ -112,14 +132,14 @@ async function postReplies(
 export async function publish(
   reply: Proposed,
   order: RoundOrder,
-  opts: { workspace: string; outputRoot: string },
+  ctx: PublishContext,
   forge: ForgeWriter,
 ): Promise<ForgeWrite> {
   if (reply.payload.artifacts.some((a) => a.kind === "patch")) {
-    const pushed = await pushPatch(reply, order, opts, forge);
+    const pushed = await pushPatch(reply, order, ctx, forge);
     if (!pushed.ok) return pushed;
   }
   return reply.kind === "review.proposed"
-    ? postReplies(reply, opts.outputRoot, forge)
+    ? postReplies(reply, ctx.outputRoot, forge)
     : { ok: true };
 }

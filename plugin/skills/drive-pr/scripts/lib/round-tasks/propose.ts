@@ -46,11 +46,7 @@ async function workspaceArtifacts(
   const artifacts: ArtifactRef[] = [];
   if (commits.length > 0)
     artifacts.push(
-      write(
-        "patch",
-        "patch.diff",
-        (await diffSince(workspace, p.headSha)) ?? "",
-      ),
+      write("patch", "patch.diff", await diffSince(workspace, p.headSha)),
     );
   artifacts.push(
     write(

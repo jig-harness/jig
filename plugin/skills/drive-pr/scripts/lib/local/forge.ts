@@ -37,6 +37,8 @@ export interface PrView {
   number: number;
   branch: string;
   headSha: string;
+  /** The base branch's name, which a conflict round fetches before it merges `baseSha`. */
+  baseBranch?: string;
   baseSha: string;
   mergeable: Mergeable;
   failedChecks: FailedCheck[];

@@ -9,26 +9,33 @@
  *
  * Usage:
  *   drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N]
- *                  [--wait-min N] [--dry-run]
+ *                  [--wait-min N] [--pass-args "W"] [--dry-run]
  *
  *   --max-rounds N        the round budget (default `drive.max_rounds`, else 10)
  *   --model M             the model each round's agent runs on (default: the
  *                         agent's own default)
  *   --round-timeout-min N how long one round task may run (default 60)
- *   --wait-min N          how long to wait for pending checks (default 30)
+ *   --wait-min N          how long to wait for pending checks or a mailbox
+ *                         pause (default 30)
+ *   --pass-args "W"       extra arguments for each round's `claude` run, for
+ *                         this run (default `drive.pass_args`, else none)
  *   --dry-run             read the pull request once, print the next round
  *                         task, and change nothing
  *
  * Exit codes, from the drive's vocabulary (`plugin/protocol/drive-exits.md`):
- *   0  CONVERGED: no conflict, failed check or open review thread is left
+ *   0  CONVERGED: no conflict, failed or pending check, or unresolved review
+ *      thread on the head it last read (a read, not the driver's certificate)
  *   1  INDETERMINATE: a read, a round task or a publication failed
  *   2  UNSUPPORTED_CLI: arguments it cannot use
  *   4  POLL_BUDGET_SPENT: checks or mergeability stayed pending past --wait-min
  *   5  PR_NOT_OPEN: the pull request is merged or closed
  *   6  MAX_ROUNDS: the round budget is spent
- *   8  HITL_PARKED: a round task refused, or a round changed nothing
+ *   8  HITL_PARKED: a round task refused, a round changed nothing, or review
+ *      threads were left to a person
+ *   11 SESSION_LEASE_HELD: another live session of this working tree holds it
  *   13 DRIVE_HELD_BY_OTHER_WORKTREE: another working tree's live lease holds it
  *   18 MAILBOX_STOPPED: a person's mailbox stop (`drives.ts --stop`) ended it
+ *   19 MAILBOX_PAUSE_TIMEOUT: a mailbox pause outlasted --wait-min
  */
 import { join } from "node:path";
 import { currentMs } from "../../../shared/time.ts";
@@ -38,13 +45,14 @@ import { ghForge } from "./lib/local/gh-forge.ts";
 import { runLocalLoop } from "./lib/local/loop.ts";
 import { localRecords } from "./lib/local/records.ts";
 import { DEFAULT_MAX_ROUNDS, maxRoundsSetting } from "./lib/overlay.ts";
-import { commandAgent } from "./lib/round-tasks/agent.ts";
+import { chosenPassArgs, PassArgsUsageError } from "./lib/pass-args.ts";
+import { claudeCommand, commandAgent } from "./lib/round-tasks/agent.ts";
 import { resolveActor, worktreeRoot } from "./lib/state/actor.ts";
 import { driverMailboxDir } from "./lib/state/mailbox-stop.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
 
 const USAGE = [
-  "usage: drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--dry-run]",
+  'usage: drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--pass-args "W"] [--dry-run]',
 ];
 
 interface Args {
@@ -53,6 +61,7 @@ interface Args {
   model: string;
   roundTimeoutMin: number;
   waitMin: number;
+  passArgs: string | undefined;
   dryRun: boolean;
 }
 
@@ -63,6 +72,7 @@ function parseArgs(argv: string[]): Args {
     model: "default",
     roundTimeoutMin: 60,
     waitMin: 30,
+    passArgs: undefined,
     dryRun: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -74,12 +84,9 @@ function parseArgs(argv: string[]): Args {
       args.roundTimeoutMin = positiveIntArg(a, argv[++i], 24 * 60, USAGE);
     else if (a === "--wait-min")
       args.waitMin = positiveIntArg(a, argv[++i], 24 * 60, USAGE);
-    else if (a === "--model") {
-      const m = argv[++i];
-      if (m === undefined || m === "")
-        fail(2, "--model takes a model", ...USAGE);
-      args.model = m;
-    } else if (/^\d+$/.test(a) && args.pr === 0)
+    else if (a === "--pass-args") args.passArgs = flagValue(a, argv[++i], true);
+    else if (a === "--model") args.model = flagValue(a, argv[++i], false);
+    else if (/^\d+$/.test(a) && args.pr === 0)
       args.pr = positiveIntArg("<PR>", a, 99_999_999, USAGE);
     else fail(2, `unknown argument: ${a}`, ...USAGE);
   }
@@ -87,8 +94,30 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
+/** A flag's value; `--pass-args ""` is a value (no pass args), an empty model is not. */
+function flagValue(
+  flag: string,
+  v: string | undefined,
+  blankOk: boolean,
+): string {
+  if (v === undefined || (v === "" && !blankOk))
+    fail(2, `${flag} takes a value`, ...USAGE);
+  return v;
+}
+
+/** The `claude` command each round runs, with the chosen pass args. */
+function agentCommand(flag: string | undefined): string[] {
+  try {
+    return claudeCommand(chosenPassArgs(flag).words);
+  } catch (error) {
+    if (error instanceof PassArgsUsageError) fail(2, error.message, ...USAGE);
+    throw error;
+  }
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
+  const command = agentCommand(args.passArgs);
   const forge = await ghForge();
   if (args.dryRun) {
     const read = await forge.read(args.pr);
@@ -99,6 +128,9 @@ async function main(): Promise<number> {
     console.log(JSON.stringify(decide(read.view)));
     return 0;
   }
+  // This process is the drive's session, admitted as a driver's is: its pid
+  // spans every round and ends when the drive does.
+  process.env.DRIVE_PR_SESSION = String(process.pid);
   const workspace = await worktreeRoot();
   const stateDir = await resolveStateDir();
   const records = localRecords({
@@ -126,7 +158,7 @@ async function main(): Promise<number> {
     {
       forge,
       records,
-      task: { agent: commandAgent(currentMs), nowMs: currentMs },
+      task: { agent: commandAgent(currentMs, command), nowMs: currentMs },
       clock,
       log: (line) => console.log(`drive-local: ${line}`),
     },

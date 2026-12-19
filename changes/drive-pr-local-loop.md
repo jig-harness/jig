@@ -14,10 +14,15 @@ small local loop that runs the same round tasks a dispatcher runs.
   `git` credentials, and updates the drive ledger comment and the session
   lease. It stops when nothing is left (exit `0`), when the pull request is
   merged or closed (`5`), when the round budget is spent (`6`, default
-  `drive.max_rounds`), when a round task refuses or a round changes nothing
-  (`8`), and at the next round boundary on a mailbox `stop` (`18`), using the
-  driver's exit codes. `--dry-run` prints the next round task and changes
-  nothing.
+  `drive.max_rounds`), when a round task refuses, a round changes nothing or
+  a review round leaves threads to a person (`8`), and at the next round
+  boundary on a mailbox `stop` (`18`), using the driver's exit codes. Exit `0`
+  means no conflict, no failed or pending check and no unresolved thread on
+  the head it last read, not the driver's certified convergence. It takes the
+  session lease as a driver session does, honours the mailbox's `hold-push`
+  and `pause`, fetches the base and head branches before each round, and runs
+  the agent with `drive.pass_args` (or `--pass-args`) and no permission mode
+  of its own. `--dry-run` prints the next round task and changes nothing.
 - `drive-pr`'s `scripts/round-task.ts` runs one round task from a
   `conflict.resolve`, `review.respond` or `ci.repair` work order on stdin and
   prints its proposal or refusal, with the worker exit codes of the hub

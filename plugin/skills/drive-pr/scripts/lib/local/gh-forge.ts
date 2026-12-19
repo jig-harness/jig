@@ -5,12 +5,15 @@
  * deadline and a lease on the branch's expected head.
  *
  * One read costs two requests: `gh pr view` (GraphQL) for the pull request
- * and its checks, and one GraphQL query for its first 100 review threads. The
+ * and its checks, and one GraphQL query for its first 100 review threads; a
+ * pull request with more threads, or an answer without the threads, is a
+ * failed read, never "no threads". The
  * drive ledger is read and written by the kept ledger client
  * (`../state/ledger-forge.ts`), with its trust and write-race rules.
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { parseMs } from "../../../../../shared/time.ts";
+import { fail } from "../cli.ts";
 import { ghCall, git } from "../proc.ts";
 import {
   readLedgerSnapshot,
@@ -38,7 +41,7 @@ const FAILED = new Set([
   "ERROR",
 ]);
 
-const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:50){totalCount nodes{author{login} body createdAt}}}}}}}`;
+const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){totalCount nodes{author{login} body createdAt}}}}}}}`;
 const REPLY_MUTATION = `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}`;
 const RESOLVE_MUTATION = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`;
 
@@ -99,17 +102,31 @@ function checksOf(rollup: unknown): {
   return { failed, pending };
 }
 
-function threadsOf(data: unknown): ReviewThread[] {
-  const nodes = (
+/** The unresolved threads of a threads answer, or why the answer does not hold them all. */
+function threadsOf(data: unknown): ReviewThread[] | string {
+  const page = (
     data as {
       data?: {
         repository?: {
-          pullRequest?: { reviewThreads?: { nodes?: unknown[] } };
+          pullRequest?: {
+            reviewThreads?: {
+              nodes?: unknown[];
+              pageInfo?: { hasNextPage?: boolean };
+            };
+          };
         };
       };
     }
-  )?.data?.repository?.pullRequest?.reviewThreads?.nodes;
-  return (Array.isArray(nodes) ? nodes : []).flatMap((t) => {
+  )?.data?.repository?.pullRequest?.reviewThreads;
+  if (!Array.isArray(page?.nodes))
+    return "the review-threads answer holds no threads";
+  if (page.pageInfo?.hasNextPage !== false)
+    return "the pull request has more than 100 review threads, which the loop does not page through";
+  return threadNodes(page.nodes);
+}
+
+function threadNodes(nodes: unknown[]): ReviewThread[] {
+  return nodes.flatMap((t) => {
     if (!isRecord(t) || t.isResolved === true || typeof t.id !== "string")
       return [];
     const comments = isRecord(t.comments) ? t.comments : {};
@@ -137,7 +154,7 @@ function viewOf(
   view: Record<string, unknown>,
   slug: string,
   pr: number,
-  threads: unknown,
+  threads: ReviewThread[],
 ): PrView {
   const checks = checksOf(view.statusCheckRollup);
   const state = String(view.state);
@@ -149,11 +166,14 @@ function viewOf(
     number: pr,
     branch: String(view.headRefName),
     headSha: String(view.headRefOid),
+    ...(typeof view.baseRefName === "string" && view.baseRefName !== ""
+      ? { baseBranch: view.baseRefName }
+      : {}),
     baseSha: String(view.baseRefOid),
     mergeable: MERGEABLE.has(mergeable) ? (mergeable as Mergeable) : "UNKNOWN",
     failedChecks: checks.failed,
     pendingChecks: checks.pending,
-    threads: threadsOf(threads),
+    threads,
     ...(typeof view.title === "string" && view.title !== ""
       ? { title: view.title }
       : {}),
@@ -166,7 +186,9 @@ export async function ghForge(): Promise<Forge> {
     ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
     { timeoutSec: GH_TIMEOUT_SEC },
   );
-  const slug = r.code === 0 ? r.stdout.trim() : "";
+  if (r.code !== 0)
+    fail(1, `drive-local.ts: gh repo view: ${r.stderrTail.trim()}`);
+  const slug = r.stdout.trim();
   const [owner = "", name = ""] = slug.split("/");
   let login: string | null | undefined;
   const me = async (): Promise<string | null> => {
@@ -184,7 +206,7 @@ export async function ghForge(): Promise<Forge> {
         "view",
         String(pr),
         "--json",
-        "state,headRefOid,baseRefOid,headRefName,mergeable,statusCheckRollup,title",
+        "state,headRefOid,baseRefOid,baseRefName,headRefName,mergeable,statusCheckRollup,title",
       ]);
       if (!view.ok) return view;
       if (!isRecord(view.value))
@@ -202,7 +224,9 @@ export async function ghForge(): Promise<Forge> {
         `n=${pr}`,
       ]);
       if (!threads.ok) return threads;
-      return { ok: true, view: viewOf(view.value, slug, pr, threads.value) };
+      const open = threadsOf(threads.value);
+      if (typeof open === "string") return { ok: false, reason: open };
+      return { ok: true, view: viewOf(view.value, slug, pr, open) };
     },
     async ledgerGeneration(pr) {
       const snapshot = await readLedgerSnapshot(String(pr), await me());
