@@ -301,9 +301,13 @@ for. Such a pipeline answers an event for any label but the hold's with a
 - **The hold still wins.** On a held pull request the required job fails, or
   cancels itself, as in any held run.
 
-A mirror waits as long as the real run it repeats, holding a runner, and the
-head reads as pending meanwhile. Its skipped heavy jobs may show under
-their own names as skipped; their real results stay with the real run.
+A mirror that waits for the real run holds a runner, and its required check
+stays pending meanwhile. A short probe on the lightest available runner can
+confirm a passing attempt and let the required check verify it again without
+using a full virtual machine. Both jobs still queue. The required check fails
+if it cannot confirm that the same passing attempt still leads. If the probe cannot confirm a
+pass, the required job uses a runner with time to poll. Skipped heavy jobs may
+show under their own names as skipped, with their results on the real run.
 
 The drive's last push is usually a held one, since no one knows a push is
 the last until review passes it, so the head the merge waits for carries
