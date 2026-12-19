@@ -541,6 +541,36 @@ test("a restore from a backup before a retry and a human stop brings both back o
   }
 });
 
+test("a restore brings back a release of a person's and an administrator's controls unchanged", async () => {
+  const fx = await openFixture({ hubNow: () => 220 });
+  try {
+    const backup = join(fx.dir, "backup.sqlite");
+    fx.db.query("VACUUM INTO ?").run(backup);
+    const fetch = fx.handler();
+    await fx
+      .hub()
+      .recordWorkControl({ ...adminHold("admin"), target: "work-7" });
+    expect((await send(fetch, "stop", stop)).status).toBe(200);
+    const released = await send(fetch, "release", {
+      workId: "work-7",
+      expectedEvidenceRevision: 42,
+      idempotencyKey: "release-1",
+    });
+    expect(released.status).toBe(200);
+    const rows = (db: Database) =>
+      ["control_request", "work_order", "replay"].map((table) =>
+        db.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).all(),
+      );
+    const live = rows(fx.db);
+    expect(live[0]).toHaveLength(3);
+    await fx.reopen("restore", backup);
+    using restored = new Database(backup, { readonly: true });
+    expect(rows(restored)).toEqual(live);
+  } finally {
+    fx.close();
+  }
+});
+
 test("a lost append reply refuses every caller already waiting in the same turn", async () => {
   const queued: Promise<unknown>[] = [];
   let signed = false;
@@ -904,6 +934,27 @@ test("a coordinator that lost its fence reports why it refuses requests", async 
     }
     expect(failures).toEqual(["stale-fence"]);
     expect(fx.entries).toHaveLength(0);
+  } finally {
+    fx.close();
+  }
+});
+
+test("a signature that finds a newer fence reports it once and stops requests", async () => {
+  const failures: unknown[] = [];
+  const fx = await openFixture({
+    onFailure: (failure) => failures.push(failure),
+  });
+  try {
+    expect(
+      await fx.anchor.advanceFence(fx.hub().fence, "reconcile"),
+    ).toMatchObject({ ok: true });
+    expect(await fx.hub().sign(() => "signed")).toMatchObject({
+      ok: false,
+      code: "stale-fence",
+    });
+    const refused = await send(fx.handler(), "retry", retry);
+    expect(refused.body.payload.code).toBe("recovery-paused");
+    expect(failures).toEqual(["stale-fence"]);
   } finally {
     fx.close();
   }

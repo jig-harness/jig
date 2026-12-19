@@ -229,7 +229,7 @@ function coordinatorWriter(
             return grantStale;
           return synchronousValue(emit);
         });
-        if (!frame.ok && frame.code === "stale-fence") paused = true;
+        if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
         diagnose(options.onFailure, error);

@@ -297,5 +297,6 @@ spends the last unit is recorded but leaves none for a claim. Each of the four
 requests makes the work due for a new evaluation.
 
 The `onFailure` option of `recoverHubStorage` receives the cause when one of
-these requests or its lookup fails, including when the database is locked. The
-viewer receives only a general code.
+these requests or its lookup fails, including when the database is locked. It
+receives the cause of a pause once, not again for each request refused
+afterwards. The viewer receives only a general code.
