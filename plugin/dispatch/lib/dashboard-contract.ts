@@ -61,7 +61,6 @@ export type {
   InboxActorMetadata,
   InboxDecisionMetadata,
   InboxReceiver,
-  InboxReceiptStatus,
   InboxSubmissionStatus,
   IssuePriority,
   LineSummaryCounts,
