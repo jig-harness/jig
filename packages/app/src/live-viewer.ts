@@ -55,9 +55,8 @@ const lostCursor = new Set([
   "snapshot-sequence",
   "feed-sequence",
 ]);
-// Bound every snapshot read by pages and elapsed time.
-const snapshotPages = 20;
-const snapshotMs = 30_000;
+// Health carries no rows, so a longer health snapshot is a fault in the reply.
+const healthPages = 20;
 
 function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(
@@ -121,11 +120,8 @@ export class LiveViewer {
   #scopeEpoch = 0;
   #dataVersion = 0;
   #retryUntilLocal = 0;
+  /** The feed sequence the committed health summary describes. */
   #healthSeq = 0;
-  #healthVersion = 0;
-  #pendingHealth:
-    | { health: CommittedView["health"]; streamSeq: number }
-    | undefined;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -228,18 +224,17 @@ export class LiveViewer {
     const scopeEpoch = this.#scopeEpoch;
     const active = AbortSignal.any([signal, connection.signal]);
     try {
-      const result = await this.#readSnapshot(["health"], authority, active);
-      if (!this.#view) return;
-      if (this.#phase === "live")
-        this.#commitHealth(result.health, result.streamSeq);
-      else if (
-        this.#phase === "catching-up" &&
-        result.streamSeq >= this.#healthSeq
-      )
-        this.#pendingHealth = {
-          health: result.health,
-          streamSeq: result.streamSeq,
-        };
+      const { health, streamSeq } = await this.#readSnapshot(
+        ["health"],
+        authority,
+        active,
+        healthPages,
+      );
+      // The feed may have committed a newer summary while this one was read.
+      if (!this.#view || streamSeq < this.#healthSeq) return;
+      this.#healthSeq = streamSeq;
+      // An unfinished feed batch keeps its phase, so its rows stay unusable.
+      this.#commit({ ...this.#view, health }, this.#phase);
     } catch (error) {
       this.#recordRefusal(error);
       if (this.#authorityLost(error, active, scopeEpoch))
@@ -252,14 +247,12 @@ export class LiveViewer {
     views: ("work" | "merge" | "health")[],
     authority: Authority,
     signal: AbortSignal,
+    pageLimit = Number.POSITIVE_INFINITY,
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
     const scopeEpoch = this.#scopeEpoch;
-    const deadline = this.#clock.mark() + snapshotMs;
     let cursor: string | undefined;
-    for (let page = 0; page < snapshotPages; page += 1) {
-      if (this.#clock.mark() > deadline)
-        throw new ViewerError("snapshot-sequence");
+    for (let page = 0; page < pageLimit; page += 1) {
       const sent = this.#clock.mark();
       const reply = await this.#protocol.read(
         "viewer.snapshot",
@@ -375,8 +368,6 @@ export class LiveViewer {
     this.#authority = undefined;
     this.#view = undefined;
     this.#healthSeq = 0;
-    this.#healthVersion += 1;
-    this.#pendingHealth = undefined;
     this.#clock.clear();
     this.#grantUntil = 0;
     if (hadAuthority) {
@@ -430,20 +421,20 @@ export class LiveViewer {
     if (!this.#view) {
       const snapshot = await this.#snapshot(authority, signal);
       signal.throwIfAborted();
-      this.#commitSnapshot(snapshot);
+      this.#healthSeq = snapshot.streamSeq;
+      this.#commit(snapshot, "catching-up");
     }
     let caughtUp = false;
     while (!signal.aborted) {
       const previous = this.#view;
       if (!previous) throw new ViewerError("cursor-expired");
-      const healthVersion = this.#healthVersion;
       const started = this.#clock.mark();
       const next = await this.#batch(previous, capabilities, caughtUp, signal);
       signal.throwIfAborted();
-      const merged = this.#mergeFeed(next, previous, healthVersion);
+      const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
       caughtUp ||= !dataChanged;
-      this.#commit(merged, caughtUp);
+      this.#commit(merged, caughtUp ? "live" : "catching-up");
       onCommit();
       if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
         await pause(250, signal);
@@ -560,71 +551,19 @@ export class LiveViewer {
     );
   }
 
-  #commitSnapshot(view: CommittedView): void {
-    this.#healthSeq = view.streamSeq;
-    this.#healthVersion += 1;
+  /** Keeps a health summary read while this batch was in flight, if newer. */
+  #mergeHealth(next: CommittedView, base: CommittedView): CommittedView {
+    if (next.health !== base.health && next.streamSeq > this.#healthSeq) {
+      this.#healthSeq = next.streamSeq;
+      return next;
+    }
+    return { ...next, health: this.#view?.health ?? next.health };
+  }
+
+  #commit(view: CommittedView, phase: Phase): void {
     if (this.#changed(view)) this.#dataVersion += 1;
     this.#view = view;
-    this.#phase = "catching-up";
-    this.#emit();
-  }
-
-  #mergeFeed(
-    next: CommittedView,
-    base: CommittedView,
-    healthVersion: number,
-  ): CommittedView {
-    const current = this.#view;
-    const delta = next.health !== base.health;
-    let health = next.health;
-    let healthSeq = this.#healthSeq;
-    if (current) {
-      if (!delta) {
-        health = current.health;
-      } else if (this.#healthVersion !== healthVersion) {
-        if (next.streamSeq >= this.#healthSeq) healthSeq = next.streamSeq;
-        else health = current.health;
-      } else {
-        healthSeq = next.streamSeq;
-      }
-    } else if (delta) {
-      healthSeq = next.streamSeq;
-    }
-    this.#healthSeq = healthSeq;
-    return { ...next, health };
-  }
-
-  #commit(view: CommittedView, live: boolean): void {
-    let next = view;
-    if (live) {
-      const pending = this.#pendingHealth;
-      this.#pendingHealth = undefined;
-      if (pending && pending.streamSeq >= this.#healthSeq) {
-        next = { ...view, health: pending.health };
-        this.#healthSeq = pending.streamSeq;
-      }
-    } else if (
-      this.#pendingHealth &&
-      this.#pendingHealth.streamSeq < this.#healthSeq
-    ) {
-      this.#pendingHealth = undefined;
-    }
-    if (next.health !== this.#view?.health) this.#healthVersion += 1;
-    if (this.#changed(next)) this.#dataVersion += 1;
-    this.#view = next;
-    this.#phase = live ? "live" : "catching-up";
-    this.#emit();
-  }
-
-  #commitHealth(health: CommittedView["health"], streamSeq: number): void {
-    const current = this.#view;
-    if (!current) return;
-    this.#pendingHealth = undefined;
-    this.#healthSeq = streamSeq;
-    this.#healthVersion += 1;
-    const view = { ...current, health };
-    if (this.#changed(view)) this.#dataVersion += 1;
-    this.#view = view;
+    this.#phase = phase;
     this.#emit();
   }
 
@@ -638,7 +577,6 @@ export class LiveViewer {
     if (lostCursor.has(code)) {
       this.#view = undefined;
       this.#healthSeq = 0;
-      this.#pendingHealth = undefined;
       this.#dataVersion += 1;
     }
     this.#phase = unavailable ? "unavailable" : "offline";

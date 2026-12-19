@@ -598,7 +598,7 @@ test("a health refresh survives an in-flight feed heartbeat", async () => {
   }
 });
 
-test("a health refresh waits for a split batch to finish", async () => {
+test("a health refresh leaves an unfinished split batch catching up", async () => {
   const feed = Promise.withResolvers<Message>();
   const feedAnswer = Promise.withResolvers<Response>();
   const health = Promise.withResolvers<Message>();
@@ -650,7 +650,7 @@ test("a health refresh waits for a split batch to finish", async () => {
     );
     await refreshing;
     expect(viewer.state.phase).toBe("catching-up");
-    expect(viewer.state.view?.health.degradedSources).toEqual([]);
+    expect(viewer.state.view?.rows.get(ready.workId)).toEqual(ready);
     splitAnswer.resolve(
       respond(continuing, "viewer.batch", {
         ...firstPart,
@@ -724,6 +724,98 @@ test("a snapshot refusal's wait gates later reads across reauthentication", asyn
     await until(viewer, (state) => state.phase === "live");
     expect(viewer.capacityFrom).toBeGreaterThan(0);
     expect(viewer.capacityFrom).toBeLessThanOrEqual(NOW + 300_000);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a health refresh never replaces a newer feed summary", async () => {
+  const poll = Promise.withResolvers<Message>();
+  const feedAnswer = Promise.withResolvers<Response>();
+  const health = Promise.withResolvers<Message>();
+  const healthAnswer = Promise.withResolvers<Response>();
+  let waits = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        if (message.payload.views.length > 1)
+          return respond(message, "viewer.snapshot", snapshot);
+        health.resolve(message);
+        return healthAnswer.promise;
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      if (waits++) return pending(signal);
+      poll.resolve(message);
+      return feedAnswer.promise;
+    }, fleetReader),
+  );
+  const degraded = () => viewer.state.view?.health.degradedSources;
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const refreshing = viewer.refreshHealth(new AbortController().signal);
+    const ask = await health.promise;
+    feedAnswer.resolve(
+      respond(await poll.promise, "viewer.batch", {
+        ...heartbeat,
+        streamSeq: 21,
+        cursor: "feed-next",
+        healthDelta: { ...snapshot.health, degradedSources: ["newer"] },
+      }),
+    );
+    await until(viewer, () => degraded()?.includes("newer") ?? false);
+    healthAnswer.resolve(
+      respond(ask, "viewer.snapshot", {
+        ...snapshot,
+        health: { ...snapshot.health, degradedSources: ["older"] },
+      }),
+    );
+    await refreshing;
+    expect(degraded()).toEqual(["newer"]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a first snapshot loads every page of a large hub", async () => {
+  const pages = 25;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        const page = Number(message.payload.pageCursor ?? 1);
+        const hasMore = page < pages;
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          rows: [{ ...checking, workId: `w${page}` }],
+          page: {
+            ...snapshot.page,
+            hasMore,
+            nextCursor: hasMore ? String(page + 1) : null,
+          },
+        });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    const state = await until(
+      viewer,
+      ({ phase }) => phase === "live" || phase === "offline",
+    );
+    expect(state.phase).toBe("live");
+    expect(state.view?.rows.size).toBe(pages);
   } finally {
     viewer.dispose();
   }

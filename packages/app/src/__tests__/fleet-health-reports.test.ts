@@ -260,6 +260,34 @@ test("a filtered lookup resumes past its page bound", async () => {
   }
 });
 
+test("a filtered lookup restarts when the Hub refuses its saved cursor", async () => {
+  let expired = false;
+  const view = setup({
+    hostId: mine.hostId,
+    reply: (cursor) => {
+      if (expired && cursor) throw new ViewerError("cursor-expired");
+      if (expired) return { items: [mine] };
+      const page = cursor ? Number(cursor.slice(5)) + 1 : 2;
+      return { items: [shared], nextCursor: `page-${page}` };
+    },
+  });
+  const retry = () => {
+    view.elapse(repaintMs);
+    view.change({ now: view.state().now });
+  };
+  try {
+    await until(() => view.text().includes("Host lookup incomplete"));
+    expired = true;
+    retry();
+    await until(() => view.text().includes("(cursor-expired)"));
+    retry();
+    await until(() => view.text().includes(mine.displayName));
+    expect(view.asked.at(-1)).toBeUndefined();
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a failed health refresh is shown, not silently kept current", async () => {
   const view = setup({
     health: {

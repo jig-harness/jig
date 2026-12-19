@@ -492,6 +492,8 @@ export class FleetHealth {
           this.#message = incompleteLookup;
           this.#retryAt = this.#viewer.state.now + repaintMs;
         } else {
+          // The saved cursor may be what the Hub refused, so start over.
+          this.#lookup = undefined;
           this.#message = diagnostic(error, unavailable);
           this.#retryAt = this.#viewer.state.now + repaintMs;
         }
