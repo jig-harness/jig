@@ -168,7 +168,9 @@ function summaryFiles(root: string): string[] {
 function executionFailed(execution: unknown): boolean | undefined {
   if (!isRecord(execution)) return undefined;
   const { exitCode, error } = execution;
-  if (typeof error === "string" && error !== "") return true;
+  const reported = error !== undefined && error !== null && error !== "";
+  // An error in a shape turbo does not write is no result, whatever the code.
+  if (reported) return typeof error === "string" ? true : undefined;
   return Number.isInteger(exitCode) ? exitCode !== 0 : undefined;
 }
 

@@ -162,7 +162,13 @@ describe("turbo's run summary", () => {
     expect(ended({ exitCode: 0 })).toBe(false);
     expect(ended({ exitCode: 137 })).toBe(true);
     expect(ended({ error: "could not start" })).toBe(true);
-    for (const unread of [undefined, null, {}, { exitCode: "0" }])
+    for (const unread of [
+      undefined,
+      null,
+      {},
+      { exitCode: "0" },
+      { exitCode: 0, error: { code: 1 } },
+    ])
       expect(ended(unread)).toBeUndefined();
   });
 
