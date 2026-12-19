@@ -32,9 +32,16 @@ const changeGapMs = 5_000;
 // A host filter follows pages until it finds the host; bound the traversal.
 const lookupPages = 20;
 const unavailable = "Host capacity unavailable.";
+const healthUnavailable = "Fleet health unavailable.";
 const incompleteLookup =
   "Host lookup incomplete; the host was not found in the pages read.";
 const restarted = "The host list restarted from its first page.";
+
+interface HostLookup {
+  readonly hostId: string;
+  cursor: string | undefined;
+  readonly seen: Set<string>;
+}
 
 function readsHealth(state: LiveState): boolean {
   return !!state.authority?.capabilities.some(
@@ -192,6 +199,8 @@ export class FleetHealth {
   #reads = 0;
   #healthSignal: AbortController | undefined;
   #healthRetryAt = 0;
+  #healthProblem: string | undefined;
+  #lookup: HostLookup | undefined;
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -297,11 +306,13 @@ export class FleetHealth {
       if (rescoped) this.#dropped.clear();
     }
     this.#hostId = hostId;
+    this.#lookup = undefined;
     this.#restart = undefined;
     // Another filter asks the same operation, so the Hub's wait still holds.
     if (rescoped) {
       this.#message = undefined;
       this.#retryAt = 0;
+      this.#healthProblem = undefined;
     }
     this.#pages.reset();
     this.#needsRefresh = true;
@@ -354,15 +365,16 @@ export class FleetHealth {
   }
 
   /**
-   * Drops retained hosts a page read started after the drop no longer names.
-   * A host the feed dropped while this read was in flight keeps its report.
+   * Reconciles retained hosts with a read begun after the drop: a fresh page
+   * entry replaces the feed's last word, and absence removes it only when the
+   * page covered the whole fleet.
    */
-  #reconcile(page: CapacityPage, read: number): void {
+  #reconcile(page: CapacityPage, read: number, complete: boolean): void {
     const feed = this.#feed();
-    const items = new Set(page.items.map(({ hostId }) => hostId));
+    const fresh = new Set(page.items.map(({ hostId }) => hostId));
     for (const [hostId, entry] of this.#dropped) {
       if (feed.has(hostId)) this.#dropped.delete(hostId);
-      else if (entry.read < read && !items.has(hostId))
+      else if (entry.read < read && (fresh.has(hostId) || complete))
         this.#dropped.delete(hostId);
     }
   }
@@ -418,15 +430,26 @@ export class FleetHealth {
     const { now, phase, view } = this.#state;
     if (phase !== "live" || !view || !readsHealth(this.#state)) return;
     if (!holdRefreshDue(view.health, now)) return;
-    if (this.#healthSignal || now < this.#healthRetryAt) return;
+    const waitUntil = Math.max(this.#healthRetryAt, this.#viewer.capacityFrom);
+    if (this.#healthSignal || now < waitUntil) return;
     const controller = new AbortController();
     this.#healthSignal = controller;
     this.#healthRetryAt = now + repaintMs;
     this.#viewer
       .refreshHealth(controller.signal)
-      .catch(() => undefined)
+      .then(() => {
+        if (this.#healthSignal !== controller) return;
+        this.#healthProblem = undefined;
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ViewerError && error.code === "superseded") return;
+        this.#healthProblem = diagnostic(error, healthUnavailable);
+        this.#healthRetryAt = this.#state.now + repaintMs;
+      })
       .finally(() => {
         if (this.#healthSignal === controller) this.#healthSignal = undefined;
+        this.#render();
       });
   }
 
@@ -437,10 +460,10 @@ export class FleetHealth {
     this.#needsRefresh = false;
     this.#behind = false;
     this.#load(controller.signal)
-      .then(({ page, cursor }) => {
+      .then(({ page, cursor, complete }) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
-        this.#reconcile(page, read);
+        this.#reconcile(page, read, complete);
         this.#page = page;
         this.#pageCursor = cursor;
         this.#message = undefined;
@@ -477,19 +500,39 @@ export class FleetHealth {
   }
 
   async #load(signal: AbortSignal) {
-    let cursor = this.#pages.cursor;
-    const seen = new Set<string>();
+    if (this.#hostId) return this.#loadHost(this.#hostId, signal);
+    const cursor = this.#pages.cursor;
+    const page = await this.#viewer.capacity(
+      { limit: pageLimit, ...(cursor ? { pageCursor: cursor } : {}) },
+      signal,
+    );
+    return {
+      page,
+      cursor,
+      complete: this.#pages.index === 1 && !page.page.hasMore,
+    };
+  }
+
+  async #loadHost(hostId: string, signal: AbortSignal) {
+    const lookup: HostLookup =
+      this.#lookup?.hostId === hostId
+        ? this.#lookup
+        : { hostId, cursor: undefined, seen: new Set<string>() };
+    this.#lookup = lookup;
     for (let read = 0; read < lookupPages; read += 1) {
+      const cursor = lookup.cursor;
       const page = await this.#viewer.capacity(
         { limit: pageLimit, ...(cursor ? { pageCursor: cursor } : {}) },
         signal,
       );
       const { nextCursor } = page.page;
-      if (!this.#hostId || nextCursor === null || this.#matches(page.items))
-        return { page, cursor };
-      if (seen.has(nextCursor)) throw new ViewerError("cursor-invalid");
-      seen.add(nextCursor);
-      cursor = nextCursor;
+      if (this.#matches(page.items) || nextCursor === null) {
+        this.#lookup = undefined;
+        return { page, cursor, complete: false };
+      }
+      if (lookup.seen.has(nextCursor)) throw new ViewerError("cursor-invalid");
+      lookup.seen.add(nextCursor);
+      lookup.cursor = nextCursor;
     }
     throw new ViewerError("lookup-incomplete");
   }
@@ -526,12 +569,19 @@ export class FleetHealth {
       return host && hostFilterable(host, scope) ? [host] : [];
     }
     const items = this.#page?.items ?? [];
+    const listed = new Set(items.map(({ hostId }) => hostId));
     const hosts = items.map(
       (host) => feed.get(host.hostId) ?? dropped.get(host.hostId) ?? host,
     );
+    // A host the feed dropped keeps its last report until a complete page
+    // shows it or omits it.
+    for (const [hostId, host] of dropped) {
+      if (listed.has(hostId) || feed.has(hostId)) continue;
+      listed.add(hostId);
+      hosts.push(host);
+    }
     // With no further page, a host only the feed names belongs on this one.
     if (this.#pages.index === 1 && !this.#page?.page.hasMore) {
-      const listed = new Set(items.map(({ hostId }) => hostId));
       hosts.push(...this.#feedOnly(feed, dropped, listed));
     }
     return hosts.filter((host) => hostInScope(host, scope));
@@ -589,6 +639,7 @@ export class FleetHealth {
         panels.push(notice("Not live. Values are from the last report."));
       if (health.quarantineActive)
         panels.push(notice("The Hub is in quarantine. It offers no new work."));
+      if (this.#healthProblem) panels.push(notice(this.#healthProblem));
       if (authority.fleetScope === "all" && !this.#hostId && hosts.length) {
         const complete =
           this.#pages.index === 1 && this.#page?.page.hasMore === false;

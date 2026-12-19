@@ -1,12 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import type {
-  HostCapacityEntry,
-  HostCapacityReply,
-  PersonalHostCapacityEntry,
-  ViewerHealthSummary,
-  ViewerHelloReply,
-} from "@jig/protocol/contract";
-import { FleetHealth } from "../fleet-health.ts";
+import type { HostCapacityEntry } from "@jig/protocol/contract";
 import {
   emptyHolds,
   fleetTotals,
@@ -15,163 +8,13 @@ import {
   reported,
   tallyText,
 } from "../health-model.ts";
-import { type LiveState, LiveViewer } from "../live-viewer.ts";
-import { ViewerError, ViewerProtocol } from "../protocol.ts";
+import { ViewerError } from "../protocol.ts";
 import { hostHref, relayRoute } from "../routes.ts";
-import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
-import { hello, NOW, scope, snapshot } from "./fixtures.ts";
+import { NOW } from "./fixtures.ts";
+import { mine, minute, peer, setup, shared, unknownId } from "./health-case.ts";
 
 useDocument();
-
-const minute = 60_000;
-const posture: Pick<
-  HostCapacityEntry,
-  | "status"
-  | "lastSeenAtMs"
-  | "incarnation"
-  | "packageSetStatus"
-  | "ownerLeaseRepos"
-  | "accountWalls"
-  | "circuitBreakerStates"
-  | "unresolvedEffectCount"
-> = {
-  status: "online",
-  lastSeenAtMs: NOW - 5 * minute,
-  incarnation: "run-1",
-  packageSetStatus: "compatible",
-  ownerLeaseRepos: ["example/app"],
-  accountWalls: [],
-  circuitBreakerStates: [],
-  unresolvedEffectCount: 0,
-};
-// Distinct numbers, so a value derived from two of them cannot pass unseen.
-const shared: HostCapacityEntry = {
-  ...posture,
-  hostId: "a".repeat(32),
-  displayName: "Shared runner",
-  hostKind: "shared",
-  ownership: "fleet",
-  ownerPrincipalId: null,
-  totalSlots: 97,
-  usedSlots: 12,
-  availableSlots: 31,
-  activeAttemptCount: 12,
-};
-const mine: PersonalHostCapacityEntry = {
-  ...posture,
-  hostId: "b".repeat(32),
-  displayName: "My laptop",
-  hostKind: "personal",
-  ownership: "mine",
-  totalSlots: 4,
-  usedSlots: 1,
-  availableSlots: 3,
-  activeAttemptCount: 1,
-};
-const peer: PersonalHostCapacityEntry = {
-  ...mine,
-  hostId: "c".repeat(32),
-  displayName: "Peer desktop",
-  ownership: "peer",
-  ownerPrincipalId: "peer-principal",
-};
-const unknownId = "d".repeat(32);
-
-type Authority = ViewerHelloReply["payload"];
-type Reply = {
-  items: readonly HostCapacityEntry[];
-  nextCursor?: string;
-};
-
-function setup(
-  options: {
-    fleetScope?: Authority["fleetScope"];
-    capabilities?: Authority["capabilities"];
-    health?: Partial<ViewerHealthSummary>;
-    reply?: (pageCursor: string | undefined) => Reply;
-    hostId?: string;
-    capacityFrom?: number;
-  } = {},
-) {
-  const viewer = new LiveViewer(new ViewerProtocol(browser));
-  let state: LiveState = {
-    authority: {
-      ...hello,
-      fleetScope: options.fleetScope ?? "owned",
-      capabilities: options.capabilities ?? ["work.read", "health.read"],
-    },
-    view: {
-      cursor: snapshot.cursor,
-      streamSeq: snapshot.streamSeq,
-      health: { ...snapshot.health, ...options.health },
-      rows: new Map(),
-      inbox: new Map(),
-    },
-    phase: "live",
-    problem: undefined,
-    diagnostic: undefined,
-    dataVersion: 1,
-    scopeEpoch: 0,
-    now: NOW,
-  };
-  Object.defineProperty(viewer, "state", { get: () => state });
-  let capacityFrom = options.capacityFrom ?? 0;
-  Object.defineProperty(viewer, "capacityFrom", { get: () => capacityFrom });
-  const asked: (string | undefined)[] = [];
-  spyOn(viewer, "capacity").mockImplementation(
-    async ({ limit, pageCursor }): Promise<HostCapacityReply["payload"]> => {
-      asked.push(pageCursor);
-      let answer: Reply = { items: options.health?.hosts ?? [] };
-      try {
-        if (options.reply) answer = options.reply(pageCursor);
-      } catch (error) {
-        if (error instanceof ViewerError && error.retryMs)
-          capacityFrom = state.now + error.retryMs;
-        throw error;
-      }
-      const { items, nextCursor } = answer;
-      return {
-        ...scope,
-        items: [...items],
-        page: {
-          ...snapshot.page,
-          limit: limit ?? 50,
-          hasMore: nextCursor !== undefined,
-          nextCursor: nextCursor ?? null,
-        },
-      };
-    },
-  );
-  const fleet = new FleetHealth(viewer, options.hostId);
-  const text = () => fleet.root.textContent ?? "";
-  return {
-    fleet,
-    asked,
-    text,
-    state: () => state,
-    /** Moves the Hub clock without telling the view, as a quiet feed does. */
-    elapse(ms: number) {
-      state = { ...state, now: state.now + ms };
-    },
-    settled: () => until(() => !fleet.root.querySelector("[aria-busy='true']")),
-    change(
-      next: Partial<LiveState>,
-      health?: Partial<ViewerHealthSummary>,
-      hostId = options.hostId,
-    ) {
-      const view = state.view;
-      if (!view) throw new Error("Missing test view");
-      state = { ...state, ...next };
-      if (health)
-        state = {
-          ...state,
-          view: { ...view, health: { ...view.health, ...health } },
-        };
-      fleet.update(state, hostId);
-    },
-  };
-}
 
 function fact(root: Element, label: string): string | undefined {
   return [...root.querySelectorAll("dt")].find(
@@ -683,6 +526,7 @@ test("a host the feed only counts still triggers a read", async () => {
     items = [mine, shared];
     view.change({ now: NOW + 5_000 }, { activeHosts: 2 });
     await until(() => view.text().includes(shared.displayName));
+    expect(view.text()).toContain(shared.displayName);
   } finally {
     view.fleet.dispose();
   }

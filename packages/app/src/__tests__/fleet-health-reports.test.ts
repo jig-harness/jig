@@ -1,174 +1,19 @@
 import { expect, spyOn, test } from "bun:test";
-import type {
-  HostCapacityEntry,
-  HostCapacityReply,
-  PersonalHostCapacityEntry,
-  ViewerHealthSummary,
-  ViewerHelloReply,
-} from "@jig/protocol/contract";
-import { FleetHealth } from "../fleet-health.ts";
-import { type LiveState, LiveViewer } from "../live-viewer.ts";
-import { ViewerError, ViewerProtocol } from "../protocol.ts";
-import { browser } from "./binding.ts";
+import type { HostCapacityEntry } from "@jig/protocol/contract";
+import { ViewerError } from "../protocol.ts";
 import { until, useDocument } from "./dom.ts";
-import { hello, NOW, scope, snapshot } from "./fixtures.ts";
+import { NOW } from "./fixtures.ts";
+import {
+  mine,
+  minute,
+  peer,
+  repaintMs,
+  setup,
+  shared,
+  unknownId,
+} from "./health-case.ts";
 
 useDocument();
-
-const minute = 60_000;
-const repaintMs = 30_000;
-const posture: Pick<
-  HostCapacityEntry,
-  | "status"
-  | "lastSeenAtMs"
-  | "incarnation"
-  | "packageSetStatus"
-  | "ownerLeaseRepos"
-  | "accountWalls"
-  | "circuitBreakerStates"
-  | "unresolvedEffectCount"
-> = {
-  status: "online",
-  lastSeenAtMs: NOW - 5 * minute,
-  incarnation: "run-1",
-  packageSetStatus: "compatible",
-  ownerLeaseRepos: ["example/app"],
-  accountWalls: [],
-  circuitBreakerStates: [],
-  unresolvedEffectCount: 0,
-};
-const shared: HostCapacityEntry = {
-  ...posture,
-  hostId: "a".repeat(32),
-  displayName: "Shared runner",
-  hostKind: "shared",
-  ownership: "fleet",
-  ownerPrincipalId: null,
-  totalSlots: 97,
-  usedSlots: 12,
-  availableSlots: 31,
-  activeAttemptCount: 12,
-};
-const mine: PersonalHostCapacityEntry = {
-  ...posture,
-  hostId: "b".repeat(32),
-  displayName: "My laptop",
-  hostKind: "personal",
-  ownership: "mine",
-  totalSlots: 4,
-  usedSlots: 1,
-  availableSlots: 3,
-  activeAttemptCount: 1,
-};
-const peer: PersonalHostCapacityEntry = {
-  ...mine,
-  hostId: "c".repeat(32),
-  displayName: "Peer desktop",
-  ownership: "peer",
-  ownerPrincipalId: "peer-principal",
-};
-const unknownId = "d".repeat(32);
-
-type Authority = ViewerHelloReply["payload"];
-type Reply = {
-  items: readonly HostCapacityEntry[];
-  nextCursor?: string;
-};
-
-function setup(
-  options: {
-    fleetScope?: Authority["fleetScope"];
-    health?: Partial<ViewerHealthSummary>;
-    reply?: (pageCursor: string | undefined) => Reply | Promise<Reply>;
-    hostId?: string;
-  } = {},
-) {
-  const viewer = new LiveViewer(new ViewerProtocol(browser));
-  let state: LiveState = {
-    authority: {
-      ...hello,
-      fleetScope: options.fleetScope ?? "owned",
-      capabilities: ["work.read", "health.read"],
-    },
-    view: {
-      cursor: snapshot.cursor,
-      streamSeq: snapshot.streamSeq,
-      health: { ...snapshot.health, ...options.health },
-      rows: new Map(),
-      inbox: new Map(),
-    },
-    phase: "live",
-    problem: undefined,
-    diagnostic: undefined,
-    dataVersion: 1,
-    scopeEpoch: 0,
-    now: NOW,
-  };
-  Object.defineProperty(viewer, "state", { get: () => state });
-  const asked: (string | undefined)[] = [];
-  spyOn(viewer, "capacity").mockImplementation(
-    async ({ limit, pageCursor }): Promise<HostCapacityReply["payload"]> => {
-      asked.push(pageCursor);
-      let answer: Reply = { items: options.health?.hosts ?? [] };
-      try {
-        if (options.reply) answer = await options.reply(pageCursor);
-      } catch (error) {
-        if (error instanceof ViewerError && error.retryMs) {
-          const from = state.now + error.retryMs;
-          Object.defineProperty(viewer, "capacityFrom", {
-            configurable: true,
-            get: () => from,
-          });
-        }
-        throw error;
-      }
-      const { items, nextCursor } = answer;
-      return {
-        ...scope,
-        items: [...items],
-        page: {
-          ...snapshot.page,
-          limit: limit ?? 50,
-          hasMore: nextCursor !== undefined,
-          nextCursor: nextCursor ?? null,
-        },
-      };
-    },
-  );
-  const fleet = new FleetHealth(viewer, options.hostId);
-  const text = () => fleet.root.textContent ?? "";
-  const tags = () =>
-    [...fleet.root.querySelectorAll(".host-card")].map(
-      (card) => card.querySelector(".tag")?.textContent,
-    );
-  return {
-    fleet,
-    viewer,
-    asked,
-    text,
-    tags,
-    state: () => state,
-    elapse(ms: number) {
-      state = { ...state, now: state.now + ms };
-    },
-    settled: () => until(() => !fleet.root.querySelector("[aria-busy='true']")),
-    change(
-      next: Partial<LiveState>,
-      health?: Partial<ViewerHealthSummary>,
-      hostId = options.hostId,
-    ) {
-      const view = state.view;
-      if (!view) throw new Error("Missing test view");
-      state = { ...state, ...next };
-      if (health)
-        state = {
-          ...state,
-          view: { ...view, health: { ...view.health, ...health } },
-        };
-      fleet.update(state, hostId);
-    },
-  };
-}
 
 test("a host the feed drops is last reported before the next page read", async () => {
   const view = setup({
@@ -344,6 +189,104 @@ test("a filtered lookup stops after a bounded number of pages", async () => {
     expect(view.asked).toHaveLength(20);
     expect(view.text()).not.toContain("No matching host.");
   } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a fresh page entry replaces a dropped host's last feed report", async () => {
+  let items: HostCapacityEntry[] = [mine, shared];
+  const view = setup({
+    fleetScope: "all",
+    health: { hosts: [mine, shared] },
+    reply: () => ({ items }),
+  });
+  try {
+    await view.settled();
+    view.change({ now: NOW + 1_000 }, { hosts: [mine] });
+    expect(view.tags()).toEqual(["Online", "Last reported online"]);
+    items = [mine, { ...shared, usedSlots: 40, status: "offline" }];
+    view.change({ now: NOW + 6_000 });
+    await until(() => view.tags().includes("Offline"));
+    expect(view.tags()).toEqual(["Online", "Offline"]);
+    expect(view.text()).toContain("last report 40");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a partial page's absence keeps a dropped host's last report", async () => {
+  let omitted = false;
+  const view = setup({
+    fleetScope: "all",
+    health: { hosts: [mine, shared] },
+    reply: () =>
+      omitted
+        ? { items: [mine], nextCursor: "page-two" }
+        : { items: [mine, shared], nextCursor: "page-two" },
+  });
+  try {
+    await view.settled();
+    view.change({ now: NOW + 1_000 }, { hosts: [mine] });
+    omitted = true;
+    view.change({ now: NOW + 6_000 });
+    await until(() => view.asked.length >= 2);
+    await view.settled();
+    expect(view.tags()).toEqual(["Online", "Last reported online"]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a filtered lookup resumes past its page bound", async () => {
+  const view = setup({
+    hostId: mine.hostId,
+    reply: (cursor) => {
+      const page = cursor ? Number(cursor.slice(5)) + 1 : 2;
+      if (page === 25) return { items: [mine] };
+      return { items: [shared], nextCursor: `page-${page}` };
+    },
+  });
+  try {
+    await until(() => view.text().includes("Host lookup incomplete"));
+    expect(view.asked).toHaveLength(20);
+    view.elapse(repaintMs);
+    view.change({ now: view.state().now });
+    await until(() => view.text().includes(mine.displayName));
+    expect(view.asked).toHaveLength(24);
+    expect(view.asked[0]).toBeUndefined();
+    expect(view.asked[20]).toBe("page-21");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a failed health refresh is shown, not silently kept current", async () => {
+  const view = setup({
+    health: {
+      hubCircuitBreakers: {
+        complete: true,
+        holds: [
+          {
+            scopeId: "forge-a",
+            cause: "unreachable",
+            heldSinceAtMs: NOW - 90 * minute,
+            recovery: { state: "open", nextProbeAtMs: NOW + 2 * minute },
+          },
+        ],
+      },
+    },
+  });
+  const refresh = spyOn(view.viewer, "refreshHealth").mockRejectedValue(
+    new ViewerError("invalid-reply"),
+  );
+  try {
+    await view.settled();
+    view.change({ now: NOW + 2 * minute });
+    await until(() => view.text().includes("Fleet health unavailable."));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(view.text()).toContain("(invalid-reply)");
+  } finally {
+    refresh.mockRestore();
     view.fleet.dispose();
   }
 });

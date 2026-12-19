@@ -558,3 +558,173 @@ test("a health refresh replaces the summary without losing feed rows", async () 
     viewer.dispose();
   }
 });
+
+test("a health refresh survives an in-flight feed heartbeat", async () => {
+  const poll = Promise.withResolvers<Message>();
+  const answer = Promise.withResolvers<Response>();
+  const fresh = { ...snapshot.health, degradedSources: ["forge"] };
+  const viewer = new LiveViewer(
+    fixture((message) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        const healthOnly = message.payload.views.length === 1;
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          health: healthOnly ? fresh : snapshot.health,
+        });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      poll.resolve(message);
+      return answer.promise;
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const inFlight = await poll.promise;
+    await viewer.refreshHealth(new AbortController().signal);
+    expect(viewer.state.view?.health.degradedSources).toEqual(["forge"]);
+    answer.resolve(respond(inFlight, "viewer.batch", heartbeat));
+    await Bun.sleep(0);
+    expect(viewer.state.view?.health.degradedSources).toEqual(["forge"]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a health refresh waits for a split batch to finish", async () => {
+  const feed = Promise.withResolvers<Message>();
+  const feedAnswer = Promise.withResolvers<Response>();
+  const health = Promise.withResolvers<Message>();
+  const healthAnswer = Promise.withResolvers<Response>();
+  const split = Promise.withResolvers<Message>();
+  const splitAnswer = Promise.withResolvers<Response>();
+  const fresh = { ...snapshot.health, degradedSources: ["forge"] };
+  let waits = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        if (message.payload.views.length === 1) {
+          health.resolve(message);
+          return healthAnswer.promise;
+        }
+        return respond(message, "viewer.snapshot", snapshot);
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.partIndex === 2) {
+        split.resolve(message);
+        return splitAnswer.promise;
+      }
+      if (message.payload.waitMs) {
+        if (waits++ === 0) {
+          feed.resolve(message);
+          return feedAnswer.promise;
+        }
+        return pending(signal);
+      }
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    const poll = await feed.promise;
+    const refreshing = viewer.refreshHealth(new AbortController().signal);
+    const ask = await health.promise;
+    feedAnswer.resolve(respond(poll, "viewer.batch", firstPart));
+    const continuing = await split.promise;
+    expect(viewer.state.phase).toBe("catching-up");
+    healthAnswer.resolve(
+      respond(ask, "viewer.snapshot", { ...snapshot, health: fresh }),
+    );
+    await refreshing;
+    expect(viewer.state.phase).toBe("catching-up");
+    expect(viewer.state.view?.health.degradedSources).toEqual([]);
+    splitAnswer.resolve(
+      respond(continuing, "viewer.batch", {
+        ...firstPart,
+        cursor: "feed-next",
+        streamSeq: 22,
+        batchPart: 2,
+        updates: [],
+      }),
+    );
+    const state = await until(
+      viewer,
+      (next) =>
+        next.phase === "live" &&
+        (next.view?.health.degradedSources.includes("forge") ?? false),
+    );
+    expect(state.view?.rows.get(ready.workId)).toEqual(checking);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a snapshot refusal's wait gates later reads across reauthentication", async () => {
+  let refusals = 0;
+  const asked: string[] = [];
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", {
+          ...hello,
+          capabilities: fleetReader,
+        });
+      if (message.kind === "viewer.snapshot") {
+        if (message.payload.views.length === 1) {
+          refusals += 1;
+          asked.push("viewer.snapshot");
+          return respond(
+            message,
+            "error",
+            {
+              code: "rate-limited",
+              reason: "Too many reads",
+              retryMs: 300_000,
+            },
+            429,
+          );
+        }
+        return respond(message, "viewer.snapshot", snapshot);
+      }
+      if (message.kind === "host.capacity") {
+        asked.push("host.capacity");
+        return respond(message, "host.capacity", capacity);
+      }
+      if (message.kind === "viewer.changes" && message.payload.waitMs)
+        return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }, fleetReader),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    await expect(
+      viewer.refreshHealth(new AbortController().signal),
+    ).rejects.toMatchObject({ code: "rate-limited" });
+    expect(refusals).toBe(1);
+    expect(viewer.capacityFrom).toBeGreaterThan(0);
+    await expect(
+      viewer.capacity({}, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "rate-limited" });
+    expect(asked).toEqual(["viewer.snapshot"]);
+    viewer.reauthenticate();
+    await until(viewer, (state) => state.phase === "live");
+    expect(viewer.capacityFrom).toBeGreaterThan(0);
+    expect(viewer.capacityFrom).toBeLessThanOrEqual(NOW + 300_000);
+  } finally {
+    viewer.dispose();
+  }
+});
