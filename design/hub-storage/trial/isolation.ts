@@ -81,34 +81,68 @@ function waitForReadiness(target: string, deadline: number) {
   }
 }
 
+/** Arguments that start the trial container (no network) or the benchmark
+ * container (loopback port, password, byte-order collation). */
+function containerArgs(mode: "trial" | "bench", name: string, secret: string) {
+  const image = [
+    "--rm",
+    "--pull=never",
+    "-d",
+    "--name",
+    name,
+    "--label",
+    `jig.runner=${name}`,
+  ];
+  if (mode === "trial")
+    return [
+      "run",
+      ...image,
+      "--network=none",
+      "-e",
+      "POSTGRES_HOST_AUTH_METHOD=trust",
+      "postgres:18-alpine",
+      "-c",
+      "listen_addresses=",
+    ];
+  return [
+    "run",
+    ...image,
+    "-p",
+    "127.0.0.1::5432",
+    "-e",
+    `POSTGRES_PASSWORD=${secret}`,
+    "-e",
+    "POSTGRES_INITDB_ARGS=--locale=C --encoding=UTF8",
+    "postgres:18-alpine",
+    "-c",
+    "listen_addresses=*",
+    "-c",
+    "statement_timeout=10000",
+  ];
+}
+
+/** Run `work` against a disposable PostgreSQL container. The trial mode has no
+ * network; the benchmark mode also receives a loopback connection URL. */
 export async function isolatedPostgres(
   mode: "trial" | "bench",
-  run: (target: string) => Promise<void>,
+  run: (target: string, url: string) => Promise<void>,
 ) {
   const name = `jig-${mode}-${crypto.randomUUID()}`;
   const label = `jig.runner=${name}`;
+  const secret = crypto.randomUUID().replaceAll("-", "");
   let id = "";
   await withCleanup(
     async () => {
-      id = docker(
-        "run",
-        "--rm",
-        "--pull=never",
-        "-d",
-        "--network=none",
-        "--name",
-        name,
-        "--label",
-        label,
-        "-e",
-        "POSTGRES_HOST_AUTH_METHOD=trust",
-        "postgres:18-alpine",
-        "-c",
-        "listen_addresses=",
-        ...(mode === "bench" ? ["-c", "statement_timeout=10000"] : []),
-      );
+      id = docker(...containerArgs(mode, name, secret));
       waitForServer(name);
-      await run(name);
+      const port =
+        mode === "bench"
+          ? docker("port", name, "5432/tcp").split("\n")[0]?.split(":").at(-1)
+          : "";
+      await run(
+        name,
+        `postgres://postgres:${secret}@127.0.0.1:${port}/postgres`,
+      );
     },
     () => {
       // A timed-out client may have created a container without returning its ID.

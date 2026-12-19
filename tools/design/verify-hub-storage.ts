@@ -19,12 +19,23 @@ function optionError(values: {
 async function runChecks(values: {
   trial?: boolean;
   benchmark?: boolean;
+  reverse?: boolean;
+  smoke?: boolean;
 }): Promise<void> {
   await checkStorage();
   checkAuthority();
   if (values.trial) await import("../../design/hub-storage/trial/run.ts");
-  if (values.benchmark)
-    await import("../../design/hub-storage/benchmark/run.ts");
+  if (values.benchmark) {
+    const { benchmark, parseOptions } = await import(
+      "../../design/hub-storage/benchmark/run.ts"
+    );
+    await benchmark(
+      parseOptions([
+        ...(values.smoke ? ["--smoke"] : []),
+        ...(values.reverse ? ["--reverse"] : []),
+      ]),
+    );
+  }
 }
 
 async function main(): Promise<number> {
