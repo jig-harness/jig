@@ -9,9 +9,8 @@
  * dispatcher's own keys (`hub`, `change_probe`, `local_loop`, `notify`,
  * `steward`, the tick's limits and the rest). This reader treats every key it
  * does not read as opaque and never refuses one: refusing an unknown key, so
- * that a misspelt dial never reads as its default, stays the dispatcher
- * reader's job while the dispatcher exists (`dispatch/lib/machine-config.ts`,
- * which builds on the parts exported here).
+ * that a misspelt dial never reads as its default, is the dispatcher
+ * reader's job (`main`'s release).
  *
  * Imports only kept code, so a skill, a tool or `jig budget` reads the file
  * without loading the dispatcher.
@@ -213,9 +212,7 @@ function repository(value: unknown, i: number): Checked<MachineRepository> {
 }
 
 /** The repositories, each path listed once. */
-export function machineRepositoryList(
-  value: unknown,
-): Checked<MachineRepository[]> {
+function machineRepositoryList(value: unknown): Checked<MachineRepository[]> {
   const raw = list(value, "repositories");
   if (!raw.ok) return raw;
   const read = each(raw.value, repository);
@@ -224,7 +221,7 @@ export function machineRepositoryList(
 }
 
 /** The host's credential settings, the accounts validated against them and the worker roles. */
-export function accountSettings(top: Record<string, unknown>): Checked<{
+function accountSettings(top: Record<string, unknown>): Checked<{
   accounts: MachineAccount[];
   credentials: CredentialSettings;
   workers?: WorkersSettings;
@@ -316,7 +313,7 @@ function parseMachineFileValues(
 }
 
 /** The machine file's text, decoded; `file` names it in reasons. */
-export function decodeMachineYaml(
+function decodeMachineYaml(
   raw: string,
   file: string,
 ): Outcome<unknown, "unreadable"> {
@@ -344,9 +341,7 @@ export function parseMachineFileText(
 }
 
 /** The text of the machine file at `file`; `null` when there is none, `unreadable` when it cannot be read. */
-export function readMachineText(
-  file: string,
-): Outcome<string | null, "unreadable"> {
+function readMachineText(file: string): Outcome<string | null, "unreadable"> {
   try {
     return ok(readFileSync(file, "utf8"));
   } catch (error) {

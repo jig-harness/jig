@@ -22,11 +22,8 @@
  * gets the upgrade's line of JSON in `JIG_SCHEDULED_UPGRADE` for its receipt.
  * A copy that fails the check does stop it.
  *
- * The `jig` command's script sets `JIG_LAUNCHER_ROLE=command`, and a woken
- * dispatcher tick `wake`: neither is a timer's job, and neither upgrades.
- * A `dispatch` job is told what started it in `JIG_STARTED_BY`: that role,
- * or `timer` for a job that upgrades first; a value its caller already set
- * (the wake waiter's, another launcher's own name) is kept.
+ * The `jig` command's script sets `JIG_LAUNCHER_ROLE=command`: that is not a
+ * timer's job, and it does not upgrade.
  *
  * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
  * `node:` modules only. Copies written by earlier releases keep running, so
@@ -584,27 +581,10 @@ export async function runCollector(
   return stopped ? code || 1 : (code ?? 1);
 }
 
-/** Who started the launcher, when it is not a timer: `command` (the `jig` command) or `wake` (a woken tick). */
+/** Who started the launcher, when it is not a timer: `command` (the `jig` command). */
 const ROLE = "JIG_LAUNCHER_ROLE";
 /** The scheduled upgrade's line, passed to the job (`upgrade-record.ts`). */
 const UPGRADE_RESULT = "JIG_SCHEDULED_UPGRADE";
-/** What started the job, passed to it (`dispatch/lib/tick-starter.ts` reads it). */
-const STARTED_BY = "JIG_STARTED_BY";
-/**
- * Tells a dispatch job what started it. Only a dispatch job is given a value
- * here, and a value its caller set stays; any other job keeps whatever its
- * environment already carries.
- */
-function nameStarter(
-  env: Record<string, string | undefined>,
-  rest: string[],
-  role: string | undefined,
-): void {
-  const starter = role || (upgradesFirst(rest) ? "timer" : "");
-  if (rest[0] === "dispatch" && starter !== "" && !env[STARTED_BY])
-    env[STARTED_BY] = starter;
-}
-
 /** How long the scheduled upgrade may run before the job goes on without it. */
 const UPGRADE_DEADLINE_MS = 30 * 60_000;
 
@@ -828,14 +808,10 @@ async function mayRun(
 }
 
 /**
- * The jobs the plugin is upgraded before: collection's and the dispatcher's
- * ticks, whose receipts record the upgrade. Any other job, such as the
- * dispatcher's minute-by-minute change probe, runs without one.
+ * The jobs the plugin is upgraded before: collection's run, whose receipt
+ * records the upgrade. Any other job runs without one.
  */
-const UPGRADED_JOBS = [
-  ["gc", "--scheduled"],
-  ["dispatch", "--apply"],
-];
+const UPGRADED_JOBS = [["gc", "--scheduled"]];
 
 /** Whether the job `rest` names runs the scheduled upgrade first. */
 export function upgradesFirst(rest: readonly string[]): boolean {
@@ -886,7 +862,6 @@ async function main(argv: string[]): Promise<number> {
     const role = env[ROLE];
     delete env[ROLE];
     delete env[UPGRADE_RESULT];
-    nameStarter(env, rest, role);
     // Only a job's copy is checked, not the `jig` command a person runs.
     const allowed = async (copy: InstalledCopy) =>
       role === "command" || (await mayRun(copy, rest, stopped.signal));

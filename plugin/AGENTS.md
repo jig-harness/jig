@@ -49,16 +49,16 @@ here reaches every repository at once.
   from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command's components** (`gc/`, `dispatch/`) implement
-  `runtime/component.ts` and register in `jig.ts` beside the non-job command
+- **The `jig` command's component** (`gc/`) implements
+  `runtime/component.ts` and registers in `jig.ts` beside the non-job command
   `budget/` (a `CommandComponent`); `runtime/verbs.ts`
   reaches them only through that interface. Installed jobs run copies of
   `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
   earlier releases, so cross-release CLI flags, `installed-job.ts` format and
   env vars (`JIG_SCHEDULED_UPGRADE`, `JIG_LAUNCHER_ROLE`,
-  `JIG_UPGRADE_SCHEDULED`, `JIG_STARTED_BY`) must keep their meaning—read
+  `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
   [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/`, `jig.ts`, `gc/` or `dispatch/`.
+  before changing `runtime/`, `jig.ts` or `gc/`.
 - **The standalone harness**, a separately installed `jig`, starts only through
   `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
   verify. It imports only `node:` and small `shared/` modules and never
@@ -71,7 +71,7 @@ here reaches every repository at once.
   human-readable `reason`, and never throws; I/O edges wrap throws with
   `attempt`. A bug is a `Defect` (`shared/outcome.ts`); a refused CLI is
   `ExitError(USAGE_EXIT, …)`; a failure that must travel to a skill-script
-  catch subclasses `JigError`. In `dispatch/` and `gc/`,
+  catch subclasses `JigError`. In `gc/`,
   `scripts/check-throws.ts` fails any other throw.
 - **The hub's core is portable** ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
   The hosted hub's core and the shared modules
@@ -126,9 +126,9 @@ Write each part for the moment it is read
 - **No incident history or time-sensitive phrasing** in `SKILL.md` or
   references: state the rule, condition or version.
 - **Discovery controls**: use `paths:` for file-area skills;
-  `disable-model-invocation: true` for explicit-only or dispatcher-only skills
+  `disable-model-invocation: true` for explicit-only skills
   (verify no model workflow relies on implicit discovery); never set
-  `user-invocable: false` on a skill a dispatched pass or script starts via
+  `user-invocable: false` on a skill a pass or script starts via
   `/<name>` (it hides the menu, saves no budget, and makes Claude Code refuse
   `/<name>` prompts).
 

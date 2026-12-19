@@ -105,12 +105,10 @@ export interface Machine {
   agentState(change: (state: AgentState) => void): void;
   /** Each agent tool command run so far, as `<tool> <arguments>`. */
   agentCalls(): string[];
-  /** Whether the scheduler holds the job named `name` (`jig-gc`, `jig-dispatch`). */
+  /** Whether the scheduler holds the job named `name` (`jig-gc`). */
   hasJob(name: string): boolean;
   /** The text that holds the job's command: its systemd service, its launchd job or its crontab line. */
   jobText(name: string): string;
-  /** Writes the dispatcher's machine file, the opt-in its install needs. */
-  writeDispatchFile(): void;
   /** Runs the installed job `name` as its scheduler starts it: its own command and environment; `env` adds to them. */
   runJob(name: string, env?: NodeJS.ProcessEnv): Run;
   /** Starts the installed job `name` as `runJob` runs it, resolving when it ends, so two can run at once. */
@@ -313,25 +311,6 @@ export function machine(variant: Variant): Machine {
         stdout: Buffer.from(stdout),
         stderr: Buffer.from(stderr),
       };
-    },
-    writeDispatchFile: () => {
-      const config = join(root, "config-a");
-      mkdirSync(config, { recursive: true });
-      mkdirSync(join(home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(home, ".jig", "dispatch.yaml"),
-        dump({
-          repositories: [{ path: repo, stages: ["rearm"] }],
-          accounts: [
-            {
-              name: "a",
-              vendor: "claude",
-              config_dir: config,
-              identity: "a@example.com",
-            },
-          ],
-        }),
-      );
     },
   };
 }

@@ -24,8 +24,7 @@
  *     `answer <key>: …` — the re-arm keeps the answers in the state directory,
  *     unparks every item in one state mutation, and hands the answers to
  *     every pass until one completes, across later arms too, as human
- *     verdicts. A review thread already resolved on GitHub can settle its
- *     park when there are no answers to account for. With any item still
+ *     verdicts. With any item still
  *     waiting the drive leaves every item parked. A comment the drive
  *     itself writes (one opening with an outcome
  *     token, or carrying a hidden marker other than an answer record
@@ -34,7 +33,6 @@
  *     the drive posts with the operator's own credentials, so a comment that
  *     merely mentions a parked key must not unpark it.
  */
-import { providerDriveAccountAvailable } from "../../../../../dispatch/lib/drive-wall.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
 import { fail, shellQuote } from "../../../../../shared/drive/cli.ts";
@@ -84,9 +82,6 @@ import { provisionalDuties, provisionalNotice } from "./rearm-provisional.ts";
 import { humanVerdictNotice } from "./human-answer-notice.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 export { humanVerdictNotice, NOTICE_MAX } from "./human-answer-notice.ts";
-
-/** A dispatcher launch bound to a person's explicit re-arm names its target. */
-export const RESOLVED_PARKS_PR_ENV = "DRIVE_PR_RESOLVED_PARKS_PR";
 
 /**
  * The arm command, in the drive's own mode, for a person to copy: with the
@@ -173,22 +168,6 @@ export function parseJson(text: string, what: string): unknown {
   }
 }
 
-function providerAccountReopened(
-  pr: number,
-  park: NonNullable<DriveState["quotaPark"]>,
-  identity: ReturnType<typeof resolveAccountIdentity>,
-  hash: string | null,
-  now: Temporal.Instant,
-): boolean {
-  return (
-    park.window === "too-costly" &&
-    hash !== null &&
-    hash === park.account &&
-    identity.account !== null &&
-    providerDriveAccountAvailable(pr, identity.account, now.epochMilliseconds)
-  );
-}
-
 /**
  * Admit or refuse a re-arm of a quota-parked drive; `null` admits. See the
  * module header for the rule.
@@ -220,20 +199,18 @@ export function admitQuotaRearm(
     );
     return null;
   }
-  return rearmByAccount(state, park, agent, now);
+  return rearmByAccount(state, park, agent);
 }
 
 /**
  * The account half of the quota re-arm rule: a pass billing another account
- * is admitted, the parked provider account's own pass is admitted once its
- * dispatcher park has lifted, and every other account-named refusal explains
- * itself and refuses.
+ * is admitted, and every other account-named refusal explains itself and
+ * refuses.
  */
 function rearmByAccount(
   state: DriveState,
   park: NonNullable<DriveState["quotaPark"]>,
   agent: string[],
-  now: Temporal.Instant,
 ): number | null {
   const pr = String(state.pr);
   const identity = resolveAccountIdentity(agent);
@@ -242,12 +219,6 @@ function rearmByAccount(
   if (mine !== null && wall !== null && mine !== wall) {
     console.error(
       `re-arm: PR #${pr} was quota-parked on account ${wall}; this pass bills ${mine} (${formatAccountIdentity(identity)}), a different account — driving on.`,
-    );
-    return null;
-  }
-  if (providerAccountReopened(state.pr, park, identity, mine, now)) {
-    console.error(
-      `re-arm: PR #${pr}'s provider account ${mine} is available again; driving on.`,
     );
     return null;
   }
@@ -291,17 +262,8 @@ export {
  */
 async function answeredParks(
   state: DriveState,
-  acceptResolvedThreads: boolean,
-): Promise<{ verdicts: PendingVerdict[]; resolved: PendingVerdict[] } | null> {
-  const found = await parkAnswers(
-    state.pr,
-    state.parked,
-    undefined,
-    undefined,
-    {
-      acceptResolvedThreads,
-    },
-  );
+): Promise<PendingVerdict[] | null> {
+  const found = await parkAnswers(state.pr, state.parked);
   if ("unreadable" in found) {
     console.error(
       `re-arm: could not read the comments that would answer parked ${found.unreadable}; leaving every item parked.`,
@@ -329,15 +291,7 @@ async function answeredParks(
     console.error(
       `re-arm: stale answers name an earlier decision framing for ${found.stale.map((v) => v.item.key).join(", ")}; copy a current answer line with its digest. Every item stays parked.`,
     );
-  const resolved = found.resolved.map((item) => ({
-    kind: item.kind,
-    key: item.key,
-    reason: item.reason,
-    answers: [],
-    ...(item.digest === undefined ? {} : { digest: item.digest }),
-  }));
-  if (waiting.length === 0 && unread.length === 0)
-    return { verdicts: answered, resolved };
+  if (waiting.length === 0 && unread.length === 0) return answered;
   // At the wide level, the unanswered items a provisional decision may take:
   // only once every place a person's answer could be was read, since an
   // answer in an unread one must never be decided over.
@@ -363,9 +317,9 @@ async function answeredParks(
     return null;
   }
   const duties = provisionalDuties(waiting);
-  if (duties !== null) return { verdicts: [...answered, ...duties], resolved };
+  if (duties !== null) return [...answered, ...duties];
   console.error(
-    `re-arm: ${answered.length + resolved.length} of ${state.parked.length} parked item(s) settled; still waiting on ${waiting.map((p) => `${p.kind} ${p.key}`).join(", ")}. Nothing is unparked until every one is.`,
+    `re-arm: ${answered.length} of ${state.parked.length} parked item(s) answered; still waiting on ${waiting.map((p) => `${p.kind} ${p.key}`).join(", ")}. Nothing is unparked until every one is.`,
   );
   return null;
 }
@@ -386,8 +340,6 @@ export async function admitAnsweredParks(
   dryRun: boolean,
 ): Promise<string> {
   const pr = String(state.pr);
-  const clearResolvedParks = process.env[RESOLVED_PARKS_PR_ENV] === pr;
-  delete process.env[RESOLVED_PARKS_PR_ENV];
   const stateDir = await resolveStateDir();
   const file = answersFile(stateDir, pr);
   const kept = readPendingVerdicts(stateDir, pr);
@@ -405,20 +357,13 @@ export async function admitAnsweredParks(
       `re-arm: ${carried.length} answered item(s) an earlier arm unparked are still owed to a pass (${file}).`,
     );
   if (!dryRun) await grantAnsweredRerun(pr, carried);
-  const found =
-    state.parked.length === 0
-      ? null
-      : await answeredParks(state, clearResolvedParks);
-  if (
-    found === null ||
-    (found.verdicts.length === 0 && found.resolved.length === 0)
-  )
+  const fresh = state.parked.length === 0 ? null : await answeredParks(state);
+  if (fresh === null || fresh.length === 0)
     return dryRun ? "" : rearmNotice(carried, file);
-  const fresh = [...found.verdicts, ...found.resolved];
   if (dryRun) {
-    await applyCircuitAnswers(pr, found.verdicts, true);
+    await applyCircuitAnswers(pr, fresh, true);
     console.error(
-      `(dry-run) re-arm would unpark ${fresh.length} settled item(s) and hand any answers to the first round.`,
+      `(dry-run) re-arm would unpark ${fresh.length} answered item(s) and hand the answers to the first round.`,
     );
     return "";
   }
@@ -426,7 +371,7 @@ export async function admitAnsweredParks(
   try {
     writePendingVerdicts(stateDir, pr, [
       ...kept.filter((v) => !keys.has(v.key)),
-      ...found.verdicts,
+      ...fresh,
     ]);
   } catch (err) {
     console.error(
@@ -436,8 +381,7 @@ export async function admitAnsweredParks(
   }
   // Bound to the parks whose answers were read: a park replaced under the
   // same key, or added, while the comments were read refuses the whole set.
-  // The consumed verdicts on stdin become each human-answer receipt;
-  // resolved review threads are checked separately and leave no handoff.
+  // The consumed verdicts on stdin become each park's receipt.
   const parkedAt = new Map(state.parked.map((p) => [p.key, p.at ?? ""]));
   const res = await runDriveState(
     [
@@ -453,30 +397,16 @@ export async function admitAnsweredParks(
       ]),
     ],
     {
-      stdin: JSON.stringify([
-        ...found.verdicts.map(consumedOf),
-        ...found.resolved.map((v) => ({
-          key: v.key,
-          answers: [],
-          resolvedThread: true,
-        })),
-      ]),
+      stdin: JSON.stringify(fresh.map(consumedOf)),
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     },
   );
   if (res.code !== 0)
-    return recoverFailedUnpark(
-      pr,
-      res.code,
-      carried,
-      fresh,
-      new Set(found.resolved.map((v) => v.key)),
-      file,
-    );
-  await grantAnsweredRerun(pr, found.verdicts);
-  await announceUnparked(pr, found.verdicts, file, found.resolved.length);
-  return rearmNotice([...carried, ...found.verdicts], file);
+    return recoverFailedUnpark(pr, res.code, carried, fresh, file);
+  await grantAnsweredRerun(pr, fresh);
+  await announceUnparked(pr, fresh, file);
+  return rearmNotice([...carried, ...fresh], file);
 }
 
 /**
@@ -523,7 +453,6 @@ async function recoverFailedUnpark(
   code: number | null,
   carried: readonly PendingVerdict[],
   fresh: readonly PendingVerdict[],
-  resolvedKeys: ReadonlySet<string>,
   file: string,
 ) {
   const gone = unparkedAfterFailure(await readDriveState(pr), fresh);
@@ -532,17 +461,16 @@ async function recoverFailedUnpark(
       1,
       `re-arm: drive-state.ts unpark exited ${code}, and the drive state cannot be read to tell whether the answered items were unparked; stopping with the answers kept in ${file}. Re-arm once the state reads.`,
     );
-  const humanGone = gone.filter((v) => !resolvedKeys.has(v.key));
   console.error(
     gone.length > 0
-      ? `re-arm: drive-state.ts unpark exited ${code}, but the settled items are unparked.`
-      : `re-arm: could not unpark the settled items (drive-state.ts exited ${code}); every one stays parked, and the next arm reads them again.`,
+      ? `re-arm: drive-state.ts unpark exited ${code}, but the answered items are unparked.`
+      : `re-arm: could not unpark the answered items (drive-state.ts exited ${code}); every one stays parked, and the next arm reads them again.`,
   );
   if (gone.length > 0) {
-    await grantAnsweredRerun(pr, humanGone);
-    await announceUnparked(pr, humanGone, file, gone.length - humanGone.length);
+    await grantAnsweredRerun(pr, gone);
+    await announceUnparked(pr, gone, file);
   }
-  return rearmNotice([...carried, ...humanGone], file);
+  return rearmNotice([...carried, ...gone], file);
 }
 
 /** Say what the re-arm unparked, and record it (`events.ts`). */
@@ -550,19 +478,11 @@ async function announceUnparked(
   pr: string,
   fresh: readonly PendingVerdict[],
   file: string,
-  resolved: number,
 ): Promise<void> {
-  if (resolved > 0)
-    console.error(
-      `re-arm: cleared ${resolved} parked review thread(s) already resolved on GitHub.`,
-    );
-  if (fresh.length === 0) return;
   const duties = fresh.filter((v) => v.provisional === true).length;
-  const answered =
-    resolved === 0 ? "every parked item" : "every remaining parked item";
   console.error(
     duties === 0
-      ? `re-arm: ${answered} on PR #${pr} is answered — unparked ${fresh.length} and handing the answers to the first round as human verdicts (kept in ${file} until a pass completes).`
+      ? `re-arm: every parked item on PR #${pr} is answered — unparked ${fresh.length} and handing the answers to the first round as human verdicts (kept in ${file} until a pass completes).`
       : `re-arm: PR #${pr} re-armed at the wide level — unparked ${fresh.length}: ${fresh.length - duties} answered, handed on as human verdicts, and ${duties} to decide provisionally (kept in ${file} until a pass completes).`,
   );
   await recordDriveEvent(
@@ -574,7 +494,7 @@ async function announceUnparked(
 
 /**
  * Record a self-restart or a re-arm in the drive state (`events.ts`), for
- * the morning report and `loop-metrics.ts`; best-effort, logged. Returns
+ * `loop-metrics.ts`; best-effort, logged. Returns
  * whether the event was recorded, for a caller whose next write depends on it.
  */
 export async function recordDriveEvent(

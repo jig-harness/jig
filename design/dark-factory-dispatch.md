@@ -27,7 +27,7 @@ builds on driving any pull request from anywhere: the
 on each pull request, the re-arm of a stopped drive and the takeover of a
 wedged one are in `drive-pr` today, and so are the framed park (a park that
 carries the question, the options and the recommended one) and the
-[morning report](../plugin/skills/drive-pr/README.md#the-morning-report). M0 names the service this is: a
+[morning report](https://github.com/jig-harness/jig/blob/main/plugin/skills/drive-pr/README.md#the-morning-report). M0 names the service this is: a
 [control plane](../GLOSSARY.md), "a service that tracks an agent's job and
 can reach a person". The dispatcher is the first one Jig ships, for the
 execution line only. Its first [session runtime](../GLOSSARY.md) is Orca
@@ -3042,7 +3042,7 @@ tick acts under ([`jig send`](../plugin/protocol/addresses.md)). Both follow one
 tick at a time for a repository, no sooner than a minute after the last
 one started, a request made inside that minute taken by one trailing
 tick, and a tick refused for a held lock tried again after the minute. `send` keeps its pending requests on disk
-([the wake runtime](../plugin/shared/wake.ts)), since it exits at once; its waiter runs the
+([the wake runtime](https://github.com/jig-harness/jig/blob/main/plugin/shared/wake.ts)), since it exits at once; its waiter runs the
 tick with the installed timer's command and environment and exits after
 it. A systemd timer's are read as systemd runs them, from the service unit
 installed beside it (named after the timer) with its [drop-ins](../GLOSSARY.md#systemd-drop-in) applied

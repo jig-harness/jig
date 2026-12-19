@@ -1,22 +1,19 @@
 import { expect, test } from "bun:test";
-import { parseOverlap } from "../../../dispatch/lib/overlap-config.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 
 const schema = loadSchema();
 
-test("dispatch.overlap.patience accepts what dispatch accepts", () => {
+test("dispatch.overlap.patience accepts a zero or a duration within the bound", () => {
   const audit = (patience: unknown) =>
     checkConfig({ dispatch: { overlap: { patience } } }, schema).length === 0;
-  const runtime = (patience: unknown) => parseOverlap({ patience }).ok;
-  for (const value of [
+  const accepted = [
     { urgent: 0 },
     { high: "0" },
     { medium: "000 " },
     { low: "0s" },
     { none: "30m" },
-    { urgent: 1 },
-    { high: "25d" },
-    { low: "soon" },
-  ])
-    expect(audit(value)).toBe(runtime(value));
+  ];
+  const refused = [{ urgent: 1 }, { high: "25d" }, { low: "soon" }];
+  for (const value of accepted) expect(audit(value)).toBe(true);
+  for (const value of refused) expect(audit(value)).toBe(false);
 });

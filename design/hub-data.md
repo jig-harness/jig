@@ -115,7 +115,7 @@ parts are measured independently.
 | Question | Measurement |
 | --- | --- |
 | Where did time go? | Plot active intervals and waits for checks, capacity and people on separate tracks. Count concurrent slot hours separately from elapsed time. Clip waits to the window and flag open ends. Report outstanding age, arrivals, completions and observation gaps. |
-| What did it cost? | Report [pass usage](../plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](../plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
+| What did it cost? | Report [pass usage](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
 | What did verification buy? | Show runs, retries, independently confirmed findings by severity, false alarms, unresolved claims, reverts and defects confirmed after merge with their observation window. A resolved thread establishes disposition alone. |
 
 Follow [M11](../modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding)

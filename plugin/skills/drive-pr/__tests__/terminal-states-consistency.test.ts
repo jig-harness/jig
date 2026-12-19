@@ -25,9 +25,25 @@ import {
   closeTypeScriptService,
   findMissingRequired,
 } from "./terminal-states-consistency.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { CHECKER_PATH } from "./protocol-check.ts";
 import { runChapterCheck as runCheck } from "./protocol-test.ts";
 
 afterAll(closeTypeScriptService);
+
+test("the chapter-check executable passes on the real corpus through its process boundary", () => {
+  const child = Bun.spawnSync([process.execPath, CHECKER_PATH], {
+    cwd: join(import.meta.dir, "..", "..", "..", ".."),
+  });
+  expectSpawnExit(
+    {
+      ...child,
+      stdout: child.stdout.toString(),
+      stderr: child.stderr.toString(),
+    },
+    0,
+  );
+}, 120_000);
 
 describe("runCheck — forms that MUST be read correctly", () => {
   const dir = mkdtempSync(join(tmpdir(), "drive-pr-terminal-states-run-"));

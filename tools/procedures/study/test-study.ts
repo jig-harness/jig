@@ -28,18 +28,12 @@ export const REFERENCE = "plugin/CONFIGURATION.md";
 export const GRADER = "An Example Person";
 
 /** The modules the map of settings probes. */
-const PROBED = [
-  "plugin/dispatch/lib/progress-review-config.ts",
-  "plugin/dispatch/lib/progress-review-tick.ts",
-  "plugin/dispatch/lib/steward-apply.ts",
-  "plugin/dispatch/lib/steward-config.ts",
-];
+const PROBED = ["plugin/gc/config.ts", "plugin/gc/job-spec.ts"];
 
 const ENTRIES = {
-  "steward.enabled": "`false`; whether the steward runs",
-  "steward.every": "none; still read as a duration, and ignored",
-  "progress_review.enabled": "`false`; whether the review runs",
-  "progress_review.every": "`6h`; how long until the next review is due",
+  receipts: "`false`; whether old receipts are collected",
+  receipts_days: "30; days to keep a receipt",
+  hour: "4; local hour for the daily run",
 };
 
 /** The reference, with other words for some settings. */
@@ -55,7 +49,7 @@ export const documented = (
     "",
   ].join("\n");
 
-export const WRONG = { "progress_review.enabled": "`true`; whether it runs" };
+export const WRONG = { receipts: "`true`; whether old receipts are collected" };
 
 /** The commits of the small history after its first, oldest first, by what each does. */
 const EDITS = {

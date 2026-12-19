@@ -46,11 +46,6 @@ export const USAGE_WINDOWS = ["rolling", "weekly", "monthly"] as const;
 
 export type UsageWindowName = (typeof USAGE_WINDOWS)[number];
 
-/** Fixed window lengths of the plan. The endpoint supplies no monthly duration. */
-export const USAGE_WINDOW_DURATION_SEC: Partial<
-  Record<UsageWindowName, number>
-> = { rolling: 5 * 3600, weekly: 7 * 24 * 3600 };
-
 /** One window as the endpoint reports it, its reset written as UTC to the millisecond. */
 export interface UsageWindow {
   status: string;

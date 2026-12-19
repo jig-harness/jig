@@ -91,7 +91,7 @@ Before launching a scout, routine review, high-risk review or a delegated
 mechanical CI or gate repair, resolve its role for the delegated runtime:
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
 ```
 
 Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`. The

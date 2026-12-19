@@ -149,13 +149,6 @@ describe("every harness keeps the interface's contract", () => {
 
       it("finds no session or transcript where there is none", () => {
         const harness = registered(candidate);
-        expect(harness.sessionIdIn("")).toBeNull();
-        if (harness.capabilities.sessionId === "minted")
-          expect(
-            harness.sessionIdIn(
-              "session id: 01234567-89ab-cdef-0123-456789abcdef",
-            ),
-          ).toBeNull();
         const walked: string[] = [];
         expect(
           harness.transcript({
@@ -295,16 +288,5 @@ describe("Claude Code's and Codex's commands", () => {
       "gpt-x",
       "x",
     ]);
-  });
-
-  it("read Codex's printed session id, which Claude Code never prints", () => {
-    const id = "01234567-89AB-cdef-0123-456789abcdef";
-    expect(codex.sessionIdIn(`header\nsession id: ${id}\n`)).toBe(
-      id.toLowerCase(),
-    );
-    expect(
-      codex.sessionIdIn(`{"type":"thread.started","thread_id":"${id}"}`),
-    ).toBe(id.toLowerCase());
-    expect(claudeCode.sessionIdIn(`session id: ${id}`)).toBeNull();
   });
 });

@@ -51,7 +51,7 @@ describe("guard", () => {
   ] as const)
     test(`marker check exit ${code} (${meaning}) stops the pass with it`, async () => {
       const r = runner(
-        result({ code, stderrTail: `jig dispatch marker: ${meaning}` }),
+        result({ code, stderrTail: `followup marker: ${meaning}` }),
       );
       const answer = await guard(7, 42, { mode: "post-merge", runner: r.run });
       expect(answer.exit).toBe(code);
@@ -72,11 +72,11 @@ describe("guard", () => {
     expect(r.calls).toEqual([]);
   });
 
-  test("the check is this plugin's marker check, on the pull request and marker given", () => {
+  test("the check is this skill's marker command, on the pull request and marker given", () => {
     const argv = markerCheckArgv(7, 42, "acme/shop");
-    expect(argv.slice(-8)).toEqual([
-      "dispatch",
-      "marker",
+    expect(argv[0]).toBe(process.execPath);
+    expect(argv[1]?.endsWith("scripts/marker.ts")).toBe(true);
+    expect(argv.slice(2)).toEqual([
       "check",
       "7",
       "--comment",
@@ -84,6 +84,5 @@ describe("guard", () => {
       "--repo",
       "acme/shop",
     ]);
-    expect(argv.some((a) => a.endsWith("jig.ts"))).toBe(true);
   });
 });

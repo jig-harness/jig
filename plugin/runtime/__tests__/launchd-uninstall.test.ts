@@ -1,5 +1,5 @@
 /**
- * The uninstall commands of the dispatcher and resource collection remove
+ * The uninstall command of resource collection removes
  * a launchd job whose plist is not UTF-8, and
  * a removal that fails puts the plist back byte for byte. Each case runs the
  * real entry point in a child with a home of its own, `process.platform`
@@ -19,7 +19,6 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { dispatchJobSpec, probeJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
 import { dump } from "../../shared/yaml.ts";
 
@@ -33,11 +32,6 @@ interface Caller {
 }
 
 const CALLERS: Record<string, Caller> = {
-  dispatch: {
-    labels: [dispatchJobSpec(5).label, probeJobSpec().label],
-    call: `(await import(${JSON.stringify(join(plugin, "dispatch/install.ts"))})).installDispatch({ intervalMs: null, confirm: true, uninstall: true }, script, null)`,
-    restored: "the previous scheduler jobs are restored",
-  },
   gc: {
     labels: [gcJobSpec().label],
     call: `(await import(${JSON.stringify(join(plugin, "gc/install.ts"))})).install({ repository: repo, script, confirm: true, uninstall: true, machine: true })`,
@@ -180,20 +174,5 @@ describe.skipIf(process.platform === "win32")(
           expect(Buffer.compare(readFileSync(plist.path), plist.bytes)).toBe(0);
       },
     );
-
-    test("dispatch: a job removed before a later one fails is written back from its bytes", () => {
-      const caller = CALLERS.dispatch as Caller;
-      const [removed, failing] = caller.labels as [string, string];
-      const f = fixture(caller, failing);
-      expectSpawnExit(f.run(), 1);
-      const plist = f.plists[0] as (typeof f.plists)[number];
-      const calls = f.launchctl();
-      // Booted out by the removal, then again by the rollback before it loads the file back.
-      expect(
-        calls.filter((call) => call === `bootout gui/${uid}/${removed}`),
-      ).toHaveLength(2);
-      expect(calls).toContain(`bootstrap gui/${uid} ${plist.path}`);
-      expect(Buffer.compare(readFileSync(plist.path), plist.bytes)).toBe(0);
-    });
   },
 );

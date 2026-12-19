@@ -38,10 +38,7 @@
  * `blocked`, or assigned to anyone else (exit 3, nothing written), assigns it to that identity and moves it
  * to `in_progress`, then reads it again and stands down (exit 4) when
  * another claim landed first. The reason is printed on stderr and in the
- * JSON on stdout. In a pickup the dispatcher started (`JIG_LAUNCH` names
- * its launch record), a claim that landed is noted on that record, so the
- * dispatcher counts the item as its pickup's however soon the pass ends.
- * Claim lock contention exits 12 with `"why": "lock"` and no write.
+ * JSON on stdout. Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
  * Where the repository's default branch sets `do_item.preflight_command`,
  * `claim` first runs it, before the claim lock and any write, with the
@@ -63,11 +60,11 @@
  * person. `"marker"` in the JSON says whether the read after the write
  * confirmed it.
  *
- * In an interactive session (`JIG_LAUNCH` unset or blank), a claim without
- * `--for`, `--factory-ancestor` or `--work-batch` refuses an item with open
- * or unreadable blockers (exit 3, `"why": "blockers"`); a person's
- * `--override-blockers <reason>` (`=<reason>` for one that begins with
- * `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
+ * A claim without `--work-batch` refuses an item with open or unreadable
+ * blockers (exit 3, `"why": "blockers"`), in a drive's pass as in an
+ * interactive session. In an interactive session (`JIG_LAUNCH` unset or
+ * blank) a person's `--override-blockers <reason>` (`=<reason>` for one
+ * that begins with `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
  * and the claim records it (`shared/pickup/blocker-override.ts`, `shared/pickup/claim-options.ts`).
  *
  * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
@@ -144,15 +141,9 @@ import { failureExit } from "../../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
 import {
-  type ServedClaim,
-  claimServedIssue,
-  claimFactoryIssue,
-} from "../../../shared/pickup/served-claim.ts";
-import {
   CLAIM_EXIT,
   type ClaimCommandResult,
   claimLockKey,
-  claimUnderLock,
   withClaimLock,
 } from "../../../shared/pickup/claim-lock.ts";
 import {
@@ -163,6 +154,7 @@ import { launchOf } from "../../../shared/launched-session.ts";
 import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
   type BlockerGate,
+  type BlockerOverride,
   blockerGate,
   postCommentChecked,
   preflightRefusal,
@@ -182,7 +174,7 @@ import {
   unreadablePreflight,
 } from "./lib/preflight.ts";
 import {
-  claimAuthorityFromDefaultBranch,
+  type ClaimSettings,
   claimSettingsFromDefaultBranch,
 } from "../../../shared/pickup/claim-settings.ts";
 import { claimWithMarkerFor } from "../../../shared/pickup/claim-token.ts";
@@ -432,19 +424,12 @@ interface Operation {
 }
 
 /**
- * `claim`: run the repository's start rules before taking the lock. Under
- * the lock, reconcile an existing claim or apply those rules to a new one.
+ * `claim`: apply the repository's start rules before taking the lock, then
+ * write the claim under it.
  */
 async function claim(
   key: string,
-  {
-    person,
-    ancestor,
-    blocking,
-    factoryAncestor,
-    overrideBlockers,
-    workBatch,
-  }: ClaimOptions,
+  { overrideBlockers, workBatch }: ClaimOptions,
 ): Promise<unknown> {
   const config = ownTrackerConfig();
   const shape = issueKeysOf(config);
@@ -457,70 +442,22 @@ async function claim(
   const read = await claimSettingsFromDefaultBranch(root, overlay);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
-  const authority = await claimAuthorityFromDefaultBranch(root, {
-    person,
-    blocking,
-    factoryAncestor,
-  });
-  if (!authority.ok)
-    return unreadablePreflight(normalized, authority.failure.reason);
-  const { planBlock, factoryIdentity } = authority.value;
-  const launch = launchOf();
   const rules = await startRules(tracker, root, overlay, normalized, shape, {
-    applies: !person && !factoryAncestor && !workBatch && launch === null,
+    applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
   });
-  if ("refusal" in rules && launch === null) return rules.refusal;
-  const override = "override" in rules ? rules.override : null;
-  const policy = {
-    hitlLabel: config.labels.hitl,
-    manualOpsLabel: config.labels.manualOps,
-    claimFrom: settings.claimFrom,
-  };
-  const assignment =
-    "refusal" in rules
-      ? null
-      : (servedClaimOptions(
-          person,
-          ancestor,
-          blocking,
-          shape,
-          planBlock,
-          policy,
-        ) ??
-        (await factoryClaimOptions(
-          tracker,
-          factoryAncestor,
-          factoryIdentity,
-          shape,
-          planBlock,
-          policy,
-        )));
+  if ("refusal" in rules) return rules.refusal;
   const result = await withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
-    () =>
-      claimUnderLock(
-        tracker,
-        root,
-        normalized,
-        person,
-        settings.claimMarker,
-        () =>
-          writeNewClaim(tracker, root, normalized, {
-            rules,
-            assignment,
-            person,
-            settings,
-          }),
-      ),
+    () => writeNewClaim(tracker, root, normalized, rules.override, settings),
   );
   if (result.outcome === "retry") return result;
   return withOverrideRecorded(
     tracker,
     result,
-    override,
+    rules.override,
     settings.overrideLabel,
   );
 }
@@ -530,33 +467,15 @@ async function writeNewClaim(
   tracker: Tracker,
   root: string,
   key: string,
-  {
-    rules,
-    assignment,
-    person,
-    settings,
-  }: {
-    rules: BlockerGate;
-    assignment: ServedClaim | null;
-    person: string | undefined;
-    settings: { claimFrom: ServedClaim["claimFrom"]; claimMarker: boolean };
-  },
+  override: BlockerOverride | null,
+  settings: ClaimSettings,
 ) {
-  if ("refusal" in rules) return rules.refusal;
   const blocked = await blockedClaimRefusal(tracker, key);
   if (blocked !== null) return blocked;
   const body = () =>
-    claimAssignment(tracker, key, assignment, settings.claimFrom);
+    claimIssue(tracker, key, { claimFrom: settings.claimFrom ?? null });
   return settings.claimMarker
-    ? claimWithMarkerFor(
-        tracker,
-        root,
-        key,
-        person,
-        rules.override,
-        assignment,
-        body,
-      )
+    ? claimWithMarkerFor(tracker, root, key, override, body)
     : body();
 }
 
@@ -574,11 +493,12 @@ async function startRules(
   options: {
     applies: boolean;
     overrideBlockers: string | undefined;
-    claimFrom: ServedClaim["claimFrom"];
+    claimFrom: ClaimSettings["claimFrom"];
   },
 ): Promise<BlockerGate> {
   const gate = {
     applies: options.applies,
+    interactive: launchOf() === null,
     admission: () =>
       refusalBeforeWrite(tracker, key, {
         claimFrom: options.claimFrom ?? null,
@@ -607,61 +527,6 @@ async function startRules(
     preflight: preflight?.reason ?? null,
     person: async () => (await tracker.viewer()).name,
   });
-}
-
-/** Assemble served authority with canonical keys for the ancestor and the blocked item. */
-function servedClaimOptions(
-  person: string | undefined,
-  ancestor: string | undefined,
-  blocking: string | undefined,
-  shape: ReturnType<typeof issueKeysOf>,
-  planBlock: string | undefined,
-  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
-): ServedClaim | null {
-  if (!person) return null;
-  return {
-    ...policy,
-    person,
-    ...(ancestor ? { ancestor: shape?.normalize(ancestor) ?? ancestor } : {}),
-    ...(blocking ? { blocking: shape?.normalize(blocking) ?? blocking } : {}),
-    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
-  };
-}
-
-/** Assemble inherited factory authority separately from the write held under the claim lock. */
-async function factoryClaimOptions(
-  tracker: ReturnType<typeof openTracker>,
-  ancestor: string | undefined,
-  identity: string | undefined,
-  shape: ReturnType<typeof issueKeysOf>,
-  planBlock: string | undefined,
-  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
-): Promise<(ServedClaim & { ancestor: string }) | null> {
-  if (!ancestor || identity === undefined) return null;
-  return {
-    ...policy,
-    person: identity,
-    ancestor: shape?.normalize(ancestor) ?? ancestor,
-    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
-    factoryClaimant: await tracker.viewer(),
-  };
-}
-
-/** Choose the assignment mechanism after authorization options have been assembled. */
-function claimAssignment(
-  tracker: ReturnType<typeof openTracker>,
-  key: string,
-  options: ServedClaim | null,
-  claimFrom: ServedClaim["claimFrom"],
-) {
-  if (options === null)
-    return claimIssue(tracker, key, { claimFrom: claimFrom ?? null });
-  if (options.factoryClaimant && options.ancestor)
-    return claimFactoryIssue(tracker, key, {
-      ...options,
-      ancestor: options.ancestor,
-    });
-  return claimServedIssue(tracker, key, options);
 }
 
 const OPERATIONS: Record<string, Operation> = {

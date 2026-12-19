@@ -574,7 +574,7 @@ export function valueAt(
 
 let repositoryOnlyPaths: ReadonlyArray<readonly [string, string[]]> | undefined;
 
-export function refuseRepositoryOnly(
+function refuseRepositoryOnly(
   values: Record<string, unknown>,
   path: string,
 ): void {

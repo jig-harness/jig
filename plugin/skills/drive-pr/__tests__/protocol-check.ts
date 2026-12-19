@@ -1,7 +1,8 @@
 /**
  * The drive-exits chapter's held-restatement and code-binding check.
  * The existing parser and its mutation suites remain beside drive-pr;
- * this entry point is run by the chapter gate and imported by those suites.
+ * this entry point is run by the chapter gate and, as a process, by the suite
+ * that holds the real corpus to it.
  */
 import {
   closeTypeScriptService,

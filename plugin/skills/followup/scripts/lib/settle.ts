@@ -19,6 +19,7 @@
  * `item` has planned each of them, so the report can list every merged item
  * the follow-up leaves open, with its state and who closes it.
  */
+import { resolve } from "node:path";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { armTags } from "../../../../shared/arm-tags.ts";
 import { armTitle, repoArmOf } from "../../../../shared/followup/arms.ts";
@@ -29,6 +30,11 @@ import {
   referencedItems,
 } from "./item-status.ts";
 import type { RunFile, Verdict } from "./run.ts";
+
+/** The marker command, by the path a session runs it at. */
+const MARKER = resolve(import.meta.dir, "../marker.ts");
+/** Trusted startup settings, so the reviewed checkout's `.env` and `bunfig.toml` are not read. */
+const BUNFIG = resolve(import.meta.dir, "../../../../runtime/bunfig.toml");
 
 export type Ending = "done" | "wait" | "failed" | "preview";
 
@@ -308,8 +314,10 @@ function referencedLines(referenced: readonly ReferencedItem[]): string[] {
 /** How the session ends the run, for each way it was started. */
 function endingLines(s: Settled): string[] {
   const marker = s.marker === null ? "<marker>" : String(s.marker);
-  const markerDone = `jig dispatch marker done ${s.pr} --comment ${marker}`;
-  const markerFailed = `jig dispatch marker failed ${s.pr} --comment ${marker}`;
+  const markerCommand = (verb: "done" | "failed") =>
+    `bun --no-env-file --config="${BUNFIG}" "${MARKER}" ${verb} ${s.pr} --comment ${marker}`;
+  const markerDone = markerCommand("done");
+  const markerFailed = markerCommand("failed");
   switch (s.ending) {
     case "preview":
       return [

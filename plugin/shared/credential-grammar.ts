@@ -2,7 +2,7 @@
  * The grammar of credential-shaped text, read once from the start: where a
  * credential value starts, where it ends, and whether text that is still to
  * come could extend it. The masker (`credentials.ts`) renders the spans this
- * scan finds; the process spool (`dispatch/lib/runtime/process-spool.ts`)
+ * scan finds; a process spool
  * cuts its stream only at a line break no span covers. Both read the one
  * grammar here, so they agree on every boundary.
  *
@@ -30,7 +30,7 @@ const KEY_CHARS = new RegExp(`^${KEY_CLASS}*$`);
 const KEY_FRAGMENT = new RegExp(KEY_WORDS, "i");
 
 /** Whether a structured field's name identifies a credential. */
-export function isCredentialKey(key: string): boolean {
+function isCredentialKey(key: string): boolean {
   // One pass over the allowed characters, then a plain fragment search: the single pattern backtracks over the whole name.
   return KEY_CHARS.test(key) && KEY_FRAGMENT.test(key);
 }

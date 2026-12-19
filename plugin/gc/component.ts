@@ -71,7 +71,6 @@ export const gcComponent: Component<GcArguments> = {
   command: gcCommand,
   main: gcMain,
   job,
-  missingOptIn: () => null,
   install: (request) =>
     install({
       repository: request.repository ?? consumerRoot(),

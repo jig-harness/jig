@@ -165,7 +165,7 @@ The full procedure, with every exit, is in
 
    It prints `command`, the driver's one-line start command,
    `bun --cwd <tree> <drive.ts> <PR> --bots-only -- claude --model <model> -p "/jig:drive-pr --bots-only <PR> <pass role>"`,
-   and a `status`: `armed`, `already-live`, `unconfirmed`, `owed`, `spawn`
+   and a `status`: `armed`, `already-live`, `unconfirmed`, `spawn`
    (start `command` in the background; in Claude Code with a `timeout` of
    `28800000`), `print` or `failed`. Forward the invocation's drive flags
    (`--keep-draft`, `--max-rounds N`, `--handoff-at …`, `--pass-model M`,

@@ -62,42 +62,23 @@ const PROVIDER_PREFIX =
   /^((anthropic|openai|google|opencode|opencode-go|openrouter|melious|zai|z-ai|zhipuai|moonshotai|deepseek|qwen|minimax|meta-llama|mistralai|x-ai|xai|vertex|bedrock|amazon-bedrock|azure)[/:]|((us|eu|apac|global)\.)?anthropic\.)*/i;
 
 /** Whether `text` has the shape of a credential rather than a name. */
-export function keyShaped(text: string): boolean {
+function keyShaped(text: string): boolean {
   return KEY_SHAPES.some((shape) => shape.test(text));
 }
 
 /** The anatomy of nothing. */
-export function zeroAnatomy(): TokenAnatomy {
+function zeroAnatomy(): TokenAnatomy {
   return { uncached: 0, cacheWrite: 0, cacheRead: 0, output: 0, reasoning: 0 };
 }
 
 /** `into` with `add` added to it, in place; returns `into`. */
-export function addAnatomy(
-  into: TokenAnatomy,
-  add: TokenAnatomy,
-): TokenAnatomy {
+function addAnatomy(into: TokenAnatomy, add: TokenAnatomy): TokenAnatomy {
   into.uncached += add.uncached;
   into.cacheWrite += add.cacheWrite;
   into.cacheRead += add.cacheRead;
   into.output += add.output;
   into.reasoning += add.reasoning;
   return into;
-}
-
-/** Every token the anatomy holds. */
-export function anatomyTotal(a: TokenAnatomy): number {
-  return a.uncached + a.cacheWrite + a.cacheRead + a.output + a.reasoning;
-}
-
-/** The input tokens, cached or not. */
-export function anatomyInput(a: TokenAnatomy): number {
-  return a.uncached + a.cacheWrite + a.cacheRead;
-}
-
-/** The share of input read from the cache, in percent; `null` with no input. */
-export function cacheHitPercent(a: TokenAnatomy): number | null {
-  const input = anatomyInput(a);
-  return input === 0 ? null : (100 * a.cacheRead) / input;
 }
 
 /** Whether a field that is present is not a count: absent and `null` are no fault. */
@@ -122,13 +103,6 @@ function knownModel(model: string): boolean {
     MODEL_ID.test(model) &&
     !keyShaped(model) &&
     FAMILY.test(model.replace(PROVIDER_PREFIX, ""))
-  );
-}
-
-/** Whether `text` is a label `modelLabel` gives. */
-export function isModelLabel(text: string): boolean {
-  return (
-    text === UNKNOWN_MODEL || text === UNRECOGNISED_MODEL || knownModel(text)
   );
 }
 

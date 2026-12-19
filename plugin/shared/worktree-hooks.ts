@@ -42,14 +42,13 @@ export type Hook = "create" | "remove";
  * The variable every hook run carries, naming the worktree it runs for (its
  * real path). A process the hook leaves running, a build tool's daemon say,
  * keeps it while it keeps the environment it started with, even once it has
- * left the hook's process group: with its lack of a terminal, it is how the
- * process runtime tells the dispatcher's own preparation of a worktree from
- * a session someone else started there (`dispatch/lib/runtime/process.ts`).
+ * left the hook's process group: with its lack of a terminal, it is how a
+ * process is told apart from a session someone else started in the worktree.
  */
 export const HOOK_WORKTREE_ENV = "JIG_HOOK_WORKTREE";
 
 /** `path` with its symbolic links resolved, as the kernel reports a working directory; `path` itself when it cannot be resolved. */
-export function realPath(path: string): string {
+function realPath(path: string): string {
   try {
     return realpathSync(path);
   } catch {

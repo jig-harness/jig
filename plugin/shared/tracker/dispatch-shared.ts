@@ -3,15 +3,8 @@ import { isUnavailable } from "./unavailable.ts";
 import { coalesce } from "../outbound/coalesce.ts";
 const failures = new WeakMap<Map<string, Promise<unknown>>, unknown>();
 
-/** The scope's synchronous wall, for reports after a later fact failed. */
-export function dispatchScopeFailure(
-  reads: Map<string, Promise<unknown>>,
-): unknown | null {
-  return failures.get(reads) ?? null;
-}
-
 /** All adapter readers and the dispatch view share the same wall. */
-export function recordDispatchScopeFailure(
+function recordDispatchScopeFailure(
   reads: Map<string, Promise<unknown>>,
   error: unknown,
 ): void {

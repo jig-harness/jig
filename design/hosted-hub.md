@@ -110,8 +110,8 @@ Before every start, and without the network, it checks:
 - the record, the manifest and the program are real files outside every
   checkout, owned by this user or the administrator and writable by nobody
   else, and every folder above them belongs to this user or the administrator
-  and cannot be written by its group or everyone unless an ancestor above it
-  cannot be entered by them at all
+  and cannot be written by its group or everyone unless its sticky bit
+  protects the entries inside it
 - the manifest's signature, and the digests of the manifest and the
   program
 - the manifest lists this platform, this protocol version and every
@@ -308,7 +308,7 @@ unmanaged work keeps a thin local scheduler
 
 Qualify pull requests by forge and repository. Keep one authority for
 a tracker assignment across repositories.
-[Several repository labels](../plugin/dispatch/lib/sources/served-repo.ts)
+[Several repository labels](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/sources/served-repo.ts)
 can match one item. Hold ambiguous routing for a person. Explicitly
 requested work in several repositories creates distinct tasks under
 that same authority, which serializes effects on the shared item.

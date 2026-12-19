@@ -2,8 +2,7 @@
  * The tracker snapshot the ranker reads: each item's priority, type, state,
  * parent, children, blockers and assignee, normalized from what the tracker
  * port's adapters (GitHub, Linear, Jira) already read through their governed
- * transports (`dispatch/lib/priorities-snapshot.ts` normalizes the port's
- * issue forms). A facet the read did not carry is a gap, named in `gaps`, never
+ * transports. A facet the read did not carry is a gap, named in `gaps`, never
  * a low priority: `priority` is `null` for an unknown priority, and the ranker
  * shows the gap.
  */

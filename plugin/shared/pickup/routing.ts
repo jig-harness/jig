@@ -41,8 +41,8 @@ import {
   RoutingError,
   refuseUnknownKeys,
   runtimeKey,
-  TIERS,
   type Tier,
+  TIERS,
   tierNamed,
 } from "./routing-fields.ts";
 import {
@@ -70,7 +70,6 @@ export {
   EFFORTS,
   type Effort,
   RoutingError,
-  TIERS,
   type Tier,
   tierNamed,
 } from "./routing-fields.ts";

@@ -295,7 +295,7 @@ function unreadable(reason: string): LinkedPr {
  * repository-qualified form. The dispatcher reads its open pull requests'
  * bodies with it too, so both read an item's link the same way.
  */
-export function bodyLinker(
+function bodyLinker(
   key: string,
   opts: {
     repository: string;

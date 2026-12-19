@@ -7,7 +7,6 @@
 import { resolve } from "node:path";
 import { USAGE_EXIT } from "./cli.ts";
 import { message, type ValueParser } from "./vendor/optique.mjs";
-import { isoFromMs, parseMs } from "./time.ts";
 
 export { USAGE_EXIT };
 
@@ -26,17 +25,5 @@ export const pathValue: ValueParser<"sync", string> = {
           error: message`Expected a path, but got ${input === "" ? "nothing" : "the option " + input}.`,
         }
       : { success: true, value: resolve(input) },
-  format: (value) => value,
-};
-
-/** An ISO 8601 date or instant (`parseMs`), as the ISO timestamp a command compares with. */
-export const dateValue: ValueParser<"sync", string> = {
-  mode: "sync",
-  metavar: "DATE",
-  placeholder: "",
-  parse: (input) =>
-    Number.isFinite(parseMs(input))
-      ? { success: true, value: isoFromMs(parseMs(input)) }
-      : { success: false, error: message`Expected a date, but got ${input}.` },
   format: (value) => value,
 };
