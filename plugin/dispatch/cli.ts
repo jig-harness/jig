@@ -12,9 +12,9 @@
  * `jig dispatch marker` is how a follow-up command
  * claims a merged pull request's follow-up, checks its claim and marks it
  * done or failed; `jig dispatch labels` creates the pull request state labels
- * a repository turns on, once, with no job installed; `jig dispatch dashboard` serves one page over the outcome log while
- * it runs; `jig dispatch log` prints the outcome log as text; `jig dispatch
- * line --json` prints the newest tick's line as the dashboard serves it;
+ * a repository turns on, once, with no job installed; `jig dispatch log`
+ * prints the outcome log as text; `jig dispatch
+ * line --json` prints the newest tick's line as JSON;
  * `jig dispatch clear` removes a launch record only a person can settle;
  * `jig dispatch attach` follows a process run's output or takes the run over;
  * `jig dispatch probe` reads the forge for what changed since the last probe
@@ -33,7 +33,6 @@ import {
   dispatchCommand,
   strictDispatchCommand,
 } from "./command.ts";
-import { dashboardAction } from "./dashboard-command.ts";
 import { attachMain } from "./attach.ts";
 import { checkMain } from "./check-command.ts";
 import { clearMain } from "./clear.ts";
@@ -404,8 +403,6 @@ function subcommandMain(
   if (isLoopAction(args)) return loopMain(args);
   if (args.action === "sweeps" || args.action === "capacity")
     return reportMain(args);
-  if (args.action === "dashboard")
-    return dashboardAction(args, script, machineFile);
   if (isRepositoryAction(args)) return repositoryAction(args);
   return installAction(args, script);
 }

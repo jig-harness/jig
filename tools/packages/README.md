@@ -234,3 +234,22 @@ with a snapshot taken before it starts.
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
+
+## Recovery log PostgreSQL integration test
+
+Use a disposable local PostgreSQL primary with a running synchronous replica
+and a fresh database named `jig_recovery_test`. The test applies the production
+schema and documented grants, creates the writer and operator roles, and
+temporarily changes the primary's required standby to simulate a loss of
+synchronous replication. Use a disposable cluster because those roles and
+the database fixtures stay in place after the test.
+
+Run the suite with a local database owner URL for a login that can create roles
+and change the standby setting. Provide a separate URL for the standby so the
+test can verify that the acknowledged entries and payloads replayed there.
+
+```sh
+JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_test \
+JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
+  bun test tools/packages/recovery-log/postgres-integration.test.ts
+```

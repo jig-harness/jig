@@ -438,15 +438,6 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     code: "stale-evidence",
   });
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
-  expect(store.applySourceInvalidation(confirmation)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
-  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
-  expect(offer(store, "hint", hint, branch)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
   expect(
     store.recordSourceObservation({
       ...trusted,
@@ -454,6 +445,11 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
       observation: { ...observation, sourceRevision: 2 },
     }),
   ).toEqual(accepted);
+  expect(store.applySourceInvalidation(confirmation)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.confirmSourceInvalidation(hint, 180)).toEqual(accepted);
   expect(store.applySourceInvalidation(confirmation)).toEqual(accepted);
   expect(offer(store, "pending", confirmation, branch)).toEqual({
     ok: false,
@@ -461,10 +457,7 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   });
   expect(store.confirmSourceInvalidation(confirmation, 180)).toEqual(accepted);
   expect(store.confirmSourceInvalidation(confirmation, 190)).toEqual(unchanged);
-  expect(store.confirmSourceInvalidation(hint, 195)).toEqual({
-    ok: false,
-    code: "stale-evidence",
-  });
+  expect(store.confirmSourceInvalidation(hint, 195)).toEqual(unchanged);
   expect(offer(store, "confirmed", confirmation, branch)).toEqual(accepted);
   expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
@@ -635,7 +628,7 @@ test("records forge and CI observations in the canonical repository partition", 
   expect(
     store.recordSourceObservation({
       trust: "trusted",
-      coverage: "partial",
+      coverage: "complete",
       kind: "forge",
       repositoryId: "repository",
       observation: forgeObservation,
@@ -667,7 +660,7 @@ test("records forge and CI observations in the canonical repository partition", 
   });
   expect(
     f.db.query("SELECT coverage FROM observation WHERE source='forge'").get(),
-  ).toEqual({ coverage: "partial" });
+  ).toEqual({ coverage: "complete" });
   const ciObservation = {
     sourceInstanceId: "forge",
     repo: "owner/repository",
@@ -695,6 +688,73 @@ test("records forge and CI observations in the canonical repository partition", 
   expect(
     f.db.query("SELECT coverage FROM observation WHERE source='ci'").get(),
   ).toEqual({ coverage: "complete" });
+});
+
+test("trusted source revisions can confirm equal or newer connector hints", () => {
+  for (const connectorRevision of [1, 2]) {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    const confirmation = { ...trusted, kind: "tracker" as const, observation };
+    expect(
+      store.recordSourceObservation({
+        ...confirmation,
+        trust: "connector",
+        observation: { ...observation, sourceRevision: connectorRevision },
+      }),
+    ).toEqual(accepted);
+    expect(store.recordSourceObservation(confirmation)).toEqual(accepted);
+    expect(store.recordSourceObservation(confirmation)).toEqual(unchanged);
+    const hint = store.nextSourceInvalidation(
+      trackerPartition(observation.sourceInstanceId),
+    );
+    if (!hint) throw new Error("missing connector invalidation");
+    expect(store.applySourceInvalidation(hint)).toEqual(accepted);
+    expect(store.confirmSourceInvalidation(hint, 110)).toEqual(accepted);
+    const position = { ...hint, watermark: 2 };
+    expect(store.applySourceInvalidation(position)).toEqual(accepted);
+    expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
+    expect(offer(store, "confirmed", position, branch)).toEqual(accepted);
+  }
+});
+
+test("legacy source rows without provenance require a fresh trusted read", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const input = { ...trusted, kind: "tracker" as const, observation };
+  expect(store.recordSourceObservation(input)).toEqual(accepted);
+  f.db.exec(`
+    UPDATE observation SET event_id='[null,"item"]', details=json_remove(details,'$.trust','$.coverage');
+    UPDATE invalidation SET delta=json_remove(delta,'$.trust','$.coverage');
+  `);
+  const legacy = store.nextSourceInvalidation(
+    trackerPartition(observation.sourceInstanceId),
+  );
+  if (!legacy) throw new Error("missing legacy invalidation");
+  expect(store.applySourceInvalidation(legacy)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(legacy, 110)).toEqual(accepted);
+  expect(offer(store, "legacy", legacy, branch)).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
+  expect(store.recordSourceObservation(input)).toEqual(accepted);
+  const position = { ...legacy, watermark: 2 };
+  expect(store.applySourceInvalidation(position)).toEqual(accepted);
+  expect(store.confirmSourceInvalidation(position, 120)).toEqual(accepted);
+  expect(offer(store, "refreshed", position, branch)).toEqual(accepted);
+  for (const body of [
+    "{",
+    '{"version":1,"trust":"trusted","coverage":"complete","observation":{}}',
+  ]) {
+    f.db
+      .query("UPDATE observation SET details=? WHERE event_id LIKE 'trusted:%'")
+      .run(body);
+    expect(offer(store, "corrupt", position, branch)).toEqual({
+      ok: false,
+      code: "stale-evidence",
+    });
+  }
 });
 
 test("connector observations are hints and cannot authorize work", () => {
@@ -780,10 +840,25 @@ test("resumes pending grant propagation and verifies the applied state before co
       { subject: grant.subject, revision: 1, destination: "work" },
       120,
     ),
-  ).toEqual(accepted);
+  ).toEqual({ ok: false, code: "grant-unavailable" });
   expect(store.outstandingDirectoryGrants(grant.subject, 1)).toEqual([
     "host:runner",
+    "work",
   ]);
+  f.db.exec("UPDATE access_revision SET scope_body='{}' WHERE p='work'");
+  expect(
+    store.confirmDirectoryGrant(
+      { subject: grant.subject, revision: 2, destination: "work" },
+      124,
+    ),
+  ).toEqual({ ok: false, code: "grant-unavailable" });
+  expect(store.outstandingDirectoryGrants(grant.subject, 1)).toEqual([
+    "host:runner",
+    "work",
+  ]);
+  f.db.exec(
+    `UPDATE access_revision SET scope_body=(SELECT scope_body FROM access_revision WHERE p='directory') WHERE p='work'`,
+  );
   expect(
     store.confirmDirectoryGrant(
       { subject: grant.subject, revision: 2, destination: "work" },
@@ -791,6 +866,9 @@ test("resumes pending grant propagation and verifies the applied state before co
     ),
   ).toEqual(accepted);
   expect(store.pendingDirectoryGrants("work")).toEqual([]);
+  expect(store.outstandingDirectoryGrants(grant.subject, 1)).toEqual([
+    "host:runner",
+  ]);
   expect(store.outstandingDirectoryGrants(grant.subject, 2)).toEqual([
     "host:runner",
   ]);

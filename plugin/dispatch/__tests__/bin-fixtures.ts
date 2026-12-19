@@ -286,6 +286,7 @@ const answer = (result) => { process.stdout.write(JSON.stringify({ id: "x", ok: 
 if (args[0] === "terminal" && args[1] === "create") {
   // A hang past the runtime's deadline, an answer that starts nothing, or a terminal running the command.
   if (fs.existsSync(F + "/orca-terminal-hang")) { Bun.sleepSync(30000); process.exit(0); }
+  if (fs.existsSync(F + "/orca-terminal-no-answer")) process.exit(0);
   if (!fs.existsSync(F + "/orca-terminal-noop")) {
     const command = args[args.indexOf("--command") + 1];
     const log = fs.openSync(F + "/terminal.log", "a");

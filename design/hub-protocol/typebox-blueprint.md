@@ -419,6 +419,7 @@ export const ErrorCode = Type.Union([
   Type.Literal("proposal-mismatch"),
   Type.Literal("exclusivity-held"),
   Type.Literal("already-consumed"),
+  Type.Literal("reservation-expired"),
   Type.Literal("reconciliation-proof-invalid"),
   Type.Literal("scan-boundary-expired"),
   Type.Literal("host-conflict"),

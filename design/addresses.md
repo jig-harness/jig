@@ -5,7 +5,7 @@ dispatch dashboard needs the pickup, drive and follow-up conversation in
 one place, together with which questions still wait on a person. This is
 the thread work in [plan item 42](plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line).
 The [Addresses chapter](../plugin/protocol/addresses.md) defines the
-existing addresses, and the [plugin reference](../plugin/README.md#asking-a-station-where-it-stands)
+existing addresses, and the [plugin reference](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#asking-a-station-where-it-stands)
 explains the current thread and waiting-list commands.
 
 ## What the thread gains for the dashboard

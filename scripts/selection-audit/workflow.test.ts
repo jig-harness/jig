@@ -141,7 +141,6 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   for (const id of [
     "gate-set",
     "drive-pr-suite",
-    "dashboard-browser-suite",
     "formal-proofs",
     "packages",
   ]) {

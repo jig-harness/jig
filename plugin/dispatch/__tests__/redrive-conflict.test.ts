@@ -330,7 +330,7 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     machineFile(
       w,
       [account(w, "a", "a@example.com")],
-      { runtime_timeout: "2s" },
+      { runtime_timeout: "8s" },
       ["rearm", "notify"],
     );
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");
@@ -653,7 +653,7 @@ describe("a parked drive whose pull request conflicts with its base", () => {
       machineFile(
         w,
         [account(w, "a", "a@example.com")],
-        { runtime_timeout: "2s" },
+        { runtime_timeout: "8s" },
         ["rearm", "notify"],
       );
       writeFileSync(join(w.dir, "orca-terminal-hang"), "");

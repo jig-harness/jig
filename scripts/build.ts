@@ -1,23 +1,28 @@
 // Bundle operated entry points; copy the companion data files they read at runtime.
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { walk } from "../lib/files.ts";
 import { markDisposable } from "../plugin/shared/disposable-mark.ts";
+import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import {
+  BUILD_IGNORED_DIRS,
+  BUILD_IGNORED_FILES,
+  BUILD_ROOTS,
+  BUILD_TEST_SUFFIX,
+  hasMainGuard,
+} from "./build-entrypoints.ts";
+
 if (import.meta.main)
   cli(async () => {
-    const entries = ["scripts", "modules", "tools"].flatMap((root) =>
-      walk(root, ["fixtures", "node_modules"])
+    const entries = BUILD_ROOTS.flatMap((root) =>
+      walk(root, BUILD_IGNORED_DIRS)
         .filter(
-          (file) =>
-            file.endsWith(".ts") &&
-            !file.endsWith(".test.ts") &&
-            !(root === "scripts" && ["build.ts", "gates.ts"].includes(file)),
+          (file) => file.endsWith(".ts") && !file.endsWith(BUILD_TEST_SUFFIX),
         )
+        .filter((file) => !BUILD_IGNORED_FILES.includes(`${root}/${file}`))
         .map((file) => join(root, file))
-        .filter((file) =>
-          readFileSync(file, "utf8").includes("import.meta.main"),
-        ),
+        .filter((file) => hasMainGuard(readFileSync(file, "utf8"))),
     );
     rmSync("dist", { recursive: true, force: true });
     mkdirSync("dist", { recursive: true });
@@ -43,14 +48,29 @@ if (import.meta.main)
     // default companion file, copied above, it reads the real patterns and
     // fills their placeholders from a fixture's neutral configuration: there
     // it reports findings, among them allow patterns that exempt nothing
-    // (exit 1), and never fails to find the file (exit 2).
+    // (exit 1), and never fails to find the file (exit 2). Git is kept from
+    // finding the repository above the fixtures, so the gate lists each
+    // fixture as a tree of its own rather than reading this repository's
+    // index: the build then reads only files, which the read audit of the
+    // gate set (scripts/gates-stage-scope.ts) holds to its input model. The
+    // bundle's listing through git is the same shared code the unbundled
+    // gate runs, and its own tests cover it.
+    const fixtures = resolve("scripts/tests/fixtures");
     const bundled = (fixture: string, args: string[] = []) =>
-      Bun.spawnSync([
-        process.execPath,
-        "dist/scripts/check-no-tracker-refs.js",
-        `scripts/tests/fixtures/${fixture}`,
-        ...args,
-      ]);
+      Bun.spawnSync(
+        [
+          process.execPath,
+          "dist/scripts/check-no-tracker-refs.js",
+          `scripts/tests/fixtures/${fixture}`,
+          ...args,
+        ],
+        {
+          env: {
+            ...withoutLeakyGitEnv(),
+            GIT_CEILING_DIRECTORIES: fixtures,
+          },
+        },
+      );
     const clean = bundled("pass", [
       "scripts/tests/fixtures/tracker-key-patterns.txt",
     ]);

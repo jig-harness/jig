@@ -368,10 +368,3 @@ export function collectCapacity(
   const report = collectReport(options, false);
   return report.ok ? ok(report.value.snapshot) : report;
 }
-
-/** The dashboard reads consumption and dispatch prices. Its account quota details come from the line. */
-export function collectDispatchConsumption(
-  options: Pick<CapacityOptions, "root" | "days" | "nowMs" | "onUnread">,
-): Outcome<CapacityCollection, CapacityCode> {
-  return collectReport(options, true);
-}

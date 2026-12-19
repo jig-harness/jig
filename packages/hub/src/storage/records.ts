@@ -24,11 +24,21 @@ export function canonicalJson(value: unknown): string {
   ) {
     const record = value as Record<string, unknown>;
     return `{${Object.keys(record)
-      .sort()
+      .sort((a, b) => (a < b ? -1 : Number(a > b)))
       .map((key) => `${canonicalJson(key)}:${canonicalJson(record[key])}`)
       .join(",")}}`;
   }
   throw new HubStorageError("invalid-input", "invalid Hub JSON value");
+}
+
+export function parseStoredJson(body: string | undefined): unknown {
+  if (body === undefined) return undefined;
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 export function hostPartition(hostId: string): string {

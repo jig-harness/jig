@@ -31,7 +31,6 @@ import {
   saysGaveUp,
 } from "../../../../../shared/reviewer-profiles.ts";
 import type { CheckRun } from "./evidence.ts";
-import { hubCopy } from "./hub-copy.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 
 /** One pull-request review: its id, the commit it reviewed, when, its body. */
@@ -91,14 +90,11 @@ export async function reviewsBy(
   pr: string,
   login: string,
 ): Promise<ReviewObject[] | null> {
-  // An observation for the verdict and the summary report (`paged-read.ts`),
-  // from the hub's copy where it holds the reviews (`hub-copy.ts`).
-  const items =
-    hubCopy()?.reviews(owner, repo, pr) ??
-    (await readArrayPages(
-      `repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=100`,
-      "observed",
-    ));
+  // An observation for the verdict and the summary report (`paged-read.ts`).
+  const items = await readArrayPages(
+    `repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=100`,
+    "observed",
+  );
   if (items === null) return null;
   return reviewsIn(items, login);
 }

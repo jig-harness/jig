@@ -57,29 +57,46 @@ const SYSCALLS = [
 ];
 
 /** A traced run of `check`: the command to spawn and where the trace lands. */
-export interface TracedCommand {
-  command: string;
+export interface TracedCommand<Command = string> {
+  command: Command;
   trace: string;
   cleanup(): void;
 }
 
 /** The command that runs `check` under strace; throws when it cannot be quoted. */
+export function tracedCommand(check: string, bun?: string): TracedCommand;
+export function tracedCommand(
+  check: string,
+  bun: string,
+  args: readonly string[],
+): TracedCommand<string[]>;
 export function tracedCommand(
   check: string,
   bun = process.execPath,
-): TracedCommand {
-  if (check.includes("'"))
+  args?: readonly string[],
+): TracedCommand<string | string[]> {
+  if (args === undefined && check.includes("'"))
     throw new TraceError(
       `cannot trace a check holding a single quote: ${check}`,
     );
   const dir = mkdtempSync(join(tmpdir(), "jig-trace-"));
   const trace = join(dir, "trace");
-  const command = [
-    "strace -f -q -y -s 65535 -e signal=none",
-    `-e trace=${SYSCALLS.join(",")}`,
-    `-o '${trace}'`,
-    `-- '${bun}' exec '${check}'`,
-  ].join(" ");
+  const traceArgs = [
+    "strace",
+    "-f",
+    "-q",
+    "-y",
+    "-s",
+    "65535",
+    "-e",
+    "signal=none",
+    "-e",
+    `trace=${SYSCALLS.join(",")}`,
+  ];
+  const command =
+    args === undefined
+      ? `${traceArgs.join(" ")} -o '${trace}' -- '${bun}' exec '${check}'`
+      : [...traceArgs, "-o", trace, "--", bun, ...args];
   return {
     command,
     trace,

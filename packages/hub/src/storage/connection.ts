@@ -306,7 +306,7 @@ export function contention(error: unknown): Decision | undefined {
   };
   // Keep the native failure (message, stack and outer query) reachable for
   // diagnostics without changing the refusal's serialized shape.
-  Object.defineProperty(refusal, "cause", { value: native, enumerable: false });
+  Object.defineProperty(refusal, "cause", { value: error, enumerable: false });
   return refusal;
 }
 

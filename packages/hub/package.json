@@ -3,8 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "main": "./src/main.ts",
   "exports": {
-    "./storage": "./src/storage/index.ts"
+    "./storage": "./src/storage/index.ts",
+    "./recovery-log": "./src/recovery-log/port.ts",
+    "./recovery-log/postgres": "./src/recovery-log/postgres.ts"
   },
   "dependencies": {
     "@jig/protocol": "workspace:*",

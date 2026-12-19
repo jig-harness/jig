@@ -45,7 +45,6 @@ import {
   probeJobSpec,
   jiraProbeJobSpec,
 } from "./install.ts";
-import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
 import { startPolicyChecks } from "./lib/start-policy-doctor.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
@@ -56,8 +55,7 @@ import {
   machineConfigPath,
   readMachineConfig,
 } from "./lib/machine-config.ts";
-import { lastTick, stateRoot } from "./receipts.ts";
-import { hubReportCheck } from "../hub/host/report-health.ts";
+import { lastTick } from "./receipts.ts";
 import {
   localPrioritiesPath,
   readLocalPriorities,
@@ -205,23 +203,14 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
   return [
     file,
     orcaCheck(job),
-    ...(await tickHealthChecks(path)),
+    ...(await tickHealthChecks()),
     local,
     ...policy,
   ];
 }
 
-async function tickHealthChecks(machinePath: string): Promise<DoctorCheck[]> {
-  const machine = readMachineConfig(machinePath);
-  return [
-    keylessCheck({ nowMs: currentMs() }),
-    await wakeDoctorCheck(),
-    hubReportCheck(
-      stateRoot(),
-      currentMs(),
-      machine.ok && machine.value?.hub !== undefined,
-    ),
-  ];
+async function tickHealthChecks(): Promise<DoctorCheck[]> {
+  return [keylessCheck({ nowMs: currentMs() }), await wakeDoctorCheck()];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {
@@ -239,7 +228,6 @@ export const dispatchComponent: Component<DispatchArguments> = {
     jiraProbeJobSpec(readableMachine()),
     linearProbeJobSpec(readableMachine()),
     localJobSpec(undefined, readableMachine()),
-    dashboardJobSpec(),
   ],
   missingOptIn,
   install: async (request) => {

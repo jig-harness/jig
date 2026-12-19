@@ -11,7 +11,7 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
-import { canonicalJson } from "./records.ts";
+import { parseStoredJson, canonicalJson } from "./records.ts";
 
 export interface DirectoryGrant {
   readonly subject: string;
@@ -106,22 +106,43 @@ function validatePropagation(input: GrantPropagation) {
   safeInteger(input.revision, "grant propagation revision", 1);
 }
 
-function decodePropagation(changeBody: string): boolean {
-  const body: unknown = JSON.parse(changeBody);
+function accessSnapshot(access: Access): string {
+  return canonicalJson({
+    revision: safeInteger(access.grant_rev, "grant revision", 1),
+    incarnation: access.incarnation,
+    expiresAtMs: safeInteger(access.expires_ms, "grant expiry"),
+    scopeDigest: access.scope_digest,
+    scopeBody: access.scope_body,
+    enabled: access.enabled === 1n,
+  });
+}
+
+function decodePropagation(changeBody: string) {
+  const body = parseStoredJson(changeBody);
   if (
     typeof body !== "object" ||
     body === null ||
     !("version" in body) ||
-    body.version !== 1 ||
     !("enabled" in body) ||
-    typeof body.enabled !== "boolean" ||
-    Object.keys(body).length !== 2
+    typeof body.enabled !== "boolean"
   )
     throw new HubStorageError(
       "invalid-database",
       "invalid stored Hub grant propagation",
     );
-  return body.enabled;
+  if (body.version === 1 && Object.keys(body).length === 2)
+    return { enabled: body.enabled, snapshot: undefined };
+  if (
+    body.version === 2 &&
+    "snapshot" in body &&
+    typeof body.snapshot === "string" &&
+    Object.keys(body).length === 3
+  )
+    return { enabled: body.enabled, snapshot: body.snapshot };
+  throw new HubStorageError(
+    "invalid-database",
+    "invalid stored Hub grant propagation",
+  );
 }
 
 export function directoryOperations(db: Queries, mutate: Mutate) {
@@ -197,9 +218,11 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
         ]);
         setAccess(tx, "directory", subject, access);
         for (const p of affected) {
+          const enabled = input.enabled && destinations.includes(p);
           const body = canonicalJson({
-            version: 1,
-            enabled: input.enabled && destinations.includes(p),
+            version: 2,
+            enabled,
+            snapshot: accessSnapshot({ ...access, enabled: enabled ? 1n : 0n }),
           });
           tx.run(sql`INSERT INTO propagation(p,subject,revision,destination,change_body)
             VALUES ('directory',${subject},${input.revision},${p},${body})`);
@@ -227,11 +250,13 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
         const obligation = propagation(tx, input);
         if (!grant || grant.grant_rev !== BigInt(revision) || !obligation)
           return refuse("grant-unavailable");
-        const enabled = decodePropagation(obligation.change_body);
+        const { enabled, snapshot } = decodePropagation(obligation.change_body);
         const next = {
           ...grant,
           enabled: enabled && grant.enabled === 1n ? 1n : 0n,
         };
+        if (snapshot !== undefined && snapshot !== accessSnapshot(next))
+          return refuse("grant-unavailable");
         const local = readAccess(tx, destination, subject);
         if (local && local.grant_rev >= next.grant_rev)
           return sameAccess(local, next)
@@ -248,31 +273,21 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
       const { subject, revision, destination } = input;
       return mutate("directory", [destination], (tx) => {
         const obligation = propagation(tx, input);
+        if (!obligation) return refuse("grant-unavailable");
+        if (obligation.confirmed_ms !== null) return unchanged;
         const local = readAccess(tx, destination, subject);
-        const grant = readAccess(tx, "directory", subject);
-        if (!obligation || !local || local.grant_rev < BigInt(revision))
+        if (local?.grant_rev !== BigInt(revision))
           return refuse("grant-unavailable");
-        const enabled = decodePropagation(obligation.change_body);
+        const { enabled, snapshot } = decodePropagation(obligation.change_body);
         const expected = enabled ? 1n : 0n;
-        if (local.grant_rev === BigInt(revision)) {
-          if (local.enabled !== expected) return refuse("grant-unavailable");
-          if (
-            grant &&
-            grant.grant_rev === BigInt(revision) &&
-            !sameAccess(local, { ...grant, enabled: expected })
-          )
+        if (local.enabled !== expected) return refuse("grant-unavailable");
+        if (snapshot === undefined) {
+          const grant = readAccess(tx, "directory", subject);
+          if (!grant || !sameAccess(local, { ...grant, enabled: expected }))
             return refuse("grant-unavailable");
-        } else if (
-          !first(
-            tx,
-            sql`SELECT 1 FROM propagation
-            WHERE p='directory' AND subject=${subject} AND destination=${destination}
-              AND revision=${local.grant_rev}`,
-          )
-        ) {
+        } else if (snapshot !== accessSnapshot(local)) {
           return refuse("grant-unavailable");
         }
-        if (obligation.confirmed_ms !== null) return unchanged;
         tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
           WHERE p='directory' AND subject=${subject} AND destination=${destination}
             AND revision<=${revision} AND confirmed_ms IS NULL`);

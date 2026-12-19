@@ -2,7 +2,7 @@
  * The shape of an entry of the records registry (`registry.ts`): one kind of
  * record, and a hidden-marker literal that is not one. The registry's
  * entries are kept by medium beside it (`registry-machine.ts`,
- * `registry-tree.ts`, `registry-forge.ts`, `registry-hub.ts`).
+ * `registry-tree.ts`, `registry-forge.ts`).
  */
 import type { Medium } from "./writer.ts";
 

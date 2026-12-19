@@ -87,10 +87,10 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
     "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
   );
   // A generator whose source the change touches is owed a run.
-  const dashboard = jigPlan("dashboard/src/main.tsx");
-  expect(dashboard.localChecks[0]).toBe("bun dashboard/build.ts");
-  expect(dashboard.verificationChecks).toContain(
-    "bun dashboard/build.ts --check",
+  const generated = jigPlan("plugin/shared/repo-commands.ts");
+  expect(generated.localChecks).toContain("bun tools/protocol/generate.ts");
+  expect(generated.verificationChecks).toContain(
+    "bun tools/protocol/generate.ts --check",
   );
 });
 
@@ -248,3 +248,28 @@ areas:
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const file of [
+  "formal/JigFormal/Obligation.lean",
+  "formal/JigFormal/Obligations.lean",
+  "formal/JigFormal/DrivePr/LeaseFencing.lean",
+  "formal/Main.lean",
+  "plugin/shared/liveness.ts",
+  "plugin/shared/__tests__/liveness.test.ts",
+  "scripts/validation-plan.test.ts",
+  "design/prototypes/relay-dashboard/src/model.test.tsx",
+  "tools/formal/drive-pr-lease-conformance.test.ts",
+  ".github/workflows/gates.yml",
+  "formal/lean-toolchain",
+  "formal/lean-toolchain.sha256",
+  ".claude/skills/proof-review/SKILL.md",
+  ".config/change-areas.yaml",
+]) {
+  test(`proof review is required for ${file} alone`, () => {
+    const result = run(root, `${file}\n`);
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString());
+    expect(plan.areas).toContain("proof-obligations");
+    expect(plan.reviewSkills).toContain("proof-review");
+  });
+}

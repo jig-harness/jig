@@ -1,6 +1,6 @@
-// Scope: which generated-file checks a change owes, decided from the base
-// revision. The gate runner (scripts/gates.ts) does not run this file from
-// its own checkout: scripts/gates-scope-base.ts copies this file and what it
+// Scope: which generated-file checks, and which modelled gate stages, a
+// change owes, decided from the base revision. The gate runner
+// (scripts/gates.ts) does not run this file from its own checkout: scripts/gates-scope-base.ts copies this file and what it
 // imports out of the base revision's objects and runs that copy, so a change
 // to the routing cannot decide its own routing.
 //
@@ -12,6 +12,10 @@
 //   * A check runs when a changed path is one of its inputs, when an added or
 //     deleted path changes the names of a directory it lists, when its inputs
 //     cannot be bounded, or when it is listed in `ALWAYS_RUN`.
+//   * A modelled gate stage (`STAGE_MODELS`) is left out only when every
+//     changed path has only direct `docs` coverage and none is one of
+//     the stage's inputs, by the same rule a check runs by. A path outside
+//     the profile, or any stage without a model, runs.
 //   * Everything runs (no scope) when: the change is empty, a merge or
 //     another multi-commit operation is in progress, a changed path is or
 //     was a symlink or a submodule, the change touches the catalog, a global
@@ -19,19 +23,29 @@
 //     a changed tracked path is one `.gitignore` ignores, git's diff may hide
 //     a change (`hiddenChange`), or anything here cannot be read.
 //
-// What it rests on: the base revision passes every generated-file check
-// (every push to main runs them all, and CI scopes only against a base
-// whose push run passed), and on the base
-// every check reads only its inputs, which the read audit
-// (scripts/trace-reads.ts) holds on every check CI runs.
+// What it rests on: the base revision passes every generated-file check and
+// every gate stage (every push to main runs them all, and CI scopes only
+// against a base whose push run passed), and on the base every check and
+// modelled stage reads only its inputs, which the read audit
+// (scripts/trace-reads.ts) holds on every one CI runs.
 //
 // Output: one JSON line, `{"full":true,"reason":...}` or
-// `{"full":false,"base":...,"run":[...],"skip":[...]}`, `run` and `skip`
-// naming checks by their command.
+// `{"full":false,"base":...,"run":[...],"skip":[...],"skipStages":[...]}`,
+// `run` and `skip` naming checks by their command and `skipStages` the gate
+// stages left out by their name in scripts/gates.ts.
+import {
+  BUILD_IGNORED_DIRS,
+  BUILD_IGNORED_FILES,
+  BUILD_ROOTS,
+  BUILD_TEST_SUFFIX,
+  hasMainGuard,
+} from "./build-entrypoints.ts";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { catalogProblems } from "./change-areas.ts";
+import { matchesGlob } from "../plugin/shared/glob.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { parseInventory } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 import {
@@ -44,6 +58,7 @@ import {
   isGlobalInput,
   isInput,
   type Kind,
+  type ModelEntry,
   revisionTree,
   type Tree,
   TreeError,
@@ -72,8 +87,6 @@ export const ROUTING_ENTRIES: readonly string[] = [
  * reads through io_uring, which the read audit cannot see.
  */
 export const ALWAYS_RUN: Readonly<Record<string, string>> = {
-  "bun tools/hub/migrations.ts --check":
-    "compares the migrations with origin/main's, read through git",
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
   "bun tools/design/verify-hub-freeze.ts --check":
@@ -84,9 +97,52 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
     "reads the manual at a pinned release through git",
 };
 
+/**
+ * The heavy gate stages a docs-only change may leave out, each with the input
+ * model its reads are held to, named by the stage's name in scripts/gates.ts,
+ * which is also the command the read audit traces. A stage is listed here
+ * only when a trace on the base shows its reads fit a bounded input model.
+ * The code scanners
+ * (`bun run deadcode`, `bun run audit`), the ratchet (`bun run quality`),
+ * format and lint read documents across the repository, and the protocol's
+ * generate step prepares a file the scanners read, so a docs change still
+ * runs each of them.
+ */
+export const STAGE_MODELS: readonly ModelEntry[] = [
+  {
+    // scripts/build.ts walks these trees, outside directories named
+    // fixtures or node_modules, probes TypeScript files for entry points
+    // and bundles what those entry points import. Its smoke test
+    // reads fixtures under scripts/tests.
+    check: "bun run build",
+    source: BUILD_ROOTS.map((root) => `${root}/**`),
+    outputs: [],
+    code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),
+    notCode: [
+      ...BUILD_IGNORED_DIRS.map((dir) => `**/${dir}/**`),
+      `**/*${BUILD_TEST_SUFFIX}`,
+      ...BUILD_IGNORED_FILES.filter((file) => file !== "scripts/build.ts"),
+    ],
+    loadsCode: (file, tree) =>
+      file === "scripts/build.ts" || hasMainGuard(tree.read(file)),
+  },
+];
+
+/** The catalog profile whose changes may leave out a modelled stage. */
+export const DOCS_PROFILE = "docs";
+
 export type Plan =
   | { full: true; reason: string }
-  | { full: false; base: string; run: string[]; skip: string[] };
+  | {
+      full: false;
+      base: string;
+      run: string[];
+      skip: string[];
+      /** Gate stages left out; a planner that predates them names none. */
+      skipStages?: string[];
+      /** Why no gate stage may be left out, when the change is not docs-only. */
+      stagesRun?: string;
+    };
 
 /** A change the scope does not follow, so every check runs. */
 class Unfollowed extends Error {}
@@ -353,7 +409,8 @@ function scopedPlan(root: string, base: string): Plan {
   const reason =
     everyCheck(root, change, before, after) ?? hiddenChange(root, base, change);
   if (reason) return { full: true, reason };
-  const entries = parseInventory(loadYaml(before.read(CATALOG)));
+  const catalog = loadYaml(before.read(CATALOG));
+  const entries = parseInventory(catalog);
   const listings = listingChanges(change, before, after);
   const run: string[] = [];
   const skip: string[] = [];
@@ -363,7 +420,91 @@ function scopedPlan(root: string, base: string): Plan {
       touches(checkInputs(before, group), change, listings);
     (owed ? run : skip).push(check);
   }
-  return { full: false, base, run, skip };
+  const stagesRun = outsideDocs(catalog, change.paths);
+  if (stagesRun !== undefined)
+    return { full: false, base, run, skip, skipStages: [], stagesRun };
+  const skipStages = STAGE_MODELS.filter(
+    (model) => !touches(checkInputs(before, [model]), change, listings),
+  ).map((model) => model.check);
+  return { full: false, base, run, skip, skipStages };
+}
+
+interface ProfiledArea {
+  paths: string[];
+  profile: string | undefined;
+}
+
+/** The catalog's areas with their profiles, and its profiles shallowest first; throws when out of shape. */
+function profiledAreas(catalog: unknown): {
+  areas: ProfiledArea[];
+  profiles: string[];
+} {
+  const doc = record(catalog, "the catalog");
+  const profiles =
+    doc.profiles === undefined
+      ? []
+      : Object.keys(record(doc.profiles, "`profiles`"));
+  const areas = Object.entries(record(doc.areas, "`areas`")).map(
+    ([id, value]) => {
+      const area = record(value, `area ${id}`);
+      const paths = area.paths;
+      if (
+        !Array.isArray(paths) ||
+        !paths.every((glob) => typeof glob === "string")
+      )
+        throw new TreeError(`area ${id} has no list of paths`);
+      const validation =
+        area.validation === undefined
+          ? {}
+          : record(area.validation, `area ${id}'s validation`);
+      const profile = validation.profile;
+      if (profile !== undefined && typeof profile !== "string")
+        throw new TreeError(`area ${id} names its profile out of shape`);
+      return { paths: paths as string[], profile };
+    },
+  );
+  return { areas, profiles };
+}
+
+function record(value: unknown, what: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new TreeError(`${what} is not a mapping`);
+  return value as Record<string, unknown>;
+}
+
+/**
+ * The first of `paths` outside the catalog's `docs` profile, with why, or
+ * undefined when every one lies in it: a path is in the profile when some
+ * area claims it and every area that does runs at that profile (an area
+ * naming none runs at the deepest, as the catalog reads it). This stage
+ * policy uses direct path claims. Generated source and implied areas still
+ * guide the separate area validation plan. A catalog out
+ * of shape, or one without the profile, leaves every path outside it.
+ */
+export function outsideDocs(
+  catalog: unknown,
+  paths: readonly string[],
+): string | undefined {
+  let profiled: ReturnType<typeof profiledAreas>;
+  try {
+    profiled = profiledAreas(catalog);
+  } catch (error) {
+    if (!(error instanceof TreeError)) throw error;
+    return error.message;
+  }
+  const { areas, profiles } = profiled;
+  if (!profiles.includes(DOCS_PROFILE))
+    return `the catalog declares no ${DOCS_PROFILE} profile`;
+  const deepest = profiles.at(-1);
+  for (const path of paths) {
+    const claiming = areas.filter((area) =>
+      area.paths.some((glob) => matchesGlob(path, glob)),
+    );
+    if (!claiming.length) return `${path} belongs to no area`;
+    if (claiming.some((area) => (area.profile ?? deepest) !== DOCS_PROFILE))
+      return `${path} lies outside the ${DOCS_PROFILE} profile`;
+  }
+  return catalogProblems(catalog)[0];
 }
 
 function parseArgs(args: string[]): { root: string; base: string } {

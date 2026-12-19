@@ -2,8 +2,8 @@
  * Server-side viewer-grant enforcement for `LineSnapshot`, `StateAnswer`,
  * `RowsAnswer`, and hub-sourced snapshots.
  *
- * Portable (zero `node:` / `bun:` imports) so both `plugin/dispatch/` and
- * `plugin/hub/core/` enforce identical grant semantics before serialization:
+ * Portable (zero `node:` / `bun:` imports) so the dispatcher and the
+ * hosted hub's core enforce identical grant semantics before serialization:
  * - Ungranted repositories are excluded from every row collection, host
  *   repository list, dependency-hold reference, filter option list, recurring
  *   class list, and derived aggregate count.
@@ -16,7 +16,6 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type {
   HubHealth,
   LineAnsweredHold,
-  LineHealth,
   LineHost,
   LineNeed,
   LineReady,
@@ -330,7 +329,7 @@ function filterHealthPart(
  * repositories and out-of-scope machine/fleet details from both individual
  * records and every derived aggregate count.
  */
-export function filterLineSnapshotForViewer(
+function filterLineSnapshotForViewer(
   line: LineSnapshot,
   scope: ViewerScope,
   options?: { readonly healthScoped?: boolean },
@@ -420,33 +419,8 @@ export function filterLineSnapshotForViewer(
   };
 }
 
-/** Withhold a `LineHealth`'s host capacity figures from a viewer without fleet visibility. */
-export function filterLineHealthForViewer(
-  health: LineHealth,
-  scope: ViewerScope,
-): LineHealth {
-  if (viewerSeesFleetResources(scope)) return health;
-  const gap = {
-    field: "slots",
-    reason: "what a host runs is shown to a viewer of the whole fleet only",
-  };
-  const gaps = health.gaps.some(
-    (existing) =>
-      existing.field === gap.field && existing.reason === gap.reason,
-  )
-    ? health.gaps
-    : [...health.gaps, gap];
-  return {
-    ...health,
-    busy: null,
-    slots: null,
-    hosts: health.hosts.map((host) => ({ ...host, busy: null, slots: null })),
-    gaps,
-  };
-}
-
 /** Filter a host-local `LocalView` against `scope` (`null` when viewer lacks fleet/machine visibility). */
-export function filterLocalViewForViewer(
+function filterLocalViewForViewer(
   local: LocalView | null | undefined,
   scope: ViewerScope,
 ): LocalView | null {

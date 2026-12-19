@@ -39,13 +39,6 @@ import {
   readProbeState,
   searchTime,
 } from "../lib/change-probe.ts";
-import { localJobSpec, probeJobSpec } from "../install.ts";
-import type { HubProbeDeps } from "../lib/hub-probe.ts";
-import {
-  readLinearScopes,
-  writeLinearScopes,
-  type ScopeEntry,
-} from "../lib/linear-scopes.ts";
 import { probeMain } from "../probe-command.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
 import {
@@ -216,84 +209,6 @@ function pr(
     open: true,
     ...fields,
   };
-}
-
-function hubWorld(w = world()) {
-  const config = {
-    ...machine(),
-    hub: { url: "https://hub.example", fingerprint: "test" },
-  };
-  const entry: ScopeEntry = {
-    scope: "engineering",
-    team: "ENG",
-    instance: "",
-    credential: "local-key",
-    identities: [],
-    keys: [],
-    slug: "acme/api",
-    issueTracker: { adapter: "linear", team: "ENG" },
-    at: T0,
-  };
-  const linearDir = join(w.dir, "linear");
-  expect(writeLinearScopes([API], { [API]: entry }, linearDir).ok).toBe(true);
-  const seen: [string | null, number][] = [];
-  const wakes: [string, string][] = [];
-  const hub: {
-    read: (cursor: string | null, holdMs: number) => Promise<Outcome<unknown>>;
-    wait: () => Promise<Outcome<string>>;
-  } = {
-    wait: async () => ok("woken"),
-    read: async () =>
-      ok({
-        cursor: "next",
-        changes: [
-          { kind: "pull", repository: "Acme/WEB" },
-          { kind: "issue", repository: "acme/web" },
-          { kind: "pull", repository: "acme/foreign" },
-          { kind: "linear", queue: "ENG" },
-        ],
-      }),
-  };
-  const deps: Partial<HubProbeDeps> = {
-    dir: join(w.dir, "hub"),
-    clock: w.clock,
-    open: () =>
-      ok({
-        host: "test-host",
-        read: (cursor, holdMs) => {
-          seen.push([cursor, holdMs]);
-          return hub.read(cursor, holdMs);
-        },
-      }),
-    linearScopes: () => readLinearScopes(linearDir),
-    slug: (path) => ok(SLUGS[path] ?? null),
-    requestWake: (path, _reason, by) => {
-      wakes.push([path, by]);
-      return ok(() => hub.wait());
-    },
-  };
-  const tracker = { opened: [] as string[] };
-  const run = (options: Partial<Parameters<typeof probeMain>[0]> = {}) =>
-    probeMain(
-      { apply: true, json: true, ...options },
-      config,
-      {
-        clock: w.clock,
-        forge: w.probeForge,
-        dir: w.dir,
-        wake: async () => ok("woken"),
-      },
-      {
-        dir: linearDir,
-        clock: w.clock,
-        open: async ({ team }) => {
-          tracker.opened.push(team);
-          return failed("unreadable", "fake tracker stopped");
-        },
-      },
-      deps,
-    );
-  return { w, config, hub, tracker, seen, wakes, run };
 }
 
 describe("the change probe", () => {
@@ -676,7 +591,6 @@ describe("the change probe in the budget", () => {
         config,
         deps,
         {},
-        {},
         jiraDeps,
       );
       expect(forgeOnly).toBe(0);
@@ -687,7 +601,6 @@ describe("the change probe in the budget", () => {
         { apply: false, json: false },
         config,
         deps,
-        {},
         {},
         jiraDeps,
       );
@@ -731,7 +644,6 @@ describe("the change probe in the budget", () => {
         config,
         deps,
         {},
-        {},
         jiraDeps,
       );
       expect(exit).toBe(0);
@@ -741,130 +653,6 @@ describe("the change probe in the budget", () => {
     } finally {
       log.mockRestore();
     }
-  });
-
-  it("wakes only the checkouts named by the hub, without calling the forge or tracker", async () => {
-    const h = hubWorld();
-    expect(await Promise.all([h.run(), h.run({ service: "linear" })])).toEqual([
-      0, 0,
-    ]);
-    expect(h.seen).toEqual([[null, 0]]);
-    expect(h.w.forge.callers).toEqual([]);
-    expect(h.tracker.opened).toEqual([]);
-    expect(h.wakes).toEqual([
-      [API, "probe:hub"],
-      [WEB, "probe:hub"],
-    ]);
-    h.hub.read = async () => ok({ cursor: "next-again", changes: [] });
-    h.w.clock.at += 60_000;
-    expect(await h.run({ service: "linear" })).toBe(0);
-    expect(h.seen.at(-1)).toEqual(["next", 45_000]);
-    expect(h.wakes).toHaveLength(2);
-  });
-
-  it("shares a failed hub read across the due jobs and keeps the fallback inside the probe share", async () => {
-    const h = hubWorld();
-    expect(await h.run()).toBe(0);
-    h.w.clock.at += 60_000;
-    const refusal = Promise.withResolvers<Outcome<unknown>>();
-    h.hub.read = () => refusal.promise;
-    h.w.forge.limited = {
-      code: "rate-limited",
-      reason: "the change probes' share of GitHub's GraphQL points is spent",
-      until: T0 + 3_600_000,
-      quota: { system: "GitHub", share: true },
-    };
-    const wakesBeforeOutage = [...h.wakes];
-    const forge = h.run();
-    const linear = h.run({ service: "linear" });
-    refusal.resolve(failed("unavailable", "fake hub stopped"));
-    expect(await Promise.all([forge, linear])).toEqual([0, 1]);
-    expect(h.seen).toEqual([
-      [null, 0],
-      ["next", 45_000],
-    ]);
-    expect(h.w.forge.searches).toHaveLength(1);
-    expect(new Set(h.w.forge.callers)).toEqual(new Set([PROBE_CALLER]));
-    expect(h.tracker.opened).toEqual(["ENG"]);
-    expect(h.wakes).toEqual(wakesBeforeOutage);
-    expect(readProbeState(h.w.dir)).toEqual(ok(null));
-    h.hub.read = async () => ok({ cursor: "recovered", changes: [] });
-    h.w.clock.at += 60_000;
-    expect(await h.run()).toBe(0);
-    expect(h.seen.at(-1)).toEqual(["next", 45_000]);
-    expect(h.w.forge.searches).toHaveLength(1);
-  });
-
-  it("starts the next probe cycle while a previously woken tick is still running", async () => {
-    const h = hubWorld();
-    const waiting = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<Outcome<string>>();
-    h.hub.wait = () => {
-      waiting.resolve();
-      return finish.promise;
-    };
-    const first = h.run();
-    await waiting.promise;
-    try {
-      h.w.clock.at += 60_000;
-      h.hub.read = async () => failed("unavailable", "fake hub stopped");
-      expect(await h.run()).toBe(0);
-      expect(h.seen.at(-1)).toEqual(["next", 45_000]);
-      expect(h.w.forge.searches).toHaveLength(1);
-    } finally {
-      finish.resolve(ok("woken"));
-      expect(await first).toBe(0);
-    }
-  });
-
-  it("previews the hub's changes without holding, waking or advancing its cursor", async () => {
-    const h = hubWorld();
-    h.config.probeExplicit = ["jira"];
-    // A dry run now reports Jira alongside a successful hub preview, so an
-    // unreadable saved Jira scope keeps the preview's failure status.
-    expect(await h.run({ apply: false })).toBe(1);
-    expect(h.wakes).toEqual([]);
-    expect(h.w.forge.callers).toEqual([]);
-    expect(existsSync(join(h.w.dir, "hub"))).toBe(false);
-    expect(await h.run()).toBe(0);
-    expect(h.seen).toEqual([
-      [null, 0],
-      [null, 0],
-    ]);
-  });
-
-  it("takes a new cursor when the pinned hub changes and uses the named resync scope", async () => {
-    const h = hubWorld();
-    expect(await h.run()).toBe(0);
-    h.config.hub.fingerprint = "another-pin";
-    h.hub.read = async () =>
-      ok({
-        cursor: "new-hub",
-        changes: [],
-        resync: {
-          code: "first",
-          repositories: ["acme/idle", "acme/web"],
-          queues: [],
-          targets: [],
-        },
-      });
-    h.wakes.length = 0;
-    expect(await h.run()).toBe(0);
-    expect(h.seen).toEqual([
-      [null, 0],
-      [null, 0],
-    ]);
-    expect(h.wakes).toEqual([[WEB, "probe:hub"]]);
-  });
-
-  it("gives the hub probe's timer time to hold a call and keeps the local loop job identical", () => {
-    const enrolled = hubWorld().config;
-    expect(localJobSpec(30, enrolled, {})).toEqual(
-      localJobSpec(30, machine(), {}),
-    );
-    expect(probeJobSpec(enrolled, {}).deadlineSec).toBeGreaterThan(
-      probeJobSpec(machine(), {}).deadlineSec ?? 0,
-    );
   });
 
   it("waits out the floor its last run's cost puts under its interval, and runs once it has passed", async () => {

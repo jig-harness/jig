@@ -19,17 +19,12 @@ const COMMAND_MODULES = [
   "plugin/runtime/verb-commands.ts",
   "plugin/gc/command.ts",
   "plugin/dispatch/command.ts",
-  "plugin/hub/command.ts",
-  "plugin/ask/command.ts",
-  "plugin/send/command.ts",
   "plugin/budget/command.ts",
-  "plugin/worker/command.ts",
 ] as const;
 
 const FORBIDDEN_IN_PARSERS = [
-  /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\/(component|cli)\.ts$/,
+  /^plugin\/(gc|dispatch|budget)\/(component|cli)\.ts$/,
   /\/tick\.ts$/,
-  /\/dashboard\.ts$/,
   /\/harness\.ts$/,
   /\/upgrade\.ts$/,
   /\/state\.ts$/,
@@ -113,9 +108,7 @@ test("jig --help loads only pure command definitions and zero component implemen
   expect(loaded).toContain("plugin/runtime/verb-commands.ts");
   expect(
     loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\/(component|cli)\.ts$/.test(
-        file,
-      ),
+      /^plugin\/(gc|dispatch|budget)\/(component|cli)\.ts$/.test(file),
     ),
   ).toEqual([]);
   expect(loaded.length).toBeLessThanOrEqual(22);
@@ -125,7 +118,7 @@ test("jig budget --help loads only budget's parser, never sibling commands or im
   const loaded = loadedModulesFor(["budget", "--help"]);
   expect(loaded).toContain("plugin/budget/command.ts");
   expect(
-    loaded.filter((file) => /^plugin\/(gc|dispatch|hub|ask|send)\//.test(file)),
+    loaded.filter((file) => /^plugin\/(gc|dispatch)\//.test(file)),
   ).toEqual([]);
   expect(loaded).not.toContain("plugin/budget/component.ts");
 });
@@ -137,8 +130,7 @@ test("jig dispatch run bypasses Optique and unrelated components", () => {
   expect(
     loaded.filter(
       (file) =>
-        /^plugin\/(gc|ask|send|budget)\//.test(file) ||
-        /^plugin\/hub\/(component|command|process)\b/.test(file) ||
+        /^plugin\/(gc|budget)\//.test(file) ||
         /^plugin\/dispatch\/(component|cli|command)\.ts$/.test(file),
     ),
   ).toEqual([]);
@@ -150,8 +142,6 @@ test("withheld jig upgrade --scheduled loads no components, harness, or upgrade 
   expect(loaded).not.toContain("plugin/runtime/harness.ts");
   expect(loaded).not.toContain("plugin/runtime/upgrade.ts");
   expect(
-    loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\//.test(file),
-    ),
+    loaded.filter((file) => /^plugin\/(gc|dispatch|budget)\//.test(file)),
   ).toEqual([]);
 });

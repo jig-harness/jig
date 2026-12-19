@@ -14,6 +14,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import {
+  parseStoredJson,
   canonicalJson,
   type CheckedHost,
   hostGrantMatches,
@@ -182,7 +183,7 @@ function storedTargetId(kind: string, id: unknown): id is string {
 }
 
 function decodeOffer(body: string): ReturnType<typeof offerBody> {
-  const value: unknown = JSON.parse(body);
+  const value = parseStoredJson(body);
   if (
     typeof value !== "object" ||
     value === null ||

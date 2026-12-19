@@ -31,11 +31,11 @@ afterEach(() => {
   current = null;
 });
 
-/** PR #9 merged, with its workspace; one account, `followup` and `notify` enabled, a launch's answer awaited 2s. */
+/** PR #9 merged, with its workspace and one account with `followup` and `notify` enabled. */
 function fixture(): World {
   const w = world();
   current = w;
-  followupWorkspace(w, { runtime_timeout: "2s" });
+  followupWorkspace(w);
   return w;
 }
 
@@ -56,10 +56,11 @@ const launches = (r: TickReceipt) => r.repos[0]?.launches ?? [];
  * calling `launch`, pending with its marker and no attempt.
  */
 async function stoppedBeforeTheAnswer(w: World): Promise<LaunchRecord> {
-  writeFileSync(join(w.dir, "orca-terminal-hang"), "");
+  const noAnswer = join(w.dir, "orca-terminal-no-answer");
+  writeFileSync(noAnswer, "");
   const [first] = launches(await applyTick(w, false));
   expect(first).toMatchObject({ target: "PR #9", outcome: "lost" });
-  rmSync(join(w.dir, "orca-terminal-hang"));
+  rmSync(noAnswer);
   const record = readRecord(String(first?.record), dispatchState(w));
   if (record === null) throw new Error("no launch record");
   expect(record.marker).toBe(markers(w)[0]?.id ?? -1);

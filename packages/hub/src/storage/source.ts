@@ -19,7 +19,12 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
-import { canonicalJson, repoPartition, trackerPartition } from "./records.ts";
+import {
+  canonicalJson,
+  parseStoredJson,
+  repoPartition,
+  trackerPartition,
+} from "./records.ts";
 
 type SourceTrust = "connector" | "trusted";
 type SourceCoverage = "complete" | "partial" | "unknown";
@@ -231,38 +236,74 @@ function decodeSourceDelta(value: unknown): SourceDelta | undefined {
   };
 }
 
+// Legacy rows use the unprefixed entity. New rows order revisions per
+// provenance while invalidations continue to order all writes by watermark.
+function observationEntity(trust: SourceTrust, entity: string): string {
+  return `${trust}:${entity}`;
+}
+
 function backedByTrustedObservation(
   tx: Queries,
   p: string,
   target: string,
   delta: SourceDelta,
 ): boolean {
-  const observation = first<{
-    binding: string;
-    coverage: string;
-    details: string;
-  }>(
+  const key = observationEntity("trusted", delta.entity);
+  const observation = first<{ details: string }>(
     tx,
-    sql`SELECT binding,coverage,details FROM observation
-    WHERE p=${p} AND source=${delta.kind} AND event_id=${delta.entity}
-      AND revision=${delta.sourceRevision}`,
+    sql`SELECT details FROM observation
+    WHERE p=${p} AND source=${delta.kind} AND event_id IN (${key},${delta.entity})
+      AND revision=${delta.sourceRevision} AND binding=${target} AND coverage=${delta.coverage}
+    ORDER BY (event_id=${key}) DESC LIMIT 1`,
   );
+  const details = parseStoredJson(observation?.details);
+  if (!details || typeof details !== "object") return false;
+  const record = details as Record<string, unknown>;
   if (
-    !observation ||
-    observation.binding !== target ||
-    observation.coverage !== delta.coverage
+    record.version !== 1 ||
+    record.trust !== "trusted" ||
+    record.coverage !== delta.coverage
   )
     return false;
-  const details: unknown = JSON.parse(observation.details);
-  if (typeof details !== "object" || details === null) return false;
-  const record = details as Record<string, unknown>;
-  return (
-    record.version === 1 &&
-    record.trust === "trusted" &&
-    record.coverage === delta.coverage &&
-    typeof record.observation === "object" &&
-    record.observation !== null
-  );
+  return observationMatchesDelta(record.observation, p, target, delta);
+}
+
+function observationMatchesDelta(
+  value: unknown,
+  partition: string,
+  target: string,
+  delta: SourceDelta,
+): boolean {
+  const matches = (revision: number, binding: unknown[], entity = binding) =>
+    revision === delta.sourceRevision &&
+    JSON.stringify(binding) === target &&
+    JSON.stringify(entity) === delta.entity;
+  const fromRepositorySource = (sourceInstanceId: string) =>
+    partition.startsWith(`repo:[${JSON.stringify(sourceInstanceId)},`);
+  switch (delta.kind) {
+    case "tracker":
+      return (
+        isTrackerObservation(value) &&
+        `tracker:${value.sourceInstanceId}` === partition &&
+        matches(value.sourceRevision, [value.namespace ?? null, value.itemId])
+      );
+    case "forge":
+      return (
+        isForgeObservation(value) &&
+        fromRepositorySource(value.sourceInstanceId) &&
+        matches(value.sourceRevision, ["pull", value.prNumber])
+      );
+    case "ci":
+      return (
+        isCiObservation(value) &&
+        fromRepositorySource(value.sourceInstanceId) &&
+        matches(
+          value.sourceRevision,
+          ["commit", value.headSha],
+          [value.provider, value.runId, value.runAttempt, value.checkName],
+        )
+      );
+  }
 }
 
 export function sourceEvidenceMatches(
@@ -284,7 +325,7 @@ export function sourceEvidenceMatches(
       AND confirmed.applied_ms IS NOT NULL
     WHERE w.p='work' AND w.source_p=${p} AND w.target=${target}`,
   );
-  const body = work && decodeSourceDelta(JSON.parse(work.value_body));
+  const body = work && decodeSourceDelta(parseStoredJson(work.value_body));
   return (
     !!fence &&
     safeInteger(fence.latest, "source_fence.latest") === watermark &&
@@ -323,6 +364,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
       const coverage = sourceCoverage(input.coverage);
+      const key = observationEntity(trust, entity);
       const { sourceRevision, observedAtMs } = input.observation;
       const body = canonicalJson({
         version: 1,
@@ -363,9 +405,10 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         const prior = first<{ revision: bigint; details: string }>(
           tx,
           sql`SELECT revision,details FROM observation
-          WHERE p=${partition} AND source=${input.kind} AND event_id=${entity}
-            AND revision>=${sourceRevision}
-          ORDER BY revision LIMIT 1`,
+          WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
+            AND (event_id=${key} OR (event_id=${entity}
+              AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))
+          ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
         );
         if (prior) {
           const revision = safeInteger(
@@ -378,10 +421,10 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
             : unchanged;
         }
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
-          VALUES (${partition},${input.kind},${entity},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
+          VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
-            VALUES (${partition},'approval',${entity},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
+            VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
         addInvalidation(
           tx,
           partition,
@@ -487,15 +530,23 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       const watermark = safeInteger(input.watermark, "source watermark", 1);
       safeInteger(appliedAtMs, "invalidation applied time");
       return mutate(p, ["work"], (tx) => {
-        const applied = appliedSource(tx, p, target);
-        if (!applied || applied.watermark !== watermark)
-          return refuse("stale-evidence");
         const obligation = first<{ delta: string; applied_ms: bigint | null }>(
           tx,
           sql`SELECT delta,applied_ms FROM invalidation
           WHERE p=${p} AND target=${target} AND watermark=${watermark}`,
         );
-        if (!obligation || applied.delta !== obligation.delta)
+        const applied = appliedSource(tx, p, target);
+        if (
+          obligation?.applied_ms != null &&
+          applied &&
+          applied.watermark > watermark
+        )
+          return unchanged;
+        if (
+          !obligation ||
+          applied?.watermark !== watermark ||
+          applied.delta !== obligation.delta
+        )
           return refuse("stale-evidence");
         if (obligation.applied_ms !== null) return unchanged;
         tx.run(sql`UPDATE invalidation SET applied_ms=${appliedAtMs}
