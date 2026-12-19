@@ -7,10 +7,9 @@ import {
   rmSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import {
@@ -26,36 +25,11 @@ import {
 } from "./gates-scope-base.ts";
 import { type GateRun, scopeRun } from "./gates.ts";
 import { importClosure, workingTree } from "./scope-inputs.ts";
+import { git, write } from "../lib/test-helpers/gate-fixtures.ts";
 
 const jig = resolve(import.meta.dir, "..");
 const PLANNER_ENTRY = "scripts/gates-scope.ts";
 const ALWAYS = Object.keys(ALWAYS_RUN)[0] as string;
-
-function git(root: string, ...args: string[]): string {
-  const child = Bun.spawnSync(
-    [
-      "git",
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@example.com",
-      "-c",
-      "commit.gpgsign=false",
-      "-C",
-      root,
-      ...args,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (child.exitCode !== 0)
-    throw new Error(`git ${args.join(" ")}: ${child.stderr.toString()}`);
-  return child.stdout.toString();
-}
-
-function write(root: string, path: string, text: string): void {
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), text);
-}
 
 /** A generator that writes, or with --check compares, the upper case of its source. */
 const GENERATOR = (name: string) => `import { shout } from "./lib.ts";

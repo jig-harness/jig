@@ -16,35 +16,10 @@ import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
 import { basePlan, GENERATED_STAGE, stageScope } from "./gates-scope-base.ts";
 import { gateRun, type GateRun, scopeRun } from "./gates.ts";
 import { checkInputs, importClosure, workingTree } from "./scope-inputs.ts";
+import { git, write } from "../lib/test-helpers/gate-fixtures.ts";
 
 const jig = resolve(import.meta.dir, "..");
 const BUILD = "bun run build";
-
-function git(root: string, ...args: string[]): string {
-  const child = Bun.spawnSync(
-    [
-      "git",
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@example.com",
-      "-c",
-      "commit.gpgsign=false",
-      "-C",
-      root,
-      ...args,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (child.exitCode !== 0)
-    throw new Error(`git ${args.join(" ")}: ${child.stderr.toString()}`);
-  return child.stdout.toString();
-}
-
-function write(root: string, path: string, text: string): void {
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), text);
-}
 
 const CATALOG = `profiles:
   docs:
@@ -162,19 +137,21 @@ describe("the planner leaves a stage out only for a docs change it reads none of
     expect(skipped(plan(root, base))).toEqual([]);
   });
 
-  test("a code file the build never reads, edited beside a document, runs the build", () => {
-    const { root, base } = fixture();
-    write(root, "docs/guide.md", "changed\n");
-    write(root, "src/app.ts", "export const x = 1;\n");
-    expect(skipped(plan(root, base))).toEqual([]);
-  });
-
-  test("an edit to a file no area claims runs the build", () => {
-    const { root, base } = fixture();
-    write(root, "docs/guide.md", "changed\n");
-    write(root, "stray.txt", "y\n");
-    expect(skipped(plan(root, base))).toEqual([]);
-  });
+  for (const [description, path, content] of [
+    [
+      "a code file the build never reads",
+      "src/app.ts",
+      "export const x = 1;\n",
+    ],
+    ["a file no area claims", "stray.txt", "y\n"],
+  ] as const) {
+    test(`${description}, edited beside a document, runs the build`, () => {
+      const { root, base } = fixture();
+      write(root, "docs/guide.md", "changed\n");
+      write(root, path, content);
+      expect(skipped(plan(root, base))).toEqual([]);
+    });
+  }
 
   test("a deleted file the build imports runs the build", () => {
     const { root, base } = fixture();
