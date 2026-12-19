@@ -175,9 +175,11 @@ const staleEvidence = (result: Decision) =>
 function claimIssue(
   c: Claimer,
   n: number,
-  branch: Branch,
-  began: number,
+  tick: number,
+  contended: boolean,
 ): Outcome {
+  const began = clock();
+  const branch = branchFor(n, tick);
   const id = issueId(n);
   for (let attempt = 0; attempt <= 2; attempt++) {
     const watermark = watermarkOf(c.store, n);
@@ -209,7 +211,8 @@ function claimIssue(
       c.retries++;
       continue;
     }
-    if (claim.result.code === "exclusive-target-conflict") return "lost";
+    if (contended && claim.result.code === "exclusive-target-conflict")
+      return "lost";
     ok("claim", claim.result);
   }
   return "gave-up";
@@ -243,7 +246,7 @@ async function admission(store: Store, cfg: ActorConfig, start: number) {
     const n = pool[next];
     if (n === undefined) break;
     const contended = tick % 5 === 4;
-    const outcome = claimIssue(c, n, branchFor(n, tick), clock());
+    const outcome = claimIssue(c, n, tick, contended);
     if (contended)
       c.journal.push({
         k: "contend",

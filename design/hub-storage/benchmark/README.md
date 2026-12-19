@@ -134,9 +134,10 @@ store's SQL, and checks every page at its pinned sequence for:
 - more than one winner of a contested branch;
 - a gap or a repeat in the work sequence;
 - a viewer who never received a first page, a second page or a feed read,
-  since a run that emits nothing proves nothing;
+  since a run that emits nothing proves nothing (viewer 0 needs a page under
+  its narrowed grant in place of the second page);
 - a run of four seconds or more without a purge or a grant narrowed by the
-  maintenance process. Shorter runs end before either happens.
+  maintenance process. Shorter runs can end before both happen.
 
 The failure names the fault kind and the run exits non-zero without printing
 a timing. `--inject` proves each check: `stale` points one stored snapshot row
@@ -245,9 +246,10 @@ milliseconds, except Rebuild, which is one measurement.
 What held across the runs:
 
 - **Pins store and write less.** On SQLite they held about a quarter of the
-  live storage and wrote about a fifth fewer bytes. The SQLite bytes in this
-  table include each process's journal file, which both layouts write. The
-  runner now leaves the journal out, so a new run prints a smaller number.
+  live storage and wrote about a fifth fewer bytes. The SQLite figures in
+  this table also include the journal files, which both layouts write and
+  which are not part of the load. The runner's own "bytes written" excludes
+  them, so a repeat prints a smaller number.
 - **Pins do less work per first page on SQLite, but not enough to show.** The
   median after the lock was lower in seven of eight pairs, by 0.9 to 2.1 ms.
   Waiting for the writer dominated the tail in both layouts. The medians are in

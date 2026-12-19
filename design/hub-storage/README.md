@@ -401,9 +401,10 @@ The [comparison](benchmark/README.md#results-on-2026-12-19) ran copies and
 pinned immutable versions through the real storage operations at Team size.
 Both passed every correctness check, including a grant narrowed between reading
 a page and sending it. Pins had to lower the 95th percentile of both page 1 and
-admission in every SQLite pair to replace the simpler baseline. They did not,
-so copies stay as the default. The numbers do not show that copies are faster;
-pins had the lower tail in most pairs:
+admission in every SQLite pair to replace the simpler baseline. They did in the
+first four pairs, by small margins, but not in four more added to test those
+margins. Copies therefore stay as the default. The numbers do not show that
+copies are faster; pins had the lower tail in most pairs:
 
 | SQLite, eight paired runs | Copy | Pin |
 | --- | ---: | ---: |

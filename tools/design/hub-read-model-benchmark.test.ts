@@ -339,7 +339,10 @@ async function run(args: string[]) {
   return { stdout, stderr, exitCode };
 }
 
-describe("short runs on SQLite drive the real operations", () => {
+// The actors read `/proc`, and the benchmark is documented for Linux only.
+const onLinux = describe.skipIf(process.platform !== "linux");
+
+onLinux("short runs on SQLite drive the real operations", () => {
   const layouts = ["copy", "pin"] as const;
   const injections = ["stale", "duplicate", "unauthorized", "newer"] as const;
 
