@@ -173,9 +173,15 @@ test("wraps non-contention SQLite constraint, read-only, corrupt and closed-conn
     });
     expect((closedError as HubStorageError).cause).toBeInstanceOf(Error);
   }
+});
 
-  // Opening a read-only database is an operational failure, not damage.
-  {
+const unixPermissions =
+  process.platform !== "win32" && process.getuid?.() !== 0;
+
+// Opening a read-only database is an operational failure, not damage.
+test.skipIf(!unixPermissions)(
+  "reports opening a read-only database as storage-error",
+  () => {
     using readonlyFixture = fixture();
     chmodSync(readonlyFixture.config.databasePath, 0o444);
     chmodSync(readonlyFixture.dir, 0o555);
@@ -201,8 +207,8 @@ test("wraps non-contention SQLite constraint, read-only, corrupt and closed-conn
       chmodSync(readonlyFixture.dir, 0o755);
       chmodSync(readonlyFixture.config.databasePath, 0o644);
     }
-  }
-});
+  },
+);
 
 test("reports invalid stored rows as invalid-database on reads", () => {
   using f = fixture();
