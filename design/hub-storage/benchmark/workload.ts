@@ -148,8 +148,9 @@ const filler =
 export const titleOf = (kind: string, id: string) =>
   `${kind} ${id}: ${filler}`.slice(0, 220);
 export const authorOf = (n: number) => `user${n % 17}`;
+/** A fixture revision: 40 hex characters like a forge commit id, from SHA-256. */
 export const sha40 = (seed: string) =>
-  createHash("sha1").update(seed).digest("hex");
+  createHash("sha256").update(seed).digest("hex").slice(0, 40);
 
 /** The trusted observation the source writer records for an item state. */
 export function observationOf(item: ItemState) {

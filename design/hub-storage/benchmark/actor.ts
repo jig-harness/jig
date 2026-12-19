@@ -3,7 +3,8 @@
 // parent can apply the candidate schema in between (connect() rejects any
 // schema change). It prints one RESULT line and writes its journal file.
 import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
   decodeJson,
@@ -371,11 +372,40 @@ async function main(cfg: ActorConfig) {
 
 const roleNames = ["writer", "admission", "reader", "maintenance"] as const;
 const layouts = ["copy", "pin"] as const;
-const engines = ["sqlite", "postgres"] as const;
 const includes = <T extends string>(
   list: readonly T[],
   value: unknown,
 ): value is T => isString(value) && (list as readonly string[]).includes(value);
+
+/** A run's scratch path: a name in a `.jig-bench-*` directory under the home. */
+function isScratchPath(
+  value: string,
+  name: (base: string) => boolean,
+): boolean {
+  const path = resolve(value);
+  const scratch = dirname(path);
+  return (
+    dirname(scratch) === resolve(homedir()) &&
+    basename(scratch).startsWith(".jig-bench-") &&
+    name(basename(path))
+  );
+}
+
+/** The journal directory is one run's scratch directory under the home. */
+const isJournalDir = (value: unknown): value is string =>
+  isString(value) && isScratchPath(value, (name) => name.startsWith("bench_"));
+
+/** The target is a PostgreSQL URL or a SQLite file in the run's scratch directory. */
+function isRunTarget(value: unknown): value is Target {
+  if (!isRecord(value)) return false;
+  if (value.engine === "postgres")
+    return isString(value.location) && value.location.startsWith("postgres://");
+  return (
+    value.engine === "sqlite" &&
+    isString(value.location) &&
+    isScratchPath(value.location, (name) => name.startsWith("bench_"))
+  );
+}
 
 function isActorConfig(value: unknown): value is ActorConfig {
   if (!isRecord(value)) return false;
@@ -383,11 +413,9 @@ function isActorConfig(value: unknown): value is ActorConfig {
   return (
     includes(roleNames, role) &&
     typeof index === "number" &&
-    isRecord(target) &&
-    includes(engines, target.engine) &&
-    isString(target.location) &&
+    isRunTarget(target) &&
     includes(layouts, layout) &&
-    isString(dir) &&
+    isJournalDir(dir) &&
     typeof seconds === "number" &&
     (inject === undefined || includes(faults, inject))
   );
