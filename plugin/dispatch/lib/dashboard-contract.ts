@@ -928,11 +928,6 @@ export interface RowsAnswer {
   logHasRows: boolean;
 }
 
-/** What a read answers with: the value, or a coded failure and a reason for a person. */
-export type Answer<T> =
-  | { ok: true; value: T }
-  | { ok: false; failure: { code: string; reason: string } };
-
 /**
  * The launches running at once over the report window, for the Capacity view's
  * sparkline: at most one bucket an hour, so a week carries at most a

@@ -205,6 +205,8 @@ script (the links are gitignored):
 bun modules/M0-instruction-architecture/reference/sync-skills-mirror.ts
 ```
 
+- [`proof-review`](.claude/skills/proof-review/SKILL.md) checks changes to
+  proof obligations and the evidence for retiring tests.
 - [`website-update`](.claude/skills/website-update/SKILL.md): brings the
   site up to date with the commits since its last check, recorded in
   `website/content-sync.yaml`.
@@ -359,7 +361,7 @@ for the whole set. The stages below are listed cheapest first.
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,
-   resource collection or the hub but a defect, the usage exit or a rethrow
+   resource collection but a defect, the usage exit or a rethrow
    (`scripts/check-throws.ts`,
    [ADR-0012](docs/adr/ADR-0012-failures-as-values.md)); nothing one runtime
    alone gives (a `bun:` or `node:` module, a package, the `Bun`, `process`
@@ -799,6 +801,23 @@ outside its inputs or whose inputs the model cannot bound: declare the file
 in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
 Checks listed in `ALWAYS_RUN` are not audited.
 
+The same planner, on the same base, decides which of the gate stages in
+`STAGE_MODELS` (`scripts/gates-scope.ts`) a change owes. A stage is left out
+only when every changed file matches at least one area's path pattern, all
+matching areas use the catalog's `docs` profile, and none of the files is a
+stage input under the same rules as generated-file checks. Generated-source
+matches and implied areas still contribute to the area validation plan.
+Full runs and edits the planner cannot follow keep every stage selected
+by the run profile.
+Today the listed stage is `bun run build`. Its input model covers the
+source trees it walks, the imports it follows and the fixtures its smoke
+tests read, including fixture Markdown.
+The code scanners, the ratchet, format and lint read documents across the
+repository, so a docs change still runs them. In CI the checks leg runs
+each listed stage under the same read audit (`scripts/gates-stage-scope.ts`)
+and fails one that reads a file outside its model: declare the file in the
+stage's `source`, or take the stage out of `STAGE_MODELS`.
+
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each
 must stay byte for byte what its generator writes, so their entry is their
@@ -979,11 +998,6 @@ work as part of the plugin:
   Optique, the command-line parser, built by `bun tools/plugin/vendor-optique.ts`
   from the names `tools/plugin/optique-entry.ts` lists, so a script that
   needs another of its functions adds the name there and runs that command.
-  Drizzle, the object-relational mapper the hub's storage is written with,
-  is built the same way by `bun tools/plugin/vendor-drizzle.ts`, from two
-  entries in one split build: `plugin/shared/vendor/drizzle.mjs` holds the
-  portable parts, `drizzle-bun-sqlite.mjs` the `bun:sqlite` driver and its
-  migrator, and both import `drizzle-shared.mjs`.
 - **Windows cancellation:** follow the scope and reconsideration conditions
   in [ADR-0008](docs/adr/ADR-0008-windows-cancellation-uses-captured-process-identities.md)
   when changing process launch, cancellation or the evidence that a
@@ -1049,10 +1063,10 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`, `plugin/hub/`)
-each implement `plugin/runtime/component.ts` and are registered in
-`plugin/jig.ts`, beside commands with no job to install (`ask/`, `send/`,
-`budget/`, each a `CommandComponent`); the lifecycle verbs
+The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`) each
+implement `plugin/runtime/component.ts` and are registered in `plugin/jig.ts`,
+beside `budget/`, a command with no job to install (a `CommandComponent`); the
+lifecycle verbs
 (`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
 scheduler and launcher code lives in `plugin/runtime/`.
 

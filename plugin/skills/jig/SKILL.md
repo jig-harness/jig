@@ -44,7 +44,7 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 | What a practice module says (M0, M7, …) or what a term means          | `modules/` and `GLOSSARY.md` at the version's tag                                                                                                                      |
 | The `jig` command, and the machine tools (`jig gc`, `jig dispatch`)   | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor, status), then the sections named after each tool                                                  |
 | A skill missing, a configuration error, old behaviour after an update | `jig doctor`, which names the command that fixes each failure, then `<plugin>/README.md`, section "Troubleshooting"                                                    |
-| Where a piece of work stands, and what waits on a person              | `/jig:operator`, which asks the line with `jig ask` and passes a person's command to it with `jig send`; `<plugin>/README.md`, "Asking a station where it stands"      |
+| Where a piece of work stands, and what waits on a person              | The dispatch dashboard (`jig dispatch dashboard`) or `jig dispatch`'s report; `<plugin>/README.md`, "The dispatcher"                                                   |
 
 ## Which skill
 
@@ -59,8 +59,7 @@ merges.
   sub-issues and keeps its plan current, `do-item`, `work-batch`, `drive-pr`,
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
   which settles what a merge still owes, `accept-epic`, which records
-  whether a finished epic delivered its designed scope, `operator`, which says where work
-  stands and what waits on a person.
+  whether a finished epic delivered its designed scope.
   `steward` is the dispatcher-launched pass that proposes guarded recovery
   records and frames the needs that remain a person's.
 - **Review a change:** `change-areas`, `review`, `github-actions`.

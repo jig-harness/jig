@@ -49,29 +49,11 @@ import {
   releaseTrackerAnswer,
 } from "./fixtures/release-fake.ts";
 import { orcaInstalledName } from "../../shared/orca.ts";
-import { currentIso } from "../../shared/time.ts";
 import { FAKE_CLAUDE } from "./claude-fake.ts";
 import { footprintBatch } from "./footprint-fake.ts";
 
 export { SLUG };
 
-/**
- * The tick tests' shared configuration: the tracker's GitHub repository,
- * the dispatch identity and its follow-up command, as the forge's
- * repository query and the origin's default branch both give it
- * (`setConfig`, `publishConfig`).
- */
-export const TICK_CONFIG = `issue_tracker:
-  adapter: github
-  github:
-    repository: ${SLUG}
-dispatch:
-  identity: factory-bot
-  followup_command: /followup
-`;
-
-/** The stages an enrolled host's machine file gives each of its repositories. */
-export const TICK_STAGES = ["rearm", "pickup", "followup"];
 const JIG = resolve(import.meta.dir, "../../jig.ts");
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 
@@ -145,17 +127,6 @@ export function stoppedLedger(
     }),
     ...extra,
   };
-}
-
-/** A drive running now: the stopped ledger's driver back to running, its heartbeat fresh. */
-export function runningLedger(pr: number): Ledger {
-  const running = stoppedLedger(pr, undefined);
-  running.driver = {
-    ...running.driver,
-    state: "running",
-    heartbeat: currentIso(),
-  };
-  return running;
 }
 
 /** The ledger comment a pull request carries, written by a member. */

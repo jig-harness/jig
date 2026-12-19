@@ -1,5 +1,5 @@
 /**
- * Pure, portable builders for durable Inbox decision metadata
+ * Pure builders for durable Inbox decision metadata
  * (`InboxDecisionMetadata`): durable question identifiers, option versions,
  * target receivers, authenticated actor metadata, supporting evidence lines,
  * and separate send-submission vs station-receipt outcome tracking.
@@ -8,7 +8,7 @@
  * both snapshot readers and act/confirmation flows bind answers to exact
  * question occurrences and option sets.
  */
-import { sha256 } from "../../hub/core/sha256.ts";
+import { createHash } from "node:crypto";
 import type { LineDecision, LineNeed } from "./dashboard-contract.ts";
 import type {
   InboxActorMetadata,
@@ -17,6 +17,11 @@ import type {
   InboxReceiver,
   InboxSubmissionStatus,
 } from "./dashboard-relay-contract.ts";
+
+/** The lower-case hex SHA-256 of `value`'s UTF-8 bytes. */
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
 
 /** Context describing the need and host that owns a decision. */
 interface InboxDecisionContext {
@@ -34,7 +39,7 @@ interface InboxDecisionContext {
  * station-framed decision occurrence. Stable across snapshot refreshes for
  * the same occurrence; changes if the decision is re-framed or re-parked.
  */
-export function durableQuestionId(input: {
+function durableQuestionId(input: {
   readonly repo: string;
   readonly target: string;
   readonly key: string;
@@ -55,7 +60,7 @@ export function durableQuestionId(input: {
  * Derive a deterministic option-version fingerprint over the decision's
  * framing digest and presented options (ids, names, changes, costs, order).
  */
-export function optionVersionOf(decision: LineDecision): string {
+function optionVersionOf(decision: LineDecision): string {
   const payload = JSON.stringify({
     digest: decision.digest ?? null,
     options: (decision.options ?? []).map((o, idx) => ({

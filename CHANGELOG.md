@@ -531,7 +531,7 @@ Enrolled dispatchers now read parked review threads, reviewer-failure check runs
 
 ### Added
 
-- The hub keeps diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`) and each review thread's root comment id (`rootCommentId`) for active and thread-parked open pull requests, applies `pull_request_review_comment` replies and edits directly from webhooks, preserves a delivery invalidation against an overlapping read even at the same millisecond, rebuilds independent deleted-root thread groups independently, and keeps changed files (`files`) once per immutable merged pull request ([hub README](plugin/hub/README.md)). **Consumer action:** none.
+- The hub keeps diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`) and each review thread's root comment id (`rootCommentId`) for active and thread-parked open pull requests, applies `pull_request_review_comment` replies and edits directly from webhooks, preserves a delivery invalidation against an overlapping read even at the same millisecond, rebuilds independent deleted-root thread groups independently, and keeps changed files (`files`) once per immutable merged pull request ([hub README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)). **Consumer action:** none.
 - Enrolled dispatchers read parked review threads, `review_object` reviewer-failure check runs and reviews, execution-plan linked pull-request views and merge proofs, and `pr-merged` pickup-condition liveness from the hub's copy, falling back to the forge for an incomplete reply chain, an untrusted-association non-bot comment, an over-cap reply delivery, explicit `jig:rearm` fresh checks, or whenever the copy is unavailable ([ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--remaining-app-covered-tick-reads-served-from-the-hub-v112)). **Consumer action:** none.
 
 ### Fixed
@@ -1022,7 +1022,7 @@ delegated run can be traced back to the pass that ordered it.
   and let earlier ticks and owner-only passes finish before upgrading the
   hub. Keep one explicit owner until the other candidates verify lease
   support.
-  [Repository owners](plugin/hub/README.md#repository-owners).
+  [Repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).
 
 ## [0.425.0] - 2026-12-14
 
@@ -1065,7 +1065,7 @@ Verify repository and workspace write permissions on tracker comments, harden ep
   its claims in `hello`; the hub restores one only where its world view
   holds the forge's own claim naming that host, under an incarnation tied
   to that host, and no other host was granted the target since. See
-  [the hub's README](plugin/hub/README.md#claims-and-leases).
+  [the hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#claims-and-leases).
   **Consumer action:** none.
 - A hub that starts on a new database, or on a copy of its enrollment
   backup, grants no new claim for its first 6 minutes (answered
@@ -1427,7 +1427,7 @@ Repositories now carry a visual icon that the dispatch dashboard and hub auto-de
 
 ### Added
 
-- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
+- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
 
 ## [0.411.0] - 2026-12-13
 
@@ -1903,7 +1903,7 @@ Dispatcher work-batch grouping now runs after enforced priority filtering and ra
 
 ### Changed
 
-- On a host enrolled in a [hub](plugin/hub/README.md), a drive pass
+- On a host enrolled in a [hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md), a drive pass
   that waits for its reviewer or for GitHub to show a push reads its pull
   request from the hub's copy. Each waiting status evaluation makes one hub
   `read` under the host's watch credential, where it made about four GitHub
@@ -2547,7 +2547,7 @@ The scheduled jobs now run only a plugin copy that is a release.
 
 ### Added
 
-- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](plugin/hub/README.md#observing-it).
+- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#observing-it).
 - The hub's events, metrics and job cadences are declared in `plugin/hub/telemetry/`, after [M11](modules/M11-process-observability/README.md)'s event schema, metric registry and cadence registry, and the hub emits the signals the design names: webhook intake per source, the sweep and re-validation, reads per host, the change feed, change-to-host latency, quota per credential, repository and operation, host report ages, host-protocol latency and coded failures, and defects per boundary. A job's runs in the worker thread now reach the serve process's log and metrics.
 - Optional `observability` settings: an OTLP collector (`collector.endpoint` and `headers`) that receives the hub's logs and metrics, an external heartbeat monitor (`monitor.url`) pinged when the hub starts and after each sweep, and `spend_baseline`, one host's GitHub requests a day per repository. Each is off by default, sent through the governed transport, and checked when set: `health` is degraded while its last attempt failed. An export that failed has not delivered its batch — a retryable failure puts it back for the next flush, and what cannot be retried is counted as dropped — and a 200 whose body reports rejected records or points (OTLP's partial success) is a failed export whose rejected records are counted as dropped, never re-sent.
 - `jig doctor hub` checks what the running hub observed: its health, each sink that is set (failing until one export or heartbeat has succeeded), the sweep's progress, the change feed's subscriptions, and whether admitted deliveries are being applied. A sink result read while the hub is not running says so: it names the settings the hub last ran with, which a later edit may have replaced.
@@ -2940,7 +2940,7 @@ Repositories can focus enforced pickup starts on their objectives.
   polling the forge for a minute and starting over from a fresh cursor. A
   database lock a hub job meets outside a storage call now fails the run
   `busy`, retried by the next run, instead of reporting a defect. See [the
-  hub's README](plugin/hub/README.md). **Consumer action:** none.
+  hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md). **Consumer action:** none.
 
 ## [0.372.4] - 2026-12-06
 
@@ -3427,7 +3427,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- The hub keeps more of what a dispatcher tick reads: each pull request's conversation comments, which carry the drive ledgers and follow-up markers, its creation time, author, body, base and head, and when it merged; and for each repository its name and default branch, its open GitHub issues, for a queue kept on GitHub Issues, and its recent merges. It keeps them from webhooks (`issue_comment` and `issues` included), the re-validation of active pull requests and the hourly sweep, and serves them over `POST /v1/read`, which also takes a GitHub issue as `{kind: "issue", repository, issue}`. The change feed versions GitHub issues as it does pull requests: a ledger comment moves its pull request's `comments`, a merge its `state`. The configuration file on the default branch stays a host's own read, since the hub's GitHub App has no Contents permission. [What each copy holds and what it costs](plugin/hub/README.md#what-runs).
+- The hub keeps more of what a dispatcher tick reads: each pull request's conversation comments, which carry the drive ledgers and follow-up markers, its creation time, author, body, base and head, and when it merged; and for each repository its name and default branch, its open GitHub issues, for a queue kept on GitHub Issues, and its recent merges. It keeps them from webhooks (`issue_comment` and `issues` included), the re-validation of active pull requests and the hourly sweep, and serves them over `POST /v1/read`, which also takes a GitHub issue as `{kind: "issue", repository, issue}`. The change feed versions GitHub issues as it does pull requests: a ledger comment moves its pull request's `comments`, a merge its `state`. The configuration file on the default branch stays a host's own read, since the hub's GitHub App has no Contents permission. [What each copy holds and what it costs](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 - An enrolled host's tick reads which repository each checkout is through the hub when `hello` advertises `read-v1`, asking for a copy no older than its freshness class allows, all its checkouts in one read. A read the hub does not answer, or answers without a fresh enough copy, is made directly; a hub that fails mid-tick is not asked again in that tick, its receipt's hub note says since when and why, and the tick plans as it would have directly. The forge's pull requests and the tracker's queues are still read by the host itself.
   **Consumer action:** none.
@@ -3456,7 +3456,7 @@ Repositories can focus enforced pickup starts on their objectives.
   poll interval (`--interval`), not
   what its backoff without a hub would have made, and its dispatcher reports the count to a hub that accepts it
   (`drive-polls-saved`, announced as `report-drive-polls-v1`). See
-  [the hub](plugin/hub/README.md#what-runs).
+  [the hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 
 ## [0.362.2] - 2026-12-04
@@ -3483,7 +3483,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- The hub serves its change feed: an enrolled host calls `POST /v1/changes` to wait until a pull request or Linear issue in its scope moves, instead of polling the forge. Each target the hub keeps has a version that an applied delivery, the re-validation of active pull requests and the hourly sweep move, with the kinds that moved (`head`, `checks`, `reviews`, `comments`, `labels`, `state`). The answer names targets, versions and kinds, never facts, and carries a cursor good for 24 hours. A call with nothing to report is held for up to 55 seconds, and a host holds at most 32 at once. The watch credential a host receives at enrollment may call it, and nothing else, and one of those 32 places is kept for the host's own credential. `hello` advertises `changes-v1`. [Hub setup](plugin/hub/README.md#what-runs).
+- The hub serves its change feed: an enrolled host calls `POST /v1/changes` to wait until a pull request or Linear issue in its scope moves, instead of polling the forge. Each target the hub keeps has a version that an applied delivery, the re-validation of active pull requests and the hourly sweep move, with the kinds that moved (`head`, `checks`, `reviews`, `comments`, `labels`, `state`). The answer names targets, versions and kinds, never facts, and carries a cursor good for 24 hours. A call with nothing to report is held for up to 55 seconds, and a host holds at most 32 at once. The watch credential a host receives at enrollment may call it, and nothing else, and one of those 32 places is kept for the host's own credential. `hello` advertises `changes-v1`. [Hub setup](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#what-runs).
   **Consumer action:** none.
 
 ## [0.361.1] - 2026-12-04
@@ -3501,7 +3501,7 @@ Repositories can focus enforced pickup starts on their objectives.
 ### Added
 
 - The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.
-  **Consumer action:** advised at machine. To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).
+  **Consumer action:** advised at machine. To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#the-linear-application).
 
 ## [0.360.1] - 2026-12-03
 
@@ -3993,7 +3993,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 - `jig doctor hub` checks each served source's secrets file, the App's
   permissions (read-only, never Contents), the App's webhook subscription
   from its delivery log, and a signed `ping` sent to the running hub's
-  webhook listener. [plugin/hub/README.md](plugin/hub/README.md) covers
+  webhook listener. [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) covers
   creating the App and the Linear application, and publishing only
   `/webhooks/` through Cloudflare Tunnel or Tailscale Funnel.
 
@@ -5182,7 +5182,7 @@ Declare a model's tier with the new `routing.model_tiers` key. Choose a separate
   front's secret. Its scheduled jobs keep their next run in the hub's
   database and run in a worker thread with its own connection, so a long
   run never delays a webhook's acknowledgement. The hub's settings file is
-  described in [the hub's README](plugin/hub/README.md).
+  described in [the hub's README](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md).
   **Consumer action:** none.
 - `jig install hub` installs `jig hub serve` as a resident job of the
   hub's own OS user (`jig-hub` by default), restarted when it stops and
@@ -9333,7 +9333,7 @@ spent limit stops every request on the host until the reset.
 
 ### Added
 
-- `jig ask … --thread --json` shows what a parked decision offers and what each person chose: a `question` entry from a framed decision carries its `key`, its [decision digest](GLOSSARY.md) and its `options`, each numbered with the recommended option first, and an `answer` entry carries its `key` and the `choice` it made with its `note`, or `free: true` for an answer in the person's own words, or `stale` with the digest of the earlier framing it named. See [plugin/README.md § Asking a station](plugin/README.md#asking-a-station-where-it-stands).
+- `jig ask … --thread --json` shows what a parked decision offers and what each person chose: a `question` entry from a framed decision carries its `key`, its [decision digest](GLOSSARY.md) and its `options`, each numbered with the recommended option first, and an `answer` entry carries its `key` and the `choice` it made with its `note`, or `free: true` for an answer in the person's own words, or `stale` with the digest of the earlier framing it named. See [plugin/README.md § Asking a station](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#asking-a-station-where-it-stands).
 - The dashboard's Needs you card says what the answers that keep a decision waiting chose, and whether they are stale or [disputed](GLOSSARY.md), with the same options and choices `jig ask` shows for that park.
 - When a re-arm unparks answered items, it leaves a [resolution receipt](GLOSSARY.md) for each in the drive ledger (`resolvedParks`, the last 10, or every one a single re-arm wrote when it unparked more): the park's key, digest and the time it was parked, the answers it consumed, the outcome and the times. `drive-state.ts unpark --stdin` writes them in the same change that removes the parks.
 - The outcome log counts how each park left its ledger, on the host that owns the repository: `park-answered` (with the class, the answers' form, whether the recommended option was chosen, whether a note narrowed it and how long the park waited), `park-provisional`, and `park-removed` for a park that left with no receipt. A park raised and answered between two ticks is counted, and none is counted twice. See [plugin/README.md § The dispatcher](plugin/README.md#the-dispatcher).
@@ -9462,7 +9462,7 @@ A repository can now state its own rules for starting work, and every claim hono
 
 ### Added
 
-- `jig send drive@… answer <key> --approve` takes a parked decision's recommended option, and `--choose '<option>'` the option of that name, matched as the drive's readers match it; `--note '<text>'` adds a condition beside either. The dry run shows the option in full with its [decision digest](GLOSSARY.md) and prints the command to send, which names it with `--decision <digest>` and repeats any `--as`: a real send must name it, and writes nothing when the drive has framed the question again since. The comment carries the digest and the choice in its `drive-answer` record, still version 1. An answer that names no option, or two forms, is a usage error; an option the park does not offer is refused; and a free answer the readers would count as a choice (`approve`, `choose Keep`) is refused and pointed to `--approve` or `--choose`, so no choice is written unbound to the framing you read. See [plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do).
+- `jig send drive@… answer <key> --approve` takes a parked decision's recommended option, and `--choose '<option>'` the option of that name, matched as the drive's readers match it; `--note '<text>'` adds a condition beside either. The dry run shows the option in full with its [decision digest](GLOSSARY.md) and prints the command to send, which names it with `--decision <digest>` and repeats any `--as`: a real send must name it, and writes nothing when the drive has framed the question again since. The comment carries the digest and the choice in its `drive-answer` record, still version 1. An answer that names no option, or two forms, is a usage error; an option the park does not offer is refused; and a free answer the readers would count as a choice (`approve`, `choose Keep`) is refused and pointed to `--approve` or `--choose`, so no choice is written unbound to the framing you read. See [plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do).
 - `jig send drive@… answer --all --approve` approves every open parked item whose class Jig's table of [acts](GLOSSARY.md) lists as Decide, one comment per item, and leaves out, saying why, other acts' classes (Authorize, Merge, Reply), a repository's own classes, items another person answered, and items with no recommendation or no digest. Its dry run prints a [decision set token](GLOSSARY.md) of the items and their digests, and the real send, naming it with `--decision-set <token>`, writes nothing when any of them changed. When a post fails part-way, it prints what it sent, wakes the re-arm's tick for those, names what it did not send and exits `1`.
 - The `operator` skill turns "approve 456's parked question", "choose Keep" and "approve them all" into those commands, run with `--dry-run` first.
 
@@ -10784,7 +10784,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `jig send` wakes the dispatcher's tick for the repository after it writes an `assign`, `drive`, `hold`, `release` or `answer`, when this machine's dispatch file lists the repository with the stage the tick acts under. The tick runs as the installed timer runs it, when idle and no sooner than a minute after the last one the wake started, instead of at the next timer run; several sends within that minute start one tick, and a tick refused because another holds the tick lock is tried again a minute later. The `next` line says which: "the dispatcher's tick for owner/name, woken now". Mailbox directives wake nothing, since the driver reads them at its next round ([plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do)).
+- `jig send` wakes the dispatcher's tick for the repository after it writes an `assign`, `drive`, `hold`, `release` or `answer`, when this machine's dispatch file lists the repository with the stage the tick acts under. The tick runs as the installed timer runs it, when idle and no sooner than a minute after the last one the wake started, instead of at the next timer run; several sends within that minute start one tick, and a tick refused because another holds the tick lock is tried again a minute later. The `next` line says which: "the dispatcher's tick for owner/name, woken now". Mailbox directives wake nothing, since the driver reads them at its next round ([plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do)).
 
 ## [0.150.1] - 2026-11-06
 
@@ -10832,7 +10832,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 ### Changed
 
 - `/jig:operator` answers a status question (where a pull request, a tracker item or a follow-up stands) as the same card every time: `jig ask`'s own answer as it printed it, then four lines saying where the work stands, what it waits on, what you can do (with the drive doctor's recovery command quoted for you to run) and what the answer could not read. `/jig:operator 456` is that status for pull request 456, or for issue 456 when no pull request has that number.
-- `/jig:operator` on its own lists what waits on a person as a fixed card too: one block per repository, one line per entry with the act that settles it and since when, the question quoted where an entry names one, and a closing line saying running drives are not listed. Threads and other questions are still answered in sentences. See [plugin/skills/operator/SKILL.md](plugin/skills/operator/SKILL.md).
+- `/jig:operator` on its own lists what waits on a person as a fixed card too: one block per repository, one line per entry with the act that settles it and since when, the question quoted where an entry names one, and a closing line saying running drives are not listed. Threads and other questions are still answered in sentences. See [plugin/skills/operator/SKILL.md](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/skills/operator/SKILL.md).
 - `jig ask --waiting` carries recorded stage and parked questions in its JSON and text answers, so the waiting card can quote them from one read; malformed stage questions make the stored line unreadable. Cards relay unavailable tick and launch history without asserting that nothing waits or no previous launch exists.
 
 ## [0.149.3] - 2026-11-06
@@ -10893,7 +10893,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `/jig:operator` turns a person's sentence into `jig ask` and `jig send` and answers in sentences: "where does 456 stand" asks the pull request's drive (and its follow-up once it merged), "what is waiting on me" lists what waits on a person, and "hold 456" or "answer the question on 512: keep the old flag" sends that command. It sends a person's command only on their instruction in the same conversation, shows the `--dry-run` first and sends only once they say so, passes an answer in their own words, relays a refusal as `jig send` gives it, and treats whatever it reads as data. It holds no state of its own. See [plugin/skills/operator/SKILL.md](plugin/skills/operator/SKILL.md).
+- `/jig:operator` turns a person's sentence into `jig ask` and `jig send` and answers in sentences: "where does 456 stand" asks the pull request's drive (and its follow-up once it merged), "what is waiting on me" lists what waits on a person, and "hold 456" or "answer the question on 512: keep the old flag" sends that command. It sends a person's command only on their instruction in the same conversation, shows the `--dry-run` first and sends only once they say so, passes an answer in their own words, relays a refusal as `jig send` gives it, and treats whatever it reads as data. It holds no state of its own. See [plugin/skills/operator/SKILL.md](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/skills/operator/SKILL.md).
 - `/jig:jig` sends "where does this stand" and "what waits on me" to the operator.
 
 ## [0.147.0] - 2026-11-06
@@ -10902,7 +10902,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- `jig send <address> <verb>` writes a request as a record the line already reads, and exits: `assign` (a tracker item assigned to the factory identity in a dispatch state), `drive`, `hold` and `release` (the dispatch command labels), `answer <key> <text>` (a comment the re-arm reads as your verdict), and `pause`, `resume`, `stop` and `hold-push` (a directive in the mailbox of the working tree that holds the drive on this machine). It reads the address first and refuses a request the station cannot take, such as a `drive` on a pull request with a ledger, an answer to a key that is not parked or is already answered, or a second `hold`; it prints the repository, the login it writes as, the record and its reader before it writes; `--dry-run` writes nothing and `--as <login>` refuses another signed-in login. See [plugin/README.md § Telling a station what to do](plugin/README.md#telling-a-station-what-to-do).
+- `jig send <address> <verb>` writes a request as a record the line already reads, and exits: `assign` (a tracker item assigned to the factory identity in a dispatch state), `drive`, `hold` and `release` (the dispatch command labels), `answer <key> <text>` (a comment the re-arm reads as your verdict), and `pause`, `resume`, `stop` and `hold-push` (a directive in the mailbox of the working tree that holds the drive on this machine). It reads the address first and refuses a request the station cannot take, such as a `drive` on a pull request with a ledger, an answer to a key that is not parked or is already answered, or a second `hold`; it prints the repository, the login it writes as, the record and its reader before it writes; `--dry-run` writes nothing and `--as <login>` refuses another signed-in login. See [plugin/README.md § Telling a station what to do](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do).
 - A session the line started carries `JIG_LAUNCH`, its launch record (set by the dispatcher's wrapper) or its driver (set by the drive for its passes), and `jig send` refuses it the commands that are a person's.
 - The machine's dispatch file takes `send: false`, which refuses every `jig send` from that machine ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - The tracker interface names the user an identity names (`user`), on GitHub Issues, Linear and Jira.
@@ -10927,7 +10927,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
   address that waits on a person from the dispatcher's newest tick, with no
   forge or tracker call. It writes nothing; it exits `1` when the key names
   nothing and `2` on a malformed address or an unknown station. See
-  [plugin/README.md § Asking a station where it stands](plugin/README.md#asking-a-station-where-it-stands).
+  [plugin/README.md § Asking a station where it stands](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#asking-a-station-where-it-stands).
 - The dispatcher's outcome log keeps the piece of work each row is about in
   an indexed column, added to an existing database by an additive
   migration, so one pull request's or item's rows are one lookup.

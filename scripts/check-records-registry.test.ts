@@ -129,7 +129,7 @@ describe("what the code names", () => {
   test("a Drizzle table declaration names its table; one it cannot read is a finding", () => {
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         [
           'export const reads = sqliteTable("in_flight_reads", {});',
           "export const leases = sqliteTable(",
@@ -143,7 +143,7 @@ describe("what the code names", () => {
     // Text in a string, a template or a trailing comment declares nothing.
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         [
           "const example = 'sqliteTable(\"job_leases\", {})';",
           'const note = `sqliteTable("in_flight_reads", {})`; // sqliteTable("x", {})',
@@ -154,12 +154,12 @@ describe("what the code names", () => {
     // A backtick name is a literal name, not an unclassified table.
     expect(
       texts(
-        "plugin/hub/storage/schema.ts",
+        "plugin/storage/schema.ts",
         "export const t = sqliteTable(`in_flight_reads`, {});",
       ),
     ).toEqual(["table 1 in_flight_reads"]);
     const unread = namedIn(
-      "plugin/hub/storage/schema.ts",
+      "plugin/storage/schema.ts",
       "export const t = sqliteTable(NAME, {});",
     );
     expect(unread.map((n) => n.unclassified)).toEqual([true]);
@@ -167,7 +167,7 @@ describe("what the code names", () => {
       findings(root, unread).some((f) => f.problem.includes("cannot classify")),
     ).toBe(true);
     const unregistered = namedIn(
-      "plugin/hub/storage/schema.ts",
+      "plugin/storage/schema.ts",
       'export const t = sqliteTable("unregistered_rows", {});',
     );
     expect(findings(root, unregistered).map((f) => f.problem)).toContain(

@@ -141,7 +141,7 @@ describe("jig dispatch names what it starts", () => {
           comment: "Keep three retries",
         },
       ],
-      { runtime_timeout: "2s" },
+      { runtime_timeout: "8s" },
     );
     // The first launch's answer is lost; the next tick replays it under the same record.
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");

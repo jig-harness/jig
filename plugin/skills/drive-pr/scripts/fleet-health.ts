@@ -55,12 +55,6 @@ import {
   restBudget,
   restSpendReserve,
 } from "./lib/fleet-health-budget.ts";
-import {
-  type HeldSource,
-  heldFor,
-  hubCopiesCaveat,
-  hubDeps,
-} from "./lib/fleet-health-hub.ts";
 import { calendarDate } from "./defect-escape.ts";
 import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
 import { ghCall } from "./lib/proc.ts";
@@ -138,7 +132,7 @@ export interface RunOptions {
   concurrency: number;
 }
 
-export interface RunDeps extends BudgetSource, HeldSource {
+export interface RunDeps extends BudgetSource {
   cfg: FleetHealthConfig;
   /**
    * The report's clock. Read once at the run's start, so a caller may pin it
@@ -276,7 +270,6 @@ export async function runFleetHealth(
   }
   const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
   if (!aborted) caveats.push(...budgetCaveats(budgets));
-  const hub = await heldFor(deps, candidates.prs, aborted, caveats);
   const failed: number[] = [];
   const pastEndPrs: number[] = [];
   const failureReasons = new Set<string>();
@@ -298,7 +291,7 @@ export async function runFleetHealth(
     l: PrListing,
   ): Promise<number | null | "unread"> => {
     try {
-      const heads = await hub.reviewedHeads(l.number, restReserve);
+      const heads = await deps.reviewedHeads(l.number, restReserve);
       if (deadlineFired()) {
         aborted = true;
         failed.push(l.number);
@@ -334,7 +327,7 @@ export async function runFleetHealth(
         deps.driveRearms,
         l.number,
         deps.signal,
-        hub.comments(l.number),
+        undefined,
         restReserve,
       );
     } catch (err) {
@@ -497,10 +490,6 @@ export async function runFleetHealth(
         .join(", ")}`,
     );
   }
-  // A hub copy's confirmation bounds cannot see an edit in place, so the
-  // figures it served are lower bounds — said beside them, never as whole.
-  const hubCaveat = hubCopiesCaveat(hub.servedCount());
-  if (hubCaveat !== null) caveats.push(hubCaveat);
 
   // ── Change-area classification of what merged ────────────────────────────
   const mergedInWindow = facts.filter(
@@ -906,7 +895,6 @@ export async function realDeps(
     cadenceMs: () => currentMs(),
     budget: graphqlBudget,
     restBudget: () => restBudget(ghCall, `${repo.owner}/${repo.name}`),
-    ...hubDeps(`${repo.owner}/${repo.name}`, note),
     listCandidates: (w, limit, gate) =>
       listCandidatePrs(repo, w, limit, ghCall, gate),
     reviewedHeads: (n, gate) => fetchReviewedHeads(repo, n, ghCall, gate),

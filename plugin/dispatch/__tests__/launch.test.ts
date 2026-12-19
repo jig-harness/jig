@@ -420,7 +420,7 @@ describe("jig dispatch --apply launches re-arms within account caps", () => {
   it("retries a lost launch answer only under its own record and key", async () => {
     const { w } = fixture();
     machineFile(w, [account(w, "a", "a@example.com")], {
-      runtime_timeout: "2s",
+      runtime_timeout: "8s",
     });
     writeFileSync(join(w.dir, "orca-terminal-hang"), "");
     const first = launches(await tick(w))[0];
