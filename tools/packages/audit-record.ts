@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
+import { inlineCode } from "../../lib/inline-code.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import type { Evidence } from "./evidence.ts";
 import { AUDIT_PRODUCER_ENV, AUDIT_RESULTS_ENV } from "./audit-env.ts";
@@ -20,20 +21,42 @@ export interface PackageTaskFailure {
   problem: string;
 }
 
-/** Rules from reconcile.ts that identify a specific `<pkg>#<task>` failure. */
-const TASK_FAILURE_RULES = new Set([
-  "evidence-missing",
-  "evidence-stale",
-  "evidence-failed",
-  "evidence-empty",
-  "evidence-not-selected",
-  "obligation-not-replayed",
-  "obligation-handler-not-reached",
-  "build-output-changed",
-]);
+/** The rule of the run's summary finding when turbo exits non-zero. */
+const TURBO_FAILED_RULE = "task-failed";
 
-const TASK_KEY_PATTERN =
-  /(?:^|[\s(`"'])(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?)#([a-z0-9:._-]+)(?=$|[\s.,;:)`"'])/;
+/**
+ * The summary finding `tools/packages/check.ts` adds when turbo exits
+ * non-zero. It names no task: the failed tasks are read from the evidence and
+ * the other findings.
+ */
+export function turboFailedFinding(status: number): Finding {
+  return {
+    rule: TURBO_FAILED_RULE,
+    problem: `turbo exited ${status}: at least one task failed`,
+    remedy: "read the task output above, fix it and rerun",
+  };
+}
+
+/** Whether a finding is the run's summary of turbo's exit, naming no task. */
+function isTurboSummary(finding: Finding): boolean {
+  return finding.rule === TURBO_FAILED_RULE && !findingTask(finding);
+}
+
+/**
+ * Whether a task ran and recorded its own failure: a package task exits
+ * non-zero only after writing a failed record, so only such a record explains
+ * a non-zero turbo exit. A task with no record explains nothing.
+ */
+function isFailedRun(record: Evidence): boolean {
+  return record.status !== "passed";
+}
+
+/** A task a finding names by its structured task identity, when it has one. */
+function findingTask(finding: Finding): EvidenceKey | undefined {
+  return typeof finding.package === "string" && typeof finding.task === "string"
+    ? { package: finding.package, task: finding.task }
+    : undefined;
+}
 
 type AddFailure = (entry: PackageTaskFailure) => void;
 
@@ -60,28 +83,26 @@ function collectEvidenceFailures(
   }
 }
 
+/** A package finding as a failed task, or as text no task could be read from. */
+type Parsed = PackageTaskFailure | { unparsed: string };
+
+/**
+ * The failed task a finding records, using the task identity the finding
+ * carries as data; any failing finding whose task is missing or not one the
+ * run requires is kept as text, never dropped.
+ */
 function findingToFailure(
   finding: Finding,
   required: readonly EvidenceKey[],
-): PackageTaskFailure | undefined {
-  if (!TASK_FAILURE_RULES.has(finding.rule)) return undefined;
-  const matched = TASK_KEY_PATTERN.exec(finding.problem);
-  if (matched?.[1] && matched[2]) {
-    return {
-      package: matched[1],
-      task: matched[2],
-      rule: finding.rule,
-      problem: finding.problem,
-    };
-  }
-  if (finding.rule !== "obligation-handler-not-reached") return undefined;
-  const pkg = required.find(
-    (k) => k.task === "replay" && finding.problem.includes(k.package),
-  );
-  if (!pkg) return undefined;
+): Parsed {
+  const task = findingTask(finding);
+  const known = task
+    ? required.find((k) => k.package === task.package && k.task === task.task)
+    : undefined;
+  if (!known) return { unparsed: `${finding.rule}: ${finding.problem}` };
   return {
-    package: pkg.package,
-    task: pkg.task,
+    package: known.package,
+    task: known.task,
     rule: finding.rule,
     problem: finding.problem,
   };
@@ -115,24 +136,58 @@ function collectUnpassedRequired(
  * Derive failed `{ package, task }` entries from a package-check run's
  * findings, evidence records and required task list.
  */
-export function extractPackageFailures(input: {
+export function extractPackageFailures(
+  input: PackageRun,
+): PackageTaskFailure[] {
+  return extractPackageRun(input).packages;
+}
+
+/** What a package-check run gives the audit. */
+interface PackageRun {
   findings: readonly Finding[];
   evidence: readonly Evidence[];
   required: readonly EvidenceKey[];
   ranStatus: number;
-}): PackageTaskFailure[] {
+}
+
+/**
+ * The failed tasks of a package-check run, and the task failures it reported
+ * that no task could be read from: each of those is a failure the audit cannot
+ * compare, so it is recorded rather than dropped. Turbo's exit summary is one
+ * of them unless a task's failed record explains the non-zero exit.
+ */
+export function extractPackageRun(input: PackageRun): {
+  packages: PackageTaskFailure[];
+  unparsed: string[];
+} {
   const byKey = new Map<string, PackageTaskFailure>();
+  const unparsed = new Set<string>();
   const add: AddFailure = (entry) => {
     const id = keyId(entry);
     if (!byKey.has(id)) byKey.set(id, entry);
   };
   collectEvidenceFailures(input.evidence, add);
+  const summaries: Finding[] = [];
   for (const finding of input.findings) {
+    if (isTurboSummary(finding)) {
+      summaries.push(finding);
+      continue;
+    }
     const failure = findingToFailure(finding, input.required);
-    if (failure) add(failure);
+    if ("unparsed" in failure) unparsed.add(failure.unparsed);
+    else add(failure);
   }
   collectUnpassedRequired(input.evidence, input.required, input.ranStatus, add);
-  return [...byKey.values()].sort((a, b) => keyId(a).localeCompare(keyId(b)));
+  if (input.ranStatus !== 0 && !input.evidence.some(isFailedRun)) {
+    const summary = summaries[0] ?? turboFailedFinding(input.ranStatus);
+    unparsed.add(`${summary.rule}: ${summary.problem}`);
+  }
+  return {
+    packages: [...byKey.values()].sort((a, b) =>
+      keyId(a) < keyId(b) ? -1 : keyId(a) > keyId(b) ? 1 : 0,
+    ),
+    unparsed: [...unparsed].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  };
 }
 
 /**
@@ -140,19 +195,17 @@ export function extractPackageFailures(input: {
  * `JIG_SELECTION_AUDIT_RESULTS` is set. Best-effort; never alters exit status.
  */
 export function recordPackageFailures(
-  input: {
-    findings: readonly Finding[];
-    evidence: readonly Evidence[];
-    required: readonly EvidenceKey[];
-    ranStatus: number;
-  },
+  input: PackageRun,
   env: Record<string, string | undefined> = process.env,
 ): void {
   const dir = env[AUDIT_RESULTS_ENV]?.trim();
   if (!dir) return;
   try {
-    const packages = extractPackageFailures(input);
-    if (!packages.length) return;
+    const { packages, unparsed } = extractPackageRun(input);
+    if (!packages.length && !unparsed.length) return;
+    const gaps = unparsed.map(
+      (text) => `package task failure not recognised: ${inlineCode(text)}`,
+    );
     const job =
       env[AUDIT_PRODUCER_ENV] ||
       env.JIG_NIGHTLY_JOB ||
@@ -163,7 +216,7 @@ export function recordPackageFailures(
     const file = join(dir, `package-failures-${crypto.randomUUID()}.json`);
     writeFileSync(
       file,
-      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), ...(step ? { step } : {}), packages }, null, 2)}\n`,
+      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), ...(step ? { step } : {}), packages, ...(gaps.length ? { gaps } : {}) }, null, 2)}\n`,
     );
   } catch (error) {
     swallow(error, "selection-audit: could not record package failures");
