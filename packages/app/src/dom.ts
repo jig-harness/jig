@@ -34,17 +34,13 @@ export function sourceLink(
   text: string,
   href: string | undefined,
 ): HTMLElement {
-  if (href) {
-    try {
-      const url = new URL(href);
-      if (url.protocol === "https:" || url.protocol === "http:") {
-        const node = link(text, url.href, "source-link");
-        node.rel = "noopener noreferrer";
-        node.target = "_blank";
-        return node;
-      }
-    } catch {
-      // The record may have an identifier without a usable link.
+  if (href && URL.canParse(href)) {
+    const url = new URL(href);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      const node = link(text, url.href, "source-link");
+      node.rel = "noopener noreferrer";
+      node.target = "_blank";
+      return node;
     }
   }
   return h("span", "source-id", text);

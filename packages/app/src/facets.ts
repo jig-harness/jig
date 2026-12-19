@@ -142,7 +142,12 @@ function dateValue(control: HTMLInputElement): number | undefined {
   return value;
 }
 
-export function makeFacets(apply: (query: ListQuery) => void) {
+export function makeFacets(
+  apply: (query: ListQuery) => void,
+  mergeReadiness: readonly NonNullable<
+    WorkListFilter["mergeReadiness"]
+  >[number][] = readinessStates,
+) {
   const query = input("search", 128);
   query.placeholder = "Title, issue, pull request";
   const title = input("search", 128);
@@ -170,7 +175,7 @@ export function makeFacets(apply: (query: ListQuery) => void) {
   const workflow = multiple(workflowStates);
   const drive = multiple(driveStates);
   const blockers = multiple(blockerKinds);
-  const readiness = multiple(readinessStates);
+  const readiness = multiple(mergeReadiness);
   const draft = h(
     "select",
     "",
@@ -291,7 +296,7 @@ export function makeFacets(apply: (query: ListQuery) => void) {
     const states = selected(workflow, workflowStates);
     const drives = selected(drive, driveStates);
     const kinds = selected(blockers, blockerKinds);
-    const readinesses = selected(readiness, readinessStates);
+    const readinesses = selected(readiness, mergeReadiness);
     if (recentlyDone.control.checked) filter.includeRecentlyDone = true;
     if (states.length) filter.workflowStates = states;
     if (drives.length) filter.driveStates = drives;
@@ -346,11 +351,8 @@ export function makeFacets(apply: (query: ListQuery) => void) {
       fail("");
       apply({ filter, sort: readSort(), limit: limit.valueAsNumber });
     } catch (issue) {
-      fail(
-        issue instanceof FilterError
-          ? issue.message
-          : "The filters could not be applied.",
-      );
+      if (!(issue instanceof FilterError)) throw issue;
+      fail(issue.message);
     }
   });
   reset.addEventListener("click", () => {

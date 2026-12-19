@@ -17,6 +17,7 @@ import {
 } from "./epic-graph.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { mergeStatus } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { recentDays, visibleHosts, workflowStates } from "./query.ts";
 import {
@@ -221,6 +222,8 @@ export class EpicView {
   #message: string | undefined;
   #key = "";
   #idsKey = "";
+  #needsRefresh = true;
+  #requestedPages = 1;
 
   constructor(viewer: LiveViewer, id?: string) {
     this.#viewer = viewer;
@@ -271,14 +274,32 @@ export class EpicView {
   }
 
   readonly updateEpic = (state: LiveState): void => {
-    const changed = state.dataVersion !== this.#state.dataVersion;
-    const connected = state.phase === "live" && this.#state.phase !== "live";
+    const priorRows = this.#state.view?.rows;
+    const nextRows = state.view?.rows;
+    if (state.scopeEpoch !== this.#state.scopeEpoch) this.#reset();
+    if (priorRows !== nextRows) {
+      this.#needsRefresh = true;
+      this.#removeWithdrawn(priorRows, nextRows);
+    }
     this.#state = state;
-    if (changed) this.#reset();
-    if (state.phase !== "live") this.dispose();
-    else if (changed || (connected && !this.#page)) this.#request();
+    if (state.phase !== "live") {
+      this.#needsRefresh ||= !!this.#signal;
+      this.dispose();
+    } else if (this.#needsRefresh) {
+      this.#request(undefined, this.#requestedPages);
+    }
     this.#render();
   };
+
+  #removeWithdrawn(
+    prior: ReadonlyMap<string, ViewerRowUpdate> | undefined,
+    current: ReadonlyMap<string, ViewerRowUpdate> | undefined,
+  ): void {
+    if (!prior || !current) return;
+    for (const id of this.#entries.keys()) {
+      if (prior.has(id) && !current.has(id)) this.#entries.delete(id);
+    }
+  }
 
   dispose(): void {
     this.#signal?.abort();
@@ -291,36 +312,62 @@ export class EpicView {
     this.#cursors.clear();
     this.#page = undefined;
     this.#message = undefined;
+    this.#needsRefresh = true;
+    this.#requestedPages = 1;
   }
 
-  #request(cursor?: string): void {
-    if (!this.#id || this.#state.phase !== "live") return;
-    this.dispose();
-    const controller = new AbortController();
-    this.#signal = controller;
-    this.#message = undefined;
-    this.#render();
-    void this.#viewer
-      .list(
+  async #readPages(
+    id: string,
+    start: string | undefined,
+    count: number,
+    signal: AbortSignal,
+  ) {
+    const entries = new Map(start ? this.#entries : []);
+    const starts = new Set(start ? this.#cursors : []);
+    let cursor = start;
+    let page: PageInfo | undefined;
+    for (let index = 0; index < count; index += 1) {
+      const response = await this.#viewer.list(
         {
           filter: {
             ...this.#query.filter,
-            epicIds: [this.#id],
+            epicIds: [id],
             includeRecentlyDone: true,
           },
           sort: this.#query.sort,
           limit: this.#query.limit,
           ...(cursor === undefined ? {} : { pageCursor: cursor }),
         },
-        controller.signal,
-      )
-      .then(({ items, page }) => {
+        signal,
+      );
+      signal.throwIfAborted();
+      if (cursor) starts.add(cursor);
+      const next = response.page.nextCursor;
+      if (next && starts.has(next)) throw new ViewerError("cursor-invalid");
+      for (const item of response.items) entries.set(item.workId, item);
+      page = response.page;
+      if (next === null) break;
+      cursor = next;
+    }
+    return { entries, starts, page };
+  }
+
+  #request(cursor?: string, count = 1): void {
+    if (!this.#id || this.#state.phase !== "live") return;
+    this.dispose();
+    this.#needsRefresh = false;
+    this.#requestedPages = cursor ? this.#cursors.size + 2 : count;
+    const controller = new AbortController();
+    this.#signal = controller;
+    this.#message = undefined;
+    this.#render();
+    void this.#readPages(this.#id, cursor, count, controller.signal)
+      .then(({ entries, starts, page }) => {
         if (controller.signal.aborted) return;
-        if (page.nextCursor && this.#cursors.has(page.nextCursor))
-          throw new ViewerError("cursor-invalid");
-        if (cursor) this.#cursors.add(cursor);
-        for (const item of items) this.#entries.set(item.workId, item);
+        this.#entries = entries;
+        this.#cursors = starts;
         this.#page = page;
+        this.#requestedPages = starts.size + 1;
         this.#signal = undefined;
         this.#render();
       })
@@ -328,7 +375,7 @@ export class EpicView {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
         if (
-          cursor &&
+          (cursor || count > 1) &&
           error instanceof ViewerError &&
           error.code === "cursor-invalid"
         ) {
@@ -374,11 +421,18 @@ export class EpicView {
       return;
     }
     this.#status.textContent = this.#listingStatus();
-    const rows = [...this.#entries.values()].map(
-      (item) => state.view?.rows.get(item.workId) ?? item,
-    );
+    const roster = state.view?.rows;
+    const rows = roster
+      ? [...this.#entries.values()].map(
+          (item) => roster.get(item.workId) ?? item,
+        )
+      : [];
     const key = JSON.stringify([
-      rows.map((entry) => [entry.workId, entry.evidenceRevision]),
+      rows.map((entry) => [
+        entry.workId,
+        entry.evidenceRevision,
+        mergeStatus(entry, state.now),
+      ]),
       this.#message,
       this.#signal !== undefined,
       !!this.#page,

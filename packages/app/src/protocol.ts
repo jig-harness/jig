@@ -35,8 +35,13 @@ export class ViewerError extends Error {
   readonly traceId: string | undefined;
   readonly retryMs: number | undefined;
 
-  constructor(code: string, traceId?: string, retryMs?: number) {
-    super(code);
+  constructor(
+    code: string,
+    traceId?: string,
+    retryMs?: number,
+    cause?: unknown,
+  ) {
+    super(code, { cause });
     this.code = code;
     this.traceId = traceId;
     this.retryMs = retryMs;
@@ -121,7 +126,7 @@ export class ViewerProtocol {
     if (!result.ok) {
       const code =
         status === 401 || status === 403 ? "unauthorized" : result.code;
-      throw new ViewerError(code);
+      throw new ViewerError(code, undefined, undefined, result);
     }
     const answer = result.message;
     if (
@@ -147,6 +152,13 @@ export class ViewerProtocol {
 }
 
 export function diagnostic(error: unknown, fallback: string): string {
+  // Keep reply bodies, request details and browser exception messages out
+  // of diagnostics. A trace ID or failure class is safe to show.
+  if (error instanceof ViewerError && !error.traceId)
+    return `${fallback} (${error.code})`;
+  if (error instanceof DOMException && error.name === "TimeoutError")
+    return `${fallback} Request timed out.`;
+  if (error instanceof TypeError) return `${fallback} Connection failed.`;
   return error instanceof ViewerError && error.traceId
     ? `${fallback} Trace ${error.traceId}.`
     : fallback;

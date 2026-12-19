@@ -237,3 +237,19 @@ test("narrowing a grant clears the view before a late scoped lookup arrives", as
     viewer.dispose();
   }
 });
+
+test("invalid replies retain the binding refusal without exposing the reply", async () => {
+  const protocol = fixture(() => new Response("broken input"));
+  const request = protocol.read(
+    "viewer.hello",
+    {
+      clientKind: "browser",
+      protocolVersions: [1],
+    },
+    [],
+    new AbortController().signal,
+  );
+  await expect(request).rejects.toMatchObject({
+    cause: expect.objectContaining({ ok: false, reason: expect.any(String) }),
+  });
+});

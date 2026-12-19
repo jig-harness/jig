@@ -186,7 +186,7 @@ export class LiveViewer {
     payload: BrowserCalls[N]["request"]["payload"],
     signal: AbortSignal,
   ) {
-    const { authority, phase, scopeEpoch, dataVersion } = this.state;
+    const { authority, phase, scopeEpoch, view } = this.state;
     const connection = this.#loop;
     if (!authority || phase !== "live" || !connection)
       throw new ViewerError("offline");
@@ -203,7 +203,7 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       this.#emit();
-      if (dataVersion !== this.#dataVersion || this.#phase !== "live") {
+      if (view?.rows !== this.#view?.rows || this.#phase !== "live") {
         throw new ViewerError("superseded");
       }
       return reply.payload as Exclude<
@@ -242,7 +242,11 @@ export class LiveViewer {
     this.#phase = "connecting";
     this.#problem = problem;
     this.#emit();
-    void this.#follow(connection.signal);
+    void this.#follow(connection.signal).catch((error: unknown) => {
+      if (connection.signal.aborted) return;
+      this.setActive(false);
+      reportError(error);
+    });
   }
 
   async #follow(signal: AbortSignal): Promise<void> {
@@ -453,7 +457,13 @@ export class LiveViewer {
   #emit(): void {
     clearTimeout(this.#timer);
     const state = this.state;
-    for (const listener of this.#listeners) listener(state);
+    for (const listener of this.#listeners) {
+      try {
+        listener(state);
+      } catch (error) {
+        reportError(error);
+      }
+    }
     if (!this.#authority) return;
     let next = this.#grantUntil;
     for (const row of this.#view?.rows.values() ?? []) {

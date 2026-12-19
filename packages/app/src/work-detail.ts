@@ -345,14 +345,11 @@ export class WorkDetail {
         selected();
         return;
       }
-      void navigator.clipboard
-        .writeText(command)
-        .then(() => {
-          if (!permitted() || !preview.isConnected) return;
-          this.#copyStatus = "Command copied.";
-          feedback.textContent = this.#copyStatus;
-        })
-        .catch(selected);
+      void navigator.clipboard.writeText(command).then(() => {
+        if (!permitted() || !preview.isConnected) return;
+        this.#copyStatus = "Command copied.";
+        feedback.textContent = this.#copyStatus;
+      }, selected);
     });
     const target = row.mergeTarget;
     return h(

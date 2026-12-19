@@ -23,6 +23,7 @@ import {
 import { relayHref } from "./routes.ts";
 
 type ListPage = WorkListReply["payload"];
+const queueReadiness = ["ready", "checking"] as const;
 type Roster = ReadonlyMap<string, ViewerRowUpdate>;
 type ListedRow = {
   row: ViewerRowUpdate;
@@ -99,6 +100,7 @@ export class WorkList {
   #message: string | undefined;
   #selection: string | undefined;
   #renderKey = "";
+  #needsRefresh = true;
 
   constructor(
     viewer: LiveViewer,
@@ -109,12 +111,15 @@ export class WorkList {
     this.#section = section;
     this.#state = viewer.state;
     this.#onDefault = onDefault;
-    this.#facets = makeFacets((query) => {
-      this.#query = query;
-      this.#page = undefined;
-      this.#pages.reset();
-      this.#request();
-    });
+    this.#facets = makeFacets(
+      (query) => {
+        this.#query = query;
+        this.#page = undefined;
+        this.#pages.reset();
+        this.#request();
+      },
+      section === "merge" ? queueReadiness : undefined,
+    );
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
@@ -148,17 +153,22 @@ export class WorkList {
   }
 
   readonly update = (state: LiveState, selection: string | undefined): void => {
-    const rowsChanged = state.dataVersion !== this.#state.dataVersion;
-    const becameLive = state.phase === "live" && this.#state.phase !== "live";
-    if (rowsChanged) {
-      if (this.#pages.index > 1 || !state.view) this.#page = undefined;
+    const rowsChanged = state.view?.rows !== this.#state.view?.rows;
+    if (state.scopeEpoch !== this.#state.scopeEpoch) {
+      this.#page = undefined;
       this.#pages.reset();
       this.#message = undefined;
+      this.#needsRefresh = true;
     }
+    this.#needsRefresh ||= rowsChanged;
     this.#state = state;
     this.#selection = selection;
-    if (state.phase !== "live") this.dispose();
-    else if (rowsChanged || becameLive) this.#request(true);
+    if (state.phase !== "live") {
+      this.#needsRefresh ||= !!this.#signal;
+      this.dispose();
+    } else if (this.#needsRefresh) {
+      this.#request(true);
+    }
     this.#render();
   };
 
@@ -170,6 +180,7 @@ export class WorkList {
   #request(preserve = false): void {
     this.dispose();
     if (this.#state.phase !== "live") return;
+    this.#needsRefresh = false;
     const controller = new AbortController();
     this.#signal = controller;
     this.#message = undefined;
@@ -177,7 +188,7 @@ export class WorkList {
       this.#section === "merge" && !this.#query.filter.mergeReadiness
         ? {
             ...this.#query.filter,
-            mergeReadiness: ["ready", "checking"],
+            mergeReadiness: [...queueReadiness],
           }
         : this.#query.filter;
     const cursor = this.#pages.cursor;

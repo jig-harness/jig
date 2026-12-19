@@ -23,7 +23,7 @@ function themeControl(signal: AbortSignal): HTMLElement {
   try {
     saved = localStorage.getItem("jig-theme");
   } catch {
-    // Theme choices work without persistent browser storage.
+    control.title = "Theme storage unavailable. Changes apply to this visit.";
   }
   const value = url.searchParams.get("theme") ?? saved;
   control.value = value === "dark" || value === "light" ? value : "system";
@@ -45,7 +45,7 @@ function themeControl(signal: AbortSignal): HTMLElement {
       try {
         localStorage.setItem("jig-theme", control.value);
       } catch {
-        // The selected theme remains applied for this visit.
+        control.title = "Theme could only be saved for this visit.";
       }
     },
     { signal },

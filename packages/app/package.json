@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@jig/protocol": "workspace:*"
+    "@jig/protocol": "workspace:*",
+    "happy-dom": "21.0.4"
   },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
