@@ -208,10 +208,19 @@ For `OP-HOST-09` keep one `owner_lease` row per stable forge and
 repository identity. Under the work lock verify owner eligibility and
 the host, incarnation and grant. After release or expiry plus the
 60-second drain margin, check outstanding duties and effects before
-reassignment. Advance the retained generation on each new acquisition,
-including by the same host. Renewal and release require the current
-lease ID and generation. Preserve the generation floor on release.
-Check it again before policy sync and duty admission.
+reassignment. Because `attempt` records `(host_id, boot)` without a
+repository or owner-duty column until `OP-HOST-10`–`OP-HOST-16` duty
+offers bind them, `owner.lease.acquire` fails closed across every
+non-terminal attempt of the former owner's `(host_id, boot)`
+incarnation: live work by that incarnation in any repository blocks
+takeover (including reacquisition by the same incarnation) until those
+attempts reach a terminal state. Once duty offers bind attempts to a
+repository and owner lease generation, this check narrows to that
+repository's outstanding duties and unresolved effects. Advance the
+retained generation on each new acquisition, including by the same host.
+Renewal and release require the current lease ID and generation.
+Preserve the generation floor on release. Check it again before policy
+sync and duty admission.
 
 Key `exclusive_target` on canonical source repository identity and
 full branch ref, or tracker workspace and item identity. Acquire the

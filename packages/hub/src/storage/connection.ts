@@ -26,11 +26,23 @@ export type StorageRefusal =
   | "work-unavailable"
   | "lease-unavailable";
 
+/** Closed error classes thrown by the SQLite Hub storage adapter.
+ * - `invalid-input`: caller supplied arguments outside the storage contract.
+ * - `invalid-database`: database verification failed, stored records violate
+ *   Hub invariants, or SQLite reported database corruption.
+ * - `storage-error`: non-contention SQLite or driver failure (constraints,
+ *   I/O, read-only database, full disk, closed connection, or contention on a
+ *   read method that does not return a `Decision`). */
+export type HubStorageErrorCode =
+  | "invalid-input"
+  | "invalid-database"
+  | "storage-error";
+
 export class HubStorageError extends Error {
-  readonly code: "invalid-input" | "invalid-database";
+  readonly code: HubStorageErrorCode;
 
   constructor(
-    code: HubStorageError["code"],
+    code: HubStorageErrorCode,
     message: string,
     options?: { readonly cause?: unknown },
   ) {
@@ -187,13 +199,58 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
     );
 }
 
+function nativeDriverError(error: unknown): unknown {
+  if (error instanceof SQLiteError) return error;
+  if (
+    error instanceof Error &&
+    (error.cause instanceof SQLiteError ||
+      ((error.name === "DrizzleError" || error.name === "DrizzleQueryError") &&
+        error.cause instanceof Error))
+  )
+    return error.cause;
+  return error;
+}
+
+export function storageFailure(error: unknown): HubStorageError {
+  if (error instanceof HubStorageError) return error;
+  const native = nativeDriverError(error);
+  if (native instanceof SQLiteError) {
+    const primary = native.errno & 0xff;
+    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+    if (primary === 11 || primary === 26)
+      return new HubStorageError(
+        "invalid-database",
+        native.message || "Hub SQLite database is corrupt",
+        { cause: native },
+      );
+  }
+  return new HubStorageError(
+    "storage-error",
+    native instanceof Error && native.message
+      ? native.message
+      : "Hub SQLite storage failure",
+    { cause: native },
+  );
+}
+
+export function readQuery<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw storageFailure(error);
+  }
+}
+
 function databaseFailure(error: unknown): HubStorageError {
   if (error instanceof HubStorageError && error.code === "invalid-database")
     return error;
+  const native = nativeDriverError(error);
   return new HubStorageError(
     "invalid-database",
-    error instanceof Error ? error.message : "invalid Hub database",
-    { cause: error },
+    native instanceof Error && native.message
+      ? native.message
+      : "invalid Hub database",
+    { cause: native },
   );
 }
 
@@ -222,11 +279,16 @@ export function connect(config: ListenerStorageConfig) {
   identifier(instance.manifestDigest);
   safeInteger(instance.generation, "pinned generation", 1);
   const path = provisionedPath(databasePath);
-  const sqlite = new Database(path, {
-    readwrite: true,
-    strict: true,
-    safeIntegers: true,
-  });
+  let sqlite: Database;
+  try {
+    sqlite = new Database(path, {
+      readwrite: true,
+      strict: true,
+      safeIntegers: true,
+    });
+  } catch (error) {
+    throw databaseFailure(error);
+  }
   try {
     sqlite.exec(
       "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
@@ -256,26 +318,29 @@ export function connect(config: ListenerStorageConfig) {
     return { sqlite, db: drizzle(sqlite) };
   } catch (error) {
     sqlite.close();
-    throw error;
+    throw databaseFailure(error);
   }
 }
 
 export function readHead(db: Queries, partition: string) {
-  const row = first<{
-    applied_seq: bigint;
-    op_id: string | null;
-    entry_digest: string | null;
-  }>(
-    db,
-    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${identifier(partition)} COLLATE BINARY`,
-  );
-  return (
-    row && {
-      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
-      operationId: row.op_id,
-      entryDigest: row.entry_digest,
-    }
-  );
+  const key = identifier(partition);
+  return readQuery(() => {
+    const row = first<{
+      applied_seq: bigint;
+      op_id: string | null;
+      entry_digest: string | null;
+    }>(
+      db,
+      sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
+    );
+    return (
+      row && {
+        sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+        operationId: row.op_id,
+        entryDigest: row.entry_digest,
+      }
+    );
+  });
 }
 
 class NoChange extends Error {
@@ -294,10 +359,7 @@ export type Mutate = (
 ) => Decision;
 
 export function contention(error: unknown): Decision | undefined {
-  const native =
-    error instanceof Error && error.cause instanceof SQLiteError
-      ? error.cause
-      : error;
+  const native = nativeDriverError(error);
   if (!(native instanceof SQLiteError)) return undefined;
   const primary = native.errno & 0xff;
   // SQLite puts the primary result in the low byte of an extended result.
@@ -345,7 +407,7 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
       if (error instanceof NoChange) return error.result;
       const refusal = contention(error);
       if (refusal) return refusal;
-      throw error;
+      throw storageFailure(error);
     }
   };
 }

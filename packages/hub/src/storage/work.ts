@@ -12,6 +12,7 @@ import {
   type Queries,
   refuse,
   safeInteger,
+  storageFailure,
   unchanged,
 } from "./connection.ts";
 import {
@@ -19,6 +20,7 @@ import {
   canonicalJson,
   type CheckedHost,
   hostGrantMatches,
+  isSourcePartition,
   quarantined,
 } from "./records.ts";
 import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
@@ -134,11 +136,18 @@ function offerBody(input: WorkOffer) {
     input.inputs.map((position) => position.partition),
   );
   const inputs = input.inputs
-    .map(({ partition, target, watermark }) => ({
-      partition: identifier(partition),
-      target: identifier(target),
-      watermark: safeInteger(watermark, "source watermark", 1),
-    }))
+    .map(({ partition, target, watermark }) => {
+      if (!isSourcePartition(partition))
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a Hub source partition",
+        );
+      return {
+        partition,
+        target: identifier(target),
+        watermark: safeInteger(watermark, "source watermark", 1),
+      };
+    })
     .sort(
       (a, b) =>
         order.indexOf(a.partition) - order.indexOf(b.partition) ||
@@ -230,16 +239,12 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
     target: string;
     watermark: number;
   }[];
-  try {
-    for (const { partition, target } of inputs) {
-      identifier(partition);
-      identifier(target);
-    }
-  } catch {
-    throw new HubStorageError(
-      "invalid-database",
-      "invalid stored Hub work offer",
-    );
+  for (const { partition, target } of inputs) {
+    if (!isSourcePartition(partition) || !isIdentifier(target))
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub work offer",
+      );
   }
   if (
     new Set(
@@ -471,7 +476,7 @@ export function workOperations(db: Queries, mutate: Mutate) {
       } catch (error) {
         const refusal = contention(error);
         if (refusal) return refusal;
-        throw error;
+        throw storageFailure(error);
       }
       if (!offer) return refuse("work-unavailable");
       const found = offer;
