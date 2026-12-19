@@ -18,7 +18,6 @@ import {
   REVIEWER,
   uniqueLogins,
 } from "../forge-logins.ts";
-import { servedPeople } from "../machine-file/serve-config.ts";
 import { userOf } from "../outbound/github-owner.ts";
 import { activeUserIn } from "../outbound/github-credential.ts";
 import { isPerson } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
@@ -124,16 +123,6 @@ test("REVIEWER takes a login with or without @, and org/team", () => {
     "mona--lisa_acme",
   ])
     expect(REVIEWER.test(r)).toBe(false);
-});
-
-test("serve[].forge takes an Enterprise Managed User and refuses a bot or a non-login", () => {
-  const serve = (forge: string[]) =>
-    servedPeople([{ name: "mona", forge, tracker: { github: "mona" } }]);
-  const got = serve(["mona_acme"]);
-  expect(got.ok && got.value[0]?.forge).toEqual(["mona_acme"]);
-  for (const bad of ["example-bot[bot]", "@mona_acme", "mona/acme", "_mona"])
-    expect(serve([bad]).ok).toBe(false);
-  expect(serve(["mona_acme", "MONA_ACME"]).ok).toBe(false);
 });
 
 test("userOf reads an Enterprise Managed User and a bot from GET /user", () => {

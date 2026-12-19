@@ -19,9 +19,14 @@ in this folder and in `tools/design/hub-parity/`.
   command and its subcommands, and each dispatcher action in the
   protocol's
   [parity mapping](../hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
-  The inventory follows the plugin in the same tree, so it describes
-  the release that tree ships, and a release that adds a workflow fails
-  the check until the workflow is mapped. Each entry names the installed
+  The inventory's reference is the captured release, so it keeps
+  describing that release when the tree drops a command, provided the
+  tree's own listing succeeds: a failed `jig --help`, or a failed help of
+  any command it lists, stops the comparison and fails the check even
+  with a complete captured release. An entry therefore stays for every
+  workflow of the tree, of a captured release, or of the dispatcher
+  action mapping, until its cutover retires it; a workflow the
+  tree adds fails the check until the workflow is mapped. Each entry names the installed
   entry point, the arguments it installs, its inputs, the observable
   result, its failure cases, the duties it carries and the acceptance
   evidence, and maps it either to
@@ -72,8 +77,43 @@ target with no overlap starts at once.
 The replay cases cover a lost reply (one possibly-sent effect, no second
 send, even across a crash), source events delivered out of order, a
 narrowed grant, a stopped fleet whose authorized source inventory stays
-visible, a hub outage, and recovery of the hub's own pending decision
-after a crash. The workflow cases cover pickup with blockers, holds and
+visible, a hub outage, recovery of the hub's own pending decision
+after a crash, and [a release's counted re-run](cases/release-rerun.json).
+
+In the release re-run case, an `authorize` event is a counted re-run
+authorization already accepted by the source, projected onto one covered
+failed run of a release. A person's `gates` answer covers the release's
+failed runs. A steward record covers its named run at attempt `1` and
+can be used once per repository and run. The replay starts at the pinning
+step, where the owner host sets the run's `authorizedReruns` to the
+observed `runAttempt`. A `rerun` event is
+the owner host's reservation of a re-run of that run (`runId`, its
+observed `runAttempt`, `1` before any re-run, and the host's owner
+generation), and an `owner` event moves the target's owner lease to a new
+generation. A `run` event is the source showing a failed run at a later
+`runAttempt` with no authorization counted, as when the release workflow
+retries it or a sent re-run moves it; a run's attempt never moves back.
+The hub sends a re-run while `runAttempt <= authorizedReruns`:
+with the pin at the observed attempt `N`, the reservation at `N` is sent
+and one at `N + 1` is refused, so each authorization admits exactly one
+more re-run whether the run failed on its first attempt, after a cancelled
+check's retry or after the release workflow's spent automatic retries. The
+case refuses a run with no authorization of its own release
+(`not-authorized`; an authorization is counted for one release), a second
+reservation of the same run and attempt, by the same release or
+another release of the repository (`exclusivity-held`; a run's attempt
+and exclusivity are kept per repository and run, its pin per release), a re-run
+past its authorization (`budget-exhausted`), and one from a stale owner generation
+(`stale-generation`). The owner host, reading the run before it reserves,
+refuses a re-run naming an attempt its run has moved past
+(`stale-attempt`), such as an earlier attempt under a pin of `3`, or the
+authorized attempt itself once a `run` event shows the run past it. An
+`expect` event's `refused` list asserts those refusals.
+In a baseline, a refused row records that the released station sent
+nothing for that request: its release decision offers one re-run of the
+failed gates, and only the owner host writes.
+
+The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and
 work a person runs outside the line. A local skill's case is its
 person's own pull request, which the hub shows and leaves alone; a host
@@ -84,9 +124,10 @@ local behaviour stays covered by their own suites in the plugin.
 
 The [reference model](../../tools/design/hub-parity/model.ts) replays a
 case's events one at a time and reports, by identity, the work and its
-status, the blockers, the decisions, the receipts and the intended
-effects, with every delivery the receivers saw. `expect` events in a case
-assert what is paused, visible and sent at that moment, and the
+status, the blockers, the decisions, the receipts (a refused re-run is a
+`refused` receipt) and the intended effects, with every delivery the
+receivers saw. `expect` events in a case assert what is paused, visible,
+sent and refused at that moment, and the
 conditions each replay case requires must be shown by a matching
 assertion on that work or decision, not by the input event alone. A
 candidate implementation replays the same case and reports the same
@@ -151,7 +192,13 @@ exit that echoes it. Output is stored with the run's own paths and every
 timestamp replaced by placeholders, beside the SHA-256 digest of each
 output. The first release captured is the pinned one; each release
 published after it is captured in turn, until the cutover names the last
-full release. Once a release is pinned, a capture takes only the
+full release. While the hub is built on its own program branch, that is
+`main`'s frozen release, the reference for rebuilt parts too
+([ADR-0033](../../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+Capture it before the program branch is cut, or generate its record from a
+separate checkout that holds the final tag and bring the record onto the
+branch: a capture accepts only release tags merged into its own checkout,
+while its completeness check reads the remote's tags. Once a release is pinned, a capture takes only the
 release right after the last captured one, so no release in between is
 skipped; a revision that is not a release tag is refused. Recapturing
 an already-captured release installs it again and refuses to replace
@@ -311,10 +358,11 @@ show that the hub enforces it.
 ## Running the check
 
 Run `bun tools/design/verify-hub-parity.ts` from the repository root.
-It derives the supported workflows from the plugin in this tree and the
-dispatcher actions from the protocol catalog, then fails when a workflow
-has no entry, an entry names a missing case or no exercising event in
-it, a retirement names no section or row, a required condition has no
+It reads the workflows from the captured releases and the plugin in this
+tree, and the dispatcher actions from the protocol catalog. A workflow the
+tree no longer lists passes while a captured release installs it, once the
+tree's own listing has succeeded; one the tree lists must have an entry. It fails when a workflow has no entry, an
+entry names a missing case or no exercising event in it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
 comparison, and when a captured release disagrees with the inventory.
 Removing a workflow's entry or its case therefore fails the check. It

@@ -93,7 +93,7 @@ dispatched launch, or a drive's pass, which carries `JIG_LAUNCH`); the
 mailbox directives are not a person's commands, and such a session may send
 them. `--dry-run` shows what a verb would write without writing it.
 
-<!-- protocol:generated source=plugin/send/lib/verb-values.ts#SEND_VERBS -->
+<!-- protocol:generated source=plugin/shared/send-verb-values.ts#SEND_VERBS -->
 
 | Verb | Arguments | To | A person's command | Meaning |
 | --- | --- | --- | --- | --- |

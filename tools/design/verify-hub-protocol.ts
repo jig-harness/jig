@@ -45,6 +45,7 @@ interface FixtureEntry {
   readonly description: string;
   readonly expectedKeywords?: readonly string[];
   readonly expectedInstancePath?: string;
+  readonly expectedAdditionalProperty?: string;
   readonly expectedSemanticRule?: string;
 }
 
@@ -53,7 +54,7 @@ const OP_ID_RE = /\bOP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2}\b/g;
 const DETAIL_HEADING_RE =
   /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`/gm;
 const SCAR_LABEL_RE = /\bD(?:[1-9]|1[0-2])\b/;
-const TRACE_JSON_BLOCK_RE =
+export const TRACE_JSON_BLOCK_RE =
   /(?:<!--\s*schema:\s*([^\s]+)\s*-->\r?\n)?```json\r?\n([\s\S]*?)```/g;
 const SUB_CATALOGS = [
   "catalog-identity-and-sources.md",
@@ -137,21 +138,12 @@ function checkSchemaNode(
   checkCombinators(node, location, failures);
 }
 
-function parseRejectExpectations(
+function parseRejectSpec(
   item: Record<string, unknown>,
   index: number,
   failures: string[],
-):
-  | {
-      keywords?: readonly string[];
-      instancePath?: string;
-      semanticRule?: string;
-    }
-  | undefined {
-  const { expectedKeywords, expectedInstancePath, expectedSemanticRule } = item;
-  if (typeof expectedSemanticRule === "string" && expectedSemanticRule !== "") {
-    return { semanticRule: expectedSemanticRule };
-  }
+): { keywords: readonly string[]; instancePath: string } | undefined {
+  const { expectedKeywords, expectedInstancePath } = item;
   const validKeywords =
     Array.isArray(expectedKeywords) &&
     expectedKeywords.length > 0 &&
@@ -169,6 +161,52 @@ function parseRejectExpectations(
     return undefined;
   }
   return { keywords: expectedKeywords, instancePath: expectedInstancePath };
+}
+
+function parseAdditionalProperty(
+  value: unknown,
+  index: number,
+  failures: string[],
+): { ok: true; value?: string } | { ok: false } {
+  if (value === undefined) return { ok: true };
+  if (typeof value !== "string" || value.length === 0) {
+    failures.push(
+      `fixtures/manifest.json[${index}]: expectedAdditionalProperty must be a non-empty string`,
+    );
+    return { ok: false };
+  }
+  return { ok: true, value };
+}
+
+function parseRejectExpectations(
+  item: Record<string, unknown>,
+  index: number,
+  failures: string[],
+):
+  | {
+      keywords?: readonly string[];
+      instancePath?: string;
+      additionalProperty?: string;
+      semanticRule?: string;
+    }
+  | undefined {
+  const { expectedSemanticRule } = item;
+  if (typeof expectedSemanticRule === "string" && expectedSemanticRule !== "")
+    return { semanticRule: expectedSemanticRule };
+  const spec = parseRejectSpec(item, index, failures);
+  if (spec === undefined) return undefined;
+  const additional = parseAdditionalProperty(
+    item.expectedAdditionalProperty,
+    index,
+    failures,
+  );
+  if (!additional.ok) return undefined;
+  return {
+    ...spec,
+    ...(additional.value === undefined
+      ? {}
+      : { additionalProperty: additional.value }),
+  };
 }
 
 function parseFixtureBase(
@@ -199,6 +237,7 @@ function buildRejectedEntry(
   rejectSpec: {
     keywords?: readonly string[];
     instancePath?: string;
+    additionalProperty?: string;
     semanticRule?: string;
   },
 ): FixtureEntry {
@@ -209,6 +248,9 @@ function buildRejectedEntry(
       : {}),
     ...(rejectSpec.instancePath !== undefined
       ? { expectedInstancePath: rejectSpec.instancePath }
+      : {}),
+    ...(rejectSpec.additionalProperty !== undefined
+      ? { expectedAdditionalProperty: rejectSpec.additionalProperty }
       : {}),
     ...(rejectSpec.semanticRule !== undefined
       ? { expectedSemanticRule: rejectSpec.semanticRule }
@@ -357,6 +399,19 @@ function checkRejectedErrors(
     failures.push(
       `rejected fixture ${entry.path} failed at paths [${[...actualPaths].join(", ")}], expected "${entry.expectedInstancePath}"`,
     );
+  }
+  if (entry.expectedAdditionalProperty !== undefined) {
+    const names = new Set(
+      errors
+        .filter((err) => err.keyword === "additionalProperties")
+        .map((err) =>
+          isRecord(err.params) ? String(err.params.additionalProperty) : "",
+        ),
+    );
+    if (!names.has(entry.expectedAdditionalProperty))
+      failures.push(
+        `rejected fixture ${entry.path} failed additional properties [${[...names].join(", ")}], expected "${entry.expectedAdditionalProperty}"`,
+      );
   }
 }
 

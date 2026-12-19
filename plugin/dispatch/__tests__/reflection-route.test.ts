@@ -17,7 +17,6 @@ import {
   recurrence,
 } from "../../skills/reflect/scripts/lib/events.ts";
 import { Store } from "../../skills/reflect/scripts/lib/store-client.ts";
-import { dashboardData } from "../dashboard.ts";
 import { writeRow } from "../lib/log.ts";
 import {
   repositoryReflection,
@@ -136,21 +135,16 @@ const route = (f: Fixture, nowMs: number, apply = true) =>
   });
 
 describe("the shared definition of a recurring class", () => {
-  it("lists event rows of a bad class on three of seven days on the dashboard, and the route records them", async () => {
+  it("lists event rows of a bad class on three of seven days, and the route records them", async () => {
     const f = fixture();
     recurringUpTo(f.root, WEDNESDAY);
-    const page = dashboardData(new URLSearchParams(), WEDNESDAY, f.root);
-    if (!page.ok) throw new Error(page.failure.reason);
-    expect(
-      page.value.recurring.map((r) => [r.class, r.repo, r.stage, r.rows]),
-    ).toEqual([["gates failed", REPO, "rearm", 3]]);
     const report = await route(f, WEDNESDAY);
     expect(report?.recorded.map((r) => [r.class, r.stage, r.week])).toEqual([
       ["gates failed", "rearm", "2026-W45"],
     ]);
   });
 
-  it("records the finding as an error about the dispatcher, with the days, the rows, the reasons and the dashboard's filter", async () => {
+  it("records the finding as an error about the dispatcher, with the days, the rows, the reasons and the history filter", async () => {
     const f = fixture();
     recurringUpTo(f.root, WEDNESDAY);
     await route(f, WEDNESDAY);
@@ -326,9 +320,6 @@ describe("what never becomes a finding", () => {
       ended(f.root, at, back, "converged");
       ended(f.root, at, back, "merged");
     }
-    const page = dashboardData(new URLSearchParams(), WEDNESDAY, f.root);
-    if (!page.ok) throw new Error(page.failure.reason);
-    expect(page.value.recurring).toEqual([]);
     expect(await route(f, WEDNESDAY)).toBeNull();
     expect(f.calls()).toEqual([]);
   });

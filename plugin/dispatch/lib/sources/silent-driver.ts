@@ -29,7 +29,7 @@ import {
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { hostLabel } from "../../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { isRecord } from "../../../shared/guards.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 
 /** Whether this host shows a silent ledger's driver gone, and what it showed. */
 export interface DriverPresence {

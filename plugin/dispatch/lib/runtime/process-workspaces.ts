@@ -4,10 +4,8 @@ import { holdHead } from "../../../gc/kinds/worktree-head-hold.ts";
 import { holderOf } from "../../../gc/kinds/worktree-git.ts";
 import { worktreeIdentity } from "../../../gc/kinds/worktree-proof.ts";
 import { layeredConfig } from "../../../shared/consumer.ts";
-import {
-  processWorktreeIdle,
-  retireProcessWorktreeCompletions,
-} from "../../../gc/process-worktrees.ts";
+import { processWorktreeIdle } from "../../../gc/process-worktrees.ts";
+import { retireProcessWorktreeCompletions } from "./process-completions.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import type { HolderPolicy } from "../../../shared/orca-workspace/holder.ts";
 import { failed, ok, type Failure } from "../../../shared/outcome.ts";
@@ -124,7 +122,6 @@ async function protectCollision(
   admin: string,
 ): ReturnType<ProtectCollision> {
   const owner = await processWorktreeIdle(
-    path,
     realpathSync(repository),
     { name: checkedOut ?? "HEAD", admin },
     true,

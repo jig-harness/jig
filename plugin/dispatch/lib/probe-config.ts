@@ -21,7 +21,7 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { DEFAULT_PROBE_SHARE } from "../../shared/outbound/probe-share.ts";
-import { duration } from "../../shared/machine-file/duration.ts";
+import { duration } from "../../shared/duration.ts";
 import { type Checked, invalid } from "../../shared/machine-file/values.ts";
 
 /** The services a change probe asks, each with a probe of its own. */

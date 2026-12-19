@@ -85,7 +85,7 @@ import type { ServedPerson } from "../../../shared/machine-file/serve-config.ts"
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
 import { PERSON_HOLD, queueHold, type QueueHoldPolicy } from "../queue-rank.ts";
 import { seenOrHeld } from "../queue-rank.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { ClaimedItem, Unplaced, WantedItem } from "../types.ts";
 import { isoFromMs } from "../../../shared/time.ts";
 

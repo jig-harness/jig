@@ -1,5 +1,5 @@
 import { isMapping } from "../../shared/config-layers.ts";
-import { duration } from "../../shared/machine-file/duration.ts";
+import { duration } from "../../shared/duration.ts";
 import { ok } from "../../shared/outcome.ts";
 import {
   type Checked,
@@ -10,7 +10,7 @@ import {
 import {
   STEWARD_RECORD_KINDS,
   type StewardKindName,
-} from "./steward-record-values.ts";
+} from "../../shared/records/steward-record-values.ts";
 
 export interface StewardSettings {
   enabled: boolean;

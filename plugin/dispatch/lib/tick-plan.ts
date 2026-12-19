@@ -46,8 +46,8 @@ import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import type { StalledPrInput } from "./stalled-pr.ts";
 import { readPickupTree, type TreeReader } from "./pickup-tree.ts";
 import { type CarrierInput, carrierInput } from "./carried-pr.ts";
-import { branchPattern } from "./section.ts";
-import type { PrLinkText } from "./work-links.ts";
+import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import {
   holdInvalidPolicyPickups,
   notStarted,

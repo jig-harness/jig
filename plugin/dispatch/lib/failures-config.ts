@@ -1,7 +1,7 @@
 /** Parsing for the machine file's `failures` section (`machine-config.ts`). */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { optionalDuration } from "../../shared/machine-file/duration.ts";
+import { optionalDuration } from "../../shared/duration.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,

@@ -14,15 +14,15 @@ same rule. The evidence travels with the change.
 ## What a change must show
 
 Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
-proofs for delegated merge and drive leases. Their generated examples
-run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
+proofs for delegated merge and drive leases. The drive lease examples
+run against real [TypeScript](../GLOSSARY.md); the delegated-merge examples
+have no replay on `hub-1.0`, where the code they ran against leaves the tree. The dashboard settlement proofs have no
 such replay yet. The [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the formal area is selected. The
-[Quint](../GLOSSARY.md#quint) check for delegated merge can already
-[replay a crash](../tools/formal/delegated-merge-traces.test.ts) across
-processes. Running [the checker](../tools/formal/check-quint.sh) itself
-is a separate step outside that job. Contributors can replay the examples
-with `bun test ./tools/formal/` without installing the proof tools.
+[Quint](../GLOSSARY.md#quint) check for delegated merge runs through
+[the checker script](../tools/formal/check-quint.sh), a separate step outside
+that job. Contributors can replay the drive lease examples with
+`bun test ./tools/formal/` without installing the proof tools.
 
 Keep the [existing gates](../CONTRIBUTING.md#quality-gates). In continuous
 integration ([CI](../GLOSSARY.md)), require every applicable row below on
@@ -51,6 +51,12 @@ from the same versioned declarations. Type-check each replay adapter
 against `packages/protocol` and validate its inputs and results at runtime.
 Keep the model's decision independent of the production function.
 A shared implementation could agree with its own bug.
+The same holds for tests of the contract itself. The
+[independent contract cases](hub-contract-cases/README.md) are written
+by hand from the protocol and workflow documents, not generated. Each
+states the request, caller, expected reply, state change and forbidden
+effects, and the suite shows that a deliberately changed grant, field
+type, refusal or transaction outcome fails its matching case.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
@@ -332,6 +338,14 @@ dispatcher handler with a replay. `bun run packages`
 - installs each artifact outside the checkout and runs it with network
   access, shells and workers denied. This checks Jig's own artifacts. It
   is not a sandbox.
+
+The hosted hub contract is declared once in `packages/protocol`
+([how it works](../packages/README.md#the-hosted-hub-contract)), and its
+`generate` step writes the schemas, the validators compiled ahead of time,
+the types and the chapters. `bun tools/design/verify-hub-contract.ts`
+holds the declarations to the frozen schemas and runs the fixtures, the
+trace examples and hostile samples derived from them through both the
+reviewed schemas and the generated validators, which must agree.
 
 Review covers what the checks cannot judge: which release line a package
 belongs to, the quality of a replay's assertions and its case counts.

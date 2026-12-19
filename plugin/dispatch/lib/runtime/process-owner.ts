@@ -54,9 +54,15 @@ export async function rememberProcessOwner(
             seen.pid === identity.pid &&
             seen.start === identity.start,
         );
+        // A record from before `pending` was kept has no per-launch association,
+        // so leaving it absent keeps every launch unwitnessed until the grace
+        // ends. Clearing it here would let collection run before another
+        // legacy launch publishes its identity.
+        const pending = owner.pending?.filter((id) => id !== record.id);
         return writeWorktreeOwner(admin, {
           ...owner,
           launches: [...new Set([...owner.launches, record.id])],
+          ...(pending === undefined ? {} : { pending }),
           processes: present ? owner.processes : [...owner.processes, identity],
         });
       },

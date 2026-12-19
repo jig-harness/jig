@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,8 +22,15 @@ let scratch: string;
 const dir = () => scratch;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-generate-")));
-  for (const sub of ["scripts", "schema"])
+  // The generator also reads the contract declarations in src/, which import
+  // the package's dependencies from the root's hoisted node_modules.
+  for (const sub of ["scripts", "schema", "src"])
     cpSync(join(protocol, sub), join(dir(), sub), { recursive: true });
+  symlinkSync(
+    join(protocol, "..", "..", "node_modules"),
+    join(dir(), "node_modules"),
+    "junction",
+  );
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -53,7 +61,7 @@ test("the generator removes a file it no longer produces and keeps another run's
   expect(readFileSync(join(generated, "messages.ts"), "utf8")).toContain(
     "PROTOCOL_VERSION",
   );
-});
+}, 30_000);
 
 test("an invalid schema is rejected before the generated file changes", () => {
   const schemaFile = join(dir(), "schema", "messages.json");
@@ -95,4 +103,4 @@ test("an invalid schema is rejected before the generated file changes", () => {
     expect(readFileSync(outFile, "utf8")).toBe(before);
   }
   writeFileSync(schemaFile, JSON.stringify(valid));
-});
+}, 60_000);

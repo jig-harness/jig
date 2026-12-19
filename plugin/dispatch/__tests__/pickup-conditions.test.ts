@@ -26,7 +26,7 @@ import {
 import { applyTick, claudeRuns, withOrigin } from "./pickup-fixtures.ts";
 import { emptyReport } from "../lib/tick-context.ts";
 import { planConditionNeeds } from "../lib/plan-pickup-conditions.ts";
-import { readPickupCondition } from "../lib/pickup-condition.ts";
+import { readPickupCondition } from "../../shared/pickup-condition.ts";
 import {
   readPickupConditions,
   linkPickupConditions,

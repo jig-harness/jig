@@ -129,7 +129,7 @@ areas:
   # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
   # back to the deepest profile.
   dispatch:
-    title: "The dispatcher (jig dispatch) and its dashboard server"
+    title: "The dispatcher (jig dispatch)"
     category: skill
     paths: ["plugin/dispatch/**"]
     workspace: []
@@ -558,30 +558,6 @@ areas:
       profile: area
     generated:
       - outputs:
-          - "plugin/dispatch/dashboard-page/index.html"
-          - "plugin/dispatch/dashboard-page/refused.html"
-          - "plugin/dispatch/dashboard-page/bundle.LICENSE"
-        source:
-          - "package.json"
-          - "bun.lock"
-          - "mise.toml"
-          - "dashboard/**"
-          - "website/public/brand/jig-mark-adaptive.svg"
-          - "plugin/dispatch/lib/dashboard-contract.ts"
-          - "plugin/shared/forge-logins.ts"
-          - "plugin/shared/repo-icon-url.ts"
-        command: "bun dashboard/build.ts"
-        check: "bun dashboard/build.ts --check"
-        parallel: true
-        notes: >-
-          The page jig dispatch dashboard serves. The plugin runs from a copy
-          without node_modules, so it carries the page as one HTML document
-          with its script and styles inline, built by Bun from the source in
-          dashboard/src and the pinned packages, minified since
-          a phone loads it (ADR-0001), with the licence of each package the
-          bundler read. dashboard/build.test.ts rebuilds and
-          compares the files as well.
-      - outputs:
           - "plugin/hub/storage/migrations/0000_hub.sql"
           - "plugin/hub/storage/migrations/meta/0000_snapshot.json"
           - "plugin/hub/storage/migrations/meta/_journal.json"
@@ -615,6 +591,7 @@ areas:
           - "plugin/skills/changelog/scripts/markdown-blocks.ts"
           - "plugin/skills/changelog/scripts/formats.ts"
           - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
         parallel: true
@@ -640,6 +617,7 @@ areas:
         source:
           - "plugin/skills/docs/scripts/index/generate-index.ts"
           - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
+          - ".config/jig.yaml"
         command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
         check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
         parallel: true
@@ -820,7 +798,7 @@ areas:
   # same dependents from the package manifests, and a consumer never implies
   # another consumer.
   package-protocol:
-    title: "Stand-in shared protocol (internal, no release line)"
+    title: "Shared protocol: the hosted hub contract and stand-in messages (internal, no release line)"
     category: library
     paths: ["packages/protocol/**"]
     workspace: ["packages/protocol"]
@@ -828,7 +806,24 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      # tools/design holds the contract check, which holds the declarations
+      # to the frozen schemas and compares the generated validators.
+      ownTests: "bun run test ./tools/packages/ ./packages/protocol/ ./tools/design/"
+
+  # The frozen hub contract (schemas, fixtures, traces, registry) is documentation
+  # by path, but the portable declarations under packages/protocol must still
+  # reproduce it: an edit here selects the contract check, so a contract change
+  # made on this side alone fails the same comparison as one made in the package.
+  hub-protocol-frozen:
+    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    category: library
+    paths: ["design/hub-protocol/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
     title: "Stand-in local harness package"
@@ -930,8 +925,10 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake and replayed
-          against the TypeScript implementation by tools/formal/. Skips
+          Compiled from the Lean 4 models under formal/ by Lake. Only the
+          drive lease vectors are replayed against the TypeScript
+          implementation (by tools/formal/); the delegated-merge vectors are
+          checked for freshness alone. Skips
           with a warning locally when lake is absent; CI enforces freshness
           with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
 
@@ -1027,7 +1024,7 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/send/lib/verb-values.ts"
+          - "plugin/shared/send-verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"
@@ -1055,8 +1052,8 @@ areas:
           - "plugin/dispatch/lib/log-ended.ts"
           - "plugin/dispatch/lib/labels.ts"
           - "plugin/dispatch/lib/contention.ts"
-          - "plugin/dispatch/lib/steward-record-shapes.ts"
-          - "plugin/dispatch/lib/steward-record-values.ts"
+          - "plugin/shared/records/steward-record-shapes.ts"
+          - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/ask/lib/drive.ts"
@@ -1137,40 +1134,6 @@ areas:
           bindings through its compiler-backed consistency check; these
           inputs are listed alongside the generated tables' sources.
 
-  dashboard:
-    title: "The source of the page jig dispatch dashboard serves"
-    # Built into plugin/dispatch/dashboard-page/, whose generated-file entry
-    # lists this source; the page reads the dispatcher's types. Its browser
-    # suite runs in its own CI job (`dashboard-browser-suite`), leaving the
-    # unit tests here in the gate set.
-    category: tooling
-    paths: ["dashboard/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/"
-
-  dashboard-browser:
-    title: "The dispatch dashboard's browser tests"
-    # Drives Chromium against the built page over the fixture server. Runs in
-    # its own CI job whenever the dashboard, its contract with the dispatcher,
-    # the served page, or the whole suite is affected.
-    category: tooling
-    paths:
-      - "dashboard/browser/**"
-      - "plugin/dispatch/dashboard-page/**"
-      - "plugin/dispatch/lib/dashboard-contract.ts"
-      - "plugin/dispatch/lib/dashboard-relay-contract.ts"
-    workspace: []
-    impliedBy: [dashboard, plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/browser/"
-      separateSuite: true
-
   module-reference:
     title: "Module reference code"
     category: tooling
@@ -1217,7 +1180,6 @@ areas:
       - "biome.json"
       - ".fallowrc.jsonc"
       - "renovate.json5"
-      - ".sonarcloud.properties"
       - ".gitattributes"
       - ".gitignore"
       - ".github/**"
@@ -1230,7 +1192,7 @@ areas:
       profile: deep
     generated:
       - outputs: ["bun.lock"]
-        source: ["package.json"]
+        source: ["package.json", "packages/*"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1277,7 +1239,7 @@ areas:
   scanner-policy:
     title: "What the code scanners analyse and skip"
     category: infra
-    paths: [".sonarcloud.properties", ".github/codeql/**"]
+    paths: [".github/codeql/**"]
     workspace: []
     impliedBy: []
     deployTier: none
@@ -1343,7 +1305,7 @@ areas:
       separateSuite: true
     generated:
       - outputs: ["website/bun.lock"]
-        source: ["website/package.json"]
+        source: ["website/package.json", "packages/*"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1436,6 +1398,26 @@ areas:
           Root repository icons for multi-repo workspaces (Orca, Conductor and
           other ADEs) and Jig's own dispatch dashboard auto-detection, kept
           identical to the adaptive brand mark and touch icon under website/.
+      - outputs: ["design/hub-protocol/contract-inputs.json"]
+        source:
+          - "design/hub-protocol/**"
+          - "design/hub-storage/**"
+          - "design/hub-parity/**"
+          - "tools/design/hub-freeze-inputs.ts"
+          - "tools/design/hub-page-cases.ts"
+          - "tools/design/hub-page-admission.ts"
+        command: "bun tools/design/verify-hub-freeze.ts --write"
+        check: "bun tools/design/verify-hub-freeze.ts --check"
+        parallel: true
+        notes: >-
+          The hosted hub's contract input set. People edit its decisions
+          (deferrals, unsupported measures, required workflows, conflicts,
+          page handoff); the command derives each input's digest, the page
+          regressions, the aggregate digest and the version, bumping the
+          version only when the aggregate changes. The check compares only
+          those derived fields; the freeze gate itself runs without flags.
+          JSON cannot carry a generated header, so its "$comment" field names
+          its generator; it is laid out as Biome formats JSON.
       - outputs:
           - "design/prototypes/relay-website/builder/generated/catalog.js"
           - "design/prototypes/relay-website/builder/index.html"

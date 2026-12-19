@@ -440,7 +440,7 @@ make, use the entry's term instead.
   but fails any change that adds to them, so the count can only go down. A
   rule held at a ratchet is promoted to a hard error once its count reaches
   zero.
-- **GritQL** — a query language for matching patterns in source code by its
+- <a id="gritql"></a>**GritQL** — a query language for matching patterns in source code by its
   structure rather than its text, used to write custom lint rules. Biome runs
   GritQL rules as plugins.
 - **Failure channel** — one of the three ways a failure travels, decided by
@@ -902,6 +902,18 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
+- **Program branch** — a long-lived branch that one program of work lands on
+  instead of the *integration branch*, so the program's changes reach
+  installations only when the branch is merged back. A program may also
+  freeze the integration branch meanwhile, as Jig's hosted hub program does
+  by choice
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+- **Replace in place** — building a replacement by moving or rewriting the
+  old code directly and deleting what it supersedes in the same change,
+  instead of building the new code beside the old and deleting the old in
+  one change at the end. Code with no place in the target architecture is
+  deleted even sooner, once kept code no longer imports it. Behaviour is compared with a captured *release
+  baseline*, not with old code kept in the tree.
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
   request targets (the *integration branch*, or a *release line* its labels
@@ -958,6 +970,25 @@ make, use the entry's term instead.
   A fact with no field or column is recorded as a deferral or an
   unsupported measure rather than assumed.
   See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
+- <a id="contract-input-set"></a>**Contract input set** — the versioned
+  list of reconciled documents, schemas, examples, storage files and
+  regression cases that shared validators and clients are generated from,
+  each with its digest, recorded beside the decisions taken on them:
+  deferrals with the measure each withholds, unsupported measures,
+  required workflows and settled conflicts. See
+  [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
+- <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
+  blocks generating shared contracts until the *contract input set* is
+  current and every required fact reaches its reader, every stored record
+  kind is registered, no conflict is open and the regression cases hold.
+  See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
+- <a id="independent-contract-case"></a>**Independent contract case** — a
+  black-box expectation for one protocol operation, written by hand from the
+  protocol and workflow documents rather than produced by the contract
+  generator: the request and caller, the expected reply, the state change and
+  the effects that must not happen. Because it shares nothing with the
+  generator, it can catch a mistake the generator repeats. See
+  [the hosted hub's contract cases](design/hub-contract-cases/README.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
@@ -1270,8 +1301,8 @@ make, use the entry's term instead.
 - **Slug** — a short form of a title that is safe to use in a name: its first
   few words in lower case, joined by hyphens. A repository can have the
   workspace launcher name an issue's branch with the issue key followed by
-  the slug of its title
-  ([tools/launcher/README.md](tools/launcher/README.md)).
+  the slug of its title (the launcher left with the `hub-1.0` cutover and
+  lives on `main`).
 - **Git reflog** — a local history of where a Git reference, such as a branch
   or `HEAD`, pointed. `git reflog` can locate commits no longer named by a
   branch. A missing linked working directory does not prove its commits
@@ -3162,6 +3193,7 @@ make, use the entry's term instead.
   runs. Jig's assigns the issue to whoever opened it, saves the whole
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
+  It left with the `hub-1.0` cutover and lives on `main`.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also
@@ -3173,8 +3205,7 @@ make, use the entry's term instead.
 - <a id="workspace-provider"></a>**Workspace provider** — the part of the *launcher* that opens the agent's
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
-  and which are planned is in the
-  [launcher's README](tools/launcher/README.md#providers).
+  and which are planned is in the launcher's README on `main`.
 - **Dispatcher** — the program that starts the stages of the execution
   line with nobody at the keyboard: a pickup for an item assigned to the
   *factory identity*, a restart of a stopped review drive, the follow-up
@@ -3377,8 +3408,9 @@ make, use the entry's term instead.
   to it still to make, keeps its existing handling and is not reported as
   carried.
 - **Dispatch dashboard** — the page a person watches and steers the
-  execution line from, and the process that serves it. Today
-  `jig dispatch dashboard` serves one host's *dispatcher*: what is safe to
+  execution line from, and the process that serves it. Its
+  source and `jig dispatch dashboard` have left the `hub-1.0` branch; the
+  page showed one host's *dispatcher*: what is safe to
   merge, what waits on the person, what runs and what is queued. Planned:
   each *piece of work* on a card, a page per piece of work with its thread,
   and a chat with the *operator* that explains and drafts and never sends.
@@ -3414,10 +3446,8 @@ make, use the entry's term instead.
   in one place on every card of a view, and a tap anywhere on the card that
   is not a link, a button or a field.
 - **QR code** (quick response code) — a square barcode a phone camera can
-  scan to open an address. `jig dispatch dashboard --access` draws one of
-  the *dispatch dashboard*'s private, token-free front address
-  ([plugin/phone-access.md](plugin/phone-access.md)); scanning transfers the
-  address and does not authenticate the reader.
+  scan to open an address; scanning transfers the address and does not
+  authenticate the reader.
 - **Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the

@@ -7,7 +7,7 @@ import {
   pickupHoldReason,
   type PersonPickupHold,
 } from "./person-pickup-holds.ts";
-import { pickupConditionWords } from "./pickup-condition.ts";
+import { pickupConditionWords } from "../../shared/pickup-condition.ts";
 import { latestPickupFor } from "./pickup-host-fault.ts";
 import { readLaunchPr, type LaunchPrReading } from "./stalled-pr.ts";
 import { relaunchStep } from "./pickup-relaunch.ts";

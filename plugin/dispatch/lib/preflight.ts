@@ -56,7 +56,7 @@ import {
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
 import { type PreflightProbe, preflightOf } from "./preflight-config.ts";
-import { failureText, probeFailure } from "./text.ts";
+import { failureText, probeFailure } from "../../shared/failure-text.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import type { PreflightHold, RepoReport, Stage } from "./types.ts";
 

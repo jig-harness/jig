@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  CAP_ACTION_FIELD,
   DURATION_BASELINE_ENV,
   DURATION_CHECK_ENV,
   evaluateFileDurations,
@@ -40,9 +41,24 @@ function junitXml(suites: { file: string; time: number }[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n${body}\n</testsuites>\n`;
 }
 
-function runCli(args: string[], env: Record<string, string | undefined> = {}) {
+// The repository's own `.config/jig.yaml` sets the cap per branch, so a run
+// from inside it names the action it tests; a run from a scratch directory
+// reads that directory's `.config/jig.yaml` instead.
+const CAP_ENV = "JIG__GATES__SINGLE_FILE_TEST_CAP";
+
+function runCli(
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  cwd?: string,
+) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...args], {
-    env: { ...process.env, GITHUB_ACTIONS: undefined, ...env },
+    ...(cwd === undefined ? {} : { cwd }),
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: undefined,
+      [CAP_ENV]: "fail",
+      ...env,
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -271,5 +287,122 @@ files:
     expect(res.warned.map((f) => f.file)).toEqual(["b.test.ts"]);
     expect(res.failed.map((f) => f.file)).toEqual(["c.test.ts"]);
     expect(res.status).toBe(1);
+  });
+});
+
+describe("the single-file cap's action", () => {
+  const over = [{ file: "suite/too-slow-91s.test.ts", time: 91 }];
+
+  test("a configured warn reports a file over the cap and passes; fail and the default fail it", () => {
+    const dir = scratch();
+    const report = join(dir, "over.xml");
+    writeFileSync(report, junitXml(over));
+    // The test run points JIG_OVERLAY at a fixture; this one reads the file.
+    const env = {
+      [CAP_ENV]: undefined,
+      JIG_OVERLAY: undefined,
+      GITHUB_ACTIONS: "true",
+    };
+
+    // No `gates.single_file_test_cap` in the directory's config: the default.
+    expectSpawnExit(runCli([report], env, dir), 1, "no configuration");
+
+    mkdirSync(join(dir, ".config"));
+    writeFileSync(
+      join(dir, ".config/jig.yaml"),
+      "gates:\n  single_file_test_cap: warn\n",
+    );
+    const warned = runCli([report], env, dir);
+    expectSpawnExit(warned, 0, "configured warn");
+    expect(warned.stderr.toString()).toContain("suite/too-slow-91s.test.ts");
+    expect(warned.stderr.toString()).toContain("91.0s");
+    expect(warned.stderr.toString()).toContain("warning");
+    expect(warned.stdout.toString()).toContain(
+      "::warning file=suite/too-slow-91s.test.ts,title=slow test file::",
+    );
+    expect(warned.stdout.toString()).not.toContain("::error");
+
+    writeFileSync(
+      join(dir, ".config/jig.yaml"),
+      "gates:\n  single_file_test_cap: fail\n",
+    );
+    expectSpawnExit(runCli([report], env, dir), 1, "configured fail");
+  });
+
+  test("the environment layer overrides the repository's action", () => {
+    const dir = scratch();
+    const report = join(dir, "over.xml");
+    writeFileSync(report, junitXml(over));
+    mkdirSync(join(dir, ".config"));
+    const configure = (action: string): void =>
+      writeFileSync(
+        join(dir, ".config/jig.yaml"),
+        `gates:\n  single_file_test_cap: ${action}\n`,
+      );
+    const base = { JIG_OVERLAY: undefined, GITHUB_ACTIONS: "true" };
+
+    configure("fail");
+    const warned = runCli([report], { ...base, [CAP_ENV]: "warn" }, dir);
+    expectSpawnExit(warned, 0, "environment warn over repository fail");
+    expect(warned.stdout.toString()).toContain(
+      "::warning file=suite/too-slow-91s.test.ts,title=slow test file::",
+    );
+    expect(warned.stdout.toString()).not.toContain("::error");
+
+    configure("warn");
+    const failed = runCli([report], { ...base, [CAP_ENV]: "fail" }, dir);
+    expectSpawnExit(failed, 1, "environment fail over repository warn");
+    expect(failed.stdout.toString()).toContain("::error");
+  });
+
+  test("an unrecognized value cannot be checked", () => {
+    const dir = scratch();
+    const report = join(dir, "over.xml");
+    writeFileSync(report, junitXml(over));
+    const result = runCli([report], { [CAP_ENV]: "ignore" }, dir);
+    expectSpawnExit(result, 2, "bad value");
+    expect(result.stderr.toString()).toContain(CAP_ACTION_FIELD);
+  });
+
+  test("a gates section that is not a mapping cannot be checked; a null one takes the default", () => {
+    const dir = scratch();
+    const report = join(dir, "fast.xml");
+    writeFileSync(report, junitXml([{ file: "suite/fast.test.ts", time: 1 }]));
+    mkdirSync(join(dir, ".config"));
+    const env = {
+      [CAP_ENV]: undefined,
+      JIG_OVERLAY: undefined,
+      GITHUB_ACTIONS: "true",
+    };
+
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates: [warn]\n");
+    const listed = runCli([report], env, dir);
+    expectSpawnExit(listed, 2, "gates as a list");
+    expect(listed.stderr.toString()).toContain(CAP_ACTION_FIELD);
+
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates: warn\n");
+    expectSpawnExit(runCli([report], env, dir), 2, "gates as a scalar");
+
+    // An over-cap report makes the default action observable: a null section
+    // that resolved to warn would exit 0 here instead of failing the run.
+    const overReport = join(dir, "over.xml");
+    writeFileSync(overReport, junitXml(over));
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates:\n");
+    expectSpawnExit(runCli([report], env, dir), 0, "gates left null");
+    const nullOver = runCli([overReport], env, dir);
+    expectSpawnExit(nullOver, 1, "gates left null, over-cap file");
+    expect(nullOver.stdout.toString()).toContain("::error");
+  });
+
+  test("evaluation keeps an over-cap file out of the failures only when the cap warns", () => {
+    const files = [{ file: "c.test.ts", seconds: 90.1, executed: 1 }];
+    const warned = evaluateFileDurations(files, [], { onCap: "warn" });
+    expect(warned.failed).toEqual([]);
+    expect(warned.overCap.map((f) => f.file)).toEqual(["c.test.ts"]);
+    expect(warned.status).toBe(0);
+    const failed = evaluateFileDurations(files, [], { onCap: "fail" });
+    expect(failed.failed.map((f) => f.file)).toEqual(["c.test.ts"]);
+    expect(failed.overCap).toEqual([]);
+    expect(failed.status).toBe(1);
   });
 });

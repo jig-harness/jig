@@ -1,8 +1,20 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { load } from "../lib/vendor/js-yaml.mjs";
 import {
   nightlyEnvAllowed,
   nightlyMatrixPlatforms,
+  PR_TRIGGERS,
 } from "./gates-workflow-contract.ts";
+
+const workflowOn = (name: string): Record<string, unknown> => {
+  const text = readFileSync(
+    join(import.meta.dir, "..", ".github/workflows", name),
+    "utf8",
+  );
+  return (load(text) as { on: Record<string, unknown> }).on;
+};
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
 const AUDIT_RESULTS = `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}`;
@@ -100,7 +112,6 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   ).toBe(true);
   for (const producer of [
     GATE_SET_PRODUCER,
-    "dashboard browser suite (linux)",
     "formal proofs (linux)",
     "packages (linux)",
   ] as const)
@@ -182,4 +193,25 @@ test("a nightly matrix job names each platform with its matching runner and no o
     ],
   ])
     expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
+});
+
+test("the gates workflow's push trigger is the contract's: main and the program branch hub-1.0", () => {
+  expect(workflowOn("gates.yml").push).toEqual(PR_TRIGGERS.push);
+});
+
+test("release, channels and website start for main alone, so a gates run on hub-1.0 releases and deploys nothing", () => {
+  // The tag jobs react to a finished gates run; its head branch filter is what
+  // keeps a hub-1.0 run from planning a tag.
+  const release = workflowOn("release.yml");
+  expect(release.push).toEqual({ branches: ["main"] });
+  expect(release.workflow_run).toEqual({
+    workflows: ["gates"],
+    types: ["completed"],
+    branches: ["main"],
+  });
+  expect(workflowOn("website.yml").push).toEqual({ branches: ["main"] });
+  expect(Object.keys(workflowOn("channels.yml")).sort()).toEqual([
+    "workflow_call",
+    "workflow_dispatch",
+  ]);
 });

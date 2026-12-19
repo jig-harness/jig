@@ -19,7 +19,7 @@
 import { repoEvidence } from "./repo-evidence.ts";
 import { attempt } from "../../shared/outcome.ts";
 import type { RepoLineInput } from "./line.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { linkPickupConditions } from "./tick-pickup-conditions.ts";
 import { stateRoot } from "../receipts.ts";
 import { defectOf, logDefect, logStageDefect } from "./defect.ts";
@@ -39,7 +39,10 @@ import {
   type FileLineStat,
 } from "./dashboard-work-evidence.ts";
 import { finalParkLedgers } from "./final-park-ledgers.ts";
-import { branchPattern, trackerConfigOf } from "./section.ts";
+import {
+  branchPattern,
+  trackerConfigOf,
+} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import {
   type OpenedRepo,
   observeRepo,

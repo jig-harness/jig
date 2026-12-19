@@ -99,7 +99,7 @@ import {
   waitWords,
 } from "./followup-waits.ts";
 import type { Action, FollowupMarker, MarkedPr, RepoReport } from "./types.ts";
-import { armWords } from "./wait-for.ts";
+import { armWords } from "../../shared/pickup-wait-for.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { TickOutcome } from "../../shared/records/followup-values.ts";
 import { Defect } from "../../shared/errors.ts";

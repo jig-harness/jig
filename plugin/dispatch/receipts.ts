@@ -65,7 +65,7 @@ import type { ProbeInterval } from "./lib/probe-floor.ts";
 import type { ReflectionReport } from "./lib/reflection-route.ts";
 import { releaseOf } from "./lib/release.ts";
 import { tickFailure } from "./lib/tick-failure.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 import type { Defect, EndRunOutcome, RepoReport } from "./lib/types.ts";
 import { currentMs, isoOf, parseMs } from "../shared/time.ts";
 

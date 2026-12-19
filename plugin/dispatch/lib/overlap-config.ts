@@ -20,7 +20,8 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { globProblem } from "../../shared/glob.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { duration } from "../../shared/machine-file/duration.ts";
+import { duration } from "../../shared/duration.ts";
+import { unknownKeys } from "../../shared/unknown-keys.ts";
 
 /** A path's conflict rate before enough merged pull requests changed it (`file_rate`'s default). */
 export const DEFAULT_FILE_RATE = 0.5;
@@ -78,25 +79,6 @@ const KEYS = [
 type Checked<T> = Outcome<T, "invalid">;
 
 const invalid = (reason: string): Checked<never> => failed("invalid", reason);
-
-/**
- * The refusal of a mapping's keys that `known` does not list, naming the
- * setting `where` and the keys it knows; `null` when every key is known. The
- * `dispatch` section and each mapping in it refuse an unknown key, since a
- * misspelt key would silently keep the default it was written to change.
- */
-export function unknownKeys(
-  where: string,
-  value: Record<string, unknown>,
-  known: readonly string[],
-): Checked<never> | null {
-  const unknown = Object.keys(value).filter((k) => !known.includes(k));
-  return unknown.length === 0
-    ? null
-    : invalid(
-        `${where} has unknown key(s): ${unknown.join(", ")} (known: ${known.join(", ")})`,
-      );
-}
 
 /** The settings a section that names none of them, or a fixture built without them, reads as. */
 export function overlapOf(section: {

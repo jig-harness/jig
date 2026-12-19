@@ -16,7 +16,12 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`.
+  with pull requests against `main`. Hosted hub program work targets the
+  `hub-1.0` program branch instead, and `main` stays frozen meanwhile.
+  There, code with no place in the target architecture is
+  deleted once kept code no longer imports it, and the delivery tooling keeps
+  working at every step
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **One cohesive pull request per piece of work.** Related changes, such as
   the accepted recommendations of one audit or a round of documentation
   fixes, go in one pull request. Split only where a part needs its own
@@ -124,8 +129,9 @@ for collection setup and the checks before removal.
 
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
-1. Before opening, read your whole diff against `main` as a reviewer
-   would and run `bun run gates`.
+1. Before opening, read your whole diff against the pull request's base
+   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
    their pass on a head it has already cleaned.
@@ -162,7 +168,14 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    local branch, workspace and scratch-note cleanup is left to periodic
    maintenance. What it finds to fix is filed as one item, which a follow-up
    pull request takes up. A contributor's pull request owes nothing here;
-   the maintainer who merges it runs this step.
+   the maintainer who merges it runs this step. A program pull request
+   merged into `hub-1.0` owes the arms that do not need `main`: the
+   tracker item and deferred findings, the out-of-tree steps and live
+   verification. The release tag and the website arm wait for the merge of
+   the program to `main`, since the release and website workflows run from
+   there. The follow-up being branch-aware, so it files neither against
+   `main`, is a prerequisite of the first program merge in
+   [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md).
 
 **A host that drives Jig opts in.** Jig's pull requests edit its own skills
 under `.claude/skills/**`, and a pass started without a terminal is denied every
@@ -289,8 +302,7 @@ natively under the pinned Bun runtime. That version has one source,
 `bun run pins` (in the gates) fails when one differs
 ([M2](modules/M2-generated-artifact-freshness/README.md#one-version-source)).
 
-The [Orca workspace tool](tools/orca/README.md) and the launcher's `orca`
-provider run only on POSIX hosts: the tool drives the host it works on, this
+The [Orca workspace tool](tools/orca/README.md) runs only on POSIX hosts: the tool drives the host it works on, this
 machine or a paired Orca server's, with `sh`, `test` and `mkdir`. A hook on
 this machine runs under the supervisor it shares with the Herdr tool, which
 reads `/proc` or `ps`; one on a server's host runs as one SSH command under
@@ -318,8 +330,11 @@ for the whole set. The stages below are listed cheapest first.
    (`scripts/check-context-budget.ts`: M0's instruction-chain and
    skill-description budgets, which CI also runs before installing
    dependencies);
-2. format, lint (Biome, with Jig's GritQL rules in `tools/quality/grit/`),
-   types (`bun check`);
+2. format, lint (Biome, with the GritQL rules its `plugins` list in
+   `biome.json` registers: Jig's own in `tools/quality/grit/`, the contract and
+   error rules in `modules/M15-contracts-errors/reference/lint-rules/` and the
+   hosted hub's convention rules in `tools/quality/hub-grit/`), types
+   (`bun check`);
 3. the repository checks (`CHECKS` in `scripts/gates.ts`): the supply-chain
    policy lockstep (`scripts/check-supply-chain-lockstep.ts`: `bunfig.toml`,
    `package.json`, `website/bunfig.toml`, `website/package.json` and
@@ -335,7 +350,12 @@ for the whole set. The stages below are listed cheapest first.
    no origin references; plugin code reaching Linear only through the
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
-   `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
+   `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
+   hosted-hub program retires (the dispatcher, chat, hub, `send`, `ask`,
+   `worker` and root dashboard, listed in `RETIRING_AREAS`:
+   `scripts/check-retiring-boundary.ts`, with the edges
+   that remain, each tagged with the item that removes it, in
+   `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,
@@ -368,10 +388,7 @@ for the whole set. The stages below are listed cheapest first.
    matching the catalog's `reviewRisk: high` areas
    (`bun scripts/review-risk.ts --write` regenerates them); every
    ROADMAP.md item in `design/plan.md` in the same group and order
-   (`scripts/check-roadmap.ts`); and the configuration the dispatcher's
-   tick reads from this repository (its `dispatch` section, its issue
-   facets, its change-area catalog) read with the tick's own readers
-   (`bun plugin/jig.ts dispatch check`);
+   (`scripts/check-roadmap.ts`);
 4. unused code, and the changed files' complexity and duplication (fallow);
 5. the ratchet (below);
 6. gate self-tests, the plugin hook's tests among them, then build;
@@ -524,8 +541,18 @@ to main and the nightly run still run every suite; after the full run,
 observed test or package task failure against what the merged pull request's
 narrowed selection ran (and weekly replays recent merged pull requests against
 their full runs on `main`), reporting misses in the run summary and opening or
-updating a high-priority tracking issue. A new area, or a new
-directory of tests, declares its profile and own tests in the same change, or
+updating a high-priority tracking issue (its type and Priority field are set
+natively, a failed update is reported, and the next miss sets a field the
+issue still lacks without touching one a person set). Evidence that cannot be read never
+reads as clean: a failed job that never started or wrote no record, a test
+file that failed to load, an abnormal test exit, and a package failure whose
+task could not be named each leave the daily audit unverified and its step
+unsuccessful. A failed lookup of a replayed run is separate: the weekly
+section says the replay proved nothing (the headline too, when the replay
+found no miss and the daily comparison has no miss or incomplete evidence),
+while the daily comparison keeps its own verdict and the step its exit
+status. A new area,
+or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
 ### Local validation in dispatched passes
@@ -558,6 +585,54 @@ the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.
+
+### Integration branches start light
+
+A long programme can run on an integration branch cut from main (the hosted
+hub's is `hub-1.0`), with its configuration on that branch. Its first-wave
+rules are lighter than main's and each later tightening has to show it costs
+little:
+
+- `gates` is the only required check; the AI review stays advisory and is not
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so each
+  pushed tip that lands on it runs the checks (a push of several commits at
+  once is checked at its tip). Pull requests into the branch are reviewed by
+  the same reviewer as any other, and the instructions, reviewer
+  configuration, workflows and audit scoring that
+  [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
+  independent review on the merge into main, whose ruleset keeps the AI-review
+  check.
+- `drive.max_total_rounds` is 12, the pull request's round ceiling across
+  every launch, re-arm and takeover (the default is 8). Each drive keeps
+  main's budget of 12 rounds (`drive.max_rounds`), its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops; there
+  is no lighter per-drive round cap.
+- The decline ladder in `.config/review-triage.yaml` fixes every finding the
+  triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
+  and `blocker` findings, regressions the pull request's own fixes caused,
+  and security and data-integrity findings; every other finding is declined,
+  `deferred` to a follow-up issue when the work is owed
+  ([ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md))
+  and `wont-fix` otherwise.
+- `gates.single_file_test_cap: warn` makes a test file over the 90 s
+  single-file cap a warning (`scripts/test-durations.ts`); main leaves the
+  field unset, which fails the run. The slow-tests baseline's own rules
+  (`scripts/check-slow-tests-baseline.ts`) are unchanged.
+- The branch's ruleset should require `gates` and resolved review threads, and
+  block deletion and force-push. It is a repository setting a person applies,
+  from the JSON the setup issue records; until it is applied and checked, these
+  are the setup's requirements, not enforced settings.
+
+Merging a branch does not restore main's values, so the merge-back pull request
+has to: it removes `drive.max_total_rounds` and
+`gates.single_file_test_cap` from `.config/jig.yaml`, keeps main's
+`drive.max_rounds: 12` there, restores main's bands in
+`.config/review-triage.yaml` with their test
+(`scripts/review-triage-config.test.ts`), and it drops the branch
+from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
+`scripts/gates-workflow-contract.ts` (the contract tests follow that
+constant). Retiring the branch also removes the `pull_requests.base_rules`
+route that sends the programme's items to it.
 
 ### Known failures on the nightly run
 
@@ -619,7 +694,6 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
-| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 
@@ -695,6 +769,35 @@ whatever the earlier ones found. To see them:
 ```sh
 bun modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts --list .config/change-areas.yaml
 ```
+
+`bun run gates` runs every declared check except where it can show the change
+leaves a check's inputs alone. That narrowing applies only to a pull request
+into main whose base commit's own push run passed, and to a manual run
+against its merge base with origin/main; `--full`, every push to main and the
+nightly run run all of them, and so does any run whose base cannot be
+resolved. A check's inputs are its entry's `source` and `outputs`, the files
+its command names with every module they import and every file beside
+those, the directories it names, and the toolchain pins, manifests and
+lockfiles every check shares (`scripts/scope-inputs.ts`). The scope
+planner is the base revision's (`scripts/gates-scope.ts`, run from the
+base's own copy by `scripts/gates-scope-base.ts`), so a change cannot edit
+how its own diff is read. The guarantee is that narrow: the gate runner of
+the checkout under test still asks for the plan and applies it, so scoping
+is not a second trust boundary beside the required check. A manual run
+trusts that origin/main's own push runs checked its merge base in full; it
+does not look for a record of that run. The planner runs every check
+whenever it cannot follow the change: a symlink, a merge in progress, an
+edit to the catalog, the routing or a global input, a tracked file at an
+ignored path, or a change git's diff hides (an assume-unchanged or
+skip-worktree flag, ignored file modes, bytes a line-ending conversion or
+other filter normalizes away, which it finds by comparing each unchanged
+tracked file's raw bytes with the base's blob). `ALWAYS_RUN` checks, whose
+inputs files cannot bound (git's revision state, io_uring), run on every
+change with their reason. In CI, the checks leg runs each other check it
+runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
+outside its inputs or whose inputs the model cannot bound: declare the file
+in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
+Checks listed in `ALWAYS_RUN` are not audited.
 
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each
@@ -881,10 +984,6 @@ work as part of the plugin:
   entries in one split build: `plugin/shared/vendor/drizzle.mjs` holds the
   portable parts, `drizzle-bun-sqlite.mjs` the `bun:sqlite` driver and its
   migrator, and both import `drizzle-shared.mjs`.
-  A page the plugin serves is built the same way from source outside
-  `plugin/`, and minified, since a phone loads it: `plugin/dispatch/dashboard-page/`
-  is built by `bun dashboard/build.ts`
-  ([ADR-0001](docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 - **Windows cancellation:** follow the scope and reconsideration conditions
   in [ADR-0008](docs/adr/ADR-0008-windows-cancellation-uses-captured-process-identities.md)
   when changing process launch, cancellation or the evidence that a
@@ -907,8 +1006,8 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the launcher's, the Herdr tool's and the Orca tool's suites
-  today; § Toolchain says why the Orca tool's are); a suite too long for the
+  leaves it out (the Herdr and Orca tools' suites among them; § Toolchain
+  says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites
   from there) and gets its own sharded job in

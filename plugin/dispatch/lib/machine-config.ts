@@ -105,10 +105,7 @@ import {
   readMachineText,
   type MachineRepository,
 } from "../../shared/machine-file/config.ts";
-import {
-  duration,
-  optionalDuration,
-} from "../../shared/machine-file/duration.ts";
+import { duration, optionalDuration } from "../../shared/duration.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";

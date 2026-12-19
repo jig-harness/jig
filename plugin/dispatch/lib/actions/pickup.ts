@@ -72,7 +72,7 @@ import { freshServedPickup } from "../sources/served.ts";
 import { expeditedPickup, keptRedBases } from "../red-base.ts";
 import { freshPickup } from "../sources/tracker.ts";
 import { unrankedHold } from "../pickup-priority.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type {
   Action,
   DispatchSection,

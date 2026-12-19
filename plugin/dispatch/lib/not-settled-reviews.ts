@@ -12,7 +12,7 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { NotSettledSettings } from "./not-settled-config.ts";
 import { notSettledWaiting } from "./repeated-ends.ts";

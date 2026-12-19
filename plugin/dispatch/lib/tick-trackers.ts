@@ -18,7 +18,7 @@ import { serves } from "../../shared/machine-file/stages.ts";
 import { stageCapBlock } from "./account-stage-caps.ts";
 import { driversOf } from "./host-drivers.ts";
 import { pickupReads } from "./pickup-reads.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { sharedView } from "./sources/served-reads.ts";
 import { allRecords, tickBound, type TickContext } from "./tick-context.ts";
 import { facetBound } from "./sources/tracker-facets.ts";

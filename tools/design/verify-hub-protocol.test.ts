@@ -168,8 +168,8 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
     expect(summary.registryCount).toBe(96);
-    expect(summary.acceptedCount).toBe(118);
-    expect(summary.rejectedCount).toBe(104);
+    expect(summary.acceptedCount).toBe(120);
+    expect(summary.rejectedCount).toBe(109);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(54);
     expect(summary.operationCount).toBe(96);
   });

@@ -2,17 +2,12 @@
 // JIG_SELECTION_AUDIT_RESULTS is set, and read back by the selection audit.
 // Writing runs only when a test or package check actually failed, so passing
 // runs pay zero overhead and produce no artifacts.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
+import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import { swallow } from "../../plugin/shared/errors.ts";
-import { parseJunitReport } from "../../plugin/shared/junit-report.ts";
+import { inlineCode } from "../../lib/inline-code.ts";
 import {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
@@ -22,7 +17,14 @@ import {
 } from "../../tools/packages/audit-record.ts";
 import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { outcomes } from "../nightly/classify.ts";
+import {
+  DOWNLOAD_ENV,
+  FAILED_JOBS_ENV,
+  normalizePath,
+  type SelectionAuditRecord,
+  type TestFailure,
+  withoutSelectionAuditEnv,
+} from "./failure-record.ts";
 import {
   parseRunJobList,
   readResults as readNightlyResults,
@@ -31,33 +33,16 @@ import {
 export {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
+  DOWNLOAD_ENV,
   extractPackageFailures,
+  FAILED_JOBS_ENV,
+  normalizePath,
   type PackageTaskFailure,
   recordPackageFailures,
+  type SelectionAuditRecord,
+  type TestFailure,
+  withoutSelectionAuditEnv,
 };
-
-/** Explicit override listing failed producer (job) names, for local runs. */
-export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
-
-/** The workflow's failure-record download outcome (`actions/download-artifact`). */
-export const DOWNLOAD_ENV = "JIG_SELECTION_AUDIT_DOWNLOAD";
-
-/** One failing test observed in a full run. */
-export interface TestFailure {
-  file: string;
-  name: string;
-  job?: string;
-}
-
-/** JSON payload written by a failing test or package invocation. */
-export interface SelectionAuditRecord {
-  kind: "test-failures" | "package-failures";
-  job?: string;
-  /** The workflow step that wrote the record (`GITHUB_ACTION`), when known. */
-  step?: string;
-  tests?: TestFailure[];
-  packages?: PackageTaskFailure[];
-}
 
 /** Collected failures across all full-run artifacts. */
 export interface AuditFailures {
@@ -71,79 +56,13 @@ export interface AuditFailures {
    * of that job wrote one; a producer without step-named records is absent.
    */
   producerSteps?: Record<string, number>;
+  /** Failures the producers recorded without being able to name them; each keeps the evidence incomplete. */
+  recordedGaps: string[];
 }
-
-type Env = Record<string, string | undefined>;
 
 /** Code-point ordering so sorted listings never depend on the host locale. */
 const compareText = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
-
-/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
-export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
-  const clean = { ...env };
-  delete clean[AUDIT_RESULTS_ENV];
-  delete clean[FAILED_JOBS_ENV];
-  delete clean[DOWNLOAD_ENV];
-  delete clean[AUDIT_PRODUCER_ENV];
-  return clean;
-}
-
-/** Normalize a repository-relative test path (forward slashes, no leading `./`). */
-export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-function writeRecord(
-  dir: string,
-  prefix: string,
-  record: SelectionAuditRecord,
-): void {
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${prefix}-${crypto.randomUUID()}.json`);
-  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
-}
-
-/**
- * Extract failing tests from a JUnit XML report and write them for the
- * selection audit. No-op when `JIG_SELECTION_AUDIT_RESULTS` is unset or empty.
- * Best-effort: never changes the caller's exit status.
- */
-export function recordTestFailures(
-  junitPath: string,
-  env: Env = process.env,
-): void {
-  const dir = env[AUDIT_RESULTS_ENV]?.trim();
-  if (!dir) return;
-  try {
-    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
-    const job =
-      env[AUDIT_PRODUCER_ENV] ||
-      env.JIG_NIGHTLY_JOB ||
-      env.GITHUB_JOB ||
-      undefined;
-    const seen = new Set<string>();
-    const tests: TestFailure[] = [];
-    for (const outcome of outcomes(report)) {
-      if (outcome.result !== "failed") continue;
-      const file = normalizePath(outcome.file);
-      const key = `${file}\0${outcome.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
-    }
-    if (!tests.length) return;
-    const step = env.GITHUB_ACTION || undefined;
-    writeRecord(dir, "test-failures", {
-      kind: "test-failures",
-      ...(job ? { job } : {}),
-      ...(step ? { step } : {}),
-      tests,
-    });
-  } catch (error) {
-    swallow(error, "selection-audit: could not record test failures");
-  }
-}
 
 const isTestFailure = (value: unknown): value is TestFailure =>
   isRecord(value) &&
@@ -158,16 +77,26 @@ const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
   typeof value.rule === "string" &&
   typeof value.problem === "string";
 
+const isTextList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isEnvelope = (value: Record<string, unknown>): boolean =>
+  (value.step === undefined || typeof value.step === "string") &&
+  (value.gaps === undefined || isTextList(value.gaps));
+
+const isListOf = (
+  list: unknown,
+  isEntry: (item: unknown) => boolean,
+): boolean => Array.isArray(list) && list.every(isEntry);
+
 function isAuditRecord(value: unknown): value is SelectionAuditRecord {
-  if (!isRecord(value)) return false;
-  if (value.step !== undefined && typeof value.step !== "string") return false;
+  if (!isRecord(value) || !isEnvelope(value)) return false;
   if (value.kind === "test-failures")
-    return Array.isArray(value.tests) && value.tests.every(isTestFailure);
-  if (value.kind === "package-failures")
-    return (
-      Array.isArray(value.packages) && value.packages.every(isPackageFailure)
-    );
-  return false;
+    return isListOf(value.tests, isTestFailure);
+  return (
+    value.kind === "package-failures" &&
+    isListOf(value.packages, isPackageFailure)
+  );
 }
 
 /** Producer jobs seen in readable records, and the steps of each that wrote one. */
@@ -214,12 +143,26 @@ function mergePackages(
   }
 }
 
+/** A record's unnameable failures, credited to the job that wrote them. */
+function mergeGaps(
+  parsed: SelectionAuditRecord,
+  producers: Producers,
+  recordedGaps: Set<string>,
+): void {
+  if (!parsed.gaps?.length) return;
+  addProducer(producers, parsed.job, parsed.step);
+  for (const gap of parsed.gaps)
+    recordedGaps.add(parsed.job ? `${parsed.job}: ${gap}` : gap);
+}
+
 function mergeAuditRecord(
   parsed: SelectionAuditRecord,
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
+  mergeGaps(parsed, producers, recordedGaps);
   // A record's kind decides which list it carries: a test record's stray
   // `packages` (or the reverse) would credit the envelope job as a producer
   // beside the job each test names.
@@ -239,6 +182,7 @@ function readAuditDir(
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
   if (!existsSync(dir)) return;
   const files = readdirSync(dir)
@@ -248,7 +192,13 @@ function readAuditDir(
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (isAuditRecord(parsed))
-        mergeAuditRecord(parsed, testsByKey, pkgsByKey, producers);
+        mergeAuditRecord(
+          parsed,
+          testsByKey,
+          pkgsByKey,
+          producers,
+          recordedGaps,
+        );
       else unreadable.push(name);
     } catch {
       unreadable.push(name);
@@ -267,11 +217,19 @@ function readNightlyFailures(
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
   const nightly = readNightlyResults(dir);
   unreadable.push(...nightly.unreadable);
   for (const result of nightly.results) {
     if (result.newFailures.length > 0) addProducer(producers, result.job);
+    // A failure the nightly classifier could not explain (a test file that
+    // failed to load, an abnormal exit) is evidence beyond the failures it
+    // names: the named ones never account for the whole run.
+    if (result.detail) {
+      addProducer(producers, result.job);
+      recordedGaps.add(`${result.job}: ${inlineCode(result.detail)}`);
+    }
     for (const failure of result.newFailures) {
       const file = normalizePath(failure.file);
       const key = `${file}\0${failure.name}`;
@@ -281,7 +239,14 @@ function readNightlyFailures(
   }
   const nested = join(dir, "selection-audit");
   if (existsSync(nested))
-    readAuditDir(nested, testsByKey, pkgsByKey, unreadable, producers);
+    readAuditDir(
+      nested,
+      testsByKey,
+      pkgsByKey,
+      unreadable,
+      producers,
+      recordedGaps,
+    );
 }
 
 export function readAuditFailures(dirs: {
@@ -292,9 +257,17 @@ export function readAuditFailures(dirs: {
   const pkgsByKey = new Map<string, PackageTaskFailure>();
   const unreadable: string[] = [];
   const producers: Producers = { jobs: new Set(), steps: new Map() };
+  const recordedGaps = new Set<string>();
 
   if (dirs.auditDir)
-    readAuditDir(dirs.auditDir, testsByKey, pkgsByKey, unreadable, producers);
+    readAuditDir(
+      dirs.auditDir,
+      testsByKey,
+      pkgsByKey,
+      unreadable,
+      producers,
+      recordedGaps,
+    );
   if (dirs.nightlyDir && existsSync(dirs.nightlyDir))
     readNightlyFailures(
       dirs.nightlyDir,
@@ -302,6 +275,7 @@ export function readAuditFailures(dirs: {
       pkgsByKey,
       unreadable,
       producers,
+      recordedGaps,
     );
 
   return {
@@ -316,6 +290,7 @@ export function readAuditFailures(dirs: {
     producerSteps: Object.fromEntries(
       [...producers.steps].map(([job, steps]) => [job, steps.size]),
     ),
+    recordedGaps: [...recordedGaps].sort(compareText),
   };
 }
 
@@ -330,6 +305,11 @@ export interface FailedProducers {
    * steps ended unsuccessfully: each must have left its own failure record.
    */
   failedSteps?: Record<string, number>;
+  /**
+   * Failed producers whose listing holds no steps in the attempt read: they
+   * never started, so no record of theirs can come from that attempt.
+   */
+  neverStarted?: string[];
 }
 
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
@@ -341,12 +321,64 @@ export const MAIN_PRODUCER_STEP = "Upload selection-audit failure records";
 export const NIGHTLY_PRODUCER_STEP =
   "Keep this job's test results for the report";
 
+/** A concrete job name matches a configured template's literal ends. */
+function jobNameMatcher(template: string): (name: string) => boolean {
+  const first = template.indexOf("${{");
+  if (first < 0) return (name) => name === template;
+  const last = template.lastIndexOf("}}") + 2;
+  const prefix = template.slice(0, first);
+  const suffix = template.slice(last);
+  return (name) =>
+    name.length >= prefix.length + suffix.length &&
+    name.startsWith(prefix) &&
+    name.endsWith(suffix);
+}
+
+/**
+ * Match the job names a workflow configures to run `producerStep`, or
+ * undefined when the workflow cannot be read. A failed job whose step list
+ * ends before its upload step is still a producer by its configured name.
+ */
+export function configuredProducerJob(
+  workflowPath: string,
+  producerStep: string,
+): ((name: string) => boolean) | undefined {
+  try {
+    const workflow: unknown = loadYaml(readFileSync(workflowPath, "utf8"));
+    if (!isRecord(workflow) || !isRecord(workflow.jobs)) return undefined;
+    const matchers: Array<(name: string) => boolean> = [];
+    for (const job of Object.values(workflow.jobs)) {
+      if (!isRecord(job) || typeof job.name !== "string") continue;
+      if (!Array.isArray(job.steps)) continue;
+      if (
+        job.steps.some((step) => isRecord(step) && step.name === producerStep)
+      )
+        matchers.push(jobNameMatcher(job.name));
+    }
+    return matchers.length
+      ? (name) => matchers.some((matches) => matches(name))
+      : undefined;
+  } catch (error) {
+    swallow(error, `${workflowPath} is unreadable; producer jobs are unknown`);
+    return undefined;
+  }
+}
+
 function isProducerJob(
   job: Record<string, unknown>,
   producerStep: string,
+  configuredProducer?: (name: string) => boolean,
 ): boolean {
   if (!Array.isArray(job.steps)) return true;
-  return job.steps.some((step) => isRecord(step) && step.name === producerStep);
+  // A failed job with no steps never started (the runner was lost), so its
+  // tests never ran: it is a producer that left no record, not an aggregate job.
+  if (job.steps.length === 0) return true;
+  if (job.steps.some((step) => isRecord(step) && step.name === producerStep))
+    return true;
+  // A listing that ends before the upload step still names a configured
+  // producer by its configured job name. Without that configuration, treat
+  // the job as a producer rather than drop a producer's missing records.
+  return configuredProducer ? configuredProducer(String(job.name)) : true;
 }
 
 /** How many of a listed job's steps ended unsuccessfully, when it lists them. */
@@ -360,12 +392,29 @@ function unsuccessfulSteps(job: Record<string, unknown>): number | undefined {
   ).length;
 }
 
+/** Whether a listed job completed unsuccessfully and, where the workflow names one, runs its record step. */
+function isFailedProducer(
+  job: Record<string, unknown>,
+  producerStep: string | undefined,
+  configuredProducer?: (name: string) => boolean,
+): boolean {
+  return (
+    job.status === "completed" &&
+    typeof job.conclusion === "string" &&
+    !PASSING_CONCLUSIONS.has(job.conclusion) &&
+    (producerStep === undefined ||
+      isProducerJob(job, producerStep, configuredProducer))
+  );
+}
+
 /**
  * Read the failed producer jobs of a workflow run from its job listing. Every
  * failed matrix leg is its own producer named by its job name, so a lost
  * artifact from one leg cannot be counted as verified by another leg's records.
- * Only jobs that run the workflow's failure-record step are producers; an
- * aggregate required job or reporting job fails without ever writing records.
+ * Jobs that run the workflow's failure-record step are producers, and so are
+ * jobs the workflow configures to run it when the listing's steps end before
+ * it; an aggregate required job or reporting job fails without ever writing
+ * records.
  */
 export function failedProducersFromRun(
   repo: string,
@@ -374,6 +423,7 @@ export function failedProducersFromRun(
   api: GhTransport,
   deadlineMs = 30_000,
   producerStep?: string,
+  configuredProducer?: (name: string) => boolean,
 ): FailedProducers {
   const path = attempt
     ? `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
@@ -389,23 +439,24 @@ export function failedProducersFromRun(
   if (!listed.ok) return { names: [], complete: false, reason: listed.reason };
   const names = new Set<string>();
   const failedSteps: Record<string, number> = {};
-  for (const job of listed.jobs) {
-    if (
-      job.status === "completed" &&
-      typeof job.conclusion === "string" &&
-      !PASSING_CONCLUSIONS.has(job.conclusion) &&
-      (producerStep === undefined || isProducerJob(job, producerStep))
-    ) {
-      const name = job.name as string;
-      names.add(name);
-      const steps = unsuccessfulSteps(job);
-      if (steps !== undefined) failedSteps[name] = steps;
-    }
+  const neverStarted = new Set<string>();
+  for (const job of listed.jobs.filter((j) =>
+    isFailedProducer(j, producerStep, configuredProducer),
+  )) {
+    const name = job.name as string;
+    names.add(name);
+    const steps = unsuccessfulSteps(job);
+    if (steps !== undefined) failedSteps[name] = steps;
+    if (Array.isArray(job.steps) && job.steps.length === 0)
+      neverStarted.add(name);
   }
   return {
     names: [...names].sort(compareText),
     complete: true,
     ...(Object.keys(failedSteps).length ? { failedSteps } : {}),
+    ...(neverStarted.size
+      ? { neverStarted: [...neverStarted].sort(compareText) }
+      : {}),
   };
 }
 
@@ -413,21 +464,31 @@ export function failedProducersFromRun(
  * Why a run's failure records do not cover its failed producers: a failed job
  * with no readable record, or one that ran more than one recording step (the
  * checks leg runs the gate set and the website's tests) whose failed steps
- * outnumber the steps that left a record. Empty when the evidence is complete.
+ * outnumber the steps that left a record, or a failure a producer recorded
+ * without being able to name it. Empty when the evidence is complete.
  */
 export function producerEvidenceGaps(
   failures: AuditFailures,
   failed: FailedProducers,
   context = "",
 ): string[] {
+  const gaps = failures.recordedGaps.map(
+    (gap) => `${context}failure the records could not name: ${gap}`,
+  );
   if (!failed.complete)
     return [
+      ...gaps,
       `${context}failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
     ];
-  const gaps: string[] = [];
   for (const name of failed.names) {
     if (!failures.producers.includes(name)) {
       gaps.push(`failed job ${name} produced no failure records`);
+      continue;
+    }
+    if (failed.neverStarted?.includes(name)) {
+      gaps.push(
+        `failed job ${name} never started in this attempt, so a failure record under its name is from an earlier one`,
+      );
       continue;
     }
     const recorded = failures.producerSteps?.[name];

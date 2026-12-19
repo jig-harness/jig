@@ -40,7 +40,14 @@ const finding = (
   problem: string,
   remedy: string,
   file?: string,
-): Finding => ({ rule, problem, remedy, ...(file ? { file } : {}) });
+  key?: EvidenceKey,
+): Finding => ({
+  rule,
+  problem,
+  remedy,
+  ...(file ? { file } : {}),
+  ...(key ? { package: key.package, task: key.task } : {}),
+});
 
 /** Obligations the base had that the candidate dropped without a replacement or a reason. */
 function removedProblems(
@@ -259,6 +266,8 @@ function recordProblems(
         "evidence-missing",
         `${id} left no evidence`,
         "run the task through the package check; every required task must complete",
+        undefined,
+        key,
       ),
     ];
   const found: Finding[] = [];
@@ -268,6 +277,8 @@ function recordProblems(
         "evidence-stale",
         `${id} was made from other inputs than the current ones`,
         "rerun the task on the current inputs",
+        undefined,
+        key,
       ),
     );
   if (record.status !== "passed")
@@ -276,6 +287,8 @@ function recordProblems(
         "evidence-failed",
         `${id} reported ${record.status}`,
         "fix the failure and rerun",
+        undefined,
+        key,
       ),
     );
   if (record.cases <= 0 || record.skipped > 0)
@@ -284,6 +297,8 @@ function recordProblems(
         "evidence-empty",
         `${id} ran ${record.cases} case(s) and skipped ${record.skipped}; zero or skipped cases are not a pass`,
         "make the task run every case it owes",
+        undefined,
+        key,
       ),
     );
   return found;
@@ -309,6 +324,8 @@ function replayProblems(
           "obligation-not-replayed",
           `${keyId(key)} did not replay obligation ${o.id}`,
           "add a replay suite named for the obligation id",
+          undefined,
+          key,
         ),
       ),
     ...owed
@@ -318,6 +335,8 @@ function replayProblems(
           "obligation-handler-not-reached",
           `the replay suite of obligation ${o.id} in ${key.package} does not import ${o.handler}`,
           "import the handler in the replay test file that runs the obligation's suite",
+          undefined,
+          key,
         ),
       ),
   ];
@@ -338,6 +357,8 @@ function outputProblems(
       "build-output-changed",
       `${keyId(key)} recorded ${record.outputDigest ?? "no output digest"} and dist/ holds ${now ?? "nothing"} now`,
       "rebuild; the artifact the install test and a release use must be the one the build recorded",
+      undefined,
+      key,
     ),
   ];
 }
@@ -363,6 +384,8 @@ export function reconcile(input: ReconcileInput): Finding[] {
             "evidence-not-selected",
             `${keyId(key)} is required by this change but the runner did not select it`,
             "declare the task in turbo.json and the script in the package",
+            undefined,
+            key,
           ),
         ];
     return [

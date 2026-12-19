@@ -61,7 +61,7 @@ import {
 } from "./credential-command.ts";
 import { credentialEnvNames } from "./credential-env.ts";
 import { defaultRouteRefusal } from "./provider-default-route.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../duration.ts";
 import type { MachineAccount } from "./config.ts";
 import {
   type Checked,

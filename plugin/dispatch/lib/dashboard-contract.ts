@@ -25,8 +25,6 @@ import type {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type { UsageWindowDisplay } from "../../shared/machine-file/usage-display.ts";
 import type { NeedAct } from "../../shared/acts.ts";
-import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
-import type { DispatchCost } from "./capacity-state.ts";
 import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
 import type {
   HostCapacity,
@@ -50,26 +48,17 @@ export type * from "./line-evidence-contract.ts";
 export type {
   ActivityInterval,
   ActivityIntervalKind,
-  AnswerSubmissionState,
   DashboardHealthSummary,
   DependencyHoldRef,
   EvidenceGap,
   EvidenceGapKind,
-  HealthDailyBucket,
-  HostHealthCapacity,
   HostHealthResources,
-  HostHealthSummary,
-  InboxActorMetadata,
   InboxDecisionMetadata,
-  InboxReceiver,
-  InboxReceiptStatus,
-  InboxSubmissionStatus,
   IssuePriority,
   LineSummaryCounts,
   MergeRankingEvidence,
   RoundEvidence,
   SharedFileRecheckHint,
-  StationReceiptState,
   WorkChangeArea,
   WorkEvidence,
 } from "./dashboard-relay-contract.ts";
@@ -952,17 +941,3 @@ export interface DashboardConcurrencyHours {
    */
   complete: boolean;
 }
-
-/** The longest hourly series a read carries: a week of buckets. */
-export const MAX_CONCURRENCY_BUCKETS = 168;
-
-/** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
-export type DashboardCapacity = Pick<
-  CapacitySnapshot,
-  "schema" | "generatedAt" | "window" | "stages" | "workers" | "unread"
-> & {
-  /** Costs read from pass-usage rows for counted dispatch launches. */
-  dispatchCost?: DispatchCost;
-  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
-  concurrencyHours?: DashboardConcurrencyHours;
-};

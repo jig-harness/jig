@@ -18,6 +18,10 @@ import {
   priorityName,
   priorityNumber,
 } from "../scripts/lib/tracker/facets/values.ts";
+import {
+  NAMED_FACETS,
+  PRIORITY_NUMBERS,
+} from "../../../shared/records/steward-record-shapes.ts";
 import { knownAdapters } from "../scripts/lib/tracker/index.ts";
 import { FACETS, type Facet } from "../scripts/lib/tracker/port.ts";
 
@@ -95,6 +99,18 @@ describe("the priorities", () => {
     expect(priorityName(NO_PRIORITY.number)).toBeNull();
     expect(PRIORITY_NAMES.map((p) => PRIORITIES[p].number)).toEqual([
       1, 2, 3, 4,
+    ]);
+  });
+
+  it("is the list of numbers a steward facet record carries", () => {
+    expect(Object.values(PRIORITIES).map((p) => p.number)).toEqual([
+      ...PRIORITY_NUMBERS,
+    ]);
+  });
+
+  it("leaves the other facets to the steward's named facets", () => {
+    expect(Object.keys(FACET_TABLE).filter((f) => f !== "priority")).toEqual([
+      ...NAMED_FACETS,
     ]);
   });
 });

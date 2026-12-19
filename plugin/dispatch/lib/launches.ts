@@ -73,9 +73,9 @@ import {
   readRefusal,
   type RefusedMember,
   waitsOf,
-} from "./pickup-refusal.ts";
+} from "../../shared/pickup-refusal.ts";
 export type { PickupRefusal, RefusedMember };
-import type { WaitFor } from "./wait-for.ts";
+import type { WaitFor } from "../../shared/pickup-wait-for.ts";
 import * as startups from "./session-startup.ts";
 import type { SignInPhrase } from "../../shared/sign-in-phrase.ts";
 import type { Database } from "bun:sqlite";

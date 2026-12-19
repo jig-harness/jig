@@ -38,6 +38,8 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [typebox-blueprint.md](typebox-blueprint.md) | Complete portable TypeBox schema definitions ready for `packages/protocol` (design-only; adds no dependency) |
 | `schemas/*.schema.json` | Complete strict Draft 2020-12 JSON Schemas derived 1-to-1 from the blueprint |
 | `fixtures/accepted/` and `fixtures/rejected/` | Concrete valid and hostile message fixtures checked against `schemas/*.schema.json` and `traces.md` by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) |
+| [page-admission-cases.json](page-admission-cases.json) | Regression cases for [review page admission](ordering-and-recovery.md#review-page-admission), each decided at `effect.reserve` and again at `effect.consume` by the [reference model](../../tools/design/hub-page-admission.ts) |
+| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): every contract input above except this map and the set itself, with its digest and the recorded deferrals, conflicts and regressions, checked by the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
 
 ## Four-listener topology
 
@@ -592,6 +594,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `proposal-mismatch` | `409` | Re-check local artifacts | No | `effect.consume` for a patch publication lacks a matching durable `work.result` proposal (`attempt` + `patchDigest`) (`host`, `effect.*`) |
 | `exclusivity-held` | `409` | Wait / reconcile | No | Source branch or shared tracker item is locked by an active attempt or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect (`host`, `effect.*`) |
 | `already-consumed` | `409` | Query `effect.status` only | No | `effect.consume` or `effect.abandon` called for a reservation already consumed; replay never reissues usable admission (`host`) |
+| `reservation-expired` | `409` | Reserve again under a new `idempotencyKey` | No | `effect.consume` called for a reservation still `reserved` whose 60-second unconsumed expiry has passed (Hub clock at or after its `expiresAtMs`); it was never consumed and admits nothing (`host`) |
 | `reconciliation-proof-invalid` | `409` | Re-sign once against live Hub tip (burn race) or escalate via `effect.escalate`; for a refused `reviewPageResult`, send `launch-exited` again under a new key with a matching result or none | No | `effect.reconcile` lacks valid typed `appliedProof`, `refusalProof`, or verifiable burn/fence proof, or its `launch-exited` carries a `reviewPageResult` that does not match the launch's page, names no page or comes with a non-zero exit (`host`) |
 | `scan-boundary-expired` | `409` | Request new scan boundary | No | Hub-issued `scanBoundaryId` for `intake.inventory` expired or was invalidated (`host`) |
 | `host-conflict` | `409` | No | No | Enrollment redemption collides with an existing host of a different owner or mode (`host`) |

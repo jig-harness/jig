@@ -18,7 +18,7 @@ import type { SessionsReport } from "../runtime/port.ts";
 import type { DetachedCheckout, LaunchOutcome } from "../types.ts";
 import { holding } from "../holding.ts";
 import { joinedTo, stuckWhy } from "../stuck-launches.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { ApplyState } from "./launch.ts";
 import { currentMs } from "../../../shared/time.ts";
 

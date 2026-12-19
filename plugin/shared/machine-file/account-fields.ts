@@ -5,7 +5,7 @@ import { accountStages, type ServedStage } from "./stages.ts";
 import { accountEscalation } from "./escalation.ts";
 import { accountStageCaps, type StageCaps } from "./stage-caps.ts";
 import { accountTiers, type Tier } from "./tiers.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../duration.ts";
 import { type Checked, invalid, text } from "./values.ts";
 
 /** `accounts[i].name`: letters, digits, dot, dash or underscore. */

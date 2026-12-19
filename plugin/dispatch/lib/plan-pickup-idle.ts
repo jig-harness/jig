@@ -2,7 +2,7 @@
 import { isoFromMs } from "../../shared/time.ts";
 import { endedHow } from "./actions/pickup-hold.ts";
 import { type Carriage, readCarriage } from "./carried-pr.ts";
-import { minutes } from "../../shared/machine-file/duration.ts";
+import { minutes } from "../../shared/duration.ts";
 import type { Holding } from "./holding.ts";
 import { pickupNotice } from "./notices.ts";
 import { latestPickupFor, pickupsOf } from "./pickup-host-fault.ts";

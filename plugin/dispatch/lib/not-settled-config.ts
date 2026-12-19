@@ -11,7 +11,7 @@
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { duration } from "../../shared/machine-file/duration.ts";
+import { duration } from "../../shared/duration.ts";
 import {
   type Checked,
   count,

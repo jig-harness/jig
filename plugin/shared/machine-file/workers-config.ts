@@ -7,7 +7,7 @@ import { harnessNamed } from "../agent-harness/index.ts";
 import { isMapping } from "../config-layers.ts";
 import { ok } from "../outcome.ts";
 import { MODEL_TOKEN_PATTERN } from "./routing-tokens.ts";
-import { duration, optionalDuration } from "./duration.ts";
+import { duration, optionalDuration } from "../duration.ts";
 import type { MachineAccount } from "./config.ts";
 import {
   type Checked,

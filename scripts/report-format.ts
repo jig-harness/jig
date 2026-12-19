@@ -1,6 +1,7 @@
 // Scope: Markdown formatting shared by the nightly report and the selection
 // audit report: code spans, table cells, list caps and GitHub's body limit,
 // so the two reports cannot drift.
+import { inlineCode } from "../lib/inline-code.ts";
 
 /** How many items one list shows before it says how many more there are. */
 export const LIST_LIMIT = 40;
@@ -14,14 +15,9 @@ export const NAME_LIMIT = 300;
 /** Text as one Markdown code span, whatever it holds: one line, at most NAME_LIMIT characters, fenced by more backticks than any run in it. */
 export function code(text: string): string {
   const all = text.replace(/\s+/g, " ").trim();
-  const flat = all.length > NAME_LIMIT ? `${all.slice(0, NAME_LIMIT)}...` : all;
-  const longest = Math.max(
-    0,
-    ...(flat.match(/`+/g) ?? []).map((r) => r.length),
+  return inlineCode(
+    all.length > NAME_LIMIT ? `${all.slice(0, NAME_LIMIT)}...` : all,
   );
-  const fence = "`".repeat(longest + 1);
-  const pad = flat.startsWith("`") || flat.endsWith("`") ? " " : "";
-  return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
 /** One table cell: pipes escaped and newlines flattened. */
