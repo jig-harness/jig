@@ -10,6 +10,7 @@ import { hello, NOW } from "./fixtures.ts";
 import {
   FakeGitHub,
   issue,
+  locks,
   newCredential,
   question,
   REPO,
@@ -337,7 +338,7 @@ test("an uncertain write is restored on the next page and blocks another send", 
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
     present: () => true,
-    locks: undefined,
+    locks: locks(),
     storage: fixture.storage,
   });
   next.bind(hello);
@@ -365,7 +366,7 @@ test("an uncertain dispatch also survives a reload and blocks another send", asy
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
     present: () => true,
-    locks: undefined,
+    locks: locks(),
     storage: fixture.storage,
   });
   next.bind(hello);
@@ -382,7 +383,7 @@ test("saved uncertain writes merge across tabs and people", async () => {
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
     present: () => true,
-    locks: undefined,
+    locks: locks(),
     storage,
   };
   const analyst = new PersonalWrites(viewer, vault, page);
@@ -429,7 +430,7 @@ test("an open tab sees another tab's uncertain write before it sends", async () 
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
     present: () => true,
-    locks: undefined,
+    locks: locks(),
     storage,
   });
   other.bind(hello);
@@ -445,17 +446,34 @@ test("an open tab sees another tab's uncertain write before it sends", async () 
 });
 
 test("a second tab cannot send the same answer at the same time", async () => {
-  const locks = {
-    request: async (
-      _name: string,
-      _options: LockOptions,
-      work: (lock: Lock | null) => Promise<void>,
-    ) => work(null),
-  } as unknown as LockManager;
-  const { writes, github } = await writesFixture({ locks });
+  const { writes, github } = await writesFixture({ locks: locks(false) });
   const prepared = await writes.prepareAnswer(question, wait, signal);
   expect(await refusal(writes.send(prepared, signal))).toContain("Another tab");
   expect(github.writes).toEqual([]);
+});
+
+test("a browser that cannot keep its tabs apart sends nothing", async () => {
+  const { writes, github } = await writesFixture({ locks: undefined });
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "cannot keep two tabs from sending",
+  );
+  expect(github.writes).toEqual([]);
+});
+
+test("the saved recovery record never holds the person's choice", async () => {
+  const { writes, github, storage } = await writesFixture();
+  const { options } = question.decision?.framing.call ?? { options: [] };
+  const chosen = options.find(({ id }) => id === include.optionId)?.name;
+  if (!chosen) throw new Error("Option unavailable");
+  const prepared = await writes.prepareAnswer(question, include, signal);
+  expect(prepared.write).toContain(chosen);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  const saved = storage.entries.get("jig-relay-outcomes");
+  expect(saved).toContain("jig-send-answer");
+  expect(saved).not.toContain(chosen);
+  expect(saved).not.toContain(include.note);
 });
 
 test("dispatch is one assignment in the tracker", async () => {

@@ -28,19 +28,15 @@ import {
   type ScopeStore,
   withScope,
 } from "./storage-scope.ts";
-import { wallNow } from "./wall-time.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 const PAGES_MAX = 10;
 const PENDING_KEY = "jig-relay-pending-token";
-/** Without Web Locks, an issuance older than this has settled at the Hub. */
-const PENDING_ABANDONED_MS = 30_000;
 
 interface PendingEntry {
   readonly clientCorrelationId: string;
-  readonly at: number;
 }
 
 const STORE: ScopeStore<PendingEntry> = { version: 2, readItem: readItem };
@@ -48,9 +44,8 @@ const STORE: ScopeStore<PendingEntry> = { version: 2, readItem: readItem };
 function readItem(value: unknown): PendingEntry | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const read = value as Record<string, unknown>;
-  return typeof read.clientCorrelationId === "string" &&
-    typeof read.at === "number"
-    ? { clientCorrelationId: read.clientCorrelationId, at: read.at }
+  return typeof read.clientCorrelationId === "string"
+    ? { clientCorrelationId: read.clientCorrelationId }
     : undefined;
 }
 
@@ -209,10 +204,7 @@ export class CommandTokens {
   }
 
   #addPending(id: string): void {
-    const entries = this.#pending();
-    if (entries.some((entry) => entry.clientCorrelationId === id)) return;
-    entries.push({ clientCorrelationId: id, at: wallNow() });
-    this.#savePending(entries);
+    this.#savePending([...this.#pending(), { clientCorrelationId: id }]);
   }
 
   #removePending(id: string): void {
@@ -225,13 +217,6 @@ export class CommandTokens {
     return this.#pending().some(
       (entry) => entry.clientCorrelationId === clientCorrelationId,
     );
-  }
-
-  async #withIssueLock<T>(id: string, work: () => Promise<T>): Promise<T> {
-    const locks = this.#locks;
-    return locks
-      ? await locks.request(`jig-relay-token-issue/${id}`, () => work())
-      : await work();
   }
 
   /** Revokes the tokens earlier visits' lost answers left, when the Hub lists them. */
@@ -263,14 +248,8 @@ export class CommandTokens {
     tokenId: string,
     signal: AbortSignal,
   ): Promise<boolean> {
-    const locks = this.#locks;
-    if (!locks) {
-      if (wallNow() - entry.at <= PENDING_ABANDONED_MS) return false;
-      await this.#revoke(tokenId, signal);
-      return true;
-    }
     let revoked = false;
-    await locks.request(
+    await this.#locks?.request(
       `jig-relay-token-issue/${entry.clientCorrelationId}`,
       { ifAvailable: true },
       async (lock) => {
@@ -291,9 +270,17 @@ export class CommandTokens {
       this.#access.value === "operate" ? [...READS, "work.operate"] : READS;
     const clientCorrelationId = `relay-${randomHex(16)}`;
     this.#addPending(clientCorrelationId);
+    const locks = this.#locks;
+    // Read back, as a browser may drop the write without an error.
+    if (!locks || !this.#isPending({ clientCorrelationId })) {
+      this.#removePending(clientCorrelationId);
+      this.#notice =
+        "This browser cannot keep what is needed to revoke a lost token. Nothing was made.";
+      return;
+    }
     try {
-      const issued = await this.#withIssueLock(
-        clientCorrelationId,
+      const issued = await locks.request(
+        `jig-relay-token-issue/${clientCorrelationId}`,
         async () => {
           const reply = await this.#viewer.change(
             "viewer.token.issue",

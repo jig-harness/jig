@@ -69,7 +69,7 @@ interface AnswerRecovery extends RecoveryBase {
   readonly kind: "answer";
   readonly inboxId: string;
   readonly sinceMs: number;
-  /** The hidden answer record, without the visible answer or its note. */
+  /** The hidden record up to the choice: its key, writer and time find it again. */
   readonly record: string;
 }
 interface DispatchRecovery extends RecoveryBase {
@@ -101,7 +101,7 @@ export interface PreparedDispatch extends Prepared {
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
 const RECORD_OPEN = "<!-- jig-send-answer\n";
-const RECORD_END = "\n-->";
+const RECORD_CHOICE = ',"choice":';
 const RECORD_MAX = 8_192;
 const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
 
@@ -141,7 +141,7 @@ function isAnswerRecovery(read: Record<string, unknown>): boolean {
     typeof read.sinceMs === "number" &&
     typeof read.record === "string" &&
     read.record.startsWith(RECORD_OPEN) &&
-    read.record.endsWith(RECORD_END) &&
+    !read.record.includes(RECORD_CHOICE) &&
     read.record.length <= RECORD_MAX
   );
 }
@@ -191,8 +191,8 @@ function identityParts(identity: string): [string, string] | undefined {
 function answerRecord(write: string): string | undefined {
   const start = write.indexOf(RECORD_OPEN);
   if (start < 0) return undefined;
-  const end = write.indexOf(RECORD_END, start);
-  return end < 0 ? undefined : write.slice(start, end + RECORD_END.length);
+  const end = write.indexOf(RECORD_CHOICE, start);
+  return end < 0 ? undefined : write.slice(start, end);
 }
 
 function attemptPlace(attempt: PreparedWrite): Place | undefined {
@@ -1011,7 +1011,10 @@ export class PersonalWrites {
   /** One send per subject across this browser's tabs. */
   async #alone(subject: string, work: () => Promise<void>): Promise<void> {
     const { locks } = this.#page;
-    if (!locks) return work();
+    if (!locks)
+      return refuse(
+        "This browser cannot keep two tabs from sending the same thing. Nothing was sent.",
+      );
     await locks.request(
       `jig-relay-send/${subject}`,
       { ifAvailable: true },

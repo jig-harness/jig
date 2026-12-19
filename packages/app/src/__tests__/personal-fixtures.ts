@@ -269,6 +269,21 @@ export const newCredential = {
   cannotMerge: true,
 };
 
+/** Grants every lock at once, as a browser with one tab does. */
+export function locks(free = true): LockManager {
+  return {
+    request: async (
+      _name: string,
+      optionsOrWork: LockOptions | ((lock: Lock | null) => Promise<unknown>),
+      maybeWork?: (lock: Lock | null) => Promise<unknown>,
+    ) => {
+      const work =
+        typeof optionsOrWork === "function" ? optionsOrWork : maybeWork;
+      return await work?.(free ? ({ name: "lock" } as Lock) : null);
+    },
+  } as unknown as LockManager;
+}
+
 /** An open account, a live view and the writes that join them. */
 export async function writesFixture(page: Partial<PageConditions> = {}) {
   const fixture = vaultFixture();
@@ -303,7 +318,7 @@ export async function writesFixture(page: Partial<PageConditions> = {}) {
     address: () => ({ protocol: "https:", hostname: "relay.example" }),
     phone: () => true,
     present: () => true,
-    locks: undefined,
+    locks: locks(),
     storage: fixture.storage,
     ...page,
   });

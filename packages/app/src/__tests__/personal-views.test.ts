@@ -10,6 +10,7 @@ import { NOW, scope, snapshot } from "./fixtures.ts";
 import {
   done,
   issue,
+  locks,
   newCredential,
   question,
   writesFixture,
@@ -41,20 +42,6 @@ async function until(predicate: () => boolean) {
   const deadline = performance.now() + 500;
   while (!predicate() && performance.now() < deadline) await Bun.sleep(1);
   expect(predicate()).toBe(true);
-}
-
-function locks(free: boolean): LockManager {
-  return {
-    request: async (
-      _name: string,
-      optionsOrWork: LockOptions | ((lock: Lock | null) => Promise<unknown>),
-      maybeWork?: (lock: Lock | null) => Promise<unknown>,
-    ) => {
-      const work =
-        typeof optionsOrWork === "function" ? optionsOrWork : maybeWork;
-      return await work?.(free ? ({ name: "lock" } as Lock) : null);
-    },
-  } as unknown as LockManager;
 }
 
 function find(root: HTMLElement, label: string) {
@@ -467,7 +454,7 @@ test("a Hub token lost in transit is found and revoked, never issued again", asy
       },
     },
   });
-  const tokens = new CommandTokens(viewer);
+  const tokens = new CommandTokens(viewer, fixture.storage, locks());
   tokens.update(fixture.state);
   await until(
     () => !!tokens.root.textContent?.includes("No active Hub tokens"),
@@ -720,4 +707,38 @@ test("a token issued while another tab looks for orphans is kept", async () => {
   await until(() => !!issuing.root.textContent?.includes("shown-once"));
   await until(() => !!looking.root.textContent?.includes("56565656"));
   expect(sent).not.toContain("viewer.token.revoke");
+});
+
+test("no Hub token is asked for when a lost answer could not be recovered", async () => {
+  const fixture = await writesFixture();
+  const { viewer, storage } = fixture;
+  const asked: string[] = [];
+  Object.defineProperties(viewer, {
+    tokens: {
+      value: async () => ({
+        items: [],
+        page: snapshot.page,
+        serverTimeMs: NOW,
+      }),
+    },
+    change: { value: async (kind: string) => asked.push(kind) },
+  });
+  // A browser that blocks storage may drop a write without an error.
+  const blocked = {
+    getItem: () => null,
+    setItem: () => undefined,
+    removeItem: () => undefined,
+  };
+  for (const tokens of [
+    new CommandTokens(viewer, blocked, locks()),
+    new CommandTokens(viewer, storage, undefined),
+  ]) {
+    tokens.update(fixture.state);
+    await until(
+      () => !!tokens.root.textContent?.includes("No active Hub tokens"),
+    );
+    submit(tokens.root);
+    await until(() => !!tokens.root.textContent?.includes("Nothing was made"));
+  }
+  expect(asked).toEqual([]);
 });
