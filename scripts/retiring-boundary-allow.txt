@@ -6,29 +6,6 @@
 # and the dispatcher's area deletion removes the check with this list.
 
 # #3651: The machine file's reader (accounts, provider credentials, worker profiles, usage windows) still sits in the dispatcher library. Moving it into plugin/shared/ removes these edges.
-plugin/budget/component.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/budget/component.ts -> plugin/dispatch/lib/usage-display.ts #3651
-plugin/budget/provider-accounts.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/budget/provider-accounts.ts -> plugin/dispatch/lib/usage-windows.ts #3651
-plugin/budget/provider-accounts.ts -> plugin/dispatch/receipts.ts #3651
-plugin/shared/__tests__/budget-provider.test.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/shared/__tests__/budget-provider.test.ts -> plugin/dispatch/lib/provider-account.ts #3651
-plugin/shared/__tests__/budget-provider.test.ts -> plugin/dispatch/lib/usage-windows.ts #3651
-plugin/skills/audit/__tests__/config-schema-provider-profiles.test.ts -> plugin/dispatch/lib/provider-account.ts #3651
-plugin/skills/audit/__tests__/config-schema-worker-profiles.test.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/skills/audit/scripts/lib/machine-layers.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/skills/audit/scripts/lib/machine-layers.ts -> plugin/dispatch/lib/worker-profiles.ts #3651
-plugin/shared/pickup/start-command.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts #3651
-plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts #3651
-plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts #3651
-tools/procedures/grants.ts -> plugin/dispatch/lib/machine-config.ts #3651
-tools/procedures/grants.ts -> plugin/dispatch/lib/machine-values.ts #3651
-tools/procedures/grants.ts -> plugin/dispatch/lib/provider-account.ts #3651
-tools/procedures/grants.ts -> plugin/dispatch/lib/provider-allow.ts #3651
-tools/procedures/grants.ts -> plugin/dispatch/lib/provider-environment.ts #3651
-tools/procedures/judge.ts -> plugin/dispatch/lib/credential-env.ts #3651
-tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
 plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653

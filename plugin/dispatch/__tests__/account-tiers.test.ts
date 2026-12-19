@@ -15,7 +15,7 @@ import {
   pickupTierAccounts,
   servesTier,
   tierRefusal,
-} from "../lib/account-tiers.ts";
+} from "../../shared/machine-file/tiers.ts";
 import { optionalLaunchFields } from "../lib/launch-record-options.ts";
 import {
   type MachineAccount,
@@ -28,7 +28,7 @@ import {
   derivePickupTier,
   tierReader,
 } from "../lib/pickup-tier.ts";
-import { addProviderNeed } from "../lib/provider-allow.ts";
+import { addProviderNeed } from "../lib/provider-need.ts";
 import type { Action, RepoReport } from "../lib/types.ts";
 import { loadCatalogText } from "../../shared/change-areas/change-areas-catalog.ts";
 

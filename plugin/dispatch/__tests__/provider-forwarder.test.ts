@@ -15,7 +15,7 @@ import {
 import { dump } from "../../shared/yaml.ts";
 import { notAdmitted } from "../lib/accounts.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
-import { providerHold } from "../lib/provider-account.ts";
+import { providerHold } from "../../shared/machine-file/provider-account.ts";
 import {
   type ProviderForwarder,
   setRedirectGuardSupport,

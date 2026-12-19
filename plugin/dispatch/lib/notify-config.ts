@@ -37,7 +37,7 @@ import {
   list,
   only,
   text,
-} from "./machine-values.ts";
+} from "../../shared/machine-file/values.ts";
 import { ORCA_CARD } from "./notice-records.ts";
 
 /** A webhook channel the machine file names. */

@@ -5,7 +5,7 @@
  * in two families, is the parser's alone and asserted as such.
  */
 import { expect, test } from "bun:test";
-import { parseMachineConfigText } from "../../../dispatch/lib/machine-config.ts";
+import { parseMachineFileText } from "../../../shared/machine-file/config.ts";
 import { load } from "../../../shared/yaml.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 
@@ -70,7 +70,7 @@ function both(workers: string): { audited: boolean; parsed: boolean } {
         { workers: document.workers },
         { ...schema, fields: [defaultMaxTurns, families, roles] },
       ).length === 0,
-    parsed: parseMachineConfigText(
+    parsed: parseMachineFileText(
       `${ACCOUNTS}\nworkers:\n${workers}`,
       "dispatch.yaml",
     ).ok,

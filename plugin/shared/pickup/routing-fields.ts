@@ -9,10 +9,13 @@ import {
   formatField,
   isMapping,
 } from "../config-layers.ts";
+import {
+  MODEL_TOKEN_PATTERN,
+  TIERS,
+  type Tier,
+} from "../machine-file/routing-tokens.ts";
 
-/** The complexity tiers a route may name, lightest first. */
-export const TIERS = ["simple", "standard", "complex"] as const;
-export type Tier = (typeof TIERS)[number];
+export { MODEL_TOKEN_PATTERN, TIERS, type Tier };
 
 /** The tier names of earlier releases, read as the tier each became. */
 export const LEGACY_TIERS: Readonly<Record<string, Tier>> = {
@@ -42,14 +45,6 @@ export function tierNamed(value: unknown): Tier | undefined {
 
 /** A runtime name, as `routing.models` and `routing.efforts` key it. */
 const RUNTIME_NAME = /^[a-z][a-z0-9_-]*$/;
-/**
- * A model name a runtime takes: one token that is safe as an argv operand and
- * in a driver log. Kept here so every routing and pass-model entry point
- * applies the same boundary.
- */
-export const MODEL_TOKEN_PATTERN =
-  /^(?!-)[^\p{Cc}\p{Cs}\p{Bidi_Control}\s,;=]+$/u;
-
 /** A declared model name, which need not itself be an argv operand. */
 const DECLARATION_TOKEN_PATTERN = /^[^\p{Cs}\s,;=\0]+$/u;
 

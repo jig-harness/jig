@@ -22,7 +22,8 @@ import type { CanonicalState, PoolQuery } from "../../shared/tracker/port.ts";
 import { unknownKeys } from "../../shared/unknown-keys.ts";
 import { duration } from "./machine-config.ts";
 import { parseOverlap } from "./overlap-config.ts";
-import { allowedProviders } from "./provider-allow.ts";
+import { allowedProviders } from "../../shared/machine-file/provider-allow.ts";
+import { DISPATCH_KEYS as KEYS } from "../../shared/tracker/pickup-section.ts";
 import { redriveSection } from "./redrive-config.ts";
 import {
   DEFAULT_REVIEWER_FAILURES_BEFORE_ESCALATION,
@@ -52,37 +53,6 @@ const DEFAULT_NOTICES_LINGER_MS = 3_600_000;
 const DEFAULT_RENOTIFY_AFTER_MS = 24 * 3_600_000;
 /** `followup_stale_after`'s default: a day. */
 const DEFAULT_FOLLOWUP_STALE_AFTER_MS = 24 * 3_600_000;
-const KEYS = [
-  "identity",
-  "person",
-  "states",
-  "followup_command",
-  "stalled_after",
-  "stalled_scope",
-  "stalled_relaunch",
-  "red_base_failures",
-  "red_base_window",
-  "red_base_resume_at",
-  "missing_priority",
-  "blocked_after",
-  "drive_rounds_flat",
-  "reviewer_failures_before_escalation",
-  "pickup_within",
-  "pickup_deadline",
-  "followup_within",
-  "followup_stale_after",
-  "followup_routine",
-  "notices_linger",
-  "notices_branch",
-  "renotify_after",
-  "labels",
-  "adopt",
-  "pool",
-  "epic_width",
-  "overlap",
-  "redrive",
-  "allowed_providers",
-];
 function rounds(value: unknown): Checked<number> {
   if (value === undefined || value === null) return ok(DEFAULT_ROUNDS_FLAT);
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)

@@ -11,7 +11,7 @@ import {
   readServedPickups,
   type ServedOptions,
 } from "../lib/sources/served.ts";
-import type { ServedPerson } from "../lib/serve-config.ts";
+import type { ServedPerson } from "../../shared/machine-file/serve-config.ts";
 import { JiraApiError } from "../../shared/tracker/jira/transport.ts";
 import {
   FACTORY,

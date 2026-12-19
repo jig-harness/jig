@@ -28,8 +28,8 @@
  *     park when there are no answers to account for. With any item still
  *     waiting the drive leaves every item parked. A comment the drive
  *     itself writes (one opening with an outcome
- *     token, or carrying a hidden marker other than the record of an answer
- *     `jig send` wrote, `answer-comment.ts`) is never read as an answer, and a
+ *     token, or carrying a hidden marker other than an answer record
+ *     (see `answer-comment.ts`)) is never read as an answer, and a
  *     pull-request comment counts only in the stated `answer <key>:` form:
  *     the drive posts with the operator's own credentials, so a comment that
  *     merely mentions a parked key must not unpark it.

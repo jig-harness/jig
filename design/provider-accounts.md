@@ -34,7 +34,7 @@ its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
 for the built-in harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`) and for the compatible
+(`plugin/shared/machine-file/provider-environment.ts`) and for the compatible
 provider profiles whose launch runs through Jig's per-launch
 redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
 and `openai-responses` on `codex`); a profile whose harness has no
@@ -444,14 +444,14 @@ credential_timeout: 10s
 
 The contract of the command:
 
-- It is an argument list, run without a shell. Jig appends the reference as
+- It is an argument list, run without a shell (on Windows, a `.cmd` or `.bat` shim runs through `cmd`, so use a direct executable to keep that guarantee). Jig appends the reference as
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
 - Its first word is a bare program name, looked up on `PATH`, or an absolute
   path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
   home directory, never the directory the wrapper started in, which can be a
   launch's checkout, with only the absolute entries of its `PATH`, and a bare
   name is resolved to its absolute path on that `PATH` before it starts
-  (`plugin/dispatch/lib/credential-command.ts`), so no program planted in a
+  (`plugin/shared/machine-file/credential-command.ts`), so no program planted in a
   checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables
@@ -461,10 +461,12 @@ The contract of the command:
 - Its standard output is the value. One trailing newline is removed. A value
   that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
-  default). A non-zero exit or an empty value is `unauthorized` for that
-  account: the credential is missing, expired or refused. The account is held
+  default). A non-zero exit or an empty value is `credential-command` for that
+  account: the credential is missing, expired or unusable, and a recognized
+  rate-limit exit is `credential-rate-limited`. The account is held
   with the reason, the dispatcher raises one host need for the account, and an
-  account on another provider keeps launching. A timeout is `unreachable`: the
+  account on another provider keeps launching. Only the provider's own refusal
+  of a resolved credential is the separate `unauthorized` hold. A timeout is `unreachable`: the
   launch waits for the next tick, as for any system that did not answer.
 - Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
   value only in the wrapper's memory, its supervisor's and the pass's

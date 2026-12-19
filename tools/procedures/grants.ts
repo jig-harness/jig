@@ -57,29 +57,29 @@ import {
 import { dirname, join, resolve } from "node:path";
 import {
   type MachineAccount,
-  type MachineConfig,
-  machineConfigPath,
-  readMachineConfig,
-} from "../../plugin/dispatch/lib/machine-config.ts";
+  type MachineFile,
+  machineFilePath,
+  parseMachineFileText,
+} from "../../plugin/shared/machine-file/config.ts";
 import {
   type Checked,
   each,
   invalid,
   only,
   text,
-} from "../../plugin/dispatch/lib/machine-values.ts";
+} from "../../plugin/shared/machine-file/values.ts";
 import {
   type ProviderAccount,
   providerHold,
-} from "../../plugin/dispatch/lib/provider-account.ts";
+} from "../../plugin/shared/machine-file/provider-account.ts";
 import {
   allowedProviders,
   providerRefusal,
-} from "../../plugin/dispatch/lib/provider-allow.ts";
+} from "../../plugin/shared/machine-file/provider-allow.ts";
 import {
   compatibleRoute,
   PROVIDER_PROFILE_HOSTS,
-} from "../../plugin/dispatch/lib/provider-environment.ts";
+} from "../../plugin/shared/machine-file/provider-environment.ts";
 import { isMapping, jigHome } from "../../plugin/shared/config-layers.ts";
 import { errnoCode } from "../../plugin/shared/errors.ts";
 import {
@@ -134,7 +134,7 @@ export function hostSources(
 ): GrantSources {
   return {
     grantsFile: join(jigHome(env), "procedures", "host.yaml"),
-    machineFile: machineConfigPath(env),
+    machineFile: machineFilePath(env),
     now: currentMs,
   };
 }
@@ -167,7 +167,7 @@ export interface Authority {
   /** The digest of where a request goes and what it may cost. */
   binding: string;
   /** How the account's credential is resolved: the machine file this reading saw and the reference it names, never the credential. */
-  credential: { machine: MachineConfig; reference: string };
+  credential: { machine: MachineFile; reference: string };
 }
 
 type Denied<T> = Outcome<T, "denied">;
@@ -603,13 +603,13 @@ function routeOf(
 }
 
 /**
- * The machine file as `readMachineConfig` reads it, when it is one this user
+ * The machine file as `readMachineFile` reads it, when it is one this user
  * alone decides. It may lie in a checkout, as a host's own configuration often
- * does. The owner and mode are examined on a descriptor held over the read,
- * and the path must name that same, unchanged file afterwards, so nothing that
+ * does. The owner and mode are examined on a descriptor held over the read, the
+ * text is read from that descriptor, and the path must name that same, unchanged file afterwards, so nothing that
  * was put in its place in between is believed.
  */
-function ownMachineConfig(file: string): Denied<MachineConfig> {
+function ownMachineConfig(file: string): Denied<MachineFile> {
   const read = attempt(
     "denied",
     `the machine file ${file} cannot be examined`,
@@ -622,20 +622,17 @@ function ownMachineConfig(file: string): Denied<MachineConfig> {
         const unsafe = unsafeFile(fstatSync(fd));
         if (unsafe !== null)
           return denied(`the machine file ${file} ${unsafe}`);
-        const config = readMachineConfig(file);
+        const text = readFileSync(fd, "utf8");
         const after = statSync(file, { bigint: true });
         const same = (
           ["dev", "ino", "uid", "mode", "size", "mtimeNs", "ctimeNs"] as const
         ).every((field) => held[field] === after[field]);
         if (!same)
           return denied(`the machine file ${file} changed while it was read`);
-        if (!config.ok)
-          return denied(
-            `the machine file does not read: ${config.failure.reason}`,
-          );
-        return config.value === null
-          ? denied(`there is no machine file at ${file}`)
-          : ok(config.value);
+        const config = parseMachineFileText(text, file);
+        return config.ok
+          ? ok(config.value)
+          : denied(`the machine file does not read: ${config.failure.reason}`);
       } finally {
         closeSync(fd);
       }
@@ -648,7 +645,7 @@ function ownMachineConfig(file: string): Denied<MachineConfig> {
 function accountOf(
   name: string,
   file: string,
-): Denied<{ machine: MachineConfig; account: MachineAccount }> {
+): Denied<{ machine: MachineFile; account: MachineAccount }> {
   const read = ownMachineConfig(file);
   if (!read.ok) return read;
   const machine = read.value;

@@ -284,7 +284,7 @@ The repository has no decision-rules catalog, so each check below is held
 by the code that implements it, in its own tests:
 
 - **`serve[]` key strictness**: the machine-file reader
-  (`plugin/dispatch/lib/serve-config.ts`) refuses every key but `name`,
+  (`plugin/shared/machine-file/serve-config.ts`) refuses every key but `name`,
   `forge`, `tracker` and, as each ships, `chat.slack` and `profile`. A
   preference key in `serve[]` fails the reader's tests.
 - **One schedule parser**: once `schedule.ts` exists, a check fails any

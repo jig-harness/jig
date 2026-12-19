@@ -23,7 +23,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { dump } from "../../shared/yaml.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import {
   claimAccountDirectory,
   sweepProviderTranscripts,

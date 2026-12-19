@@ -14,7 +14,7 @@ import {
   slotTable,
   workerSlotsHeld,
 } from "./accounts.ts";
-import { serves } from "./account-stages.ts";
+import { serves } from "../../shared/machine-file/stages.ts";
 import { stageCapBlock } from "./account-stage-caps.ts";
 import { driversOf } from "./host-drivers.ts";
 import { pickupReads } from "./pickup-reads.ts";

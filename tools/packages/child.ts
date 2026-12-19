@@ -21,9 +21,11 @@ export async function runRooted(
   options: {
     cwd: string;
     env?: Record<string, string | undefined>;
+    /** The deadline in seconds, in place of `JIG_COMMAND_TIMEOUT_SEC`. */
+    timeoutSec?: number;
   },
 ): Promise<ChildRun> {
-  const seconds = timeoutSec();
+  const seconds = options.timeoutSec ?? timeoutSec();
   const tree = spawnRooted(argv, {
     cwd: options.cwd,
     ...(options.env === undefined ? {} : { env: options.env }),

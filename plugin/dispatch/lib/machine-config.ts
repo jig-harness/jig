@@ -86,21 +86,45 @@
  * ```
  *
  * An unknown key anywhere is refused, so a misspelt dial never reads as its
- * default.
+ * default. The keys kept code reads (accounts, credentials, worker roles,
+ * served people and repositories) are parsed by the shared reader
+ * (`shared/machine-file/config.ts`), which refuses none of the rest; this
+ * reader adds the dispatcher's own keys and the refusal.
  */
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { serviceOrigin } from "../../shared/outbound/http.ts";
-import { isMapping, jigHome } from "../../shared/config-layers.ts";
+import { isMapping } from "../../shared/config-layers.ts";
+import {
+  accountSettings,
+  decodeMachineYaml,
+  type MachineAccount,
+  type MachineFile,
+  type MachineFileCode,
+  machineFilePath,
+  machineRepositoryList,
+  readMachineText,
+  type MachineRepository,
+} from "../../shared/machine-file/config.ts";
+import { duration, optionalDuration } from "../../shared/duration.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import {
   isSharedMedium,
   SHARED_MEDIA,
   type SharedMedium,
 } from "../../shared/records/shared.ts";
-import { load } from "../../shared/yaml.ts";
+import {
+  serveDefaults,
+  servedPeople,
+} from "../../shared/machine-file/serve-config.ts";
+import {
+  type Checked,
+  count,
+  flag,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 import {
   type DashboardActs,
   type DashboardHub,
@@ -127,43 +151,11 @@ import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import {
-  type ServedPerson,
-  serveDefaults,
-  servedPeople,
-} from "./serve-config.ts";
-import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { duration, optionalDuration } from "../../shared/duration.ts";
-import {
   type ProbeIntervals,
   type ProbeService,
   probeSettings,
 } from "./probe-config.ts";
-import {
-  type Checked,
-  count,
-  distinct,
-  each,
-  flag,
-  invalid,
-  list,
-  only,
-  path,
-} from "./machine-values.ts";
-import { machineAccounts } from "./machine-accounts.ts";
 import { readMachineLocal } from "./machine-local.ts";
-import {
-  type CredentialSettings,
-  credentialSettings,
-  type ProviderAccount,
-} from "./provider-account.ts";
-import type { AccountReserve } from "./account-reserve.ts";
-import {
-  type MachineStage,
-  machineStages,
-  type ServedStage,
-} from "./account-stages.ts";
-import type { Tier } from "./account-tiers.ts";
-import type { StageCaps } from "./account-stage-caps.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -177,79 +169,19 @@ import {
   processSettings,
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
-import { type WorkersSettings, workersSettings } from "./workers-config.ts";
 
 export { duration };
 
-export type { MachineStage };
-
-export interface MachineAccount {
-  /** The account's name here, which launch records and walls are keyed by. */
-  name: string;
-  /**
-   * The agent tool the account bills: it chooses the
-   * agent every session on the account runs in. Any name is accepted; one
-   * the drive documents no pass command for is reported and never admitted.
-   * A provider account's is its harness's program
-   * (`HARNESS_VENDOR`).
-   */
-  vendor: string;
-  /** The account's Orca profile configuration directory (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`). */
-  configDir: string;
-  /** What the drive's identity resolver reads from that directory: an email address or an account id; a provider account's derived `provider:<provider>:<fingerprint>`. */
-  identity: string;
-  /** Sessions the dispatcher may hold on it at once. */
-  maxPerAccount: number;
-  /** Slots kept free for `jig worker` on the account (`accounts[].reserve_for_workers`): dispatch admits new launches only below `maxPerAccount - reserveForWorkers`. Absent when 0. */
-  reserveForWorkers?: number;
-  /** The local file that supplied the cap, when it overrode the base. */
-  maxPerAccountSource?: string;
-  /** The launching stages it serves (`account-stages.ts`); absent, every one. */
-  stages?: ServedStage[];
-  /** The most slots each capped launching stage may hold on it (`account-stage-caps.ts`); absent, none. */
-  stageCaps?: StageCaps;
-  /** The local file that supplied the stage caps, when it overrode the base. */
-  stageCapsSource?: string;
-  /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
-  tiers?: Tier[];
-  /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
-  passTimeoutSec?: number;
-  /** Whether it hands repair re-drives to an account that does not (`account-escalation.ts`); absent, true for a provider account and false for a subscription account. */
-  escalateRepairs?: boolean;
-  /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
-  outsideConsumers?: string[];
-  /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */
-  reserve?: AccountReserve;
-  /** A provider account's fields (`kind: provider`); absent for a subscription account, whose vendor is its provider. */
-  provider?: ProviderAccount;
-}
-
-export interface MachineRepository {
-  path: string;
-  stages: MachineStage[];
-  followupSince: string | null;
-  /**
-   * Whether this host owns the repository's board, notifications, history
-   * rows and labels; `true` by default, so a single machine keeps them. A host
-   * that does not own a repository another host also dispatches launches,
-   * re-arms, re-drives and takes over through the shared records, and writes
-   * none of those.
-   */
-  owner: boolean;
-  /** The completed hub release chosen for local ownership on this host. */
-  ownerReleaseProof?: string;
-}
+export type { MachineAccount, MachineRepository };
 
 export interface MachineHub {
   url: string;
   fingerprint: string;
 }
 
-export interface MachineConfig {
-  runtime?: "orca" | "process";
+export interface MachineConfig extends MachineFile {
   process?: ProcessSettings;
   steward?: StewardSettings;
-  path: string;
   /** Local overrides by setting path, with the file each came from. */
   localSources?: Record<string, string>;
   /** Effective overrides in the machine file's units and spelling. */
@@ -258,16 +190,6 @@ export interface MachineConfig {
   localProblem?: string;
   /** The hub identity this host enrolled with, pinned by its public-key fingerprint. */
   hub?: MachineHub;
-  /** People authorized by this host, never by a repository overlay. */
-  serve?: ServedPerson[];
-  /**
-   * The repository that starts the served items no repository label places,
-   * by tracker namespace (lower case) to checkout path: one per namespace,
-   * so two repositories sharing a tracker never both start such an item.
-   */
-  serveDefaults?: Record<string, string>;
-  repositories: MachineRepository[];
-  accounts: MachineAccount[];
   intervalMs: number;
   wallBackoffMs: number;
   runtimeTimeoutMs: number;
@@ -329,16 +251,11 @@ export interface MachineConfig {
   notifyChannels?: NotifyChannelConfig[];
   /** How re-arms that keep stopping `NOT_SETTLED` on one head back off and when they are a person's (`not_settled`). */
   notSettled?: NotSettledSettings;
-  /** How a provider account's credential reference is resolved (`credential_command`, `credential_timeout`, `provider_hosts`); absent where a test builds a configuration by hand. */
-  credentials?: CredentialSettings;
   /** What the open detaches beyond an idle holder without asking (`detach_idle_holders`, `rescue_unpushed`): `holder-config.ts`. */
   holders?: HolderPolicy;
-  /** Host worker pool defaults and role-to-account bindings (`workers`, `workers-config.ts`). */
-  workers?: WorkersSettings;
 }
 
 const DEFAULTS = {
-  maxPerAccount: 2,
   intervalMs: 5 * 60_000,
   wallBackoffMs: 60 * 60_000,
   runtimeTimeoutMs: 60_000,
@@ -350,7 +267,7 @@ const DEFAULTS = {
   unclaimedAfterMs: 15 * 60_000,
 } as const;
 
-const TOP_KEYS = [
+export const TOP_KEYS = [
   "hub",
   "runtime",
   "process",
@@ -393,26 +310,14 @@ const TOP_KEYS = [
   ...HOLDER_KEYS,
 ];
 const RECORDS_KEYS = ["shared"];
-const REPOSITORY_KEYS = [
-  "path",
-  "stages",
-  "followup_since",
-  "owner",
-  "owner_release_proof",
-];
-
 /**
  * Why the machine file, or one of its values, is refused: `unreadable` for a
  * file that cannot be read or is not YAML, `invalid` for a value that does
  * not validate. The reason names the file and the setting.
  */
-export type MachineConfigCode = "unreadable" | "invalid";
+export type MachineConfigCode = MachineFileCode;
 
-export function machineConfigPath(
-  env: Record<string, string | undefined> = process.env,
-): string {
-  return join(jigHome(env), "dispatch.yaml");
-}
+export const machineConfigPath = machineFilePath;
 
 /** A share of a budget: more than 0, at most 1. */
 function share(value: unknown, where: string): Checked<number> {
@@ -421,47 +326,6 @@ function share(value: unknown, where: string): Checked<number> {
   if (typeof value !== "number" || !(value > 0 && value <= 1))
     return invalid(`${where} must be a number above 0 and at most 1`);
   return ok(value);
-}
-
-function since(value: unknown, where: string): Checked<string | null> {
-  if (value === undefined || value === null) return ok(null);
-  const raw = value instanceof Date ? value.toISOString() : value;
-  if (typeof raw !== "string" || !Number.isFinite(parseMs(raw)))
-    return invalid(`${where} must be a date`);
-  return ok(isoFromMs(parseMs(raw)));
-}
-
-function repository(value: unknown, i: number): Checked<MachineRepository> {
-  const where = `repositories[${i}]`;
-  if (!isMapping(value)) return invalid(`${where} must be a mapping`);
-  const known = only(value, REPOSITORY_KEYS, where);
-  if (!known.ok) return known;
-  const repoPath = path(value.path, `${where}.path`);
-  if (!repoPath.ok) return repoPath;
-  const enabled = machineStages(value.stages, `${where}.stages`);
-  if (!enabled.ok) return enabled;
-  const followupSince = since(value.followup_since, `${where}.followup_since`);
-  if (!followupSince.ok) return followupSince;
-  const owner = flag(value.owner, `${where}.owner`, true);
-  if (!owner.ok) return owner;
-  const proof = value.owner_release_proof;
-  if (
-    proof !== undefined &&
-    proof !== null &&
-    (typeof proof !== "string" ||
-      proof.length > 2_048 ||
-      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{59}\.[A-Za-z0-9_-]{86}$/.test(proof))
-  )
-    return invalid(
-      `${where}.owner_release_proof must be the proof printed by jig hub release-owner`,
-    );
-  return ok({
-    path: repoPath.value,
-    stages: enabled.value,
-    followupSince: followupSince.value,
-    owner: owner.value,
-    ...(typeof proof === "string" ? { ownerReleaseProof: proof } : {}),
-  });
 }
 
 /** The longest a timer holds: the tick's overall deadline is armed with it. */
@@ -541,15 +405,6 @@ function parseMachineConfig(
   return ok(config);
 }
 
-/** The repositories, each path listed once. */
-function repositories(value: unknown): Checked<MachineRepository[]> {
-  const raw = list(value, "repositories");
-  if (!raw.ok) return raw;
-  const read = each(raw.value, repository);
-  if (!read.ok) return read;
-  return distinct(read.value, (r) => r.path, "a repository");
-}
-
 /** Read repository stages together with the machine's session runtime. */
 function machineRepositories(
   top: Record<string, unknown>,
@@ -560,7 +415,7 @@ function machineRepositories(
   repositories: MachineRepository[];
   notifyChannels?: NotifyChannelConfig[];
 }> {
-  const repos = repositories(top.repositories);
+  const repos = machineRepositoryList(top.repositories);
   if (!repos.ok) return repos;
   const defaultsToProcess = ["linux", "darwin"].includes(process.platform);
   const supportsProcess = defaultsToProcess || process.platform === "win32";
@@ -636,29 +491,6 @@ function parseMachineHub(value: unknown): Checked<MachineHub | undefined> {
   if (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
     return invalid("hub.fingerprint must be a lower-case SHA-256 fingerprint");
   return ok({ url: parsed.value.origin, fingerprint });
-}
-
-/** The host's credential settings and the accounts validated against them. */
-function accountSettings(top: Record<string, unknown>): Checked<{
-  accounts: MachineAccount[];
-  credentials: CredentialSettings;
-  workers?: WorkersSettings;
-}> {
-  const credentials = credentialSettings(top);
-  if (!credentials.ok) return credentials;
-  const accounts = machineAccounts(
-    top.accounts,
-    credentials.value,
-    DEFAULTS.maxPerAccount,
-  );
-  if (!accounts.ok) return accounts;
-  const workers = workersSettings(top.workers, accounts.value);
-  if (!workers.ok) return workers;
-  return ok({
-    accounts: accounts.value,
-    credentials: credentials.value,
-    ...(workers.value === undefined ? {} : { workers: workers.value }),
-  });
 }
 
 /** Host policies beyond limits and surfaces: load, steward, priorities, tracker, re-drives and holders. */
@@ -902,18 +734,10 @@ export function failureSettings(
 export function readMachineConfig(
   file: string = machineConfigPath(),
 ): Outcome<MachineConfig | null, MachineConfigCode> {
-  let raw: string;
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return ok(null);
-    return failed(
-      "unreadable",
-      `${file} cannot be read: ${(error as Error).message}`,
-      error,
-    );
-  }
-  const decoded = readMachineYaml(raw, file);
+  const raw = readMachineText(file);
+  if (!raw.ok) return raw;
+  if (raw.value === null) return ok(null);
+  const decoded = decodeMachineYaml(raw.value, file);
   if (!decoded.ok) return decoded;
   // An overlay can replace individual fields, but it must not make an
   // otherwise invalid shared machine file acceptable.
@@ -926,27 +750,12 @@ export function readMachineConfig(
   );
 }
 
-function readMachineYaml(
-  raw: string,
-  file: string,
-): Outcome<unknown, "unreadable"> {
-  try {
-    return ok(load(raw));
-  } catch (error) {
-    return failed(
-      "unreadable",
-      `${file} is not YAML: ${(error as Error).message.split("\n")[0]}`,
-      error,
-    );
-  }
-}
-
 /** The machine file's text, already read, parsed and validated; `file` names it in reasons. */
 export function parseMachineConfigText(
   raw: string,
   file: string,
 ): Outcome<MachineConfig, MachineConfigCode> {
-  const values = readMachineYaml(raw, file);
+  const values = decodeMachineYaml(raw, file);
   if (!values.ok) return values;
   const config = parseMachineConfig(values.value, file);
   if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);

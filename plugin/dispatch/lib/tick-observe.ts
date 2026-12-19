@@ -84,7 +84,7 @@ import {
   repositoryReflection,
 } from "./reflection-route.ts";
 import { observeWalls } from "./session-walls.ts";
-import { withheldNames } from "./credential-env.ts";
+import { withheldNames } from "../../shared/machine-file/credential-env.ts";
 import {
   type DriveClaims,
   heldElsewhere,

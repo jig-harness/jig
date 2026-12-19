@@ -14,10 +14,11 @@ import type { LabelConfig } from "../pr-labels/projection.ts";
 import { unknownKeys } from "../unknown-keys.ts";
 import { trustedAutomationOf } from "../drive/trusted-automation.ts";
 import { parseTrackerConfig, type TrackerConfig } from "../tracker/config.ts";
-import { CANONICAL_STATES } from "../tracker/port.ts";
-
-/** The states a repository's pickups start from when its section names none. */
-export const DEFAULT_DISPATCH_STATES = ["todo"];
+import { pickupStates as states } from "../tracker/pickup-section.ts";
+export {
+  DEFAULT_DISPATCH_STATES,
+  pickupStates as states,
+} from "../tracker/pickup-section.ts";
 
 /** The states whose unassigned items a served queue offers as pickups. */
 export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
@@ -78,7 +79,7 @@ export function branchPattern(values: Record<string, unknown>): string {
 /**
  * The tracker configuration of a repository's configuration `values`: GitHub
  * Issues with no repository named are the forge repository `slug`'s own.
- * The tick and `jig send` both derive their tracker here, from the default
+ * The tick derives its tracker here, from the default
  * branch's values.
  */
 export function trackerConfigOf(
@@ -103,54 +104,6 @@ export function text(value: unknown, field: string): Checked<string | null> {
   if (typeof value !== "string" || value.trim() === "")
     return invalid(`dispatch.${field} must be a nonempty string`);
   return ok(value.trim());
-}
-
-export function states(
-  value: unknown,
-  tracker: Pick<TrackerConfig, "states">,
-  field = "states",
-): Checked<string[]> {
-  if (value === undefined || value === null) return ok(DEFAULT_DISPATCH_STATES);
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.some((s) => !(CANONICAL_STATES as readonly unknown[]).includes(s))
-  )
-    return invalid(
-      `dispatch.${field} must be a nonempty list of canonical states (${CANONICAL_STATES.join(", ")})`,
-    );
-  if (new Set(value).size !== value.length)
-    return invalid(`dispatch.${field} lists a state twice`);
-  // `do-item`'s claim moves an item there: a claimed item is never a pickup.
-  if (value.includes("in_progress"))
-    return invalid(
-      `dispatch.${field} cannot list in_progress, the state do-item's claim moves an item to`,
-    );
-  // An item there has a pull request open: it is claimed work, never a pickup.
-  if (value.includes("pr_open"))
-    return invalid(
-      `dispatch.${field} cannot list pr_open, the state of an item whose pull request is open`,
-    );
-  // Only the drive-ledger projection or a person moves an item out of it.
-  if (value.includes("blocked"))
-    return invalid(
-      `dispatch.${field} cannot list blocked, the state of an item whose drive stopped on parked work`,
-    );
-  const prOpen = tracker.states.pr_open?.trim().toLowerCase();
-  const alias =
-    prOpen === undefined
-      ? undefined
-      : (value as string[]).find(
-          (state) =>
-            tracker.states[state as keyof TrackerConfig["states"]]
-              ?.trim()
-              .toLowerCase() === prOpen,
-        );
-  if (alias !== undefined)
-    return invalid(
-      `dispatch.${field} cannot list ${alias}, which shares the '${tracker.states.pr_open}' state name with pr_open; items there have a pull request open and are never pickups`,
-    );
-  return ok(value as string[]);
 }
 
 /** `dispatch.labels`, checked as every writer of the state labels checks it. */

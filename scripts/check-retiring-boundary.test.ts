@@ -453,22 +453,15 @@ describe("the local state's import closure", () => {
     expect(reachedRetiring(roots, [SERVED_CLAIM])).toEqual([]);
   });
 
-  test("the follow-up skill's scripts reach retiring code only through the edges the list removes later", () => {
+  test("the follow-up skill's scripts reach no retiring area", () => {
     const roots = paths.filter(
       (p) =>
         code(p) &&
         (p.startsWith("plugin/skills/followup/scripts/") ||
           p.startsWith("plugin/shared/followup/")),
     );
-    // The machine file's reader behind the routed Linear transport (#3651);
-    // nothing else.
-    const expected = [
-      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts",
-      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts",
-      "plugin/shared/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts",
-    ];
-    expect(crossings(roots).sort()).toEqual([...expected].sort());
-    expect(reachedRetiring(roots, expected)).toEqual([]);
+    expect(crossings(roots)).toEqual([]);
+    expect(reachedRetiring(roots, [])).toEqual([]);
   });
 
   test("the moved helpers reach no retiring area", () => {

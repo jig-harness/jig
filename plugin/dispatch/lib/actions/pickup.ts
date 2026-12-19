@@ -45,7 +45,7 @@ import {
   batchRecordFields,
 } from "../queue-batch.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
-import { tierRefusal } from "../account-tiers.ts";
+import { tierRefusal } from "../../../shared/machine-file/tiers.ts";
 import {
   type TierReader,
   tierReader,

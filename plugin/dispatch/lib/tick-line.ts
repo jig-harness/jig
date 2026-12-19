@@ -1,7 +1,7 @@
 /** What a tick leaves behind: an outcome-log copy and dashboard line; failed writes exit 1 and retry next tick. */
 import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
-import { narrowing } from "./account-tiers.ts";
+import { narrowing } from "../../shared/machine-file/tiers.ts";
 import { stageCapPart } from "./account-stage-caps.ts";
 import { creditNeeds } from "./provider-park.ts";
 import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
@@ -73,7 +73,7 @@ import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
-import { accountHarness } from "./machine-accounts.ts";
+import { accountHarness } from "../../shared/machine-file/accounts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { lineSpendCap } from "./provider-spend.ts";
 import { usagePart } from "./usage-windows.ts";

@@ -26,7 +26,7 @@ import { batchSafePickups } from "./queue-batch-areas.ts";
 import { pool as proofPool, type Pool } from "./pool.ts";
 import { combinedFailure, readFailureOfError } from "./read-failures.ts";
 import { trackerConfigOf } from "../../shared/pickup/dispatch-section.ts";
-import type { ServedPerson } from "./serve-config.ts";
+import type { ServedPerson } from "../../shared/machine-file/serve-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import {
   scopeOf,

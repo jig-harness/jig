@@ -1,6 +1,6 @@
 {
   "chapter": "addresses",
-  "title": "Addresses and the verbs of `jig send`",
+  "title": "Addresses",
   "version": 1,
   "status": "provisional",
   "planItems": [
@@ -20,7 +20,7 @@
       "required": true,
       "identifies": true,
       "comparedAs": "exact",
-      "description": "station for a station an address names, verb for a verb of jig send."
+      "description": "Always station."
     },
     "name": {
       "type": "string",
@@ -28,39 +28,15 @@
       "required": true,
       "identifies": true,
       "comparedAs": "exact",
-      "description": "The station as an address writes it before its @, or the verb as jig send takes it after the address."
+      "description": "The station as an address writes it before its @."
     },
     "key": {
       "type": "string",
-      "nullable": true,
+      "nullable": false,
       "required": true,
       "identifies": false,
       "comparedAs": "exact",
-      "description": "For a station, what its address's key is: item for the tracker's item key, pull-request for a pull request's number, account for the local provider account name, none for a station whose address names the repository alone. Null for a verb."
-    },
-    "stations": {
-      "type": "string",
-      "nullable": true,
-      "required": true,
-      "identifies": false,
-      "comparedAs": "names",
-      "description": "For a verb, the stations whose addresses take it, each separated from the next by a comma and a space. Null for a station."
-    },
-    "person": {
-      "type": "boolean",
-      "nullable": true,
-      "required": true,
-      "identifies": false,
-      "comparedAs": "exact",
-      "description": "For a verb, whether it is a person's command, which jig send refuses in a session the line started. Null for a station."
-    },
-    "args": {
-      "type": "string",
-      "nullable": true,
-      "required": true,
-      "identifies": false,
-      "comparedAs": "exact",
-      "description": "For a verb, the arguments it takes after the verb, as its usage names them; null for a verb that takes none, and for a station."
+      "description": "What the station's address key is: item for the tracker's item key, pull-request for a pull request's number, account for the local provider account name, none for a station whose address names the repository alone."
     },
     "meaning": {
       "type": "string",
@@ -68,7 +44,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "prose",
-      "description": "What holding the station means, or what sending the verb asks for."
+      "description": "What holding the station means."
     }
   },
   "values": [
@@ -76,181 +52,31 @@
       "kind": "station",
       "name": "pickup",
       "key": "item",
-      "stations": null,
-      "person": null,
-      "args": null,
       "meaning": "The pick-up of a tracker item: held by the session that claimed the item to start its work"
     },
     {
       "kind": "station",
       "name": "drive",
       "key": "pull-request",
-      "stations": null,
-      "person": null,
-      "args": null,
       "meaning": "The drive of a pull request: the driver that runs its review rounds, whether a dispatched re-arm or takeover or one armed by hand"
     },
     {
       "kind": "station",
       "name": "followup",
       "key": "pull-request",
-      "stations": null,
-      "person": null,
-      "args": null,
       "meaning": "The follow-up of a merged pull request: the pass, a dispatcher's tick or a person's run, that settles what the merge still owes"
     },
     {
       "kind": "station",
       "name": "steward",
       "key": "none",
-      "stations": null,
-      "person": null,
-      "args": null,
       "meaning": "The steward of a repository: held by the judgment pass its owner host's dispatcher started for it, one at a time"
     },
     {
       "kind": "station",
       "name": "account",
       "key": "account",
-      "stations": null,
-      "person": null,
-      "args": null,
       "meaning": "A provider account on the local dispatcher host, addressed as account@host#name. The dispatcher reads credential requests on its next tick"
-    },
-    {
-      "kind": "verb",
-      "name": "assign",
-      "key": null,
-      "stations": "pickup",
-      "person": true,
-      "args": null,
-      "meaning": "Hand the item to the line: assign it to the factory identity and, when it is in no dispatch state, move it into the first one, for the dispatcher's next tick to pick up"
-    },
-    {
-      "kind": "verb",
-      "name": "drive",
-      "key": null,
-      "stations": "drive",
-      "person": true,
-      "args": null,
-      "meaning": "Ask for a drive on a pull request that has none: the drive command label, which the dispatcher's next tick arms a drive for"
-    },
-    {
-      "kind": "verb",
-      "name": "rearm",
-      "key": null,
-      "stations": "drive",
-      "person": true,
-      "args": null,
-      "meaning": "Ask for a stopped drive to be re-armed by binding the request to that stop and adding the rearm command label"
-    },
-    {
-      "kind": "verb",
-      "name": "withdraw-rearm",
-      "key": null,
-      "stations": "drive",
-      "person": true,
-      "args": null,
-      "meaning": "Withdraw a pending re-arm request and remove its rearm command label"
-    },
-    {
-      "kind": "verb",
-      "name": "hold",
-      "key": null,
-      "stations": "drive, followup, pickup",
-      "person": true,
-      "args": "[--until-merged <PR> | --until-closed <ITEM>] (pickup only)",
-      "meaning": "Keep the line off a pull request with the hold command label, or keep a tracker item out of pickups and batches with a hold on its dispatcher host"
-    },
-    {
-      "kind": "verb",
-      "name": "release",
-      "key": null,
-      "stations": "drive, followup, pickup",
-      "person": true,
-      "args": null,
-      "meaning": "Withdraw the pull request's hold label or the tracker item's hold on its dispatcher host"
-    },
-    {
-      "kind": "verb",
-      "name": "answer",
-      "key": null,
-      "stations": "drive, followup, pickup",
-      "person": true,
-      "args": "<key> <text> | <key> --approve|--choose <option> [--note <text>] [--decision <digest>] | --all --approve [--decision-set <token>] | [<key>] --all --choose <option> [--note <text>] [--decision-set <token>]",
-      "meaning": "Answer a parked question or a need's decision by approving or choosing one of its options. A drive also takes free text and bulk answers. Use --all --approve for every eligible recommendation or --all --choose for one shared decision. Give a key when several decisions offer the option. A real structured answer needs the digest shown by --dry-run unless the park predates digests. Both --all forms require the dry run's set token to send. The re-arm or the dispatcher's next tick reads one comment per item"
-    },
-    {
-      "kind": "verb",
-      "name": "start",
-      "key": null,
-      "stations": "steward",
-      "person": true,
-      "args": null,
-      "meaning": "Ask the dispatcher of the host that owns the repository to start one steward pass on its next tick, whatever the judgment backlog holds: a request kept on that host, refused, with the rule named, while a steward pass holds the repository or the host's hourly steward budget is spent"
-    },
-    {
-      "kind": "verb",
-      "name": "retest",
-      "key": null,
-      "stations": "account",
-      "person": true,
-      "args": null,
-      "meaning": "Ask the local dispatcher's next tick to run the provider account's credential command without waiting for its automatic retry time. This makes no model call"
-    },
-    {
-      "kind": "verb",
-      "name": "clear",
-      "key": null,
-      "stations": "account",
-      "person": true,
-      "args": null,
-      "meaning": "Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall"
-    },
-    {
-      "kind": "verb",
-      "name": "quota-failure",
-      "key": null,
-      "stations": "account",
-      "person": false,
-      "args": "--consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]",
-      "meaning": "Report that an outside consumer sharing the local account failed on its quota: writes a report under the dispatch state that walls the account until the reported reset (or wall_backoff) and raises an urgent shared-account-quota need"
-    },
-    {
-      "kind": "verb",
-      "name": "pause",
-      "key": null,
-      "stations": "drive",
-      "person": false,
-      "args": null,
-      "meaning": "Pause a running drive at its next round boundary: a directive in the mailbox of the working tree that holds the drive on this machine"
-    },
-    {
-      "kind": "verb",
-      "name": "resume",
-      "key": null,
-      "stations": "drive",
-      "person": false,
-      "args": "<hold-push|pause|stop>",
-      "meaning": "Withdraw the mailbox directive it names, so the drive goes on past it"
-    },
-    {
-      "kind": "verb",
-      "name": "stop",
-      "key": null,
-      "stations": "drive",
-      "person": false,
-      "args": null,
-      "meaning": "Stop a running drive at its next round boundary: a mailbox directive"
-    },
-    {
-      "kind": "verb",
-      "name": "hold-push",
-      "key": null,
-      "stations": "drive",
-      "person": false,
-      "args": null,
-      "meaning": "Hold a running drive's pushes: a mailbox directive the driver checks before each push"
     }
   ]
 }

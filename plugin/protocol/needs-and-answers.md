@@ -113,7 +113,7 @@ review thread, the reply's one line may be the text alone.
 
 | Line | Written | Meaning |
 | --- | --- | --- |
-| `answer` | `answer <key>: <text>` | Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (and blank lines, `jig send`'s record and quotes of the notification), and the text is one of the forms; otherwise a free answer. |
+| `answer` | `answer <key>: <text>` | Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (plus blank lines, an optional answer record and quotes of the notification), and the text is one of the forms; otherwise a free answer. |
 | `note` | `note <key>: <text>` | Adds the person's own words to the structured answer to `<key>` beside it, which may narrow the option chosen or set a condition on it, never widen it. A note with no answer beside it answers nothing. |
 
 <!-- /protocol:generated -->
@@ -182,7 +182,7 @@ they are compared, in this order, so a phone's typography still matches:
 
 | Limit | Value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `answer-text` | 500 | characters | The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer, and `jig send` refuses to send it. |
+| `answer-text` | 500 | characters | The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer. |
 | `digest` | 12 | hexadecimal characters | The length of a decision digest: the first characters of the SHA-256 of the decision record as stored, in canonical JSON, kept with the decision. An answer ends with its framing's digest in square brackets, `approve [3fa9c2d1e0b4]`; an answer naming another digest is stale and settles nothing, and one naming none is bound by its time alone. |
 | `decision-bytes` | 8192 | bytes | The largest a decision record may be, as UTF-8 JSON. A park, a dispatched session's result and its closing report refuse a larger one. |
 

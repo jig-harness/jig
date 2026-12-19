@@ -42,7 +42,7 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /**
  * A comment a person wrote, not one the drive's scripts wrote: any comment
  * from a trusted repository writer that carries no hidden marker but
- * the record of an answer `jig send` wrote (`answer-comment.ts`). A
+ * the record of an answer (`answer-comment.ts`). A
  * person's `**accepted** — fix it` counts too: an outcome token in a
  * person's own words is still that person's verdict.
  */

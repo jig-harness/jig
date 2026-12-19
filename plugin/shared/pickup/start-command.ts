@@ -9,17 +9,14 @@
  * rate limits take precedence, then the first failed call, then refusals.
  */
 import { parseArgs } from "node:util";
-import {
-  readMachineConfig,
-  type MachineConfig,
-} from "../../dispatch/lib/machine-config.ts";
-import { localSection } from "./dispatch-section.ts";
+import { readMachineFile, type MachineFile } from "../machine-file/config.ts";
 import { isMapping } from "../config-layers.ts";
 import { consumerRoot } from "../consumer.ts";
 import { EXIT_OF_CLASS } from "../outbound/failure.ts";
 import { defaultBranchConfig } from "../repo-command.ts";
 import { UsageError } from "./cli.ts";
 import { parseTrackerConfig } from "../tracker/config.ts";
+import { startSection } from "../tracker/pickup-section.ts";
 import { openTracker } from "../tracker/index.ts";
 import { remoteUrl } from "../tracker/github/refs.ts";
 import { issueKeysOf } from "../tracker/keys.ts";
@@ -53,7 +50,7 @@ function resolveTarget(
   target: string,
   factory: string | null,
   adapter: string,
-  people: NonNullable<MachineConfig["serve"]>,
+  people: NonNullable<MachineFile["serve"]>,
 ): string {
   const lower = target.toLowerCase();
   if (lower === "factory") {
@@ -162,10 +159,11 @@ async function startConfig(root: string) {
       "refused",
       "the default branch's Jig configuration must be a mapping",
     );
-  const section = localSection(config);
+  const tracker = parseTrackerConfig(config);
+  const section = startSection(config, tracker);
   if (!section.ok)
     throw new TrackerRequestError("refused", section.failure.reason);
-  return { section: section.value, tracker: parseTrackerConfig(config) };
+  return { section: section.value, tracker };
 }
 
 function normalizeKeys(
@@ -189,7 +187,7 @@ function targetIdentity(
   factory: string | null,
   adapter: string,
 ): string {
-  const machine = readMachineConfig();
+  const machine = readMachineFile();
   const needsServed =
     target.toLowerCase() !== "factory" &&
     target.toLowerCase() !== factory?.toLowerCase();

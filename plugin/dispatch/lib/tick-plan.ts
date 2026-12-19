@@ -58,12 +58,12 @@ import {
 import { parkOffObjective } from "./parked-priority.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
-import { addProviderNeed } from "./provider-allow.ts";
+import { addProviderNeed } from "./provider-need.ts";
 import { stewardReady } from "./actions/steward.ts";
 import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
 import { readTerminalWaivers } from "./followup-waivers.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import { assignPickupTiers } from "./pickup-tier.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */

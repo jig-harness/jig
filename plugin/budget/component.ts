@@ -1,7 +1,7 @@
 /** Read-only operation, caller and repository totals from the machine's cost ledger, and each provider account's day against its cap. */
-import { displayUsageWindow } from "../dispatch/lib/usage-display.ts";
+import { displayUsageWindow } from "../shared/machine-file/usage-display.ts";
 import { USAGE_WINDOWS } from "../shared/outbound/opencode-go-usage.ts";
-import { readMachineConfig } from "../dispatch/lib/machine-config.ts";
+import { readMachineFile } from "../shared/machine-file/config.ts";
 import type { CommandComponent } from "../runtime/component.ts";
 import { ExitError } from "../shared/cli.ts";
 import {
@@ -256,7 +256,7 @@ function printBudget(answer: BudgetAnswer, hours: number): void {
 
 /** The provider accounts the machine file lists, with their day; none when it lists none or does not read. */
 function providerAccountsAt(nowMs: number): ProviderAccountSpend[] {
-  const machine = readMachineConfig();
+  const machine = readMachineFile();
   return machine.ok && machine.value !== null
     ? providerAccountSpend(machine.value.accounts, nowMs)
     : [];
