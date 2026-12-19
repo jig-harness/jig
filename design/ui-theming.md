@@ -1,7 +1,7 @@
 # One look for Jig's pages, and a theme a repository can set: design
 
 **What problem this solves.** Jig's tooling draws several pages a person
-reads in a browser: the dispatch dashboard (`jig dispatch dashboard`), the
+reads in a browser: the dispatch dashboard (`main`'s release `jig dispatch dashboard`), the
 decision sheet (`decide`), the explainer sheet (`explain`), the audit sheet
 (`audit`) and the code-stats report (`code-stats`). Each picks its own
 colours. The dashboard wears Jig's look (warm paper, green accent, light and

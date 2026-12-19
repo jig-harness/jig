@@ -165,9 +165,9 @@ export function effectiveRecords(
 /**
  * Why a valid individual record would block allocation for the repository
  * whose record is `repository` (a reference to one of its objectives that it
- * lacks, or a cycle), or `null`: the check `jig dispatch check` and
- * `validate --local` run in a checkout, where the repository is known only by
- * its record's scope.
+ * lacks, or a cycle), or `null`: the check `validate --local` (and
+ * `jig dispatch check` on `main`'s release) runs in a checkout, where the
+ * repository is known only by its record's scope.
  */
 export function repositoryReferenceProblem(
   local: Extract<LocalPrioritiesRead, { state: "valid" }>,

@@ -439,7 +439,7 @@ test-lock timeout records `failed`; record `--refused` for start-rule refusals c
 `updatedAt`; run all work in the foreground (pushing committed work early
 where allowed) and finish stalled/retried pickups without a second claim; hand
 off unarmable `spawn` drives with `done --pr <number>`; and write
-the `closing-report/v1` via `jig dispatch report` last. Its `delegation`
+the `closing-report/v1` via `main`'s release `jig dispatch report` last. Its `delegation`
 field is `{"mode":"delegated","role":"<role>"}` when implementation ran in a
 subagent, `{"mode":"in-session"}` when it ran in this session even if scouts or
 review lenses used subagents, omitted when stopped before implementing. Open

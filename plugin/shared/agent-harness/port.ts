@@ -425,7 +425,7 @@ export type DirectoryWalk = (
 
 /**
  * What a harness says about its sessions' tokens over a window, for a
- * reader that measures a fleet (`jig dispatch capacity`). Absent on a
+ * reader that measures a fleet (`jig dispatch capacity` on `main`'s release). Absent on a
  * harness that supplies none; its launches are then counted without tokens.
  */
 export interface HarnessTelemetry {

@@ -31,9 +31,10 @@ the factory identity, or an unassigned one from the repository's ready pool
 (`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
 the line `route: rules`, with nobody at the keyboard and nobody to answer while
 it runs. Its prompt says so, and the launch details at its end name the item
-as `Target item: <KEY>`, which is this pass's argument to the skill. It also
-names the `jig dispatch result` commands that record how the pass ended and
-the `jig dispatch report` command for its closing report. In such a pass:
+as `Target item: <KEY>`, which is this pass's argument to the skill. On
+`main`'s release, it also names the `jig dispatch result` commands that record
+how the pass ended and the `jig dispatch report` command for its closing
+report. In such a pass:
 
 - **The route reaches the implementer, not this session**: forward it as
   [claim-and-delegation.md](claim-and-delegation.md#agent-scouts-guidance-gates-and-route-derivation)
@@ -234,8 +235,8 @@ the `jig dispatch report` command for its closing report. In such a pass:
   gives (what the run concluded, the next step and who takes it, the
   question and its framed decision when a person must decide, why it fell
   short when it did, and references as evidence, never contents), to a
-  file, and record it with the `jig dispatch report` command the prompt
-  names. When the command refuses the report, fix what it names and run it
+  file, and record it with the `jig dispatch report` command (on `main`'s
+  release) the prompt names. When the command refuses the report, fix what it names and run it
   again; the last report it takes stands, and it never changes the result.
 
 ## Scripts reference
