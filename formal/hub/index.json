@@ -143,7 +143,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3532",
         "obligation": "Replay the model's traces against two isolated instances with identical local identifiers."
       }
     },
@@ -279,8 +279,8 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
-        "obligation": "Replay the six-step stale launch against the real partition transaction: expect refusal and zero launches, then success under revision 2."
+        "issue": "#3559",
+        "obligation": "Done by tools/formal/check-hub-replay.ts: the stale launch is refused against the real partition transaction and nothing launches. Owed: the fresh claim and the success under revision 2, which need a way to end an attempt (capacity-lease release)."
       }
     },
     {
@@ -400,7 +400,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3558",
         "obligation": "Replay overlapping evaluations through the real evaluator and compare the published generation."
       }
     },
@@ -424,17 +424,17 @@
         {
           "id": "A-lease-clock",
           "text": "A lease expires on the hub's clock; expiry never proves that an admitted send did not happen.",
-          "testedAt": "planned: controlled-clock replay (#3521)"
+          "testedAt": "planned: controlled-clock replay (#3560)"
         },
         {
           "id": "A-destination",
           "text": "The destination either lands a send or, once fenced, refuses it; a read while a send is in flight proves nothing.",
-          "testedAt": "planned: controlled external peer in the replay (#3521)"
+          "testedAt": "planned: controlled external peer in the replay (#3560)"
         },
         {
           "id": "A-reservation-clock",
           "text": "An unconsumed reservation expires at its recorded expiry instant on the hub's clock.",
-          "testedAt": "planned: controlled-clock replay (#3521)"
+          "testedAt": "planned: controlled-clock replay (#3560)"
         }
       ],
       "transitions": [
@@ -612,7 +612,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3560",
         "obligation": "Replay lost-reply, older-backup and delayed-destination cases through handlers, SQLite and a controlled peer."
       }
     },
@@ -636,7 +636,7 @@
         {
           "id": "A-recovery-log",
           "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append.",
-          "testedAt": "planned: crash-before and crash-after append tests (#3521)"
+          "testedAt": "planned: crash-before and crash-after append tests (#3534)"
         },
         {
           "id": "A-backup",
@@ -774,7 +774,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3534",
         "obligation": "Replay restore, replacement-coordinator and late-result cases against SQLite with a separate log process."
       }
     },
@@ -798,7 +798,7 @@
         {
           "id": "A-probe-clock",
           "text": "A probe lease expires on the hub's clock, and a restart or restore always opens a new recovery epoch.",
-          "testedAt": "planned: controlled-clock and restore replay (#3521)"
+          "testedAt": "planned: controlled-clock and restore replay (#3534)"
         }
       ],
       "transitions": [
@@ -906,7 +906,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3534",
         "obligation": "Replay an old success after restart, restore and lease replacement through the real hold store."
       }
     },
@@ -930,7 +930,7 @@
         {
           "id": "A-decision-clock",
           "text": "A decision occurrence expires on the hub's clock, independently of any answer.",
-          "testedAt": "planned: controlled-clock replay (#3521)"
+          "testedAt": "planned: controlled-clock replay (#3555)"
         }
       ],
       "transitions": [
@@ -1019,7 +1019,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3555",
         "obligation": "Replay answers racing expiry and re-asked occurrences through the real decision handlers."
       }
     },
@@ -1043,7 +1043,7 @@
         {
           "id": "A-two-partitions",
           "text": "The repository and work partitions commit separately, and a crash can fall between them.",
-          "testedAt": "planned: crash between partitions on SQLite (#3521)"
+          "testedAt": "planned: crash between partitions on SQLite (#3548)"
         }
       ],
       "transitions": [
@@ -1146,7 +1146,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3548",
         "obligation": "Replay a crash between the repository and work partitions and attempt a claim."
       }
     },
@@ -1170,7 +1170,7 @@
         {
           "id": "A-frozen-inventory",
           "text": "The inventory and its page boundaries are frozen when the first page reserves.",
-          "testedAt": "design/hub-protocol/page-admission-cases.json decision cases; replay owed (#3521)"
+          "testedAt": "design/hub-protocol/page-admission-cases.json decision cases; replay owed (#3560)"
         }
       ],
       "transitions": [
@@ -1288,7 +1288,7 @@
       },
       "replay": {
         "status": "planned",
-        "issue": "#3521",
+        "issue": "#3560",
         "obligation": "Replay design/hub-protocol/page-admission-cases.json against effect.reserve, consume, reconcile and work.result."
       }
     }

@@ -180,8 +180,8 @@ SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
 [admission suite](../../tools/design/hub-storage-admission.test.ts) covers
 concurrent decisions, host restarts and burn escalation. The
-[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
-admission and lost replies against the checked vectors. The
+[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 

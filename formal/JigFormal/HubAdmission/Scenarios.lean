@@ -209,6 +209,23 @@ def thirdHostLaunch : List Event :=
   [claim 1 3 1, reserve 1 3 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
    reconcile 0 7 1 .launchStarted, reconcile 0 7 1 .launchExited, release 0 3 1]
 
+/-- The launch history the interleavings build on. -/
+def baseLaunch : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0]
+
+/-- The base launch history with `extra` inserted after its first `pos`
+    events. -/
+def interleave (pos : Nat) (extra : List Event) : List Event :=
+  baseLaunch.take pos ++ extra ++ baseLaunch.drop pos
+
+/-- One environment event (or pair) inserted into the base launch history
+    after each of reserve, consume, reply and the handoff record. -/
+def interleavings : List (String × List Event) :=
+  [("expire", [expire]), ("revoke", [grantRevoke 1]), ("hub_crash", [hubCrash, recover]),
+   ("host_crash", [hostCrash 1])].flatMap fun (what, extra) =>
+    [("reserve", 2), ("consume", 3), ("reply", 4), ("handoff", 5)].map fun (after, pos) =>
+      (s!"interleave_{what}_after_{after}", interleave pos extra)
+
 /-- Every named history, in the order the vectors list them. -/
 def all : List (String × List Event) :=
   [ ("successful_launch", successfulLaunch)
@@ -236,7 +253,7 @@ def all : List (String × List Event) :=
   , ("late_result_older_attempt", lateResultOlderAttempt)
   , ("external_write_applied", externalWriteApplied)
   , ("external_write_destination_fence", externalWriteDestinationFence)
-  , ("third_host_launch", thirdHostLaunch) ]
+  , ("third_host_launch", thirdHostLaunch) ] ++ interleavings
 
 /-! ## What the real transition decides -/
 
@@ -371,6 +388,20 @@ example : lastDecision {} (externalWriteDestinationFence.take 6) =
 
 example : (run thirdHostLaunch).phase 0 = .settled .confirmedApplied ∧
     (run thirdHostLaunch).resHost 0 = 3 := by decide
+
+/-- The lease expires after the reservation: the consume is refused. -/
+example : lastDecision {} ((interleave 2 [expire]).take 4) = .refused .leaseLost := by decide
+
+/-- The grant is revoked after the reservation: the consume is refused. -/
+example : lastDecision {} ((interleave 2 [grantRevoke 1]).take 4) = .refused .grantStale := by
+  decide
+
+/-- The hub crashes after the consume: the reply has lost its right to answer. -/
+example : lastDecision {} ((interleave 3 [hubCrash, recover]).take 6) = .refused .noReplyRight := by
+  decide
+
+/-- The host crashes after the handoff record: the launch has no continuation. -/
+example : lastDecision {} (interleave 5 [hostCrash 1]) = .refused .noContinuation := by decide
 
 /-! ## Negative controls -/
 

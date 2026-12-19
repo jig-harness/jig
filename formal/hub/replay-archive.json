@@ -1,0 +1,2432 @@
+{
+  "$comment": "Failing traces of each seeded fault beside the passing replay of the same case, for the model, the contract stand-in and the real storage. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
+  "casesSha256": "2079b7603a8bc02c153cf211d56c8ad77ed257cb45cdc6bbbf5b5c44a733a9ba",
+  "faults": [
+    {
+      "fault": "anyGrant",
+      "layer": "model",
+      "case": "any_enabled_grant_admits_stale_consume",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case any_enabled_grant_admits_stale_consume --subject model",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "grant.issue",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "grant-stale"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "grant.issue",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "grant-stale"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "anyGrant",
+      "layer": "storage",
+      "case": "widened_grant_live_lease",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case widened_grant_live_lease --subject storage --fault anyGrant",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/replay.ts",
+          "find": "if (!checkedGenerationAndGrant(db, input)) return grantStale;",
+          "replace": "if (false) return grantStale;"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "grant.issue",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "grant-stale"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "grant.issue",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "grant-stale"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "bareReadSettles",
+      "layer": "model",
+      "case": "bare_absence_read_settles_handed_off_effect",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case bare_absence_read_settles_handed_off_effect --subject model",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "expected": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "expected": {
+            "decision": {
+              "kind": "launched"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "launched"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "expected": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.reconcile",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "reconciliation-proof-invalid"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "settled",
+              "state": "confirmed-absent",
+              "evidence": "runtime-fence"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "confirmed-absent"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "confirmed-absent",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "handoff-started"
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "decision": {
+            "kind": "launched"
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": true
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.reconcile",
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid"
+          }
+        },
+        {
+          "step": 8,
+          "op": "work.claim",
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "bareReadSettles",
+      "layer": "storage",
+      "case": "uncertain_bare_read",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case uncertain_bare_read --subject storage --fault bareReadSettles",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/settlement.ts",
+          "find": "!overLimit && isLocalBurnAttestation(proof)",
+          "replace": "!overLimit"
+        },
+        {
+          "file": "packages/hub/src/storage/settlement.ts",
+          "find": "const verified = verifyLocalBurn(tx, binding, input.proof, input.publicKey);",
+          "replace": "const verified = { kind: \"verified\", links: [], tip: { seq: 1, digest: \"sha256:\" + \"0\".repeat(64) } } as unknown as ReturnType<typeof verifyLocalBurn> & { kind: \"verified\" };"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "expected": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "expected": {
+            "decision": {
+              "kind": "launched"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "launched"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "expected": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.reconcile",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "reconciliation-proof-invalid"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "unexpected-settlement"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "confirmed-absent"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "confirmed-absent",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "handoff-started"
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "decision": {
+            "kind": "launched"
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": true
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.reconcile",
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid"
+          }
+        },
+        {
+          "step": 8,
+          "op": "work.claim",
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "grant",
+      "layer": "contract",
+      "case": "widened_grant_live_lease",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case widened_grant_live_lease --subject contract --fault grant",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {}
+        },
+        {
+          "step": 2,
+          "op": "grant.issue",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {}
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "grant-stale"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 2
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve"
+        },
+        {
+          "step": 2,
+          "op": "grant.issue"
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "grant-stale"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "refusal",
+      "layer": "contract",
+      "case": "competing_attempts",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case competing_attempts --subject contract --fault refusal",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "exclusivity-held"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "refused",
+              "code": "exclusivity-held"
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {}
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "already-consumed"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 8
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 8
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "work.claim",
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held"
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.reserve"
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 4,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "already-consumed"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "regrantOnRecover",
+      "layer": "model",
+      "case": "recovery_restores_right_to_answer",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case recovery_restores_right_to_answer --subject model",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "network.lose-reply",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "hub.crash",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "hub.recover",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "already-consumed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "refused",
+              "code": "already-consumed"
+            }
+          }
+        },
+        {
+          "step": 8,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "no-reply-right"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 1,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "network.lose-reply",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 5,
+          "op": "hub.crash",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 6,
+          "op": "hub.recover",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "already-consumed"
+          }
+        },
+        {
+          "step": 8,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "refused",
+            "code": "no-reply-right"
+          }
+        },
+        {
+          "step": 9,
+          "op": "host.burn-unused",
+          "decision": {
+            "kind": "burned-unused"
+          }
+        },
+        {
+          "step": 10,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "refused",
+            "code": "receipt-unusable"
+          }
+        },
+        {
+          "step": 11,
+          "op": "effect.reconcile",
+          "decision": {
+            "kind": "settled",
+            "state": "confirmed-absent",
+            "evidence": "local-burn-attestation"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "regrantOnRecover",
+      "layer": "storage",
+      "case": "lost_reply_crash_recover",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case lost_reply_crash_recover --subject storage --fault regrantOnRecover",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/effects.ts",
+          "find": "if (!issuable.delete(receipt)) return failure(\"duplicate-operation\");",
+          "replace": "issuable.delete(receipt);"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "network.lose-reply",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "hub.crash",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "hub.recover",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "already-consumed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "refused",
+              "code": "already-consumed"
+            }
+          }
+        },
+        {
+          "step": 8,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "no-reply-right"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 1,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "network.lose-reply",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 5,
+          "op": "hub.crash",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 6,
+          "op": "hub.recover",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 7,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "already-consumed"
+          }
+        },
+        {
+          "step": 8,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "refused",
+            "code": "no-reply-right"
+          }
+        },
+        {
+          "step": 9,
+          "op": "host.burn-unused",
+          "decision": {
+            "kind": "burned-unused"
+          }
+        },
+        {
+          "step": 10,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "refused",
+            "code": "receipt-unusable"
+          }
+        },
+        {
+          "step": 11,
+          "op": "effect.reconcile",
+          "decision": {
+            "kind": "settled",
+            "state": "confirmed-absent",
+            "evidence": "local-burn-attestation"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "rivalAfterExpiry",
+      "layer": "model",
+      "case": "rival_claims_after_expiry_with_unresolved_send",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case rival_claims_after_expiry_with_unresolved_send --subject model",
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "expected": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "expected": {
+            "decision": {
+              "kind": "launched"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "launched"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "expected": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "exclusivity-held"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 2,
+                "host": 2
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 2,
+                "host": 2
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "handoff-started"
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "decision": {
+            "kind": "launched"
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": true
+          }
+        },
+        {
+          "step": 7,
+          "op": "work.claim",
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "rivalAfterExpiry",
+      "layer": "storage",
+      "case": "rival_after_lease_expiry",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case rival_after_lease_expiry --subject storage --fault rivalAfterExpiry",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/work.ts",
+          "find": "    body.targets.some(({ kind, id }) =>\n      first(\n        tx,\n        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,\n      ),\n    )\n  )\n    return refuse(\"exclusive-target-conflict\");",
+          "replace": "false\n  )\n    return refuse(\"exclusive-target-conflict\");"
+        },
+        {
+          "file": "packages/hub/src/storage/work.ts",
+          "find": "INSERT INTO exclusive_target(p,resource_kind,resource_id,work_id,attempt_no)",
+          "replace": "INSERT OR REPLACE INTO exclusive_target(p,resource_kind,resource_id,work_id,attempt_no)"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "expected": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "admitted",
+              "invocation": 7
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "expected": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "receipt-issued"
+            }
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "expected": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "handoff-started"
+            }
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "expected": {
+            "decision": {
+              "kind": "launched"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "launched"
+            }
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "expected": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "released",
+              "exclusivityStillHeld": true
+            }
+          }
+        },
+        {
+          "step": 7,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "exclusivity-held"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": null,
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": false,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            },
+            "state": {
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                },
+                {
+                  "host": 2,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 2,
+                "host": 2
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "possibly-started"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 2,
+                "host": 2
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "possibly-started",
+                  "invocation": 7
+                }
+              ]
+            },
+            "effects": {
+              "logAppended": true,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.admitted",
+          "decision": {
+            "kind": "receipt-issued"
+          }
+        },
+        {
+          "step": 4,
+          "op": "host.record-handoff",
+          "decision": {
+            "kind": "handoff-started"
+          }
+        },
+        {
+          "step": 5,
+          "op": "host.launch",
+          "decision": {
+            "kind": "launched"
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.expire",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": true
+          }
+        },
+        {
+          "step": 7,
+          "op": "work.claim",
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held"
+          }
+        }
+      ]
+    }
+  ]
+}

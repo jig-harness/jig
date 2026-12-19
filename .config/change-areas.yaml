@@ -867,12 +867,18 @@ areas:
     category: tooling
     # The hosted Hub's model checker also reads the verification chapter and
     # the protocol catalogs and matrix, and runs on the shared helpers below,
-    # so a change to any of those runs it.
+    # so a change to any of those runs it. The joined replay also drives the
+    # Hub contract stand-in and the storage fixtures under tools/design.
     paths:
       - "formal/**"
       - "tools/formal/**"
       - "design/hub-verification.md"
       - "design/hub-protocol/**"
+      - "tools/design/hub-contract/**"
+      - "tools/design/hub-controllers/**"
+      - "tools/design/hub-storage-fixture.ts"
+      - "tools/design/hub-storage-recovery-fixture.ts"
+      - "tools/design/verify-hub-contract-cases.ts"
       - "tools/packages/child.ts"
       - "lib/tree-root.ts"
       - "lib/bounded-shell.ts"
@@ -920,6 +926,36 @@ areas:
           for access and recovery. The input check runs without Quint. The
           formal proof job also runs the pinned simulator and compares the
           resulting actions with the fixture.
+      - outputs: ["tools/formal/fixtures/hub-replay-quint.json"]
+        source:
+          - "formal/hub/index.json"
+          - "formal/quint/replay/hubAdmission.qnt"
+          - "formal/vectors/hub-admission.json"
+          - "tools/formal/generate-hub-replay.ts"
+          - "tools/formal/hub-replay/cases.ts"
+          - "tools/formal/hub-replay/quint.ts"
+          - "tools/formal/hub-replay/quint-encode.ts"
+        command: "bun tools/formal/generate-hub-replay.ts --write"
+        check: "bun tools/formal/generate-hub-replay.ts --check"
+        notes: >-
+          Digests of what the independent Quint decision model answers for
+          every recorded Lean case, refusals included. The input check runs
+          without Quint and compares each digest with Lean's answer. The
+          formal proof job also runs the pinned Quint and fails on any
+          difference from Lean or from the fixture.
+      - outputs: ["formal/hub/replay-archive.json"]
+        source:
+          - "formal/vectors/hub-admission.json"
+          - "packages/hub/src/storage/**"
+          - "tools/design/hub-contract/**"
+          - "tools/formal/check-hub-replay.ts"
+          - "tools/formal/hub-replay/**"
+        command: "bun tools/formal/check-hub-replay.ts --write"
+        check: "bun tools/formal/check-hub-replay.ts"
+        notes: >-
+          Failing traces of each seeded fault beside the passing replay of the
+          same case. The check replays every case through the contract subject
+          and the real storage, so it also fails on any disagreement.
 
   # What the formal-proofs CI job reads, so it runs only when one of these
   # changes: the Lean and Quint models with their toolchain pin, vectors and

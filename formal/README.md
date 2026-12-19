@@ -13,7 +13,10 @@ with no runtime replay of their own. The hosted-hub admission model emits
 typed examples that Bun checks by rebuilding the authority facts and
 reservations from the recorded events, comparing each decision and state
 summary with the transition they imply and checking the same safety rules,
-until the hub has an implementation to replay them against. Working rules
+and the joined replay gate runs the same cases through the test-only contract
+subject and the real SQLite storage (see
+[Replaying the same cases through every layer](#replaying-the-same-cases-through-every-layer)).
+Working rules
 for sessions editing this tree live in [AGENTS.md](AGENTS.md).
 
 ## Why these models live here
@@ -173,6 +176,46 @@ pins Quint and Apalache and keeps their output in a temporary directory.
 ```sh
 bash tools/formal/check-quint.sh
 ```
+
+## Replaying the same cases through every layer
+
+No Hub request handler exists yet, so the recorded cases cannot be replayed
+through one. The joined gate replays them through what does exist: the
+test-only contract subject (the independent contract cases' stand-in on the
+test-only route skeleton) and the real SQLite storage, recovered over a
+controlled clock with a controlled in-memory host and network peer.
+
+```sh
+bun tools/formal/check-hub-replay.ts            # the gate
+bun tools/formal/check-hub-replay.ts --json     # the same report as JSON
+bun tools/formal/check-hub-replay.ts --case uncertain_bare_read --subject storage --fault bareReadSettles
+bun tools/formal/check-hub-replay.ts --write    # regenerate formal/hub/replay-archive.json
+```
+
+At every step it compares four facets with the model: the decision, the
+state the Hub serves, what survives a crash (read through a separate
+connection) and the effects of that step (an append to the recovery log,
+receipts, handoffs, launches). A layer that cannot observe a facet for an
+operation declares it and the report counts it; it is never counted as equal,
+and an undeclared gap fails the gate. Operations a
+layer has no route for are seeded from the model's earlier state, driven by
+the harness, or owed by the issue that builds them; a case that reaches an
+owed operation is reported as partial, with the issue.
+
+One boundary is declared: after a revocation or a lease expiry the model still
+issues a receipt, while storage refuses to sign it. That is the stricter side
+and equals a reply the host never gets, so the gate requires storage's exact
+refusal at that step and stops the case there.
+
+Each seeded fault must be caught three ways: by the model (the Lean control
+differs from its safe case), by the real storage with one guard broken in a
+temporary build, and, for the stand-in's own faults, by the contract subject.
+A build that crashes or times out is not a catch. The failing traces sit
+beside the passing replay of the same case in
+[hub/replay-archive.json](hub/replay-archive.json), which the gate recomputes.
+
+A pass means test readiness only: it says nothing about a Hub handler.
+
 ## Checking the hosted Hub's protocol rules in Quint
 
 A hosted [hub](../design/hosted-hub.md) must keep a few ordering rules
