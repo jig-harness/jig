@@ -39,6 +39,16 @@ and promote only a verified current copy. The adapter requires synchronous
 commit and waits for the database to acknowledge it. Keep the required
 standby configured while the Hub is serving.
 
+For both connections, use a PostgreSQL URL with an explicit database and
+login role. Remote connections require [Transport Layer Security (TLS)](../../GLOSSARY.md#tls)
+with the server certificate chain and hostname verified before authentication.
+Use the DNS name in the PostgreSQL server certificate and the default
+certificate trust roots, or supply the private certificate authority with
+the adapter's `ca` option. The adapter sets `sslmode=verify-full` for
+remote addresses and rejects connection URL overrides. Direct connections
+to `127.0.0.1` or `[::1]` allow plaintext for trusted local fixtures.
+Use verified TLS for production connections, including local tunnels.
+
 Apply these files in order as the owner of the anchor tables and routines.
 
 1. [Anchor schema](../../design/hub-storage/anchor.sql)
@@ -46,9 +56,11 @@ Apply these files in order as the owner of the anchor tables and routines.
 3. [PostgreSQL write routines](src/recovery-log/postgres.sql)
 
 The files assume the `public` schema. Restrict its creation privilege to
-trusted administrators. Provision separate Hub writer and recovery operator
-roles with database access and the following grants, using the role names
-you provision.
+trusted administrators. Provision fresh login roles for the Hub writer and
+the recovery operator, each with its own credentials, database access and
+the grants below. Keep table and routine ownership, administrative
+attributes, role memberships and other write grants with the database
+administrator.
 
 ```sql
 GRANT USAGE ON SCHEMA public TO hub_writer, recovery_operator;

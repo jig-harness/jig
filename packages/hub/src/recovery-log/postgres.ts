@@ -21,7 +21,10 @@ import type {
   RecoveryResult,
 } from "./port.ts";
 
-type PostgresOptions = { readonly timeoutMs?: number };
+type PostgresOptions = {
+  readonly timeoutMs?: number;
+  readonly ca?: string | Bun.BunFile;
+};
 type Connection = { close(): Promise<void> };
 
 class RecoveryLogConfigurationError extends Error {
@@ -43,7 +46,7 @@ function refusal(code: string | undefined) {
   return failure(refusals.find((refusal) => refusal === code) ?? "unavailable");
 }
 
-function open(url: string | URL, options: PostgresOptions) {
+function anchorUrl(url: string | URL) {
   const address = String(url);
   if (!URL.canParse(address)) {
     throw new RecoveryLogConfigurationError("Invalid recovery anchor URL");
@@ -52,6 +55,46 @@ function open(url: string | URL, options: PostgresOptions) {
   if (!["postgresql:", "postgres:"].includes(parsed.protocol)) {
     throw new RecoveryLogConfigurationError(
       "The recovery anchor requires a PostgreSQL connection URL",
+    );
+  }
+  const { hostname } = parsed;
+  if (!/^[a-z0-9._-]+$/i.test(hostname) && !hostname.startsWith("[")) {
+    throw new RecoveryLogConfigurationError(
+      "The recovery anchor requires a single TCP hostname or address",
+    );
+  }
+  return parsed;
+}
+
+function pinTransport(parsed: URL, options: PostgresOptions) {
+  const { hostname } = parsed;
+  const loopback = hostname === "127.0.0.1" || hostname === "[::1]";
+  const mode = parsed.searchParams.get("sslmode");
+  const verifyServer =
+    !loopback || mode === "verify-full" || options.ca !== undefined;
+  const sslMode = verifyServer ? "verify-full" : "disable";
+  if (
+    parsed.searchParams.size !== Number(mode !== null) ||
+    (mode !== null && mode !== sslMode)
+  ) {
+    throw new RecoveryLogConfigurationError(
+      "The recovery anchor URL only accepts sslmode=verify-full or loopback sslmode=disable",
+    );
+  }
+  // Pin the SQL driver's mode even when its environment selects another mode.
+  parsed.search = `?sslmode=${sslMode}`;
+  return verifyServer;
+}
+
+function open(url: string | URL, options: PostgresOptions) {
+  const parsed = anchorUrl(url);
+  const verifyServer = pinTransport(parsed, options);
+  const username = decodeURIComponent(parsed.username);
+  const password = decodeURIComponent(parsed.password);
+  const database = decodeURIComponent(parsed.pathname.slice(1));
+  if (!validText(username) || !validText(database)) {
+    throw new RecoveryLogConfigurationError(
+      "The recovery anchor URL must name its database and login role",
     );
   }
   const timeoutMs = options.timeoutMs ?? 5_000;
@@ -63,8 +106,12 @@ function open(url: string | URL, options: PostgresOptions) {
     throw new RecoveryLogConfigurationError("Invalid recovery anchor timeout");
   }
   const db = new SQL(parsed, {
+    username,
+    password: () => password,
+    database,
     connectionTimeout: Math.ceil(timeoutMs / 1_000),
     bigint: true,
+    tls: verifyServer ? { rejectUnauthorized: true, ca: options.ca } : false,
   });
 
   async function bounded<T>(
