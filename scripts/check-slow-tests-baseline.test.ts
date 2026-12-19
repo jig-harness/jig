@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { renamesSince } from "./check-slow-tests-baseline.ts";
+import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
 
 const SCRIPT = join(import.meta.dir, "check-slow-tests-baseline.ts");
@@ -75,14 +75,18 @@ function initRepo(
 }
 
 /**
- * The test process's environment without the GitHub Actions event: a test
- * states the event it runs the check under, so the suite answers the same on
- * a pull request run, a push run and a local run.
+ * The test process's environment without the enclosing repository's CI
+ * comparison settings. Each test supplies the settings for its fixture.
  */
-function withoutActionsEvent(
+function withoutComparisonEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
-  const { GITHUB_EVENT_NAME: _name, GITHUB_EVENT_PATH: _path, ...rest } = env;
+  const {
+    GITHUB_EVENT_NAME: _name,
+    GITHUB_EVENT_PATH: _path,
+    [BASE_ENV]: _base,
+    ...rest
+  } = env;
   return rest;
 }
 
@@ -93,7 +97,7 @@ function runCheck(
   parentEnv = process.env,
 ) {
   return Bun.spawnSync([process.execPath, SCRIPT, ...extraArgs, root], {
-    env: { ...withoutActionsEvent(withoutLeakyGitEnv(parentEnv)), ...env },
+    env: { ...withoutComparisonEnv(withoutLeakyGitEnv(parentEnv)), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -691,6 +695,7 @@ describe("check-slow-tests-baseline loosening", () => {
         ...process.env,
         GITHUB_EVENT_NAME: "push",
         GITHUB_EVENT_PATH: event,
+        [BASE_ENV]: "origin/outer-base",
       },
     );
     expectSpawnExit(
