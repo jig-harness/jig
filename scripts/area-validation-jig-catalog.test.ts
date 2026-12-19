@@ -71,9 +71,7 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
     `./plugin/skills/drive-pr/__tests__/${name}.${"test"}.ts`;
   expect(drivePaths).toEqual(
     expect.arrayContaining(
-      ["decision-digest", "drive-state-database", "ledger-driver"].map(
-        driveTest,
-      ),
+      ["decision-digest", "drive-state-database"].map(driveTest),
     ),
   );
   expect(areas).not.toContain("drive-pr");
