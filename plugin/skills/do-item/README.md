@@ -19,7 +19,7 @@ warnings go into the pull request body under Review Notes.
 ## Queue existing items for pickup
 
 From the repository root, use the tracker script's `start` operation to
-put existing items in a dispatcher pickup state. Give it one or more
+put existing items in a dispatcher pickup state (the dispatcher runs from `main`'s release until the hosted hub's cutover). Give it one or more
 keys, or pass `--stdin` to read them from standard input. Set
 `--to factory` for the repository's configured factory identity or
 `--to "<identity>"` for a tracker identity the host serves.
@@ -183,63 +183,29 @@ Before it starts the work, the skill claims the item: it assigns it to
 itself (the user its tracker credentials act as) and moves it to the
 in-progress state. It refuses an item already in progress or assigned to
 someone else, and stops when reading the item back shows another claim
-landed first, so a manual pickup and a dispatched one rarely work on one
-item side by side. A tracker has no conditional write, so two claims
-racing inside that re-read can both pass; the
-[dispatcher](../../README.md#the-dispatcher) reports an item two running
-sessions work on.
-
-A factory epic passes its unassigned child to `claim --factory-ancestor <epic-key>`.
-The claim reads `dispatch.identity` from the repository's default branch and
-checks that epic's live assignment, writer authority and ancestry. It assigns
-the child to the credential identity, while preserving the epic's assignment.
-A missing default-branch factory identity refuses the claim. The option cannot
-be combined with the served-person options.
-
-A dispatcher pickup serving a named person uses `claim --for <identity>`.
-It verifies that a repository writer made the assignment, keeps the person
-as the sole assignee, and moves the item in progress. With
-`--ancestor <epic-key>`, it walks the current ancestry, rejects holds or
-conflicting assignees, and checks the ancestor epic's assignment. GitHub
-adds the person to an unassigned child without replacing a concurrent
-assignee. Linear and Jira hold one assignee and have no write that applies
-only to an unassigned item, so there the claim assigns the child, then reads
-the item's history: if the assignment replaced someone who was assigned in
-between, it puts them back. It polls for visible evidence within a 3-second
-window; calls in flight keep their transport's own deadline. If verification
-times out without conflict evidence, it clears the assignment only while the
-claimant is still the sole assignee. A partial race keeps polling for the
-evidence needed to restore the replaced owner. If that evidence never arrives,
-it leaves the assignment untouched and asks for reconciliation rather than
-guessing an owner. The stand-down reason distinguishes a race, an unverifiable
-write, and a race whose replaced owner remains unverified; each stops the
-pickup so the queue can refresh.
+landed first, so two pickups rarely work on one item side by side. A
+tracker has no conditional write, so two claims racing inside that re-read
+can both pass.
 
 Command-line claims share a machine-local mutex across worktrees and
-re-read authority before writing. If a command runs past the shell's
+re-read the item before writing. If a command runs past the shell's
 initial wait, the pickup waits for its result. A second command that
-times out waiting for the lock reports a retryable lock outcome. If a
-dispatched pickup already recorded its claim, repeating the command
-confirms the live assignment and in-progress state without writing
-again.
+times out waiting for the lock reports a retryable lock outcome.
 
 The lock applies to claims on one machine. On separate hosts, two hosts claiming for the same person write the same
 assignee and state, so the re-read cannot tell them apart. The claim marker
 can (`do_item.claim_marker`, below): set it wherever more than one host
-picks up from one queue. The dispatcher's double-claim watch stays as the
-backstop.
+picks up from one queue.
 
 ### Starting ahead of open blockers
 
-A claim a person makes in an interactive session (not a dispatched or
-driven one, and without `--for`, `--factory-ancestor` or `--work-batch`)
-also refuses an item with an open blocker: a `blocked_by` relation to an
+A claim without `--work-batch` also refuses an item with an open blocker: a `blocked_by` relation to an
 item that is not finished, or one that cannot be read, since an unreadable
 blocker is not known to be finished. Nothing is written, and the refusal
 lists the blockers and what starting early risks. A claim that would be
 refused anyway (the item already in progress, say) reports that refusal
-instead. A dispatched claim reads no blockers: the dispatcher chose the
-item. When a person
+instead. The check runs in every session, a dispatched one included.
+When a person
 knowingly decides to start the work anyway, they say so in an interactive
 session, and the claim runs again with `--override-blockers "<reason>"`.
 That clears the blocker refusal, and a preflight refusal the repository's
@@ -257,8 +223,8 @@ indeterminate outcome rather than posting duplicates; the label
 the repository sets one; the claim marker carries the same facts; and the
 pull request gets a `## Blocker override` section saying what to merge
 after (advice, not a merge gate). The override is a person's decision
-alone: a dispatched or driven session, a served or factory claim and a
-`work-batch` member's claim cannot take it, and the agent never offers it
+alone: a dispatched or driven session and a `work-batch` member's claim
+cannot take it, and the agent never offers it
 on its own judgment or passes it without the person's word.
 
 When a call to the tracker fails, the tracker scripts say how: each

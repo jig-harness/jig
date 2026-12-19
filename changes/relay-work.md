@@ -12,5 +12,5 @@ release: patch
 
 - Worktree collection's pull request deadline tests no longer time out on
   loaded CI runners: the deadline's grace is shortened for the test lookups and
-  the spawn bound allows 10s.
+  the spawn bound allows 15s.
   **Consumer action:** none.

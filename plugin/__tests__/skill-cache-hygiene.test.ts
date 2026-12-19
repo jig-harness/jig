@@ -2,7 +2,7 @@
  * Prompt-cache and discovery-budget hygiene for shipped plugin skills:
  * - No SKILL.md contains literal `$ARGUMENTS`, which triggers mid-body
  *   substitution and invalidates the KV-cache prefix for every byte after it.
- * - Dispatcher-only and explicit-only heavy workflows declare
+ * - Explicit-only heavy workflows declare
  *   `disable-model-invocation: true` so they do not consume the always-loaded
  *   discovery listing.
  * - Path-bound workflow skills declare `paths:` scoping.
@@ -18,13 +18,11 @@ const EXPLICIT_ONLY_SKILLS = [
   "accept-epic",
   "adr",
   "audit",
-  "capacity",
   "design-brief-builder",
   "orchestrate",
   "plan-epic",
   "priorities",
   "review-reflections",
-  "steward",
 ] as const;
 
 function frontmatterOf(skill: string): Record<string, unknown> {

@@ -4,7 +4,7 @@
  * launcher runs the installed copy's `jig upgrade --scheduled` first, with
  * fake agent tools whose channel offers the next release (`agent-fakes.ts`).
  * What the upgrade did is read back from the job's receipt, the agent tools'
- * log, the stamp, `jig doctor` and the morning report's upgrades.
+ * log, the stamp, and `jig doctor`.
  */
 import { expect, test } from "bun:test";
 import {
@@ -28,7 +28,6 @@ import type { DoctorCheck } from "../runtime/component.ts";
 import { stampPath, upgradeStateRoot } from "../runtime/upgrade-stamp.ts";
 import { withFileLock } from "../shared/file-lock.ts";
 import { ownIdentity } from "../shared/liveness.ts";
-import { upgradesSince } from "../skills/drive-pr/scripts/lib/morning-report-upgrades.ts";
 import { dump, load } from "../shared/yaml.ts";
 import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
 
@@ -50,7 +49,7 @@ const jobsLog = (m: Machine) => join(m.root, "jobs.log");
 function mark(m: Machine, directory: string, name: string): void {
   appendFileSync(
     join(directory, "jig.ts"),
-    `\nif (["gc", "dispatch"].includes(process.argv[2] ?? "")) require("node:fs").appendFileSync(${JSON.stringify(jobsLog(m))}, ${JSON.stringify(`${name} `)} + process.argv.slice(2).join(" ") + "\\n");\n`,
+    `\nif (["gc"].includes(process.argv[2] ?? "")) require("node:fs").appendFileSync(${JSON.stringify(jobsLog(m))}, ${JSON.stringify(`${name} `)} + process.argv.slice(2).join(" ") + "\\n");\n`,
   );
   if (directory === m.plugin) m.publish(directory);
 }
@@ -234,11 +233,10 @@ test.skipIf(onWindows)(
 );
 
 test.skipIf(onWindows)(
-  "a successful and a failed upgrade each reach the job's receipt and the morning report; the failure is withheld for the rest of the interval while the job runs on the copy there, and jig doctor names only the failed one",
+  "a successful and a failed upgrade each reach the job's receipt; the failure is withheld for the rest of the interval while the job runs on the copy there, and jig doctor names only the failed one",
   () => {
     const m = machine(SCHEDULERS[0]);
     installed(m);
-    const started = Date.now();
     const next = nextRelease(m, "0.3.0", "next-release");
     mark(m, next, "next");
     expectSpawnExit(m.runJob("jig-gc"), 0);
@@ -312,18 +310,6 @@ test.skipIf(onWindows)(
         /^the latest upgrade, at \S+: 0\.3\.0 -> 0\.4\.0$/,
       ),
     });
-
-    const report = upgradesSince(started, {
-      gc: gcState(m),
-      dispatch: join(m.root, "dispatch"),
-    });
-    expect(report.unread).toEqual([]);
-    expect(report.entries.map((entry) => entry.outcome)).toEqual([
-      "updated",
-      "failed",
-    ]);
-    expect(report.entries[0]?.line).toContain("0.2.0 -> 0.3.0");
-    expect(report.entries[1]?.line).toContain("network down");
   },
   TIMEOUT,
 );

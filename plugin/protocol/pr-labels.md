@@ -12,8 +12,10 @@ automation.
 
 The labels are off until the repository sets `dispatch.labels.enabled`, and
 every name carries the repository's prefix, `dispatch.labels.prefix`
-(`jig:` by default, which the tables below show). `jig dispatch labels`
-creates the set on the [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (the service that hosts the
+(`jig:` by default, which the tables below show). The dispatcher
+on `main`'s release creates the set (`jig dispatch labels --yes`); this
+release has no such command, so without one a person creates each label
+on the [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (the service that hosts the
 repository and its pull requests), with each label's meaning as its description
 ([configuration](../CONFIGURATION.md#dispatch)).
 

@@ -24,29 +24,6 @@
 import { PARKED_DECISION_SCHEMA } from "./decision-values.ts";
 import type { ParkedDecision, ParkedOption } from "./park.ts";
 
-/** The reply that withdraws a hide answer without running a station step. */
-export const RESTORE_CARD_OPTION = "Bring this card back";
-
-export function withRestoreCardOption(
-  decision: ParkedDecision,
-): ParkedDecision {
-  return {
-    ...decision,
-    call: {
-      ...decision.call,
-      options: [
-        ...decision.call.options,
-        {
-          id: "restore",
-          name: RESTORE_CARD_OPTION,
-          summary:
-            "Withdraw your hide answer so the card can return with its original options.",
-          pay: ["Other people who hid the card still hold their own answers."],
-        },
-      ],
-    },
-  };
-}
 /** The option ids the tick carries out. `hold` is in every set. */
 export type StationOptionId =
   | "rerun"
@@ -695,23 +672,4 @@ export function frameStationDecision(facts: StationFacts): StationDecision {
     case "launch":
       return launch(facts);
   }
-}
-
-/** The stations that carry a need's decision. */
-export type AnswerStation = "drive" | "followup" | "pickup";
-
-/**
- * Where a need's decision is answered: its station and address,
- * its address, where the comment goes, and who framed the decision.
- */
-export interface StationAnswer {
-  station: AnswerStation;
-  /** The station address: `followup@owner/name#456`, `pickup@owner/name#ENG-4`. */
-  address: string;
-  /** Where the answer comment goes: the pull request, an issue on the forge, or an item on another tracker. */
-  on: "pull-request" | "issue" | "tracker";
-  /** The configured GitHub issue repository, when it differs from the code repository. */
-  repository?: string;
-  /** `session`: the stage's own pass framed it; `dispatcher`: the tick did, and carries out the option chosen. */
-  framedBy: "session" | "dispatcher";
 }

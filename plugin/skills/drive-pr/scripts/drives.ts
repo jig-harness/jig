@@ -80,8 +80,6 @@ import {
  *                            unreadable tables and unbindable locks are refused. With
  *                            --expect-started ISO, only the claim acquired
  *                            then is stopped; another holder exits 3.
- *   drives.ts --report [--since <time>] [--json]
- *                            the morning report (`lib/morning-report.ts`).
  *
  * Exit codes:
  *   0  listed / banner printed / positively nothing to report / --doctor's
@@ -142,7 +140,6 @@ import {
   gitCallTimeoutSeconds,
   pidAlive,
 } from "../../../shared/drive/proc.ts";
-import { liveDrives, reportMain } from "./lib/morning-report.ts";
 import { readStateSnapshot } from "./lib/state/snapshot.ts";
 import {
   type LockRow,
@@ -954,14 +951,6 @@ export async function forceStopDriver(
   return 0;
 }
 
-/** `--report` is a mode of its own; every other mode is the fleet's. */
-async function entry(): Promise<number> {
-  const argv = process.argv.slice(2);
-  return argv.includes("--report")
-    ? reportMain(argv, async (stateDir) => liveDrives(listRows(stateDir)))
-    : main(argv);
-}
-
 async function main(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
@@ -985,7 +974,7 @@ async function main(argv: string[]): Promise<number> {
     } else {
       fail(
         2,
-        `usage: drives.ts [--json] | [--here] | [--stop <PR> [--expect-started <ISO>]] | [--doctor [--json]] | [--report [--since <time>] [--json]]\n--doctor writes stopped ledgers for confirmed-dead local acquisitions with a released witness or complete pass observations, then releases its recovery leases.`,
+        `usage: drives.ts [--json] | [--here] | [--stop <PR> [--expect-started <ISO>]] | [--doctor [--json]]\n--doctor writes stopped ledgers for confirmed-dead local acquisitions with a released witness or complete pass observations, then releases its recovery leases.`,
       );
     }
   }
@@ -1092,4 +1081,4 @@ async function doctorRows(
 
 // Gated, so a helper such as `gatherWorktreeLeftovers` can be imported
 // without running this CLI against the importer's `process.argv`.
-if (import.meta.main) runMain("drives.ts", entry);
+if (import.meta.main) runMain("drives.ts", () => main(process.argv.slice(2)));

@@ -117,9 +117,7 @@ test("change-note commands run from the plugin cache and read the repository's c
 });
 
 /**
- * Type-checks `dir/shared` with no `skills/` beside it (the dispatcher sits
- * beside it, since a few shared modules still import it; only what is reported
- * in `shared/` counts). The include names no
+ * Type-checks `dir/shared` with no `skills/` beside it. The include names no
  * extension, so the compiler takes every file kind it reads (`.ts`, `.mts`,
  * `.cts`, declaration files), and declaration files are checked rather than
  * skipped, so an import in any of them must resolve. The one package name it
@@ -150,9 +148,6 @@ function compileSharedAlone(dir: string): {
     [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", dir],
     { cwd: dir, env },
   );
-  // The dispatcher's own files, copied beside shared code for the few
-  // imports the retiring-boundary list still allows, fail to resolve the
-  // skills they use; only what is reported in shared code counts.
   const output = `${tsc.stdout}${tsc.stderr}`
     .split("\n")
     .filter((line) => line.startsWith("shared/"))
@@ -166,10 +161,6 @@ test("shared code compiles with no skill beside it, type imports included", () =
   // too, so with skills/ absent any import of a skill fails to resolve.
   const alone = join(scratch, "shared-alone");
   cpSync(shared, join(alone, "shared"), { recursive: true });
-  cpSync(join(root, "plugin", "dispatch"), join(alone, "dispatch"), {
-    recursive: true,
-    filter: (path) => !path.includes("__tests__"),
-  });
   expect(compileSharedAlone(alone)).toEqual({ status: 0, output: "" });
   // One type-only import of a skill in each file kind shared code can hold.
   const leaks = [

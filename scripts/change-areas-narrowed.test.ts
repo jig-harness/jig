@@ -48,11 +48,9 @@ test("on Jig's catalog a narrowed lockfile or catalog change runs what it reache
   }
   // The lockfile still runs the suites whose areas hold it.
   const lock = planOf(["bun.lock"], HUB_NARROWED);
-  expect(lock.areas).toContain("windows-process-runtime");
+  expect(lock.areas).toContain("formal-proofs");
   expect(
-    lock.matrix.include.some((leg) =>
-      leg.paths?.includes("./plugin/dispatch/"),
-    ),
+    lock.matrix.include.some((leg) => leg.paths?.includes("./tools/formal/")),
   ).toBe(true);
 });
 

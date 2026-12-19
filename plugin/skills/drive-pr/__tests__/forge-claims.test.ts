@@ -13,11 +13,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
-  FOLLOWUP_CLAIM,
   manualMarker,
   markerRun,
   tickMarker,
-} from "../../../dispatch/lib/followup-marker.ts";
+} from "../../../shared/__tests__/followup-marker-fixtures.ts";
 import {
   type FakeForge,
   fakeForge,
@@ -38,13 +37,13 @@ import {
   readClaim,
   standing,
 } from "../../../shared/records/forge-claims.ts";
-import { kindOf, launchClaim } from "../../../shared/records/launch-claims.ts";
+import { FOLLOWUP_CLAIM } from "../../../shared/records/followup-claims.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
 const MODULES = {
   m: join(PLUGIN, "shared", "records", "forge-claims.ts"),
   l: join(PLUGIN, "skills", "drive-pr", "scripts", "lib", "state", "ledger.ts"),
-  f: join(PLUGIN, "shared", "records", "launch-claims.ts"),
+  f: join(PLUGIN, "shared", "records", "followup-claims.ts"),
   a: join(PLUGIN, "skills", "drive-pr", "scripts", "lib", "announce.ts"),
   s: join(PLUGIN, "shared", "records", "shared-forge.ts"),
 };
@@ -232,10 +231,10 @@ return { mine: brief(r.value.standing.value), twin: brief(later.value) };`,
     );
     const out = await probe(
       forge,
-      `const draft = f.manualClaim(false, { pr: 999, writer });
+      `const draft = f.manualClaim(999, writer);
 const r = await m.post(pr, f.FOLLOWUP_CLAIM, draft, { self: "drive-bot", rule: fast });
 const shared = s.forgeShared({ login: "drive-bot" });
-const ended = await shared.end({ repo: pr.repo, pr: 999 }, "followup", r.value.id, { state: "ended", at: at(), exit: null, outcome: "done" });
+const ended = await shared.end({ repo: pr.repo, pr: 999 }, r.value.id);
 const edited = ended.ok ? "" : ended.failure.reason;
 const after = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
 return { posted: brief(r.value.standing.value), edited, after: brief(after.value) };`,
@@ -342,7 +341,7 @@ return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
     );
     const out = await probe(
       forge,
-      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(false, { pr: 999, writer }), { self: "drive-bot", rule: fast });
+      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(999, writer), { self: "drive-bot", rule: fast });
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
@@ -360,7 +359,7 @@ return brief(r.value.standing.value);`,
     );
     const out = await probe(
       forge,
-      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(false, { pr: 999, writer }), { self: "drive-bot", rule: fast });
+      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(999, writer), { self: "drive-bot", rule: fast });
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
@@ -369,55 +368,6 @@ return brief(r.value.standing.value);`,
       own: 101,
       reason: "",
     });
-  });
-
-  const appLaunch = () =>
-    claimBody(
-      kindOf("drive"),
-      launchClaim(
-        {
-          stage: "drive",
-          pr: 999,
-          action: "rearm",
-          run: "tick",
-          record: "20261214T120000Z-abcdef01",
-          host: "host-a",
-          owner: true,
-          writer: { host: "sha256:0123456789abcdef" },
-        },
-        2,
-      ),
-    );
-
-  it("stands a competing launch down behind an app bot's open claim", async () => {
-    const forge = fakeForge(
-      [forgeComment(50, appLaunch(), "drive-app[bot]", "NONE")],
-      { login: "drive-bot" },
-    );
-    const out = await probe(
-      forge,
-      `const shared = s.forgeShared({ login: "drive-bot" });
-const r = await shared.claim({ repo: pr.repo, pr: 999 }, { stage: "drive", pr: 999, action: "rearm", run: "tick", record: "20261214T120500Z-abcdef02", host: "host-b", owner: true, writer }, fast);
-return r.ok ? { kind: r.value.kind } : { failure: r.failure };`,
-    );
-    expect(out).toEqual({ kind: "held" });
-    expect(forge.comments()).toHaveLength(1);
-  });
-
-  it("counts an app bot's attempt so a competing takeover claims the next one", async () => {
-    const forge = fakeForge(
-      [forgeComment(50, appLaunch(), "drive-app[bot]", "NONE")],
-      { login: "drive-bot" },
-    );
-    const out = await probe(
-      forge,
-      `const shared = s.forgeShared({ login: "drive-bot" });
-const r = await shared.claim({ repo: pr.repo, pr: 999 }, { stage: "drive", pr: 999, action: "takeover", run: "tick", record: "20261214T120500Z-abcdef02", host: "host-b", owner: true, writer }, fast);
-return r.ok
-  ? { kind: r.value.kind, posted: r.value.id, attempt: r.value.kind === "holds" ? r.value.attempt : null }
-  : { failure: r.failure };`,
-    );
-    expect(out).toEqual({ kind: "holds", posted: 101, attempt: 3 });
   });
 
   it("fails the read on a claim from an author whose permission could not be read", async () => {
@@ -483,10 +433,10 @@ describe("re-checking a claim before an act, and withdrawing it", () => {
     const forge = fakeForge([], { login: "drive-bot" });
     const out = await probe(
       forge,
-      `const draft = f.manualClaim(false, { pr: 999, writer });
+      `const draft = f.manualClaim(999, writer);
 const r = await m.post(pr, f.FOLLOWUP_CLAIM, draft, { self: "drive-bot", rule: fast });
 const before = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
-add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(false, { pr: 999, writer })), user: { login: "maintainer" }, author_association: "MEMBER" });
+add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(999, writer)), user: { login: "maintainer" }, author_association: "MEMBER" });
 const after = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
 return { before: brief(before.value), after: brief(after.value) };`,
     );
@@ -500,7 +450,7 @@ return { before: brief(before.value), after: brief(after.value) };`,
     const forge = fakeForge([], { login: "drive-bot" });
     const out = await probe(
       forge,
-      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(false, { pr: 999, writer }), { self: "drive-bot", rule: fast });
+      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(999, writer), { self: "drive-bot", rule: fast });
 const gone = await m.withdraw(pr, r.value.id);
 const after = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
 return { gone: gone.ok, after: brief(after.value), left: comments().length };`,

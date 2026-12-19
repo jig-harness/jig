@@ -246,8 +246,8 @@ async function localAutonomy(
 /**
  * What the drive recorded of its autonomy: its decisions, its self-restarts
  * and re-arms, and how many takeovers. From the newer of this clone's state
- * and the pull request's drive ledger, by the rule the morning report picks
- * its record with (a ledger whose generation is past the one this clone last
+ * and the pull request's drive ledger, by the rule that picks its record
+ * (a ledger whose generation is past the one this clone last
  * wrote is another clone's later drive), so a drive run or taken over from
  * another clone counts toward the validation measure too. A ledger that
  * could not be established (unreadable, an unsupported version, malformed)

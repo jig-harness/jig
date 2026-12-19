@@ -1,11 +1,14 @@
 // Jig's gate set, stated once: the ordered stages `bun run gates` runs.
 //
-// Cheapest first. The always-loaded context budget, format, lint, types and
-// the repository checks take seconds and run before the minutes the tests and
-// build take, so a broken link is reported at the start of a run, not after
-// the suite. `--fast` runs only those stages, for the pre-push hook
-// (lefthook.yml); CI runs them all, as two parts at once (`JIG_GATES_PART`):
-// every stage but the tests, and the tests.
+// Cheapest first. Each run prepares the shared protocol, then the
+// always-loaded context budget, format, lint, types and the repository
+// checks take seconds before the minutes the tests and build take, so a
+// broken link is reported at the start of a run, not after the suite.
+// `--fast` runs the protocol preparation and those fast stages, for the
+// pre-push hook (lefthook.yml); CI runs the full set as two parts at once
+// (`JIG_GATES_PART`): `checks` runs the fast checks and the remaining
+// stages such as build. The `tests` part runs the test stage. Both parts
+// prepare the shared protocol first.
 //
 // Every stage reports. The stages are independent, so a failing one does not
 // end the run: each remaining stage still runs, the run ends with the list of
@@ -32,7 +35,6 @@ import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
 import { checkGlossary } from "./check-glossary-coverage.ts";
 import { checkTracker } from "./check-no-tracker-refs.ts";
-import { checkRetiringBoundary } from "./check-retiring-boundary.ts";
 import { checkSkillGroups } from "./check-skill-groups.ts";
 import { checkTrackerBoundary } from "./check-tracker-boundary.ts";
 import { checkRecordsRegistry } from "./check-records-registry.ts";
@@ -79,8 +81,7 @@ const root = join(import.meta.dir, "..");
  * Suites that need a POSIX system: the Herdr workspace tool's serve a runtime
  * that runs on macOS and Linux; and the Orca workspace tool's reach the clone
  * through `sh`, `test` and `mkdir` on its host and the hook supervisor and
- * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
- * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
+ * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
  * does; and the procedure replay's, whose checks run in a
  * Linux sandbox and whose grants file is held to its owner and mode. Windows
@@ -90,7 +91,6 @@ const root = join(import.meta.dir, "..");
 export const POSIX_ONLY_SUITES = [
   "tools/herdr/**",
   "tools/orca/**",
-  "plugin/dispatch/**",
   "tools/procedures/**",
   "scripts/gates-mirror.test.ts",
 ];
@@ -246,7 +246,6 @@ export const CHECKS: Stage[] = [
   check("check-glossary-coverage.ts", checkGlossary),
   check("check-no-tracker-refs.ts", checkTracker),
   check("check-tracker-boundary.ts", checkTrackerBoundary),
-  check("check-retiring-boundary.ts", checkRetiringBoundary),
   check("check-skill-groups.ts", checkSkillGroups),
   check("check-records-registry.ts", checkRecordsRegistry),
   check("check-throws.ts", checkThrows),
@@ -315,8 +314,8 @@ const changedRatchetStage = command("run", "quality", "--changed-only");
 const packagesStage = command("run", "packages");
 
 /**
- * The protocol's derived file, which its ignored entry imports: prepared
- * before the scanners (Fallow deadcode and audit) read it.
+ * The protocol's generated files are inputs to tests, type checking and
+ * the scanners (Fallow deadcode and audit).
  */
 const protocolGenerate = command(
   "run",
@@ -339,8 +338,9 @@ export function heavyStages(test: Stage): Stage[] {
 }
 
 /**
- * Which part of the gate set a run takes: `checks` is every stage but the
- * test stage, `tests` is the test stage alone. Unset runs both, as a local
+ * Which part of the gate set a run takes: both parts prepare the shared
+ * protocol first; `checks` then runs every stage but the test stage and
+ * `tests` runs the test stage. Unset runs both, as a local
  * `bun run gates` does. CI runs the two as parallel jobs (the matrix of
  * `.github/workflows/gates.yml`'s `gate-set` job), since the test stage is
  * most of the minutes and the rest reports in a couple. Under `--fast` the
@@ -368,14 +368,16 @@ export function partOf(
 }
 
 /**
- * What a run executes, in order: the stages that take seconds (the context
- * budget first, as in CI, where it runs before dependencies are installed;
- * then format, lint, types and the repository checks), and in a full run the
- * heavy stages after them. A part leaves out the other half: `tests` runs the
- * test stage alone, `checks` everything else.
+ * What a run executes, in order: the shared protocol preparation first in
+ * every part, then the stages that take seconds (the context budget first,
+ * as in CI, where it runs before dependencies are installed; then format,
+ * lint, types and the repository checks), and in a full run the heavy
+ * stages after them. The `tests` part then runs the test stage and the
+ * `checks` part runs every other stage.
  */
 export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   const quick: Stage[] = [
+    protocolGenerate,
     check("check-context-budget.ts", checkContextBudget),
     command("run", "format:check"),
     command("run", "lint"),
@@ -384,10 +386,9 @@ export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
     ...CHECKS,
   ];
   if (fast) return quick;
-  if (part === "tests") return [test];
+  if (part === "tests") return [protocolGenerate, test];
   const heavy = heavyStages(test);
   return [
-    protocolGenerate,
     ...quick,
     ...(part === "checks" ? heavy.filter((s) => s !== test) : heavy),
   ];
@@ -456,9 +457,10 @@ export interface DispatchPlanOptions {
 }
 
 /**
- * A dispatched pass's stages: the fast ones, the protocol's generate step,
- * the change-scoped audit, the changed-file ratchet, the package gate when
- * packages or the package toolchain changed, and the reach-selected tests.
+ * A dispatched pass's stages: the fast ones (which include the shared
+ * protocol preparation), the change-scoped audit, the changed-file ratchet,
+ * the package gate when packages or the package toolchain changed, and the
+ * reach-selected tests.
  * The tests run through the suite's own runner with bounded parallelism and a
  * share of the host's test lock sized to their workers.
  */
@@ -480,7 +482,6 @@ export function dispatchPlan(
     env: dispatchTestEnv(env, workers),
   };
   return [
-    protocolGenerate,
     ...plan(true, targeted),
     auditStage,
     changedRatchetStage,

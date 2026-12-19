@@ -85,7 +85,7 @@ export const TREE: RecordKind[] = [
     "shared/process-worktree-owner.ts",
     "<git dir>/jig-process-owner.json",
     1,
-    "Which process owns a checkout a dispatched run is working in, so collection and admission keep to the owner's evidence rather than another run's.",
+    "Which process owns a checkout that the dispatcher of `main`'s release opened; nothing in this release writes it, and collection reads it so a checkout in use is kept.",
   ),
   plain(
     "tree",

@@ -101,10 +101,10 @@ describe("the deletion list", () => {
   test("an area inside another listed area runs once, with the outer one", () => {
     expect(
       runAreas([
-        { issue: "a", workflows: ["x"], areas: ["plugin/dispatch", "dash"] },
-        { issue: "b", workflows: ["y"], areas: ["plugin/dispatch/page"] },
+        { issue: "a", workflows: ["x"], areas: ["outer", "dash"] },
+        { issue: "b", workflows: ["y"], areas: ["outer/inner"] },
       ]),
-    ).toEqual(["dash", "plugin/dispatch"]);
+    ).toEqual(["dash", "outer"]);
   });
 });
 

@@ -12,12 +12,11 @@ themselves as the winner and both act, so a follow-up command's effect outside
 the pull request must be safe to repeat. A [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 [tick](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) posts one
 before it starts the follow-up's session; a follow-up a person runs posts one
-through `jig dispatch marker claim`. The dispatcher reads the markers to
-know which merges are followed up, how each ended and what to tell a
-person; a second host dispatching the same repository reads them as its
-[shared records](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
-and a repository's own follow-up command reads them through
-`jig dispatch marker check` before each act outside the pull request.
+through the follow-up skill's marker command (`marker.ts claim`). The
+follow-up reads the markers to know which merges are followed up, how each
+ended and what to tell a person, and a repository's own follow-up command
+reads them through `marker.ts check` before each act outside the pull
+request.
 
 The marker is a comment on the merged pull request that opens with
 `<!-- jig-dispatch-followup -->` on a line of its own, holds its record in
@@ -34,7 +33,7 @@ its own, so it never fails the read and is never the reader's own claim, but
 it is weighed for the one follow-up like a trusted marker, so no other
 credential runs a follow-up beside it or again after it. Of the markers the
 rule weighs, the earlier comment wins, and the later run stops before it
-acts (`jig dispatch marker` exits `3`). A pull request has one follow-up, so
+acts (`marker.ts` exits `3`). A pull request has one follow-up, so
 a marker whose record does not read still claims it, and holds
 against every later one until a person settles it, by marking it done or
 deleting it. A marker whose outcome is not one listed here for its run, or
@@ -46,14 +45,10 @@ Two earlier forms still read: version 1 of the record, whose key was the
 pull request's number, and the line form written before the envelope, whose
 second line is `jig dispatch follow-up · record: <id>` for a tick or
 `jig dispatch follow-up · run: manual · outcome: running` (or `done`) for a
-person's run. The dispatcher also keeps each tick's follow-up outcome in its
-own database (`dispatch-followup-outcome` in [RECORDS.md](../RECORDS.md)),
-with the values a tick's marker carries, so the outcome outlives the launch
-record.
+person's run.
 
 How a follow-up command claims, checks and ends its marker with
-`jig dispatch marker`: [the plugin's README](../README.md), under its
-follow-ups. The runs and their outcomes, for a program in any language:
+`marker.ts`: [the follow-up skill](../skills/followup/SKILL.md). The runs and their outcomes, for a program in any language:
 [data/followup-claim.json](data/followup-claim.json), whose `field` entries
 also give each payload field's type and the runs whose markers carry it;
 the JSON Schemas below publish the claim and result forms those records use.
@@ -75,7 +70,7 @@ the JSON Schemas below publish the claim and result forms those records use.
 | Run | Meaning |
 | --- | --- |
 | `tick` | A dispatcher's tick took the follow-up: its marker names the launch record of the session the tick started and the host that started it, and that host writes the follow-up's outcome onto the marker once the launch record ends. |
-| `manual` | A person ran the follow-up, and its run posted the marker through `jig dispatch marker claim`: the run writes its own outcome onto it (`jig dispatch marker done`). |
+| `manual` | A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`marker.ts claim`): the run writes its own outcome onto it (`marker.ts done`). |
 
 <!-- /protocol:generated -->
 
@@ -89,9 +84,9 @@ host writes the end.
 | Outcome | Run | Meaning |
 | --- | --- | --- |
 | `done` | `tick` | The follow-up's session recorded its result as done (`jig dispatch result`): the follow-up is finished, and nothing starts it again. |
-| `failed` | `tick` | The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or the dispatcher's recovery releases it once, as for a rate-limit wait or a routine that failed. |
-| `running` | `manual` | A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`jig dispatch marker failed`) until a person marks it done or deletes it, or the dispatcher releases a stale one once. |
-| `done` | `manual` | A person's run finished its last act (`jig dispatch marker done`): the follow-up is finished. |
+| `failed` | `tick` | The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or a dispatcher's recovery releases it once. |
+| `running` | `manual` | A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it. |
+| `done` | `manual` | A person's run finished its last act (`marker.ts done`): the follow-up is finished. |
 
 <!-- /protocol:generated -->
 

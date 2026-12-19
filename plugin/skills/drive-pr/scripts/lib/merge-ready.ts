@@ -1,8 +1,7 @@
 /**
- * Ready to merge, exactly: one pure predicate the dispatcher's tick, the
- * merge-ready announcement and `jig ask` all call, so the board, the drive's
- * own comment and the answer a person gets about one pull request cannot
- * disagree (design/dispatch-board.md § Ready, exactly).
+ * Ready to merge, exactly: one pure predicate the merge-ready
+ * announcement and the dispatcher's tick (`main`'s release) call, so the
+ * board and the drive's own comment about one pull request cannot disagree (design/dispatch-board.md § Ready, exactly).
  *
  * It takes the facts of one pull request and places it: in Ready to merge,
  * lane **merge now**, **approve first** or **update next**; in Needs you,
@@ -11,7 +10,7 @@
  * still computing. Each condition comes back met or not with the fact behind
  * it. The dispatcher's readiness label (`jig:ready`) is granted exactly when
  * this predicate places a pull request in Ready to merge, so the label, the
- * board, the announcement and `jig ask` cannot disagree.
+ * board and the announcement cannot disagree.
  *
  * A pull request reaches Ready to merge by one of two routes. On the drive
  * route its drive stopped converged at the head it verified. On the facts

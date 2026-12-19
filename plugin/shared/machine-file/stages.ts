@@ -130,29 +130,3 @@ export function accountStages(
     canonicalStage,
   );
 }
-
-/** Whether an account serves `stage`: every account serves every stage its file does not narrow. */
-export function serves(
-  account: { stages?: readonly ServedStage[] | undefined },
-  stage: string,
-): boolean {
-  return (
-    account.stages === undefined ||
-    (account.stages as readonly string[]).includes(stage)
-  );
-}
-
-/**
- * The accounts that serve each launching stage, by name.
- */
-export function stageAccounts(
-  accounts: ReadonlyArray<{
-    name: string;
-    stages?: readonly ServedStage[] | undefined;
-  }>,
-): Record<ServedStage, string[]> {
-  const out = {} as Record<ServedStage, string[]>;
-  for (const stage of SERVED_STAGES)
-    out[stage] = accounts.filter((a) => serves(a, stage)).map((a) => a.name);
-  return out;
-}

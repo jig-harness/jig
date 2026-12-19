@@ -54,13 +54,13 @@ export interface WorkersSettings {
   modelProfiles?: Record<string, string>;
 }
 
-export const WORKERS_DEFAULTS = {
+const WORKERS_DEFAULTS = {
   maxConcurrency: 4,
   defaultTimeoutMs: 240_000,
   ttlMs: 24 * 3_600_000,
 } as const;
 
-export const WORKERS_KEYS = [
+const WORKERS_KEYS = [
   "max_concurrency",
   "default_timeout",
   "default_max_turns",
@@ -69,7 +69,7 @@ export const WORKERS_KEYS = [
   "model_families",
 ];
 
-export const WORKER_ROLE_KEYS = [
+const WORKER_ROLE_KEYS = [
   "profile",
   "account",
   "accounts",

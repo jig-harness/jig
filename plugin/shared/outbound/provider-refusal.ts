@@ -50,9 +50,6 @@ export interface ProviderRefusal {
   evidence: string;
 }
 
-/** The shortest wait after a rate limit whose answer named no reset: the library's. */
-export const PROVIDER_RETRY_MS = 60_000;
-
 /** The furthest a named reset is believed: one further out is held to this bound, never shortened below it. */
 const LONGEST_NAMED_WAIT_MS = 8 * 24 * 3_600_000;
 

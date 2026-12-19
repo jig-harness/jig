@@ -98,7 +98,7 @@ writeFileSync(
 function probeResolveStateDir(
   cwd: string,
   extraEnv: Record<string, string | undefined> = {},
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const r = Bun.spawnSync(["bun", probeScript], {
     cwd,
     env: gitCleanEnv(extraEnv),
@@ -131,7 +131,7 @@ writeFileSync(
 function probePeekStateDir(
   cwd: string,
   extraEnv: Record<string, string | undefined> = {},
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const r = Bun.spawnSync(["bun", peekProbeScript], {
     cwd,
     env: gitCleanEnv(extraEnv),

@@ -1,7 +1,7 @@
 # Testing a fresh SQLite Hub
 
 A new Hub needs to recognize its own database before changing it. The
-[design migration](sqlite-schema.ts) runs only on disposable connections
+[schema migration](../../packages/hub/src/storage/schema.ts) runs only on disposable connections
 supplied by tests. It opens no plugin store, provisions no instance and
 grants no authority. The [independent recovery log](anchor.sql) stays
 outside the database and its backups.
@@ -22,7 +22,7 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
-Each version step is preserved under [migrations](migrations): a future
+Each version step is preserved under [migrations](../../packages/hub/src/storage/migrations): a future
 upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
 ([authority](authority.sql) and [inventory](inventory.sql)) match the
@@ -32,8 +32,9 @@ The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also
 remove the unique message index, admit a duplicate, detect it and reject
-the altered schema. Process crashes and independent writers need separate
-tests when an adapter exists.
+the altered schema. The [adapter tests](../../tools/design/hub-storage-adapter.test.ts)
+also race independent writers against a provisioned database and force
+a rollback after the decision has written its state and refresh records.
 
 ## From an operation to its SQL check
 

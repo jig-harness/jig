@@ -28,11 +28,11 @@ test.skipIf(
     import { join } from "node:path";
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
-    import { processWorktreeRoot, writeWorktreeOwner } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
+    import { processWorktreeRoot } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
     const root = ${JSON.stringify(root)};
     const f = setupWorktreeFixture(root);
-    const { repo, command } = f;
+    const { repo, command, writeWorktreeOwner } = f;
     const flag = join(root, "damage-owner");
     mkdirSync(join(repo, ".config/worktree-hooks"), { recursive: true });
     const hook = join(repo, ".config/worktree-hooks/remove");

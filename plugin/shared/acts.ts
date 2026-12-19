@@ -1,11 +1,10 @@
 /**
  * What a person does about a need: one act from a closed list, so a reader
  * sees at a glance whether a need asks them to merge, to choose, to allow,
- * to reply, to do a step by hand, or to look into a failure. The dashboard's
- * cards and `jig ask` both read the act from here, so the two never name
- * different acts for the same need.
+ * to reply, to do a step by hand, or to look into a failure. Every reader takes
+ * the act from here, so none names a different act for the same need.
  *
- * Pure data and functions with no imports: the dashboard's page bundles it.
+ * Pure data and functions with no imports.
  */
 
 /** The acts, in the order the dashboard groups them, each with what it asks of a person. */
@@ -214,21 +213,4 @@ export function actOfNeed(need: {
   if (need.cause === "parked" || need.decisionClass != null)
     return actOfClass(need.decisionClass);
   return ownAct(CAUSE_ACTS, need.cause) ?? "Decide";
-}
-
-/** The act a need on the dashboard's line asks for: the one the line kept, or, on a line written before it kept one, derived as the tick derives it. */
-export function actOfLineNeed(need: {
-  act?: NeedAct;
-  cause: string;
-  decisions: ReadonlyArray<{ decisionClass: string | null }>;
-  stuckRecord?: string | null;
-}): NeedAct {
-  return (
-    need.act ??
-    actOfNeed({
-      cause: need.cause,
-      decisionClass: need.decisions[0]?.decisionClass ?? null,
-      stuck: need.stuckRecord != null,
-    })
-  );
 }

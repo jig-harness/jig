@@ -66,7 +66,7 @@ describe("checkClosingReport", () => {
           "pr:#812",
           "commit:0123abc",
           "item:#55",
-          "path:plugin/dispatch/cli.ts",
+          "path:plugin/jig.ts",
           "run:https://ci.example.test/runs/9",
         ],
       }),
@@ -346,7 +346,7 @@ describe("closingReportOf", () => {
         },
         evidence: [
           "commit:0123456789abcdef0123456789abcdef01234567",
-          "path:plugin/dispatch/cli.ts",
+          "path:plugin/jig.ts",
         ],
       }),
     );
@@ -362,7 +362,7 @@ describe("closingReportOf", () => {
     );
     expect(read.value.evidence).toEqual([
       "commit:0123456789abcdef0123456789abcdef01234567",
-      "path:plugin/dispatch/cli.ts",
+      "path:plugin/jig.ts",
     ]);
   });
 

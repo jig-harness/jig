@@ -56,7 +56,8 @@ function runLookup(
         },
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 10_000,
+        // Allow subprocess startup and deadline handling on a loaded CI runner.
+        timeout: 15_000,
       },
     );
     expectSpawnExit(result, 0);

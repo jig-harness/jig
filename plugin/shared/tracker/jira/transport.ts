@@ -681,7 +681,7 @@ export function defaultTransport(
 }
 
 /** Use the same credential lease for scope discovery and the governed search. */
-export function jiraTransportWithCredential(
+function jiraTransportWithCredential(
   base: string,
   credential: JiraCredential,
   authorization: JiraAuthorization,

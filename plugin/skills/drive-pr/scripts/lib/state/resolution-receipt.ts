@@ -54,8 +54,6 @@ export interface ResolutionReceipt {
 export interface ConsumedVerdict {
   key: string;
   provisional?: true;
-  /** The forge already confirmed closure. This transient verdict has no human answer receipt. */
-  resolvedThread?: true;
   answers: PendingAnswer[];
 }
 
@@ -132,16 +130,15 @@ function isConsumedAnswer(v: unknown): v is PendingAnswer {
 const CONSUMED_FIELDS = {
   key: isText,
   provisional: optional((value) => value === true),
-  resolvedThread: optional((value) => value === true),
 };
 
 function isConsumedVerdict(v: unknown): boolean {
   if (!isRecord(v) || !Array.isArray(v.answers)) return false;
   if (!hasFields(v, CONSUMED_FIELDS)) return false;
-  return v.resolvedThread === true
-    ? v.provisional === undefined && v.answers.length === 0
-    : (v.provisional === true || v.answers.length > 0) &&
-        v.answers.every(isConsumedAnswer);
+  return (
+    (v.provisional === true || v.answers.length > 0) &&
+    v.answers.every(isConsumedAnswer)
+  );
 }
 
 /** The verdicts `unpark --stdin` reads; a reason when the text is not them. */
@@ -155,7 +152,7 @@ export function parseConsumed(raw: string): ConsumedVerdict[] | string {
   const ok = Array.isArray(value) && value.every(isConsumedVerdict);
   return ok
     ? (value as ConsumedVerdict[])
-    : "unpark --stdin: each verdict needs a key and answers (an empty list requires provisional: true or resolvedThread: true)";
+    : "unpark --stdin: each verdict needs a key and answers (an empty list requires provisional: true)";
 }
 
 /** An answer without its body: the receipt names the comment, the pass reads the words. */
@@ -190,12 +187,7 @@ export function receiptsFor(
         ...(p.class === undefined ? {} : { class: p.class }),
         ...(p.digest === undefined ? {} : { digest: p.digest }),
         parkedAt: p.at,
-        outcome:
-          verdict.resolvedThread === true
-            ? "resolved-thread"
-            : verdict.provisional === true
-              ? "provisional"
-              : "answered",
+        outcome: verdict.provisional === true ? "provisional" : "answered",
         answers,
         ...(answeredAt === undefined ? {} : { answeredAt }),
         resolvedAt,

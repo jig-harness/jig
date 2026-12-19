@@ -7,12 +7,7 @@ import { isMapping } from "../config-layers.ts";
 import { ok } from "../outcome.ts";
 import { type Checked, invalid, only } from "./values.ts";
 
-export const RESERVE_WINDOWS = [
-  "short",
-  "weekly",
-  "rolling",
-  "monthly",
-] as const;
+const RESERVE_WINDOWS = ["short", "weekly", "rolling", "monthly"] as const;
 
 export type ReserveWindowName = (typeof RESERVE_WINDOWS)[number];
 
