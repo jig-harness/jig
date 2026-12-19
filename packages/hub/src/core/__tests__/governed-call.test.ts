@@ -681,10 +681,9 @@ describe("an ordinary call", () => {
     expect(reconciliation?.request).toBeDefined();
     if (reconciliation?.request === undefined)
       throw new Error("the call must report its reconciliation request");
-    const settled = await budget.settleRequest(
-      reconciliation.request.requestId,
-      { sent: false },
-    );
+    const settled = await budget.settleRequest(reconciliation.request, {
+      sent: false,
+    });
     expect(settled.ok && settled.value.firstSettlement).toBe(true);
     expect(harness.budget.charged()).toBe(0);
   });
@@ -708,10 +707,9 @@ describe("an ordinary call", () => {
       : result.failure.reconciliation;
     expect(reconciliation?.request?.requestId).toEqual(expect.any(String));
     if (reconciliation?.request === undefined) return;
-    const settled = await harness.budget.settleRequest(
-      reconciliation.request.requestId,
-      { sent: false },
-    );
+    const settled = await harness.budget.settleRequest(reconciliation.request, {
+      sent: false,
+    });
     expect(settled.ok && settled.value.firstSettlement).toBe(true);
   });
 });

@@ -239,7 +239,7 @@ describe("memory budget", () => {
     const first = await budget.reserve(firstRequest);
     const second = await budget.reserve(secondRequest);
     expect(first.ok && second.ok).toBe(true);
-    const settled = await budget.settleRequest(firstRequest.requestId, {
+    const settled = await budget.settleRequest(firstRequest, {
       sent: false,
     });
     expect(settled.ok && settled.value.firstSettlement).toBe(true);
@@ -248,22 +248,25 @@ describe("memory budget", () => {
       "refunded",
       "reserved",
     ]);
-    const again = await budget.settleRequest(firstRequest.requestId, {
+    const again = await budget.settleRequest(firstRequest, {
       sent: false,
     });
     expect(again.ok && again.value.firstSettlement).toBe(false);
-    const missing = await budget.settleRequest("missing", { sent: false });
+    const missing = await budget.settleRequest(
+      { ...firstRequest, requestId: "missing" },
+      { sent: false },
+    );
     expect(missing.ok && missing.value.firstSettlement).toBe(true);
   });
 
   test("settles a request before its late reserve arrives and refuses that reserve", async () => {
     const budget = createMemoryBudget({ capacity: 1 });
     const request = attempt(1);
-    const early = await budget.settleRequest(request.requestId, {
+    const early = await budget.settleRequest(request, {
       sent: false,
     });
     expect(early.ok && early.value.firstSettlement).toBe(true);
-    const again = await budget.settleRequest(request.requestId, {
+    const again = await budget.settleRequest(request, {
       sent: false,
     });
     expect(again.ok && again.value.firstSettlement).toBe(false);
@@ -273,79 +276,83 @@ describe("memory budget", () => {
     expect(budget.ledger()).toHaveLength(0);
   });
 
-  test("keeps every early settlement record as more settlements arrive", async () => {
+  test("bounds early settlement records as more settlements arrive", async () => {
     const budget = createMemoryBudget({
       capacity: 4,
       maxRetainedReservations: 2,
     });
     const first = attempt(1);
-    const early = await budget.settleRequest(first.requestId, {
-      sent: false,
-    });
-    expect(early.ok && early.value.firstSettlement).toBe(true);
-    const second = await budget.settleRequest(attempt(1).requestId, {
-      sent: false,
-    });
-    expect(second.ok && second.value.firstSettlement).toBe(true);
-    const next = await budget.settleRequest(attempt(1).requestId, {
-      sent: false,
-    });
-    expect(next.ok && next.value.firstSettlement).toBe(true);
-    // Every early settlement stays settled: it is not a new settlement and
-    // its late unsent reserve is still refused.
-    const again = await budget.settleRequest(first.requestId, {
-      sent: false,
-    });
-    expect(again.ok && again.value.firstSettlement).toBe(false);
-    const late = await budget.reserve(first);
+    const second = attempt(1);
+    const third = attempt(1);
+    for (const request of [first, second, third]) {
+      const early = await budget.settleRequest(request, { sent: false });
+      expect(early.ok && early.value.firstSettlement).toBe(true);
+    }
+    // The oldest early record has left the bounded record, so its identity is
+    // fresh again while a retained identity still reports its settlement.
+    const again = await budget.settleRequest(first, { sent: false });
+    expect(again.ok && again.value.firstSettlement).toBe(true);
+    const retained = await budget.settleRequest(third, { sent: false });
+    expect(retained.ok && retained.value.firstSettlement).toBe(false);
+    const late = await budget.reserve(third);
     expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
     expect(budget.charged()).toBe(0);
     expect(budget.ledger()).toHaveLength(0);
   });
 
-  test("a late sent reserve charges once after other requests settle early", async () => {
-    const budget = createMemoryBudget({
-      capacity: 2,
-      maxRetainedReservations: 1,
-    });
+  test("a late sent reserve is refused and charges the sent request once", async () => {
+    const budget = createMemoryBudget({ capacity: 2 });
     const first = attempt(1);
-    await budget.settleRequest(first.requestId, { sent: true });
-    await budget.settleRequest(attempt(1).requestId, { sent: false });
-    const late = await budget.reserve(first);
-    expect(late.ok).toBe(true);
+    const early = await budget.settleRequest(first, { sent: true });
+    expect(early.ok && early.value.firstSettlement).toBe(true);
     expect(budget.charged()).toBe(1);
-    const again = await budget.settleRequest(first.requestId, {
+    expect((await budget.reserve(attempt(1))).ok).toBe(true);
+    const late = await budget.reserve(first);
+    expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(2);
+    const again = await budget.settleRequest(first, {
+      sent: false,
+    });
+    expect(again.ok && again.value.firstSettlement).toBe(false);
+    expect(budget.charged()).toBe(2);
+  });
+
+  test("an early sent settlement charges at once and refuses a late reserve", async () => {
+    const budget = createMemoryBudget({ capacity: 1 });
+    const sent = attempt(1);
+    const early = await budget.settleRequest(sent, { sent: true });
+    expect(early.ok && early.value.firstSettlement).toBe(true);
+    expect(budget.charged()).toBe(1);
+    const exhausted = await budget.reserve(attempt(1));
+    expect(exhausted.ok ? "" : exhausted.failure.code).toBe("budget-exhausted");
+    const late = await budget.reserve(sent);
+    expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(1);
+    const again = await budget.settleRequest(sent, {
       sent: false,
     });
     expect(again.ok && again.value.firstSettlement).toBe(false);
     expect(budget.charged()).toBe(1);
   });
 
-  test("a late sent reserve stays charged when the budget is already full", async () => {
+  test("an early sent settlement is refused when the budget is already full", async () => {
     const budget = createMemoryBudget({ capacity: 1 });
-    const sent = attempt(1);
-    const early = await budget.settleRequest(sent.requestId, {
-      sent: true,
-    });
-    expect(early.ok && early.value.firstSettlement).toBe(true);
     expect((await budget.reserve(attempt(1))).ok).toBe(true);
+    const sent = attempt(1);
+    const early = await budget.settleRequest(sent, { sent: true });
+    expect(early.ok ? "" : early.failure.code).toBe("budget-exhausted");
     expect(budget.charged()).toBe(1);
+    // The refused reconciliation recorded no settlement, so its late reserve
+    // is still a fresh request and is exhausted while the budget is full.
     const late = await budget.reserve(sent);
-    expect(late.ok).toBe(true);
-    expect(budget.charged()).toBe(2);
-    const again = await budget.settleRequest(sent.requestId, {
-      sent: false,
-    });
-    expect(again.ok && again.value.firstSettlement).toBe(false);
-    expect(budget.charged()).toBe(2);
-    const exhausted = await budget.reserve(attempt(1));
-    expect(exhausted.ok ? "" : exhausted.failure.code).toBe("budget-exhausted");
+    expect(late.ok ? "" : late.failure.code).toBe("budget-exhausted");
+    expect(budget.charged()).toBe(1);
   });
 
   test("a late unsent reserve is refused and a fresh one exhausted when full", async () => {
     const budget = createMemoryBudget({ capacity: 1 });
     const unsent = attempt(1);
-    await budget.settleRequest(unsent.requestId, { sent: false });
+    await budget.settleRequest(unsent, { sent: false });
     expect((await budget.reserve(attempt(1))).ok).toBe(true);
     const refused = await budget.reserve(unsent);
     expect(refused.ok ? "" : refused.failure.code).toBe("budget-unavailable");
@@ -366,7 +373,7 @@ describe("memory budget", () => {
       if (!next.ok) throw new Error("the fixture budget must reserve");
       await budget.settle(next.value.id, { sent: true });
     }
-    const settled = await budget.settleRequest(first.requestId, {
+    const settled = await budget.settleRequest(first, {
       sent: false,
     });
     expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
@@ -385,13 +392,13 @@ describe("memory budget", () => {
     const reserved = await budget.reserve(first);
     if (!reserved.ok) throw new Error("the fixture budget must reserve");
     await budget.settle(reserved.value.id, { sent: true });
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 2; index += 1) {
       const next = await budget.reserve(attempt(1));
       if (!next.ok) throw new Error("the fixture budget must reserve");
       await budget.settle(next.value.id, { sent: true });
     }
     expect(budget.ledger().length).toBeLessThanOrEqual(2);
-    const settled = await budget.settleRequest(first.requestId, {
+    const settled = await budget.settleRequest(first, {
       sent: false,
     });
     expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
@@ -399,6 +406,26 @@ describe("memory budget", () => {
     const again = await budget.reserve(first);
     expect(again.ok ? "" : again.failure.code).toBe("budget-unavailable");
     expect(budget.charged()).toBe(before);
+  });
+
+  test("forgets an evicted request identity once the bounded record turns over", async () => {
+    const budget = createMemoryBudget({
+      capacity: 8,
+      maxRetainedReservations: 2,
+    });
+    const first = attempt(1);
+    const reserved = await budget.reserve(first);
+    if (!reserved.ok) throw new Error("the fixture budget must reserve");
+    await budget.settle(reserved.value.id, { sent: true });
+    for (let index = 0; index < 4; index += 1) {
+      const next = await budget.reserve(attempt(1));
+      if (!next.ok) throw new Error("the fixture budget must reserve");
+      await budget.settle(next.value.id, { sent: true });
+    }
+    const fresh = await budget.settleRequest(first, { sent: false });
+    expect(fresh.ok && fresh.value.firstSettlement).toBe(true);
+    const late = await budget.reserve(first);
+    expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
   });
 
   test("trims settled reservations that were reserved together", async () => {
