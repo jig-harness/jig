@@ -33,7 +33,8 @@
  * A silent driver that no launch record and no launch claim started is taken
  * over when it ran on this host and this host shows its run ended
  * (`driverGone`, `sources/silent-driver.ts`), a re-drive the pull request's
- * recovery budget counts, or when the repository clone's drive doctor reads
+ * recovery budget counts, when a person's rearm request asks for its drive,
+ * or when the repository clone's drive doctor reads
  * its holder `DEAD` or `WEDGED` (`sources/doctor.ts`); otherwise it is
  * reported with the doctor's reading. `drive.ts --take-over` decides whether
  * a takeover is admitted.
@@ -500,9 +501,15 @@ const QUIET_HOLDS: ReadonlyMap<DriveHold["kind"], LedgerClass> = new Map([
   ["armed", "unarmed"],
 ]);
 
-/** What showed a silent driver no launch started gone, when this host may take it over; `null` otherwise. */
+/** Why a silent driver no launch started may be taken over: this host shows its run ended, or a person asked for the drive once its heartbeat had lapsed; `null` otherwise. */
 function goneDriver(pr: DrivenPr): string | null {
-  return goneUnlaunched(pr) ? String(pr.evidence.driverCheck) : null;
+  if (goneUnlaunched(pr))
+    return `this host shows its run ended (${String(pr.evidence.driverCheck)})`;
+  return pr.class === "silent" &&
+    pr.evidence.rearm === true &&
+    pr.evidence.settled !== true
+    ? `${pr.why} (${String(pr.evidence.driverCheck)})`
+    : null;
 }
 
 /** Why the plan wants a drive's action, in one sentence. */
@@ -514,7 +521,7 @@ function wantReason(
   gone: string | null = null,
 ): string {
   if (gone !== null)
-    return `drive ledger silent, no launch started its driver, and this host shows its run ended (${gone}): take it over (drive.ts --take-over decides)`;
+    return `drive ledger silent, no launch started its driver, and ${gone}: take it over (drive.ts --take-over decides)`;
   if (takeover !== null)
     return `drive ledger silent, and this machine's launch record ${takeover} started its driver: take it over (drive.ts --take-over decides)`;
   if (claim !== null)
@@ -712,7 +719,7 @@ function plannable(
     plan.quiet.push({
       target,
       class: read.class,
-      why: `${read.why}; that tree is on another host, whose dispatcher re-drives it there`,
+      why: `${read.why}; that tree is on another host, whose dispatcher re-drives it there${read.class === "silent" ? ", or a person takes the drive over from a clone of their own with drive.ts --take-over" : ""}`,
     });
     raiseStrandedDrive(input, read, want);
     return null;

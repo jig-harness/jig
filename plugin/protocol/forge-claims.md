@@ -171,7 +171,8 @@ head.
 | --- | --- | --- | --- | --- |
 | `drive-takeover-claim` | `generation` | integer | always | The ledger generation the claimant read before it claimed: the claim's key is `takeover:<generation>`, and of the trusted claims on one generation the earliest wins. |
 | `drive-takeover-claim` | `actor` | string | always | The claiming driver's session, as the drive ledger names its driver: the driver that takes the drive over. |
-| `drive-takeover-claim` | `clone` | string | always | The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next round boundary. |
+| `drive-takeover-claim` | `clone` | string | always | The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next check, at most one ledger beat later. |
+| `drive-takeover-claim` | `beatSeconds` | integer | sometimes | How often, in seconds, the claiming driver will renew its ledger's heartbeat. A claim that names it and whose owner never writes the ledger lapses after three of those beats; a claim without it keeps the long lease window. |
 | `dispatch-launch-claim` | `generation` | integer | always | The attempt the claim makes, from 1: a launch claims the attempt after the latest, and of the claims on one attempt the earliest trusted one wins. |
 | `dispatch-launch-claim` | `pr` | integer | always | The number of the pull request the claim is on, always written; a reader that knows which pull request it reads holds the claim to it, and a claim naming another does not read. |
 | `dispatch-launch-claim` | `action` | string | always | What the launch does: one of the actions listed above. |

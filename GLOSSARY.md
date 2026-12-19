@@ -2177,6 +2177,16 @@ make, use the entry's term instead.
   expires instead of blocking forever.
   A lease may also be granted by a *hub* to a host for a launch or an
   owner duty, renewed by that host's calls and lapsing when they stop.
+- <a id="lease-window"></a>**Lease window** — how long a running *drive
+  ledger*'s heartbeat may go unrenewed before its driver counts as dead and
+  another clone may take the drive over: three *ledger beats* (9 minutes) when
+  the ledger declares that its driver beats, else the doctor's stall threshold
+  (240 minutes by default)
+  ([drive-pr](plugin/skills/drive-pr/README.md#how-a-dead-driver-is-noticed)).
+- **Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
+  heartbeat, every 3 minutes from a timer that runs through whatever the
+  driver waits for, so a few missed beats mean the driver died and not that it
+  is busy.
 - **Process identity** — what a component records so another process can
   later tell whether the recorded one still runs: the machine's **host id**
   (an id that survives a rename and a restart), its host name, the boot it
@@ -2728,7 +2738,7 @@ make, use the entry's term instead.
   whose key names what it claims. Every kind is posted, read back and
   decided by one module (`plugin/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
-  takeover claim whose owner never acted lapses after the lease window), and
+  takeover claim whose owner never acted lapses after the *lease window*), and
   a later claimant stands down. The forge cannot create
   a comment only if none exists, so the claim is read back after posting and
   checked again before each act it guards

@@ -1104,14 +1104,17 @@ holder is proved dead on this host (same host and boot, judged by its
 recorded identity), retaining no pending pass that `drive.ts`'s own
 admission would refuse, while a complete listing of this user's processes
 shows none working in the run's tree (any process there, an open shell
-included, keeps the run unknown). A running ledger whose heartbeat is still
-inside the lease window stays `driven`, even if this host later shows its
-driver ended: the driver's own takeover admission remains authoritative until
-that lease expires. A stale running ledger whose driver this host shows ended
-is `silent`. A person's rearm request bound to a running
-ledger binds while this host shows its driver gone, and otherwise waits,
-with why, as a blocked stop does, a person being told if it outlasts the
-wait. `drive.ts --take-over` still decides whether the
+included, keeps the run unknown). A running ledger is read against the lease
+window its driver's beat gives it: a few missed beats where the ledger
+declares them, the long window otherwise. One whose driver this host shows
+ended is `silent` at once, whatever its heartbeat, as a stopped ledger is read
+at once; one whose driver this host shows still running stays `driven` up to
+the long window, since only its beats are missing. A person's rearm request
+bound to a running ledger binds while this host shows its driver gone, or once
+its heartbeat is past its window and this host does not show it alive, in
+which case the plan takes the drive over. Otherwise it waits, saying that the
+driver may have died and when it would count as dead, as a blocked stop does,
+a person being told if it outlasts the wait. `drive.ts --take-over` still decides whether the
 takeover is admitted. Only this takeover draws on the recovery budget: one of
 a driver a launch started is planned from that launch's record or claim,
 outside the budget, whatever this host shows of it. One takeover is made per ledger facts: once it ends

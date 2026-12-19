@@ -30,7 +30,7 @@ import {
   readLedgerDriver,
 } from "./ci-hold-doctor.ts";
 import { cloneId } from "./state/ledger-mirror.ts";
-import { stallThresholdMs } from "./doctor.ts";
+import { heartbeatLapsed } from "./ledger-window.ts";
 import {
   type DispatchEntry,
   type DispatchLabels,
@@ -245,7 +245,7 @@ function fromLedger(
     runningElsewhere:
       !localStopped &&
       l.driver.state === "running" &&
-      nowMs - parseMs(l.driver.heartbeat) <= stallThresholdMs(),
+      !heartbeatLapsed(l.driver, nowMs),
   };
 }
 

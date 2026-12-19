@@ -743,10 +743,19 @@ refused with exit `2` too: re-arm without `--take-over`.
 **Across clones** no process can be stopped and no lock is shared, so the
 takeover goes through the drive ledger (§ Running it, *The drive ledger*).
 When no driver of this clone holds the drive and the ledger names a running
-driver in another clone, `--take-over` is admitted only when that ledger's
-heartbeat (the time of its last write) is older than the lease window, the
-doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240 minutes); a fresher
-one gets a [lock refusal](../../../protocol/drive-exits.md). Once it holds its locks the taker posts an
+driver in another clone, `--take-over` is admitted when that ledger's
+heartbeat (the time of its last write or beat) is older than its lease window,
+or at once when this host shows that driver's run ended; otherwise it gets a
+[lock refusal](../../../protocol/drive-exits.md) that says when a takeover
+becomes possible. A driver beats every 3 minutes from a timer of its own,
+through every pass, gate and CI poll, quota sleep and mailbox pause, and its
+ledger declares that beat (`beatSeconds`): its window is three beats, 9
+minutes. A ledger that declares none (a release that renews its heartbeat only
+between waits, or a driver that ended and kept its locks) keeps the long
+window, the doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240
+minutes), and so does a driver this host shows still running: its beats are
+not landing, and it is not dead. The doctor's `WEDGED` reading is always the
+long threshold. Once it holds its locks the taker posts an
 append-only claim on the PR (`<!-- drive-pr-takeover-claim -->`: its tree,
 clone, the ledger generation it read, the time), a claim of the shared
 forge-claims module, and reads the claims back, again a few times while the
@@ -754,14 +763,15 @@ listing does not show its own; a read-back that fails, or never lists the
 claim, refuses the takeover with [`INDETERMINATE`](../../../protocol/drive-exits.md). Of the claims on one
 generation the earliest comment id wins, and a later claimant stands down
 with [`TAKEN_OVER`](../../../protocol/drive-exits.md): at once when it sees the earlier claim, and at
-its next round boundary when a lagging read hid it. The winner seeds this clone's
+its next beat or round boundary when a lagging read hid it. The winner seeds this clone's
 state from the ledger, completes the takeover as above, and writes the
-ledger. Every driver reads the claims at each round boundary, and after each
-heartbeat renewal through a quota sleep or mailbox pause, and stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md),
-without another pass, when a claim in force from another clone is newer than
-its own. A plain arm while the ledger names another clone's running driver
-is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and the refusal prints the `--take-over` command
-once that driver's heartbeat is past the window. This arbitration holds only
+ledger. Every driver reads the claims at each beat and round boundary, and
+stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md), ending the pass it runs, when a claim in force
+from another clone is newer than its own. A plain arm while the ledger names
+another clone's running driver is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and
+the refusal prints the `--take-over` command once that driver's heartbeat is
+past the window; a driver this host shows gone counts as stopped, so the arm
+claims the drive and goes on. This arbitration holds only
 once every driver of a PR runs a plugin version that reads the ledger: an
 older driver writes no heartbeat and reads no claim.
 

@@ -16,6 +16,8 @@ import { ledgerDriverRecord } from "./ledger-render-context.ts";
 import { withLedgerWriteLock } from "./ledger-write-lock.ts";
 import { personStopFor } from "./person-stop.ts";
 import { swallow } from "../../../../../shared/errors.ts";
+import { LEDGER_BEAT_SECONDS } from "../../../../../shared/liveness.ts";
+import { currentIso } from "../../../../../shared/time.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { fenceOnForgeLimit } from "../../../../../shared/outbound/forge-limit-seen.ts";
 import {
@@ -76,6 +78,10 @@ export interface LedgerDriverEnv {
   /** Recovery carries an exit saved for this acquisition after its CI watch. */
   pending?: boolean;
   watchingConvergedCi?: boolean;
+  /** This driver renews its heartbeat on a timer (`../driver/ledger-beat.ts`), so its running ledger declares that beat. */
+  beats?: boolean;
+  /** Set on the last write of a driver that ended while it kept its locks: why. Its ledger stays `running` and says so. */
+  retained?: string;
 }
 
 function optionalIs<T>(
@@ -123,6 +129,14 @@ export function ledgerDriverFromEnv(
       optionalIs(
         v.watchingConvergedCi,
         (value): value is boolean => typeof value === "boolean",
+      ) &&
+      optionalIs(
+        v.beats,
+        (value): value is boolean => typeof value === "boolean",
+      ) &&
+      optionalIs(
+        v.retained,
+        (value): value is string => typeof value === "string",
       )
     )
       return v as unknown as LedgerDriverEnv;
@@ -303,6 +317,78 @@ export async function mirrorLedger(
       `${LIMIT_RECEIPT}${JSON.stringify({ rateLimit: reportLimit(limit) })}\n`,
     );
   return value;
+}
+
+/** What one beat did to the ledger. `displaced`: another clone's newer claim took the drive over; `unpublished`: the ledger does not name this acquisition yet; `lost`: this acquisition no longer writes it. */
+export interface HeartbeatRefresh {
+  kind: "written" | "displaced" | "unpublished" | "lost" | "failed";
+  why: string;
+}
+
+/** The ledger on the pull request when this very run of `driver` wrote it. */
+function ownLedger(
+  snapshot: LedgerSnapshot,
+  driver: LedgerDriverEnv,
+): Ledger | null {
+  const parsed = snapshot.canonical?.parsed;
+  if (parsed?.kind !== "ledger") return null;
+  const { clone, actor, started } = parsed.ledger.driver;
+  return clone === driver.clone &&
+    actor === driver.actor &&
+    started === driver.started
+    ? parsed.ledger
+    : null;
+}
+
+/**
+ * Renew only the heartbeat of the running ledger this driver wrote, under the
+ * lock every local ledger write takes. The rest of the ledger is the one on
+ * the pull request: a beat in the middle of a pass publishes none of the
+ * state that pass is still writing, and advances no generation.
+ */
+export async function refreshHeartbeat(
+  pr: string,
+  stateDir: string,
+  driver: LedgerDriverEnv,
+): Promise<HeartbeatRefresh> {
+  let refused: HeartbeatRefresh | null = null;
+  const refuse = (
+    kind: Exclude<HeartbeatRefresh["kind"], "written" | "failed">,
+    why: string,
+  ): string => {
+    refused = { kind, why };
+    return why;
+  };
+  const result = await withLedgerWriteLock(stateDir, pr, () =>
+    writeLedger(pr, driver.login, (snapshot) => {
+      refused = null;
+      const lost = acquisitionLost(stateDir, pr, driver);
+      if (lost !== "") return refuse("lost", lost);
+      const newer = writeRefused(snapshot, driver, false);
+      if (newer !== "") return refuse("displaced", newer);
+      const ledger = ownLedger(snapshot, driver);
+      if (ledger === null)
+        return refuse(
+          "unpublished",
+          "the ledger does not name this driver yet",
+        );
+      if (ledger.driver.state !== "running")
+        return refuse("lost", "the ledger says this driver stopped");
+      return {
+        ...ledger,
+        driver: {
+          ...ledger.driver,
+          ...personStopFor(stateDir, pr, driver.started),
+          heartbeat: currentIso(),
+          beatSeconds: LEDGER_BEAT_SECONDS,
+        },
+      };
+    }),
+  );
+  if (refused !== null) return refused;
+  return result.kind === "written"
+    ? { kind: "written", why: "" }
+    : { kind: "failed", why: result.reason };
 }
 
 async function mirrorUnlocked(

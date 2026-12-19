@@ -18,7 +18,8 @@
  *
  * A ledger is the same when its generation, its driver's heartbeat (the time
  * of its last write), its driver's state and its exit are: every ledger write
- * moves the heartbeat.
+ * moves the heartbeat. For a drive the tick read as driven, the heartbeat is
+ * left out: a live driver's beat moves it every few minutes and nothing else.
  */
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { readLedgerSnapshot } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -45,15 +46,20 @@ function mark(
 function readMark(drive: DrivenPr | undefined): Mark {
   if (drive === undefined || drive.class === "unarmed") return null;
   const e = drive.evidence;
-  return mark(e.generation, e.heartbeat, e.driver, e.exit);
+  return mark(
+    e.generation,
+    drive.class === "driven" ? null : e.heartbeat,
+    e.driver,
+    e.exit,
+  );
 }
 
-/** The mark of a ledger read now. */
-function ledgerMark(ledger: Ledger | null): Mark {
+/** The mark of a ledger read now, as `readMark` makes it for `drive`. */
+function ledgerMark(ledger: Ledger | null, drive: DrivenPr | undefined): Mark {
   if (ledger === null) return null;
   return mark(
     ledger.generation,
-    ledger.driver.heartbeat,
+    drive?.class === "driven" ? null : ledger.driver.heartbeat,
     ledger.driver.state,
     ledger.driver.exit,
   );
@@ -147,7 +153,7 @@ export function ledgerStillCurrent(
     }
     if (typeof now === "string")
       return `its drive ledger did not read again before the write (${now}), so a later tick projects it`;
-    if (ledgerMark(now) !== readMark(drive))
+    if (ledgerMark(now, drive) !== readMark(drive))
       return "its drive ledger changed since this tick read it, so a later tick projects it";
     const was = heads?.read.get(change.pr);
     if (heads === undefined || was === undefined) return null;

@@ -313,21 +313,79 @@ describe("jig dispatch and a running ledger inside the lease window whose driver
     return (JSON.parse(r.stdout) as TickReceipt).repos[0];
   };
 
-  it("keeps it driven until the lease expires, even when this host shows its driver ended", async () => {
+  it("takes it over without waiting for its heartbeat to lapse", async () => {
     const w = fixture(`${CLONE}@${hostLabel()}`, await deadPid(), fresh);
-    const report = await plan(w);
-    expect(report?.actions).toEqual([]);
+    const [launched] = launches(await tick(w));
+    expect(launched).toMatchObject({ action: "takeover", outcome: "launched" });
+    const record = launched?.record ?? "";
+    await waitFor("the takeover's exit", () => exitWritten(w, record));
+    expect(driveRuns(w)[0]?.argv).toContain("--take-over");
+  }, 120_000);
+
+  /** A heartbeat ten minutes old from a driver that beat every three. */
+  const lapsed = (clone: string): Ledger => {
+    const ledger = fresh(clone);
+    ledger.driver.heartbeat = isoFromMs(currentMs() - 10 * 60_000);
+    ledger.driver.beatSeconds = 180;
+    return ledger;
+  };
+
+  it("plans a lapsed one's takeover once a person asks for its drive, although this host cannot show its driver gone", async () => {
+    const clone = `${CLONE}@${hostLabel()}`;
+    const w = fixture(clone, await deadPid(), lapsed);
+    unshown(w, await deadPid());
+    expect((await plan(w))?.actions[0]?.takeoverGone).toBeUndefined();
+    requested(w, clone, lapsed);
+    const [takeover] = (await plan(w))?.actions ?? [];
+    expect(takeover).toMatchObject({
+      stage: "rearm",
+      target: "PR #7",
+      takeoverGone: expect.stringContaining("past the 9-min lease window"),
+    });
+    // The launch itself stays bound to the tree that driver worked.
+    expect(launches(await tick(w))).toEqual([
+      expect.objectContaining({ action: "takeover" }),
+    ]);
+  }, 120_000);
+
+  it("leaves a lapsed one of another host to that host's dispatcher, naming the takeover a person can run", async () => {
+    const clone = `${CLONE}@ffffffffffffffff`;
+    const w = fixture(clone, await deadPid(), lapsed);
+    requested(w, clone, lapsed);
+    const receipt = await tick(w);
+    expect(launches(receipt)).toEqual([]);
+    expect(receipt.repos[0]?.quiet).toContainEqual(
+      expect.objectContaining({
+        target: "PR #7",
+        class: "silent",
+        why: expect.stringContaining("drive.ts --take-over"),
+      }),
+    );
   }, 90_000);
 
-  /** PR #7's fresh running ledger in `clone`, with a person's rearm request bound to it and its label on. */
-  function requested(w: World, clone: string): void {
+  /** Record the driver as one that released nothing and left no observation, so this host cannot show its run ended. */
+  function unshown(w: World, pid: number): void {
+    writeDriverRecord(join(w.env.DRIVE_PR_STATE_DIR as string, CLONE), "7", {
+      worktree: join(w.root, "hand-armed"),
+      started: STARTED,
+      pid,
+      host: hostname(),
+    });
+  }
+
+  /** PR #7's running ledger in `clone`, its heartbeat fresh unless `of` says, with a person's rearm request bound to it and its label on. */
+  function requested(
+    w: World,
+    clone: string,
+    of: (clone: string) => Ledger = fresh,
+  ): void {
     w.setConfig(
       `dispatch:\n  labels: {enabled: true}\nissue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\n`,
     );
     w.setPrs("open", [
       { ...openPr(7, "feature/7"), labels: [{ name: "jig:rearm" }] },
     ]);
-    const ledger = fresh(clone);
+    const ledger = of(clone);
     w.setComments(7, [
       ledgerComment(701, ledger),
       forgeComment(
@@ -359,13 +417,7 @@ describe("jig dispatch and a running ledger inside the lease window whose driver
   it("keeps a rearm request bound to it waiting, its label on, while this host cannot show its driver gone", async () => {
     const clone = `${CLONE}@${hostLabel()}`;
     const w = fixture(clone, await deadPid(), fresh);
-    // Not released, and no observation or lock shows the run ended: unknown.
-    writeDriverRecord(join(w.env.DRIVE_PR_STATE_DIR as string, CLONE), "7", {
-      worktree: join(w.root, "hand-armed"),
-      started: STARTED,
-      pid: await deadPid(),
-      host: hostname(),
-    });
+    unshown(w, await deadPid());
     requested(w, clone);
     const receipt = await tick(w);
     expect(launches(receipt)).toEqual([]);

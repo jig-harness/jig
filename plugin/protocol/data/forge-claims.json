@@ -214,7 +214,18 @@
       "carried": "always",
       "version": null,
       "key": null,
-      "meaning": "The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next round boundary."
+      "meaning": "The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next check, at most one ledger beat later."
+    },
+    {
+      "kind": "field",
+      "claim": "drive-takeover-claim",
+      "name": "beatSeconds",
+      "type": "integer",
+      "nullable": false,
+      "carried": "sometimes",
+      "version": null,
+      "key": null,
+      "meaning": "How often, in seconds, the claiming driver will renew its ledger's heartbeat. A claim that names it and whose owner never writes the ledger lapses after three of those beats; a claim without it keeps the long lease window."
     },
     {
       "kind": "field",
@@ -551,7 +562,8 @@
                     },
                     "clone": {
                       "type": "string"
-                    }
+                    },
+                    "beatSeconds": true
                   },
                   "required": ["actor", "clone"],
                   "additionalProperties": true
@@ -569,6 +581,7 @@
             "clone": {
               "type": "string"
             },
+            "beatSeconds": true,
             "generation": {
               "type": "integer",
               "minimum": 0,

@@ -434,7 +434,7 @@ export interface Action {
   takeoverClaim?: { id: number; host: string; record: string };
   /** For a takeover of a driver no launch started: what this clone's drive doctor read of its holder. */
   takeoverHolder?: HolderReading;
-  /** For a takeover of a driver no launch started, whose run this host shows ended: what showed it. */
+  /** For a takeover of a driver no launch started, whose run this host shows ended, or whose heartbeat lapsed before a person asked for its drive: what showed it. */
   takeoverGone?: string;
   /** For a re-drive: why the drive's stop no longer settles its pull request. */
   redrive?: StaleCause;

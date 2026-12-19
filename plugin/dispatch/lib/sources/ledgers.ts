@@ -8,8 +8,8 @@
  *
  * | Ledger says | Class |
  * | --- | --- |
- * | running, heartbeat inside the lease window | driven, or silent once this host shows its driver gone |
- * | running, heartbeat past the lease window | silent, read beside whether this host shows its driver gone |
+ * | running, heartbeat inside the lease window (minutes where the ledger declares its driver's beat, else the long window) | driven, or silent once this host shows its driver gone |
+ * | running, heartbeat past the lease window | silent, read beside whether this host shows its driver gone; driven while this host shows it alive, up to the long window |
  * | stopped `CONVERGED` (`0`), the pull request conflicting with its base | stale, once per head and base head |
  * | stopped `CONVERGED`, mergeable with a head past the verified head | stale unless the dispatcher proves a clean base merge |
  * | stopped `CONVERGED`, clean base merge proved and new required checks pending | held from re-drive until the checks settle |
@@ -123,9 +123,14 @@
 import { driveRounds } from "../work-rounds.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
-import type {
-  Ledger,
-  LedgerSnapshot,
+import {
+  beatWindowMs,
+  heartbeatLapsed,
+} from "../../../skills/drive-pr/scripts/lib/ledger-window.ts";
+import {
+  type Ledger,
+  type LedgerSnapshot,
+  retainedReason,
 } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
@@ -501,24 +506,32 @@ const EXIT_WHY: Record<number, (ledger: Ledger) => string> = {
     `stopped ${DRIVE_EXIT.REVIEW_SKIPPED} (the reviewer skipped its head, and its review of an earlier head does not cover it): a re-arm waits for a review that will not come, so a person has the reviewer review the head or pushes a commit it reviews (see the drive's handoff)`,
 };
 
+/** A running ledger by its heartbeat, against the lease window its driver's beat gives it (`ledger-window.ts`); `longMs` is the window of one that declares no beat. */
 function runningClass(
   ledger: Ledger,
   nowMs: number,
-  windowMs: number,
+  longMs: number,
 ): Classified {
   const beat = parseMs(ledger.driver.heartbeat);
   if (!Number.isFinite(beat))
     return { class: "unplaced", why: "its heartbeat is unreadable" };
   const age = minutesBetween(beat, nowMs);
-  const window = Math.floor(windowMs / 60_000);
-  return nowMs - beat <= windowMs
+  const window = Math.floor(
+    beatWindowMs(ledger.driver.beatSeconds, longMs) / 60_000,
+  );
+  const retained = retainedReason(ledger.driver);
+  const ended =
+    retained === null
+      ? ""
+      : `; its driver ended and kept its locks: ${retained}`;
+  return !heartbeatLapsed(ledger.driver, nowMs, longMs)
     ? {
         class: "driven",
-        why: `heartbeat ${age} min old, inside the ${window}-min lease window`,
+        why: `heartbeat ${age} min old, inside the ${window}-min lease window${ended}`,
       }
     : {
         class: "silent",
-        why: `heartbeat ${age} min old, past the ${window}-min lease window`,
+        why: `heartbeat ${age} min old, past the ${window}-min lease window${ended}`,
       };
 }
 
@@ -820,6 +833,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     snapshot.canonical.comment.id,
     presence,
     staleConverged || convergence?.forgeUndecided === true,
+    nowMs,
   );
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
@@ -849,9 +863,12 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       withPresence(
         classifyLedger(ledger, nowMs, windowMs, park, forge),
         presence,
+        ledger,
+        nowMs,
       ),
     request,
     staleConverged,
+    presence?.gone === true,
   );
   return {
     ...base,

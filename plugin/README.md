@@ -1254,7 +1254,8 @@ reported as held by that host and never started twice; a refusal, a re-drive
 of the same change or an arm at the same head another host made counts as
 this host's would; a follow-up another host ran reads as done or failed once
 that host wrote its answer; and a driver another host started whose ledger
-heartbeat is past the lease window is taken over from here, as the ledger's
+heartbeat is past its lease window (9 minutes for a driver that beats, 240
+for one on a release that does not) is taken over from here, as the ledger's
 own rule allows. A claim alone never starts a takeover. A pickup needs no
 claim of its own here: `do-item`'s claim on the tracker item is the shared
 record every host reads. Each run's report names this host (a digest of its

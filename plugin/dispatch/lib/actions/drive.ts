@@ -509,7 +509,11 @@ function stillWanted(
     return "the rearm request changed or expired since the plan read it";
   const blocked = automationStartBlock(fresh);
   if (blocked !== null) return blocked;
-  if (action.takeoverGone !== undefined && fresh.evidence.driverGone !== true)
+  if (
+    action.takeoverGone !== undefined &&
+    fresh.evidence.driverGone !== true &&
+    fresh.evidence.rearm !== true
+  )
     return `this host no longer shows its driver's run ended: ${String(fresh.evidence.driverCheck)}`;
   return changedStale(action.redrive, fresh);
 }

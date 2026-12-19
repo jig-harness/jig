@@ -666,8 +666,8 @@ development and shipped as a version.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
-  generation the earliest trusted claim wins, with the lease window as its
-  lapse window. So is the merge-ready announcement
+  generation the earliest trusted claim wins, with the lease window the
+  winner's beat gives it as its lapse window. So is the merge-ready announcement
   (`skills/drive-pr/scripts/announce-merge-ready.ts`, through
   `skills/drive-pr/scripts/lib/announce.ts`): one per pull request and head,
   posted only while the head's merge readiness holds, and of two the earlier

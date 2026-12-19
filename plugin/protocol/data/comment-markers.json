@@ -1807,7 +1807,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -2738,7 +2740,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -3613,7 +3617,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true
@@ -4484,7 +4490,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true

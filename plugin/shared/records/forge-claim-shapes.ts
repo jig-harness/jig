@@ -26,10 +26,13 @@ export const LAUNCH_RECORD_ID_PATTERN = "^\\d{8}T\\d{6}Z-[a-f\\d]{8}$";
 
 // ----------------------------------------------------------------- takeover
 
-/** The takeover claim's own fields: who claims, from which clone. */
+/** The takeover claim's own fields: who claims, from which clone, and the beat its driver will keep. */
 export const TAKEOVER_PAYLOAD_FIELDS = {
   actor: s.string(),
   clone: s.string(),
+  // Published unrestricted, as older readers accept it; a value that is no
+  // whole number above zero reads as absent.
+  beatSeconds: s.optional(s.unknown()),
 };
 export const TAKEOVER_PAYLOAD_SHAPE = s.object(TAKEOVER_PAYLOAD_FIELDS);
 /** The ledger generation a takeover claim names, a count from 0. */

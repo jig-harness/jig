@@ -34,6 +34,7 @@
  * (`import.ts`), and its files are left where they are.
  */
 import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { swallow } from "../../../../../shared/errors.ts";
 import {
@@ -253,6 +254,13 @@ export interface DriveDb {
 /** Where the database a clone's state directory stands for lives. */
 export function dbPathFor(stateDir: string): string {
   return join(dirname(stateDir), DB_FILE);
+}
+
+/** The directory holding the database: an inherited clone's directory stands for the root above it. */
+export function databaseRoot(root: string): string {
+  if (existsSync(join(root, DB_FILE))) return root;
+  const parent = dirname(root);
+  return existsSync(join(parent, DB_FILE)) ? parent : root;
 }
 
 /**

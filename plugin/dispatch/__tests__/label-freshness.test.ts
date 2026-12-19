@@ -126,6 +126,24 @@ describe("a tick that read a ledger before a drive's label write", () => {
     ]);
   });
 
+  it("writes while the only change is a live driver's beat", async () => {
+    const { edits } = await tick(
+      [],
+      [driven(ledger(3, RUNNING_AT, "running"), "driven")],
+      ledger(3, STOPPED_AT, "running"),
+    );
+    expect(edits).toEqual([{ add: ["jig:driving"], remove: [] }]);
+  });
+
+  it("waits when a silent drive's heartbeat moved: its driver is back, or another has it", async () => {
+    const { edits } = await tick(
+      ["jig:driving"],
+      [driven(ledger(3, RUNNING_AT, "running"), "silent")],
+      ledger(3, STOPPED_AT, "running"),
+    );
+    expect(edits).toEqual([]);
+  });
+
   it("does not take away the driving label a drive armed on a pull request it read with no ledger", async () => {
     const { edits } = await tick(
       ["jig:driving"],

@@ -268,11 +268,17 @@ function latestRequest(
   );
 }
 
-/** What the request changes about the stop, leaving unresolved parks on the notification path. */
+/**
+ * What the request changes about the stop, leaving unresolved parks on the
+ * notification path. `shownGone` is whether this host shows a silent drive's
+ * driver gone: one whose heartbeat alone says it died stays silent, since
+ * only a takeover replaces it.
+ */
 export function classifyRearm(
   classified: Classified,
   request: Evidence,
   staleConverged = false,
+  shownGone = true,
 ): Classified {
   if (classified.class === "unplaced") return classified;
   if (classified.class === "parked")
@@ -285,6 +291,11 @@ export function classifyRearm(
   if (typeof request.rearmFailure === "string")
     return { class: "needs-person", why: request.rearmFailure };
   if (request.rearm === true && staleConverged) return classified;
+  if (request.rearm === true && classified.class === "silent" && !shownGone)
+    return {
+      ...classified,
+      why: `${classified.why}, and a person's rearm request asks for its drive`,
+    };
   if (request.rearm === true)
     return {
       class: "re-armable",

@@ -104,8 +104,8 @@ it is an open pull request, and what the column needs said:
   it), and who drives it: "this machine, account X" when a launch record
   confirms it, else "claimed in its ledger by host Y", a claim the board
   shows as a claim. A
-  claimed drive whose heartbeat passes the lease window is the `silent`
-  class and is marked so.
+  claimed drive whose heartbeat passes the lease window, minutes after its last
+  beat, is the `silent` class and is marked so.
 - **Needs you:** the framed decisions, one row each to pick an answer on,
   with the picks, notes and own words kept in the browser, and the stop's
   reason as quoted record text.

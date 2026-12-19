@@ -166,12 +166,14 @@ export interface Arbitrable {
   key: string;
   generation?: number;
   at: string;
+  /** The claim's own fields, for a kind whose lapse window its claims name. */
+  payload?: Record<string, unknown>;
 }
 
 /** The rule's settings for one kind. */
 export interface ClaimRule {
-  /** A winner lapses when a later claim on its key and generation was made more than this many milliseconds after it. */
-  lapseMs?: number;
+  /** A winner lapses when a later claim on its key and generation was made more than this many milliseconds after it; a function reads the window from the winner. */
+  lapseMs?: number | ((winner: Arbitrable) => number);
   /** How many more reads a read-back makes while the listing does not show the caller's own comment. */
   retries?: number;
   /** The wait before each of those reads, in milliseconds. */
@@ -352,10 +354,14 @@ export function arbitrate<T extends Arbitrable>(
   return [...winners.values()].sort((a, b) => a.id - b.id);
 }
 
-function lapsed(winner: Arbitrable, later: Arbitrable, lapseMs?: number) {
-  return (
-    lapseMs !== undefined && parseMs(later.at) - parseMs(winner.at) > lapseMs
-  );
+function lapsed(
+  winner: Arbitrable,
+  later: Arbitrable,
+  lapseMs: ClaimRule["lapseMs"],
+) {
+  if (lapseMs === undefined) return false;
+  const window = typeof lapseMs === "function" ? lapseMs(winner) : lapseMs;
+  return parseMs(later.at) - parseMs(winner.at) > window;
 }
 
 /**

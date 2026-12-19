@@ -871,8 +871,9 @@ no claim in force from another clone past its recorded position, its own
 claim arbitrated as the live driver arbitrates it, re-checked against every
 read the write is built from, and leaves any other ledger as it is, saying
 so. Until one
-runs in that clone, a dead driver's ledger keeps saying "running" until its
-heartbeat ages past the lease window. The body is cut to the forge's 65,536 limit by dropping
+runs in that clone, a dead driver's ledger keeps saying "running", and it
+counts as dead once its heartbeat is past the lease window, or at once for a
+reader on the driver's own host that shows its run ended. The body is cut to the forge's 65,536 limit by dropping
 held items' outcomes first, the narrative second and the visible list of
 parked decisions third; a parked decision is never dropped from the data, so
 a ledger that still does not fit is not written, and says so. A canonical
@@ -1137,9 +1138,12 @@ and no lock is shared, so the takeover goes through the ledger.
 
 When no driver of this clone holds the drive, `--take-over` reads the ledger:
 it is admitted (verdict `STALE`) only when the ledger names a running driver
-in another clone whose heartbeat is older than the lease window, the doctor's
-stall threshold (`stallThresholdMs`, the same floor that keeps an honest long
-round from reading `WEDGED`); a fresher heartbeat refuses with [the lock or lease refusal](../../../protocol/drive-exits.md).
+in another clone whose heartbeat is older than the lease window its ledger
+gives it (`lib/ledger-window.ts`: three beats where the ledger declares its
+driver's beat, else the doctor's stall threshold, `stallThresholdMs`, the same
+floor that keeps an honest long round from reading `WEDGED`), or (verdict
+`DEAD`) when this host shows that driver's run ended; otherwise it refuses with
+[the lock or lease refusal](../../../protocol/drive-exits.md), naming when a takeover becomes possible.
 With no running driver elsewhere, a ledger naming this tree's own driver
 running is a `DEAD` takeover, and this clone's driver in another tree, or no
 running driver at all, is a usage refusal. Once it holds its locks the taker
@@ -1158,8 +1162,8 @@ a driver continuing its own clone's ledger, the position that ledger
 records; a claim in force from another clone past that recorded position
 (posted while this clone was away) makes the continuation post a claim of
 its own, arbitrated as above, rather than adopt the newer claim as its
-position. At every round boundary, and again before every pass it spawns,
-review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
+position. At every beat and round boundary, and again before every pass it
+spawns, review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
 when a claim in force from another clone is newer than that position, or,
 for a driver that took the drive by its own claim, when another clone's
 earlier claim on the same generation shows up after a lagging read hid it.
@@ -1167,8 +1171,8 @@ A write from a pass of that driver (a park) is skipped for the same
 reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
 exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
-ledger naming it running, so another clone is admitted only once its
-heartbeat passes the lease window. A driver that retains its locks after an
+ledger naming it running, with the reason (`retained`) and no beat, so another
+clone is admitted only once its heartbeat passes the long lease window. A driver that retains its locks after an
 unanswered post-pass process scan records a stopped ledger with the read
 failure. The original clone rechecks the retained pass before replacing its
 locks. Other clones refuse the recorded stop. The arbitration holds only once

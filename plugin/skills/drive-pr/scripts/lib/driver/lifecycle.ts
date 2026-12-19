@@ -70,6 +70,9 @@ export function installStopControls(
       driverRuntime.driverStopConfirmed = confirmed;
       if (!confirmed) held.length = 0;
     }
+    // Before the stop is acknowledged and the locks go: only the acquisition
+    // that still holds them writes its ledger.
+    await driverRuntime.settleOnSignal(confirmed);
     if (confirmed && requested !== null && watch !== undefined)
       await acknowledgeStop(held, watch, requested);
   });
@@ -289,7 +292,7 @@ export function touchLock(lock: DriveLock): void {
   if (!renewed) noteTakeover(lock);
 }
 
-export function noteTakeover(lock: DriveLock): void {
+export function noteTakeover(lock: Pick<DriveLock, "what">): void {
   if (driverRuntime.compromised !== "") return;
   driverRuntime.compromised = lock.what;
   void stopActivePass(`the ${lock.what} lock was recovered by another driver`);
