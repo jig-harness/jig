@@ -19,8 +19,5 @@ tools:
         with: bun-version
       # `jig doctor` fails a Bun older than the one Jig tests.
       - { files: plugin/runtime/doctor.ts, pattern: '^const TESTED_BUN = "(.+)";$' }
-    exceptions:
-      - file: package.json
-        json: devDependencies.@types/bun
-        value: "1.4.4"
-        reason: "@types/bun 1.5.0 was published on 2026-12-19 and is inside the 3-day minimumReleaseAge cooldown"
+      # The change-note check names the Bun Jig tests with when `Bun.markdown` is absent.
+      - { files: plugin/shared/changelog/change-notes.ts, pattern: '^export const MARKDOWN_BUN = "(.+)";$' }

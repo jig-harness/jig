@@ -122,7 +122,7 @@ function dryRun(f: ReturnType<typeof setup>): Receipt {
       timeout: 60_000,
     },
   );
-  expect([0, 1]).toContain(result.exitCode);
+  expectSpawnExit(result, result.exitCode === 1 ? 1 : 0);
   return JSON.parse(result.stdout.toString()) as Receipt;
 }
 

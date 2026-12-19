@@ -128,7 +128,7 @@ function run(
   cmd: string[],
   cwd: string,
   extraEnv: Record<string, string> = {},
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const [name = "", ...args] = cmd;
   const path = `${join(cwd, "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}`;
   const bin = Bun.which(name, { PATH: path }) ?? name;

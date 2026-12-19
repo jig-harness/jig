@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gatesOnlyPlan } from "../scripts/round-plan.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 
@@ -61,7 +62,7 @@ describe("round-plan.ts unconcluded git operation guard", () => {
     return out;
   }
 
-  function git(...args: string[]): { code: number; out: string } {
+  function git(...args: string[]): { code: number | null; out: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
       env: {
@@ -88,6 +89,11 @@ describe("round-plan.ts unconcluded git operation guard", () => {
     return r.out.trim();
   }
 
+  function expectGitExit(code: number, ...args: string[]): void {
+    const r = git(...args);
+    expectSpawnExit({ exitCode: r.code, stdout: r.out, stderr: null }, code);
+  }
+
   // The scratch repository's own configuration file. Ignored by git through
   // info/exclude below, so it never shows up in the diff being planned.
   function writeOverlay(overlay: Record<string, unknown>): void {
@@ -96,7 +102,7 @@ describe("round-plan.ts unconcluded git operation guard", () => {
   }
 
   function roundPlan(...args: string[]): {
-    code: number;
+    code: number | null;
     stdout: string;
     stderr: string;
   } {
@@ -242,7 +248,7 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
     mustGit("commit", "-q", "-am", "incoming change");
     mustGit("checkout", "-q", "main");
     // Conflicts by construction, leaving MERGE_HEAD in the git-dir.
-    expect(git("merge", "incoming").code).not.toBe(0);
+    expectGitExit(1, "merge", "incoming");
     const r = roundPlan();
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
@@ -270,7 +276,7 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ['echo stub-che
       mustGit("commit", "-q", "-m", "incoming change");
       mustGit("update-ref", "refs/remotes/origin/develop", "HEAD");
       mustGit("checkout", "-q", "main");
-      expect(git("merge", "origin/develop").code).not.toBe(0);
+      expectGitExit(1, "merge", "origin/develop");
       const unresolved = roundPlan("--json");
       expect(unresolved.code).toBe(1);
       expect(unresolved.stderr).toContain("some path is still unmerged");
@@ -416,7 +422,7 @@ describe("a stacked layer's round base", () => {
   function roundPlan(
     base: string | null,
     fake: { pulls?: string; repo?: string } = {},
-  ): { code: number; stdout: string; stderr: string } {
+  ): { code: number | null; stdout: string; stderr: string } {
     const r = Bun.spawnSync([process.execPath, ROUND_PLAN, "--json"], {
       cwd: dir,
       env: env(base, fake),
