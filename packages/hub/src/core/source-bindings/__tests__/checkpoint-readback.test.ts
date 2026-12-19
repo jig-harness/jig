@@ -4,7 +4,11 @@ import { sha256Hex } from "../digest.ts";
 import { type ModeRecord, serializeModeRecord } from "../mode-record.ts";
 import { isRefusal } from "../refusals.ts";
 import { generateCheckpointKeyPair } from "../signing.ts";
-import { signCheckpoint, withKeys } from "./checkpoint-fixtures.ts";
+import {
+  refusedWith,
+  signCheckpoint,
+  withKeys,
+} from "./checkpoint-fixtures.ts";
 import {
   append,
   BRANCH,
@@ -30,14 +34,20 @@ describe("checkpoint readback, continuity pinning, and prior subject digest veri
   test("applyCheckpoint refuses readback-mismatch when a lying store omits checkpoint.json or returns parent OID", async () => {
     const trusted = await generateCheckpointKeyPair("owner-k1");
 
-    // 1. writeCommit returns parent OID (no-op) and updateRef claims "updated".
+    // 1. writeCommit returns parent OID (no-op) on an already-checkpointed registry and updateRef claims "updated".
     {
       const store = await seededStore();
       const clock = manualClock(START_MS);
-      await withKeys(store, [trusted.publicKey], clock).activate(REPO, {
+      const seeded = withKeys(store, [trusted.publicKey], clock);
+      await seeded.activate(REPO, {
         instanceId: "hub-a",
         unresolvedSends: 0,
       });
+      clock.advance(5);
+      // Seed a prior checkpoint so after.checkpoint is non-null and `commit === loadedHead` is the active guard.
+      expect(
+        isRefusal(await seeded.checkpoint({ signer: trusted.signer })),
+      ).toBe(false);
       const lying = delegate(store, {
         async writeCommit(input) {
           return input.parent as string;
@@ -216,10 +226,12 @@ describe("checkpoint readback, continuity pinning, and prior subject digest veri
       await append(store, { [CHECKPOINT_PATH]: cp2Text }, START_MS + 15);
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining("mismatched digest"),
-      });
+      ).toMatchObject(
+        refusedWith(
+          "checkpoint-corrupt",
+          "prior checkpoint 1 has a mismatched digest",
+        ),
+      );
     }
 
     // 2. Multi-commit gap where cp1 has a bogus subject digest and cp2 has real digests.
@@ -302,10 +314,12 @@ describe("checkpoint readback, continuity pinning, and prior subject digest veri
       await append(store, { [CHECKPOINT_PATH]: cp2Text }, START_MS + 20);
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining("mismatched digest"),
-      });
+      ).toMatchObject(
+        refusedWith(
+          "checkpoint-corrupt",
+          "prior checkpoint 1 has a mismatched digest",
+        ),
+      );
     }
   });
 
@@ -365,10 +379,9 @@ describe("checkpoint readback, continuity pinning, and prior subject digest veri
       );
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining("commitHeight lower than sequence"),
-      });
+      ).toMatchObject(
+        refusedWith("checkpoint-corrupt", "commitHeight lower than sequence"),
+      );
     }
 
     // 3. everManaged unmanaged record at authorityGeneration 0 is refused as checkpoint-corrupt.
@@ -411,10 +424,9 @@ describe("checkpoint readback, continuity pinning, and prior subject digest veri
       );
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining("authorityGeneration 0"),
-      });
+      ).toMatchObject(
+        refusedWith("checkpoint-corrupt", "authorityGeneration 0"),
+      );
     }
   });
 });

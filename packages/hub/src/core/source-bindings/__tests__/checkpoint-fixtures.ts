@@ -1,6 +1,8 @@
 // Scope: shared helpers for the checkpoint tests: signing canonical
 // checkpoint payloads, constructing services with trusted checkpoint keys,
-// and growing long valid histories quickly in memory.
+// matching refusal classes with detail text, and growing long valid histories
+// quickly in memory.
+import { expect } from "bun:test";
 import {
   type Checkpoint,
   type CheckpointPayload,
@@ -44,6 +46,19 @@ export function withKeys(
     nowMs: clock.nowMs,
     checkpointKeys,
   });
+}
+
+/** Matches a `403 authority-unverified` refusal whose reason starts with `cls:` and includes `detail`. */
+export function refusedWith(cls: string, detail: string) {
+  const escapeRegex = (text: string) =>
+    text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return {
+    status: 403,
+    code: "authority-unverified",
+    reason: expect.stringMatching(
+      new RegExp(`^${escapeRegex(cls)}: .*${escapeRegex(detail)}`),
+    ),
+  };
 }
 
 /** Appends `count` valid unrelated-subject commits directly to `store`, returning the final head. */

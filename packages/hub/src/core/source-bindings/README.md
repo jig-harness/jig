@@ -132,7 +132,7 @@ protected branch.
 
 **Checkpoint authority.** Only the registry owner's checkpoint authority may
 sign `checkpoint.json`, identified by one or more
-[Ed25519](../../../../../GLOSSARY.md#ed25519) public keys supplied
+[Ed25519](../../../../../GLOSSARY.md) public keys supplied
 out-of-band in `createSourceBindings({ …, checkpointKeys })` alongside the
 trusted registry location—never from the repository checkout or an unsigned
 file in the registry. Each key carries a stable `keyId` and a 32-byte raw

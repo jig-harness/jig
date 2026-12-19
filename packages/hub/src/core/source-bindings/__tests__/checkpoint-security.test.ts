@@ -12,6 +12,7 @@ import { generateCheckpointKeyPair } from "../signing.ts";
 import { ORG_DEFAULT_PATH, registryPath } from "../subjects.ts";
 import {
   appendFillerCommits,
+  refusedWith,
   signCheckpoint,
   withKeys,
 } from "./checkpoint-fixtures.ts";
@@ -517,10 +518,9 @@ describe("checkpoint authority and continuity checks fail closed", () => {
       await append(store, { [CHECKPOINT_PATH]: badCp2 }, START_MS + 100);
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining("without a drained removal"),
-      });
+      ).toMatchObject(
+        refusedWith("checkpoint-corrupt", "without a drained removal"),
+      );
     }
   });
 

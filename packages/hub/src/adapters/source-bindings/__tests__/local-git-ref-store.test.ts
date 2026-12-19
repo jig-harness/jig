@@ -354,17 +354,24 @@ describe("local Git registry", () => {
       parent: root,
       files: { "repos/1001.json": "{}\n" },
       message: "skewed back",
-      timeMs: START_MS - 1_000_000,
+      timeMs: START_MS - 500_000,
     });
     const tip = await store.writeCommit({
       parent: mid,
       files: { "repos/2002.json": "{}\n" },
-      message: "still behind root clock",
-      timeMs: START_MS - 500_000,
+      message: "older than its emitted parent mid",
+      timeMs: START_MS - 1_000_000,
     });
-    expect(await store.isAncestor(root, tip)).toBe(true);
-    expect(await store.isAncestor(mid, tip)).toBe(true);
-    expect(await store.isAncestor(tip, root)).toBe(false);
+    const tip2 = await store.writeCommit({
+      parent: tip,
+      files: { "repos/3003.json": "{}\n" },
+      message: "newer than tip but older than mid",
+      timeMs: START_MS - 750_000,
+    });
+    expect(await store.isAncestor(root, tip2)).toBe(true);
+    expect(await store.isAncestor(mid, tip2)).toBe(true);
+    expect(await store.isAncestor(tip, tip2)).toBe(true);
+    expect(await store.isAncestor(tip2, root)).toBe(false);
   });
 
   test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {
@@ -378,6 +385,12 @@ describe("local Git registry", () => {
       nowMs: clock.nowMs,
       checkpointKeys: [trusted.publicKey],
     });
+    const earlyReader = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
 
     expect(
       await bindings.activate(REPO, {
@@ -385,19 +398,27 @@ describe("local Git registry", () => {
         unresolvedSends: 0,
       }),
     ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
-    expect(await bindings.verify(REPO)).toMatchObject({ mode: "managed" });
-    const preCheckpointHead = (await store.readRef(BRANCH)) as string;
+    // Separate reader remembers the head strictly before cp1.atCommit so later verify exercises LocalGitRefStore.isAncestor.
+    expect(await earlyReader.verify(REPO)).toMatchObject({ mode: "managed" });
+    expect(
+      await bindings.activate(FORK, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+    const cp1Target = (await store.readRef(BRANCH)) as string;
 
     clock.advance(5_000);
-    const cp = await bindings.checkpoint({ signer: trusted.signer });
-    expect(cp).toMatchObject({
+    const cp1 = await bindings.checkpoint({ signer: trusted.signer });
+    expect(cp1).toMatchObject({
       sequence: 1,
-      atCommit: preCheckpointHead,
-      subjectCount: 1,
+      atCommit: cp1Target,
+      commitHeight: 3,
+      subjectCount: 2,
       keyId: "owner-k1",
     });
 
-    // Reader that remembered preCheckpointHead advances cleanly across the checkpoint and mutates subjects.
+    // Mutate after cp1 and write cp2 so sequence >= 2 progression and cross-checkpoint ancestry both run on bare Git.
     clock.advance(5_000);
     expect(
       await bindings.transfer(REPO, {
@@ -412,15 +433,40 @@ describe("local Git registry", () => {
       pinnedInstanceId: "hub-b",
       authorityGeneration: 2,
     });
-    expect(
-      await bindings.activate(FORK, {
-        instanceId: "hub-b",
-        unresolvedSends: 0,
-      }),
-    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+    clock.advance(5_000);
+    const cp2 = await bindings.checkpoint({ signer: trusted.signer });
+    expect(cp2).toMatchObject({
+      sequence: 2,
+      commitHeight: 5,
+      subjectCount: 2,
+      keyId: "owner-k1",
+    });
+
+    // earlyReader remembered the pre-cp1 head and must prove ancestry via LocalGitRefStore.isAncestor across cp1 and cp2.
+    expect(await earlyReader.verify(REPO)).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-b",
+      authorityGeneration: 2,
+    });
 
     // A fresh reader without the trusted key refuses the checkpointed registry.
     expect(await service(store, clock).verify(REPO)).toMatchObject(
+      refused("checkpoint-untrusted"),
+    );
+
+    // A forged/untrusted-key checkpoint appended to the bare branch is refused by a reader trusting only trusted.publicKey.
+    const rogue = await generateCheckpointKeyPair("rogue-k1");
+    const rogueWriter = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey, rogue.publicKey],
+    });
+    clock.advance(5_000);
+    expect(
+      isRefusal(await rogueWriter.checkpoint({ signer: rogue.signer })),
+    ).toBe(false);
+    expect(await bindings.verify(REPO)).toMatchObject(
       refused("checkpoint-untrusted"),
     );
 
@@ -430,7 +476,7 @@ describe("local Git registry", () => {
       parent: root,
       files: { "README.md": "Source bindings.\n" },
       message: "clean alt",
-      timeMs: START_MS + 21_000,
+      timeMs: START_MS + 25_000,
     });
     git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, cleanAlt]);
     const altBuilder = createSourceBindings({

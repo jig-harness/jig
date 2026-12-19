@@ -11,6 +11,7 @@ import { generateCheckpointKeyPair } from "../signing.ts";
 import { ORG_DEFAULT_PATH } from "../subjects.ts";
 import {
   appendFillerCommits,
+  refusedWith,
   signCheckpoint,
   withKeys,
 } from "./checkpoint-fixtures.ts";
@@ -536,10 +537,7 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
       );
       expect(
         await withKeys(store, [trusted.publicKey]).verify(REPO),
-      ).toMatchObject({
-        ...refused("checkpoint-corrupt"),
-        reason: expect.stringContaining(expectedReason),
-      });
+      ).toMatchObject(refusedWith("checkpoint-corrupt", expectedReason));
     }
   });
 
@@ -559,10 +557,9 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
     );
     expect(
       await withKeys(stripped, [trusted.publicKey]).verify(REPO),
-    ).toMatchObject({
-      ...refused("checkpoint-corrupt"),
-      reason: expect.stringContaining("without a drained removal"),
-    });
+    ).toMatchObject(
+      refusedWith("checkpoint-corrupt", "without a drained removal"),
+    );
 
     const lowGen = await buildPostRemovalCp2Store(
       trusted,
@@ -582,12 +579,12 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
     );
     expect(
       await withKeys(lowGen, [trusted.publicKey]).verify(REPO),
-    ).toMatchObject({
-      ...refused("checkpoint-disputed"),
-      reason: expect.stringContaining(
+    ).toMatchObject(
+      refusedWith(
+        "checkpoint-disputed",
         "without an intervening managed generation",
       ),
-    });
+    );
 
     const outOfWindow = await buildPostRemovalCp2Store(
       trusted,
@@ -607,10 +604,12 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
     );
     expect(
       await withKeys(outOfWindow, [trusted.publicKey]).verify(REPO),
-    ).toMatchObject({
-      ...refused("checkpoint-disputed"),
-      reason: expect.stringContaining("drain outside the binding transition"),
-    });
+    ).toMatchObject(
+      refusedWith(
+        "checkpoint-disputed",
+        "drain outside the binding transition",
+      ),
+    );
 
     const validCycle = await buildPostRemovalCp2Store(
       trusted,
@@ -707,10 +706,7 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
     );
     expect(
       await withKeys(store, [trusted.publicKey]).verify(REPO),
-    ).toMatchObject({
-      ...refused("checkpoint-disputed"),
-      reason: expect.stringContaining("changes everManaged"),
-    });
+    ).toMatchObject(refusedWith("checkpoint-disputed", "changes everManaged"));
   });
 
   test("verifyPriorLink refuses a prior checkpoint with a mismatched declaration digest", async () => {
@@ -795,10 +791,9 @@ describe("checkpoint everManaged, drainedRemoval, and prior-link invariants", ()
     await append(store, { [CHECKPOINT_PATH]: cp2Text }, START_MS + 20);
     expect(
       await withKeys(store, [trusted.publicKey]).verify(REPO),
-    ).toMatchObject({
-      ...refused("checkpoint-corrupt"),
-      reason: expect.stringContaining("mismatched declaration digest"),
-    });
+    ).toMatchObject(
+      refusedWith("checkpoint-corrupt", "mismatched declaration digest"),
+    );
   });
 
   test("refusal errors preserve underlying cause and report error name when message is empty", async () => {
