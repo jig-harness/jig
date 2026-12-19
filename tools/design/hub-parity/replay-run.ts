@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { isShipped } from "../../plugin/artifact.ts";
+import { withoutLeakyGitEnv } from "../../../plugin/shared/guarded-git-spawn.ts";
 import { loadReleases, type ReleaseRecord, readInventory } from "./baseline.ts";
 import { treeDigest } from "./release.ts";
 import {
@@ -53,7 +54,12 @@ export interface ReplayOptions {
 }
 
 function spawnOk(cmd: string[], cwd: string, what: string): string {
-  const result = Bun.spawnSync(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const result = Bun.spawnSync(cmd, {
+    cwd,
+    env: withoutLeakyGitEnv(),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   if (result.exitCode !== 0)
     throw new ReplayError(`${what}: ${result.stderr.toString().trim()}`);
   return result.stdout.toString().trim();
@@ -117,7 +123,7 @@ function install(
 }
 
 function sessionFreeEnv(cache: string): Record<string, string> {
-  const kept = Object.entries(process.env).filter(
+  const kept = Object.entries(withoutLeakyGitEnv()).filter(
     (entry): entry is [string, string] =>
       entry[1] !== undefined && !SESSION_ENV.test(entry[0]),
   );
@@ -127,8 +133,16 @@ function sessionFreeEnv(cache: string): Record<string, string> {
   };
 }
 
+/** The last match in a run's output: its own summary comes after any a test printed. */
+function lastMatch(
+  text: string,
+  pattern: RegExp,
+): RegExpMatchArray | undefined {
+  return [...text.matchAll(new RegExp(pattern, "gm"))].at(-1);
+}
+
 const count = (text: string, label: string): number =>
-  Number(new RegExp(`^\\s*(\\d+) ${label}$`, "m").exec(text)?.[1] ?? 0);
+  Number(lastMatch(text, new RegExp(`^\\s*(\\d+) ${label}$`))?.[1] ?? 0);
 
 /** What one run printed, as it printed it: when it held the test lock and when a test first failed. */
 class RunWatch {
@@ -194,7 +208,7 @@ async function runArea(
   await Promise.all([watch.read(child.stdout), watch.read(child.stderr)]);
   const exit = await child.exited;
   clearTimeout(timer);
-  const ran = /Ran (\d+) tests? across (\d+) files?/.exec(watch.output);
+  const ran = lastMatch(watch.output, /Ran (\d+) tests? across (\d+) files?/);
   return {
     area,
     testFiles: Number(ran?.[2] ?? 0),
@@ -284,15 +298,18 @@ export async function replayRelease(
 ): Promise<ReplayRecord> {
   const { deletions, captured } = target(parityDir);
   const areas = runAreas(deletions);
-  const { root, installMs } = install(repo, captured);
   const cache = outsideDir(repo, "jig-hub-replay-cache-");
+  let root: string | null = null;
   try {
-    const missing = areas.filter((area) => !existsSync(join(root, area)));
+    const installed = install(repo, captured);
+    root = installed.root;
+    const tree = installed.root;
+    const missing = areas.filter((area) => !existsSync(join(tree, area)));
     if (missing.length > 0)
       throw new ReplayError(
         `${captured.tag} has no ${missing.join(", ")} to replay`,
       );
-    const runs = await runAll(root, areas, sessionFreeEnv(cache), options);
+    const runs = await runAll(tree, areas, sessionFreeEnv(cache), options);
     const record: ReplayRecord = {
       tag: captured.tag,
       commit: captured.commit,
@@ -300,14 +317,14 @@ export async function replayRelease(
       files: captured.files,
       runner: `${RUNNER.join(" ")} ./<area>/ in the release's own tree, installed outside the checkout`,
       bun: Bun.version,
-      installMs,
+      installMs: installed.installMs,
       runs,
       workflows: deletionRows(deletions, readInventory(parityDir)),
     };
     writeRecord(parityDir, record);
     return record;
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (root !== null) rmSync(root, { recursive: true, force: true });
     rmSync(cache, { recursive: true, force: true });
   }
 }

@@ -244,10 +244,12 @@ last captured release. It fetches the release tag into a shallow checkout
 outside the checkout it runs from, refuses it unless its commit and its
 shipped files are the captured record's commit and digest, installs its
 locked dependencies, and runs the release's own test command on each
-listed area, once cold and once warm on the same install, without the
-calling session's environment. It archives each run in
+listed area, once cold and once warm on the same install. The runs get
+the caller's environment without Jig's session and launch variables
+(`JIG_*` other than the browser's, `DRIVE_PR_*`, `CLAUDE_CODE_*`, `CI`) and
+without Git's repository overrides. It archives each run in
 `replays/<tag>.json`: the counts of files, tests, failures and skips, the
-exit status, the names of failing tests, and per run the wall time from
+exit status, the names of the first 20 failing tests, and per run the wall time from
 the moment it held the host's test lock, the time to its first failing
 test (`null` when none failed) and the lock wait. The dashboard's browser
 tests need a Chromium-compatible browser (`JIG_CHROMIUM`); without one
@@ -264,7 +266,9 @@ lacks a run of a listed area or does not list a workflow as the deletion
 list derives it, and when a kept workflow is left without a passing run.
 `--check` reports the same without running anything. An area deletion
 that drops a check cites the record, or the workflow's retirement row,
-for each workflow it affects.
+for each workflow it affects. The record belongs to the last captured
+release, so capturing a later release fails the parity check until the
+replay runs against it.
 
 ## Review cases
 
