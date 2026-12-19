@@ -150,6 +150,42 @@ describe("a fresh clone or a reverted policy cannot publish to a managed reposit
     });
   });
 
+  test("managed sources at different generations are refused: one claim cannot match both", async () => {
+    const store = await seededStore();
+    for (const subject of [REPO, FORK])
+      await service(store).activate(subject, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      });
+    await service(store).transfer(FORK, {
+      fromInstanceId: "hub-a",
+      toInstanceId: "hub-a",
+      expectedGeneration: 1,
+      drained: true,
+      unresolvedSends: 0,
+    });
+    const at = (generation: number) =>
+      publication(
+        {
+          localEnrollment: {
+            instanceId: "hub-a",
+            authorityGeneration: generation,
+          },
+          repositoryPolicy: {
+            pinnedInstanceId: "hub-a",
+            authorityGeneration: generation,
+          },
+        },
+        { source: FORK },
+      );
+    expect(await service(store).checkPublication(at(1))).toMatchObject(
+      refused("local-enrollment-stale", 409),
+    );
+    expect(await service(store).checkPublication(at(2))).toMatchObject(
+      refused("local-enrollment-ahead"),
+    );
+  });
+
   test("managed subjects pinned to different instances are refused", async () => {
     const store = await seededStore();
     await service(store).activate(REPO, {
@@ -245,6 +281,16 @@ describe("a verified never-enrolled source permits standalone work without hub c
         { proof: "explicit-record" },
       ],
     });
+  });
+
+  test("an unresolved send refuses local unmanaged publication", async () => {
+    const bindings = service(await seededStore());
+    expect(
+      await bindings.checkPublication(publication({ unresolvedSends: 1 })),
+    ).toMatchObject(refused("unresolved-send"));
+    expect(
+      await bindings.checkPublication(publication({ unresolvedSends: 0 })),
+    ).toMatchObject({ allowed: true, mode: "unmanaged" });
   });
 
   test("a local enrollment that disagrees with an unmanaged registry is refused", async () => {

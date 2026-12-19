@@ -2,8 +2,9 @@
 // and drained removal), each written as one commit on the verified head and
 // recorded by a conditional ref update against that head. A lost or
 // ambiguous update is settled by reading back: the change landed, another
-// subject only moved the head (retry, up to three updates in all), or a
-// rival won (refuse, showing what the reread found).
+// subject only moved the head or the update failed without landing (retry,
+// up to three updates in all), or a rival won (refuse, showing what the
+// reread found).
 import type { VerifiedBinding } from "./binding.ts";
 import { RegistryDeniedError } from "./git-ref-store.ts";
 import {
@@ -11,7 +12,7 @@ import {
   type ModeRecord,
   serializeModeRecord,
 } from "./mode-record.ts";
-import { isOid, write } from "./reader.ts";
+import { isOid, type Pass, write } from "./reader.ts";
 import { messageOf, refuse, refuseStale } from "./refusals.ts";
 import type { SourceSubject } from "./subjects.ts";
 import {
@@ -51,6 +52,9 @@ export interface Change {
 }
 
 const MAX_SWAPS = 3;
+
+/** A conditional update's answer, or the error of one that failed without an answer. */
+type SwapAnswer = "updated" | "conflict" | { failed: string };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
 function nextRecord(
@@ -179,14 +183,14 @@ function unchanged(before: SubjectState, after: SubjectState): boolean {
   );
 }
 
-/** Writes `next` on the verified head and swaps the branch to it: the swap's answer, or `unknown` when it failed without one. */
-async function swap(
+/** Writes `next` as one commit on the verified head, without moving the branch. */
+async function writeRecord(
   registry: Registry,
+  pass: Pass,
   state: SubjectState,
   next: ModeRecord,
   message: string,
-): Promise<"updated" | "conflict" | "unknown"> {
-  const pass = newPass(registry);
+): Promise<string> {
   const written = await write(pass, () =>
     registry.store.writeCommit({
       parent: state.head,
@@ -195,24 +199,34 @@ async function swap(
       timeMs: registry.nowMs(),
     }),
   );
-  if (!written.ok || !isOid(written.value))
-    refuse(
-      `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
-    );
-  const commit = written.value;
+  if (written.ok && isOid(written.value)) return written.value;
+  return refuse(
+    `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
+  );
+}
+
+/** Writes `next` on the verified head and swaps the branch to it: the swap's answer, or why it gave none. */
+async function swap(
+  registry: Registry,
+  state: SubjectState,
+  next: ModeRecord,
+  message: string,
+): Promise<SwapAnswer> {
+  const pass = newPass(registry);
+  const commit = await writeRecord(registry, pass, state, next, message);
   const swapped = await write(pass, () =>
     registry.store.updateRef(pass.branch, commit, state.head),
   );
-  if (
-    swapped.ok &&
-    (swapped.value === "updated" || swapped.value === "conflict")
-  )
-    return swapped.value;
-  if (!swapped.ok && swapped.error instanceof RegistryDeniedError)
-    refuse(
-      `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
-    );
-  return "unknown";
+  if (!swapped.ok) {
+    if (swapped.error instanceof RegistryDeniedError)
+      refuse(
+        `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
+      );
+    return { failed: messageOf(swapped.error) };
+  }
+  return swapped.value === "updated" || swapped.value === "conflict"
+    ? swapped.value
+    : { failed: "a malformed answer" };
 }
 
 /** Applies `change` to `subject`, verified before and read back after. */
@@ -222,10 +236,12 @@ export async function applyChange(
   change: Change,
 ): Promise<VerifiedBinding> {
   let state = await readSubject(registry, subject);
+  let lastFailure: string | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const next = change.plan(state, registry.nowMs());
     const message = `${change.describe}: ${state.path} at generation ${next.authorityGeneration}`;
     const outcome = await swap(registry, state, next, message);
+    lastFailure = typeof outcome === "object" ? outcome.failed : null;
     const after = await readSubject(registry, subject);
     if (landed(after.binding, next)) return after.binding;
     if (outcome === "updated")
@@ -239,6 +255,10 @@ export async function applyChange(
       );
     state = after;
   }
+  if (lastFailure !== null)
+    refuse(
+      `registry-update-failed: ${MAX_SWAPS} conditional updates did not land, the last without an answer (last: ${lastFailure})`,
+    );
   return refuse(
     `registry-contended: ${MAX_SWAPS} conditional updates lost to changes of other subjects`,
   );

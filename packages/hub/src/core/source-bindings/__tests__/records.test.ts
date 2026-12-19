@@ -6,7 +6,12 @@ import {
   parseOrgDefault,
   serializeModeRecord,
 } from "../mode-record.ts";
-import { registryPath, subjectKey, subjectProblem } from "../subjects.ts";
+import {
+  branchProblem,
+  registryPath,
+  subjectKey,
+  subjectProblem,
+} from "../subjects.ts";
 import { REPO, recordText, START_MS, TRACKER } from "./fixtures.ts";
 
 describe("mode records", () => {
@@ -60,6 +65,39 @@ describe("subject keys", () => {
 
   test("a repository is keyed by its stable ID", async () => {
     expect(await registryPath({ ...REPO, repoId: "42" })).toBe("repos/42.json");
+  });
+
+  test("a branch name follows Git's ref-name rules, so revision syntax never names another commit", () => {
+    for (const branch of [
+      "main~1",
+      "main^",
+      "main^{commit}",
+      "main@{1}",
+      "@",
+      "a:b",
+      "a?",
+      "a*",
+      "a[0]",
+      "a\\b",
+      ".hidden",
+      "a/.b",
+      "a.lock",
+      "a.lock/b",
+      "a.",
+      "a..b",
+      "-a",
+      "/a",
+      "a/",
+      "a//b",
+      "a b",
+      "a\u007fb",
+      "",
+    ])
+      expect({ branch, problem: branchProblem(branch) }).toMatchObject({
+        problem: expect.any(String),
+      });
+    for (const branch of ["main", "feature/work-1", "release/1.2", "a@b"])
+      expect(branchProblem(branch)).toBeNull();
   });
 
   test("the owning namespace is part of a repository's identity", () => {

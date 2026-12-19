@@ -5,6 +5,7 @@ import type { SourceBindings } from "../service.ts";
 import type { RepositorySubject, TrackerSubject } from "../subjects.ts";
 import {
   FOREIGN_FORK,
+  LOCATION,
   manualClock,
   OTHER_LOCATION,
   REPO,
@@ -141,6 +142,32 @@ describe("a publication whose sources live in different owners' registries is ch
         nowMs,
       }),
     ).toMatchObject(refused("registry-ambiguous"));
+  });
+
+  test("two registries configured for one tracker instance are refused, never two answers", async () => {
+    const { own } = await twoRegistries();
+    const rival = service(await seededStore(), manualClock(), {
+      ...OTHER_LOCATION,
+      provenance: "operator-config",
+      trackerInstanceIds: [TRACKER.trackerInstanceId],
+    });
+    expect(
+      await checkPublicationAcross({
+        registries: [own, rival],
+        input: pullRequest(REPO, {}, [TRACKER]),
+        nowMs,
+      }),
+    ).toMatchObject(refused("registry-ambiguous"));
+  });
+
+  test("a convention location cannot hold a tracker namespace", async () => {
+    const bindings = service(await seededStore(), manualClock(), {
+      ...LOCATION,
+      provenance: "forge-convention",
+    });
+    expect(await bindings.verify(TRACKER)).toMatchObject(
+      refused("registry-location-invalid"),
+    );
   });
 
   test("an invalid publication is refused before any registry is read", async () => {

@@ -52,15 +52,20 @@ export function idProblem(value: unknown): string | null {
   return hasControl(value) ? "holds a control character" : null;
 }
 
-/** Why `value` cannot name a branch, or null when it can. */
+/**
+ * Why `value` cannot name a branch, or null when it can. The rules are
+ * `git check-ref-format --branch`'s, so revision syntax (`main~1`, `main^`,
+ * `main@{1}`) never names another commit.
+ */
 export function branchProblem(value: unknown): string | null {
   if (typeof value !== "string" || value.length === 0)
     return "is not a non-empty string";
   if (value.length > MAX_ID_LENGTH)
     return `is longer than ${MAX_ID_LENGTH} characters`;
-  if (hasControl(value) || value.includes("..") || value.includes("\\"))
-    return 'holds a control character, ".." or a backslash';
-  return /^[-/]|\/$|\/\/|\.lock$|\s/.test(value)
+  if (hasControl(value) || /[\s~^:?*[\\]|\.\.|@\{/.test(value))
+    return 'holds a control character, whitespace, "..", "@{" or one of ~ ^ : ? * [ \\';
+  return value === "@" ||
+    /^[-/]|\/$|\/\/|(?:^|\/)\.|\.lock(?:\/|$)|\.$/.test(value)
     ? "is not a valid branch name"
     : null;
 }

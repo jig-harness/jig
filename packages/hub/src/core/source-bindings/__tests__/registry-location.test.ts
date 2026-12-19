@@ -11,12 +11,13 @@ const CONVENTION: RegistryLocation = {
   ownerId: "owner-1",
   repository: ".jig-hub-authority",
   branch: "main",
-  trackerInstanceIds: ["tracker-1", "tracker-2"],
+  trackerInstanceIds: [],
   provenance: "forge-convention",
 };
 const PROPERTY: RegistryLocation = {
   ...CONVENTION,
   repository: "authority-registry",
+  trackerInstanceIds: ["tracker-1", "tracker-2"],
   provenance: "forge-property",
 };
 const OPERATOR: RegistryLocation = {
@@ -77,6 +78,20 @@ describe("registry discovery never trusts the checkout", () => {
       );
   });
 
+  test("only operator configuration or a forge property can name a registry for tracker instances", () => {
+    expect(
+      resolveRegistryLocation({
+        candidates: [{ ...CONVENTION, trackerInstanceIds: ["tracker-1"] }],
+      }),
+    ).toMatchObject(refused("registry-location-invalid"));
+    expect(resolveRegistryLocation({ candidates: [PROPERTY] })).toEqual(
+      PROPERTY,
+    );
+    expect(resolveRegistryLocation({ candidates: [OPERATOR] })).toEqual(
+      OPERATOR,
+    );
+  });
+
   test("the tracker instances a registry holds are a set: their order does not matter", () => {
     const reordered = {
       ...PROPERTY,
@@ -98,6 +113,7 @@ describe("registry discovery never trusts the checkout", () => {
     for (const candidate of [
       { ...CONVENTION, repository: "not-the-convention" },
       { ...OPERATOR, branch: "" },
+      { ...OPERATOR, branch: "main~1" },
       { ...OPERATOR, owner: "a/b" },
       { ...OPERATOR, ownerId: "" },
       { ...OPERATOR, ownerId: "a/../b" },

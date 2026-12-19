@@ -3,7 +3,9 @@
 // update-ref <ref> <new> <old>` is the compare-and-swap, and the
 // repository's `receive.denyNonFastForwards` and `receive.denyDeletes` are
 // its protection. Every call runs with an explicit environment: no system or
-// global configuration, a fixed identity, literal pathspecs.
+// global configuration, a fixed identity, literal pathspecs, and no
+// replacement objects or grafts, so only the objects the protected branch
+// names are read; a shallow repository is refused.
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
@@ -29,9 +31,30 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "source-bindings@jig.invalid",
 };
 
+/** Settings no call may change: they decide which objects and configuration git reads. */
+const SAFETY = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: devNull,
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: devNull,
+  LC_ALL: "C",
+};
+
+/** The only variables a single call adds: its temporary index and its commit dates. */
+type CallEnv = Partial<
+  Record<"GIT_INDEX_FILE" | "GIT_AUTHOR_DATE" | "GIT_COMMITTER_DATE", string>
+>;
+
 /** The last part of a command's error output, for a failure's message. */
 function tail(text: string): string {
   return text.trim().slice(-400);
+}
+
+/** Whether a lookup found nothing: exit 1 and no output at all. Anything else git says is an error. */
+function nothingFound(run: Run): boolean {
+  return run.exitCode === 1 && run.stdout === "" && run.stderr === "";
 }
 
 export class LocalGitRefStore implements GitRefStore {
@@ -55,7 +78,7 @@ export class LocalGitRefStore implements GitRefStore {
       "--quiet",
       `refs/heads/${branch}^{commit}`,
     ]);
-    if (run.exitCode === 1 && run.stdout === "") return null;
+    if (nothingFound(run)) return null;
     return this.#output(run, "rev-parse").trim();
   }
 
@@ -160,7 +183,7 @@ export class LocalGitRefStore implements GitRefStore {
   /** A boolean repository setting; unset reads as false. */
   async #flag(key: string): Promise<boolean> {
     const run = await this.#git(["config", "--type=bool", "--get", key]);
-    if (run.exitCode === 1 && run.stdout === "") return false;
+    if (nothingFound(run)) return false;
     return this.#output(run, "config").trim() === "true";
   }
 
@@ -174,18 +197,19 @@ export class LocalGitRefStore implements GitRefStore {
 
   async #git(
     args: string[],
-    options: { env?: Record<string, string>; stdin?: string } = {},
+    options: { env?: CallEnv; stdin?: string } = {},
   ): Promise<Run> {
+    // A shallow repository's history ends early on purpose: it cannot prove absence.
+    if (await Bun.file(join(this.#gitDir, "shallow")).exists())
+      throw new RegistryOperationError(
+        "the registry repository is shallow, so its history is incomplete",
+      );
     const child = Bun.spawn(["git", `--git-dir=${this.#gitDir}`, ...args], {
       env: {
         PATH: process.env.PATH ?? "",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: devNull,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_LITERAL_PATHSPECS: "1",
-        LC_ALL: "C",
         ...IDENTITY,
         ...options.env,
+        ...SAFETY,
       },
       stdin: options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
       stdout: "pipe",

@@ -13,15 +13,15 @@ import type { RepositorySubject, TrackerSubject } from "../subjects.ts";
 export const BRANCH = "main";
 export const START_MS = 1_700_000_000_000;
 
-/** The registry of the namespace `owner-1`, which also holds tracker instance `tracker-1`. */
-const LOCATION: RegistryLocation = {
+/** The registry of the namespace `owner-1`, which operator configuration also names for tracker instance `tracker-1`. */
+export const LOCATION: RegistryLocation = {
   forgeId: "forge-1",
   owner: "example-owner",
   ownerId: "owner-1",
   repository: ".jig-hub-authority",
   branch: BRANCH,
   trackerInstanceIds: ["tracker-1"],
-  provenance: "forge-convention",
+  provenance: "operator-config",
 };
 
 /** The registry of another namespace on the same forge, `owner-2`. */

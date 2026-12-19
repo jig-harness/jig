@@ -17,7 +17,11 @@ export interface RegistryLocation {
   ownerId: string;
   repository: string;
   branch: string;
-  /** The tracker instances whose namespaces this registry holds; may be empty. */
+  /**
+   * The tracker instances whose namespaces this registry holds; may be empty.
+   * Only operator configuration or a forge property may list any: the
+   * convention says nothing about who owns a tracker.
+   */
   trackerInstanceIds: string[];
   provenance: RegistryProvenance;
 }
@@ -41,9 +45,12 @@ const ID_FIELDS = ["forgeId", "owner", "ownerId", "repository"] as const;
 
 const REGISTRY_FIELDS = [...ID_FIELDS, "branch"] as const;
 
-/** Why `ids` cannot list a registry's tracker instances, or null when they can. */
-function trackerListProblem(ids: unknown): string | null {
+/** Why `location` cannot list its tracker instances, or null when it can. */
+function trackerListProblem(location: RegistryCandidate): string | null {
+  const ids: unknown = location.trackerInstanceIds;
   if (!Array.isArray(ids)) return "its trackerInstanceIds is not a list";
+  if (ids.length > 0 && location.provenance === "forge-convention")
+    return "a convention location cannot name tracker instances: only operator configuration or a forge property can";
   for (const id of ids) {
     const problem = idProblem(id);
     if (problem !== null) return `a tracker instance ID ${problem}`;
@@ -63,7 +70,7 @@ export function locationProblem(location: RegistryCandidate): string | null {
   }
   const branch = branchProblem(location.branch);
   if (branch !== null) return `its branch ${branch}`;
-  const trackers = trackerListProblem(location.trackerInstanceIds);
+  const trackers = trackerListProblem(location);
   if (trackers !== null) return trackers;
   return location.provenance === "forge-convention" &&
     location.repository !== CONVENTION_REPOSITORY

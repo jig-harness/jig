@@ -45,6 +45,14 @@ the namespaces of the tracker instances it lists; every other subject is
 refused as `outside-registry`. A registry's silence about a subject it does
 not hold never proves that subject unmanaged.
 
+Only operator configuration or the forge property may list tracker
+instances; a convention location that lists any is refused, because the
+convention says nothing about who owns a tracker. The tracker's owner names
+one authoritative registry for each tracker instance in that trusted
+configuration. The core cannot see a second registry configured elsewhere
+for the same instance; among the registries one check consults,
+`checkPublicationAcross` refuses a subject that more than one of them holds.
+
 Before any read is trusted, the registry branch must block both
 non-fast-forward updates and deletion, which makes its history append-only.
 Records are keyed by stable IDs, never by names, so renaming a source or its
@@ -58,6 +66,9 @@ owner keeps its binding:
 
 An ID that is empty, longer than 256 characters, or holds a path separator,
 `..` or a control character is refused, so a key cannot leave its directory.
+A branch name, the registry's or a publication's, must also pass Git's own
+rules for ref names (`git check-ref-format --branch`), so revision syntax
+such as `main~1` or `main@{1}` never names another commit.
 
 A record is one line of JSON with a fixed key order and a final newline:
 
@@ -124,7 +135,10 @@ it still points at that head. When the update loses or fails without an
 answer, the service reads back: the change is reported only once the record
 read back names it. A rival's binding is refused with `409` and the binding
 the reread found (`observed`). A change to another subject's record also
-moves the head; the service then retries, up to 3 updates in all.
+moves the head; the service then retries, as it does after an update that
+failed without landing, up to 3 updates in all. When the last of them lost
+to another subject the change is refused as `registry-contended`; when it
+failed without an answer, as `registry-update-failed`, naming that failure.
 
 A publication whose sources are all unmanaged needs no hub configuration,
 and a local enrollment or a repository policy that names a hub is refused.
@@ -132,8 +146,9 @@ Once any source is managed, the local enrollment and the repository policy
 must both name the instance the registry pins: a fresh clone (no enrollment)
 or a policy reverted to before enrollment is refused with `403`, a generation
 behind the registry's with `409`, and one ahead of it with `403`. All managed
-sources must pin the same instance. An unresolved send does not block a
-publication check.
+sources must pin the same instance. An unresolved send refuses a
+publication whose sources are all unmanaged (`unresolved-send`); it does
+not refuse a managed one.
 
 One service's `checkPublication` refuses any affected source its registry
 does not hold. A pull request from a fork in another namespace, or one that
@@ -152,7 +167,9 @@ more than one holds with `registry-ambiguous`, both `403`.
 - `LocalGitRefStore` (`packages/hub/src/adapters/source-bindings/`) runs the
   `git` command on a local bare repository: `git update-ref <ref> <new> <old>`
   is the conditional update, and `receive.denyNonFastForwards` with
-  `receive.denyDeletes` are its protection.
+  `receive.denyDeletes` are its protection. It turns off replacement objects
+  and grafts, so it reads only the objects the branch names, and it refuses
+  a shallow repository, whose history ends early.
 
 ## Left out
 
@@ -164,7 +181,16 @@ more than one holds with `registry-ambiguous`, both `403`.
 - The callers: the standalone harness, the dispatcher and the hub call these
   checks before every grant, launch and publication in later steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
-- Carrying a binding with a repository transferred to another namespace.
-  The transfer takes the repository out of its old registry, and its new
-  namespace's registry holds no record of it until that owner writes one, so
-  verified absence there reads it as unmanaged.
+- Batched or cached history reads. Each verification walks the whole
+  history with about three reads per commit, so a forge adapter needs them to
+  stay within the 5 s deadline.
+- Aborting a call in flight. The deadline is checked between adapter calls,
+  so the adapter must bound each call itself.
+- A claim per source. The local enrollment and the repository policy each
+  carry one generation, so a publication that touches managed sources at
+  different generations is refused.
+- Following a repository transferred into another namespace. Its new
+  namespace's registry has no record of it, so it reads as verified absence
+  there until a forge adapter checks the repository's transfer history. This
+  is a known fail-open gap, and the forge adapter must close it before any
+  live use.

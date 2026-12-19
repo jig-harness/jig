@@ -45,7 +45,7 @@ export interface PublicationInput {
     pinnedInstanceId: string;
     authorityGeneration: number;
   } | null;
-  /** Recorded only: an unresolved send blocks activation, transfer and removal, not a publication check. */
+  /** Sends that may still take effect: any refuses a publication whose sources are all unmanaged. */
   unresolvedSends: number;
 }
 
@@ -174,6 +174,10 @@ export function decidePublication(
     if (input.localEnrollment !== null || input.repositoryPolicy !== null)
       return authorityUnverified(
         "hub-configuration-disagrees: every source is unmanaged, yet a local enrollment or repository policy names a hub",
+      );
+    if (input.unresolvedSends > 0)
+      return authorityUnverified(
+        `unresolved-send: ${input.unresolvedSends} send(s) may still take effect, so local publication waits`,
       );
     return allowed("unmanaged");
   }
