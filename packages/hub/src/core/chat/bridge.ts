@@ -6,29 +6,40 @@
 // checked Hub request receipt.
 import { type HubClock, startDeadline } from "../clock.ts";
 import { failed, ok } from "../outcome.ts";
-import { compareStrings, sha256 } from "../viewer/authority.ts";
-import type { LiveViewerGrant, ViewerAccess } from "../viewer/ports.ts";
-import type { WorkRequest, WorkRequests } from "../viewer/work-requests.ts";
+import { sha256 } from "../viewer/authority.ts";
+import type { LiveViewerGrant } from "../viewer/ports.ts";
+import type { WorkRequests } from "../viewer/work-requests.ts";
 import type {
   BridgeActionOutcome,
   BridgeDecisionPort,
   BridgeFailureCode,
-  ChatActionAttribution,
   ChatActionReceipt,
   ChatActorDirectory,
   ChatInteractionJournal,
-  SlackActionPayload,
   SlackBridgeConfig,
   SlackDecisionAction,
   SlackInteractionEnvelope,
   SlackInteractionResponder,
-  SlackWorkAction,
+  SlackUserMembershipVerifier,
 } from "./bridge-types.ts";
+import {
+  buildAttribution,
+  canonicalInteractionPayload,
+  checkGrantPrincipal,
+  checkRepoScope,
+  escapeSlackReply,
+  mapViewerFailure,
+  toViewerAccess,
+  toWorkRequest,
+  validateActionShape,
+  validateActorMembership,
+  validateEnvelopeOrigin,
+  type ValidationResult,
+} from "./bridge-validate.ts";
 import type { ChatIdentityLink, ChatLinkStore } from "./links.ts";
 
 const DEFAULT_ACK_DEADLINE_MS = 3_000;
 const DEFAULT_ACTION_DEADLINE_MS = 5_000;
-const TOKEN = /^[A-Za-z0-9._:@/-]{1,128}$/;
 
 export interface SlackActionBridgeOptions {
   readonly config: SlackBridgeConfig;
@@ -38,14 +49,30 @@ export interface SlackActionBridgeOptions {
   readonly workRequests: WorkRequests;
   readonly journal: ChatInteractionJournal;
   readonly decisions?: BridgeDecisionPort;
+  readonly membershipVerifier?: SlackUserMembershipVerifier;
+  readonly onDiagnostic?: (event: {
+    readonly phase: "ack" | "journal" | "reply" | "membership";
+    readonly code: string;
+  }) => void;
 }
 
-function validToken(value: unknown): value is string {
-  return typeof value === "string" && value.isWellFormed() && TOKEN.test(value);
+function reportDiagnostic(
+  report: SlackActionBridgeOptions["onDiagnostic"],
+  phase: "ack" | "journal" | "reply" | "membership",
+  code: string,
+): void {
+  try {
+    report?.({ phase, code });
+  } catch {
+    // Diagnostics never alter authorization or receipt outcomes.
+  }
 }
 
-function validRevision(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+function safeErrorCode(error: unknown): string {
+  if (error instanceof Error && /^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
+    return error.name;
+  }
+  return "unexpected-error";
 }
 
 /** Canonical interaction idempotency key per `ordering-and-recovery.md` (workspace + interaction ID). */
@@ -54,341 +81,6 @@ export function interactionIdempotencyKey(
   interactionId: string,
 ): string {
   return `slack:${workspaceId}:${interactionId}`;
-}
-
-function canonicalInteractionPayload(
-  envelope: SlackInteractionEnvelope,
-): string {
-  const keys = Object.keys(envelope.action).sort(compareStrings);
-  return JSON.stringify({
-    chatUserId: envelope.actor.chatUserId,
-    action: JSON.parse(JSON.stringify(envelope.action, keys)),
-  });
-}
-
-function validateEnvelopeAndMembership(
-  config: SlackBridgeConfig,
-  envelope: SlackInteractionEnvelope,
-): { ok: true } | { ok: false; code: BridgeFailureCode; reason: string } {
-  if (
-    !validToken(envelope.envelopeId) ||
-    !validToken(envelope.interactionId) ||
-    !validToken(envelope.actor.chatUserId)
-  ) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason: "The Slack interaction is missing required identifiers.",
-    };
-  }
-  if (envelope.appId !== config.appId) {
-    return {
-      ok: false,
-      code: "unauthorized",
-      reason: "The Slack interaction does not belong to the configured app.",
-    };
-  }
-  if (envelope.teamId !== config.teamId) {
-    return {
-      ok: false,
-      code: "unauthorized",
-      reason:
-        "The Slack interaction does not belong to the configured workspace.",
-    };
-  }
-  if (envelope.enterpriseId !== config.enterpriseId) {
-    return {
-      ok: false,
-      code: "unauthorized",
-      reason:
-        "The Slack interaction does not match the configured enterprise workspace.",
-    };
-  }
-  if (
-    envelope.actor.userTeamId !== config.teamId ||
-    envelope.actor.isGuest === true ||
-    envelope.actor.isRestricted === true ||
-    envelope.actor.isUltraRestricted === true ||
-    envelope.actor.isBot === true
-  ) {
-    return {
-      ok: false,
-      code: "unauthorized",
-      reason:
-        "Only full members of the configured Slack workspace may run actions.",
-    };
-  }
-  return { ok: true };
-}
-
-type ValidationResult =
-  | { ok: true }
-  | { ok: false; code: BridgeFailureCode; reason: string };
-
-const VALID_STOP_SCOPES = new Set(["attempt", "drive", "stage"]);
-const VALID_STOP_STAGES = new Set(["pickup", "drive", "followup", "steward"]);
-const MAPPED_VIEWER_CODES = new Set<BridgeFailureCode>([
-  "unauthorized",
-  "outside-scope",
-  "stale-revision",
-  "key-reused",
-  "work-stopped",
-  "budget-exhausted",
-  "grant-stale",
-  "invalid-request",
-  "deadline-passed",
-  "recovery-paused",
-  "not-found",
-  "hub-busy",
-]);
-
-function nonEmptyWellFormed(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.trim().length > 0 && value.isWellFormed()
-  );
-}
-
-function validateStopAction(
-  action: Extract<SlackWorkAction, { kind: "work.stop" }>,
-): ValidationResult {
-  if (!VALID_STOP_SCOPES.has(action.scope)) {
-    return {
-      ok: false,
-      code: "outside-scope",
-      reason:
-        "Only attempt, drive, and stage stops can be requested from Slack.",
-    };
-  }
-  if (action.scope === "stage" && !VALID_STOP_STAGES.has(action.stage ?? "")) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason: "A stage stop must name a valid stage.",
-    };
-  }
-  if (!nonEmptyWellFormed(action.reason)) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason: "A stop request requires a non-empty reason.",
-    };
-  }
-  return { ok: true };
-}
-
-function validateDecisionAction(action: SlackDecisionAction): ValidationResult {
-  if (action.attested === true) {
-    return {
-      ok: false,
-      code: "outside-scope",
-      reason: "Attested decision classes cannot be answered from Slack.",
-    };
-  }
-  if (action.guarded === true && action.confirmed !== true) {
-    return {
-      ok: false,
-      code: "confirmation-required",
-      reason:
-        "This decision option is guarded and requires explicit confirmation.",
-    };
-  }
-  if (
-    !validToken(action.decisionKey) ||
-    !validToken(action.digest) ||
-    !validToken(action.occurrence) ||
-    !nonEmptyWellFormed(action.option)
-  ) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason:
-        "The decision answer is missing key, digest, occurrence, or option.",
-    };
-  }
-  return { ok: true };
-}
-
-function validateActionShape(action: SlackActionPayload): ValidationResult {
-  if (
-    !validToken(action.repoId) ||
-    !validToken(action.workId) ||
-    (action.kind !== "work.stop" &&
-      !validRevision(action.expectedEvidenceRevision))
-  ) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason:
-        "The Slack action is missing a valid repository, work ID, or revision.",
-    };
-  }
-  if (action.kind === "work.stop") return validateStopAction(action);
-  if (action.kind === "work.hold" && !nonEmptyWellFormed(action.reason)) {
-    return {
-      ok: false,
-      code: "invalid-request",
-      reason: "A hold request requires a non-empty reason.",
-    };
-  }
-  if (action.kind === "decision.answer") return validateDecisionAction(action);
-  return { ok: true };
-}
-
-function checkGrantScope(
-  grant: LiveViewerGrant,
-  repoId: string,
-  nowMs: number,
-): { ok: true } | { ok: false; code: BridgeFailureCode; reason: string } {
-  if (grant.expiresAtMs <= nowMs) {
-    return {
-      ok: false,
-      code: "grant-stale",
-      reason: "Your Hub access grant has expired.",
-    };
-  }
-  if (grant.principalKind !== "human") {
-    return {
-      ok: false,
-      code: "outside-scope",
-      reason: "Only human principals may submit actions from Slack.",
-    };
-  }
-  if (!grant.capabilities.includes("work.operate")) {
-    return {
-      ok: false,
-      code: "outside-scope",
-      reason: "Your grant does not include the work.operate capability.",
-    };
-  }
-  if (!grant.repositories.includes(repoId)) {
-    return {
-      ok: false,
-      code: "outside-scope",
-      reason: `You do not have write scope for repository ${repoId}.`,
-    };
-  }
-  return { ok: true };
-}
-
-function toViewerAccess(
-  instanceId: string,
-  grant: LiveViewerGrant,
-): ViewerAccess {
-  return {
-    instanceId,
-    principalId: grant.principalId,
-    principalKind: grant.principalKind,
-    audience: "cli",
-    grantRevision: grant.grantRevision,
-    grantExpiresAtMs: grant.expiresAtMs,
-    scopeDigest: grant.scopeDigest,
-    repositories: grant.repositories,
-    capabilities: grant.capabilities,
-    fleetScope: grant.fleetScope,
-    teamIds: [],
-    visibleHostIds: [],
-  };
-}
-
-function toWorkRequest(
-  action: SlackWorkAction,
-  idempotencyKey: string,
-): WorkRequest {
-  const id = `slack-${crypto.randomUUID()}`;
-  switch (action.kind) {
-    case "work.retry":
-      return {
-        kind: "work.retry",
-        v: 1,
-        id,
-        payload: {
-          workId: action.workId,
-          expectedEvidenceRevision: action.expectedEvidenceRevision,
-          idempotencyKey,
-          ...(action.reason === undefined ? {} : { reason: action.reason }),
-        },
-      };
-    case "work.hold":
-      return {
-        kind: "work.hold",
-        v: 1,
-        id,
-        payload: {
-          workId: action.workId,
-          expectedEvidenceRevision: action.expectedEvidenceRevision,
-          idempotencyKey,
-          reason: action.reason,
-          ...(action.holdUntilAtMs === undefined
-            ? {}
-            : { holdUntilAtMs: action.holdUntilAtMs }),
-        },
-      };
-    case "work.release":
-      return {
-        kind: "work.release",
-        v: 1,
-        id,
-        payload: {
-          workId: action.workId,
-          expectedEvidenceRevision: action.expectedEvidenceRevision,
-          idempotencyKey,
-          ...(action.reason === undefined ? {} : { reason: action.reason }),
-        },
-      };
-    case "work.stop":
-      if (action.scope === "stage") {
-        return {
-          kind: "work.stop",
-          v: 1,
-          id,
-          payload: {
-            scope: "stage",
-            stage: action.stage ?? "drive",
-            workId: action.workId,
-            ...(action.attempt === undefined
-              ? {}
-              : { attempt: action.attempt }),
-            idempotencyKey,
-            reason: action.reason,
-          },
-        };
-      }
-      return {
-        kind: "work.stop",
-        v: 1,
-        id,
-        payload: {
-          scope: action.scope,
-          workId: action.workId,
-          ...(action.attempt === undefined ? {} : { attempt: action.attempt }),
-          idempotencyKey,
-          reason: action.reason,
-        },
-      };
-  }
-}
-
-function mapViewerFailure(code: string): BridgeFailureCode {
-  return MAPPED_VIEWER_CODES.has(code as BridgeFailureCode)
-    ? (code as BridgeFailureCode)
-    : "internal-defect";
-}
-
-function buildAttribution(
-  config: SlackBridgeConfig,
-  envelope: SlackInteractionEnvelope,
-  link: ChatIdentityLink,
-): ChatActionAttribution {
-  return {
-    via: "chat",
-    bridgeIdentity: config.bridgeIdentity,
-    workspaceId: config.teamId,
-    enterpriseId: config.enterpriseId,
-    chatUserId: link.chatUserId,
-    forgeLogin: link.forgeLogin,
-    principalId: link.principalId,
-    interactionId: envelope.interactionId,
-  };
 }
 
 async function notifyPrivate(
@@ -401,14 +93,23 @@ async function notifyPrivate(
     readonly requestId?: string;
   },
   signal: AbortSignal,
+  onDiagnostic: SlackActionBridgeOptions["onDiagnostic"],
 ): Promise<void> {
   if (responder.replyPrivate === undefined) return;
   try {
     await responder.replyPrivate({ envelope, ...reply }, signal);
-  } catch {
+  } catch (error) {
     // Ephemeral reply delivery failure never alters the authoritative Hub receipt.
+    reportDiagnostic(onDiagnostic, "reply", safeErrorCode(error));
   }
 }
+
+const TRANSIENT_FAILURE_CODES = new Set<BridgeFailureCode>([
+  "store-unavailable",
+  "deadline-passed",
+  "hub-busy",
+  "recovery-paused",
+]);
 
 export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   const { config, clock, linkStore, directory, workRequests, journal } =
@@ -416,6 +117,16 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   const ackDeadlineMs = config.ackDeadlineMs ?? DEFAULT_ACK_DEADLINE_MS;
   const actionDeadlineMs =
     config.actionDeadlineMs ?? DEFAULT_ACTION_DEADLINE_MS;
+
+  async function settleSafely(
+    input: Parameters<ChatInteractionJournal["settle"]>[0],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const settled = await journal.settle(input, signal);
+    if (!settled.ok) {
+      reportDiagnostic(options.onDiagnostic, "journal", settled.failure.code);
+    }
+  }
 
   async function refuseAndReply(
     envelope: SlackInteractionEnvelope,
@@ -428,10 +139,72 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     await notifyPrivate(
       responder,
       envelope,
-      { ok: false, code, text: `Refused (${code}): ${reason}` },
+      {
+        ok: false,
+        code,
+        text: `Refused (${code}): ${escapeSlackReply(reason)}`,
+      },
       signal,
+      options.onDiagnostic,
     );
     return failed(code, { reason, acknowledged });
+  }
+
+  async function settleRefusalAndReply(
+    envelope: SlackInteractionEnvelope,
+    responder: SlackInteractionResponder,
+    code: BridgeFailureCode,
+    reason: string,
+    signal: AbortSignal,
+  ): Promise<BridgeActionOutcome> {
+    if (!TRANSIENT_FAILURE_CODES.has(code)) {
+      await settleSafely(
+        {
+          workspaceId: config.teamId,
+          interactionId: envelope.interactionId,
+          status: "refused",
+          refusalCode: code,
+          refusalReason: reason,
+        },
+        signal,
+      );
+    }
+    return refuseAndReply(envelope, responder, code, reason, true, signal);
+  }
+
+  async function verifyLiveMembership(
+    envelope: SlackInteractionEnvelope,
+    signal: AbortSignal,
+  ): Promise<ValidationResult> {
+    if (options.membershipVerifier === undefined) return { ok: true };
+    const checked = await options.membershipVerifier.verifyMember(
+      {
+        teamId: config.teamId,
+        enterpriseId: config.enterpriseId,
+        chatUserId: envelope.actor.chatUserId,
+      },
+      signal,
+    );
+    if (!checked.ok) {
+      reportDiagnostic(
+        options.onDiagnostic,
+        "membership",
+        checked.failure.code,
+      );
+      return {
+        ok: false,
+        code:
+          checked.failure.code === "unauthorized" ? "unauthorized" : "hub-busy",
+        reason:
+          checked.failure.code === "unauthorized"
+            ? "Only full members of the configured Slack workspace may run actions."
+            : "Could not verify Slack workspace membership.",
+      };
+    }
+    return validateActorMembership(config, {
+      chatUserId: envelope.actor.chatUserId,
+      ...checked.value,
+    });
   }
 
   async function resolveAuthorizedActor(
@@ -441,6 +214,9 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     | { ok: true; link: ChatIdentityLink; grant: LiveViewerGrant }
     | { ok: false; code: BridgeFailureCode; reason: string }
   > {
+    const membership = await verifyLiveMembership(envelope, signal);
+    if (!membership.ok) return membership;
+
     const linkFound = await linkStore.findLink(
       {
         workspaceId: config.teamId,
@@ -452,7 +228,10 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     if (!linkFound.ok) {
       return {
         ok: false,
-        code: "store-unavailable",
+        code:
+          linkFound.failure.code === "invalid-link"
+            ? "invalid-request"
+            : "store-unavailable",
         reason: "Could not read chat identity links.",
       };
     }
@@ -482,12 +261,8 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       };
     }
 
-    const scopeCheck = checkGrantScope(
-      liveGrant.value,
-      envelope.action.repoId,
-      clock.wallMs(),
-    );
-    if (!scopeCheck.ok) return scopeCheck;
+    const principalCheck = checkGrantPrincipal(liveGrant.value, clock.wallMs());
+    if (!principalCheck.ok) return principalCheck;
 
     return { ok: true, link, grant: liveGrant.value };
   }
@@ -539,7 +314,11 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
     }
 
     const workRequest = toWorkRequest(envelope.action, idempotencyKey);
-    const access = toViewerAccess(config.instanceId, grant);
+    const access = toViewerAccess(
+      config.instanceId,
+      grant,
+      envelope.action.repoId,
+    );
     const recorded = await workRequests.record(access, workRequest, signal);
     if (!recorded.ok) {
       return {
@@ -572,11 +351,50 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       {
         ok: true,
         requestId: result.receipt.requestId,
-        text: `Recorded request ${result.receipt.requestId} for ${envelope.action.workId}.`,
+        text: `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(envelope.action.workId)}.`,
       },
       signal,
+      options.onDiagnostic,
     );
     return ok({ acknowledged: true, result });
+  }
+
+  async function replaySettledInteraction(
+    envelope: SlackInteractionEnvelope,
+    responder: SlackInteractionResponder,
+    record: {
+      readonly status: "pending" | "done" | "refused";
+      readonly receipt?: ChatActionReceipt;
+      readonly refusalCode?: BridgeFailureCode;
+      readonly refusalReason?: string;
+    },
+    principalId: string,
+    signal: AbortSignal,
+  ): Promise<BridgeActionOutcome | null> {
+    if (record.status === "done" && record.receipt !== undefined) {
+      if (record.receipt.attribution.principalId !== principalId) {
+        return refuseAndReply(
+          envelope,
+          responder,
+          "key-reused",
+          "This interaction ID already belongs to a different linked principal.",
+          true,
+          signal,
+        );
+      }
+      return replyRecorded(envelope, responder, record.receipt, signal);
+    }
+    if (record.status === "refused") {
+      return refuseAndReply(
+        envelope,
+        responder,
+        record.refusalCode ?? "invalid-request",
+        record.refusalReason ?? "This interaction was already refused.",
+        true,
+        signal,
+      );
+    }
+    return null;
   }
 
   async function runAuthorizedInteraction(
@@ -589,6 +407,8 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           readonly record: {
             readonly status: "pending" | "done" | "refused";
             readonly receipt?: ChatActionReceipt;
+            readonly refusalCode?: BridgeFailureCode;
+            readonly refusalReason?: string;
           };
         },
     actionDeadline: ReturnType<typeof startDeadline>,
@@ -596,50 +416,43 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   ): Promise<BridgeActionOutcome> {
     const authorized = await resolveAuthorizedActor(envelope, signal);
     if (!authorized.ok) {
-      return refuseAndReply(
+      return settleRefusalAndReply(
         envelope,
         responder,
         authorized.code,
         authorized.reason,
-        true,
         signal,
       );
     }
     const shapeCheck = validateActionShape(envelope.action);
     if (!shapeCheck.ok) {
-      return refuseAndReply(
+      return settleRefusalAndReply(
         envelope,
         responder,
         shapeCheck.code,
         shapeCheck.reason,
-        true,
         signal,
       );
     }
-    if (
-      admitted.kind === "existing" &&
-      admitted.record.status === "done" &&
-      admitted.record.receipt !== undefined
-    ) {
-      if (
-        admitted.record.receipt.attribution.principalId !==
-        authorized.link.principalId
-      ) {
-        return refuseAndReply(
-          envelope,
-          responder,
-          "key-reused",
-          "This interaction ID already belongs to a different linked principal.",
-          true,
-          signal,
-        );
-      }
-      return replyRecorded(
+    const repoCheck = checkRepoScope(authorized.grant, envelope.action.repoId);
+    if (!repoCheck.ok) {
+      return settleRefusalAndReply(
         envelope,
         responder,
-        admitted.record.receipt,
+        repoCheck.code,
+        repoCheck.reason,
         signal,
       );
+    }
+    if (admitted.kind === "existing") {
+      const replayed = await replaySettledInteraction(
+        envelope,
+        responder,
+        admitted.record,
+        authorized.link.principalId,
+        signal,
+      );
+      if (replayed !== null) return replayed;
     }
     if (actionDeadline.expired() || actionDeadline.aborted()) {
       return failed("deadline-passed", {
@@ -659,25 +472,15 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       signal,
     );
     if (!executed.ok) {
-      await journal.settle(
-        {
-          workspaceId: config.teamId,
-          interactionId: envelope.interactionId,
-          status: "refused",
-          refusalCode: executed.code,
-        },
-        signal,
-      );
-      return refuseAndReply(
+      return settleRefusalAndReply(
         envelope,
         responder,
         executed.code,
         executed.reason,
-        true,
         signal,
       );
     }
-    await journal.settle(
+    await settleSafely(
       {
         workspaceId: config.teamId,
         interactionId: envelope.interactionId,
@@ -687,6 +490,24 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       signal,
     );
     return replyRecorded(envelope, responder, executed.result, signal);
+  }
+
+  async function sendAckSafely(
+    responder: SlackInteractionResponder,
+    envelopeId: string,
+    ackSignal: AbortSignal,
+  ): Promise<boolean> {
+    try {
+      const sent = await responder.ack(envelopeId, ackSignal);
+      if (sent === false) {
+        reportDiagnostic(options.onDiagnostic, "ack", "ack-not-sent");
+        return false;
+      }
+      return true;
+    } catch (error) {
+      reportDiagnostic(options.onDiagnostic, "ack", safeErrorCode(error));
+      return false;
+    }
   }
 
   return {
@@ -701,10 +522,23 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       if (parentSignal?.aborted) actionController.abort();
       else
         parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+      const actionTimer = setTimeout(
+        () => actionController.abort(),
+        actionDeadlineMs,
+      );
+
+      const ackController = new AbortController();
+      const onActionAbort = () => ackController.abort();
+      if (actionController.signal.aborted) ackController.abort();
+      else
+        actionController.signal.addEventListener("abort", onActionAbort, {
+          once: true,
+        });
+      const ackTimer = setTimeout(() => ackController.abort(), ackDeadlineMs);
 
       const ackDeadline = startDeadline(clock, {
         allowancesMs: [ackDeadlineMs],
-        signal: actionController.signal,
+        signal: ackController.signal,
       });
       const actionDeadline = startDeadline(clock, {
         allowancesMs: [actionDeadlineMs],
@@ -712,13 +546,21 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       });
 
       try {
-        const envelopeCheck = validateEnvelopeAndMembership(config, envelope);
-        if (!envelopeCheck.ok) {
+        const originCheck = validateEnvelopeOrigin(config, envelope);
+        if (!originCheck.ok) {
+          // Never POST to an untrusted responseUrl when app/workspace/enterprise fails verification.
+          return failed(originCheck.code, {
+            reason: originCheck.reason,
+            acknowledged: false,
+          });
+        }
+        const memberCheck = validateActorMembership(config, envelope.actor);
+        if (!memberCheck.ok) {
           return await refuseAndReply(
             envelope,
             responder,
-            envelopeCheck.code,
-            envelopeCheck.reason,
+            memberCheck.code,
+            memberCheck.reason,
             false,
             actionController.signal,
           );
@@ -734,7 +576,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
             payloadDigest,
             nowMs: clock.wallMs(),
           },
-          actionController.signal,
+          ackController.signal,
         );
         if (!admitted.ok) {
           return failed("store-unavailable", {
@@ -749,7 +591,23 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           });
         }
 
-        await responder.ack(envelope.envelopeId, actionController.signal);
+        const acked = await sendAckSafely(
+          responder,
+          envelope.envelopeId,
+          ackController.signal,
+        );
+        clearTimeout(ackTimer);
+        if (!acked) {
+          return failed(
+            ackDeadline.expired() || ackDeadline.aborted()
+              ? "deadline-passed"
+              : "internal-defect",
+            {
+              reason: "Failed to acknowledge Slack Socket Mode envelope.",
+              acknowledged: false,
+            },
+          );
+        }
         if (admitted.value.kind === "payload-mismatch") {
           return await refuseAndReply(
             envelope,
@@ -768,6 +626,9 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           actionController.signal,
         );
       } finally {
+        clearTimeout(ackTimer);
+        clearTimeout(actionTimer);
+        actionController.signal.removeEventListener("abort", onActionAbort);
         parentSignal?.removeEventListener("abort", onParentAbort);
       }
     },

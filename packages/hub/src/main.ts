@@ -95,10 +95,14 @@ export type {
   SlackDecisionAction,
   SlackInteractionEnvelope,
   SlackInteractionResponder,
+  SlackUserMembershipVerifier,
   SlackWorkAction,
 } from "./core/chat/bridge-types.ts";
 export { createMemoryDeliveryStore } from "./adapters/chat/memory-delivery-store.ts";
-export { createSqliteDeliveryStore } from "./adapters/chat/sqlite-delivery-store.ts";
+export {
+  createSqliteDeliveryStore,
+  type SqliteDeliveryStoreOptions,
+} from "./adapters/chat/sqlite-delivery-store.ts";
 export {
   createSlackWebhookTransport,
   type SlackWebhookTransportOptions,
@@ -111,6 +115,7 @@ export {
 export {
   createSqliteChatLinkStore,
   createSqliteInteractionJournal,
+  type SqliteChatStoreOptions,
 } from "./adapters/chat/sqlite-chat-links.ts";
 export {
   parseSlashCommandAction,

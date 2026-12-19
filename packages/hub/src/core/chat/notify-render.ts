@@ -123,16 +123,45 @@ function hasForbiddenActionKey(fields: Record<string, unknown>): boolean {
   );
 }
 
+const RESERVED_ACTION_PREFIX = "slack-action:";
+
+function isWellFormedString(value: unknown): value is string {
+  return typeof value === "string" && value.isWellFormed();
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || isWellFormedString(value);
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || isWellFormedString(value);
+}
+
 function validNoticeStrings(fields: Record<string, unknown>): boolean {
   return (
     isWellFormedNonEmpty(fields.occurrence) &&
     ID_TOKEN.test(fields.occurrence) &&
     isWellFormedNonEmpty(fields.destination) &&
     ID_TOKEN.test(fields.destination) &&
+    !fields.destination.startsWith(RESERVED_ACTION_PREFIX) &&
+    (fields.repoId === undefined ||
+      (isWellFormedNonEmpty(fields.repoId) && ID_TOKEN.test(fields.repoId))) &&
     isWellFormedNonEmpty(fields.target) &&
     isWellFormedNonEmpty(fields.key) &&
     isWellFormedNonEmpty(fields.summary) &&
+    isOptionalString(fields.address) &&
     (NOTICE_CAUSES as readonly unknown[]).includes(fields.cause)
+  );
+}
+
+function validNoticeOption(entry: unknown): boolean {
+  const fields = objectFields(entry);
+  return (
+    fields !== null &&
+    isWellFormedNonEmpty(fields.name) &&
+    isNullableString(fields.changes) &&
+    isNullableString(fields.costs) &&
+    typeof fields.recommended === "boolean"
   );
 }
 
@@ -141,11 +170,27 @@ function validDecisionEntry(entry: unknown): boolean {
   return (
     fields !== null &&
     isWellFormedNonEmpty(fields.key) &&
-    Array.isArray(fields.options)
+    isOptionalString(fields.digest) &&
+    isNullableString(fields.question) &&
+    isNullableString(fields.recommendation) &&
+    Array.isArray(fields.options) &&
+    fields.options.every(validNoticeOption)
+  );
+}
+
+function validLinks(value: unknown): boolean {
+  if (value === undefined) return true;
+  const fields = objectFields(value);
+  return (
+    fields !== null &&
+    isOptionalString(fields.pullRequest) &&
+    isOptionalString(fields.issue) &&
+    isOptionalString(fields.dashboard)
   );
 }
 
 function validOptionalCollections(fields: Record<string, unknown>): boolean {
+  if (!validLinks(fields.links)) return false;
   if (
     fields.decisions !== undefined &&
     (!Array.isArray(fields.decisions) ||

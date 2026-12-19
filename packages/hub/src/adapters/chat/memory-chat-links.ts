@@ -26,7 +26,7 @@ export function createMemoryChatLinkStore(): ChatLinkStore {
   return {
     findLink(key) {
       const checked = validateChatLinkKey(key);
-      if (!checked.ok) return ok(undefined);
+      if (!checked.ok) return checked;
       return ok(links.get(chatLinkEntity(checked.value)));
     },
 
@@ -88,7 +88,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
     settle(input) {
       const key = keyOf(input.workspaceId, input.interactionId);
       const existing = entries.get(key);
-      if (existing !== undefined) {
+      if (existing !== undefined && existing.status === "pending") {
         entries.set(key, {
           ...existing,
           status: input.status,
@@ -96,6 +96,9 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
           ...(input.refusalCode === undefined
             ? {}
             : { refusalCode: input.refusalCode }),
+          ...(input.refusalReason === undefined
+            ? {}
+            : { refusalReason: input.refusalReason }),
         });
       }
       return ok(undefined);

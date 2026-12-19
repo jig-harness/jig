@@ -3,7 +3,11 @@
 // (`pending_delivery`) and routes every outbound Slack webhook call through
 // `governedCall` (circuit breaker, outbound budget, and 5s deadline).
 import { startDeadline } from "../clock.ts";
-import { type GovernedDependencies, governedCall } from "../governed-call.ts";
+import {
+  type GovernedDependencies,
+  governedCall,
+  type UnsettledBudget,
+} from "../governed-call.ts";
 import { failed, ok } from "../outcome.ts";
 import { renderReadOnlySlackNotice } from "./notify-render.ts";
 import type {
@@ -28,6 +32,22 @@ export interface SlackNotifierOptions {
   readonly deadlineMs?: number;
   readonly retryDelayMs?: number;
   readonly idGenerator?: () => string;
+  readonly onDiagnostic?: (event: {
+    readonly phase: "store" | "budget" | "call";
+    readonly code: string;
+  }) => void;
+}
+
+function reportDiagnostic(
+  report: SlackNotifierOptions["onDiagnostic"],
+  phase: "store" | "budget" | "call",
+  code: string,
+): void {
+  try {
+    report?.({ phase, code });
+  } catch {
+    // Diagnostics never alter delivery decisions.
+  }
 }
 
 function mapCallFailure(code: string): NotifyFailureCode {
@@ -38,9 +58,25 @@ function mapCallFailure(code: string): NotifyFailureCode {
   ) {
     return "rate-limited";
   }
+  if (code === "budget-unavailable" || code === "reservation-unknown") {
+    return "budget-unavailable";
+  }
+  if (code === "store-unavailable") return "store-unavailable";
   if (code === "deadline-passed") return "deadline-passed";
   if (code === "cancelled") return "cancelled";
   return "dependency-unavailable";
+}
+
+function isPostSendBudgetFailure(
+  code: string,
+  requests: 0 | 1,
+  reconciliation: UnsettledBudget | undefined,
+): boolean {
+  return (
+    requests === 1 &&
+    reconciliation?.sent === true &&
+    (code === "budget-unavailable" || code === "reservation-unknown")
+  );
 }
 
 function canonicalArguments(notice: ReadOnlyNotice, text: string): string {
@@ -60,30 +96,89 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const nextId = options.idGenerator ?? (() => crypto.randomUUID());
 
+  async function recordPostSendBudgetFailure(
+    deliveryId: string,
+    notice: ReadOnlyNotice,
+    accepted: { readonly status: number; readonly host: string },
+    code: string,
+    reconciliation: UnsettledBudget,
+  ): Promise<NotifyOutcome> {
+    reportDiagnostic(options.onDiagnostic, "budget", code);
+    const receipt: NotificationReceipt = {
+      deliveryId,
+      occurrence: notice.occurrence,
+      destination: notice.destination,
+      deliveredAtMs: options.governed.clock.wallMs(),
+      status: accepted.status,
+      host: accepted.host,
+    };
+    const saved = await options.store.recordReceipt({ deliveryId, receipt });
+    if (!saved.ok) {
+      reportDiagnostic(options.onDiagnostic, "store", saved.failure.code);
+      return failed("store-unavailable", {
+        requests: 1,
+        retryAfterMs: null,
+        deliveryId,
+        reconciliation,
+      });
+    }
+    return failed(mapCallFailure(code), {
+      requests: 1,
+      retryAfterMs: null,
+      deliveryId,
+      reconciliation,
+    });
+  }
+
   async function recordFailure(
     deliveryId: string,
     code: string,
     requests: 0 | 1,
     retryAfterMs: number | null,
+    reconciliation?: UnsettledBudget,
   ): Promise<NotifyOutcome> {
     const finishedAtMs = options.governed.clock.wallMs();
+    const extra = reconciliation === undefined ? {} : { reconciliation };
     if (requests === 1) {
-      await options.store.markSentAttempt({
+      const marked = await options.store.markSentAttempt({
         deliveryId,
         sentAtMs: finishedAtMs,
       });
+      if (!marked.ok) {
+        reportDiagnostic(options.onDiagnostic, "store", marked.failure.code);
+        return failed("store-unavailable", {
+          requests,
+          retryAfterMs,
+          deliveryId,
+          ...extra,
+        });
+      }
     }
-    const waitMs = retryAfterMs ?? retryDelayMs;
-    if (code !== "cancelled") {
-      await options.store.scheduleRetry({
+    const nextDueMs =
+      code === "cancelled" && requests === 0
+        ? finishedAtMs
+        : finishedAtMs + Math.max(0, retryAfterMs ?? retryDelayMs);
+    const scheduled = await options.store.scheduleRetry({
+      deliveryId,
+      dueMs: nextDueMs,
+    });
+    if (!scheduled.ok) {
+      reportDiagnostic(options.onDiagnostic, "store", scheduled.failure.code);
+      return failed("store-unavailable", {
+        requests,
+        retryAfterMs,
         deliveryId,
-        dueMs: finishedAtMs + Math.max(0, waitMs),
+        ...extra,
       });
+    }
+    if (reconciliation !== undefined) {
+      reportDiagnostic(options.onDiagnostic, "budget", reconciliation.code);
     }
     return failed(mapCallFailure(code), {
       requests,
       retryAfterMs,
       deliveryId,
+      ...extra,
     });
   }
 
@@ -139,6 +234,10 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
       });
 
       let transportRetryAfterMs: number | null = null;
+      let acceptedDelivery: {
+        readonly status: number;
+        readonly host: string;
+      } | null = null;
       const outcome = await governedCall(options.governed, {
         key: notice.destination,
         cost: 1,
@@ -151,6 +250,9 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
             deadline: sendDeadline,
             nowMs: options.governed.clock.wallMs(),
           });
+          if (sent.kind === "success") {
+            acceptedDelivery = sent.value;
+          }
           if (sent.retryAfterMs !== undefined) {
             transportRetryAfterMs = sent.retryAfterMs;
           }
@@ -159,11 +261,30 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
       });
 
       if (!outcome.ok) {
+        const reconciliation = outcome.failure.reconciliation;
+        if (
+          acceptedDelivery !== null &&
+          reconciliation !== undefined &&
+          isPostSendBudgetFailure(
+            outcome.failure.code,
+            outcome.failure.requests,
+            reconciliation,
+          )
+        ) {
+          return recordPostSendBudgetFailure(
+            deliveryId,
+            notice,
+            acceptedDelivery,
+            outcome.failure.code,
+            reconciliation,
+          );
+        }
         return recordFailure(
           deliveryId,
           outcome.failure.code,
           outcome.failure.requests,
           outcome.failure.waitMs ?? transportRetryAfterMs,
+          reconciliation,
         );
       }
 

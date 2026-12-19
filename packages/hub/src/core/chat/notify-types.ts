@@ -3,7 +3,7 @@
 // carries interactive actions, buttons, or authority tokens, and stays strictly
 // separate from the OP-EXT-02 Slack action bridge.
 import type { Deadline } from "../clock.ts";
-import type { SendResult } from "../governed-call.ts";
+import type { SendResult, UnsettledBudget } from "../governed-call.ts";
 import type { Outcome } from "../outcome.ts";
 import type { Awaitable } from "../viewer/ports.ts";
 
@@ -247,6 +247,7 @@ export type NotifyFailureCode =
   | "action-forbidden"
   | "rate-limited"
   | "dependency-unavailable"
+  | "budget-unavailable"
   | "deadline-passed"
   | "cancelled"
   | "store-unavailable";
@@ -255,6 +256,8 @@ export interface NotifyFailureEvidence {
   readonly requests: 0 | 1;
   readonly retryAfterMs: number | null;
   readonly deliveryId?: string;
+  /** Present when the governed budget reservation/settlement could not complete and needs reconciliation. */
+  readonly reconciliation?: UnsettledBudget;
 }
 
 export type NotifySuccess =

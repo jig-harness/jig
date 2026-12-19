@@ -9,7 +9,10 @@ import {
   createSqliteInteractionJournal,
 } from "../sqlite-chat-links.ts";
 import { createSqliteDeliveryStore } from "../sqlite-delivery-store.ts";
-import { startSlackSocketModeClient } from "../slack-socket-mode.ts";
+import {
+  parseSocketModeEnvelope,
+  startSlackSocketModeClient,
+} from "../slack-socket-mode.ts";
 import { createSlackWebhookTransport } from "../slack-webhook-transport.ts";
 import { createRegistry } from "../../../core/breaker-registry.ts";
 import { createTimeTrust } from "../../../core/clock.ts";
@@ -421,6 +424,228 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       );
     } finally {
       await client.stop();
+      await fakeSlack.stop(true);
+    }
+  });
+
+  test("pins response_url against arbitrary HTTPS SSRF and enforces /jig slash command validation", async () => {
+    const forbiddenSlash = parseSocketModeEnvelope({
+      envelope_id: "env-other-cmd",
+      type: "slash_commands",
+      payload: {
+        api_app_id: "A0123456789",
+        team_id: "T0123456789",
+        user_id: "U_ALICE",
+        command: "/other",
+        text: "hold sample/widgets work-9 5 reason",
+      },
+    });
+    expect(forbiddenSlash).toBeNull();
+
+    const acked: string[] = [];
+    const diagnostics: Array<{ phase: string; code: string }> = [];
+    const fetchedUrls: string[] = [];
+    let ssrfPort = 0;
+    let activeSocket: Bun.ServerWebSocket<undefined> | null = null;
+    const getActiveSocket = () => activeSocket;
+
+    const fakeSlack = Bun.serve<undefined>({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, server): Response | undefined {
+        const url = new URL(req.url);
+        if (url.pathname === "/api/apps.connections.open") {
+          return Response.json({
+            ok: true,
+            url: `ws://127.0.0.1:${ssrfPort}/ws`,
+          });
+        }
+        if (url.pathname === "/ws") {
+          if (server.upgrade(req)) return undefined;
+          return new Response("upgrade failed", { status: 400 });
+        }
+        return new Response("not found", { status: 404 });
+      },
+      websocket: {
+        open(ws) {
+          activeSocket = ws;
+        },
+        message(_ws, raw) {
+          const parsed = JSON.parse(String(raw)) as { envelope_id?: string };
+          if (typeof parsed.envelope_id === "string") {
+            acked.push(parsed.envelope_id);
+          }
+        },
+      },
+    });
+    ssrfPort = fakeSlack.port ?? 0;
+
+    const db = new Database(":memory:");
+    migrateHub(db);
+    db.run(
+      "INSERT INTO instance_root VALUES (1, 'hub-ssrf-1', 1, 'manifest', 0)",
+    );
+    db.run(
+      "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
+    );
+    const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
+    let seq = 0;
+    let lastDigest = EMPTY_RECOVERY_CHECKPOINT.digest;
+    const fence: RecoveryFence = {
+      instanceId: "hub-ssrf-1",
+      coordinatorFenceToken: 1,
+      recoveryEpoch: 1,
+    };
+    const recovery: RecoveryLogPort = {
+      async append(input) {
+        seq += 1;
+        const digest = digestBytes(
+          new TextEncoder().encode(`${lastDigest}:${seq}:${input.opId}`),
+        );
+        lastDigest = digest;
+        return { ok: true, value: { seq, digest } };
+      },
+      async readTail() {
+        return {
+          ok: true,
+          value: { entries: [], head: { seq, digest: lastDigest } },
+        };
+      },
+    };
+    const linkStore = createSqliteChatLinkStore(db);
+    await linkStore.upsertLink(
+      {
+        workspaceId: "T0123456789",
+        enterpriseId: null,
+        chatUserId: "U_ALICE",
+        forgeLogin: "alice",
+        principalId: "principal-alice",
+        linkedAtMs: clock.wallMs(),
+      },
+      new AbortController().signal,
+    );
+    const workStore = createSqliteViewerWorkStore({
+      database: db,
+      recovery,
+      fence: () => fence,
+      nowMs: () => clock.wallMs(),
+      withWriters: async (_s, task) => task(),
+      verifyAccess: () => succeed(undefined),
+      readWork: () =>
+        succeed({
+          repoId: "sample/widgets",
+          evidenceRevision: 5,
+          activeAttempt: null,
+          held: false,
+          humanStopped: false,
+          remainingRetries: 3,
+        }),
+      applyControl: () => undefined,
+      pause: () => undefined,
+    });
+    const bridge = createSlackActionBridge({
+      config: {
+        instanceId: "hub-ssrf-1",
+        appId: "A0123456789",
+        teamId: "T0123456789",
+        enterpriseId: null,
+        bridgeIdentity: "jig-chat-bridge",
+      },
+      clock,
+      linkStore,
+      directory: createMemoryActorDirectory([
+        {
+          principalId: "principal-alice",
+          principalKind: "human",
+          grantRevision: 1,
+          expiresAtMs: clock.wallMs() + 60_000,
+          scopeDigest: `sha256:${"c".repeat(64)}`,
+          repositories: ["sample/widgets"],
+          capabilities: ["work.read", "work.operate"],
+          fleetScope: "none",
+        },
+      ]),
+      workRequests: createWorkRequests(workStore, () => clock.wallMs()),
+      journal: createSqliteInteractionJournal(db),
+    });
+
+    const wrappedFetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        fetchedUrls.push(url);
+        return fetch(input, init);
+      },
+      { preconnect: fetch.preconnect },
+    ) as typeof fetch;
+    const clientResult = await startSlackSocketModeClient({
+      appToken: "xapp-test",
+      apiBaseUrl: `http://127.0.0.1:${ssrfPort}/api`,
+      allowLoopbackHttp: true,
+      bridge,
+      fetchImpl: wrappedFetch,
+      onDiagnostic: (event) => diagnostics.push(event),
+    });
+    expect(clientResult.ok).toBe(true);
+    if (!clientResult.ok) return;
+
+    try {
+      await waitUntil(() => getActiveSocket() !== null);
+      // 1. Disallowed HTTPS host in response_url must NOT be fetched (SSRF guard).
+      getActiveSocket()?.send(
+        JSON.stringify({
+          envelope_id: "env-ssrf-1",
+          type: "interactive",
+          payload: {
+            type: "block_actions",
+            api_app_id: "A0123456789",
+            trigger_id: "trig-ssrf-1",
+            response_url: "https://169.254.169.254/latest/meta-data",
+            team: { id: "T0123456789" },
+            user: { id: "U_ALICE", team_id: "T0123456789" },
+            actions: [
+              {
+                action_id: "jig_work_action",
+                value: JSON.stringify({
+                  kind: "work.retry",
+                  repoId: "sample/widgets",
+                  workId: "work-9",
+                  expectedEvidenceRevision: 5,
+                }),
+              },
+            ],
+          },
+        }),
+      );
+      await waitUntil(
+        () =>
+          acked.includes("env-ssrf-1") &&
+          diagnostics.some((d) => d.code === "disallowed-response-url"),
+      );
+      expect(fetchedUrls.some((url) => url.includes("169.254.169.254"))).toBe(
+        false,
+      );
+
+      // 2. Malformed /jig slash frame emits invalid-envelope diagnostic and acks envelope_id.
+      getActiveSocket()?.send(
+        JSON.stringify({
+          envelope_id: "env-bad-slash",
+          type: "slash_commands",
+          payload: {
+            api_app_id: "A0123456789",
+            team_id: "T0123456789",
+            user_id: "U_ALICE",
+            command: "/jig",
+            text: "unknown-verb",
+          },
+        }),
+      );
+      await waitUntil(
+        () =>
+          acked.includes("env-bad-slash") &&
+          diagnostics.some((d) => d.code === "invalid-envelope"),
+      );
+    } finally {
+      await clientResult.value.stop();
       await fakeSlack.stop(true);
     }
   });

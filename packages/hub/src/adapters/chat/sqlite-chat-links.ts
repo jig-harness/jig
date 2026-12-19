@@ -23,6 +23,44 @@ const DIRECTORY_PARTITION = "directory";
 const CHAT_LINK_FAMILY = "chat-link";
 const WORK_PARTITION = "work";
 const ACTION_DESTINATION_PREFIX = "slack-action:";
+const DATABASE_CODES = new Set([
+  "SQLITE_BUSY",
+  "SQLITE_CONSTRAINT",
+  "SQLITE_CORRUPT",
+  "SQLITE_FULL",
+  "SQLITE_IOERR",
+  "SQLITE_LOCKED",
+  "SQLITE_NOMEM",
+  "SQLITE_PROTOCOL",
+  "SQLITE_READONLY",
+]);
+
+export interface SqliteChatStoreOptions {
+  readonly onDiagnostic?: (event: {
+    readonly phase: string;
+    readonly code: string;
+  }) => void;
+}
+
+function reportDiagnostic(
+  report: SqliteChatStoreOptions["onDiagnostic"],
+  phase: string,
+  code: string,
+): void {
+  try {
+    report?.({ phase, code });
+  } catch {
+    // Diagnostics never alter store outcomes.
+  }
+}
+
+function databaseCode(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error ? error.code : undefined;
+  return typeof code === "string" && DATABASE_CODES.has(code)
+    ? code
+    : "unexpected-exception";
+}
 
 function parseJson(body: string): unknown {
   try {
@@ -64,11 +102,18 @@ function parseStoredLink(body: string): ChatIdentityLink | undefined {
   };
 }
 
-export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
+type RevokeTxnResult =
+  | { readonly ok: true; readonly revoked: boolean }
+  | { readonly ok: false; readonly code: "corrupt-link" };
+
+export function createSqliteChatLinkStore(
+  database: Database,
+  options: SqliteChatStoreOptions = {},
+): ChatLinkStore {
   return {
     findLink(key) {
       const checked = validateChatLinkKey(key);
-      if (!checked.ok) return ok(undefined);
+      if (!checked.ok) return checked;
       try {
         const row = database
           .query<{ body: string }, [string, string, string]>(
@@ -80,8 +125,14 @@ export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
             chatLinkEntity(checked.value),
           );
         if (row === null) return ok(undefined);
-        return ok(parseStoredLink(row.body));
-      } catch {
+        const parsed = parseStoredLink(row.body);
+        if (parsed === undefined) {
+          reportDiagnostic(options.onDiagnostic, "findLink", "corrupt-link");
+          return failed("store-unavailable");
+        }
+        return ok(parsed);
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "findLink", databaseCode(error));
         return failed("store-unavailable");
       }
     },
@@ -116,7 +167,12 @@ export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
           })
           .immediate();
         return ok(link);
-      } catch {
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "upsertLink",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -129,8 +185,8 @@ export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
       }
       const entity = chatLinkEntity(checked.value);
       try {
-        const revoked = database
-          .transaction((): boolean => {
+        const result = database
+          .transaction((): RevokeTxnResult => {
             const latest = database
               .query<
                 { revision: number | bigint; body: string },
@@ -139,9 +195,11 @@ export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
                 "SELECT revision, body FROM event_record WHERE p = ? AND family = ? AND entity = ? ORDER BY revision DESC LIMIT 1",
               )
               .get(DIRECTORY_PARTITION, CHAT_LINK_FAMILY, entity);
-            if (latest === null) return false;
+            if (latest === null) return { ok: true, revoked: false };
             const current = parseStoredLink(latest.body);
-            if (current === undefined) return false;
+            if (current === undefined) {
+              return { ok: false, code: "corrupt-link" };
+            }
             const nextLink: ChatIdentityLink = {
               ...current,
               revokedAtMs: current.revokedAtMs ?? input.revokedAtMs,
@@ -159,11 +217,20 @@ export function createSqliteChatLinkStore(database: Database): ChatLinkStore {
                 JSON.stringify(nextLink),
               ],
             );
-            return true;
+            return { ok: true, revoked: true };
           })
           .immediate();
-        return ok(revoked);
-      } catch {
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "revokeLink", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(result.revoked);
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "revokeLink",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -179,6 +246,7 @@ interface StoredJournalReceipt {
   readonly status: "done" | "refused";
   readonly receipt?: ChatActionReceipt;
   readonly refusalCode?: BridgeFailureCode;
+  readonly refusalReason?: string;
 }
 
 function parseJournalRow(
@@ -223,18 +291,26 @@ function parseJournalRow(
     ...(settled.refusalCode === undefined
       ? {}
       : { refusalCode: settled.refusalCode }),
+    ...(typeof settled.refusalReason === "string"
+      ? { refusalReason: settled.refusalReason }
+      : {}),
   };
 }
 
+type AdmitTxnResult =
+  | { readonly ok: true; readonly value: AdmitInteractionResult }
+  | { readonly ok: false; readonly code: "corrupt-journal" };
+
 export function createSqliteInteractionJournal(
   database: Database,
+  options: SqliteChatStoreOptions = {},
 ): ChatInteractionJournal {
   return {
     admit(input) {
       const destination = `${ACTION_DESTINATION_PREFIX}${input.workspaceId}`;
       try {
         const result = database
-          .transaction((): AdmitInteractionResult => {
+          .transaction((): AdmitTxnResult => {
             const existing = database
               .query<
                 { arguments: string; receipt: string | null },
@@ -250,13 +326,13 @@ export function createSqliteInteractionJournal(
                 existing.arguments,
                 existing.receipt,
               );
-              if (
-                parsed === undefined ||
-                parsed.payloadDigest !== input.payloadDigest
-              ) {
-                return { kind: "payload-mismatch" };
+              if (parsed === undefined) {
+                return { ok: false, code: "corrupt-journal" };
               }
-              return { kind: "existing", record: parsed };
+              if (parsed.payloadDigest !== input.payloadDigest) {
+                return { ok: true, value: { kind: "payload-mismatch" } };
+              }
+              return { ok: true, value: { kind: "existing", record: parsed } };
             }
             const args: StoredJournalArguments = {
               payloadDigest: input.payloadDigest,
@@ -275,19 +351,27 @@ export function createSqliteInteractionJournal(
               ],
             );
             return {
-              kind: "admitted",
-              record: {
-                workspaceId: input.workspaceId,
-                interactionId: input.interactionId,
-                payloadDigest: input.payloadDigest,
-                status: "pending",
-                admittedAtMs: input.nowMs,
+              ok: true,
+              value: {
+                kind: "admitted",
+                record: {
+                  workspaceId: input.workspaceId,
+                  interactionId: input.interactionId,
+                  payloadDigest: input.payloadDigest,
+                  status: "pending",
+                  admittedAtMs: input.nowMs,
+                },
               },
             };
           })
           .immediate();
-        return ok(result);
-      } catch {
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "admit", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(result.value);
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "admit", databaseCode(error));
         return failed("store-unavailable");
       }
     },
@@ -300,10 +384,13 @@ export function createSqliteInteractionJournal(
         ...(input.refusalCode === undefined
           ? {}
           : { refusalCode: input.refusalCode }),
+        ...(input.refusalReason === undefined
+          ? {}
+          : { refusalReason: input.refusalReason }),
       };
       try {
         database.run(
-          "UPDATE pending_delivery SET receipt = ? WHERE p = ? AND destination = ? AND occurrence = ?",
+          "UPDATE pending_delivery SET receipt = ? WHERE p = ? AND destination = ? AND occurrence = ? AND receipt IS NULL",
           [
             JSON.stringify(payload),
             WORK_PARTITION,
@@ -312,7 +399,8 @@ export function createSqliteInteractionJournal(
           ],
         );
         return ok(undefined);
-      } catch {
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "settle", databaseCode(error));
         return failed("store-unavailable");
       }
     },

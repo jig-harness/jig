@@ -418,4 +418,141 @@ describe("OP-EXT-01 read-only Slack notifier", () => {
       expect(src).not.toMatch(/links\.ts/);
     }
   });
+
+  test("fails closed on corrupt pending_delivery receipts and isolates notification namespace from action rows", async () => {
+    const db = new Database(":memory:");
+    migrateHub(db);
+    const diagnostics: Array<{ phase: string; code: string }> = [];
+    const store = createSqliteDeliveryStore(db, {
+      onDiagnostic: (event) => diagnostics.push(event),
+    });
+    const { governed } = setupGoverned();
+    let sends = 0;
+    const notifier = createSlackNotifier({
+      governed,
+      store,
+      transport: {
+        async send() {
+          sends += 1;
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+
+    const notice = sampleNotice({ occurrence: "occ-corrupt-1" });
+    const first = await notifier.notify(notice);
+    expect(first.ok).toBe(true);
+    expect(sends).toBe(1);
+
+    // Corrupt the persisted JSON receipt in pending_delivery.
+    db.run(
+      "UPDATE pending_delivery SET receipt = '{not-valid-json' WHERE occurrence = ?",
+      ["occ-corrupt-1"],
+    );
+
+    const second = await notifier.notify(notice);
+    expect(second.ok).toBe(false);
+    if (!second.ok) {
+      expect(second.failure.code).toBe("store-unavailable");
+      expect(second.failure.requests).toBe(0);
+    }
+    expect(sends).toBe(1);
+    expect(diagnostics.some((d) => d.code === "corrupt-receipt")).toBe(true);
+
+    const fetched = await store.getByOccurrence(
+      notice.destination,
+      "occ-corrupt-1",
+    );
+    expect(fetched.ok).toBe(false);
+
+    // Reserved slack-action: destination prefix is rejected by validation.
+    const reserved = renderReadOnlySlackNotice(
+      sampleNotice({ destination: "slack-action:T0123456789" }),
+    );
+    expect(reserved.ok).toBe(false);
+    if (!reserved.ok) expect(reserved.failure.code).toBe("invalid-notice");
+  });
+
+  test("rejects malformed nested optional fields without throwing and handles post-send budget failures without duplicate retries", async () => {
+    const malformed = [
+      { ...sampleNotice(), address: 42 },
+      { ...sampleNotice(), links: { pullRequest: 123 } },
+      {
+        ...sampleNotice(),
+        decisions: [
+          {
+            key: "d1",
+            question: 99,
+            recommendation: null,
+            options: [],
+          },
+        ],
+      },
+      {
+        ...sampleNotice(),
+        decisions: [
+          {
+            key: "d1",
+            question: "Pick",
+            recommendation: null,
+            options: [
+              { name: "a", changes: 123, costs: null, recommended: true },
+            ],
+          },
+        ],
+      },
+    ];
+    for (const candidate of malformed) {
+      const checked = renderReadOnlySlackNotice(candidate as never);
+      expect(checked.ok).toBe(false);
+      if (!checked.ok) expect(checked.failure.code).toBe("invalid-notice");
+    }
+
+    // Post-send budget settlement failure: Slack accepted (200), settle fails.
+    const { governed } = setupGoverned();
+    const flakyBudget: typeof governed.budget = {
+      reserve: governed.budget.reserve.bind(governed.budget),
+      settle: async () => ({
+        ok: false,
+        failure: { code: "budget-unavailable" },
+      }),
+      settleRequest: governed.budget.settleRequest.bind(governed.budget),
+    };
+    const store = createMemoryDeliveryStore();
+    let sends = 0;
+    const notifier = createSlackNotifier({
+      governed: { ...governed, budget: flakyBudget },
+      store,
+      transport: {
+        async send() {
+          sends += 1;
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+    const first = await notifier.notify(
+      sampleNotice({ occurrence: "occ-budget-settle-1" }),
+    );
+    expect(first.ok).toBe(false);
+    if (!first.ok) {
+      expect(first.failure.code).toBe("budget-unavailable");
+      expect(first.failure.requests).toBe(1);
+      expect(first.failure.reconciliation?.sent).toBe(true);
+    }
+    expect(sends).toBe(1);
+
+    // Subsequent call must NOT duplicate the Slack delivery because the receipt was recorded.
+    const replay = await notifier.notify(
+      sampleNotice({ occurrence: "occ-budget-settle-1" }),
+    );
+    expect(replay.ok).toBe(true);
+    if (replay.ok) expect(replay.value.status).toBe("already-delivered");
+    expect(sends).toBe(1);
+  });
 });

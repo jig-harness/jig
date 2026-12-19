@@ -1,8 +1,9 @@
 // Scope: outbound HTTPS Slack Incoming Webhook transport adapter for OP-EXT-01.
 // Enforces TLS (with an explicit loopback-only opt-in for local fake-Slack
 // tests), forbids HTTP redirects, bounds every request by the governed deadline,
-// parses Retry-After into a trusted breaker floor, and never returns the secret
-// webhook URL in any result or error.
+// maps HTTP 429 `Retry-After` to `quota-wait` (deferring the occurrence in
+// `pending_delivery` without tripping the circuit breaker), and never returns
+// the secret webhook URL in any result, diagnostic, or error.
 import { assertReadOnlyPayload } from "../../core/chat/notify-render.ts";
 import type {
   SlackWebhookSendResult,
@@ -13,9 +14,41 @@ export interface SlackWebhookTransportOptions {
   readonly fetchImpl?: typeof fetch;
   /** Allow `http://127.0.0.1` / `http://[::1]` / `http://localhost` for local test servers only. */
   readonly allowLoopbackHttp?: boolean;
+  /** Redacted error diagnostics; never carries the secret webhook URL. */
+  readonly onDiagnostic?: (event: {
+    readonly phase: "fetch" | "drain";
+    readonly code: string;
+  }) => void;
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+/** Upper bound on honoured `Retry-After` delays (1 hour) to avoid overflow or unbounded deferral. */
+const MAX_RETRY_AFTER_MS = 3_600_000;
+
+function reportDiagnostic(
+  report: SlackWebhookTransportOptions["onDiagnostic"],
+  phase: "fetch" | "drain",
+  code: string,
+): void {
+  try {
+    report?.({ phase, code });
+  } catch {
+    // Diagnostics never alter transport results.
+  }
+}
+
+function redactedErrorCode(error: unknown): string {
+  if (error instanceof Error) {
+    const code = "code" in error ? error.code : undefined;
+    if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
+      return code;
+    }
+    if (/^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
+      return error.name;
+    }
+  }
+  return "transport-error";
+}
 
 function parseWebhookUrl(
   raw: string,
@@ -45,13 +78,13 @@ function parseRetryAfterMs(
   const trimmed = header.trim();
   if (/^\d+$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    if (Number.isSafeInteger(seconds) && seconds >= 0) {
-      return seconds * 1_000;
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.trunc(seconds * 1_000));
     }
   }
   const dateMs = Date.parse(trimmed);
   if (Number.isFinite(dateMs) && dateMs > nowMs) {
-    return Math.trunc(dateMs - nowMs);
+    return Math.min(MAX_RETRY_AFTER_MS, Math.trunc(dateMs - nowMs));
   }
   return null;
 }
@@ -119,37 +152,49 @@ export function createSlackWebhookTransport(
         };
       }
 
+      const body = JSON.stringify(payload);
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       deadline.signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), remaining);
 
+      let response: Response;
       try {
-        const response = await fetchFn(target.url, {
+        response = await fetchFn(target.url, {
           method: "POST",
           headers: { "content-type": "application/json; charset=utf-8" },
-          body: JSON.stringify(payload),
+          body,
           redirect: "error",
           signal: controller.signal,
         });
-        // Drain body so sockets are released cleanly without keeping response text.
-        try {
-          await response.arrayBuffer();
-        } catch {
-          // Ignore body drain errors after reading status/headers.
-        }
-        return responseOutcome(response, target.host, nowMs);
-      } catch {
+      } catch (error) {
+        clearTimeout(timer);
+        deadline.signal?.removeEventListener("abort", onAbort);
         if (deadline.aborted()) return { kind: "refused", code: "cancelled" };
+        reportDiagnostic(
+          options.onDiagnostic,
+          "fetch",
+          redactedErrorCode(error),
+        );
         return {
           kind: "remote-failure",
           cause: "unreachable",
           exhausted: true,
         };
+      }
+      try {
+        await response.arrayBuffer();
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "drain",
+          redactedErrorCode(error),
+        );
       } finally {
         clearTimeout(timer);
         deadline.signal?.removeEventListener("abort", onAbort);
       }
+      return responseOutcome(response, target.host, nowMs);
     },
   };
 }

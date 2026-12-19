@@ -46,21 +46,65 @@ export type SlackSocketModeErrorCode =
   | "dependency-unavailable";
 
 const DEFAULT_SLACK_API = "https://slack.com/api";
+const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+const SLACK_RESPONSE_HOSTS = new Set([
+  "hooks.slack.com",
+  "hooks.slack-gov.com",
+]);
+
+function safeErrorCode(error: unknown): string {
+  if (error instanceof Error) {
+    const code = "code" in error ? error.code : undefined;
+    if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
+      return code;
+    }
+    if (/^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
+      return error.name;
+    }
+  }
+  return "unexpected-error";
+}
 
 function allowedUrl(
   raw: string,
-  protocols: readonly string[],
+  kind: "http" | "ws",
   allowLoopbackHttp: boolean,
 ): string | null {
   if (!URL.canParse(raw)) return null;
   const parsed = new URL(raw);
   if (parsed.username !== "" || parsed.password !== "") return null;
-  if (protocols.includes(parsed.protocol)) return parsed.toString();
+  const secureProtocol = kind === "http" ? "https:" : "wss:";
+  if (parsed.protocol === secureProtocol) return parsed.toString();
+  const loopbackProtocol = kind === "http" ? "http:" : "ws:";
   if (
     allowLoopbackHttp &&
     LOOPBACK_HOSTS.has(parsed.hostname) &&
-    (parsed.protocol === "http:" || parsed.protocol === "ws:")
+    parsed.protocol === loopbackProtocol
+  ) {
+    return parsed.toString();
+  }
+  return null;
+}
+
+/** Pin Slack interaction `response_url` to Slack's response hosts (or loopback in tests). */
+function allowedResponseUrl(
+  raw: string,
+  allowLoopbackHttp: boolean,
+): string | null {
+  if (!URL.canParse(raw)) return null;
+  const parsed = new URL(raw);
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  if (
+    parsed.protocol === "https:" &&
+    SLACK_RESPONSE_HOSTS.has(parsed.hostname.toLowerCase())
+  ) {
+    return parsed.toString();
+  }
+  if (
+    allowLoopbackHttp &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    LOOPBACK_HOSTS.has(parsed.hostname)
   ) {
     return parsed.toString();
   }
@@ -265,6 +309,7 @@ function parseSlashEnvelope(
   envelopeId: string,
   payload: Record<string, unknown>,
 ): SlackInteractionEnvelope | null {
+  if (payload.command !== "/jig") return null;
   const appId = nonEmptyString(payload.api_app_id);
   const teamId = nonEmptyString(payload.team_id);
   const chatUserId = nonEmptyString(payload.user_id);
@@ -292,6 +337,13 @@ function parseSlashEnvelope(
   };
 }
 
+function isInteractionFrameType(parsed: unknown): boolean {
+  return (
+    isJsonObject(parsed) &&
+    (parsed.type === "interactive" || parsed.type === "slash_commands")
+  );
+}
+
 /** Parse one raw Socket Mode JSON frame into a `SlackInteractionEnvelope`, if applicable. */
 export function parseSocketModeEnvelope(
   raw: unknown,
@@ -316,36 +368,51 @@ async function openSocketUrl(
 ): Promise<Outcome<string, SlackSocketModeErrorCode>> {
   const endpoint = allowedUrl(
     `${apiBaseUrl.replace(/\/+$/, "")}/apps.connections.open`,
-    ["https:"],
+    "http",
     allowLoopbackHttp,
   );
   if (endpoint === null) return failed("invalid-config");
-  let response: Response;
+  const openController = new AbortController();
+  const onAbort = () => openController.abort();
+  if (signal.aborted) openController.abort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(
+    () => openController.abort(),
+    DEFAULT_OPEN_TIMEOUT_MS,
+  );
+
+  let rawBody: string;
+  let status: number;
+  let responseOk: boolean;
   try {
-    response = await fetchFn(endpoint, {
+    const response = await fetchFn(endpoint, {
       method: "POST",
       headers: {
         authorization: `Bearer ${appToken}`,
         "content-type": "application/x-www-form-urlencoded",
       },
       redirect: "error",
-      signal,
+      signal: openController.signal,
     });
+    status = response.status;
+    responseOk = response.ok;
+    rawBody = await response.text();
   } catch {
     return failed("dependency-unavailable");
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
   }
-  if (response.status === 401 || response.status === 403) {
-    return failed("unauthorized");
-  }
-  if (!response.ok) return failed("dependency-unavailable");
-  const parsed = parseJson(await response.text());
+  if (status === 401 || status === 403) return failed("unauthorized");
+  if (!responseOk) return failed("dependency-unavailable");
+  const parsed = parseJson(rawBody);
   if (!isJsonObject(parsed)) return failed("dependency-unavailable");
   if (parsed.ok !== true || typeof parsed.url !== "string") {
     return parsed.error === "invalid_auth" || parsed.error === "not_authed"
       ? failed("unauthorized")
       : failed("dependency-unavailable");
   }
-  const wsUrl = allowedUrl(parsed.url, ["wss:"], allowLoopbackHttp);
+  const wsUrl = allowedUrl(parsed.url, "ws", allowLoopbackHttp);
   return wsUrl === null ? failed("dependency-unavailable") : ok(wsUrl);
 }
 
@@ -360,6 +427,7 @@ export async function startSlackSocketModeClient(
   const allowLoopbackHttp = options.allowLoopbackHttp === true;
   const controller = new AbortController();
   let stopped = false;
+  let reconnecting = false;
   let socket: WebSocket | null = null;
   const inFlight = new Set<Promise<unknown>>();
 
@@ -374,14 +442,22 @@ export async function startSlackSocketModeClient(
     }
   };
 
+  function trackTask(promise: Promise<unknown>): void {
+    const tracked = promise.finally(() => inFlight.delete(tracked));
+    inFlight.add(tracked);
+  }
+
   async function postPrivateReply(
     responseUrl: string | undefined,
     text: string,
     signal: AbortSignal,
   ): Promise<void> {
     if (responseUrl === undefined) return;
-    const safeUrl = allowedUrl(responseUrl, ["https:"], allowLoopbackHttp);
-    if (safeUrl === null) return;
+    const safeUrl = allowedResponseUrl(responseUrl, allowLoopbackHttp);
+    if (safeUrl === null) {
+      report("reply", "disallowed-response-url");
+      return;
+    }
     try {
       const response = await fetchFn(safeUrl, {
         method: "POST",
@@ -390,10 +466,93 @@ export async function startSlackSocketModeClient(
         redirect: "error",
         signal,
       });
+      if (!response.ok) {
+        report("reply", `http-${response.status}`);
+      }
       await response.arrayBuffer();
-    } catch {
-      report("reply", "reply-failed");
+    } catch (error) {
+      report("reply", `reply-failed:${safeErrorCode(error)}`);
     }
+  }
+
+  function scheduleReconnect(reason: string): void {
+    if (stopped || reconnecting) return;
+    reconnecting = true;
+    report("disconnect", reason);
+    trackTask(
+      connect()
+        .then((res) => {
+          if (!res.ok && !stopped) report("connect", res.failure.code);
+        })
+        .catch((error) => {
+          if (!stopped) {
+            report("connect", `reconnect-error:${safeErrorCode(error)}`);
+          }
+        })
+        .finally(() => {
+          reconnecting = false;
+        }),
+    );
+  }
+
+  function sendFrameAck(ws: WebSocket, envelopeId: string): boolean {
+    if (ws.readyState !== WebSocket.OPEN) {
+      report("envelope", "ack-socket-closed");
+      return false;
+    }
+    try {
+      ws.send(JSON.stringify({ envelope_id: envelopeId }));
+      return true;
+    } catch (error) {
+      report("envelope", `ack-send-failed:${safeErrorCode(error)}`);
+      return false;
+    }
+  }
+
+  function handleMessage(ws: WebSocket, raw: string): void {
+    const parsed = parseJson(raw);
+    if (parsed === undefined) {
+      report("envelope", "invalid-json");
+      return;
+    }
+    if (isJsonObject(parsed) && parsed.type === "disconnect") {
+      if (!stopped) {
+        ws.close(1000, "refresh");
+        scheduleReconnect("refresh-requested");
+      }
+      return;
+    }
+    const envelope = parseSocketModeEnvelope(parsed);
+    if (envelope === null) {
+      if (isInteractionFrameType(parsed)) {
+        report("envelope", "invalid-envelope");
+        const id = isJsonObject(parsed)
+          ? nonEmptyString(parsed.envelope_id)
+          : undefined;
+        if (id !== undefined) sendFrameAck(ws, id);
+      }
+      return;
+    }
+
+    const responder: SlackInteractionResponder = {
+      ack(envelopeId) {
+        return sendFrameAck(ws, envelopeId);
+      },
+      async replyPrivate({ envelope: env, text }, signal) {
+        await postPrivateReply(env.responseUrl, text, signal);
+      },
+    };
+
+    trackTask(
+      options.bridge
+        .handleInteraction(envelope, responder, { signal: controller.signal })
+        .then((outcome) => {
+          if (!outcome.ok) report("envelope", outcome.failure.code);
+        })
+        .catch((error) =>
+          report("envelope", `handler-defect:${safeErrorCode(error)}`),
+        ),
+    );
   }
 
   async function connect(): Promise<Outcome<void, SlackSocketModeErrorCode>> {
@@ -405,51 +564,31 @@ export async function startSlackSocketModeClient(
       controller.signal,
     );
     if (!urlResult.ok) return urlResult;
-    const opened =
-      Promise.withResolvers<Outcome<void, SlackSocketModeErrorCode>>();
-    const ws = new WebSocket(urlResult.value);
+    if (stopped) return failed("dependency-unavailable");
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(urlResult.value);
+    } catch (error) {
+      report("connect", `socket-init-failed:${safeErrorCode(error)}`);
+      return failed("dependency-unavailable");
+    }
     socket = ws;
 
+    const opened =
+      Promise.withResolvers<Outcome<void, SlackSocketModeErrorCode>>();
     ws.addEventListener("open", () => opened.resolve(ok(undefined)));
     ws.addEventListener("error", () => {
       report("connect", "socket-error");
       opened.resolve(failed("dependency-unavailable"));
     });
+    ws.addEventListener("close", () => {
+      if (!stopped && socket === ws) {
+        scheduleReconnect("socket-closed");
+      }
+    });
     ws.addEventListener("message", (event) => {
-      const parsed = parseJson(String(event.data));
-      if (parsed === undefined) {
-        report("envelope", "invalid-json");
-        return;
-      }
-      if (isJsonObject(parsed) && parsed.type === "disconnect") {
-        report("disconnect", "refresh-requested");
-        if (!stopped) {
-          ws.close(1000, "refresh");
-          void connect().then((res) => {
-            if (!res.ok) report("connect", res.failure.code);
-          });
-        }
-        return;
-      }
-      const envelope = parseSocketModeEnvelope(parsed);
-      if (envelope === null) return;
-
-      const responder: SlackInteractionResponder = {
-        ack(envelopeId) {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ envelope_id: envelopeId }));
-          }
-        },
-        async replyPrivate({ envelope: env, text }, signal) {
-          await postPrivateReply(env.responseUrl, text, signal);
-        },
-      };
-
-      const task = options.bridge
-        .handleInteraction(envelope, responder, { signal: controller.signal })
-        .catch(() => report("envelope", "handler-defect"))
-        .finally(() => inFlight.delete(task));
-      inFlight.add(task);
+      handleMessage(ws, String(event.data));
     });
 
     return opened.promise;

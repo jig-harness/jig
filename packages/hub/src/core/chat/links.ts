@@ -38,7 +38,7 @@ export interface ChatLinkStore {
   findLink(
     key: ChatLinkKey,
     signal: AbortSignal,
-  ): Awaitable<Outcome<ChatIdentityLink | undefined, "store-unavailable">>;
+  ): Awaitable<Outcome<ChatIdentityLink | undefined, ChatLinkErrorCode>>;
   upsertLink(
     input: UpsertChatLinkInput,
     signal: AbortSignal,

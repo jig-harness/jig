@@ -182,7 +182,13 @@ export interface ChatActorDirectory {
   ): Awaitable<ViewerResult<LiveViewerGrant>>;
 }
 
-/** Port for ADR-0022 named bridge decision comments, deduplicated by `idempotencyKey`. */
+/**
+ * Port for ADR-0022 named bridge decision comments, deduplicated by `idempotencyKey`.
+ *
+ * Buttons carry no authority: implementations MUST verify whether the target
+ * decision class is attested or guarded against authoritative Hub state rather
+ * than trusting `action.attested` or `action.guarded` flags carried in button JSON.
+ */
 export interface BridgeDecisionPort {
   submitAnswer(
     input: {
@@ -195,6 +201,34 @@ export interface BridgeDecisionPort {
   ): Awaitable<ViewerResult<DecisionAnswerReceipt>>;
 }
 
+/**
+ * Optional live Slack membership check (e.g., `users.info` in `#3832`).
+ * Slack Socket Mode `block_actions` and `slash_commands` payloads omit
+ * `is_restricted`, `is_ultra_restricted`, and `is_bot`, so live deployments
+ * supply this port to verify full non-bot workspace membership on every action.
+ */
+export interface SlackUserMembershipVerifier {
+  verifyMember(
+    input: {
+      readonly teamId: string;
+      readonly enterpriseId: string | null;
+      readonly chatUserId: string;
+    },
+    signal: AbortSignal,
+  ): Awaitable<
+    Outcome<
+      {
+        readonly userTeamId: string;
+        readonly isGuest: boolean;
+        readonly isRestricted: boolean;
+        readonly isUltraRestricted: boolean;
+        readonly isBot: boolean;
+      },
+      "unauthorized" | "dependency-unavailable"
+    >
+  >;
+}
+
 /** Durable pre-ack interaction admission record (prevents lost clicks across crashes). */
 export interface AdmittedInteraction {
   readonly workspaceId: string;
@@ -204,6 +238,7 @@ export interface AdmittedInteraction {
   readonly admittedAtMs: number;
   readonly receipt?: ChatActionReceipt;
   readonly refusalCode?: BridgeFailureCode;
+  readonly refusalReason?: string;
 }
 
 export type AdmitInteractionResult =
@@ -221,6 +256,11 @@ export interface ChatInteractionJournal {
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<AdmitInteractionResult, "store-unavailable">>;
+  /**
+   * Persist the final outcome once (`pending -> done | refused`). Implementations
+   * must not overwrite an already-settled receipt so concurrent redeliveries
+   * never clobber a completed receipt.
+   */
   settle(
     input: {
       readonly workspaceId: string;
@@ -228,6 +268,7 @@ export interface ChatInteractionJournal {
       readonly status: "done" | "refused";
       readonly receipt?: ChatActionReceipt;
       readonly refusalCode?: BridgeFailureCode;
+      readonly refusalReason?: string;
     },
     signal: AbortSignal,
   ): Awaitable<Outcome<void, "store-unavailable">>;
@@ -235,7 +276,8 @@ export interface ChatInteractionJournal {
 
 /** Outbound Socket Mode ack + private reply callbacks provided by the transport adapter. */
 export interface SlackInteractionResponder {
-  ack(envelopeId: string, signal: AbortSignal): Awaitable<void>;
+  /** Return `false` when the ack could not be sent (for example, socket already closed). */
+  ack(envelopeId: string, signal: AbortSignal): Awaitable<boolean | undefined>;
   replyPrivate?(
     input: {
       readonly envelope: SlackInteractionEnvelope;

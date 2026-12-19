@@ -1,5 +1,7 @@
 // Scope: SQLite `NotifyDeliveryStore` adapter backed by the Hub's existing
-// `pending_delivery` table (`0001_authority.sql`, `UNIQUE(p, destination, occurrence)`).
+// `pending_delivery` table (`0001_authority.sql`, `UNIQUE(p, destination, occurrence)`),
+// namespaced under `slack-notify:` so notification rows stay disjoint from
+// `slack-action:` interaction journal rows.
 import type { Database } from "bun:sqlite";
 import { failed, ok } from "../../core/outcome.ts";
 import type {
@@ -10,6 +12,55 @@ import type {
 } from "../../core/chat/notify-types.ts";
 
 const WORK_PARTITION = "work";
+const NOTIFY_DESTINATION_PREFIX = "slack-notify:";
+const DATABASE_CODES = new Set([
+  "SQLITE_BUSY",
+  "SQLITE_CONSTRAINT",
+  "SQLITE_CORRUPT",
+  "SQLITE_FULL",
+  "SQLITE_IOERR",
+  "SQLITE_LOCKED",
+  "SQLITE_NOMEM",
+  "SQLITE_PROTOCOL",
+  "SQLITE_READONLY",
+]);
+
+export interface SqliteDeliveryStoreOptions {
+  readonly onDiagnostic?: (event: {
+    readonly phase: string;
+    readonly code: string;
+  }) => void;
+}
+
+function reportDiagnostic(
+  report: SqliteDeliveryStoreOptions["onDiagnostic"],
+  phase: string,
+  code: string,
+): void {
+  try {
+    report?.({ phase, code });
+  } catch {
+    // Diagnostics never alter store outcomes.
+  }
+}
+
+function databaseCode(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error ? error.code : undefined;
+  return typeof code === "string" && DATABASE_CODES.has(code)
+    ? code
+    : "unexpected-exception";
+}
+
+function toStoredDestination(destination: string): string {
+  return `${NOTIFY_DESTINATION_PREFIX}${destination}`;
+}
+
+function fromStoredDestination(stored: string): string | null {
+  return stored.startsWith(NOTIFY_DESTINATION_PREFIX)
+    ? stored.slice(NOTIFY_DESTINATION_PREFIX.length)
+    : null;
+}
 
 function parseJson(body: string): unknown {
   try {
@@ -63,42 +114,61 @@ function parseReceipt(raw: string | null): NotificationReceipt | null {
   return null;
 }
 
-function toRecord(row: PendingDeliveryRow): PendingDeliveryRecord {
+function toRecord(row: PendingDeliveryRow): PendingDeliveryRecord | null {
+  const destination = fromStoredDestination(row.destination);
+  if (destination === null) return null;
+  const receipt = parseReceipt(row.receipt);
+  if (row.receipt !== null && receipt === null) return null;
   return {
     deliveryId: row.delivery_id,
     occurrence: row.occurrence,
-    destination: row.destination,
+    destination,
     firstSendMs: asNumber(row.first_send),
     dueMs: asNumber(row.due_ms),
     argumentsJson: row.arguments,
-    receipt: parseReceipt(row.receipt),
+    receipt,
   };
 }
 
+type BeginTxnResult =
+  | { readonly ok: true; readonly value: BeginDeliveryResult }
+  | { readonly ok: false; readonly code: "corrupt-receipt" };
+
 export function createSqliteDeliveryStore(
   database: Database,
+  options: SqliteDeliveryStoreOptions = {},
 ): NotifyDeliveryStore {
   return {
     begin(input) {
+      const storedDestination = toStoredDestination(input.destination);
       try {
         const result = database
-          .transaction((): BeginDeliveryResult => {
+          .transaction((): BeginTxnResult => {
             const existing = database
               .query<PendingDeliveryRow, [string, string, string]>(
                 "SELECT delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt FROM pending_delivery WHERE p = ? AND destination = ? AND occurrence = ?",
               )
-              .get(WORK_PARTITION, input.destination, input.occurrence);
+              .get(WORK_PARTITION, storedDestination, input.occurrence);
             if (existing !== null) {
-              const receipt = parseReceipt(existing.receipt);
-              if (receipt !== null) {
-                return { kind: "already-delivered", receipt };
+              if (existing.receipt !== null) {
+                const receipt = parseReceipt(existing.receipt);
+                if (receipt === null) {
+                  return { ok: false, code: "corrupt-receipt" };
+                }
+                return {
+                  ok: true,
+                  value: { kind: "already-delivered", receipt },
+                };
               }
               const dueMs = asNumber(existing.due_ms);
               if (dueMs !== null && dueMs > input.nowMs) {
                 return {
-                  kind: "deferred",
-                  deliveryId: existing.delivery_id,
-                  dueMs,
+                  ok: true,
+                  value: {
+                    kind: "deferred",
+                    deliveryId: existing.delivery_id,
+                    dueMs,
+                  },
                 };
               }
               database.run(
@@ -106,9 +176,12 @@ export function createSqliteDeliveryStore(
                 [input.inFlightUntilMs, WORK_PARTITION, existing.delivery_id],
               );
               return {
-                kind: "send",
-                deliveryId: existing.delivery_id,
-                firstSendMs: asNumber(existing.first_send),
+                ok: true,
+                value: {
+                  kind: "send",
+                  deliveryId: existing.delivery_id,
+                  firstSendMs: asNumber(existing.first_send),
+                },
               };
             }
             database.run(
@@ -117,20 +190,28 @@ export function createSqliteDeliveryStore(
                 WORK_PARTITION,
                 input.deliveryId,
                 input.occurrence,
-                input.destination,
+                storedDestination,
                 input.inFlightUntilMs,
                 input.argumentsJson,
               ],
             );
             return {
-              kind: "send",
-              deliveryId: input.deliveryId,
-              firstSendMs: null,
+              ok: true,
+              value: {
+                kind: "send",
+                deliveryId: input.deliveryId,
+                firstSendMs: null,
+              },
             };
           })
           .immediate();
-        return ok(result);
-      } catch {
+        if (!result.ok) {
+          reportDiagnostic(options.onDiagnostic, "begin", result.code);
+          return failed("store-unavailable");
+        }
+        return ok(result.value);
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "begin", databaseCode(error));
         return failed("store-unavailable");
       }
     },
@@ -142,7 +223,12 @@ export function createSqliteDeliveryStore(
           [input.sentAtMs, WORK_PARTITION, input.deliveryId],
         );
         return ok(undefined);
-      } catch {
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "markSentAttempt",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -159,7 +245,12 @@ export function createSqliteDeliveryStore(
           ],
         );
         return ok(undefined);
-      } catch {
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "recordReceipt",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -171,7 +262,12 @@ export function createSqliteDeliveryStore(
           [input.dueMs, WORK_PARTITION, input.deliveryId],
         );
         return ok(undefined);
-      } catch {
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "scheduleRetry",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -182,9 +278,24 @@ export function createSqliteDeliveryStore(
           .query<PendingDeliveryRow, [string, string, string]>(
             "SELECT delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt FROM pending_delivery WHERE p = ? AND destination = ? AND occurrence = ?",
           )
-          .get(WORK_PARTITION, destination, occurrence);
-        return ok(row === null ? undefined : toRecord(row));
-      } catch {
+          .get(WORK_PARTITION, toStoredDestination(destination), occurrence);
+        if (row === null) return ok(undefined);
+        const record = toRecord(row);
+        if (record === null) {
+          reportDiagnostic(
+            options.onDiagnostic,
+            "getByOccurrence",
+            "corrupt-receipt",
+          );
+          return failed("store-unavailable");
+        }
+        return ok(record);
+      } catch (error) {
+        reportDiagnostic(
+          options.onDiagnostic,
+          "getByOccurrence",
+          databaseCode(error),
+        );
         return failed("store-unavailable");
       }
     },
@@ -193,12 +304,22 @@ export function createSqliteDeliveryStore(
       try {
         const bounded = Math.max(0, Math.min(limit, 500));
         const rows = database
-          .query<PendingDeliveryRow, [string, number, number]>(
-            "SELECT delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt FROM pending_delivery WHERE p = ? AND receipt IS NULL AND due_ms IS NOT NULL AND due_ms <= ? ORDER BY due_ms ASC, delivery_id ASC LIMIT ?",
+          .query<PendingDeliveryRow, [string, string, number, number]>(
+            "SELECT delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt FROM pending_delivery WHERE p = ? AND destination LIKE ? AND receipt IS NULL AND due_ms IS NOT NULL AND due_ms <= ? ORDER BY due_ms ASC, delivery_id ASC LIMIT ?",
           )
-          .all(WORK_PARTITION, nowMs, bounded);
-        return ok(rows.map(toRecord));
-      } catch {
+          .all(WORK_PARTITION, `${NOTIFY_DESTINATION_PREFIX}%`, nowMs, bounded);
+        const records: PendingDeliveryRecord[] = [];
+        for (const row of rows) {
+          const record = toRecord(row);
+          if (record === null) {
+            reportDiagnostic(options.onDiagnostic, "listDue", "corrupt-row");
+            return failed("store-unavailable");
+          }
+          records.push(record);
+        }
+        return ok(records);
+      } catch (error) {
+        reportDiagnostic(options.onDiagnostic, "listDue", databaseCode(error));
         return failed("store-unavailable");
       }
     },
