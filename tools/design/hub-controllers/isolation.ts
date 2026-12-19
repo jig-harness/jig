@@ -16,6 +16,11 @@
  * reported rather than taken as external. A `require` or `mock.module` call
  * is a module load unless a scope enclosing it binds that name; a parameter
  * initializer sees the parameters, not the function body's hoisted `var`s.
+ * Every file whose transpiled source names `require` or `mock`, or calls
+ * `import(`, is parsed and visited, so every member spelling
+ * (`mock.module`, `mock["module"]`, `mock["\x6dodule"]`, ``mock[`module`]``)
+ * is read as a module load; a file naming none of them can carry only
+ * static imports and re-exports.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -430,9 +435,8 @@ const LOADERS: Record<string, Bun.JavaScriptLoader> = {
 
 const transpilers = new Map<Bun.JavaScriptLoader, Bun.Transpiler>();
 
-/** A transformed file's source is searched for a call one of its parsers resolves. */
-const DYNAMIC_CALL =
-  /\bimport\s*\(|\brequire\s*\(|(?<![\w$])mock\s*\.\s*module\s*\(/u;
+/** A transformed file's source is searched for the identifiers a runtime loader call names. */
+const LOADER_NAME = /\b(?:require|mock)\b|\bimport\s*\(/u;
 
 function transpilerFor(file: string): Bun.Transpiler | undefined {
   const loader = LOADERS[posix.extname(file)];
@@ -457,7 +461,7 @@ function runtimeImportsOf(file: string, source: string): Array<string | null> {
   } catch {
     throw new UnreadableSource("Failed to scan imports");
   }
-  if (!DYNAMIC_CALL.test(transformed))
+  if (!LOADER_NAME.test(transformed))
     return transpiler.scanImports(transformed).map((entry) => entry.path);
   const parsed = parseSync(file, body, { sourceType: "unambiguous" });
   if (parsed.errors.length > 0)

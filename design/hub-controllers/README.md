@@ -138,7 +138,8 @@ file's nearest package manifest, follows a dependency into an excluded
 directory when the repository tracks it or the build wrote it, and reports a
 local form or a computed runtime import it cannot inspect, or a dependency it
 cannot read or parse, that a shipped file reaches: a hole in the graph cannot
-pass as clean. A `require` or `mock.module` call is a module load only where
+pass as clean. A `require` or `mock.module` call, in any literal member
+spelling such as `mock["module"]`, is a module load only where
 no enclosing scope binds that name; a parameter initializer sees the
 parameters, not the body's hoisted `var` bindings. The gate prepares the
 generated protocol bindings first, and a dependency on generated or build

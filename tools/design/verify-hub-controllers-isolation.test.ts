@@ -146,6 +146,55 @@ describe("the isolation scan", () => {
     ]);
   });
 
+  test("reads every literal member spelling of a mock loader from the syntax tree", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    const target = "../../tools/design/hub-controllers/skeleton.ts";
+    writeFileSync(
+      join(dir, "plugin/y/double-quoted.ts"),
+      `mock["module"](${JSON.stringify(target)}, () => ({}));\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/single-quoted.ts"),
+      `mock['module'](${JSON.stringify(target)}, () => ({}));\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/template-member.ts"),
+      `mock[\`module\`](${JSON.stringify(target)}, () => ({}));\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/escaped-member.ts"),
+      `mock["\\x6dodule"](${JSON.stringify(target)}, () => ({}));\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/unicode-identifier.ts"),
+      `\\u006dock.module(${JSON.stringify(target)}, () => ({}));\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/shadowed-member.ts"),
+      [
+        "const mock = { module: (_id: string) => 1 };",
+        `mock["module"](${JSON.stringify(target)});`,
+        "",
+      ].join("\n"),
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "plugin/y/double-quoted.ts: imports a test-only Hub controller module",
+      "plugin/y/escaped-member.ts: imports a test-only Hub controller module",
+      "plugin/y/single-quoted.ts: imports a test-only Hub controller module",
+      "plugin/y/template-member.ts: imports a test-only Hub controller module",
+      "plugin/y/unicode-identifier.ts: imports a test-only Hub controller module",
+    ]);
+  });
+
   test("scopes a local require or mock binding to the call that declares it", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
     temps.push(dir);
