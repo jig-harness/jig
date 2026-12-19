@@ -20,6 +20,7 @@ const STEP = "Audit narrowed selection and replay recent PRs weekly";
 const auditJobs = (conclusion: string) => ({
   jobs: [
     {
+      id: 1,
       name: "report",
       status: "completed",
       conclusion,
@@ -134,6 +135,7 @@ describe("nightly checkpoint bootstrap", () => {
         () => ({
           jobs: [
             {
+              id: 1,
               name: "report",
               status: "completed",
               conclusion: "success",

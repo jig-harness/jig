@@ -382,11 +382,14 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
-const gitOut = (root: string, args: string[]): string | undefined => {
-  const run = Bun.spawnSync(["git", "-C", root, ...args], {
+const runGit = (root: string, args: string[]) =>
+  Bun.spawnSync(["git", "-C", root, ...args], {
     stdout: "pipe",
     stderr: "pipe",
   });
+
+const gitOut = (root: string, args: string[]): string | undefined => {
+  const run = runGit(root, args);
   return run.exitCode === 0 ? run.stdout.toString().trim() : undefined;
 };
 
@@ -414,53 +417,110 @@ function programRefs(root: string): string[] {
   return (
     gitOut(root, [
       "for-each-ref",
-      "--format=%(refname:short)",
+      "--format=%(refname)",
       "refs/remotes/origin/hub-*",
     ]) ?? ""
   )
     .split("\n")
-    .filter((ref) => PROGRAM_BRANCH.test(ref.replace(/^origin\//, "")))
-    .filter((ref) => ref.replace(/^origin\//, "") !== own);
+    .filter((ref) =>
+      PROGRAM_BRANCH.test(ref.slice("refs/remotes/origin/".length)),
+    )
+    .filter((ref) => ref.slice("refs/remotes/origin/".length) !== own);
 }
 
-/**
- * The commit this change is judged against. A pull request's run names its
- * target (`GITHUB_BASE_REF`), and that branch alone is the base. Elsewhere
- * the target is inferred: work for the hosted hub program targets a program
- * branch (`origin/hub-<version>`) and everything else the default branch, so
- * each is a candidate and the nearest wins, the merge base with the fewest
- * commits between it and HEAD. A tie goes to the default branch, so a
- * branch no program branch is closer to is judged against the default
- * branch as before. A branch that merely has a `hub-` name is no program
- * branch unless a version follows it, and the checkout's own branch never is.
- */
-function mergeBaseSnapshot(
+type Environment = Record<string, string | undefined>;
+type Snapshot = { sha: string; source: string } | { error: string };
+
+/** A push checkout can already point at the new tip. Only the event records the old one. */
+function pushSnapshot(root: string, env: Environment): Snapshot {
+  let contents: string;
+  try {
+    contents = readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const detail = code && /^[A-Z0-9_]{1,32}$/.test(code) ? ` (${code})` : "";
+    return { error: `cannot read push event from GITHUB_EVENT_PATH${detail}` };
+  }
+  let event: unknown;
+  try {
+    event = JSON.parse(contents);
+  } catch {
+    return { error: "invalid push event JSON in GITHUB_EVENT_PATH" };
+  }
+  const before = isRecord(event) ? event.before : undefined;
+  const source = `push event before (${JSON.stringify(before)})`;
+  if (
+    typeof before !== "string" ||
+    !/^[0-9a-f]{40}$/.test(before) ||
+    gitOut(root, ["cat-file", "-t", before]) !== "commit"
+  )
+    return {
+      error: `cannot establish the trusted base snapshot from ${source}`,
+    };
+  return { sha: before, source };
+}
+
+function requiredGitLookup(
   root: string,
-  env: Record<string, string | undefined>,
-): string | undefined {
-  const target = env.GITHUB_BASE_REF;
-  const named =
-    target === undefined || target === ""
-      ? undefined
-      : candidate(root, `origin/${target}`);
-  if (named !== undefined) return named.sha;
+  source: string,
+  args: string[],
+): Snapshot {
+  const run = runGit(root, args);
+  if (run.exitCode === 0) return { sha: run.stdout.toString().trim(), source };
+  const diagnostic = run.stderr
+    .toString()
+    .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+    .trim()
+    .slice(0, 240);
+  return {
+    error: `cannot establish the trusted base snapshot for ${source}: git ${args[0]} exited ${run.exitCode}${diagnostic ? `: ${diagnostic}` : ""}`,
+  };
+}
+
+/** A named target is mandatory. Only local runs without a target infer the
+ * nearest program branch, preferring the default branch on a tie. */
+function baseSnapshot(root: string, env: Environment): Snapshot {
+  if (env.GITHUB_EVENT_NAME === "push") return pushSnapshot(root, env);
+  const isPullRequest =
+    env.GITHUB_EVENT_NAME === "pull_request" ||
+    env.GITHUB_EVENT_NAME === "pull_request_target";
+  const target = isPullRequest
+    ? env.GITHUB_BASE_REF
+    : env.GITHUB_BASE_REF || env.BASE_BRANCH || env.DRIVE_PR_BASE_BRANCH;
+  if (target) {
+    const source = `refs/remotes/origin/${target}`;
+    const tip = requiredGitLookup(root, source, [
+      "show-ref",
+      "--verify",
+      "--hash",
+      source,
+    ]);
+    return "error" in tip
+      ? tip
+      : requiredGitLookup(root, source, ["merge-base", "HEAD", tip.sha]);
+  }
+  if (isPullRequest)
+    return {
+      error:
+        "cannot establish the trusted base snapshot without GITHUB_BASE_REF",
+    };
   const defaultRef =
-    gitOut(root, [
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      "refs/remotes/origin/HEAD",
-    ]) ?? "origin/main";
-  let best: { sha: string; distance: number } | undefined;
+    gitOut(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]) ??
+    "refs/remotes/origin/main";
+  let best: { sha: string; distance: number; source: string } | undefined;
   for (const ref of [defaultRef, ...programRefs(root)]) {
     const found = candidate(root, ref);
     if (
       found !== undefined &&
       (best === undefined || found.distance < best.distance)
     )
-      best = found;
+      best = { ...found, source: ref };
   }
-  return best?.sha;
+  return (
+    best ?? {
+      error: `cannot establish the trusted base snapshot for ${defaultRef}`,
+    }
+  );
 }
 
 /** The committed derived snapshot, even when its decisions changed shape. */
@@ -468,15 +528,14 @@ export function baseInputSet(
   root: string,
   env: Record<string, string | undefined> = process.env,
 ): DerivedBase | null | string {
-  const snapshot = mergeBaseSnapshot(root, env);
-  if (snapshot === undefined)
-    return "cannot establish the trusted base snapshot; fetch the default branch and its history";
+  const base = baseSnapshot(root, env);
+  if ("error" in base) return base.error;
+  const snapshot = base.sha;
   const entry = Bun.spawnSync(
     ["git", "-C", root, "ls-tree", snapshot, "--", INPUT_SET],
     { stdout: "pipe", stderr: "pipe" },
   );
-  const unreadable =
-    "cannot read the contract input set from the trusted base snapshot";
+  const unreadable = `cannot read the contract input set from the trusted base snapshot for ${base.source}`;
   if (entry.exitCode !== 0) return unreadable;
   if (entry.stdout.length === 0) return null;
   const run = Bun.spawnSync(
