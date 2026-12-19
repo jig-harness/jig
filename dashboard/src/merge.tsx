@@ -108,7 +108,11 @@ function MergeItem({ card, clock }: { card: MergeCardView; clock: Clock }) {
             <span className="m sm mCommand">{card.command}</span>
             <CopyButton
               text={card.command}
-              idle={card.merges ? "Copy merge command" : "Copy jig ask line"}
+              idle={
+                card.merges
+                  ? "Copy merge command"
+                  : "Copy PR inspection command"
+              }
               aria={`Copy the ${info.commandLabel} for ${card.target}`}
             />
             {card.withheld === null ? null : (

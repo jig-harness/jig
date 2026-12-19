@@ -41,7 +41,7 @@ promoted to blocking on measured precision. Each seed lens ships with eval
 fixtures in [`lenses/fixtures/`](lenses/fixtures/): a diff it must flag and
 one it must stay quiet on, run live before the lens ships.
 
-On a host that configures [`jig worker`](https://github.com/jig-harness/jig/blob/main/plugin/README.md#running-isolated-workers)
+On a host that configures [`jig worker`](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#running-isolated-workers)
 roles, the lens reviewers and a plan's design reviewer run as one parallel
 read-only worker run instead of the session's own subagents: the role
 `review` for routine reviews, whatever model the review's routing

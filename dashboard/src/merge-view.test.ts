@@ -33,14 +33,14 @@ describe("the Merge view's lanes", () => {
     ]);
   });
 
-  it("copies the pinned merge command in merge now, and the jig ask line elsewhere", () => {
+  it("copies the pinned merge command in merge now, and the PR inspection command elsewhere", () => {
     const [now, approve] = mergeLanes(lineOf("merge"), NOW);
     expect(now?.cards[0]?.command).toBe(
       "gh pr merge 461 --repo example-org/web --match-head-commit 3f2a91c0d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9 --squash",
     );
     expect(now?.cards[0]?.merges).toBe(true);
     expect(approve?.cards[0]?.command).toBe(
-      "jig ask drive@example-org/api#1201",
+      "gh pr view 1201 --repo example-org/api",
     );
     expect(approve?.cards[0]?.act).toBe("approve");
   });

@@ -44,7 +44,7 @@ export const KEYS: ReadonlyArray<{ keys: string[]; does: string }> = [
   { keys: ["Escape"], does: "leave that field, so the card's keys work again" },
   {
     keys: ["c"],
-    does: "copy the card's command: the pinned merge command, the need's answers as one comment, or its jig ask line; a pick that asks for authorization or cannot be undone copies on the second c",
+    does: "copy the card's command: the pinned merge command, the need's answers as one comment, or its inspection command; a pick that asks for authorization or cannot be undone copies on the second c",
   },
   {
     keys: ["g w", "g m", "g n", "g r", "g c", "g q", "g h"],

@@ -42,7 +42,7 @@ export interface MergeCardView {
   says: string;
   /** The person's act, in the board's own words; `null` when it settles by waiting. */
   act: string | null;
-  /** What `c` and the card's Copy take: the pinned merge command, else the pull request's `jig ask` line. */
+  /** What `c` and the card's Copy take: the pinned merge command, else the pull request's inspection command. */
   command: string;
   /** Whether `command` is the pinned merge command. */
   merges: boolean;
@@ -69,9 +69,9 @@ export interface MergeLaneView {
   cards: MergeCardView[];
 }
 
-/** The `jig ask` line for a pull request's drive (plugin/protocol/addresses.md). */
-function askLine(repo: string, pr: number): string {
-  return `jig ask drive@${repo}#${pr}`;
+/** The command to inspect a pull request on the forge. */
+function inspectLine(repo: string, pr: number): string {
+  return `gh pr view ${pr} --repo ${repo}`;
 }
 
 export function mergeCardView(r: LineReady, nowMs: number): MergeCardView {
@@ -88,7 +88,7 @@ export function mergeCardView(r: LineReady, nowMs: number): MergeCardView {
     title: r.title,
     says: r.says,
     act: r.act === null ? null : ACT_WORDS[r.act],
-    command: pinned ?? askLine(r.repo, r.pr),
+    command: pinned ?? inspectLine(r.repo, r.pr),
     merges: pinned !== null,
     withheld: r.withheld,
     failing: r.failing,

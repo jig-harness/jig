@@ -564,12 +564,12 @@ const attach = command(
       description: message`The launch record of the process run.`,
     }),
     takeOver: option("--take-over", {
-      description: message`Hold the run's target in your name, stop the run, record its end as yours and print the command that resumes its session.`,
+      description: message`Refused in this release because the run's target cannot be held.`,
     }),
   }),
   {
-    brief: message`Watch a process run's output until it ends, or take the run over.`,
-    description: message`Prints the run's worktree, account, stage and how long it has run, then follows its output until it ends; interrupting detaches and leaves the run going. --take-over holds the run's target as jig send hold does, stops the run, records its end by: person, and prints the command that resumes the session; running it again after an interruption finishes the take-over. Process runtime only.`,
+    brief: message`Watch a process run's output until it ends.`,
+    description: message`Prints the run's worktree, account, stage and how long it has run, then follows its output until it ends; interrupting detaches and leaves the run going. --take-over refuses because the run's target cannot be held. Process runtime only.`,
   },
 );
 

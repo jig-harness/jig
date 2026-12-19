@@ -436,7 +436,7 @@ function readyNeedView(
     age: ago(Date.parse(since), clockNow.nowMs),
     role: ROLES.needs,
     says: r.says,
-    command: `jig ask drive@${r.repo}#${r.pr}`,
+    command: `gh pr view ${r.pr} --repo ${r.repo}`,
     failing: r.failing,
     failingOmitted: r.failingOmitted,
     conditions: r.conditions,

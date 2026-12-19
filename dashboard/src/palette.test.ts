@@ -99,7 +99,7 @@ describe("the palette", () => {
       card: {
         view: "needs",
         target: "PR #509",
-        command: "jig ask drive@example-org/web#509",
+        command: "gh pr view 509 --repo example-org/web",
       },
     });
   });

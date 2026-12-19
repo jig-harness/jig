@@ -72,8 +72,8 @@ describe("the key map", () => {
 
 describe("the keys a card tags", () => {
   const withCommand = {
-    command: "jig ask drive@a/b#1",
-    commandLabel: "jig ask line",
+    command: "gh pr view 1 --repo a/b",
+    commandLabel: "PR inspection command",
   };
 
   it("names p for a pull request, i for an issue, and c for the command", () => {
@@ -86,7 +86,7 @@ describe("the keys a card tags", () => {
     ).toEqual([
       { key: "o", does: "details" },
       { key: "p", does: "pull request" },
-      { key: "c", does: "copy jig ask line" },
+      { key: "c", does: "copy PR inspection command" },
     ]);
     expect(
       hintsFor({

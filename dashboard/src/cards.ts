@@ -53,7 +53,7 @@ export function mergeCard(card: MergeCardView): CardInfo {
     title: card.title,
     url: card.url,
     command: card.command,
-    commandLabel: card.merges ? "merge command" : "jig ask line",
+    commandLabel: card.merges ? "merge command" : "PR inspection command",
   };
 }
 
@@ -94,7 +94,7 @@ export function readyNeedCard(card: ReadyNeedView): CardInfo {
     title: card.title,
     url: card.url,
     command: card.command,
-    commandLabel: "jig ask line",
+    commandLabel: "PR inspection command",
   };
 }
 

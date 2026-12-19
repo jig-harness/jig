@@ -130,17 +130,9 @@ export const ALLOWED_PACKAGES: readonly string[] = [];
 /**
  * Vendored bundles whose references to a runtime's globals the check
  * accepts; their imports are still followed and checked. Each is checked to
- * run on every platform first. Drizzle's portable entry and its shared
- * chunk are SQLite's dialect and query builder, which Drizzle's Durable
- * Object and D1 drivers run in a worker; the chunk's `Buffer` references
- * sit in the mapping of blob columns, some behind a check that `Buffer`
- * exists and some not, and the hub's schema declares no blob column.
- * Drizzle's `bun:sqlite` entry is the process adapter's and is not listed.
+ * run on every platform first.
  */
-export const ALLOWED_VENDORED: readonly string[] = [
-  "plugin/shared/vendor/drizzle.mjs",
-  "plugin/shared/vendor/drizzle-shared.mjs",
-];
+export const ALLOWED_VENDORED: readonly string[] = [];
 
 /** The globals one runtime gives without an import. */
 const RUNTIME_GLOBALS = new Set([

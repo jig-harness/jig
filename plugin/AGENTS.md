@@ -65,7 +65,7 @@ here reaches every repository at once.
   catch subclasses `JigError`. In `dispatch/` and `gc/`,
   `scripts/check-throws.ts` fails any other throw.
 - **The hub's core is portable** ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
-  The hosted hub's core (in `packages/hub/`) and the shared modules
+  The hosted hub's core and the shared modules
   declared portable import no `bun:` or `node:` module, package or runtime
   global (`Bun`, `process`); enforced by `scripts/check-portability.ts`.
 - **Time is Temporal** ([ADR-0018](../docs/adr/ADR-0018-time-is-temporal.md)).

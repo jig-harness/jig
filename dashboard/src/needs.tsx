@@ -452,7 +452,7 @@ function ReadyNeedItem({
             <span className="m sm mCommand">{card.command}</span>
             <CopyButton
               text={card.command}
-              idle="Copy jig ask line"
+              idle="Copy PR inspection command"
               aria={`Copy the ${info.commandLabel} for ${card.target}`}
             />
           </div>

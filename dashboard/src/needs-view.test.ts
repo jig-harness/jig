@@ -659,7 +659,7 @@ describe("converged pull requests placed in needs-you by the board read", () => 
         repo: "example-org/web",
         title: blocked.title,
         says: blocked.says,
-        command: "jig ask drive@example-org/web#501",
+        command: "gh pr view 501 --repo example-org/web",
       },
     });
     const band = answerBand(line, CLOCK, true, false);

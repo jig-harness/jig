@@ -86,7 +86,7 @@ whatever the route's scouts: it reads the code and records the paths the
 work would touch as the item's predicted paths (below), still without
 claiming it.
 
-On a host that configures the [`jig worker`](https://github.com/jig-harness/jig/blob/main/plugin/README.md#running-isolated-workers)
+On a host that configures the [`jig worker`](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#running-isolated-workers)
 role `scout`, every read-only scout (a route's scouts, the bug pattern
 pre-scout and the footprint scout) runs as one parallel read-only worker
 run on that host account instead of the session's own subagents, each

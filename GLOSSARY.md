@@ -3891,7 +3891,7 @@ make, use the entry's term instead.
   *source feed*: every repository, and what each host runs (accounts, slots,
   workspaces, paths, receipts). A viewer whose grant lists repositories reads
   their public facts only, and counts made from those
-  ([configuration](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-hubs-settings-file)).
+  ([configuration](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/CONFIGURATION.md#the-hubs-settings-file)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running
