@@ -3,7 +3,12 @@
 
 import * as storageModule from "../../../packages/hub/src/storage/index.ts";
 import type { Fault as ContractFault } from "../../design/hub-contract/cases.ts";
-import { loadReplayCases, type ReplayCase, safeCaseFor } from "./cases.ts";
+import {
+  ReplayCaseError,
+  loadReplayCases,
+  type ReplayCase,
+  safeCaseFor,
+} from "./cases.ts";
 import { expectedOf, modelDisagreement } from "./compare.ts";
 import { contractSubject } from "./contract-subject.ts";
 import { CONTRACT_FAULTS, STORAGE_FAULTS } from "./faults.ts";
@@ -35,7 +40,7 @@ const decisions = (c: ReplayCase) =>
 
 const model: Layer = async (_root, control, fault, all) => {
   if (fault !== undefined || control.fault === "none")
-    throw new Error(
+    throw new ReplayCaseError(
       "The model shows a fault as its own case: name a control case, without --fault",
     );
   const safe = safeCaseFor(control, all);
@@ -70,7 +75,7 @@ const isStorageFault = (fault: string): fault is keyof typeof STORAGE_FAULTS =>
 
 const contract: Layer = async (root, found, fault) => {
   if (fault !== undefined && !isContractFault(fault))
-    throw new Error(`The contract subject has no fault ${fault}`);
+    throw new ReplayCaseError(`The contract subject has no fault ${fault}`);
   const subject = contractSubject(root)(fault === undefined ? [] : [fault]);
   return reproduction(await replayCase(subject, found));
 };
@@ -79,7 +84,7 @@ const storage: Layer = async (root, found, fault) => {
   if (fault === undefined)
     return reproduction(await replayCase(storageSubject(storageModule), found));
   if (!isStorageFault(fault))
-    throw new Error(`The storage has no seeded fault ${fault}`);
+    throw new ReplayCaseError(`The storage has no seeded fault ${fault}`);
   const built = await buildMutatedStorage(
     root,
     STORAGE_FAULTS[fault].replacements,
@@ -104,9 +109,10 @@ export async function reproduce(
   const layer = Object.hasOwn(LAYERS, layerName)
     ? LAYERS[layerName]
     : undefined;
-  if (layer === undefined) throw new Error(`Unknown subject ${layerName}`);
+  if (layer === undefined)
+    throw new ReplayCaseError(`Unknown subject ${layerName}`);
   const all = await loadReplayCases(root);
   const found = all.find((c) => c.name === name);
-  if (found === undefined) throw new Error(`No case named ${name}`);
+  if (found === undefined) throw new ReplayCaseError(`No case named ${name}`);
   return layer(root, found, fault, all);
 }

@@ -72,6 +72,8 @@ function setUp(call: string, result: Result) {
 
 export class StorageWorld {
   nowMs = CLOCK_START;
+  /** The first error storage turned into a refusal code of its own. */
+  private failure: unknown;
   hub!: RecoveredHubStorage;
   readonly claims = new Map<number, Claim>();
   readonly peer: HostPeer;
@@ -98,6 +100,17 @@ export class StorageWorld {
     this.log = new RecoveryLogCount(fixture);
   }
 
+  /** Stop on an error inside storage: the refusal code it answers with would
+      hide the error. */
+  assertNoFailure() {
+    if (this.failure === undefined) return;
+    const { failure } = this;
+    const message = failure instanceof Error ? failure.message : failure;
+    throw new ReplayCaseError(`storage failed inside: ${String(message)}`, {
+      cause: failure,
+    });
+  }
+
   // -- opening and crashing -------------------------------------------------
 
   async open(expectedFence: typeof initial) {
@@ -108,8 +121,14 @@ export class StorageWorld {
       expectedFence,
       reason: "reconcile",
       now: () => this.nowMs,
+      onFailure: (error) => {
+        this.failure ??= error;
+      },
     });
-    if (!result.ok) throw new Error(`recover refused: ${result.code}`);
+    if (!result.ok)
+      throw new ReplayCaseError(`recover refused: ${result.code}`, {
+        cause: this.failure,
+      });
     this.hub = result.value;
   }
 
@@ -126,7 +145,7 @@ export class StorageWorld {
     const input = this.hub.nextSourceInvalidation(
       this.module.trackerPartition(observation.sourceInstanceId),
     );
-    if (!input) throw new Error("Missing source invalidation");
+    if (!input) throw new ReplayCaseError("Missing source invalidation");
     setUp(
       "applySourceInvalidation",
       await this.hub.applySourceInvalidation(input),

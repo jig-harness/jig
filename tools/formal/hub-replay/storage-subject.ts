@@ -12,7 +12,7 @@ import type {
   StateSummary,
 } from "../hub-admission-types.ts";
 import { refusal } from "./aliases.ts";
-import type { ReplayCase } from "./cases.ts";
+import { ReplayCaseError, type ReplayCase } from "./cases.ts";
 import { unhex } from "./identifiers.ts";
 import type { DecisionFacet, Observed } from "./compare.ts";
 import {
@@ -35,7 +35,8 @@ type Handler = (
   ctx: StepContext,
 ) => Promise<DecisionFacet>;
 const need = (value: number | undefined): number => {
-  if (value === undefined) throw new Error("A recorded event lacks a field");
+  if (value === undefined)
+    throw new ReplayCaseError("A recorded event lacks a field");
   return value;
 };
 const answer = (result: Result, accepted: string, ctx: StepContext) =>
@@ -203,10 +204,11 @@ class StorageSession implements Session {
     const { world } = this;
     const handler = HANDLERS[ctx.step.event.op];
     if (!handler)
-      throw new Error(`No storage handler for ${ctx.step.event.op}`);
+      throw new ReplayCaseError(`No storage handler for ${ctx.step.event.op}`);
     await world.prepare(ctx.step.event);
     const start = world.beginStep();
     const decision = await handler(world, ctx);
+    world.assertNoFailure();
     const effects = world.effectsSince(start);
     if (ctx.boundary) return { decision, effects };
     return {

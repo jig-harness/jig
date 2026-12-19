@@ -204,6 +204,15 @@ async function guarded(
   const base = { fault, layer, case: safe.name, expected };
   try {
     const { faulty, clean } = await run();
+    const problems = [...clean.problems, ...faulty.problems];
+    if (problems.length > 0)
+      return {
+        ...base,
+        caught: false,
+        reason: problems.join("; "),
+        run: faulty,
+        clean,
+      };
     if (clean.steps.some((s) => s.differences.length > 0))
       return {
         ...base,

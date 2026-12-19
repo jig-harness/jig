@@ -401,7 +401,8 @@ survives a crash and the step's effects, and it proves that each seeded
 fault is caught, including by the storage with one guard broken. Two
 boundaries are declared, where storage must refuse what the model accepts: it
 does not sign a receipt after a revocation or lease expiry, and it does not
-settle an effect for a host whose grant is revoked
+settle or escalate an effect for a host whose grant is revoked, which is an
+open disagreement with the model
 ([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
 Operations without storage or
 contract support (restore, host sessions, lease renewal and release,

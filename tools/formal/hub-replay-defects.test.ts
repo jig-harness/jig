@@ -4,6 +4,7 @@
 
 import { beforeAll, expect, test } from "bun:test";
 import * as storage from "../../packages/hub/src/storage/index.ts";
+import { recoveryFixture } from "../design/hub-storage-recovery-fixture.ts";
 import { loadReplayCases, type ReplayCase } from "./hub-replay/cases.ts";
 import { STORAGE_FAULTS, storageFaults } from "./hub-replay/faults.ts";
 import { GrantLedger } from "./hub-replay/grant-ledger.ts";
@@ -14,7 +15,10 @@ import {
 } from "./hub-replay/mutated-storage.ts";
 import { formatReport } from "./hub-replay/report.ts";
 import { storageSubject } from "./hub-replay/storage-subject.ts";
-import type { StorageModule } from "./hub-replay/storage-world.ts";
+import {
+  type StorageModule,
+  StorageWorld,
+} from "./hub-replay/storage-world.ts";
 import {
   firstDifference,
   replayCase,
@@ -176,6 +180,52 @@ test("a stored grant no model revision stands for is never read as no grant", as
       ],
     },
   });
+});
+
+test.each([
+  {
+    what: "a missing partition",
+    sql: "DELETE FROM access_revision WHERE p='work'",
+    reads: "grant recorded in 1 of 2 partitions",
+  },
+  {
+    what: "partitions that disagree",
+    sql: "UPDATE access_revision SET enabled=0 WHERE p='directory'",
+    reads: "the directory and work partitions disagree on the grant",
+  },
+])("$what never reads as no grant", async ({ sql, reads }) => {
+  using fixture = recoveryFixture();
+  const world = new StorageWorld(storage, fixture);
+  try {
+    await world.start(caseNamed("successful_launch").initial);
+    expect(world.reader.readState([1]).grants).toEqual([
+      { host: 1, enabled: 1 },
+    ]);
+    fixture.db.run(sql);
+    expect(world.reader.readState([1]).grants).toEqual([
+      { host: 1, enabled: reads },
+    ]);
+  } finally {
+    world.close();
+  }
+});
+
+test("an error inside storage stops the replay with its cause, not a refusal code", async () => {
+  const failing = withMutation(
+    [
+      {
+        file: `${STORAGE}/recovered.ts`,
+        find: "const confirmed = await options.log.append(request);",
+        replace:
+          'if (new TextDecoder().decode(payload).includes("possibly-started")) throw new Error("the disk is gone"); const confirmed = await options.log.append(request);',
+      },
+    ],
+    (module) =>
+      replayCase(storageSubject(module), caseNamed("successful_launch")),
+  );
+  await expect(failing).rejects.toThrow(
+    /storage successful_launch step 2 .*the disk is gone/,
+  );
 });
 
 test("a stale replacement text is named in the fault's reason", async () => {

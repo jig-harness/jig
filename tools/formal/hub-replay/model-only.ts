@@ -51,7 +51,8 @@ const RESERVATIONS: Reasons<
 > = {
   incarnation: SESSIONS,
   lease: LEASE_ID,
-  auditOk: RECONCILIATION,
+  auditOk:
+    "the model's own record that the consume passed every admission check; no layer stores it",
   replyRight: PEER,
   ready: PEER,
   dead: PEER,

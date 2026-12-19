@@ -31,6 +31,7 @@ import {
 } from "./hub-replay/archive.ts";
 import { rootOf, runGate } from "./hub-replay/gate.ts";
 import { formatReport } from "./hub-replay/report.ts";
+import { ReplayCaseError } from "./hub-replay/cases.ts";
 import { reproduce } from "./hub-replay/reproduce.ts";
 
 const USAGE = `usage: check-hub-replay.ts [--json] | --case <name> [--subject storage|contract|model] [--fault <id>] | --write`;
@@ -74,7 +75,7 @@ async function main(args: string[]): Promise<number> {
     return differs ? 1 : 0;
   }
   if (values.subject || values.fault)
-    throw new Error(`--subject and --fault need --case\n${USAGE}`);
+    throw new ReplayCaseError(`--subject and --fault need --case\n${USAGE}`);
   const report = await runGate();
   console.log(
     values.json

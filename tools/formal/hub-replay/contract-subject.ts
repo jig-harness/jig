@@ -16,8 +16,13 @@ import type {
 import { caseSubject } from "../../design/hub-controllers/subject.ts";
 import type { HubEvent, StateSummary } from "../hub-admission-types.ts";
 import { refusal } from "./aliases.ts";
-import type { ReplayCase } from "./cases.ts";
-import type { DecisionFacet, EffectsFacet, Observed } from "./compare.ts";
+import { ReplayCaseError, type ReplayCase } from "./cases.ts";
+import type {
+  DecisionFacet,
+  EffectsFacet,
+  Observed,
+  Revision,
+} from "./compare.ts";
 import {
   CONTRACT_ALIASES,
   CONTRACT_GAPS,
@@ -213,7 +218,11 @@ function decisionOf(reply: unknown, ctx: StepContext): DecisionFacet {
       kind: "admitted",
       invocation: Number.parseInt(String(payload.invocationId), 16),
     };
-  return refusal(CONTRACT_ALIASES, String(payload.code), ctx);
+  if (typeof payload.code !== "string" || payload.code === "internal-defect")
+    throw new ReplayCaseError(
+      `The contract subject gave no contract reply: ${String(payload.reason ?? kind)}`,
+    );
+  return refusal(CONTRACT_ALIASES, payload.code, ctx);
 }
 
 /** The stand-in reports every effect it performs. These handlers may only
@@ -221,13 +230,24 @@ function decisionOf(reply: unknown, ctx: StepContext): DecisionFacet {
 function effectsOf(effects: readonly { kind: string }[]): EffectsFacet {
   const stray = effects.find((e) => e.kind !== "recovery-log.append");
   if (stray)
-    throw new Error(`The contract subject performed an effect: ${stray.kind}`);
+    throw new ReplayCaseError(
+      `The contract subject performed an effect: ${stray.kind}`,
+    );
   return {
     logAppended: effects.length > 0,
     receipts: 0,
     handoffs: 0,
     launches: 0,
   };
+}
+
+/** The grant a host record holds; a missing or malformed record reads as a text
+    that equals no model revision, never as no grant. */
+function grantOf(row: unknown): Revision | null {
+  const revision = isRecord(row) ? row.grantRevision : undefined;
+  return typeof revision === "number" || revision === null
+    ? revision
+    : "no readable host record";
 }
 
 function readObserved(state: HubState, hosts: readonly number[]) {
@@ -244,11 +264,10 @@ function readObserved(state: HubState, hosts: readonly number[]) {
     .sort((a, b) => a.id - b.id);
   return {
     state: {
-      grants: hosts.map((host) => {
-        const row = state.hosts?.[hostId(host)];
-        const rev = isRecord(row) ? row.grantRevision : null;
-        return { host, enabled: typeof rev === "number" ? rev : null };
-      }),
+      grants: hosts.map((host) => ({
+        host,
+        enabled: grantOf(state.hosts?.[hostId(host)]),
+      })),
       lease: held,
       reservations: rows.map(({ id, row }) => ({
         id,
@@ -325,7 +344,7 @@ export function contractSubject(root: string) {
     const ref = protocol.registry.get(op ?? "")?.requestSchemaRef;
     const errors = ref ? protocol.validate(ref, call.body) : undefined;
     if (errors === undefined || errors.length > 0)
-      throw new Error(
+      throw new ReplayCaseError(
         `The replay built a request the registry rejects: ${errors?.join("; ") ?? "no schema"}`,
       );
   };

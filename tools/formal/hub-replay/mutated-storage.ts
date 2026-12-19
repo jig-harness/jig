@@ -77,7 +77,9 @@ async function bundle(
   load: (path: string) => Promise<string>,
 ) {
   try {
-    const built = await Bun.build({
+    // Bun rejects with every message of a failed build unless told otherwise.
+    await Bun.build({
+      throw: true,
       entrypoints: [resolve(root, STORAGE_ENTRY)],
       outdir,
       target: "bun",
@@ -96,9 +98,11 @@ async function bundle(
         },
       ],
     });
-    return built.success ? undefined : built.logs.join("; ");
   } catch (error) {
-    return buildFailure(error);
+    throw new MutationError(
+      `the mutated storage did not build: ${buildFailure(error)}`,
+      { cause: error },
+    );
   }
 }
 
@@ -112,12 +116,10 @@ export async function buildMutatedStorage(
   const cleanup = () => rmSync(out, { recursive: true, force: true });
   try {
     const seen = new Set<string>();
-    const failure = await bundle(root, out, async (path) => {
+    await bundle(root, out, async (path) => {
       seen.add(path);
       return mutated.get(path)?.contents ?? (await Bun.file(path).text());
     });
-    if (failure !== undefined)
-      throw new MutationError(`the mutated storage did not build: ${failure}`);
     for (const [path, { file }] of mutated)
       if (!seen.has(path))
         throw new MutationError(`${file} is not part of the storage build`);

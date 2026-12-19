@@ -211,6 +211,14 @@ const named =
   (subject: ReplaySubject) =>
   <T>(entry: T) => ({ subject: subject.name, ...entry });
 
+/** A thrown error as a failure: its message, then where its root cause arose. */
+function thrown(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  let root = error;
+  while (root.cause instanceof Error) root = root.cause;
+  return `${error.message}\n${root.stack ?? ""}`.trimEnd();
+}
+
 /** Run one stage. A throw is a failure of that stage, so the later stages and
     the report still run. */
 async function timed(
@@ -223,7 +231,7 @@ async function timed(
   try {
     failures = await run();
   } catch (error) {
-    failures = [error instanceof Error ? error.message : String(error)];
+    failures = [thrown(error)];
   }
   stages.push({ name, ms: Math.round(performance.now() - started), failures });
 }
