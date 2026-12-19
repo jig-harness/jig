@@ -214,6 +214,10 @@ names, or writes a file by absolute path, is not stopped. The run must leave
 the installed files as they were: their names, kinds and bytes are compared
 with a snapshot taken before it starts.
 
+The Hub artifact may import the named `createServer` from `node:http` to
+serve its listeners when a supervisor starts it. The offline install test
+still denies and records calls to bind a socket.
+
 ## Files
 
 | File                                                              | Role                                                          |
@@ -231,6 +235,7 @@ with a snapshot taken before it starts.
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
+| `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, wire requests and fixtures. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
