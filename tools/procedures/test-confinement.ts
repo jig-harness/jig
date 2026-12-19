@@ -5,7 +5,7 @@
  * `JIG_REQUIRE_CONFINEMENT=1` makes that absence a failing test instead.
  */
 import { expect, test } from "bun:test";
-import { readdirSync, readlinkSync } from "node:fs";
+import { readdirSync, readlinkSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { Defect, type Outcome } from "../../plugin/shared/outcome.ts";
@@ -46,11 +46,24 @@ export function outputOf(run: Outcome<CheckOutput, RunnerCode>): CheckOutput {
   return run.value;
 }
 
+/** A random scope for a test's own stages, so a concurrent suite's are not taken for its own. */
+export function newStageScope(): string {
+  return crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+}
+
+/** Remove every staging directory of `scope`, for a child that ended before it could remove its own. */
+export function removeStageScope(scope: string): void {
+  const prefix = stagePrefix(scope);
+  for (const name of readdirSync(dirname(prefix)))
+    if (name.startsWith(basename(prefix)))
+      rmSync(join(dirname(prefix), name), { recursive: true, force: true });
+}
+
 /** The processes that work in a staging directory, where it is gone too. */
-export function stagedProcesses(): string[] {
+export function stagedProcesses(prefix = stagePrefix()): string[] {
   return readdirSync("/proc").filter((name) => {
     try {
-      return readlinkSync(`/proc/${name}/cwd`).startsWith(stagePrefix());
+      return readlinkSync(`/proc/${name}/cwd`).startsWith(prefix);
     } catch (error) {
       swallow(error, "no process, or one that has ended since");
       return false;
@@ -58,27 +71,27 @@ export function stagedProcesses(): string[] {
   });
 }
 
-/** Every staging directory on this machine, and every process that works in one. */
-function traces(): string[] {
-  const prefix = stagePrefix();
+/** Every staging directory of `prefix` on this machine, and every process that works in one. */
+function traces(prefix = stagePrefix()): string[] {
   const directories = readdirSync(dirname(prefix))
     .filter((name) => name.startsWith(basename(prefix)))
     .map((name) => join(dirname(prefix), name));
-  return [...directories, ...stagedProcesses()];
+  return [...directories, ...stagedProcesses(prefix)];
 }
 
 /**
- * Starts watching for what checks leave on this machine; the function it
- * gives expects that nothing made since then stays. Another run on the
- * machine makes traces too, but each of those goes away by itself, while a
- * forgotten directory stays and a forgotten process lasts for a minute.
+ * Starts watching for what checks leave under `scope`'s staging prefix (or
+ * this process's staging prefix when none is given); the function it gives
+ * expects that nothing made since then stays. A forgotten directory stays
+ * and a forgotten process lasts for a minute.
  */
-export function watchTraces(): () => Promise<void> {
-  const before = new Set(traces());
+export function watchTraces(scope?: string): () => Promise<void> {
+  const prefix = stagePrefix(scope);
+  const before = new Set(traces(prefix));
   return async () => {
-    const made = traces().filter((trace) => !before.has(trace));
+    const made = traces(prefix).filter((trace) => !before.has(trace));
     const left = () => {
-      const now = new Set(traces());
+      const now = new Set(traces(prefix));
       return made.filter((trace) => now.has(trace));
     };
     const deadline = performance.now() + 30_000;

@@ -18,7 +18,12 @@ import { join, relative } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
-import { openStage, stageCopies, stageFiles } from "./staging.ts";
+import {
+  openStage,
+  STAGE_SCOPE_ENV,
+  stageCopies,
+  stageFiles,
+} from "./staging.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "staging-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -68,6 +73,30 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
     );
     expectSpawnExit({ exitCode, stdout, stderr }, 0);
     expect(stdout.toString()).toMatch(/^\/tmp\/jig-check-\w+\n$/);
+  });
+
+  test("names a test's stages by its random scope, and ignores a scope that is not one", () => {
+    const source = `
+      import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
+      const stage = openStage();
+      if (!stage.ok) throw new Error(stage.failure.reason);
+      console.log(stage.value.directory);
+      stage.value.remove();`;
+    for (const [scope, expected] of [
+      ["0123456789abcdef", /^\/tmp\/jig-check-0123456789abcdef_\w{6}\n$/],
+      ["../a-host-name", /^\/tmp\/jig-check-\w{6}\n$/],
+    ] as const) {
+      const { exitCode, stdout, stderr } = Bun.spawnSync(
+        [process.execPath, "-e", source],
+        {
+          env: { ...process.env, [STAGE_SCOPE_ENV]: scope },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit({ exitCode, stdout, stderr }, 0);
+      expect(stdout.toString()).toMatch(expected);
+    }
   });
 
   test("writes each file read-only, with exactly the bytes given", () => {

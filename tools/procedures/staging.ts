@@ -29,8 +29,20 @@ import type { StagedFile } from "./contract.ts";
 import type { ReadOnlyMount } from "./sandbox.ts";
 import { pathProblem } from "./staged-paths.ts";
 
-/** How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. */
-export const stagePrefix = (): string => "/tmp/jig-check-";
+/** A test's random scope, told apart from another concurrently running suite's. */
+export const STAGE_SCOPE_ENV = "JIG_CHECK_STAGE_SCOPE";
+
+const STAGE_SCOPE = /^[a-z0-9]{16}$/;
+
+/**
+ * How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. A test's scope, when `JIG_CHECK_STAGE_SCOPE` names one, only widens the random name; it never chooses the directory.
+ */
+export const stagePrefix = (scope?: string): string => {
+  const chosen = scope ?? process.env[STAGE_SCOPE_ENV];
+  return chosen !== undefined && STAGE_SCOPE.test(chosen)
+    ? `/tmp/jig-check-${chosen}_`
+    : "/tmp/jig-check-";
+};
 
 export interface Stage {
   directory: string;

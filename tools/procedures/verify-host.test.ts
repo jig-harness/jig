@@ -3,7 +3,14 @@ import { expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { confinementSuite, TIMEOUT, watchTraces } from "./test-confinement.ts";
+import { STAGE_SCOPE_ENV } from "./staging.ts";
+import {
+  confinementSuite,
+  newStageScope,
+  removeStageScope,
+  TIMEOUT,
+  watchTraces,
+} from "./test-confinement.ts";
 import { scratch } from "./test-repo.ts";
 
 const { confinedTest, runner, examination } =
@@ -49,21 +56,27 @@ test(
 confinedTest(
   "a machine that confines a check says so after every probe, and nothing is left on it",
   async () => {
-    const nothingLeft = watchTraces();
-    const result = verify([], {
-      HOME: homedir(),
-      // No search path: the programs it runs are the system's own.
-      PATH: "/nonexistent",
-      XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-    });
-    expectSpawnExit(result, 0);
-    const lines = result.stdout.trim().split("\n");
-    expect(lines.slice(0, -1).map((line) => line.split(":")[0])).toEqual(
-      examination.probes.map(({ name }) => `denied  ${name}`),
-    );
-    expect(lines.at(-1)).toStartWith("confined: ");
-    expect(lines.at(-1)).toContain(runner().identity);
-    await nothingLeft();
+    const scope = newStageScope();
+    const nothingLeft = watchTraces(scope);
+    try {
+      const result = verify([], {
+        HOME: homedir(),
+        // No search path: the programs it runs are the system's own.
+        PATH: "/nonexistent",
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+        [STAGE_SCOPE_ENV]: scope,
+      });
+      expectSpawnExit(result, 0);
+      const lines = result.stdout.trim().split("\n");
+      expect(lines.slice(0, -1).map((line) => line.split(":")[0])).toEqual(
+        examination.probes.map(({ name }) => `denied  ${name}`),
+      );
+      expect(lines.at(-1)).toStartWith("confined: ");
+      expect(lines.at(-1)).toContain(runner().identity);
+      await nothingLeft();
+    } finally {
+      removeStageScope(scope);
+    }
   },
   TIMEOUT,
 );
