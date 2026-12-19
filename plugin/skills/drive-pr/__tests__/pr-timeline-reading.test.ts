@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import * as proc from "../scripts/lib/proc.ts";
+import * as proc from "../../../shared/drive/proc.ts";
 import { readTimeline, timelineEvents } from "../scripts/lib/pr-timeline.ts";
 
 const restore: Array<() => void> = [];

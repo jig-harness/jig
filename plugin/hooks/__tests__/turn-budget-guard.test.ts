@@ -770,6 +770,7 @@ test("what it cannot check lets the call through and says so", () => {
     ...process.env,
     JIG_TURN_BUDGET_STATE_DIR: s.stateDir,
   };
+  delete notJsonEnv.JIG_TURN_BUDGET;
   delete notJsonEnv.JIG_DRIVE_PASS_GUARD;
   delete notJsonEnv.JIG_DRIVE_PASS_SHIM_DIR;
   const notJson = Bun.spawnSync([process.execPath, hook], {

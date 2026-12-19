@@ -202,8 +202,6 @@ export interface HarnessEnvironment {
  * supply: a caller that needs it refuses with that reason.
  */
 export interface HarnessCapabilities {
-  /** How a launch learns its session id: minted by the launch and passed in, or printed by the program at its start. */
-  sessionId: "minted" | "printed";
   /** Whether a pass has a turn cap of its own; without one only the pass deadline bounds it. */
   turnCap: boolean;
   /** Whether an unattended pass needs the host's opt-in to run without sandbox and approvals. */
@@ -427,7 +425,7 @@ export type DirectoryWalk = (
 
 /**
  * What a harness says about its sessions' tokens over a window, for a
- * reader that measures a fleet (`jig dispatch capacity`). Absent on a
+ * reader that measures a fleet (`jig dispatch capacity` on `main`'s release). Absent on a
  * harness that supplies none; its launches are then counted without tokens.
  */
 export interface HarnessTelemetry {
@@ -502,8 +500,6 @@ export interface AgentHarness {
   accountIdentity(env: Record<string, string | undefined>): AccountIdentity;
   /** The key of the quota adapter that reads this harness's walls (drive-pr's quota registry); `null` when none does. */
   readonly wallReader: string | null;
-  /** The session id the program printed at its start, in `output`; `null` when it printed none or mints none. */
-  sessionIdIn(output: string | undefined): string | null;
   /** Where the transcript of a session is, or `null` when it was not found. */
   transcript(query: TranscriptQuery): string | null;
   /**

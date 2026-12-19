@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { migrateHub } from "../../design/hub-storage/sqlite-schema.ts";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 
 function seedV1(db: Database) {
   db.exec(
@@ -21,7 +21,7 @@ function checkCurrent(db: Database) {
   expect(db.query("PRAGMA application_id").get()).toEqual({
     application_id: 0x4a485542,
   });
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
   expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -31,7 +31,7 @@ test("preserved migration steps match the current schema inputs", () => {
   using migrated = new Database(":memory:");
   migrateHub(migrated);
   using defined = new Database(":memory:");
-  for (const file of ["authority.sql", "inventory.sql"])
+  for (const file of ["authority.sql", "inventory.sql", "recovery.sql"])
     defined.exec(
       readFileSync(
         new URL(`../../design/hub-storage/${file}`, import.meta.url),
@@ -94,7 +94,7 @@ test("interruption rolls back inventory and version together before retry", () =
   });
 });
 
-for (const version of [-1, 0, 3]) {
+for (const version of [-1, 0, 4]) {
   test(`reject unsupported Hub version ${version} without writes`, () => {
     using db = new Database(":memory:");
     seedV1(db);

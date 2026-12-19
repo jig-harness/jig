@@ -5,9 +5,9 @@ import {
   newestEpicVerdict,
 } from "../../../shared/epic-closure.ts";
 import type { PermissionStore } from "../../../shared/permission-cache.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
-import { GitHubApiError } from "../scripts/lib/tracker/github/transport.ts";
-import { linearTracker } from "../scripts/lib/tracker/linear.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { GitHubApiError } from "../../../shared/tracker/github/transport.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
 import { readSweepReply } from "../scripts/lib/epic-sweep-tracker.ts";
 import { conn, gitHub, issueNode } from "./github-fixtures.ts";
 import {

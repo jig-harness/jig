@@ -6,7 +6,7 @@ import {
   git,
   unconcludedGitOpMarker,
   finalVerifyTimeoutSeconds,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import {
   CHECK_RUNS_UNREADABLE_EXIT,

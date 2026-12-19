@@ -12,28 +12,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseAttachRequest } from "../scripts/lib/attachment-ops.ts";
-import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
 import {
   AttachmentRefused,
   type AttachmentFile,
   attachReplacing,
   type IssueAttachment,
-} from "../scripts/lib/tracker/attachment.ts";
-import { LinearApiError } from "../scripts/lib/tracker/linear-transport.ts";
+} from "../../../shared/tracker/attachment.ts";
+import { LinearApiError } from "../../../shared/tracker/linear-transport.ts";
 import {
   type LinearFiles,
   linearFiles,
-} from "../scripts/lib/tracker/linear-attachments.ts";
+} from "../../../shared/tracker/linear-attachments.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../scripts/lib/tracker/linear.ts";
+} from "../../../shared/tracker/linear.ts";
 import {
   ATTACHMENT_MARKER,
   GITHUB_COMMENT_LIMIT,
-} from "../scripts/lib/tracker/github/attachments.ts";
-import { httpTransport as jiraHttp } from "../scripts/lib/tracker/jira/transport.ts";
-import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
+} from "../../../shared/tracker/github/attachments.ts";
+import { httpTransport as jiraHttp } from "../../../shared/tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../shared/tracker/jira/credential.ts";
 import {
   conn,
   gitHub,

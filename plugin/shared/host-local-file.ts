@@ -451,7 +451,7 @@ function statProblem(
  * outer repository can track a path inside a nested one, and a checkout of
  * the outer one rewrites it.
  */
-export function hostLocalTrackingProblem(
+function hostLocalTrackingProblem(
   realPath: string,
   git?: string,
 ): string | null {

@@ -19,7 +19,7 @@ import {
 } from "../scripts/lib/placement.ts";
 import { checkPlan } from "../scripts/lib/plan.ts";
 import type { StartEvidence } from "../scripts/lib/start-evidence.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import {
   followUps,

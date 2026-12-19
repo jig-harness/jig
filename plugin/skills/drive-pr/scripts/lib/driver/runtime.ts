@@ -1,6 +1,6 @@
 /** Process-lifetime state shared by cancellation, heartbeat callbacks and round phases. */
 import type { ProbeStop } from "../status/probe-stop.ts";
-import type { RunHandle } from "./../proc.ts";
+import type { RunHandle } from "../../../../../shared/drive/proc.ts";
 
 interface DriverRuntime {
   /** The status probe report this driver stopped on. */
@@ -86,6 +86,22 @@ interface DriverRuntime {
   compromised: string;
 
   /**
+   * Set when the ledger's beat found another clone's newer claim: the drive
+   * is that clone's. `compromised` is set with it, so every check that stops
+   * for a recovered lock stops for this too, and the settlement ends the
+   * drive `TAKEN_OVER`.
+   */
+  displaced: boolean;
+
+  /**
+   * The ledger's last write for a drive that a signal ends, set while a
+   * settlement is open (`ledger-settlement.ts`) and nothing otherwise;
+   * `witnessed` says whether the pass tree was seen to end. Bounded by its
+   * own deadline.
+   */
+  settleOnSignal: (witnessed: boolean) => Promise<void>;
+
+  /**
    * The pass currently running, or `null` between rounds.
    *
    * A pass is the only child that outlives a decision this process can change its
@@ -143,6 +159,9 @@ interface DriverRuntime {
   driverLogRotates: boolean;
 }
 
+/** What a signal settles while no settlement is open. */
+export const noSettlement = (): Promise<void> => Promise.resolve();
+
 export const driverRuntime: DriverRuntime = {
   stopProbe: null,
   personStop: null,
@@ -160,6 +179,8 @@ export const driverRuntime: DriverRuntime = {
   incompletePasses: 0,
   passModel: null,
   compromised: "",
+  displaced: false,
+  settleOnSignal: noSettlement,
   activePass: null,
   quotaSleepAbort: null,
   passStopWitness: null,

@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_BUFFER_BYTES, tsArgv } from "../../../shared/proc.ts";
-import { eventText, KINDS } from "../scripts/lib/events.ts";
+import { eventText, KINDS } from "../../../shared/reflection/events.ts";
 import { EXIT, runStore, Store } from "../scripts/lib/store-client.ts";
 import {
   BULK_EVENTS,

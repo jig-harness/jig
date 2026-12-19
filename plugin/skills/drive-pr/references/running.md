@@ -434,11 +434,15 @@ outlives the session that spawned it, so its console is not where you look:
   ledger written before the envelope still reads. The locks stay per clone:
   the ledger seeds and arbitrates (§ Picking up a stopped drive), it does not
   lock. `DRIVE_PR_LEDGER=off` and `--dry-run` drive without it. A driver
-  stopped by `drives.ts` `--stop` or a signal cannot write its last ledger
-  itself; `--stop` writes it once the driver and its pass tree are witnessed
-  gone, and after a signal stop `--stop` or `--doctor` against the driver
-  record it marked released with its locks does the same, each only while
-  the ledger still names that driver. Under the dispatcher, the driver
+  a signal ends writes its own stop, within 10 seconds, once its pass tree is
+  witnessed gone. `drives.ts` `--stop` publishes a person's stop itself, after
+  the driver and its pass tree are witnessed gone. `--stop` or `--doctor`
+  against the driver record the driver marked released with its locks
+  publishes a stop whose own write did not land. Each writes only while the
+  ledger still names that driver. A driver that keeps its locks says so in
+  its ledger, which stays `running`; a write of that answer that does not
+  land keeps the retained decision on the host, and the next `--stop` or
+  `--doctor` publishes it. Under the dispatcher, the driver
   records Claude Code session ids at spawn and Codex session ids when they
   appear in startup output, for review and repair passes. These passes persist
   acquisition-bound process observations before spawning. After an abrupt
@@ -492,7 +496,7 @@ outlives the session that spawned it, so its console is not where you look:
   `issue_tracker.states.blocked` is set, the same write moves each item the
   pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
   stop, with each park's class and reason, and back to the state it left
-  on `driving` (`do-item/scripts/lib/blocked-move.ts`), under the same
+  on `driving` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of
@@ -516,21 +520,9 @@ outlives the session that spawned it, so its console is not where you look:
   read failure prints a warning rather than nothing. A repository can run it
   from its agent tool's session-start hook so that a session opening in a
   driven worktree is warned.
-- **Morning report** — `bun "<skill-dir>/scripts/drives.ts" --report [--since <time>] [--json]`
-  is what a person reads after an unattended night: every pull request this
-  clone's state has news of, every open one the signed-in account drove
-  (found through the drive ledger) and every other open one it authored
-  (found by author, for its deferred entries), since the last report
-  (remembered in the state directory only by a report with no `--since`
-  that read everything; the last day for a first one) or
-  `--since` (a time such as `2026-10-29T06:00Z`, or a span such as `12h`). For each: its
-  terminal state and what it means for the person, the provisional
-  decisions first, the takeovers and re-arms, the parked decisions framed in
-  full, the issues filed and the deferred entries not yet filed; then the
-  dispatcher's part and the plugin upgrades the timers ran (`upgrades`).
-  Where timers keep the plugin current, a drive's rounds may span plugin
-  versions: the driver keeps the copy it started with, and each pass runs
-  the copy installed when it starts.
+- **Timers and plugin versions** — where timers keep the plugin current, a
+  drive's rounds may span plugin versions: the driver keeps the copy it
+  started with, and each pass runs the copy installed when it starts.
 
 A [lock refusal](../../../protocol/drive-exits.md) names the holder's pid/host and, when its claim carries
 the diagnostics line, the PR it is driving, its worktree, its log, its
@@ -743,10 +735,19 @@ refused with exit `2` too: re-arm without `--take-over`.
 **Across clones** no process can be stopped and no lock is shared, so the
 takeover goes through the drive ledger (§ Running it, *The drive ledger*).
 When no driver of this clone holds the drive and the ledger names a running
-driver in another clone, `--take-over` is admitted only when that ledger's
-heartbeat (the time of its last write) is older than the lease window, the
-doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240 minutes); a fresher
-one gets a [lock refusal](../../../protocol/drive-exits.md). Once it holds its locks the taker posts an
+driver in another clone, `--take-over` is admitted when that ledger's
+heartbeat (the time of its last write or beat) is older than its lease window,
+or at once when this host shows that driver's run ended; otherwise it gets a
+[lock refusal](../../../protocol/drive-exits.md) that says when a takeover
+becomes possible. A driver beats every 3 minutes from a timer of its own,
+through every pass, gate and CI poll, quota sleep and mailbox pause, and its
+ledger declares that beat (`beatSeconds`): its window is three beats, 9
+minutes. A ledger that declares none (a release that renews its heartbeat only
+between waits, or a driver that ended and kept its locks) keeps the long
+window, the doctor's stall threshold (`DRIVE_PR_STALL_MIN`, floor 240
+minutes), and so does a driver this host shows still running: its beats are
+not landing, and it is not dead. The doctor's `WEDGED` reading is always the
+long threshold. Once it holds its locks the taker posts an
 append-only claim on the PR (`<!-- drive-pr-takeover-claim -->`: its tree,
 clone, the ledger generation it read, the time), a claim of the shared
 forge-claims module, and reads the claims back, again a few times while the
@@ -754,20 +755,21 @@ listing does not show its own; a read-back that fails, or never lists the
 claim, refuses the takeover with [`INDETERMINATE`](../../../protocol/drive-exits.md). Of the claims on one
 generation the earliest comment id wins, and a later claimant stands down
 with [`TAKEN_OVER`](../../../protocol/drive-exits.md): at once when it sees the earlier claim, and at
-its next round boundary when a lagging read hid it. The winner seeds this clone's
+its next beat or round boundary when a lagging read hid it. The winner seeds this clone's
 state from the ledger, completes the takeover as above, and writes the
-ledger. Every driver reads the claims at each round boundary, and after each
-heartbeat renewal through a quota sleep or mailbox pause, and stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md),
-without another pass, when a claim in force from another clone is newer than
-its own. A plain arm while the ledger names another clone's running driver
-is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and the refusal prints the `--take-over` command
-once that driver's heartbeat is past the window. This arbitration holds only
+ledger. Every driver reads the claims at each beat and round boundary, and
+stops with [`TAKEN_OVER`](../../../protocol/drive-exits.md), ending the pass it runs, when a claim in force
+from another clone is newer than its own. A plain arm while the ledger names
+another clone's running driver is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), and
+the refusal prints the `--take-over` command once that driver's heartbeat is
+past the window; a driver this host shows gone counts as stopped, so the arm
+claims the drive and goes on. This arbitration holds only
 once every driver of a PR runs a plugin version that reads the ledger: an
 older driver writes no heartbeat and reads no claim.
 
 Do not stop a driver that is making progress; take over one that is `WEDGED`
-or dead, or another clone's whose ledger heartbeat is past the lease window,
-with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
+or dead, or another clone's whose ledger heartbeat is past the lease window or whose
+run this host shows ended, with `--take-over`. Where the dispatcher's `rearm` stage runs, it launches
 that takeover itself for a drive whose ledger heartbeat is past the lease
 window and whose holder this clone's doctor reads `WEDGED` or `DEAD`,
 whoever armed it. Never drive beside a driver whose claim is newer than

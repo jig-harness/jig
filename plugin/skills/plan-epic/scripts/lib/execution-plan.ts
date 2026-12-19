@@ -2,14 +2,14 @@
  * The planner's side of the `execution-plan-v1` block: what its plan and the
  * tracker's relations say, in the shape the format module accepts. The format
  * itself (reader, writer and the check that the reader accepts what the
- * writer emits) is `do-item/scripts/lib/execution-plan.ts`, the one module
+ * writer emits) is `shared/pickup/execution-plan.ts`, the one module
  * that holds both.
  */
 
 import {
   type ExecutionPlan,
   writeExecutionPlan,
-} from "../../../do-item/scripts/lib/execution-plan.ts";
+} from "../../../../shared/pickup/execution-plan.ts";
 import { bands, restrict } from "./graph.ts";
 import {
   carriesHumanLabel,

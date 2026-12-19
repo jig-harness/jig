@@ -1,7 +1,7 @@
 /**
  * The drive ledger's forge side: reading the pull request's comments into a
  * `LedgerSnapshot`, writing the ledger by read-modify-write, posting a
- * takeover claim, and finding the open pull requests that carry a ledger.
+ * takeover claim.
  * Every call goes through `ghCall`, under its deadline.
  *
  * The forge has no compare-and-set on a comment, so the write is a
@@ -16,21 +16,25 @@
  */
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import {
+  abortReason,
+  exitWhy,
+  forge,
+} from "../../../../../shared/drive/forge.ts";
+import {
+  readLogin,
+  resolveLogin,
+} from "../../../../../shared/drive/forge-login.ts";
+
+export { forge, readLogin, resolveLogin };
+import {
   type RepositoryAuthorTrust,
   repositoryAuthorTrust,
   verifyGitHubComments,
 } from "../../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { isGithubLogin } from "../../../../../shared/forge-logins.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import { failed, ok, type Outcome } from "../../../../../shared/outcome.ts";
-import {
-  forgeIdentityReused,
-  forgeLogin,
-} from "../../../../../shared/outbound/github-budget.ts";
 import { localWriter } from "../../../../../shared/records/writer.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall } from "../proc.ts";
 import {
   CLAIM_MARKER,
   FORGE_BODY_LIMIT,
@@ -46,51 +50,6 @@ import {
 } from "./ledger.ts";
 
 const WRITE_ATTEMPTS = 3;
-
-const abortReason = (signal: AbortSignal | undefined): string | null =>
-  signal?.aborted ? "the collector deadline passed" : null;
-
-/** One forge call's output, or why it failed: its exit and last error line. `timeoutSec` shortens the call's deadline. */
-export async function forge(
-  args: string[],
-  stdin?: string,
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<
-  { ok: true; stdout: string } | { ok: false; why: string; unsent?: true }
-> {
-  const aborted = abortReason(signal);
-  if (aborted !== null) return { ok: false, why: aborted, unsent: true };
-  // A signal that fires while the call runs ends the child, so the call does not outlive the caller's deadline.
-  let stop: (() => void) | undefined;
-  const r = await ghCall(args, {
-    stderr: "pipe",
-    ...(stdin === undefined ? {} : { stdin }),
-    ...(timeoutSec === undefined ? {} : { timeoutSec }),
-    ...(signal === undefined
-      ? {}
-      : {
-          onSpawn: (handle) => {
-            stop = () => void handle.stop();
-            if (signal.aborted) stop();
-            else signal.addEventListener("abort", stop, { once: true });
-          },
-        }),
-  });
-  if (stop !== undefined) signal?.removeEventListener("abort", stop);
-  if (r.code === 0) return { ok: true, stdout: r.stdout };
-  return {
-    ok: false,
-    why: exitWhy(r),
-    ...(r.held !== undefined || r.spawnFailed ? { unsent: true } : {}),
-  };
-}
-
-/** Why a forge call failed: its exit and last error line. */
-function exitWhy(r: { code: number; stderr: string }): string {
-  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
-  return `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`;
-}
 
 /**
  * Every page of the pull request's comment listing, read as a guarding read
@@ -129,91 +88,6 @@ function json(text: string, what: string): unknown {
     swallow(err, `${what} printed no JSON`);
     return undefined;
   }
-}
-
-type LoginRead = Outcome<string, "unreadable" | "malformed">;
-type DirectLoginRead = LoginRead & { unsent?: true };
-
-let directLogin: Promise<DirectLoginRead> | undefined;
-
-/** Let one collector stop waiting without cancelling the shared identity lookup. */
-async function whileActive<T>(
-  pending: Promise<T>,
-  signal: AbortSignal | undefined,
-  aborted: () => T,
-): Promise<T> {
-  if (signal === undefined) return pending;
-  if (signal.aborted) return aborted();
-  let stop: (() => void) | undefined;
-  const stopped = new Promise<T>((resolve) => {
-    stop = () => resolve(aborted());
-    signal.addEventListener("abort", stop, { once: true });
-  });
-  return Promise.race([pending, stopped]).finally(() => {
-    if (stop !== undefined) signal.removeEventListener("abort", stop);
-  });
-}
-
-/** Resolve the authenticated actor through the forge transport. */
-export async function readLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<LoginRead> {
-  if (signal?.aborted)
-    return failed("unreadable", "the collector deadline passed");
-  // Other commands use this reader too, including a dispatcher that can
-  // visit repositories routed to different accounts in the same process.
-  if (!forgeIdentityReused()) return readDirectLogin(timeoutSec, signal);
-  const login = await whileActive(
-    forgeLogin(timeoutSec === undefined ? undefined : timeoutSec * 1000),
-    signal,
-    () => undefined,
-  );
-  if (signal?.aborted)
-    return failed("unreadable", "the collector deadline passed");
-  if (login !== undefined)
-    return login.ok
-      ? login
-      : failed(
-          login.failure.code === "invalid" ? "malformed" : "unreadable",
-          login.failure.reason,
-        );
-  directLogin ??= readDirectLogin(timeoutSec, signal);
-  const attempt = directLogin;
-  const read = await attempt;
-  if (!read.ok && directLogin === attempt) directLogin = undefined;
-  return read;
-}
-
-/** Quota discovery is inactive for some credentials and when the budget is off. */
-async function readDirectLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<DirectLoginRead> {
-  const r = await forge(
-    ["api", "user", "--jq", ".login"],
-    undefined,
-    timeoutSec,
-    signal,
-  );
-  if (!r.ok)
-    return {
-      ...failed("unreadable", r.why),
-      ...(r.unsent ? { unsent: true } : {}),
-    };
-  const login = r.stdout.trim();
-  if (!isGithubLogin(login, { bot: true }))
-    return failed("malformed", "the answer names no login");
-  return ok(login);
-}
-
-/** The login the forge client is signed in as; `null` when it cannot say. */
-export async function resolveLogin(
-  timeoutSec?: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  const read = await readLogin(timeoutSec, signal);
-  return read.ok ? read.value : null;
 }
 
 function forgeComment(c: unknown): ForgeComment | null {
@@ -628,151 +502,4 @@ export function postClaim(
   claim: TakeoverClaim,
 ): Promise<number | string> {
   return postComment(pr, renderClaim(claim));
-}
-
-export interface LedgerPullRequest {
-  number: number;
-  url: string;
-  title: string;
-  /** The pull request's author's login, `''` when the search did not say. */
-  author: string;
-  /** The ledger its comments hold, and the login that wrote it. */
-  ledger: Ledger;
-  ledgerBy: string;
-}
-
-export type SearchHit = Omit<LedgerPullRequest, "ledger" | "ledgerBy">;
-
-/** The ledger search's pull requests, and each hit whose comments could not be read. */
-export interface LedgerSearch {
-  found: LedgerPullRequest[];
-  /** One sentence per hit whose ledger could not be read. */
-  unread: string[];
-}
-
-/** The open pull requests of the current repository matching `qualifier`; `null` when the search cannot be run. */
-async function searchOpenPullRequests(
-  qualifier: string,
-): Promise<SearchHit[] | null> {
-  const repo = await forge([
-    "repo",
-    "view",
-    "--json",
-    "nameWithOwner",
-    "--jq",
-    ".nameWithOwner",
-  ]);
-  const name = repo.ok ? repo.stdout.trim() : "";
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(name)) return null;
-  const r = await forge([
-    "api",
-    "-X",
-    "GET",
-    "--paginate",
-    "--slurp",
-    "search/issues",
-    "-f",
-    `q=repo:${name} is:pr is:open ${qualifier}`,
-    "-f",
-    "per_page=100",
-  ]);
-  return r.ok ? searchResults(json(r.stdout, "the search")) : null;
-}
-
-/**
- * The open pull requests of the current repository that carry a drive
- * ledger: the forge's search (the ledger's visible summary names
- * `drive-pr-ledger`, which the search indexes) narrowed to the pull requests
- * whose comments hold a trusted ledger this version reads, since a comment
- * that merely mentions the marker matches the search too. A hit whose
- * comments could not be read is named in `unread`, never dropped as one
- * without a ledger. `null` when the search cannot be run. The population a
- * morning report reads; narrowing it to the pull requests this account
- * drove is the report's own step.
- */
-export async function listLedgerPullRequests(): Promise<LedgerSearch | null> {
-  const marker = LEDGER_MARKER.replace(/^<!-- | -->$/g, "");
-  const hits = await searchOpenPullRequests(`in:comments "${marker}"`);
-  if (hits === null) return null;
-  const login = await resolveLogin();
-  const found: LedgerPullRequest[] = [];
-  const unread: string[] = [];
-  for (const hit of hits) {
-    const held = await ledgerOf(String(hit.number), login);
-    if (typeof held === "string")
-      unread.push(`#${hit.number}'s drive ledger could not be read: ${held}`);
-    else if (held !== null) found.push({ ...hit, ...held });
-  }
-  return { found, unread };
-}
-
-/** The open pull requests of the current repository `login` authored; `null` when the search cannot be run. */
-export function listAuthoredPullRequests(
-  login: string,
-): Promise<SearchHit[] | null> {
-  return searchOpenPullRequests(`author:${login}`);
-}
-
-/**
- * The trusted ledger this version reads on the pull request, and its
- * writer; `null` for none, and why when its comments could not be read or
- * its canonical ledger cannot be interpreted (a newer version, or malformed).
- */
-async function ledgerOf(
-  pr: string,
-  login: string | null,
-): Promise<{ ledger: Ledger; ledgerBy: string } | null | string> {
-  const snapshot = await readLedgerSnapshot(pr, login);
-  if (typeof snapshot === "string") return snapshot;
-  const canonical = snapshot.canonical;
-  const damaged = snapshot.malformed[0];
-  if (canonical === null)
-    return damaged === undefined
-      ? null
-      : `its ledger (comment ${damaged.id}) is malformed: its data does not read`;
-  const parsed = canonical.parsed;
-  if (parsed.kind === "ledger")
-    return { ledger: parsed.ledger, ledgerBy: canonical.comment.login };
-  return parsed.kind === "unknown-version"
-    ? `its ledger (comment ${canonical.comment.id}) has version ${JSON.stringify(parsed.version)}, which this version does not read`
-    : `its ledger (comment ${canonical.comment.id}) is malformed: ${parsed.reason}`;
-}
-
-/**
- * The pull requests in the search's pages (`--slurp`: an array of pages,
- * each with an `items` array), by number; `null` when the response is not
- * that shape, so an unreadable search is never an empty one.
- */
-function searchResults(pages: unknown): SearchHit[] | null {
-  if (
-    !Array.isArray(pages) ||
-    pages.length === 0 ||
-    !pages.every(
-      (page) =>
-        isRecord(page) &&
-        Array.isArray(page.items) &&
-        page.incomplete_results !== true,
-    )
-  )
-    return null;
-  const items = pages.flatMap((page) => (page as { items: unknown[] }).items);
-  return items
-    .filter(
-      (
-        it,
-      ): it is Record<string, unknown> & { number: number; html_url: string } =>
-        isRecord(it) &&
-        typeof it.number === "number" &&
-        typeof it.html_url === "string",
-    )
-    .map((it) => ({
-      number: it.number,
-      url: it.html_url,
-      title: typeof it.title === "string" ? it.title : "",
-      author:
-        isRecord(it.user) && typeof it.user.login === "string"
-          ? it.user.login
-          : "",
-    }))
-    .sort((a, b) => a.number - b.number);
 }

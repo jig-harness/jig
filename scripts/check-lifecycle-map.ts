@@ -22,7 +22,6 @@ const PLANS = ["design/", "ROADMAP.md"];
 /** The command lines `jig` registers (`plugin/jig.ts`, `plugin/runtime/verbs.ts`). */
 const JIG_COMMANDS = [
   "jig gc",
-  "jig dispatch",
   "jig install",
   "jig uninstall",
   "jig upgrade",

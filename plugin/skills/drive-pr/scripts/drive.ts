@@ -77,8 +77,8 @@
  *                    and its tree holds nothing unpushed; refused with 11
  *                    against any other holder (`lib/driver/takeover.ts`).
  *                    With no lock held, the drive ledger decides: another
- *                    clone's driver past the lease window, or this tree's
- *                    own driver the ledger still names running (it ended
+ *                    clone's driver past the lease window or shown gone by
+ *                    this host, or this tree's own driver the ledger still names running (it ended
  *                    without writing its stop), is taken over; this
  *                    clone's driver in another tree, or none, is refused
  *                    with 2.
@@ -198,10 +198,10 @@
  *  19  MAILBOX_PAUSE_TIMEOUT: a pause stayed active beyond the bounded wait.
  *      Resume the pause directive and re-arm the drive.
  *  20  TAKEN_OVER: another clone's takeover claim, newer than this driver's
- *      own, is on the pull request (found at a round boundary), or a rival's
+ *      own, is on the pull request (found at a ledger beat or a round boundary), or a rival's
  *      claim on the same ledger generation came first. That clone drives now.
  */
-import { runMain } from "./lib/cli.ts";
+import { runMain } from "../../../shared/drive/cli.ts";
 import { span } from "../../../shared/trace.ts";
 import { main } from "./lib/driver/main.ts";
 import { driverRuntime } from "./lib/driver/runtime.ts";

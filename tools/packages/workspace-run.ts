@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
+import { artifactFiles } from "./build-package.ts";
 import { readSnapshot } from "./boundaries.ts";
 import {
   artifactDigest,
@@ -70,7 +71,7 @@ export function artifactBytes(
       .map((p) => [
         p.name,
         Object.fromEntries(
-          ["main.js", "package.json"].map((f) => [
+          artifactFiles(p.dir).map((f) => [
             f,
             readFileSync(join(root, p.dir, "dist", f), "base64"),
           ]),

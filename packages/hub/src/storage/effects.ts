@@ -1,0 +1,589 @@
+import {
+  type EffectAdmittedReply,
+  type EffectTarget,
+  type EffectKind,
+  type JournalChainEntry,
+  isForgeWriteTarget,
+  isGitPushTarget,
+  isLaunchTarget,
+  isPrMergeTarget,
+  isTrackerWriteTarget,
+} from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import {
+  failure,
+  synchronousValue,
+  validDigest,
+} from "../recovery-log/integrity.ts";
+import type { RecoveryResult } from "../recovery-log/port.ts";
+import {
+  advanceBurnTip,
+  canonicalDigest,
+  type JournalIdentity,
+  verifyJournalExtension,
+} from "./burn.ts";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  refuse,
+  safeInteger,
+  unchanged,
+} from "./connection.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  decidedNow,
+  parseStoredJson,
+} from "./records.ts";
+import {
+  checkWorkReplay,
+  conflict,
+  grantStale,
+  type KeyedRequest,
+  replayIdentity,
+  saveReplay,
+  workAdmissionRefusal,
+} from "./replay.ts";
+import {
+  currentAttemptEvidence,
+  type ExclusiveTarget,
+  targetKey,
+} from "./work.ts";
+
+export interface EffectAttempt extends CheckedHost {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly leaseId: string;
+  readonly authorityGeneration: number;
+  readonly expectedEvidenceRevision: number;
+}
+
+export interface EffectReservation extends EffectAttempt, KeyedRequest {
+  /** Identifiers, deadlines and canonical resource IDs resolved by the authenticated caller. */
+  readonly reservationId: string;
+  readonly evidenceDeadlineAtMs: number;
+  readonly effectKind: EffectKind;
+  readonly effectDigest: string;
+  readonly target: EffectTarget;
+  readonly exclusiveTargets: readonly ExclusiveTarget[];
+}
+
+export interface ConsumeEffect extends EffectAttempt {
+  readonly id: string;
+  readonly reservationId: string;
+  readonly invocationId: string;
+  readonly journalTipSeq: number;
+  readonly journalTipDigest: string;
+  readonly anchorExtension?: readonly JournalChainEntry[];
+  readonly patchDigest?: string;
+}
+
+export type AdmissionReceipt = Readonly<EffectAdmittedReply["payload"]>;
+
+interface ReservationReceipt {
+  readonly reservationId: string;
+  readonly expiresAtMs: number;
+  readonly effectDigest: string;
+}
+
+interface StoredEffect {
+  readonly work_id: string;
+  readonly attempt_no: bigint;
+  readonly status: string;
+  readonly invocation: string | null;
+  readonly effect_kind: EffectKind;
+  readonly digest: string;
+  readonly target_body: string;
+  readonly expires_ms: bigint;
+  readonly host_id: string;
+  readonly boot: string;
+  readonly evidence_rev: bigint;
+  readonly evidence_deadline_ms: bigint;
+  readonly consume_anchor_seq: bigint | null;
+  readonly burn_retry_seq: bigint | null;
+  readonly burn_retry_digest: string | null;
+}
+
+export function storedEffect(db: Queries, reservation: string) {
+  return first<StoredEffect>(
+    db,
+    sql`
+    SELECT e.work_id,e.attempt_no,e.status,e.invocation,e.effect_kind,e.digest,e.target_body,e.expires_ms,a.host_id,a.boot,
+      r.evidence_rev,r.evidence_deadline_ms,r.consume_anchor_seq,r.burn_retry_seq,r.burn_retry_digest
+    FROM effect AS e JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+    JOIN effect_recovery AS r ON r.p=e.p AND r.reservation=e.reservation
+    WHERE e.p='work' AND e.reservation=${reservation}`,
+  );
+}
+
+function readyAttempt(db: Queries, input: EffectAttempt) {
+  const attempt = first<{
+    expires_ms: bigint;
+    grant_rev: bigint;
+    patch_digest: string | null;
+    proposal: string | null;
+  }>(
+    db,
+    sql`
+    SELECT a.expires_ms,a.patch_digest,a.proposal,r.grant_rev FROM attempt AS a
+    JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+    WHERE a.p='work' AND a.work_id=${input.workId} AND a.attempt_no=${input.attempt}
+      AND a.lease_id=${input.leaseId} AND a.host_id=${input.hostId} AND a.boot=${input.boot}
+      AND a.generation=${input.authorityGeneration} AND a.expires_ms>${input.nowMs} AND a.terminal IS NULL`,
+  );
+  if (!attempt) return conflict("lease-lost");
+  if (Number(attempt.grant_rev) !== input.grantRevision) return grantStale;
+  if (
+    !currentAttemptEvidence(
+      db,
+      input.workId,
+      input.attempt,
+      input.expectedEvidenceRevision,
+    )
+  )
+    return conflict("stale-evidence");
+  return { ok: true, attempt } as const;
+}
+
+function validateAttempt(input: EffectAttempt) {
+  [input.hostId, input.boot, input.workId, input.leaseId].forEach(identifier);
+  safeInteger(input.attempt, "attempt", 1);
+  safeInteger(input.authorityGeneration, "authority generation", 1);
+  safeInteger(input.expectedEvidenceRevision, "expected evidence revision", 1);
+  safeInteger(input.grantRevision, "grant revision", 1);
+  safeInteger(input.nowMs, "effect time");
+}
+
+function hexIdentity(value: string) {
+  if (!/^[a-f0-9]{32}$/.test(value))
+    throw new HubStorageError("invalid-input", "invalid effect identity");
+  return value;
+}
+
+function targetMatchesKind(kind: EffectKind, target: EffectTarget): boolean {
+  switch (kind) {
+    case "launch":
+      return (
+        isLaunchTarget(target) &&
+        target.workflow !== "owner.duty" &&
+        target.workflow !== "review.respond"
+      );
+    case "git.push":
+      return isGitPushTarget(target);
+    case "forge.write":
+      return isForgeWriteTarget(target) && target.action !== "rerun-checks";
+    case "tracker.write":
+      return isTrackerWriteTarget(target);
+    case "pr.merge":
+      return isPrMergeTarget(target);
+  }
+}
+
+function replayReservation(outcome: unknown) {
+  if (
+    typeof outcome !== "object" ||
+    outcome === null ||
+    !("reservationId" in outcome) ||
+    typeof outcome.reservationId !== "string" ||
+    !("expiresAtMs" in outcome) ||
+    !("effectDigest" in outcome) ||
+    typeof outcome.effectDigest !== "string" ||
+    !validDigest(outcome.effectDigest)
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid reservation replay receipt",
+    );
+  const value: ReservationReceipt = {
+    reservationId: hexIdentity(outcome.reservationId),
+    expiresAtMs: safeInteger(
+      outcome.expiresAtMs,
+      "replayed reservation expiry",
+    ),
+    effectDigest: outcome.effectDigest,
+  };
+  return { ...unchanged, value };
+}
+
+function unspentReservation(db: Queries, input: ConsumeEffect) {
+  const {
+    id,
+    reservationId,
+    invocationId,
+    workId,
+    attempt,
+    hostId,
+    boot,
+    nowMs,
+    expectedEvidenceRevision,
+  } = input;
+  const spent = first<{ caller: string }>(
+    db,
+    sql`SELECT caller FROM spent_admission WHERE operation='OP-EFF-02'
+          AND (identity=${reservationId} OR invocation=${invocationId} OR (caller=${hostId} AND request_id=${id}))
+          ORDER BY (caller=${hostId}) DESC LIMIT 1`,
+  );
+  if (spent)
+    return spent.caller === hostId
+      ? conflict("already-consumed")
+      : refuse("work-unavailable");
+  const effect = storedEffect(db, reservationId);
+  if (
+    !effect ||
+    effect.host_id !== hostId ||
+    effect.boot !== boot ||
+    effect.work_id !== workId ||
+    Number(effect.attempt_no) !== attempt
+  )
+    return conflict("lease-lost");
+  if (effect.invocation !== null) return conflict("already-consumed");
+  if (effect.status !== "reserved") return conflict("lease-lost");
+  if (Number(effect.expires_ms) <= nowMs)
+    return conflict("reservation-expired");
+  if (Number(effect.evidence_rev) !== expectedEvidenceRevision)
+    return conflict("stale-evidence");
+  return { ok: true, effect } as const;
+}
+
+function checkAdmissionTarget(
+  tx: Queries,
+  input: ConsumeEffect,
+  effect: StoredEffect,
+  current: Extract<ReturnType<typeof readyAttempt>, { ok: true }>["attempt"],
+) {
+  const { reservationId, workId, attempt, authorityGeneration } = input;
+  if (
+    !first(
+      tx,
+      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND reservation=${reservationId}
+          AND work_id=${workId} AND attempt_no=${attempt}`,
+    )
+  )
+    return conflict("exclusive-target-conflict");
+  const target = parseStoredJson(effect.target_body);
+  if (
+    !effectTargetIsValid(
+      effect.effect_kind,
+      target,
+      effect.digest,
+      workId,
+      attempt,
+      authorityGeneration,
+    )
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored reservation target",
+    );
+  if (
+    effect.effect_kind === "git.push" &&
+    (!isGitPushTarget(target) ||
+      !input.patchDigest ||
+      input.patchDigest !== target.patchDigest ||
+      input.patchDigest !== current.patch_digest ||
+      current.proposal === null)
+  )
+    return conflict("proposal-mismatch");
+  return undefined;
+}
+
+function consumeJournal(
+  tx: Queries,
+  journal: JournalIdentity,
+  input: ConsumeEffect,
+) {
+  const { hostId, boot, invocationId, reservationId } = input;
+  const proof = verifyJournalExtension(
+    tx,
+    journal,
+    { seq: input.journalTipSeq, digest: input.journalTipDigest },
+    input.anchorExtension ?? [],
+  );
+  if (proof.kind === "overflow") return conflict("escalation-required");
+  if (proof.kind === "invalid") return conflict("reconciliation-proof-invalid");
+  const newest = proof.links.findLast(
+    (link) => link.invocationId === invocationId,
+  );
+  const prior = first<{ entry_kind: string; reservation: string }>(
+    tx,
+    sql`
+          SELECT entry_kind,reservation FROM journal_invocation WHERE p='work' AND host_id=${hostId} AND boot=${boot} AND invocation=${invocationId}`,
+  );
+  if (
+    (newest?.entryKind ?? prior?.entry_kind) !== "consume-pending" ||
+    (newest?.reservationId ?? prior?.reservation) !== reservationId
+  )
+    return conflict("reconciliation-proof-invalid");
+  return { ok: true, tip: proof.tip, links: proof.links } as const;
+}
+
+type SignUnderFence = <T>(
+  emit: () => T,
+  host?: Omit<CheckedHost, "nowMs">,
+) => Promise<RecoveryResult<T> | typeof grantStale>;
+
+export function effectOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  instanceId: string,
+  sign: SignUnderFence,
+  now: () => number,
+) {
+  const issuable = new WeakSet<AdmissionReceipt>();
+  return {
+    reserveEffect(request: EffectReservation) {
+      validateAttempt(request);
+      const {
+        workId,
+        attempt,
+        leaseId,
+        reservationId,
+        grantRevision,
+        authorityGeneration,
+        expectedEvidenceRevision,
+        effectKind,
+        effectDigest,
+        target,
+        evidenceDeadlineAtMs,
+      } = request;
+      hexIdentity(reservationId);
+      safeInteger(evidenceDeadlineAtMs, "effect evidence deadline");
+      if (
+        !targetMatchesKind(effectKind, target) ||
+        target.bindingAuthorityGeneration !== authorityGeneration ||
+        effectDigest !==
+          canonicalDigest({ effectKind, workId, attempt, target })
+      )
+        throw new HubStorageError(
+          "invalid-input",
+          "invalid effect target or digest",
+        );
+      const targets = request.exclusiveTargets.map(targetKey);
+      if (
+        !targets.length ||
+        new Set(targets.map(({ kind, id }) => canonicalJson([kind, id])))
+          .size !== targets.length
+      )
+        throw new HubStorageError(
+          "invalid-input",
+          "expected distinct authorized effect targets",
+        );
+      const identity = replayIdentity(
+        request.hostId,
+        "OP-EFF-01",
+        request,
+        {
+          workId,
+          attempt,
+          leaseId,
+          grantRevision,
+          expectedEvidenceRevision,
+          effectKind,
+          effectDigest,
+          target,
+        },
+        request.nowMs,
+      );
+      const body = canonicalJson(target);
+      return mutate(
+        "work",
+        ["directory"],
+        (tx, opId) => {
+          const input = decidedNow(request, now);
+          const { nowMs } = input;
+          const checked = checkWorkReplay(tx, input, identity);
+          if (!checked.ok) return checked;
+          if (checked.replay.kind === "prior")
+            return replayReservation(checked.replay.outcome);
+          const current = readyAttempt(tx, input);
+          if (!current.ok) return current;
+          const expiresAtMs = Math.min(
+            nowMs + 60_000,
+            safeInteger(current.attempt.expires_ms, "lease expiry"),
+            evidenceDeadlineAtMs,
+          );
+          if (expiresAtMs <= nowMs) return conflict("lease-lost");
+          if (
+            first(
+              tx,
+              sql`SELECT 1 FROM effect WHERE p='work' AND reservation=${reservationId}`,
+            ) ||
+            targets.some(
+              ({ kind, id }) =>
+                !first(
+                  tx,
+                  sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind}
+            AND resource_id=${id} AND work_id=${workId} AND attempt_no=${attempt} AND reservation IS NULL`,
+                ),
+            )
+          )
+            return conflict("exclusive-target-conflict");
+          tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
+          VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
+          tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)
+          VALUES ('work',${reservationId},${expectedEvidenceRevision},${evidenceDeadlineAtMs})`);
+          for (const { kind, id } of targets)
+            tx.run(sql`UPDATE exclusive_target SET reservation=${reservationId}
+            WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`);
+          const value: ReservationReceipt = {
+            reservationId,
+            expiresAtMs,
+            effectDigest,
+          };
+          saveReplay(tx, identity, "work", opId, value);
+          return { ...changed, value };
+        },
+        { retryKey: identity.key },
+      );
+    },
+    async consumeEffect(request: ConsumeEffect) {
+      validateAttempt(request);
+      const {
+        id,
+        reservationId,
+        invocationId,
+        authorityGeneration,
+        grantRevision,
+        hostId,
+        boot,
+      } = request;
+      identifier(id);
+      hexIdentity(reservationId);
+      hexIdentity(invocationId);
+      const journal: JournalIdentity = {
+        instanceId,
+        hostId,
+        incarnation: boot,
+      };
+      const result = await mutate("work", ["directory"], (tx, opId) => {
+        const input = decidedNow(request, now);
+        const { nowMs } = input;
+        const refusal = workAdmissionRefusal(tx, input);
+        if (refusal) return refusal;
+        const checked = unspentReservation(tx, input);
+        if (!checked.ok) return checked;
+        const { effect } = checked;
+        const current = readyAttempt(tx, input);
+        if (!current.ok) return current;
+        const targetRefusal = checkAdmissionTarget(
+          tx,
+          input,
+          effect,
+          current.attempt,
+        );
+        if (targetRefusal) return targetRefusal;
+        const proof = consumeJournal(tx, journal, input);
+        if (!proof.ok) return proof;
+        const evidenceDeadlineAtMs = safeInteger(
+          effect.evidence_deadline_ms,
+          "effect evidence deadline",
+        );
+        const receiptExpiresAtMs = Math.min(
+          safeInteger(current.attempt.expires_ms, "lease expiry"),
+          evidenceDeadlineAtMs,
+        );
+        if (receiptExpiresAtMs <= nowMs) return conflict("lease-lost");
+        advanceBurnTip(tx, journal, proof.links);
+        const status =
+          effect.effect_kind === "launch"
+            ? "possibly-started"
+            : "possibly-sent";
+        tx.run(sql`UPDATE effect SET status=${status}, invocation=${invocationId}, consumed_ms=${nowMs}
+          WHERE p='work' AND reservation=${reservationId}`);
+        tx.run(
+          sql`UPDATE effect_recovery SET consume_anchor_seq=${proof.tip.seq} WHERE p='work' AND reservation=${reservationId}`,
+        );
+        tx.run(
+          sql`INSERT INTO spent_admission VALUES ('OP-EFF-02',${reservationId},${hostId},${id},${invocationId},${opId})`,
+        );
+        const value: AdmissionReceipt = Object.freeze({
+          instanceId,
+          reservationId,
+          invocationId,
+          effectKind: effect.effect_kind,
+          effectDigest: effect.digest,
+          hostId,
+          incarnation: boot,
+          authorityGeneration,
+          grantRevision,
+          admittedAtMs: nowMs,
+          receiptExpiresAtMs,
+          evidenceDeadlineAtMs,
+        });
+        return { ...changed, value };
+      });
+      if (result.ok) issuable.add(result.value);
+      return result;
+    },
+    /** Sign a reservation receipt while the grant that reserved it is current. */
+    async signReservation<T>(reservationId: string, emit: () => T) {
+      const holder = first<{
+        host_id: string;
+        boot: string;
+        grant_rev: bigint;
+      }>(
+        read,
+        sql`SELECT a.host_id,a.boot,r.grant_rev FROM effect AS e
+          JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+          JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+          WHERE e.p='work' AND e.reservation=${reservationId}`,
+      );
+      if (!holder) return failure("invalid-input");
+      return sign(emit, {
+        hostId: holder.host_id,
+        boot: holder.boot,
+        grantRevision: safeInteger(holder.grant_rev, "attempt grant", 1),
+      });
+    },
+    async signAdmission<T>(
+      receipt: AdmissionReceipt,
+      emit: (receipt: AdmissionReceipt) => T,
+    ) {
+      if (!issuable.delete(receipt)) return failure("duplicate-operation");
+      const signed = await sign(
+        () => {
+          const effect = storedEffect(read, receipt.reservationId);
+          if (
+            now() >= receipt.receiptExpiresAtMs ||
+            effect?.invocation !== receipt.invocationId ||
+            (effect.status !== "possibly-started" &&
+              effect.status !== "possibly-sent")
+          )
+            return failure("invalid-input");
+          return synchronousValue(emit.bind(undefined, receipt));
+        },
+        {
+          hostId: receipt.hostId,
+          boot: receipt.incarnation,
+          grantRevision: receipt.grantRevision,
+        },
+      );
+      return signed.ok ? signed.value : signed;
+    },
+  };
+}
+
+function effectTargetIsValid(
+  kind: EffectKind,
+  target: unknown,
+  digest: string,
+  workId: string,
+  attempt: number,
+  generation: number,
+): target is EffectTarget {
+  if (
+    typeof target !== "object" ||
+    target === null ||
+    !("bindingAuthorityGeneration" in target) ||
+    target.bindingAuthorityGeneration !== generation
+  )
+    return false;
+  return (
+    targetMatchesKind(kind, target as EffectTarget) &&
+    digest === canonicalDigest({ effectKind: kind, workId, attempt, target })
+  );
+}

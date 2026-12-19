@@ -63,10 +63,7 @@
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { resolve } from "node:path";
-import { LAUNCH_RECORD_ID } from "../../../shared/records/launch-claims.ts";
-import { readLaunch } from "../../../dispatch/lib/read-launch.ts";
-import { launchOf } from "../../../shared/launched-session.ts";
-import { fail, isDigits, runMain, sleep } from "./lib/cli.ts";
+import { fail, isDigits, runMain, sleep } from "../../../shared/drive/cli.ts";
 import {
   arm,
   type ArmInputs,
@@ -95,7 +92,7 @@ import {
   isArmDriveMode,
   ARM_DRIVE_MODES,
   reviewerEvidenceProblem,
-} from "./lib/overlay.ts";
+} from "../../../shared/drive/overlay.ts";
 import {
   chosenPassArgs,
   configuredCodexPassArgs,
@@ -110,7 +107,12 @@ import {
   PASS_RUNTIME,
   resolveModelValue,
 } from "./lib/pass-model.ts";
-import { git, gitIdentityEnv, run, tsArgv } from "./lib/proc.ts";
+import {
+  git,
+  gitIdentityEnv,
+  run,
+  tsArgv,
+} from "../../../shared/drive/proc.ts";
 import { runOrca } from "../../../shared/orca.ts";
 import {
   closePreviousTabs,
@@ -445,19 +447,6 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
-/** Only the dispatcher's recorded pickup hands its drive back. */
-function pickupRuntime(env: ArmInputs["env"]): boolean | string {
-  const id = launchOf(env);
-  if (id === null || !LAUNCH_RECORD_ID.test(id)) return false;
-  const found = readLaunch(id);
-  if (!found.ok) return found.failure.reason;
-  // A drive started beneath a supervised pickup is otherwise in that
-  // pickup's process group and is killed when the pickup exits.  Hand every
-  // dispatcher pickup (including OpenCode) to the dispatcher's separately
-  // supervised drive runtime instead.
-  return found.value?.action === "pickup";
-}
-
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const inputs = await readInputs(args);
@@ -471,23 +460,7 @@ async function main(): Promise<number> {
     pollMs: 1500,
     runTab: recordTab,
   };
-  const runtime = inputs.setting.value !== "print" && pickupRuntime(inputs.env);
-  if (typeof runtime === "string")
-    return answer({
-      report: failedReport(
-        inputs.request,
-        inputs.setting,
-        {
-          model: inputs.model,
-          passArgs: inputs.passArgs,
-          vendor: sessionVendor(inputs.env) ?? defaultHarness().name,
-          codexBypass: inputs.codexBypass === true,
-        },
-        runtime,
-      ),
-      exit: 1,
-    });
-  return answer(await arm({ ...inputs, processPickup: runtime }, deps));
+  return answer(await arm(inputs, deps));
 }
 
 if (import.meta.main) runMain("arm-drive.ts", main);

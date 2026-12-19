@@ -8,7 +8,7 @@ import {
   mergeRequiredChecks,
   protectionContexts,
   rulesetContexts,
-} from "../scripts/lib/ci-policy.ts";
+} from "../../../shared/drive/ci-policy.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
@@ -307,7 +307,7 @@ function run(
   env: Record<string, string | undefined>,
   args: string[],
   cwd?: string,
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const result = Bun.spawnSync(
     scriptArgv(CI_HOLD, ...args, "999", "--expect-head", HEAD),
     {
@@ -908,7 +908,7 @@ describe("CI policy configuration errors", () => {
 });
 
 describe("drive-state.ts set-verified without a hold label", () => {
-  function verify(env: Record<string, string | undefined>): number {
+  function verify(env: Record<string, string | undefined>): number | null {
     return Bun.spawnSync(
       scriptArgv(
         join(import.meta.dir, "..", "scripts", "drive-state.ts"),

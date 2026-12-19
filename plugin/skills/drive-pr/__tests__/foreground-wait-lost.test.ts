@@ -449,7 +449,7 @@ test(
       if (!fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
     }
     const result = Bun.spawnSync([native, ...args], {stdio:["ignore","inherit","inherit"]});
-    process.exit(result.exitCode);`,
+    process.exit(result.exitCode ?? 1);`,
     );
     const launched = spawnScript(
       {

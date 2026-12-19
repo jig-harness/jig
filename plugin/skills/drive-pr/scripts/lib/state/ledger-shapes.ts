@@ -1,5 +1,5 @@
 /** The ledger's JSON fields, shared by its reader and the stable marker schema. */
-import { OUTCOMES } from "../outcome.ts";
+import { OUTCOMES } from "../../../../../shared/drive/outcome.ts";
 import { type Infer, matches, s } from "../../../../../shared/shapes.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 import { AUTONOMY_LEVELS } from "../../../../../shared/autonomy-values.ts";
@@ -50,6 +50,11 @@ export const LEDGER_DRIVER_SHAPE = s.object({
   recoveryVersion: s.optional(s.literal(1)),
   started: s.optional(text),
   position: s.optional(count),
+  // Published unrestricted, as the stable ledger accepted unknown keys before
+  // these fields existed; their readers check them: the driver's beat
+  // (`../ledger-window.ts`), and why a driver that ended kept its locks.
+  beatSeconds: s.optional(s.unknown()),
+  retained: s.optional(s.unknown()),
 });
 
 export const LEDGER_CLAIM_REF_SHAPE = s.object({

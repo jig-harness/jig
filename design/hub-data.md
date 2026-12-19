@@ -7,8 +7,8 @@ checks helped and what the work cost.
 
 This chapter of the [hosted hub proposal](hosted-hub.md) describes the
 live dashboard and the evidence behind comparisons. Today the
-[hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) already keeps source facts, but its
-[dashboard reader](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/feed-world-load.ts) looks up
+[hub](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) already keeps source facts, but its
+[dashboard reader](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/feed-world-load.ts) looks up
 targets named in host reports. The proposed page starts with the sources.
 
 ## The live inventory
@@ -115,7 +115,7 @@ parts are measured independently.
 | Question | Measurement |
 | --- | --- |
 | Where did time go? | Plot active intervals and waits for checks, capacity and people on separate tracks. Count concurrent slot hours separately from elapsed time. Clip waits to the window and flag open ends. Report outstanding age, arrivals, completions and observation gaps. |
-| What did it cost? | Report [pass usage](../plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](../plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
+| What did it cost? | Report [pass usage](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
 | What did verification buy? | Show runs, retries, independently confirmed findings by severity, false alarms, unresolved claims, reverts and defects confirmed after merge with their observation window. A resolved thread establishes disposition alone. |
 
 Follow [M11](../modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding)
@@ -327,7 +327,7 @@ rival publishers needs a unique claim on the real source branch.
 Cover retention, aggregation, archive and deletion, isolation under
 concurrency, migrations, backup and restore.
 
-Keep the [storage port](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts) shaped around
+Keep the [storage port](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts) shaped around
 operations such as claiming work or consuming a reservation. The core
 asks for the whole decision. Each adapter owns its [Drizzle](../GLOSSARY.md#drizzle)
 [table declarations](https://orm.drizzle.team/docs/sql-schema-declaration),

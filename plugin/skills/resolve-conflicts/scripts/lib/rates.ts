@@ -1,9 +1,8 @@
 /**
  * The conflict rates (`merge-conflict-rates/v1`): for each path, how many
  * merged pull requests of a window changed it, and how many of those met a
- * conflict before they merged. The dispatcher's admission reads them
- * (`dispatch/lib/conflict-rates.ts`) as the chance that a change to a path
- * costs a round of conflict resolution.
+ * conflict before they merged: the chance that a change to a path costs a
+ * round of conflict resolution.
  *
  * A merged pull request is one entry of the forge's cohort (`cohort.ts`),
  * with the files it changed: the forge's list of them, and the files of each
@@ -31,7 +30,7 @@ import {
   directlyConflicted,
   historyConflicted,
   replayComplete,
-} from "../../../drive-pr/scripts/lib/fractal-conflicts.ts";
+} from "../../../../shared/drive/conflict-evidence.ts";
 import type { CohortListing, CohortPr } from "./cohort.ts";
 import type { Range } from "./report.ts";
 

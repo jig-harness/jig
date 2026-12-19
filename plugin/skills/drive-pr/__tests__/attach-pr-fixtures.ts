@@ -24,7 +24,7 @@ import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import { lockNameOfTreeKey } from "../scripts/lib/state/store.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { copyAttachClone } from "./scratch-repo-templates.ts";
+import { copyAttachClone } from "../../../shared/__tests__/scratch-repo-templates.ts";
 import { putLock, readState } from "./state-rows.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -109,7 +109,7 @@ process.exit(1);
 `;
 
 export interface Ran {
-  exitCode: number;
+  exitCode: number | null;
   stdout: string;
   stderr: string;
 }
@@ -193,7 +193,7 @@ if (args.includes("get-url") && child.exitCode === 0) {
 }
 process.stdout.write(output);
 process.stderr.write(child.stderr);
-process.exit(child.exitCode);
+process.exit(child.exitCode ?? 1);
 `,
       posix: `#!/bin/sh
 for a in "$@"; do

@@ -2,13 +2,17 @@
 import { readOverlay } from "../../../shared/consumer.ts";
 import { ciRepairPolicySource } from "../../../shared/ci-repair-policy.ts";
 import { runtimeModel } from "../../../shared/model-families.ts";
-import { oneOf, RoutingError, runtimeKey } from "./lib/routing-fields.ts";
+import {
+  oneOf,
+  RoutingError,
+  runtimeKey,
+} from "../../../shared/pickup/routing-fields.ts";
 import {
   STAGES,
   SUBAGENT_ROLES,
   subagentModelCell,
   workBatchModelCell,
-} from "./lib/routing.ts";
+} from "../../../shared/pickup/routing.ts";
 
 /**
  * The configuration a role is resolved from. The `ci_repair` role is

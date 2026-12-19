@@ -29,7 +29,7 @@ import { swallow } from "../../../shared/errors.ts";
 import { layeredConfig } from "../../../shared/consumer.ts";
 import { run, type RunOptions, type RunResult } from "../../../shared/proc.ts";
 import { withoutTracePropagation } from "../../../shared/trace.ts";
-import { readCatalogFile } from "../../change-areas/scripts/lib/catalog.ts";
+import { readCatalogFile } from "../../../shared/change-areas/catalog.ts";
 import {
   changedPaths,
   DEFAULT_EXCLUDED_DIFF_PATTERNS,
@@ -40,8 +40,14 @@ import {
   requireExisting,
 } from "./effective-diff.ts";
 import { instructionFiles, lensBrief } from "./lens-brief.ts";
-import { parseLens, realInside } from "./lens-file.ts";
-import { renderSelection, type Selection } from "./lens-selection.ts";
+import {
+  parseLens,
+  realInside,
+} from "../../../shared/review-lenses/lens-file.ts";
+import {
+  renderSelection,
+  type Selection,
+} from "../../../shared/review-lenses/lens-selection.ts";
 
 class ReviewError extends Error {
   override name = "ReviewError";

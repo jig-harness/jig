@@ -8,8 +8,8 @@ import {
   type Gh,
   github,
   type Hosting,
-} from "../scripts/hosting.ts";
-import { ConfigurationError } from "../scripts/errors.ts";
+} from "../../../shared/changelog/hosting.ts";
+import { ConfigurationError } from "../../../shared/changelog/errors.ts";
 import { runStatus } from "../scripts/status.ts";
 import {
   judgeCheck,

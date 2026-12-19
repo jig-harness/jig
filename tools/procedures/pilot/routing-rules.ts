@@ -21,15 +21,16 @@ import type { History } from "../history.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const RESOLVER = "plugin/skills/change-areas/scripts/lib";
+const CATALOG_LIB = "plugin/shared/change-areas";
 
 /** The files that decide which tests a change selects, and the code they import. */
 export const RULE_FILES = [
   "scripts/area-validation.ts",
   "scripts/change-areas.ts",
   "scripts/test-reach.ts",
-  `${RESOLVER}/catalog.ts`,
+  `${CATALOG_LIB}/catalog.ts`,
   `${RESOLVER}/emit.ts`,
-  `${RESOLVER}/resolve.ts`,
+  `${CATALOG_LIB}/resolve.ts`,
   "plugin/shared/glob.ts",
   "lib/bounded-shell.ts",
   "lib/cli.ts",
@@ -63,12 +64,12 @@ export interface Edition {
 /** The editions known to select alike. A file edited since then is not here, and has to be read before it is added. */
 export const ALIKE: readonly Edition[] = [
   {
-    path: `${RESOLVER}/catalog.ts`,
+    path: `${CATALOG_LIB}/catalog.ts`,
     sha256: "96626f8db63779ecb4e6661583ddfc69b977118e1752bbdff018194e62ae4507",
     why: "knows no `parallel` field on a generator, which only its runner reads",
   },
   {
-    path: `${RESOLVER}/catalog.ts`,
+    path: `${CATALOG_LIB}/catalog.ts`,
     sha256: "2ac1e543e25c7ed82b2f3f8c614c65101a85f7bf8fca3986d27730acc951ab63",
     why: "accepts `parallel` on a generator, and no selection reads it",
   },

@@ -6,9 +6,9 @@ import { ledgerFromState, parseLedger } from "../scripts/lib/state/ledger.ts";
 import {
   fakeForge,
   forgeComment,
-  ledgerBody,
   SCRIPTS,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 test("ledger redaction publishes the stored digest unchanged", () => {
   const s = freshState(12);
@@ -102,6 +102,6 @@ test("rearm refuses both sides of a lagging publication and accepts matching bou
     if (lag) {
       expect(stderr).toContain("the ledger has not yet caught up");
       expect(stderr).not.toContain("would unpark");
-    } else expect(stderr).toContain("would unpark 1 settled item");
+    } else expect(stderr).toContain("would unpark 1 answered item");
   }
 });

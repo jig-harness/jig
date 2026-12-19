@@ -33,7 +33,8 @@ dispatch:
   # `jig:converged`, `jig:parked`, `jig:stale`, `jig:held`, `jig:followed-up`), and a
   # person's commands: `jig:drive` arms a drive on a pull request with
   # no ledger, `jig:hold` keeps every stage off one. The host's
-  # `jig install dispatch --repo <clone> --yes` creates the labels.
+  # `jig install dispatch --repo <clone> --yes`, with `main`'s release,
+  # creates the labels.
   labels:
     enabled: true
   # Drive the maintainers' own recent pull requests (updated within a week,
@@ -183,7 +184,6 @@ do_item:
       "area:gates": gates
       "area:tools": tools
       "area:website": website
-      "area:dispatch": dispatch
       "area:gc": gc
       "area:tracker": tracker
       "area:audit": audit
@@ -198,8 +198,16 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
-  # One pull request per change against main; a person merges.
+  # One pull request per change, with main as the default base. A person merges.
   stacking: none
+  # The hosted-hub program's items branch from and open against its
+  # integration branch; every other item lands on main. Both branches carry
+  # this rule: the dispatcher reads main's copy, and a pickup reads the copy in
+  # its own worktree, which may be cut from `hub-1.0`. Pickup refuses while the
+  # remote lacks the branch.
+  base_rules:
+    - when: { labels: ["program:hub-1.0"] }
+      base: hub-1.0
 drive:
   # Rounds a drive may spend before it stops unconverged. Late rounds on
   # Jig's pull requests mostly rework wording and prose; the structural-churn

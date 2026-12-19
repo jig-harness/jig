@@ -6,7 +6,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { dispatchJobSpec, localJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
 import { describeSchedule, installedSchedule, nextRun } from "../job-status.ts";
 import type { JobSpec } from "../job-spec.ts";
@@ -14,6 +13,21 @@ import { intervalSeconds } from "../schedule-forms.ts";
 import { jobFiles, type Scheduler } from "../scheduler.ts";
 
 const SCHEDULERS: Scheduler[] = ["systemd", "launchd", "cron"];
+
+/** A job that runs every `everyMinutes` minutes. */
+const everyMinutes = (minutes: number): JobSpec => ({
+  ...gcJobSpec(),
+  name: "jig-timed",
+  label: "dev.jig.timed",
+  args: ["timed"],
+  schedule: { everyMinutes: minutes },
+});
+
+/** A job that runs every `seconds` seconds. */
+const everySeconds = (seconds: number): JobSpec => ({
+  ...everyMinutes(1),
+  schedule: { everySeconds: seconds },
+});
 
 /** The file of the job that holds its schedule, as the scheduler keeps it. */
 function scheduleText(scheduler: Scheduler, spec: JobSpec): string {
@@ -36,9 +50,9 @@ test.each(SCHEDULERS)(
       gcJobSpec(4),
       gcJobSpec(0),
       gcJobSpec(23),
-      dispatchJobSpec(5),
-      dispatchJobSpec(30),
-      dispatchJobSpec(120),
+      everyMinutes(5),
+      everyMinutes(30),
+      everyMinutes(120),
     ])
       expect([
         spec.schedule,
@@ -56,7 +70,7 @@ test.each(SCHEDULERS)(
       [90, 2],
       [420, 10],
     ] as const) {
-      const spec = localJobSpec(seconds);
+      const spec = everySeconds(seconds);
       const text = scheduleText(scheduler, spec);
       const read = installedSchedule(scheduler, text);
       // launchd keeps seconds alone, so a whole number of minutes reads back as minutes.

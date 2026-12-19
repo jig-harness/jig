@@ -6,7 +6,10 @@
  */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { byCodeUnit, realInside } from "./lens-file.ts";
+import {
+  byCodeUnit,
+  realInside,
+} from "../../../shared/review-lenses/lens-file.ts";
 
 export interface BriefInput {
   /** `id@version`, as every finding names its lens. */

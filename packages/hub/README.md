@@ -1,4 +1,66 @@
-# Independent Hub recovery log
+# Hosted Hub
+
+A webhook must never reach a host operation, even when a proxy forwards it
+to the wrong socket. The Hub binds a separate server for each audience and
+selects routes from the [protocol bindings](../protocol/src/bindings/).
+The existing plugin remains the production writer.
+
+## Starting the server
+
+Import `startHub` from `@jig/hub/server` in the workspace or from the
+installed `main.js`. Importing the module opens no sockets. The caller
+supplies the addresses, [Hub instance](../../GLOSSARY.md#hub-instance),
+signing key, authentication adapters and operation handlers. Before calling
+it, the supervisor must measure the installed package independently of the
+approved package digest, supply the digest of the verified release manifest,
+read the database schema version and verify the local and external recovery
+checkpoints and quarantine status. Startup compares that evidence before
+binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
+with a running server in `value` on success or a `failure` with `code` and
+`reason`. A bind failure closes every listener opened during that startup.
+Stop the instance before changing its
+[recovery epoch](../../GLOSSARY.md#recovery-epoch).
+
+Keep the host socket behind an ingress that preserves the signed authority,
+path and query and rejects duplicate security fields before combining them.
+See the [adapter trial](../../design/hub-stack/application/README.md#can-the-server-see-the-original-request-target)
+and [wire protocol](../../design/hub-protocol/README.md). The host credential
+adapter must use the active enrollment records. Its nonce store must claim
+each nonce atomically and retain it across restarts through the end of the
+accepted time window. Use a separate webhook verifier for source signatures
+over the original bytes.
+
+The feed listener accepts browser traffic through a trusted front in
+`front` and `both` modes. In `hub` and `both` modes the auth listener
+serves browser sessions. Supply the public dashboard origin and a
+viewer-specific [CSRF](../../GLOSSARY.md#csrf) token for browser writes.
+
+A request has one deadline across body reading, authentication, rate checks
+and operation handling. Adapters and handlers must honor the cancellation
+signal and finish promptly on cancellation. Their slots remain occupied
+until they settle, so a timed-out operation cannot silently double the
+work in flight. Under pressure the listener can cancel the oldest incomplete
+upload to accept another request on the same lane. This applies before
+authentication, so an unauthenticated upload can displace another in-flight
+upload, including one that would authenticate. Upload and authentication
+slots keep fixed per-lane limits; the `lanes` option sets the capacities
+of the authenticated execution lanes and their `retryMs` delay. Call `stop()`
+on the running handle to close the listeners and check its outcome.
+
+The `/v1/epoch` and `/v1/join` challenge quotas count the socket's peer
+address, which is also the `remoteAddress` a rate-limit adapter receives.
+Behind an ingress every client shares that address, so one caller can
+exhaust the shared quota and a window's cap of 1,024 addresses can refuse
+a new address. Give clients that need separate budgets their own peer
+addresses.
+
+Startup validation and request guards use private control-flow errors, which
+their service boundaries convert to failure values. The HTTP adapter turns a
+dispatch failure into a coded reply and signs it on the host listener. Supply
+`onDefect` to receive original exceptions for private operator diagnostics.
+Request diagnostics carry the same trace ID as the coded reply.
+
+## Independent Hub recovery log
 
 A restored Hub database can be missing decisions that were already made.
 The [recovery log](../../design/hub-storage/README.md#restore-and-transfer)
@@ -41,6 +103,88 @@ individual entry are subject to the adapter's configurable `maxTailBytes`
 budget, 64 MiB by default. A read that exceeds it returns
 `tail-limit-exceeded`. Increase the budget for larger recoveries.
 
+## Opening recovered storage
+
+Use `recoverHubStorage` from `@jig/hub/storage` with the provisioned SQLite
+path, the pinned instance identity, the independent log and the operator's
+expected fence. Opening advances the fence before inspecting the log. It
+checks the local operation and digest against every retained partition head,
+then replays missing decisions in their original order under one SQLite writer
+lock. A restore also advances the epoch and records the quarantine deadline.
+The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
+before reopening admissions.
+
+The database must be newly provisioned and migrated, with every partition at
+sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
+decisions written through `openHubStorage` or the viewer work request store.
+It refuses a database that holds any, and a schema migration does not convert
+them.
+
+Use the `reconcile` reason after a crash, a lost append reply or a failed
+commit. Such a database misses at most one decision and carries the anchor's
+current recovery epoch. An older copy that misses more, or that carries an
+earlier epoch, returns `restore-required`. So does a database whose restore
+stopped before its local commit. Open each of them with the `restore` reason,
+which advances the epoch and starts a new quarantine.
+
+Always use `restore` for a database that came from a backup. Recovery cannot
+tell a copy from the current epoch that misses at most one decision from a
+crashed database. It still fences the earlier coordinator and replays to the
+verified head, so no admission or purge is lost, but it starts no quarantine.
+
+Each decision records the original row values and the exact durable changes.
+The writer appends that versioned transition, waits for confirmation and commits
+the changes, replay records and partition head together. A lost append reply
+or failed commit pauses decisions and signatures. Obtain a new confirmed fence
+and recover before serving again. An SQLite adapter opened with `openHubStorage`
+refuses writes once independent authority has been established on its database,
+and so does the viewer work request store, whose log entries this recovery does
+not replay.
+
+Decisions and signatures in one process take the writer in arrival order. Each
+decision reads the Hub clock from the `now` option after it takes the writer,
+so an offer, lease, reservation or grant that expired during the wait is
+refused. The request time its caller supplied is kept only as the time of
+receipt. The signing boundary checks the clock again, and for a claim,
+reservation or admission also the grant. Contention with another process
+returns `busy` before any append.
+
+Call `claimWork` with the authenticated host, the logical request and the lease
+identity selected for a new claim. An authorized replay returns the original
+live receipt before checking offer freshness. `consumeEffect` records the
+reservation, request and invocation as spent and returns a receipt only for
+the original decision. Pass the recovered storage as `startHub`'s `authority`
+to sign host replies under the live fence. Use the original admission payload
+object in `effect.admitted` so the signing boundary can spend its one reply
+right. At most eight refusals wait to be signed. Further ones are sent
+unsigned, so unauthenticated traffic cannot fill the queue that decisions share.
+The request adapter supplies the verified principal, enrollment key,
+source binding and canonical exclusive targets for each storage call.
+
+`burnTip` and `reconcileLocalBurn` use the original host and incarnation's
+retained hash chain. The host's current incarnation may settle or escalate an
+effect that an earlier one consumed. After a valid proof is overtaken, the reply includes the
+live tip and the host may re-sign once with a fresh request key. Use
+`escalateEffect` when the proof exceeds the chain limit. An escalated effect
+retains its settlement lock.
+
+`recordEffectEvidence` stores sensitive bytes in the independent anchor.
+SQLite and the replay log retain a digest and the minimum settlement records.
+`purgeEffectEvidence` commits a monotonic deletion marker with the removal of
+covered bytes. Recovery loads those markers before serving and preserves
+unresolved reservations and their locks. Retain the independent markers
+through the lifetime of every recoverable copy.
+
+The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
+SQLite commit failures, terminates a writer after confirmed append, and
+checks independent fencing, signatures and backup restore. The
+[admission suite](../../tools/design/hub-storage-admission.test.ts) covers
+concurrent decisions, host restarts and burn escalation. The
+[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
+admission and lost replies against the checked vectors. The
+[Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
+access and recovery using generated counterexamples.
+
 ## PostgreSQL setup
 
 Use a dedicated database per trust boundary. Keep its credentials, storage
@@ -77,10 +221,14 @@ administrator.
 ```sql
 GRANT USAGE ON SCHEMA public TO hub_writer, recovery_operator;
 GRANT SELECT ON public.coordinator, public.anchor_head,
-  public.recovery_entry, public.recovery_payload TO hub_writer;
+  public.recovery_entry, public.recovery_payload, public.recovery_evidence,
+  public.purge_marker TO hub_writer;
 GRANT EXECUTE ON FUNCTION
   public.recovery_store_payload(text, bigint, bigint, text, bytea),
-  public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text)
+  public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text),
+  public.recovery_hold_fence(text, bigint, bigint),
+  public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
+  public.recovery_purge_evidence(text, bigint, bigint, text, bigint)
   TO hub_writer;
 
 GRANT SELECT ON public.coordinator TO recovery_operator;
@@ -99,3 +247,43 @@ A missing head pauses recovery.
 separate writer and local anchor processes with a disposable anchor
 database. It exercises the port across process crashes, fence advances,
 concurrent appends and damaged recovery evidence.
+
+## Private viewer ingress
+
+The Hub package exports `createPrivateViewerFeed` for the private HTTPS
+viewer listener. Mount the returned request handler on that ingress with a
+connection timeout that allows the 30-second viewer poll. It serves the
+[harness command line](../harness/README.md) on the generated feed routes
+and private Model Context Protocol tools on `POST /mcp`. MCP discovery
+advertises only the generated tool arguments that the caller can use.
+Calls return the same versioned result as the feed routes. MCP uses
+stateless JSON responses over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+Provide the live `ViewerProjection` and `ViewerTokenDirectory` for the
+instance. The projection applies repository and fleet visibility before
+paging, filtering or counting. It authenticates and expires feed cursors
+using the effective scope in each request. The directory indexes hashed
+viewer credentials, projects live membership at the intersection of token
+scope and grant and signals withdrawals to held feed requests. Its `find`
+and `read` operations take an `AbortSignal`. Supply an
+instance-specific HMAC-SHA-256 key for token metadata paging. The optional
+browser token session callback belongs on the trusted browser listener and
+verifies both Origin and the session's anti-forgery token for writes.
+Serve `/mcp` on the bearer-only private ingress.
+The optional `onDefect` callback receives a trace ID and an exception category
+for failures at the viewer boundary, including late failures from abandoned
+work that settle after the response deadline.
+
+Use `createSqliteViewerWorkStore` with a migrated database that
+`recoverHubStorage` has not opened, because the store refuses one
+that it has. Give it the independent recovery log and the shared
+directory-then-work writer coordinator. Supply the work state lookup and a
+local apply function that updates control state, invalidates affected offers
+and schedules evaluation in the same SQLite transaction. The store appends the accepted decision to
+the independent log before committing that work state and its replay
+receipt. A lost or ambiguous append closes admission until fenced recovery.
+The recovery coordinator can apply verified viewer decisions using
+`applyRecoveredViewerRequest`. The browser's shared viewer operations can
+use the same store to replay the same receipt across clients.
+Use `onDiagnostic` to capture a work transaction phase and safe storage or
+recovery code.

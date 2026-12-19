@@ -46,11 +46,12 @@ checks the same rules over each step. Source invalidation,
 coordinator fence token, client recovery epochs, the other restore-open
 conditions and idempotent retries remain outside it; invocation
 identifiers are assumed fresh and each recorded step is a first attempt.
-The [Linux job](../.github/workflows/gates.yml) checks
-proofs and fresh examples when the formal area is selected. The
-[Quint](../GLOSSARY.md#quint) check for delegated merge runs through
-[the checker script](../tools/formal/check-quint.sh), a separate step outside
-that job. Contributors can replay the drive lease examples with
+On a pull request, the [Linux job](../.github/workflows/gates.yml) checks
+proofs and fresh examples when the change touches an input in the catalog's
+`formal-proofs` area or changes the catalog itself. Pushes run the proof job
+as part of the full gate set. CI hold and mirror runs skip this job.
+The [Quint](../GLOSSARY.md#quint) check for delegated merge uses the
+[standalone checker](../tools/formal/check-quint.sh). Contributors can replay the drive lease examples with
 `bun test ./tools/formal/` without installing the proof tools.
 
 Keep the [existing gates](../CONTRIBUTING.md#quality-gates). In continuous
@@ -85,7 +86,10 @@ The same holds for tests of the contract itself. The
 by hand from the protocol and workflow documents, not generated. Each
 states the request, caller, expected reply, state change and forbidden
 effects, and the suite shows that a deliberately changed grant, field
-type, refusal or transaction outcome fails its matching case.
+type, refusal or transaction outcome fails its matching case. The
+[test-only controller inventory](hub-controllers/README.md) maps every
+operation to its boundary, owner, batch and evidence, and exercises each Hub
+call signature on a skeleton that refuses fixture handlers in production.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
@@ -249,7 +253,7 @@ check them against fresh model output in CI.
 
 ### Checking storage adapters
 
-Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
+Extend the [storage contract tests](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage/__tests__/contract.ts)
 with the same inputs, races and failure points on each real engine.
 Replay the same model traces against each adapter and compare allowed
 outcomes, durable records, externally visible effects and refusals.
@@ -394,14 +398,3 @@ Still to come are the real packages, the workflow inventory, the `prove`
 task, release verification, signing and publication,
 and the nightly measurements of missed tasks, cold and warm times and
 the slowest chain.
-
-## Review
-
-On 2026-12-16 independent Codex reviewers examined proof and replay,
-the build checks and cutover comparisons at
-`ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
-On 2026-12-16 an independent Codex reviewer examined the storage and
-instance isolation checks at
-`47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.
-On 2026-12-17 an independent Codex reviewer examined the evidence replay
-and admission checks at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.

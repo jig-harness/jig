@@ -8,7 +8,7 @@ import {
   type InProcessScriptOptions,
   runScriptInProcess,
 } from "./in-process-runner.ts";
-import type { RunResult } from "./proc.ts";
+import type { RunResult } from "../../../../shared/drive/proc.ts";
 
 const DRIVE_STATUS_PATH = resolve(
   join(import.meta.dir, "..", "drive-status.ts"),

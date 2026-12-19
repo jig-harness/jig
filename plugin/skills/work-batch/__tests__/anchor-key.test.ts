@@ -7,10 +7,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  numberKeys,
-  teamKeys,
-} from "../../do-item/scripts/lib/tracker/keys.ts";
+import { numberKeys, teamKeys } from "../../../shared/tracker/keys.ts";
 import { run } from "../scripts/candidates.ts";
 import { anchorIssueKey } from "../scripts/lib/anchor-key.ts";
 import { catalog, fakeTracker, issue, policy } from "./helpers.ts";

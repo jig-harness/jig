@@ -8,8 +8,11 @@
  * does). Every command runs as a child with that home, so no test reaches
  * the real scheduler, the real `~/.local/bin` or the real machine files.
  * `runJob` runs an installed job's own command with its own environment, as
- * the scheduler starts it.
+ * the scheduler starts it. A machine's root is removed when its test ends:
+ * each holds several copies of the plugin, and a file's worth of them takes
+ * longer to remove at once than a teardown hook may run.
  */
+import { onTestFinished } from "bun:test";
 import {
   cpSync,
   existsSync,
@@ -17,6 +20,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +40,29 @@ export const SCHEDULERS =
     ? (["systemd", "cron"] as const)
     : (["launchd"] as const);
 export type Variant = (typeof SCHEDULERS)[number];
+
+/** How long the git commands that set a machine up may take together. */
+const SETUP_TIMEOUT = 60_000;
+/** How long one `jig` command may take. */
+const JIG_TIMEOUT = 60_000;
+/** How long one run of an installed job may take: it can upgrade first. */
+const JOB_TIMEOUT = 120_000;
+/** How long removing one machine's root may take. */
+const REMOVAL_TIMEOUT = 120_000;
+
+/**
+ * The time limit of a test that sets up one machine and runs `jigs` commands
+ * on it: what its children may take together, so a loaded host never ends the
+ * test while a child is still within its own limit.
+ */
+export const jigTestTimeout = (jigs: number): number =>
+  SETUP_TIMEOUT + jigs * JIG_TIMEOUT;
+
+/** Removes a machine's root, and fails its test when anything is left. */
+function removeMachine(root: string): void {
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  if (existsSync(root)) throw new Error(`${root} outlived its test`);
+}
 
 /** A scheduler fake: each job's state is a file under `state`. */
 function schedulerFake(name: string, state: string, units: string): string {
@@ -105,20 +132,20 @@ export interface Machine {
   agentState(change: (state: AgentState) => void): void;
   /** Each agent tool command run so far, as `<tool> <arguments>`. */
   agentCalls(): string[];
-  /** Whether the scheduler holds the job named `name` (`jig-gc`, `jig-dispatch`). */
+  /** Whether the scheduler holds the job named `name` (`jig-gc`). */
   hasJob(name: string): boolean;
   /** The text that holds the job's command: its systemd service, its launchd job or its crontab line. */
   jobText(name: string): string;
-  /** Writes the dispatcher's machine file, the opt-in its install needs. */
-  writeDispatchFile(): void;
   /** Runs the installed job `name` as its scheduler starts it: its own command and environment; `env` adds to them. */
   runJob(name: string, env?: NodeJS.ProcessEnv): Run;
   /** Starts the installed job `name` as `runJob` runs it, resolving when it ends, so two can run at once. */
   startJob(name: string, env?: NodeJS.ProcessEnv): Promise<Run>;
 }
 
+/** A fresh machine for the running test, removed when that test ends. */
 export function machine(variant: Variant): Machine {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "jig-lifecycle-")));
+  onTestFinished(() => removeMachine(root), REMOVAL_TIMEOUT);
   const home = join(root, "home");
   const repo = join(root, "repo");
   const state = join(root, "scheduler");
@@ -148,13 +175,14 @@ export function machine(variant: Variant): Machine {
     JIG_LAUNCHER_ROLE: undefined,
     JIG_SCHEDULED_UPGRADE: undefined,
   };
+  const setupEnds = performance.now() + SETUP_TIMEOUT;
   const git = (args: string[], cwd = repo) => {
     const result = Bun.spawnSync(["git", ...args], {
       cwd,
       env,
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 30000,
+      timeout: Math.max(1, Math.ceil(setupEnds - performance.now())),
     });
     expectSpawnExit(result, 0, `git ${args.join(" ")}`);
   };
@@ -250,7 +278,7 @@ export function machine(variant: Variant): Machine {
           env: { ...env, ...extra },
           stdout: "pipe",
           stderr: "pipe",
-          timeout: 60000,
+          timeout: JIG_TIMEOUT,
         },
       ),
     movePlugin: (directory) =>
@@ -291,7 +319,7 @@ export function machine(variant: Variant): Machine {
         env: { ...jobEnv, ...extra },
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 120000,
+        timeout: JOB_TIMEOUT,
       });
     },
     startJob: async (name, extra = {}) => {
@@ -301,7 +329,7 @@ export function machine(variant: Variant): Machine {
         env: { ...jobEnv, ...extra },
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 120000,
+        timeout: JOB_TIMEOUT,
       });
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(child.stdout).arrayBuffer(),
@@ -313,25 +341,6 @@ export function machine(variant: Variant): Machine {
         stdout: Buffer.from(stdout),
         stderr: Buffer.from(stderr),
       };
-    },
-    writeDispatchFile: () => {
-      const config = join(root, "config-a");
-      mkdirSync(config, { recursive: true });
-      mkdirSync(join(home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(home, ".jig", "dispatch.yaml"),
-        dump({
-          repositories: [{ path: repo, stages: ["rearm"] }],
-          accounts: [
-            {
-              name: "a",
-              vendor: "claude",
-              config_dir: config,
-              identity: "a@example.com",
-            },
-          ],
-        }),
-      );
     },
   };
 }

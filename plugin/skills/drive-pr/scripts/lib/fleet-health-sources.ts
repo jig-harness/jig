@@ -20,21 +20,21 @@ import {
   parseIssueRefs,
   type WindowSpec,
 } from "./fleet-health.ts";
-import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
-import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
+import { trackerConfigFrom } from "../../../../shared/tracker/config.ts";
 import type {
   IssueComments,
   Tracker,
-} from "../../../do-item/scripts/lib/tracker/port.ts";
+} from "../../../../shared/tracker/port.ts";
 import { consumerRoot, layeredConfig } from "../../../../shared/consumer.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
   loadCatalogFile,
-} from "./change-areas-catalog.ts";
+} from "../../../../shared/change-areas/change-areas-catalog.ts";
 import type { FleetHealthConfig } from "./fleet-health-config.ts";
 import { BudgetError, type RestSpendGate } from "./fleet-health-budget.ts";
-import { ghCall as realGhCall } from "./proc.ts";
+import { ghCall as realGhCall } from "../../../../shared/drive/proc.ts";
 import { pageRows, type RestGet, restGet } from "./fleet-health-reads.ts";
 
 /** The `gh` chokepoint; injectable so the paging and budget logic are testable without a network. */

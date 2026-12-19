@@ -26,14 +26,15 @@ Without such a runner, ask as in [Asking the user](../SKILL.md#asking-the-user).
 
 ## Dispatched passes
 
-`jig dispatch` starts this skill as a headless pass for an item assigned to
+`jig dispatch` (which runs from `main`'s release until the hosted hub's cutover) starts this skill as a headless pass for an item assigned to
 the factory identity, or an unassigned one from the repository's ready pool
 (`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
 the line `route: rules`, with nobody at the keyboard and nobody to answer while
 it runs. Its prompt says so, and the launch details at its end name the item
-as `Target item: <KEY>`, which is this pass's argument to the skill. It also
-names the `jig dispatch result` commands that record how the pass ended and
-the `jig dispatch report` command for its closing report. In such a pass:
+as `Target item: <KEY>`, which is this pass's argument to the skill. On
+`main`'s release, it also names the `jig dispatch result` commands that record
+how the pass ended and the `jig dispatch report` command for its closing
+report. In such a pass:
 
 - **The route reaches the implementer, not this session**: forward it as
   [claim-and-delegation.md](claim-and-delegation.md#agent-scouts-guidance-gates-and-route-derivation)
@@ -67,11 +68,10 @@ the `jig dispatch report` command for its closing report. In such a pass:
   how far the claim got (nothing written, assigned, or moved to its working
   state), and the tracker refuses every request until the reset, so do not
   re-read the item or finish the transition by hand: the claim run again
-  after the reset repeats every start check (sole assignee, holds,
-  blockers, ancestry, `claim_from`) before it writes. An inherited claim
-  that stopped after it assigned the item, or after it moved it, is refused
-  by those checks on the re-run (the item is no longer unassigned, or no
-  longer in `claim_from`): that refusal is a stop for a person, recorded as
+  after the reset repeats every start check (assignee, state, blockers,
+  `claim_from`) before it writes. A claim that stopped after it moved the
+  item is refused by those checks on the re-run (the item is already in
+  progress): that refusal is a stop for a person, recorded as
   `failed`, because no step here finishes a partial claim. After a successful
   claim the item is this pass's: wait for the reset where the deadline
   allows, else record `failed` as for any other stop.
@@ -220,11 +220,6 @@ the `jig dispatch report` command for its closing report. In such a pass:
   the tree's edits that belong to the item, push the branch, then go on
   from where the work stands (validation, the pre-PR review, the pull
   request and its drive) and record how it ended.
-- **The process dispatcher starts a pickup's first drive.** When the arm
-  script answers `owed`, record `done --pr <number>` and give the line the
-  next step in the closing report. The dispatcher reads that handoff after
-  the pickup ends and admits the first drive through its own account and
-  launch checks.
 - **A drive the pass cannot arm is handed off, not dropped.** When the arm
   script answers `spawn`, the pass cannot start the drive itself and
   first checks `drives.ts` for one on this pull request. With none, it
@@ -240,8 +235,8 @@ the `jig dispatch report` command for its closing report. In such a pass:
   gives (what the run concluded, the next step and who takes it, the
   question and its framed decision when a person must decide, why it fell
   short when it did, and references as evidence, never contents), to a
-  file, and record it with the `jig dispatch report` command the prompt
-  names. When the command refuses the report, fix what it names and run it
+  file, and record it with the `jig dispatch report` command (on `main`'s
+  release) the prompt names. When the command refuses the report, fix what it names and run it
   again; the last report it takes stands, and it never changes the result.
 
 ## Scripts reference

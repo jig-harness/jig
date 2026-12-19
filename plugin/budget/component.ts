@@ -18,7 +18,7 @@ import { currentMs, isoFromMs } from "../shared/time.ts";
 import {
   appTokenDir,
   cachedAppCredentials,
-} from "../skills/do-item/scripts/lib/tracker/linear-app-token.ts";
+} from "../shared/tracker/linear-app-token.ts";
 import { type BudgetArguments, budgetCommand } from "./command.ts";
 import {
   type ProviderAccountSpend,

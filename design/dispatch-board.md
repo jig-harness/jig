@@ -577,7 +577,7 @@ some of it. So the board keeps its own words and the records' apart:
 - **The act and the cause are the board's own**, from the closed lists
   above. A card's face never presents record text as the act to take.
 - **Record text is shown as quoted text**, set apart on the page, and in
-  `jig dispatch --json` under fields that say they are quoted record text,
+  `main`'s release `jig dispatch --json` under fields that say they are quoted record text,
   so an agent that reads the report can tell them from the dispatcher's.
 - **Notifications carry no record text**: the repository, the numbers and
   the lane.
@@ -654,7 +654,7 @@ The board's readiness label remains a signal for people.
 ### Who reads it
 
 The board is read by whoever holds the dashboard's address, as the page is
-today: the token in it is minted when `jig dispatch dashboard` starts, so
+on `main`'s release: the token in it is minted when `jig dispatch dashboard` starts, so
 restarting the server revokes an address that leaked, and the server
 listens only on a private or loopback address. The board shows more than
 the page did (every listed repository's driven and ready pull requests,
@@ -810,7 +810,7 @@ step 4.
 
 1. **Measure the waiting loss with what the log holds** (built: the counts
    are in plan item 36). No code: on the
-   host that dispatches a working repository, `jig dispatch log --since
+   host that dispatches a working repository on `main`'s release, `jig dispatch log --since
    <30 days ago> --jsonl` gives the re-drives of a stale converged pull
    request with their cause (the ended rows' reason names them), and, per
    pull request, the time from its drive's converged row to the forge's

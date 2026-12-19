@@ -21,7 +21,7 @@ import {
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   unconcludedGitOpMarker,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import type { DriveLock } from "./locks.ts";
 

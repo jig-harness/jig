@@ -25,7 +25,7 @@ import { isScenarioName, SCENARIOS, scenario } from "./scenarios.ts";
 
 const USAGE = `usage: bun tools/review-capacity/study.ts (--log <file>... | --scenario ${SCENARIOS.join("|")}) [options]
   --log <file>             an outcome log text copy (log-<yyyy-mm>.jsonl, or the
-                           output of jig dispatch log --jsonl); repeat it, or list
+                           output of jig dispatch log --jsonl from main's release); repeat it, or list
                            more files after it
   --forge <file>           forge facts, one JSON object per line:
                            {"repo": "owner/name", "number": 12, "mergedAt": …, "closedAt": …}

@@ -2,7 +2,8 @@
 // Validates its format, checks that every listed file exists in the working
 // tree, and enforces that the baseline can only shrink compared to the merge
 // base: an entry added since then fails unless git recognises its file as the
-// rename of a baselined one (the same entry at its new path) or a
+// rename of a baselined one (the same entry at its new path, also when the
+// base itself moved the file, followed through its later moves) or a
 // `Ratchet-Loosen: slow-tests-baseline: <reason>` trailer accepts it, as the M1
 // reference ratchet does for its counters. On a push event the trailer may also
 // stand on any line of the pushed commit's message, which is where a squash
@@ -19,7 +20,7 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { trailers } from "../modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet-common.ts";
-import { checkBase } from "../plugin/skills/changelog/scripts/branches.ts";
+import { checkBase } from "../plugin/shared/changelog/branches.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import {
   readSlowTestsBaseline,
@@ -38,7 +39,7 @@ function gitOutput(
   env: Env,
 ):
   | { ok: true; stdout: string; stderr: string }
-  | { ok: false; stderr: string; code: number } {
+  | { ok: false; detail: string; code: number | null } {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
     env: withoutLeakyGitEnv(env),
@@ -51,9 +52,12 @@ function gitOutput(
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
     };
+  const ended = result.signalCode
+    ? `git was stopped by ${result.signalCode}`
+    : `git exited ${result.exitCode}`;
   return {
     ok: false,
-    stderr: result.stderr.toString().trim(),
+    detail: result.stderr.toString().trim() || ended,
     code: result.exitCode,
   };
 }
@@ -111,7 +115,10 @@ function mergeParent(
     ["rev-list", "--parents", "-n", "1", "HEAD"],
     env,
   );
-  if (!listed.ok) return null;
+  if (!listed.ok)
+    return {
+      error: `could not read HEAD's parents: ${listed.detail}`,
+    };
   const [, first, second, ...more] = listed.stdout.trim().split(" ");
   if (first === undefined || second !== head || more.length > 0) return null;
   const descends = gitOutput(
@@ -122,7 +129,7 @@ function mergeParent(
   if (descends.ok) return { sha: first };
   if (descends.code === 1) return null;
   return {
-    error: `could not check whether the merge's base parent ${first} descends from the event base ${base}: ${descends.stderr || `git exited ${descends.code}`}`,
+    error: `could not check whether the merge's base parent ${first} descends from the event base ${base}: ${descends.detail}`,
   };
 }
 
@@ -193,7 +200,7 @@ function mergedWith(
 ): { sha: string } | { skipped: string } | { error: string } {
   const mergeBase = gitOutput(root, ["merge-base", ref, "HEAD"], env);
   if (!mergeBase.ok) {
-    const why = `could not resolve merge-base with ${ref}: ${mergeBase.stderr || `git exited ${mergeBase.code}`}`;
+    const why = `could not resolve merge-base with ${ref}: ${mergeBase.detail}`;
     return strict ? { error: why } : { skipped: why };
   }
   const sha = mergeBase.stdout.trim();
@@ -240,7 +247,7 @@ function readAtBase(
   );
   if (!listed.ok)
     return {
-      error: `could not inspect ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${listed.stderr}`,
+      error: `could not inspect ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${listed.detail}`,
     };
   if (!listed.stdout.trim()) return { text: null };
   const shown = gitOutput(
@@ -250,7 +257,7 @@ function readAtBase(
   );
   if (!shown.ok)
     return {
-      error: `could not read ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${shown.stderr}`,
+      error: `could not read ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${shown.detail}`,
     };
   return { text: shown.stdout };
 }
@@ -276,7 +283,7 @@ function pathProblem(root: string, path: string): string | null {
 function trackedProblem(root: string, path: string, env: Env): string | null {
   const listed = gitOutput(root, ["ls-files", "-s", "-z", "--", path], env);
   if (!listed.ok)
-    return `could not check whether ${path} is tracked: ${listed.stderr || `git exited ${listed.code}`}`;
+    return `could not check whether ${path} is tracked: ${listed.detail}`;
   const tracked = listed.stdout
     .split("\0")
     .find((line) => line.endsWith(`\t${path}`));
@@ -334,7 +341,7 @@ export function renamesSince(
   );
   if (!diffed.ok)
     return {
-      error: `could not list renames since ${sha}: ${diffed.stderr || `git exited ${diffed.code}`}`,
+      error: `could not list renames since ${sha}: ${diffed.detail}`,
     };
   // `-z` output is `R<score>\0<old>\0<new>\0` per rename.
   const fields = diffed.stdout.split("\0");
@@ -384,20 +391,159 @@ function missingFileFindings(
   return { findings, errors };
 }
 
+type NameStatus = { status: string; from: string; to: string };
+
+/**
+ * The records of a `--name-status -z` listing, in order. A rename or copy
+ * record names two paths, any other one path in `from`; a `git log` listing's
+ * commit header fields are skipped.
+ */
+function nameStatusRecords(listing: string): NameStatus[] {
+  const fields = listing.split("\0");
+  const records: NameStatus[] = [];
+  for (let at = 0; at < fields.length; ) {
+    const status = (fields[at] ?? "").trim();
+    if (!status || status.startsWith("\u0001")) {
+      at += 1;
+      continue;
+    }
+    const pair = /^[RC]\d*$/.test(status);
+    records.push({
+      status,
+      from: fields[at + 1] ?? "",
+      to: pair ? (fields[at + 2] ?? "") : "",
+    });
+    at += pair ? 3 : 2;
+  }
+  return records;
+}
+
+/** The targets git's rename detection pairs with each source in `sources`, from one `--name-status -z` listing. */
+function renameTargets(
+  listing: string,
+  sources: ReadonlySet<string>,
+): string[] {
+  return nameStatusRecords(listing)
+    .filter((r) => r.status.startsWith("R") && sources.has(r.from) && r.to)
+    .map((r) => r.to);
+}
+
+/** The commit that last touched `path` and the path it moved it to, for a `path` HEAD no longer holds. */
+function lastMove(
+  root: string,
+  path: string,
+  env: Env,
+): { to: string; sha: string } | null {
+  if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) return null;
+  const last = gitOutput(
+    root,
+    [
+      "log",
+      "-1",
+      "--full-history",
+      "--no-merges",
+      "--topo-order",
+      "--format=%H",
+      "HEAD",
+      "--",
+      path,
+    ],
+    env,
+  );
+  const sha = last.ok ? last.stdout.trim() : "";
+  if (!sha) return null;
+  const change = gitOutput(
+    root,
+    ["diff", "-M", "--name-status", "-z", `${sha}^`, sha],
+    env,
+  );
+  const to = change.ok
+    ? renameTargets(change.stdout, new Set([path]))[0]
+    : undefined;
+  return to ? { to, sha } : null;
+}
+
+/**
+ * The path HEAD holds the file at that sat at `path` after commit `sha`: each
+ * later commit that renames the file moves it on, and a commit that deletes it
+ * ends it. A different file created at a path the file left is never the file,
+ * so only the final identity is returned, and null when the file is gone.
+ */
+function finalPath(
+  root: string,
+  path: string,
+  sha: string,
+  env: Env,
+): string | null {
+  const log = gitOutput(
+    root,
+    [
+      "log",
+      "--reverse",
+      "--no-merges",
+      "--full-history",
+      "--topo-order",
+      "-M",
+      "--name-status",
+      "-z",
+      "--format=%x01%H",
+      `${sha}..HEAD`,
+    ],
+    env,
+  );
+  if (!log.ok) return null;
+  let current = path;
+  for (const record of nameStatusRecords(log.stdout)) {
+    if (record.from !== current) continue;
+    if (record.status === "D") return null;
+    if (record.status.startsWith("R") && record.to) current = record.to;
+  }
+  return gitOutput(root, ["cat-file", "-e", `HEAD:${current}`], env).ok
+    ? current
+    : null;
+}
+
+/**
+ * The path HEAD holds the file of each base entry whose path HEAD no longer
+ * holds, keyed by that final path: the commit that last touched the base path,
+ * if it renamed the file (a move the base itself made reaches the branch
+ * through a merge), followed through its later moves. A different file created
+ * at a path the entry passed through does not inherit it, and a git error
+ * carries nothing over, so the entry still counts as added.
+ */
+function baseMoves(
+  root: string,
+  base: readonly SlowTestEntry[],
+  env: Env,
+): Map<string, string> {
+  const moved = new Map<string, string>();
+  for (const { path } of base) {
+    const hop = lastMove(root, path, env);
+    const final = hop ? finalPath(root, hop.to, hop.sha, env) : null;
+    if (final) moved.set(final, path);
+  }
+  return moved;
+}
+
 /**
  * Findings for entries added compared to the merge base's baseline. An entry
  * at the new path of a renamed baselined file is the same entry, once: the
- * old path must be gone from the baseline, or the rename covers nobody.
+ * old path must be gone from the baseline, or the rename covers nobody. The
+ * same holds for an entry at the path a base move left a baselined file at.
  */
 function addedEntryFindings(
   current: readonly SlowTestEntry[],
   base: readonly SlowTestEntry[],
   renames: Renames,
+  moved: ReadonlyMap<string, string>,
 ): { finding: Finding; path: string }[] {
   const allowed = new Set(base.map((entry) => entry.path));
   const kept = new Set(current.map((entry) => entry.path));
   const claimed = new Set<string>();
-  const sources = new Map([...renames.map].map(([from, to]) => [to, from]));
+  const sources = new Map([
+    ...moved,
+    ...[...renames.map].map(([from, to]): [string, string] => [to, from]),
+  ]);
   const findings: { finding: Finding; path: string }[] = [];
   for (const entry of current) {
     if (allowed.has(entry.path)) continue;
@@ -461,7 +607,7 @@ function squashedValues(
   );
   if (!logged.ok)
     return {
-      error: `could not read the commit messages since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+      error: `could not read the commit messages since ${sha}: ${logged.detail}`,
     };
   const values = logged.stdout
     .split("\0")
@@ -494,7 +640,7 @@ function loosenNames(
   );
   if (!logged.ok)
     return {
-      error: `could not read the commit trailers since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+      error: `could not read the commit trailers since ${sha}: ${logged.detail}`,
     };
   const names = trailers(logged.stdout);
   if (!squashed) return { names };
@@ -542,7 +688,12 @@ function compareWithMergeBase(
 ): BaseComparison {
   if ("error" in base) return base;
   if ("note" in base) return { findings: [], note: base.note };
-  const addedEntries = addedEntryFindings(entries, base.entries, renames);
+  const addedEntries = addedEntryFindings(
+    entries,
+    base.entries,
+    renames,
+    baseMoves(root, base.entries, env),
+  );
   const added = addedEntries.map(({ finding }) => ({
     ...finding,
     remedy: `${finding.remedy}; only if a person asked for the addition, add the commit trailer "${LOOSEN_TRAILER}"`,

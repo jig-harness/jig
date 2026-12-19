@@ -14,7 +14,7 @@ import { runVerb, type VerbArguments } from "../verbs.ts";
 function standIn(
   name: string,
   calls: string[],
-  options: { missingOptIn?: string; exit?: number; unreadable?: string } = {},
+  options: { exit?: number; unreadable?: string } = {},
 ): Component {
   return {
     name,
@@ -25,7 +25,6 @@ function standIn(
       name: `jig-${name}`,
       args: [name, "--timer"],
     }),
-    missingOptIn: () => options.missingOptIn ?? null,
     install: async () => {
       calls.push(`install ${name}`);
       return options.exit ?? 0;
@@ -92,27 +91,16 @@ test("run gc starts exactly the command line collection's timer runs", async () 
   expect(started).toEqual([gcJobSpec().args]);
 });
 
-test("run with no component named leaves out one whose opt-in is missing, and says why", async () => {
+test("run with no component named runs every component's command line, in registration order", async () => {
   const calls: string[] = [];
-  const { started, said } = await verb({ verb: "run", components: [] }, [
+  const { started } = await verb({ verb: "run", components: [] }, [
     standIn("first", calls),
-    standIn("second", calls, { missingOptIn: "no machine file" }),
-    standIn("third", calls),
+    standIn("second", calls),
   ]);
   expect(started).toEqual([
     ["first", "--timer"],
-    ["third", "--timer"],
+    ["second", "--timer"],
   ]);
-  expect(said).toContain("second: skipped: no machine file");
-});
-
-test("a component named runs whatever its opt-in, so its own command can refuse", async () => {
-  const calls: string[] = [];
-  const { started } = await verb({ verb: "run", components: ["second"] }, [
-    standIn("first", calls),
-    standIn("second", calls, { missingOptIn: "no machine file" }),
-  ]);
-  expect(started).toEqual([["second", "--timer"]]);
 });
 
 test("a verb over several components stops at the first that fails, with its exit code", async () => {
@@ -173,37 +161,10 @@ test("uninstall on Windows leaves out every component's job, which no scheduler 
       machine: true,
       confirm: false,
     } as VerbArguments,
-    [standIn("gc", calls), standIn("dispatch", calls)],
+    [standIn("gc", calls), standIn("second", calls)],
     "win32",
   );
   expect(code).toBe(0);
   expect(calls).toEqual([]);
   expect(said.join("\n")).toContain("== the jig command ==");
 });
-
-test.each([
-  ["no component named", []],
-  ["another component beside dispatch", ["dispatch", "gc"]],
-  ["another component alone", ["gc"]],
-])(
-  "install refuses --env with %s, before any component installs",
-  async (_, components) => {
-    const calls: string[] = [];
-    await expect(
-      verb(
-        {
-          verb: "install",
-          components,
-          repository: undefined,
-          noUpgrade: false,
-          env: ["JIRA_API_TOKEN"],
-          confirm: false,
-        },
-        [standIn("dispatch", calls), standIn("gc", calls)],
-      ),
-    ).rejects.toThrow(
-      "--env captures a variable for the dispatcher's jobs only",
-    );
-    expect(calls).toEqual([]);
-  },
-);

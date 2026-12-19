@@ -1,8 +1,8 @@
 /**
  * Whether a drive ledger's running driver is gone from this host, read
- * without writing anything: for a reader outside the clone that drove it
- * (the dispatcher), which takes a silent drive over only where this host
- * shows its driver's run ended. The run is found in this machine's drive
+ * without writing anything: for a reader outside the clone that drove it,
+ * which takes such a drive over at once only where this host shows its
+ * driver's run ended. The run is found in this machine's drive
  * database by the ledger's clone key, pull request and acquisition time, and
  * shown ended by the evidence recovery itself accepts (`ledger-stop.ts`): a
  * released witness whose driver pid no longer runs, or the acquisition's
@@ -38,12 +38,13 @@ import {
 } from "./driver/pending-pass-record.ts";
 import { type DriverRecord, readDriverRecord } from "./ledger-stop.ts";
 import { readLockRow } from "./state/lock.ts";
-import { pidAlive } from "./proc.ts";
+import { pidAlive } from "../../../../shared/drive/proc.ts";
 import { driveDb, driveDbReadiness } from "./state/db.ts";
 import { stateDirOfClone } from "./state/store.ts";
 
 export interface Presence {
-  verdict: "gone" | "present" | "unknown";
+  /** `retained`: its driver ended keeping its locks, since a pass may still act. */
+  verdict: "gone" | "present" | "retained" | "unknown";
   why: string;
 }
 
@@ -89,6 +90,11 @@ export async function driverPresence(
       why: `this host's drive database holds no record of the driver's run started ${run.started} in clone ${run.clone}`,
     };
   if (record.released === true) return releasedPresence(record);
+  if (record.retained !== undefined)
+    return {
+      verdict: "retained",
+      why: `its driver ended and kept its locks: ${record.retained}`,
+    };
   if (await observedDriverGone(stateDir, run.pr, record))
     return {
       verdict: "gone",

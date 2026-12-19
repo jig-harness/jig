@@ -7,7 +7,7 @@ message into a log can expose credentials or private work.
 
 This [hosted hub study](hub-stack/README.md) proposes the following
 boundaries for [item 49](plan.md). The released
-[observability port](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/observability.ts) already separates
+[observability port](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/observability.ts) already separates
 the core from the process that writes the logs. Keep it across the
 [installation split](hosted-hub.md#what-each-installation-includes).
 
@@ -47,7 +47,7 @@ unrecognized frames. Never retry a defect.
 ## From a typed event to an operator
 
 1. **Declare and check each signal.** Move the [event schema and metric
-   registry](https://github.com/jig-harness/jig/blob/main/plugin/hub/telemetry) and [emission checks](https://github.com/jig-harness/jig/blob/main/scripts/check-hub-telemetry.ts)
+   registry](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/telemetry) and [emission checks](https://github.com/jig-harness/jig/blob/v0.442.5/scripts/check-hub-telemetry.ts)
    with their owners. Use per-event field types and runtime allowlists for
    names, codes, finite values, bounded identifiers and label domains.
    Forward validated fields only, including across worker boundaries.
@@ -58,8 +58,8 @@ unrecognized frames. Never retry a defect.
    health and export. Never spread a request, configuration, library error
    or arbitrary field map into a logger. Omit bodies, headers, comments,
    prompts, diffs, arguments, URLs, paths, secret references and raw reasons.
-   Apply [scrubbing](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/telemetry-safe.ts) again as a last
-   check. The released [local log](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/observability.ts)
+   Apply [scrubbing](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/telemetry-safe.ts) again as a last
+   check. The released [local log](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/observability.ts)
    permits scrubbed reasons. The hosted [redaction rule](hub-protocol/README.md)
    is stricter, as even a scrubbed reason can quote a private comment.
 3. **Write locally.** Prefer [LogTape](../GLOSSARY.md#logtape) inside the
@@ -74,17 +74,17 @@ unrecognized frames. Never retry a defect.
 4. **Count and export independently.** Preserve local metric windows and
    [health](../GLOSSARY.md#hub-health) without any collector. Adapt the
    same safe signals to [OpenTelemetry Protocol (OTLP)](../GLOSSARY.md#opentelemetry-and-otlp)
-   through the existing [governed sender](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/sinks.ts).
+   through the existing [governed sender](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/sinks.ts).
    Keep one sender per process. A logging extension with its own network
    client, retry loop or unbounded queue would bypass
    [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
-   The [current encoder](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/otlp.ts) sends events, defects
+   The [current encoder](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/otlp.ts) sends events, defects
    and spans as logs and samples as gauges. Carry trace fields as log
    attributes initially. Native trace export would need a separate
    [OTLP](https://opentelemetry.io/docs/specs/otlp/) mapping, parent links,
    sampling policy, cost accounting and collector test.
 
-Keep the [released caps](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/sinks.ts) as the initial
+Keep the [released caps](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/sinks.ts) as the initial
 ceiling of 5,000 buffered records, 1,000 per batch and 10 seconds per send.
 Also cap encoded bytes, each destination's queue and shutdown drain.
 Admit each attempt against its own destination budget, record requests,
@@ -92,7 +92,7 @@ bytes, time and result and respect [holds](hub-resilience.md). Drop oldest
 on overflow and count lost records locally without logging recursively.
 Decode partial rejection counts in both number and decimal-string form.
 Count dropped items without resending the accepted portion. Unlike the
-[current parser](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/sinks.ts), treat invalid answers
+[current parser](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/sinks.ts), treat invalid answers
 as uncertain and avoid crediting them as successes. Reserve
 capacity for renewals and acknowledgements. A stopped collector must
 degrade its configured health signal without blocking dispatch. A required
@@ -100,7 +100,7 @@ audit record still needs a durable commit independent of these lossy logs.
 
 ## Configuration and secrets
 
-The released [collector settings](https://github.com/jig-harness/jig/blob/main/plugin/hub/process/settings-observability.ts)
+The released [collector settings](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process/settings-observability.ts)
 accept header values directly. For hosted processes use a closed,
 versioned settings document per installation, read from an explicit
 operator-owned location outside the workspace. Decode unknown input with

@@ -24,9 +24,9 @@ import {
 import {
   formatVerdictComment,
   readAcceptance,
-} from "../../do-item/scripts/lib/epic-acceptance.ts";
-import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
-import { linearTracker } from "../../do-item/scripts/lib/tracker/linear.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
+import { parseTrackerConfig } from "../../../shared/tracker/config.ts";
+import { linearTracker } from "../../../shared/tracker/linear.ts";
 
 const STATES = parseTrackerConfig({}).states;
 const WRITER = { host: "sha256:0123456789abcdef" };

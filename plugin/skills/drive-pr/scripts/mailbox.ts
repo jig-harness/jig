@@ -16,8 +16,8 @@
  * `outbox` shows the driver's `ack` of each directive it acted on.
  */
 import { definedFields } from "../../../shared/defined-fields.ts";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
-import { resolvePr } from "./lib/proc.ts";
+import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
+import { resolvePr } from "../../../shared/drive/proc.ts";
 import {
   appendDirective,
   appendNote,
@@ -53,7 +53,7 @@ async function resolvePrArg(pr: string): Promise<string> {
     );
   }
   // Same `isDigits` guard `guarded-push.ts` applies to its own `pr` argument
-  // (lib/cli.ts): `resolvePr` returns explicit input verbatim, so `mailbox.ts
+  // (shared/drive/cli.ts): `resolvePr` returns explicit input verbatim, so `mailbox.ts
   // send abc ...` would otherwise succeed and write a record no numeric-PR
   // consumer (`foldGateState`, `isPushHeld`, …) ever reads. `'0'` is REJECTED
   // here too, not just non-digits: `isDigits` alone accepts it, but

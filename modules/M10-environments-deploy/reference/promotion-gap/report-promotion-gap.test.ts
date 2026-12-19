@@ -318,7 +318,7 @@ describe("a pair of refs", () => {
       );
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
-      process.exit(result.exitCode);
+      process.exit(result.exitCode ?? 1);
     `;
     const launched = spawnSync(process.execPath, ["-e", harness], {
       cwd: import.meta.dir,

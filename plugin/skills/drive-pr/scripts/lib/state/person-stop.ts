@@ -1,5 +1,5 @@
 /** A deliberate stop is bound to the driver acquisition and survives failed forge writes. */
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { driveDb } from "./db.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redact } from "./ledger.ts";

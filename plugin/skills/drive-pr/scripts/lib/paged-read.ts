@@ -28,7 +28,7 @@ import {
   ghCall,
   ghCallTimeoutSeconds,
   type RunResult,
-} from "./proc.ts";
+} from "../../../../shared/drive/proc.ts";
 
 export type PagedRead = "observed" | "guarding" | "fresh";
 

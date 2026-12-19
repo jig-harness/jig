@@ -11,7 +11,7 @@ import {
   sqliteBudgetStore,
 } from "../../../../shared/outbound/budget.ts";
 import { withLedgerPath } from "../../../../shared/outbound/ledger.ts";
-import { httpTransport } from "../../scripts/lib/tracker/linear-transport.ts";
+import { httpTransport } from "../../../../shared/tracker/linear-transport.ts";
 
 const [store, mode, reset, clock] = process.argv.slice(2);
 let fetches = 0;

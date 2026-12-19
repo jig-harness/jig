@@ -92,7 +92,7 @@ import {
   MIN_TIER,
   resolveStance,
   SEVERITY_UNKNOWN,
-} from "./lib/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 import { type RunResult, resolvePr, run } from "../../../shared/proc.ts";
 
 const DRIVE_STATE = join(

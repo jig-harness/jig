@@ -3,8 +3,7 @@
  * launcher runs the installed plugin copy's `jig upgrade --scheduled`
  * (`scheduled-upgrade.ts`), which prints one `ScheduledUpgrade` as a line of
  * JSON; the launcher passes that line to the job in `JIG_SCHEDULED_UPGRADE`,
- * and the job puts it in its receipt (`jig gc`'s and `jig dispatch`'s), from
- * which the morning report lists the upgrades since the last report.
+ * and the job puts it in its receipt (`jig gc`'s).
  *
  * The machine's setting is the user file's `upgrade` section
  * (`upgrade: off`, or `every` and `enabled`), read here for the run, for

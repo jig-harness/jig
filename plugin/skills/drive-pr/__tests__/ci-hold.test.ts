@@ -832,7 +832,15 @@ describe("ci:hold evidence", () => {
   it("gives the composite helper enough time for every bounded sub-call", () => {
     const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-timeout-"));
     const fixture = join(root, "fixture.ts");
-    const proc = join(import.meta.dir, "..", "scripts", "lib", "proc.ts");
+    const proc = join(
+      import.meta.dir,
+      "..",
+      "..",
+      "..",
+      "shared",
+      "drive",
+      "proc.ts",
+    );
     writeFileSync(
       fixture,
       `import { ciHoldTimeoutSeconds } from ${JSON.stringify(proc)}; process.stdout.write(String(ciHoldTimeoutSeconds()));`,

@@ -1,7 +1,7 @@
 # Testing a fresh SQLite Hub
 
 A new Hub needs to recognize its own database before changing it. The
-[design migration](sqlite-schema.ts) runs only on disposable connections
+[schema migration](../../packages/hub/src/storage/schema.ts) runs only on disposable connections
 supplied by tests. It opens no plugin store, provisions no instance and
 grants no authority. The [independent recovery log](anchor.sql) stays
 outside the database and its backups.
@@ -18,22 +18,29 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | User version | Schema | Next step |
 | --- | --- | --- |
 | 1 | [Authority](authority.sql) | Add [inventory](inventory.sql) without rewriting existing records |
-| 2 | Authority and inventory | Validate and reopen |
+| 2 | Authority and inventory | Add the [recovery state](recovery.sql) tables |
+| 3 | Authority, inventory and recovery state | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
-Each version step is preserved under [migrations](migrations): a future
+Each version step is preserved under [migrations](../../packages/hub/src/storage/migrations): a future
 upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
-([authority](authority.sql) and [inventory](inventory.sql)) match the
-freshly migrated schema.
+([authority](authority.sql), [inventory](inventory.sql) and
+[recovery state](recovery.sql)) match the freshly migrated schema.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also
 remove the unique message index, admit a duplicate, detect it and reject
-the altered schema. Process crashes and independent writers need separate
-tests when an adapter exists.
+the altered schema. The [adapter tests](../../tools/design/hub-storage-adapter.test.ts)
+also race independent writers against a provisioned database and force
+a rollback after the decision has written its state and refresh records.
+The [recovery tests](../../tools/design/hub-storage-recovery.test.ts) exercise
+the serialized append and commit path with a separate durable anchor and
+verify the restored records and signatures. The [admission tests](../../tools/design/hub-storage-admission.test.ts)
+cover decisions that wait for each other, a restarted host and burn proofs
+that are forged, too long or overtaken twice.
 
 ## From an operation to its SQL check
 

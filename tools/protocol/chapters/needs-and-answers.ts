@@ -371,16 +371,8 @@ const FIELDS: Readonly<Record<string, FieldSpec>> = {
 const ANSWER = ANSWER_LINES.answer.written.split(" ")[0];
 const NOTE = ANSWER_LINES.note.written;
 
-/**
- * The drive's procedure acts on the answer forms within a step, so it keeps
- * them; the plugin's reference keeps the keys and the first option of each
- * dispatcher framing in its table of what the tick does.
- */
+/** The drive's procedure acts on the answer forms within a step, so it keeps them. */
 function held(root: string) {
-  const firstOption = (key: keyof typeof STATION_KEYS) => {
-    const id = STATION_KEYS[key].options[0];
-    return id === undefined ? "" : STATION_OPTIONS[id].name;
-  };
   return checkHeldPhrases(root, "needs-and-answers", [
     {
       file: "plugin/skills/drive-pr/references/running.md",
@@ -397,16 +389,6 @@ function held(root: string) {
     {
       file: "plugin/skills/drive-pr/references/running.md",
       text: `the first ${DECISION_LIMITS.digest.value} hexadecimal characters of its canonical decision's SHA-256`,
-    },
-    ...(Object.keys(STATION_KEYS) as (keyof typeof STATION_KEYS)[]).map(
-      (key) => ({
-        file: "plugin/README.md",
-        text: `| \`${key}\` | **${firstOption(key)}**:`,
-      }),
-    ),
-    {
-      file: "plugin/README.md",
-      text: `each set ending with **${STATION_OPTIONS.hold.name}**`,
     },
   ]);
 }

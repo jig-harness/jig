@@ -7,7 +7,7 @@ import {
   classifyFailures,
   reviewedSpecialCiSettings,
 } from "../ci-special-checks.ts";
-import { sleep } from "../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { FINAL_CI_POLL_SECONDS } from "./settings.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import type { FailingChecks } from "./infra-recovery.ts";

@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { planArms } from "../scripts/lib/arms.ts";
+import { planArms } from "../../../shared/followup/arms.ts";
 import { readRun, runPath, startRun } from "../scripts/lib/run.ts";
 import { factsOf, repository, runScript } from "./helpers.ts";
 

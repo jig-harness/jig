@@ -19,9 +19,10 @@
  * `item` has planned each of them, so the report can list every merged item
  * the follow-up leaves open, with its state and who closes it.
  */
+import { resolve } from "node:path";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { armTags } from "../../../../shared/arm-tags.ts";
-import { armTitle, repoArmOf } from "./arms.ts";
+import { armTitle, repoArmOf } from "../../../../shared/followup/arms.ts";
 import {
   leftOpen,
   type LeftOpen,
@@ -29,6 +30,11 @@ import {
   referencedItems,
 } from "./item-status.ts";
 import type { RunFile, Verdict } from "./run.ts";
+
+/** The marker command, by the path a session runs it at. */
+const MARKER = resolve(import.meta.dir, "../marker.ts");
+/** Trusted startup settings, so the reviewed checkout's `.env` and `bunfig.toml` are not read. */
+const BUNFIG = resolve(import.meta.dir, "../../../../runtime/bunfig.toml");
 
 export type Ending = "done" | "wait" | "failed" | "preview";
 
@@ -243,7 +249,7 @@ export function renderSettled(s: Settled): string {
   return lines.join("\n");
 }
 
-/** The longest arm text `jig dispatch result … --arm` takes. */
+/** The longest arm text `jig dispatch result … --arm` (on `main`'s release) takes. */
 const ARM_MAX = 200;
 
 /** A workflow run's link on the forge, as a deploy arm carries it. */
@@ -308,8 +314,10 @@ function referencedLines(referenced: readonly ReferencedItem[]): string[] {
 /** How the session ends the run, for each way it was started. */
 function endingLines(s: Settled): string[] {
   const marker = s.marker === null ? "<marker>" : String(s.marker);
-  const markerDone = `jig dispatch marker done ${s.pr} --comment ${marker}`;
-  const markerFailed = `jig dispatch marker failed ${s.pr} --comment ${marker}`;
+  const markerCommand = (verb: "done" | "failed") =>
+    `bun --no-env-file --config="${BUNFIG}" "${MARKER}" ${verb} ${s.pr} --comment ${marker}`;
+  const markerDone = markerCommand("done");
+  const markerFailed = markerCommand("failed");
   switch (s.ending) {
     case "preview":
       return [
@@ -319,13 +327,13 @@ function endingLines(s: Settled): string[] {
       return [
         "End: done.",
         `- Run by hand, with the marker this run claimed: ${markerDone}`,
-        "- Started by the dispatcher: record done with the `jig dispatch result` command your prompt names.",
+        "- Started by the dispatcher (`main`'s release): record done with the `jig dispatch result` command your prompt names.",
       ];
     case "wait":
       return [
         `End: a wait, on ${s.because.join(", ")} (each settles by itself; the follow-up looks again later).`,
         `- Run by hand: report each pending arm and leave the marker open: it keeps the claim, and a done marker would hold against the later run. Once the arm can settle, run the follow-up again with this marker (${marker}) instead of claiming a new one, and end it as the settled ending says`,
-        `- Started by the dispatcher: report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
+        `- Started by the dispatcher (\`main\`'s release): report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
       ];
     case "failed": {
       const unread = s.rows.some((r) => r.verdict === "unread");
@@ -335,7 +343,7 @@ function endingLines(s: Settled): string[] {
       return [
         `End: failed, on ${s.because.join(", ")} (${why}).`,
         `- Run by hand: ${markerFailed}, and say what could not be read`,
-        "- Started by the dispatcher: record failed with the `jig dispatch result` command your prompt names",
+        "- Started by the dispatcher (`main`'s release): record failed with the `jig dispatch result` command your prompt names",
       ];
     }
   }

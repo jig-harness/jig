@@ -25,9 +25,11 @@ request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
 merges. A follow-up then settles what the merge leaves open.
 
-With nobody at the keyboard, the [dispatcher](GLOSSARY.md) keeps the line
-moving. It restarts a review that stopped on something a machine can
-settle, and tells a person about each stop only a person can settle.
+With nobody at the keyboard, the [dispatcher](GLOSSARY.md) of `main`'s
+release keeps the line moving. It restarts a review that stopped on
+something a machine can settle, and tells a person about each stop only a
+person can settle. This development line ships neither the dispatcher nor a
+hosted hub, so the stations start by hand or from a scheduler of your own.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:

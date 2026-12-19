@@ -84,7 +84,7 @@ from it says so, since the numbers were then read off a remote-tracking ref of
 unknown age. In an ordinary round, `overlapCount` rather than `behind` is the
 predicate for a piggyback base merge. A CI-repair round instead synchronizes
 any advanced base before reproducing the failure, so its local validation uses
-the same gates and configuration as CI. `scripts/lib/base-drift.ts` defines
+the same gates and configuration as CI. `shared/drive/base-drift.ts` defines
 the fields.
 
 Every count under `work` is **`null` when `evaluate()` never measured it**, and a
@@ -835,13 +835,19 @@ write is made only for the driver acquisition that still holds the PR's
 lock, so a child that outlived its driver writes nothing, and each write is
 rebuilt from the state and the claims of the newest read. The driver's last
 write marks it stopped, naming its exit, on a returned exit and on a thrown
-refusal. Once a driver's shutdown begins it starts no new command, so a stop
-writes from outside it (`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks
-the ledger stopped once the driver and its captured pass tree are witnessed
-gone, and `--stop` or `--doctor` against the driver record a driver marks
-released as it releases its locks (in the drive database's `driver_records`
-table), does the same, which is the recovery after a signal stop or a
-last write that failed. `--doctor` therefore writes: it reconciles released
+refusal. Once a driver's shutdown begins it starts no new command but those
+of a ledger write already under way and of that last write, which a signal
+gives 10 seconds once the pass tree is witnessed gone. A signal that cuts
+off a stop's write attempts its own last write once the pass tree is
+witnessed gone, naming no exit. A driver that keeps its locks, since a pass
+may still act, writes that instead and stays `running`; a write of that
+answer that does not land keeps the retained decision in the driver record,
+and the next `--stop` or `--doctor` publishes it. A person's stop is written from outside the driver
+(`lib/ledger-stop.ts`): `drives.ts`'s `--stop` marks the ledger stopped once
+the driver and its captured pass tree are witnessed gone. `--stop` or
+`--doctor` against the driver record a driver marks released as it releases
+its locks (in the drive database's `driver_records` table) does the same,
+which is the recovery after a last write that did not land. `--doctor` therefore writes: it reconciles released
 local acquisitions whose driver is gone, preserving any recorded person's
 stop and leaving a successor's ledger untouched. It uses a temporary recovery
 session and releases only that session's PR and tree leases when the write
@@ -871,8 +877,9 @@ no claim in force from another clone past its recorded position, its own
 claim arbitrated as the live driver arbitrates it, re-checked against every
 read the write is built from, and leaves any other ledger as it is, saying
 so. Until one
-runs in that clone, a dead driver's ledger keeps saying "running" until its
-heartbeat ages past the lease window. The body is cut to the forge's 65,536 limit by dropping
+runs in that clone, a dead driver's ledger keeps saying "running", and it
+counts as dead once its heartbeat is past the lease window, or at once for a
+reader on the driver's own host that shows its run ended. The body is cut to the forge's 65,536 limit by dropping
 held items' outcomes first, the narrative second and the visible list of
 parked decisions third; a parked decision is never dropped from the data, so
 a ledger that still does not fit is not written, and says so. A canonical
@@ -1110,8 +1117,8 @@ clean tree, and
 the takeover is admitted as the plain arm's lock recovery is; an existing tree
 that is unregistered or cannot be inspected stays `UNKNOWN` and is refused. Every other holder is
 refused with [the lock or lease refusal](../../../protocol/drive-exits.md), naming the verdict. With an empty lock the drive
-ledger decides: another clone's driver past the lease window is taken over by
-a claim; this tree's own driver that the ledger still names `running` is
+ledger decides: another clone's driver past the lease window, or whose run this host shows
+ended, is taken over by a claim; this tree's own driver that the ledger still names `running` is
 admitted as `DEAD` (it released its locks as it ended without writing its
 stop, and what it left is this tree's, settled as any re-arm settles it);
 this clone's driver in another tree is a usage refusal, naming that tree, whose
@@ -1137,9 +1144,12 @@ and no lock is shared, so the takeover goes through the ledger.
 
 When no driver of this clone holds the drive, `--take-over` reads the ledger:
 it is admitted (verdict `STALE`) only when the ledger names a running driver
-in another clone whose heartbeat is older than the lease window, the doctor's
-stall threshold (`stallThresholdMs`, the same floor that keeps an honest long
-round from reading `WEDGED`); a fresher heartbeat refuses with [the lock or lease refusal](../../../protocol/drive-exits.md).
+in another clone whose heartbeat is older than the lease window its ledger
+gives it (`lib/ledger-window.ts`: three beats where the ledger declares its
+driver's beat, else the doctor's stall threshold, `stallThresholdMs`, the same
+floor that keeps an honest long round from reading `WEDGED`), or (verdict
+`DEAD`) when this host shows that driver's run ended; otherwise it refuses with
+[the lock or lease refusal](../../../protocol/drive-exits.md), naming when a takeover becomes possible.
 With no running driver elsewhere, a ledger naming this tree's own driver
 running is a `DEAD` takeover, and this clone's driver in another tree, or no
 running driver at all, is a usage refusal. Once it holds its locks the taker
@@ -1158,8 +1168,8 @@ a driver continuing its own clone's ledger, the position that ledger
 records; a claim in force from another clone past that recorded position
 (posted while this clone was away) makes the continuation post a claim of
 its own, arbitrated as above, rather than adopt the newer claim as its
-position. At every round boundary, and again before every pass it spawns,
-review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
+position. At every beat and round boundary, and again before every pass it
+spawns, review or repair, the driver reads the claims and reports [`TAKEN_OVER`](../../../protocol/drive-exits.md)
 when a claim in force from another clone is newer than that position, or,
 for a driver that took the drive by its own claim, when another clone's
 earlier claim on the same generation shows up after a lagging read hid it.
@@ -1167,8 +1177,8 @@ A write from a pass of that driver (a park) is skipped for the same
 reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
 exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
-ledger naming it running, so another clone is admitted only once its
-heartbeat passes the lease window. A driver that retains its locks after an
+ledger naming it running, with the reason (`retained`) and no beat, so another
+clone is admitted only once its heartbeat passes the long lease window. A driver that retains its locks after an
 unanswered post-pass process scan records a stopped ledger with the read
 failure. The original clone rechecks the retained pass before replacing its
 locks. Other clones refuse the recorded stop. The arbitration holds only once
@@ -1201,7 +1211,7 @@ process probe for a remote holder's check.
 The remote form uses the lease's **own recorded** `platform`, rather than the
 reader's platform. When the writer recorded no platform, the refusal names
 the pid and host and asks for that host's process check rather than guessing a
-command. `pidCheckCommand` in `lib/proc.ts`
+command. `pidCheckCommand` in `shared/drive/proc.ts`
 owns all of that and `leaseLivenessHint` in `lib/state/lease.ts` owns the
 wording, so the two refusal sites cannot drift. The readers take nothing: the
 session being refused is the one that most needs to see the state and the lease
@@ -1534,7 +1544,7 @@ A tree in **another clone** has no lease here to read, so the same question
 is put to the drive ledger instead: at arm, while the ledger names a running
 driver in another clone, `drive.ts` refuses with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), naming the age of
 that driver's heartbeat and, once it is past the lease window, printing the
-`--take-over` command (§ Picking up a stopped drive).
+`--take-over` command; a driver this host shows gone counts as stopped (§ Picking up a stopped drive).
 
 A runtime with **no session identity** is inside the gate rather than outside it. It claims a record whose `holder` is the _working tree_ rather than a
 session — the cross-tree question needs a tree, not a pid, and `actor.ts` already
@@ -2433,18 +2443,22 @@ load-bearing safety check that must not be an unbounded call.
 
 That universal claim is **mechanized, not asserted** —
 `__tests__/drive-pr-proc.test.ts` sweeps every `scripts/**/*.ts` under
-drive-pr and resolve-review-comments for a spawn of `gh` outside each root's
-sanctioned chokepoints, and asserts that no shell script (`.sh`) exists under
-either root. It is a test because, merely stated, a claim like this drifts:
+drive-pr and resolve-review-comments, and the shared modules those scripts
+call (`shared/drive/` and `shared/review-threads/`), for a spawn of `gh`
+outside the sanctioned chokepoints, and asserts that no shell script (`.sh`)
+exists under either root. It is a test because, merely stated, a claim like this drifts:
 one migration can leave a single read on raw `gh` while the documentation
 still claims otherwise, and a raw call degrades to an unbounded one wherever
 the platform has no `timeout` utility (stock macOS).
 
 Three properties make it a guard rather than a gesture:
 
-- **Only the chokepoints are exempt** — `lib/proc.ts` for drive-pr, where
-  `ghCall()` carries the deadline; `lib/gh.ts` and `lib/proc.ts` for
-  resolve-review-comments. Nothing else, `summary-findings.ts` included: it
+- **Only the chokepoints are exempt** — `shared/drive/proc.ts` for drive-pr, where
+  `ghCall()` carries the deadline; `shared/review-threads/gh.ts` (the
+  straight-line scripts' spawn-print-exit helper) and `shared/drive/proc.ts`
+  (the polling scripts' deadline runner) for resolve-review-comments. Both
+  helpers now live in shared code, one source packaged at build time into
+  each installation. Nothing else, `summary-findings.ts` included: it
   goes through the chokepoint rather than a kill timer of its own over
   `Bun.spawn`, which would also make the documented `node` entry point
   unusable. A companion probe asserts the pattern matches each chokepoint's
@@ -2466,7 +2480,7 @@ Three properties make it a guard rather than a gesture:
 Each of those is pinned by its own mutation probe, so a typo in the pattern or
 the walker cannot make the sweep vacuously green.
 
-The deadline lives in **one** place, `scripts/lib/proc.ts`: the timer runs in
+The deadline lives in **one** place, `shared/drive/proc.ts`: the timer runs in
 the same process that spawned the child, so there is no external binary
 (coreutils `timeout`) to depend on and no watchdog to outlive the script. A
 shell background-and-`kill` watchdog would fire `kill` at a reused PID — it

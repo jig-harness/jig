@@ -69,9 +69,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRemoteName } from "../../../shared/consumer.ts";
 import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
-import { fail, isDigits, isGitSha, runMain, sleep } from "./lib/cli.ts";
-import { ghCall, git, readTimeoutEnv, resolvePr, run } from "./lib/proc.ts";
-import { repoOfUrl } from "./lib/repo-url.ts";
+import {
+  fail,
+  isDigits,
+  isGitSha,
+  runMain,
+  sleep,
+} from "../../../shared/drive/cli.ts";
+import {
+  ghCall,
+  git,
+  readTimeoutEnv,
+  resolvePr,
+  run,
+} from "../../../shared/drive/proc.ts";
+import { repoOfUrl } from "../../../shared/drive/repo-url.ts";
 import {
   assertRemoteMutationAllowed,
   assertTreeMutationAllowed,
@@ -444,7 +456,7 @@ async function main(): Promise<number> {
   // Bounded, unlike every other `git` call in this skill: this is the only one
   // that talks to a remote, so it is the only one that can be accepted and
   // never complete — mode 13 in references/terminal-states.md, and the whole
-  // reason `lib/proc.ts` deadlines `gh`. An unattended driver otherwise waits
+  // reason `shared/drive/proc.ts` deadlines `gh`. An unattended driver otherwise waits
   // on it forever, past every advertised deadline.
   //
   // The default is an HOUR rather than gh's thirty seconds because a legitimate

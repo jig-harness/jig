@@ -26,7 +26,7 @@ dispatch hosts without ever running cross-host mutations.
 
 This is the design of [plan.md](plan.md) item 62. Nothing in its build order is
 built yet. It rides on the hub's first wave
-([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)) and second wave of claims,
+([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md)) and second wave of claims,
 owner leases, and silent-host detection
 ([control-plane.md](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice),
 [ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),
@@ -40,7 +40,7 @@ and composes these existing pieces:
 - the scheduled-failure reconciliation design
   ([scheduled-failure-reconciliation.md](scheduled-failure-reconciliation.md))
   and the shared `Tracker` interface
-  (`plugin/skills/do-item/scripts/lib/tracker/port.ts`);
+  (`plugin/shared/tracker/port.ts`);
 - deterministic CI infrastructure classification (`plugin/shared/ci-infra.ts`),
   CI log parsing (`plugin/skills/fix-ci/scripts/parse-ci-log.ts`,
   `plugin/shared/ci-log.ts`), the [fresh-base probe](../GLOSSARY.md)
@@ -219,7 +219,7 @@ other owner duties.
   proceeds to tracker state.
 - **One canonical issue per cause with retry safety and recovery.** Calling the
   shared `Tracker` interface
-  (`plugin/skills/do-item/scripts/lib/tracker/port.ts`) with durable per-cause
+  (`plugin/shared/tracker/port.ts`) with durable per-cause
   state, an operation journal, [fencing](../GLOSSARY.md), and creator-verified
   issue adoption as specified in
   [scheduled-failure-reconciliation.md § Tracker interface and retry safety](scheduled-failure-reconciliation.md#tracker-interface-and-retry-safety):

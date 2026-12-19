@@ -1466,7 +1466,7 @@
       "options": null,
       "option": "Clear the record",
       "reversible": null,
-      "meaning": "The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again."
+      "meaning": "The dispatcher clears the stuck launch record, as `jig dispatch clear` does on `main`'s release, which frees its slot; a later tick may start its stage again."
     },
     {
       "kind": "station-option",

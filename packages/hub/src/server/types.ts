@@ -1,0 +1,236 @@
+import type { KeyObject } from "node:crypto";
+import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
+import type { Failure, Outcome } from "./outcome.ts";
+
+type Awaitable<T> = T | Promise<T>;
+
+export type HubListener = "host" | "webhooks" | "feed" | "auth";
+export type HubAuthMode = "front" | "hub" | "both";
+
+export type HubStartupFailureCode =
+  | "package-incompatible"
+  | "schema-incompatible"
+  | "recovery-unsafe"
+  | "invalid-configuration"
+  | "listener-bind-failed"
+  | "listener-close-failed"
+  | "internal-defect";
+
+export type HubStartupOutcome = Outcome<
+  RunningHub,
+  Failure<HubStartupFailureCode>
+>;
+export type HubStopOutcome = Outcome<void, Failure<"listener-close-failed">>;
+
+export interface HubDefect {
+  readonly phase: "startup" | "request" | "clock";
+  readonly listener?: HubListener;
+  readonly traceId?: string;
+  readonly cause: unknown;
+}
+
+export interface HubAddress {
+  readonly hostname: string;
+  readonly port: number;
+}
+
+export interface HubStartupEvidence {
+  /** Digest of the verified release manifest for the tested package set. */
+  readonly expectedManifestDigest: string;
+  /** Approved digest from the release manifest. */
+  readonly expectedPackageDigest: string;
+  /** Digest measured on the installed artifact by the supervisor. */
+  readonly packageDigest: string;
+  readonly schemaVersion: number;
+  /** Local checkpoint and verified independent head for the serving position. */
+  readonly recovery: {
+    readonly local: RecoveryCheckpoint;
+    readonly anchor: RecoveryCheckpoint;
+    readonly recoveryEpoch: number;
+    readonly quarantineActive: boolean;
+    readonly quarantineEndsAtMs?: number | null;
+  };
+  /** Peer package digests admitted by the same release manifest. */
+  readonly compatiblePackageDigests?: readonly string[];
+}
+
+export interface HostCredential {
+  readonly instanceId: string;
+  readonly publicKey: KeyObject;
+  readonly incarnation: string;
+  readonly audience: "host" | "integration";
+  readonly state?: "active" | "revoked" | "suspended";
+  readonly expiresAtMs?: number;
+}
+
+export interface HostNonce {
+  readonly instanceId: string;
+  readonly credentialId: string;
+  readonly recoveryEpoch: number;
+  readonly nonce: string;
+  readonly retainUntilAtMs: number;
+}
+
+export interface ViewerPrincipal {
+  readonly instanceId: string;
+  readonly id: string;
+  readonly capabilities: readonly string[];
+  /** The expected synchronizer token for a verified front or browser session. */
+  readonly csrfToken?: string;
+}
+
+export type WebhookSource = "github" | "linear";
+
+export type HubPrincipal =
+  | {
+      readonly kind: "host";
+      readonly credentialId: string;
+      readonly incarnation: string;
+      readonly authorityGeneration: number;
+      readonly audience: "host" | "integration";
+    }
+  | {
+      readonly kind: "front" | "session" | "bearer";
+      readonly id: string;
+      readonly capabilities: readonly string[];
+    }
+  | { readonly kind: "webhook"; readonly source: WebhookSource }
+  | { readonly kind: "challenge" };
+
+export interface HubRequestDeadline {
+  /** Absolute deadline in epoch milliseconds for the whole request. */
+  readonly deadlineAtMs: number;
+  readonly signal: AbortSignal;
+}
+
+export interface HubRateLimitRequest extends HubRequestDeadline {
+  readonly instanceId: string;
+  readonly listener: HubListener;
+  readonly method: string;
+  readonly path: string;
+  readonly remoteAddress: string;
+  readonly principal: HubPrincipal;
+}
+
+/** An ingress hook should stop promptly when its request expires or disconnects. */
+type IngressHook<Input, Result> = (
+  input: Input,
+  signal: AbortSignal,
+  deadlineAtMs: number,
+) => Awaitable<Result>;
+
+export interface HubAuth {
+  readonly credential?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly credentialId: string;
+      readonly path: string;
+    },
+    HostCredential | undefined
+  >;
+  /** Atomically records a nonce durably until retainUntilAtMs, inclusive. */
+  readonly recordNonce?: IngressHook<
+    HostNonce,
+    "recorded" | "reused" | "unavailable"
+  >;
+  readonly front?: IngressHook<
+    { readonly instanceId: string; readonly secret: string },
+    ViewerPrincipal | undefined
+  >;
+  readonly bearer?: IngressHook<
+    { readonly instanceId: string; readonly token: string },
+    ViewerPrincipal | undefined
+  >;
+  readonly session?: IngressHook<
+    { readonly instanceId: string; readonly token: string },
+    ViewerPrincipal | undefined
+  >;
+  /** Verifies the enrollment poll token or the challenge-bound redemption proof. */
+  readonly enrollment?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly recoveryEpoch: number;
+      readonly path: "/v1/join-status" | "/v1/join-redeem";
+      readonly message: unknown;
+    },
+    boolean
+  >;
+  /** Authenticates source credentials over the exact bytes before JSON decoding. */
+  readonly webhook?: IngressHook<
+    {
+      readonly instanceId: string;
+      readonly source: WebhookSource;
+      readonly headers: Headers;
+      readonly body: Uint8Array;
+    },
+    boolean
+  >;
+  /** Supplies a retry delay in milliseconds when the authenticated caller exceeds its quota. */
+  readonly rateLimit?: (
+    request: HubRateLimitRequest,
+  ) => Awaitable<number | undefined>;
+}
+
+export interface HubRequest extends HubRateLimitRequest {
+  readonly query: string;
+  readonly recoveryEpoch: number;
+  readonly message: unknown;
+  readonly rawBody: Uint8Array;
+}
+
+export interface HubReply {
+  readonly status: number;
+  readonly message: unknown;
+}
+
+export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;
+export type HubHandlers = Partial<
+  Record<HubListener, Readonly<Record<string, HubHandler>>>
+>;
+
+/** Capacities for authenticated execution lanes, and the busy retry delay. */
+export interface HubLanes {
+  readonly normal?: number;
+  readonly renew?: number;
+  readonly ack?: number;
+  readonly effect?: number;
+  readonly result?: number;
+  readonly challenge?: number;
+  readonly webhooks?: number;
+  readonly retryMs?: number;
+}
+
+export interface HubOptions {
+  readonly instanceId: string;
+  readonly recoveryEpoch: number;
+  readonly startup: HubStartupEvidence;
+  readonly listeners: Readonly<
+    Record<Exclude<HubListener, "auth">, HubAddress>
+  > & {
+    readonly auth?: HubAddress;
+  };
+  readonly authMode?: HubAuthMode;
+  readonly dashboardOrigin?: string;
+  /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
+  readonly hostScheme?: "http" | "https";
+  readonly signingKey: KeyObject;
+  /** Fence host reply signing with the recovered authority for this instance. */
+  readonly authority?: Pick<
+    RecoveredHubStorage,
+    "fence" | "sign" | "signAdmission" | "signReservation"
+  >;
+  readonly auth?: HubAuth;
+  readonly handlers?: HubHandlers;
+  readonly lanes?: HubLanes;
+  readonly now?: () => number;
+  /** Receives original errors through the supervisor's private diagnostic channel. */
+  readonly onDefect?: (event: HubDefect) => Awaitable<void>;
+}
+
+export interface RunningHub {
+  readonly listeners: Readonly<Record<Exclude<HubListener, "auth">, URL>> & {
+    readonly auth?: URL;
+  };
+  stop(): Promise<HubStopOutcome>;
+}

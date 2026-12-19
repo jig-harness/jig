@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { parseMs } from "../../../shared/time.ts";
-import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
+import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import type { Child } from "../scripts/lib/model.ts";
 import { checkPlan } from "../scripts/lib/plan.ts";
 import {

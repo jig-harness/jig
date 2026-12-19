@@ -15,12 +15,12 @@
  * reviewer that answers it will not review the head, which no wait changes.
  */
 import { currentMs } from "../../../../../shared/time.ts";
-import { sleep } from "../cli.ts";
+import { sleep } from "../../../../../shared/drive/cli.ts";
 import { draftSkippersRan } from "../announce-draft-skippers.ts";
 import {
   draftSkippingReviewersFor,
   lastReadDraftSkippingReviewers,
-} from "../overlay.ts";
+} from "../../../../../shared/drive/overlay.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { recordNotSettledStop } from "./not-settled-stop.ts";

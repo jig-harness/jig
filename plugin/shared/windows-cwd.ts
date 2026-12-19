@@ -413,7 +413,7 @@ export function windowsSystemRoot(
 }
 
 /** Windows PowerShell by its absolute path, so no directory earlier on `PATH` supplies another. */
-export function windowsPowerShell(
+function windowsPowerShell(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return win32.join(

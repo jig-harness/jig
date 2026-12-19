@@ -1,5 +1,6 @@
 /**
- * The driver's side of the drive ledger (`lib/driver/ledger.ts`) against the
+ * The driver's side of the drive ledger (`lib/driver/ledger.ts` and
+ * `lib/driver/ledger-settlement.ts`) against the
  * fake forge, each call in a subprocess of its own: a claim whose read-back
  * fails, two clones claiming at the same moment, a lagging read that hides
  * the earlier claim, a driver that starts without reading the comments, and
@@ -23,10 +24,13 @@ import {
   driverEnv,
   fakeForge,
   forgeComment,
-  ledgerBody,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 const DRIVER = JSON.stringify(join(SCRIPTS, "lib", "driver", "ledger.ts"));
+const SETTLEMENT = JSON.stringify(
+  join(SCRIPTS, "lib", "driver", "ledger-settlement.ts"),
+);
 const LEDGER = JSON.stringify(join(SCRIPTS, "lib", "state", "ledger.ts"));
 const FORGE = JSON.stringify(join(SCRIPTS, "lib", "state", "ledger-forge.ts"));
 const TAKEOVER = JSON.stringify(
@@ -41,7 +45,7 @@ async function probe(
   body: string,
   env: Record<string, string> = {},
 ) {
-  const code = `const d = await import(${DRIVER}); const l = await import(${LEDGER}); const f = await import(${FORGE}); const t = await import(${TAKEOVER}); const fs = await import("node:fs");
+  const code = `const d = { ...(await import(${DRIVER})), ...(await import(${SETTLEMENT})) }; const l = await import(${LEDGER}); const f = await import(${FORGE}); const t = await import(${TAKEOVER}); const fs = await import("node:fs");
 try { ${body} } catch (e) { if (e && typeof e.code === "number") { console.log("EXIT " + e.code); } else { throw e; } }`;
   const proc = Bun.spawn([process.execPath, "-e", code], {
     cwd: forge.repo,
@@ -420,7 +424,7 @@ describe("the driver's last ledger write", () => {
     const forge = fakeForge([], { login: "drive-bot" });
     const r = await probe(
       forge,
-      `const cli = await import(${JSON.stringify(join(SCRIPTS, "lib", "cli.ts"))});
+      `const cli = await import(${JSON.stringify(join(import.meta.dir, "../../../shared/drive/cli.ts"))});
 async function drive() {
   await using settlement = d.ledgerSettlement("999", [{ dir: "held-lock" }]);
   void settlement;
@@ -442,7 +446,7 @@ await drive();`,
     const forge = fakeForge([], { login: "drive-bot" });
     const r = await probe(
       forge,
-      `const cli = await import(${JSON.stringify(join(SCRIPTS, "lib", "cli.ts"))});
+      `const cli = await import(${JSON.stringify(join(import.meta.dir, "../../../shared/drive/cli.ts"))});
 const seeded = Bun.spawnSync([process.execPath, ${JSON.stringify(join(SCRIPTS, "drive-state.ts"))}, "record-event", "999"], { stdin: Buffer.from('{"kind":"stop","cause":"0"}') });
 if (seeded.exitCode !== 0) throw new Error("seed: " + seeded.stderr.toString());
 async function drive() {
@@ -508,7 +512,7 @@ console.log("RETURNED " + (await drive()));`,
     expect(forge.calls().filter((c) => c.includes("PATCH"))).toHaveLength(1);
   });
 
-  it("leaves the ledger running while the drive retains its locks", async () => {
+  it("leaves the ledger running, saying why and declaring no beat, while the drive retains its locks", async () => {
     const forge = fakeForge(
       [
         forgeComment(
@@ -521,6 +525,7 @@ console.log("RETURNED " + (await drive()));`,
                 clone: "clone-b",
                 heartbeat: "2026-10-01T11:00:00.000Z",
                 state: "running",
+                beatSeconds: 180,
               },
               narrative: [],
               claims: [],
@@ -544,10 +549,13 @@ console.log("RETURNED " + (await drive()));`,
     expect(r.stdout).toContain("RETURNED 15");
     expect(r.stderr).toContain("left naming this driver running");
     const parsed = parseLedger(forge.comments()[0]?.body ?? "");
-    expect(parsed?.kind === "ledger" && parsed.ledger.driver.state).toBe(
-      "running",
-    );
-    expect(forge.calls().filter((c) => c.includes("PATCH"))).toHaveLength(0);
+    const driver = parsed?.kind === "ledger" ? parsed.ledger.driver : null;
+    expect(driver).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+    // Nothing beats for it any more: the long window is its successor's wait.
+    expect(driver?.beatSeconds).toBeUndefined();
   });
 
   it("writes no ledger when the stop cannot be recorded in the drive state", async () => {

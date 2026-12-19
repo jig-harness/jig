@@ -204,12 +204,12 @@ function program(root: string, scenario: Scenario): string {
     import { join } from "node:path";
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
-    import { processWorktreeRoot, writeWorktreeOwner } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
+    import { processWorktreeRoot } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
     const scenario = ${JSON.stringify(scenario)};
     const root = ${JSON.stringify(root)};
     const f = setupWorktreeFixture(root);
-    const { repo, command } = f;
+    const { repo, command, writeWorktreeOwner } = f;
     writeFileSync(join(repo, "README"), "x");
     command(["git", "add", "."]); command(["git", "commit", "-m", "initial"]);
     command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]);

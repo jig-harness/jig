@@ -1,5 +1,5 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
-import { fail, isDigits, shellQuote } from "./../cli.ts";
+import { fail, isDigits, shellQuote } from "../../../../../shared/drive/cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
 import { exportThreadScope } from "../thread-scope.ts";
 
@@ -11,7 +11,10 @@ import {
   UNSUPPORTED_CLI_EXIT,
 } from "./settings.ts";
 
-import { type MarkReady, prPolicy } from "./../pr-policy.ts";
+import {
+  type MarkReady,
+  prPolicy,
+} from "../../../../../shared/drive/pr-policy.ts";
 
 import {
   resolvePr,
@@ -21,7 +24,7 @@ import {
   run,
   tsArgv,
   helperTimeoutSeconds,
-} from "./../proc.ts";
+} from "../../../../../shared/drive/proc.ts";
 
 import { resolveStateDir, worktreeLockName } from "./../state/store.ts";
 
@@ -89,12 +92,8 @@ import { stopPickup } from "./stop-pickup.ts";
 import { armCommand, quotaRefusal, readDriveState } from "./rearm.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
-import {
-  armLedger,
-  ledgerIdentity,
-  ledgerSettlement,
-  publishStartup,
-} from "./ledger.ts";
+import { armLedger, ledgerIdentity, publishStartup } from "./ledger.ts";
+import { ledgerSettlement } from "./ledger-settlement.ts";
 
 import { cardAfterDrive } from "./orca-card.ts";
 import { writeClosingReport } from "./closing-report.ts";

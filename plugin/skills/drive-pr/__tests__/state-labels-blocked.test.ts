@@ -12,7 +12,7 @@ import {
   labelDrive,
 } from "../scripts/lib/driver/state-labels.ts";
 import { ok } from "../../../shared/outcome.ts";
-import type { CanonicalState } from "../../do-item/scripts/lib/tracker/port.ts";
+import type { CanonicalState } from "../../../shared/tracker/port.ts";
 import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 
 const restore: Array<() => void> = [];

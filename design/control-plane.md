@@ -28,7 +28,7 @@ the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
 This is the design of [plan.md](plan.md) item 49. The first wave is built
-and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md): the
+and documented in [plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the
 portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
 (`plugin/hub/storage/`), the process adapter (`jig hub serve`,
 `jig install hub`, `jig doctor hub`, `jig hub backup`, and the container
@@ -115,7 +115,7 @@ These rules keep each level whole:
 | A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved where its waiting cache can reuse the report it held | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
 | One host per person has its own dashboard | One view of every host, phone included | Whole, from the first wave |
 | Nobody learns that a host stopped | The silent-host notice | Whole from the claims wave; without a hub, a host's tick can send its own heartbeat to an external monitor ([A stopped host, noticed](#a-stopped-host-noticed)) |
-| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still takes the forge's own path, after the drive ledger's heartbeat has passed its lease window; the hub stops two hosts racing for it |
+| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the heartbeat's own lease window, minutes long; the hub stops two hosts racing for it. Once a drive reads the hub's lease, a lapsed lease is proposed to admit it directly, unless the drive ledger shows a beat since it lapsed |
 | A dead host's follow-up waits | Named in the stopped-host notice | Partly: a person resumes it, since a follow-up's marker has no takeover path |
 | Pickups run from one host per repository | A claim before the session opens | Partly: best effort; the tracker claim inside `do-item` stays the fence, and the double-claim watch the backstop |
 
@@ -259,18 +259,18 @@ These rules keep the core portable:
 
 ### Storage
 
-The portable core calls [`StoragePort`](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/storage.ts)
+The portable core calls [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts)
 by operation name with typed inputs and results. Each change commits
 atomically within one partition. Put its guard in the operation. For
 example, consuming permission must check the attempt and grant revision
 in the same transaction that records the possible send. A rejected
 condition must leave every dependent change unapplied.
 
-Today the [process adapter](https://github.com/jig-harness/jig/blob/main/plugin/hub/process) uses `bun:sqlite`.
-The [storage implementation](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage) uses the SQLite
+Today the [process adapter](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/process) uses `bun:sqlite`.
+The [storage implementation](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage) uses the SQLite
 dialect of [Drizzle](../GLOSSARY.md#drizzle), a library for declaring tables
 and building queries. It can use SQLite functions such as `json_extract`
-and `json_each`. The [contract suite](https://github.com/jig-harness/jig/blob/main/plugin/hub/storage/__tests__/contract.ts)
+and `json_each`. The [contract suite](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/storage/__tests__/contract.ts)
 checks the indexes each operation uses. The plugin vendors the pinned
 bundle under [ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md).
 The development tool `drizzle-kit` generates migrations that the
@@ -1300,13 +1300,20 @@ The hub's claims sit in front of them:
   claim still fences a launch for every reader, the skills included, since
   they never consult the hub. A replacement that holds a hub grant
   therefore still takes the forge's own path past the old claim, which
-  exists for a drive alone: its takeover, which needs its ledger's
-  heartbeat past the lease window. A follow-up's marker has no such path:
-  the earlier trusted marker keeps precedence, so a silent host's
+  exists for a drive alone: its takeover claim. The drive reads no hub
+  lease until it has a hub client. Once it does, a lapsed lease of the
+  drive's host is proposed to admit that takeover directly, since it already
+  shows the host silent; it would not then also wait for the ledger's
+  heartbeat to pass its lease window. Until then the heartbeat's own lease
+  window, minutes long, is the rule, and it is the rule where no hub runs,
+  or where the hub has no lease for that host to read. A heartbeat renewed
+  since a lapsed lease would refuse that admission: that host is cut off
+  from the hub alone, and the forge's record wins. A
+  follow-up's marker has no such path: the earlier trusted marker keeps precedence, so a silent host's
   unfinished follow-up is not recovered automatically, and the hub names it
   in the stopped-host notice for a person. A lapsed lease alone never
-  releases a forge claim. Making an unfinished claim cease to fence for
-  every reader needs a change to the shared records protocol that every
+  releases a forge claim: it admits the takeover that posts the next one.
+  Making an unfinished claim cease to fence for every reader needs a change to the shared records protocol that every
   reader understands, and is its own item. A host that is not enrolled
   reads the claim as live, as it does today.
 - **A host back from an outage replays.** On its first `hello` after the
@@ -1645,7 +1652,7 @@ The pre-wave spend measurement
 ([#1459](https://github.com/jig-harness/jig/issues/1459)), the world-view
 and GraphQL-budget seams (seams 2 and 4), and the first wave's
 implementation have landed under `plugin/hub/` and are documented in
-[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md): the portable core and
+[plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md): the portable core and
 portability gate
 ([`scripts/check-portability.ts`](../scripts/check-portability.ts)),
 partitioned Drizzle SQLite storage and migrations, the process adapter

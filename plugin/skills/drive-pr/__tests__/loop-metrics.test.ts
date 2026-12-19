@@ -56,7 +56,7 @@ import {
   DECLINED_OUTCOMES,
   OUTCOMES,
   qualifyingOutcome,
-} from "../scripts/lib/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import {
   type CommitSample,
   count,

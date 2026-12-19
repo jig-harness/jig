@@ -3,7 +3,7 @@
 // that could not be read or collided by name, a tracking issue whose native
 // fields were not set, and a replay lookup that failed.
 import { afterAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -24,7 +24,7 @@ import {
   readAuditFailures,
   recordPackageFailures,
 } from "./records.ts";
-import { recordTestFailures } from "./failure-record.ts";
+import { normalizePath, recordTestFailures } from "./failure-record.ts";
 import { githubFullRunFetcher, replayCommits } from "./replay.ts";
 import {
   githubSelectionTracking,
@@ -275,6 +275,13 @@ describe("package failures", () => {
       ],
       required,
       ranStatus: 1,
+      // The second task wrote no record, but turbo's run summary shows it ran
+      // and failed.
+      executions: [
+        { package: "@jig/hub", task: "replay", failed: true },
+        { package: "@jig/hub-tunnel", task: "replay", failed: true },
+      ],
+      dependencies: {},
     });
     expect(result.packages.map((p) => `${p.package}#${p.task}`)).toEqual([
       "@jig/hub#replay",
@@ -312,6 +319,8 @@ describe("package failures", () => {
     });
     expect(result.packages).toHaveLength(2);
     expect(result.unparsed).toEqual([
+      "@jig/hub#replay has no evidence record and no execution result (turbo exited 1)",
+      "@jig/hub-tunnel#replay has no evidence record and no execution result (turbo exited 1)",
       "task-failed: turbo exited 1: at least one task failed",
     ]);
   });
@@ -924,7 +933,7 @@ describe("a failed job that never started", () => {
 describe("scripts/test.ts with a test file that fails to load", () => {
   const root = resolve(import.meta.dir, "..", "..");
   const run = (files: Record<string, string>) => {
-    const work = tempDir("jig-load-cli-");
+    const work = realpathSync(tempDir("jig-load-cli-"));
     const out = join(work, "out");
     const paths = Object.entries(files).map(([name, body]) => {
       const path = join(work, name);
@@ -945,27 +954,38 @@ describe("scripts/test.ts with a test file that fails to load", () => {
       },
     );
     expectSpawnExit({ ...ran, exitCode: ran.status }, 1);
-    return readAuditFailures({ auditDir: out });
+    return {
+      failures: readAuditFailures({ auditDir: out }),
+      // A fixture sits outside the repository, so a record names it in full.
+      fileOf: (name: string) => normalizePath(join(work, name)),
+    };
   };
   const failing =
     'import { expect, test } from "bun:test";\ntest("ordinary failure", () => expect(1).toBe(2));\n';
   const unloadable = 'import "./does-not-exist.ts";\n';
 
   test("the named failure and the load error are both recorded", () => {
-    const failures = run({
+    const { failures, fileOf } = run({
       "a-fail.test.ts": failing,
       "b-load.test.ts": unloadable,
     });
-    expect(failures.tests.map((t) => t.name)).toEqual(["ordinary failure"]);
+    expect(
+      failures.tests
+        .map(({ name, file }) => ({ name, file }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    ).toEqual([
+      { name: "(unhandled error)", file: fileOf("b-load.test.ts") },
+      { name: "ordinary failure", file: fileOf("a-fail.test.ts") },
+    ]);
     expect(failures.recordedGaps).toEqual([
-      "leg: bun counted 2 failure(s) but the report lists 1",
       "leg: bun reported 1 error(s) outside any test, such as a test file that failed to load",
     ]);
   });
 
-  test("a load error alone still leaves a record that names no test", () => {
-    const failures = run({ "b-load.test.ts": unloadable });
-    expect(failures.tests).toEqual([]);
+  test("a load error alone still leaves a record that names the file", () => {
+    const { failures, fileOf } = run({ "b-load.test.ts": unloadable });
+    expect(failures.tests.map((t) => t.name)).toEqual(["(unhandled error)"]);
+    expect(failures.tests[0]?.file).toBe(fileOf("b-load.test.ts"));
     expect(failures.producers).toEqual(["leg"]);
     expect(failures.recordedGaps.join("\n")).toContain(
       "error(s) outside any test",

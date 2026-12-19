@@ -1,5 +1,5 @@
 /**
- * A fake forge for the provisional-decision and morning-report suites: a
+ * A fake forge for the provisional-decision suites: a
  * `gh` that answers from files in `$PROV_FAKE_DIR` and records what it was
  * asked to change.
  *
@@ -9,8 +9,6 @@
  *   (`more-<id>` says the thread holds a further page of them).
  * - `comments-<N>.json`: pull request N's conversation comments.
  * - `pr-<N>.json`: `gh pr view N` (title, url, state, body, author).
- * - `search.json`: the search's one page, narrowed to a query's `author:`
- *   (`fail-search` fails every search);
  *   `login`: the signed-in login.
  * - Writes `replies.jsonl` (each posted reply), `resolved.txt` (each resolved
  *   thread) and `calls.log`.
@@ -29,10 +27,10 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { gitIdentityEnv } from "../scripts/lib/proc.ts";
+import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { copyEmptyRepo } from "./scratch-repo-templates.ts";
+import { copyEmptyRepo } from "../../../shared/__tests__/scratch-repo-templates.ts";
 import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -130,13 +128,6 @@ if (issue && has("fail-comments-after")) {
   if (reads > Number(read("fail-comments-after"))) { process.stderr.write("comments failed\\n"); process.exit(1); }
 }
 if (issue) out(JSON.stringify([has("comments-" + issue[1] + ".json") ? JSON.parse(read("comments-" + issue[1] + ".json")) : []]));
-if (joined.includes("search/issues") && has("fail-search")) { process.stderr.write("search failed\\n"); process.exit(1); }
-if (joined.includes("search/issues")) {
-  const page = has("search.json") ? JSON.parse(read("search.json")) : { items: [] };
-  const author = (value("q=").match(/author:(\\S+)/) ?? [])[1];
-  if (author !== undefined) page.items = page.items.filter((it) => it.user && it.user.login === author);
-  out(JSON.stringify([page]));
-}
 process.stderr.write("fake gh: unhandled " + joined + "\\n");
 process.exit(1);
 `;
@@ -247,7 +238,6 @@ export function fakeForge(overlay = ""): Forge {
     // the base holds the same configuration.
     ...commitPolicyBase(tree, overlay),
     JIG_HOME: join(root, "home"),
-    // The dispatcher's receipts the morning report reads are this home's, never the machine's.
     HOME: join(root, "home"),
     USERPROFILE: join(root, "home"),
   });

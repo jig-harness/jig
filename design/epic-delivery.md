@@ -36,7 +36,7 @@ built yet. Existing pieces it builds on:
 - the parent-status decision script
   `plugin/skills/do-item/scripts/reconcile_parent_status.ts` and the on-demand
   closure sweep `plugin/skills/do-item/scripts/epic-sweep.ts` with its plan and
-  tracker libraries (`plugin/skills/do-item/scripts/lib/epic-sweep-plan.ts`,
+  tracker libraries (`plugin/shared/pickup/epic-sweep-plan.ts`,
   `plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`);
 - the epic planner at `plugin/skills/plan-epic/`
   ([epic-planner.md](epic-planner.md), plan item 56);
@@ -98,7 +98,7 @@ where no dispatcher runs:
 
 #### Write-permission verification across trackers
 
-On GitHub, `plugin/skills/do-item/scripts/lib/tracker/github/tracker.ts`
+On GitHub, `plugin/shared/tracker/github/tracker.ts`
 derives `CommentFact.trusted` from `authorAssociation` (`OWNER`, `MEMBER`,
 `COLLABORATOR`), which can include organization members or collaborators with
 read-only repository access. Every read that consumes an
@@ -501,8 +501,8 @@ In `plugin/dispatch/lib/sources/served.ts`,
     `extractable-tail` under `epicChildDisposition`. Any unread or truncated
     child fails closed and leaves the epic out of `finishedEpics`.
 - **Handle GitHub's 100-sub-issue `onePage` limit.** In
-  `plugin/skills/do-item/scripts/lib/tracker/github/reports.ts` and
-  `plugin/skills/do-item/scripts/lib/tracker/github/dispatch-source.ts`,
+  `plugin/shared/tracker/github/reports.ts` and
+  `plugin/shared/tracker/github/dispatch-source.ts`,
   replace the hard `onePage(raw.subIssues)` throw with a bounded sub-issue read
   (checking `subIssuesSummary` / paginated sub-issue count up to a fixed page
   cap) and isolate any unreadable single epic into a per-epic unplaced/failed
@@ -674,7 +674,7 @@ coordinating session of `/jig:do-epic` may exercise the exact same standing
 grant as `/jig:orchestrate`:
 
 - Identical closed list of mechanical recoveries: `rearm` of a transiently
-  stopped re-armable drive (verified against `jig dispatch line --json` with no
+  stopped re-armable drive (verified against `main`'s release `jig dispatch line --json` with no
   needs on that PR and a fresh repo read), **Release the claim** on a stalled
   pickup with no PR and null question, and **Run it again** on a failed
   follow-up with null question.
@@ -725,9 +725,10 @@ grant as `/jig:orchestrate`:
      `epic-sweep.ts --close-accepted` with its content-bound scope input to
      close the epic.
    - On `ACCEPT-WITH-FOLLOWUPS`: present the tails and plan/roadmap leftovers;
-     on confirmation, run `epic-sweep.ts --settle-followups`, hand the
-     status-page cleanup to a pull request, and ensure a fresh acceptance
-     pass runs (`jig send ... accept` when the watermark did not move), as
+     on confirmation, hand the status-page cleanup to a pull request and merge
+     it before the tails are settled, run `epic-sweep.ts --settle-followups`,
+     and ensure a fresh acceptance pass runs (`jig send ... accept` when the
+     watermark did not move), as
      [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
      describes; only that pass's clean `ACCEPT` is closed.
    - On `REJECT`: present each unmet criterion and proposed gap sub-issues for
@@ -766,7 +767,7 @@ tests, documentation, and the audit where applicable.
    `epic-acceptance-meta` registration.** Enforce repository write-permission
    checks via `plugin/shared/trusted-authors.ts` (failing closed on
    `unverifiedAuthority`) in
-   `plugin/skills/do-item/scripts/lib/tracker/github/tracker.ts` and verified
+   `plugin/shared/tracker/github/tracker.ts` and verified
    workspace write membership in Linear/Jira for verdict, waiver, claim, and
    sweep reads. Update `plugin/shared/epic-closure.ts` with `editedAt`-safe
    timestamp validation and `newestEpicAcceptance` (preserving
@@ -785,7 +786,7 @@ tests, documentation, and the audit where applicable.
    recorded GitHub/Linear/Jira responses): deterministic snapshot of epic +
    full child list + relations + comments + deterministic integration-branch
    plan/roadmap check (reusing `containsEntry` in
-   `plugin/skills/do-item/scripts/lib/epic-sweep-plan.ts`) +
+   `plugin/shared/pickup/epic-sweep-plan.ts`) +
    `manualOps`/operator-checklist check; `childWatermark` & `epicDescHash`
    computation; comment posting with `epic-acceptance-meta` + last-line
    `<!-- epic-acceptance-verdict: ... -->`; refusal to close the epic or file
@@ -822,7 +823,7 @@ tests, documentation, and the audit where applicable.
    complete-read (`unread.length === 0`) tail-only epics surface in
    `ServedReading.finishedEpics`, while excluding `isEpicPickup` items from
    `got.claimed`. Replace the hard `onePage` throw for >100 GitHub sub-issues
-   in `plugin/skills/do-item/scripts/lib/tracker/github/reports.ts` and
+   in `plugin/shared/tracker/github/reports.ts` and
    `dispatch-source.ts` with a bounded check that isolates single-epic failures.
    Cache finished-epic reads via `view.itemFact`, cap per-tick inspections at 5,
    restrict `epic-accept` launches to the owner host with `epic-accept-claim`

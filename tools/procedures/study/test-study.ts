@@ -12,6 +12,8 @@ import { dump } from "../../../plugin/shared/yaml.ts";
 import { modulesFor } from "../pilot/settings-closure.ts";
 import { grantPilot, settled } from "../pilot/test-pilot.ts";
 import { routedRepo } from "../pilot/test-routing.ts";
+import { STAGE_SCOPE_ENV } from "../staging.ts";
+import { newStageScope, removeStageScope } from "../test-confinement.ts";
 import { REPOSITORY, type TestHost, testHost } from "../test-host.ts";
 import { answer, type Provider } from "../test-judge.ts";
 import { scratch, type ScratchRepo, scratchRepo } from "../test-repo.ts";
@@ -28,18 +30,12 @@ export const REFERENCE = "plugin/CONFIGURATION.md";
 export const GRADER = "An Example Person";
 
 /** The modules the map of settings probes. */
-const PROBED = [
-  "plugin/dispatch/lib/progress-review-config.ts",
-  "plugin/dispatch/lib/progress-review-tick.ts",
-  "plugin/dispatch/lib/steward-apply.ts",
-  "plugin/dispatch/lib/steward-config.ts",
-];
+const PROBED = ["plugin/gc/config.ts", "plugin/gc/job-spec.ts"];
 
 const ENTRIES = {
-  "steward.enabled": "`false`; whether the steward runs",
-  "steward.every": "none; still read as a duration, and ignored",
-  "progress_review.enabled": "`false`; whether the review runs",
-  "progress_review.every": "`6h`; how long until the next review is due",
+  receipts: "`false`; whether old receipts are collected",
+  receipts_days: "30; days to keep a receipt",
+  hour: "4; local hour for the daily run",
 };
 
 /** The reference, with other words for some settings. */
@@ -55,7 +51,7 @@ export const documented = (
     "",
   ].join("\n");
 
-export const WRONG = { "progress_review.enabled": "`true`; whether it runs" };
+export const WRONG = { receipts: "`true`; whether old receipts are collected" };
 
 /** The commits of the small history after its first, oldest first, by what each does. */
 const EDITS = {
@@ -210,11 +206,13 @@ export function start(
 ): { stop: () => void; kill: () => void; said: Promise<Said> } {
   const home = join(host.dir, "home");
   mkdirSync(home, { recursive: true });
+  const scope = newStageScope();
   const env: Record<string, string | undefined> = {
     ...withoutLeakyGitEnv(process.env),
     HOME: home,
     JIG_HOME: host.dir,
     NO_COLOR: "1",
+    [STAGE_SCOPE_ENV]: scope,
   };
   delete env.FORCE_COLOR;
   const child = Bun.spawn(
@@ -233,6 +231,7 @@ export function start(
       new Response(child.stderr).text(),
       child.exited,
     ]);
+    removeStageScope(scope);
     const last = stderr.trim().split("\n").at(-1) ?? "";
     return {
       exitCode,

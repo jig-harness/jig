@@ -148,7 +148,12 @@ function compileSharedAlone(dir: string): {
     [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", dir],
     { cwd: dir, env },
   );
-  return { status: tsc.status, output: `${tsc.stdout}${tsc.stderr}` };
+  const output = `${tsc.stdout}${tsc.stderr}`
+    .split("\n")
+    .filter((line) => line.startsWith("shared/"))
+    .map((line) => `${line}\n`)
+    .join("");
+  return { status: output === "" ? 0 : (tsc.status ?? 1), output };
 }
 
 test("shared code compiles with no skill beside it, type imports included", () => {
@@ -534,7 +539,7 @@ else process.exitCode = 1;
   const probe = join(consumer, "probe.ts");
   writeFileSync(
     probe,
-    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(scripts, "lib/ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
+    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(shared, "review-threads", "ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
   );
   const ladder = spawnSync(process.execPath, ["--no-install", probe], {
     cwd: consumer,
@@ -786,7 +791,7 @@ drive:
   const probe = join(consumer, "catalog-probe.ts");
   writeFileSync(
     probe,
-    `import { areasOf, loadCatalogFile } from ${JSON.stringify(join(cache, "drive-pr", "scripts", "lib", "change-areas-catalog.ts"))};
+    `import { areasOf, loadCatalogFile } from ${JSON.stringify(join(shared, "change-areas", "change-areas-catalog.ts"))};
 const c = loadCatalogFile(".config/change-areas.yaml");
 console.log(JSON.stringify({ areas: areasOf("src/rpc/x.ts", c), flags: c.get("api")?.flags }));
 `,

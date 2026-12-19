@@ -8,8 +8,7 @@
  * (`clone-key.ts`), which is also the name of that clone's state directory
  * beside the database, `<root>/<clone key>/`. That directory keeps what is not
  * a record other code queries: the driver log, the kept answers and the long
- * pass notice (`pass-handoff.ts`), the arm output, the morning report's
- * memory and, on Windows, a driver's process registry. A function that is
+ * pass notice (`pass-handoff.ts`), the arm output and, on Windows, a driver's process registry. A function that is
  * handed a clone's state directory therefore reaches the database beside it
  * and the clone it names, which is what `driveDb` resolves.
  *
@@ -34,6 +33,7 @@
  * (`import.ts`), and its files are left where they are.
  */
 import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { swallow } from "../../../../../shared/errors.ts";
 import {
@@ -43,7 +43,7 @@ import {
   openDatabase,
   openReadOnly,
 } from "../../../../../shared/records/db.ts";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../shared/drive/cli.ts";
 import { importStateDir } from "./import.ts";
 
 /** The database's file name, in the state root. */
@@ -236,6 +236,10 @@ export const MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY (clone, pr, head)
     );`,
   },
+  {
+    additive: true,
+    sql: "ALTER TABLE driver_records ADD COLUMN retained TEXT;",
+  },
 ];
 
 /** The schema version this plugin writes. */
@@ -253,6 +257,13 @@ export interface DriveDb {
 /** Where the database a clone's state directory stands for lives. */
 export function dbPathFor(stateDir: string): string {
   return join(dirname(stateDir), DB_FILE);
+}
+
+/** The directory holding the database: an inherited clone's directory stands for the root above it. */
+export function databaseRoot(root: string): string {
+  if (existsSync(join(root, DB_FILE))) return root;
+  const parent = dirname(root);
+  return existsSync(join(parent, DB_FILE)) ? parent : root;
 }
 
 /**

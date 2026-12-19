@@ -4,7 +4,7 @@
  * shape rules of the `work_batch` section.
  */
 import { describe, expect, it } from "bun:test";
-import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import {
   batchPolicy,
   DEFAULT_MAX_ITEMS,

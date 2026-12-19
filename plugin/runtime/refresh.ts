@@ -10,9 +10,8 @@
  * install recorded stay, and only the form this release writes changes.
  * Nothing is written where nothing differs, and a job that is enabled or
  * running stays so. The installed jobs are the components' jobs
- * (`Component.job()`, and the companion jobs a component's install writes
- * beside it, `Component.companionJobs()`) the scheduler holds, so a third
- * component's job is refreshed with no change here.
+ * (`Component.job()`) the scheduler holds, so another component's job is
+ * refreshed with no change here.
  *
  * A refresh a timer's job runs (`scheduled`) leaves a loaded launchd job's
  * file as it is: launchd reads a new one only when the job is booted out and
@@ -122,11 +121,6 @@ function readableJob(
       `cannot read the installed schedule, which the default would replace; ${again}`,
     ];
   return installed;
-}
-
-/** A component's jobs: its own, then the ones its install writes beside it. */
-function componentJobs(component: Component): JobSpec[] {
-  return [component.job(), ...(component.companionJobs?.() ?? [])];
 }
 
 /**
@@ -252,25 +246,25 @@ export async function refreshInstalled(
   // Windows: no component has a job; the command is still refreshed.
   const detected = detectScheduler();
   const scheduler: Scheduler | null = detected.ok ? detected.value : null;
-  for (const component of components)
-    for (const spec of componentJobs(component)) {
-      const target = spec.name;
-      if (scheduler === null) {
-        results.push({
-          target,
-          outcome: "skipped",
-          detail: "scheduled jobs need macOS or Linux",
-        });
-        continue;
-      }
-      try {
-        results.push(
-          await refreshJob(component, spec, scheduler, announce, options),
-        );
-      } catch (error) {
-        results.push({ target, outcome: "failed", detail: message(error) });
-      }
+  for (const component of components) {
+    const spec = component.job();
+    const target = spec.name;
+    if (scheduler === null) {
+      results.push({
+        target,
+        outcome: "skipped",
+        detail: "scheduled jobs need macOS or Linux",
+      });
+      continue;
     }
+    try {
+      results.push(
+        await refreshJob(component, spec, scheduler, announce, options),
+      );
+    } catch (error) {
+      results.push({ target, outcome: "failed", detail: message(error) });
+    }
+  }
   try {
     // Under the lock installs and removals take, as a job's refresh is.
     results.push({
