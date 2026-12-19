@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { migrateHub } from "../../design/hub-storage/sqlite-schema.ts";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import registry from "../../design/hub-protocol/schemas/registry.json";
 
 const decisions = readFileSync(
