@@ -150,6 +150,29 @@ describe("the independent contract cases", () => {
     ).toContain("status: expected 409, got 200");
   });
 
+  /** The case with its expected refusal code replaced by `code`. */
+  function expectingCode(c: ContractCase, code: string): ContractCase {
+    const reply = c.expect.reply as Record<string, unknown>;
+    const payload = reply.payload as Record<string, unknown>;
+    return {
+      ...c,
+      expect: {
+        ...c.expect,
+        reply: { ...reply, payload: { ...payload, code } },
+      },
+    };
+  }
+
+  for (const id of ["consume-expired-reservation", "consume-past-expiry"]) {
+    test(`${id} refuses as reservation-expired and no other code`, () => {
+      const c = caseNamed(id);
+      expect(runCase(c, standIn(), protocol)).toEqual([]);
+      expect(
+        runCase(expectingCode(c, "already-consumed"), standIn(), protocol),
+      ).not.toEqual([]);
+    });
+  }
+
   test("refuses every retired legacy route", () => {
     for (const route of ["/v1/claim", "/v1/check", "/v1/end"]) {
       const c = loaded.cases.find(
