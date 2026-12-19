@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
-// The test-only controller modules must stay out of shipped code: no file under
-// `packages/` or `plugin/` may import one directly or through any resolved
-// dependency. The check walks the import graph with the repository's import
-// scanner, so normalized paths and dependency chains are followed and
+// The test-only controller modules must stay out of shipped code: no shipped
+// file under `packages/` or `plugin/` (a file outside tests) may import one
+// directly or through any resolved dependency. The check parses the import
+// graph, so normalized paths, dependency chains, computed runtime imports and
+// dependencies in excluded directories are followed or fail closed, and
 // import-shaped text in comments or strings is not an import.
 //
 // Exit 1 on a finding, 2 when it cannot check.

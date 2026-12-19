@@ -1,29 +1,35 @@
 /**
- * The skeleton, its fixtures and the stand-in are test-only: nothing under
- * `packages/` or `plugin/` may import them, directly or through any resolved
- * dependency, so a fixture handler can never become part of a program that
- * ships.
+ * The skeleton, its fixtures and the stand-in are test-only: no shipped file
+ * under `packages/` or `plugin/` (a file outside `__tests__` and not a test
+ * file) may import them, directly or through any resolved dependency, so a
+ * fixture handler can never become part of a program that ships.
  *
  * A specifier is resolved the way the runtime resolves it: relative and
  * absolute paths, file URLs, workspace package names through their exports,
  * configured path aliases and subpath imports. A local dependency form the
- * gate cannot inspect, and a dependency it cannot read or parse, is reported
- * rather than skipped: an import graph with a hole cannot show the boundary.
+ * gate cannot inspect, a computed runtime import, and a dependency it cannot
+ * read or parse, is reported rather than skipped: an import graph with a
+ * hole cannot show the boundary. A local dependency in an excluded
+ * directory is still read and followed when the repository tracks it or the
+ * build wrote it.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseSync } from "oxc-parser";
 import { readRegularFile, repoFiles } from "../../../lib/files.ts";
 import { isRecord } from "../../../lib/record.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
-import { scanSpecifiers } from "../../../scripts/test-reach.ts";
+import { type AstNode, isNode } from "../../../scripts/check-throws.ts";
+import { UnreadableSource } from "../../../scripts/import-graph.ts";
 
 const SCANNED = ["packages", "plugin"];
-/** Directories the repository treats as fixtures, generated or installed code, not maintained source. */
+/** Directories that hold installed or version-control data, never repository source. */
+const EXTERNAL = new Set(["node_modules", ".git"]);
+/** Directories the repository treats as fixtures, generated or build output, not starting source. */
 const SKIPPED = new Set([
-  "node_modules",
-  ".git",
+  ...EXTERNAL,
   "generated",
   "dist",
   "fixtures",
@@ -52,9 +58,15 @@ function testOnlyTarget(path: string): string | undefined {
   return TEST_ONLY.test(path) ? path : undefined;
 }
 
-/** Whether a path is a source file under one of the scanned directories. */
+/** Whether a path is test code, which does not ship. */
+const isTestPath = (path: string): boolean =>
+  path.split("/").includes("__tests__") ||
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path);
+
+/** Whether a path is a shipped source file under one of the scanned directories. */
 const isScanned = (path: string): boolean =>
   CODE.test(path) &&
+  !isTestPath(path) &&
   !path.split("/").some((part) => SKIPPED.has(part)) &&
   SCANNED.some((top) => path.startsWith(`${top}/`));
 
@@ -65,6 +77,248 @@ interface Edge {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The text of a string literal or a template literal with no substitution. */
+function literalText(node: unknown): string | null {
+  if (!isNode(node)) return null;
+  if (node.type === "Literal" && typeof node.value === "string")
+    return node.value;
+  if (node.type === "TemplateLiteral") {
+    const quasis = node.quasis;
+    if (!Array.isArray(quasis) || quasis.length !== 1) return null;
+    const cooked = (quasis[0] as { value?: { cooked?: unknown } }).value
+      ?.cooked;
+    return typeof cooked === "string" ? cooked : null;
+  }
+  return null;
+}
+
+const TS_VALUE_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  "TSExportAssignment",
+]);
+
+const TS_RUNTIME_CONTAINERS = new Set([
+  "TSEnumDeclaration",
+  "TSEnumBody",
+  "TSEnumMember",
+  "TSModuleDeclaration",
+  "TSModuleBlock",
+  "TSParameterProperty",
+]);
+
+const TS_RUNTIME_KEYS = new Set([
+  "body",
+  "members",
+  "initializer",
+  "parameter",
+]);
+
+function childrenOf(node: AstNode): Array<[string, AstNode]> {
+  return Object.entries(node)
+    .filter(([key]) => key !== "parent")
+    .flatMap(([key, value]) =>
+      (Array.isArray(value) ? value : [value])
+        .filter(isNode)
+        .map((child): [string, AstNode] => [key, child]),
+    );
+}
+
+/** The children whose code runs: none of a type, a declaration's `declare` form or a wrapper's type. */
+function runtimeChildren(node: AstNode): Array<[string, AstNode]> {
+  if (node.type.startsWith("TS")) {
+    if (TS_RUNTIME_CONTAINERS.has(node.type))
+      return node.declare === true
+        ? []
+        : childrenOf(node).filter(([key]) => TS_RUNTIME_KEYS.has(key));
+    if (!TS_VALUE_WRAPPERS.has(node.type)) return [];
+    return isNode(node.expression) ? [["expression", node.expression]] : [];
+  }
+  if (node.declare === true) return [];
+  return childrenOf(node);
+}
+
+/** The binding patterns an object or array pattern holds. */
+function bindingChildren(pattern: AstNode): unknown[] {
+  if (pattern.type === "ObjectPattern")
+    return ((pattern.properties as AstNode[]) ?? []).map((property) =>
+      property.type === "RestElement" ? property.argument : property.value,
+    );
+  if (pattern.type === "ArrayPattern")
+    return (pattern.elements as unknown[]) ?? [];
+  return [];
+}
+
+function patternNames(pattern: unknown, into: Set<string>): void {
+  if (!isNode(pattern)) return;
+  if (pattern.type === "Identifier") {
+    into.add(String(pattern.name));
+    return;
+  }
+  if (pattern.type === "TSParameterProperty") {
+    patternNames(pattern.parameter, into);
+    return;
+  }
+  if (pattern.type === "AssignmentPattern") {
+    patternNames(pattern.left, into);
+    return;
+  }
+  if (pattern.type === "RestElement") {
+    patternNames(pattern.argument, into);
+    return;
+  }
+  for (const child of bindingChildren(pattern)) patternNames(child, into);
+}
+
+/** Every name the file declares, so a local `require` or `mock` is not a module loader. */
+function declaredNames(program: AstNode): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: AstNode) => {
+    switch (node.type) {
+      case "VariableDeclarator":
+        patternNames(node.id, names);
+        break;
+      case "FunctionDeclaration":
+      case "FunctionExpression":
+      case "ArrowFunctionExpression":
+        patternNames(node.id, names);
+        for (const param of (node.params as unknown[]) ?? [])
+          patternNames(param, names);
+        break;
+      case "ClassDeclaration":
+      case "ClassExpression":
+        patternNames(node.id, names);
+        break;
+      case "CatchClause":
+        patternNames(node.param, names);
+        break;
+      case "TSImportEqualsDeclaration":
+        if (node.importKind !== "type") patternNames(node.id, names);
+        return;
+      case "ImportDeclaration":
+        if (node.importKind === "type") return;
+        for (const specifier of (node.specifiers as AstNode[]) ?? [])
+          if (specifier.importKind !== "type")
+            patternNames(specifier.local, names);
+        return;
+    }
+    for (const [, child] of runtimeChildren(node)) visit(child);
+  };
+  visit(program);
+  return names;
+}
+
+function propertyName(node: unknown): string | null {
+  if (!isNode(node)) return null;
+  return node.type === "Identifier" ? String(node.name) : literalText(node);
+}
+
+/** Whether a call loads a module: an undeclared `require` or `mock.module`. */
+function isLoader(callee: unknown, declared: ReadonlySet<string>): boolean {
+  if (!isNode(callee)) return false;
+  if (callee.type === "Identifier")
+    return callee.name === "require" && !declared.has("require");
+  return (
+    callee.type === "MemberExpression" &&
+    isNode(callee.object) &&
+    callee.object.type === "Identifier" &&
+    callee.object.name === "mock" &&
+    !declared.has("mock") &&
+    propertyName(callee.property) === "module"
+  );
+}
+
+/** The specifier a node loads at runtime, `null` when it is computed, or `undefined` when it is not an import. */
+function importOf(
+  node: AstNode,
+  declared: ReadonlySet<string>,
+): string | null | undefined {
+  switch (node.type) {
+    case "ImportDeclaration":
+      if (node.importKind === "type") return undefined;
+      return literalText(node.source);
+    case "ExportNamedDeclaration":
+    case "ExportAllDeclaration":
+      if (node.exportKind === "type" || !isNode(node.source)) return undefined;
+      return literalText(node.source);
+    case "ImportExpression":
+      return literalText(node.source);
+    case "TSImportEqualsDeclaration": {
+      if (node.importKind === "type") return undefined;
+      const reference = node.moduleReference;
+      return isNode(reference) && reference.type === "TSExternalModuleReference"
+        ? literalText(reference.expression)
+        : undefined;
+    }
+    case "CallExpression":
+      return isLoader(node.callee, declared)
+        ? literalText((node.arguments as unknown[] | undefined)?.[0])
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+const LOADERS: Record<string, Bun.JavaScriptLoader> = {
+  ".ts": "ts",
+  ".mts": "ts",
+  ".cts": "ts",
+  ".tsx": "tsx",
+  ".js": "js",
+  ".mjs": "js",
+  ".cjs": "js",
+  ".jsx": "jsx",
+};
+
+const transpilers = new Map<Bun.JavaScriptLoader, Bun.Transpiler>();
+
+/** A transformed file's source is searched for a call one of its parsers resolves. */
+const DYNAMIC_CALL =
+  /\bimport\s*\(|\brequire\s*\(|(?<![\w$])mock\s*\.\s*module\s*\(/u;
+
+function transpilerFor(file: string): Bun.Transpiler | undefined {
+  const loader = LOADERS[posix.extname(file)];
+  if (loader === undefined) return undefined;
+  let transpiler = transpilers.get(loader);
+  if (transpiler === undefined) {
+    transpiler = new Bun.Transpiler({ loader });
+    transpilers.set(loader, transpiler);
+  }
+  return transpiler;
+}
+
+/** Every runtime import of `source`: a literal specifier, or `null` for a computed one. */
+function runtimeImportsOf(file: string, source: string): Array<string | null> {
+  if (/\.d\.[cm]?ts$/u.test(file)) return [];
+  const transpiler = transpilerFor(file);
+  if (transpiler === undefined) return [];
+  const body = source.startsWith("#!") ? `//${source}` : source;
+  let transformed: string;
+  try {
+    transformed = transpiler.transformSync(body);
+  } catch {
+    throw new UnreadableSource("Failed to scan imports");
+  }
+  if (!DYNAMIC_CALL.test(transformed))
+    return transpiler.scanImports(transformed).map((entry) => entry.path);
+  const parsed = parseSync(file, body, { sourceType: "unambiguous" });
+  if (parsed.errors.length > 0)
+    throw new UnreadableSource("Failed to scan imports");
+  const program = parsed.program as unknown as AstNode;
+  const declared = declaredNames(program);
+  const found: Array<string | null> = [];
+  const visit = (node: AstNode) => {
+    const specifier = importOf(node, declared);
+    if (specifier !== undefined) found.push(specifier);
+    for (const [, child] of runtimeChildren(node)) visit(child);
+  };
+  visit(program);
+  return found;
 }
 
 interface Workspace {
@@ -184,10 +438,42 @@ function isSkipped(path: string): boolean {
   return path.split("/").some((part) => SKIPPED.has(part));
 }
 
+function isExternal(path: string): boolean {
+  return path.split("/").some((part) => EXTERNAL.has(part));
+}
+
+/** Whether a path names generated or build output, which a checkout may not have yet. */
+function isBuildOutput(path: string): boolean {
+  return path
+    .split("/")
+    .some((part) => part === "generated" || part === "dist");
+}
+
+/** Whether `path` is a regular file on disk. */
+function isFileOnDisk(root: string, path: string): boolean {
+  const target = statSync(join(root, path), { throwIfNoEntry: false });
+  return target?.isFile() ?? false;
+}
+
+/** The on-disk file an import into an excluded directory names, trying each implied extension. */
+function resolveOnDisk(base: string, root: string): string | undefined {
+  const normalized = posix.normalize(base);
+  if (normalized === ".." || normalized.startsWith("../")) return undefined;
+  for (const extension of EXTENSIONS) {
+    const candidate = `${normalized}${extension}`;
+    if (isFileOnDisk(root, candidate)) return candidate;
+  }
+  for (const extension of EXTENSIONS.slice(1)) {
+    const candidate = `${normalized}/index${extension}`;
+    if (isFileOnDisk(root, candidate)) return candidate;
+  }
+  return undefined;
+}
+
 function localResolution(path: string): Resolution {
   const target = testOnlyTarget(path);
   if (target !== undefined) return { kind: "test-only", to: target };
-  if (isSkipped(path)) return { kind: "external" };
+  if (isExternal(path)) return { kind: "external" };
   return { kind: "local", to: path };
 }
 
@@ -204,13 +490,18 @@ function targetResolution(
     posix.isAbsolute(base)
   )
     return { kind: "uninspectable", specifier };
-  if (isSkipped(base)) return { kind: "external" };
-  const actual = resolveKnown(base, context.files);
+  const skipped = isSkipped(base);
+  const actual =
+    resolveKnown(base, context.files) ??
+    (skipped && !isExternal(base)
+      ? resolveOnDisk(base, context.root)
+      : undefined);
   if (actual !== undefined) return localResolution(actual);
   const lexical = testOnlyTarget(base);
-  return lexical === undefined
-    ? { kind: "uninspectable", specifier }
-    : { kind: "test-only", to: lexical };
+  if (lexical !== undefined) return { kind: "test-only", to: lexical };
+  if (isExternal(base)) return { kind: "external" };
+  if (isBuildOutput(base)) return { kind: "external" };
+  return { kind: "uninspectable", specifier };
 }
 
 function relativeResolution(
@@ -382,9 +673,9 @@ interface Node {
 
 /** The imports of one source file, keeping what the gate could not inspect instead of dropping it. */
 function nodeOf(context: ResolutionContext, from: string): Node {
-  let specifiers: string[];
+  let specifiers: Array<string | null>;
   try {
-    specifiers = scanSpecifiers(
+    specifiers = runtimeImportsOf(
       from,
       readRegularFile(join(context.root, from)),
     );
@@ -398,6 +689,11 @@ function nodeOf(context: ResolutionContext, from: string): Node {
   let testOnly: string | undefined;
   let problem: string | undefined;
   for (const specifier of specifiers) {
+    if (specifier === null) {
+      problem ??=
+        "imports a computed module specifier, which the gate cannot inspect";
+      continue;
+    }
     const found = resolveSpecifier(from, specifier, context);
     if (found.kind === "test-only") {
       testOnly ??= found.to;
@@ -426,13 +722,13 @@ type Reach =
 /** What a chain of resolved imports from `start` reaches first. */
 function reachFrom(
   start: string,
-  nodes: ReadonlyMap<string, Node>,
+  nodeAt: (file: string) => Node | undefined,
 ): Reach | undefined {
   const pending = [start];
   const seen = new Set<string>([start]);
   while (pending.length > 0) {
     const file = pending.shift() as string;
-    const node = nodes.get(file);
+    const node = nodeAt(file);
     if (node === undefined) continue;
     if (node.testOnly !== undefined) return { kind: "target" };
     if (node.problem !== undefined)
@@ -468,8 +764,20 @@ export function isolationIssues(root: string): {
   const shipped = sources.filter(isScanned);
   const nodes = new Map<string, Node>();
   for (const source of sources) nodes.set(source, nodeOf(context, source));
+  // A reached dependency in an excluded directory is still read and followed.
+  const nodeAt = (file: string): Node | undefined => {
+    if (!CODE.test(file)) return undefined;
+    if (!files.has(file) && !(isSkipped(file) && isFileOnDisk(root, file)))
+      return undefined;
+    let node = nodes.get(file);
+    if (node === undefined) {
+      node = nodeOf(context, file);
+      nodes.set(file, node);
+    }
+    return node;
+  };
   for (const start of shipped) {
-    const reached = reachFrom(start, nodes);
+    const reached = reachFrom(start, nodeAt);
     if (reached === undefined) continue;
     if (reached.kind === "target")
       issues.push(`${start}: imports a test-only Hub controller module`);

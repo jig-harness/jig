@@ -798,6 +798,91 @@ describe("the check", () => {
     });
   });
 
+  test("fails closed on a computed runtime import and still allows literal and type imports", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(dir, "plugin/y/computed.ts"),
+      'const prefix = "../../tools/design/hub-controllers";\nawait import(prefix + "/skeleton.ts");\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/template.ts"),
+      `const name = "skeleton";\nawait import(\`../../tools/design/hub-controllers/\${name}.ts\`);\n`,
+    );
+    writeFileSync(
+      join(dir, "plugin/y/required.ts"),
+      'const name = "../../tools/design/hub-controllers/skeleton.ts";\nrequire(name);\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/mocked.ts"),
+      'const name = "../../tools/design/hub-controllers/skeleton.ts";\nmock.module(name, () => ({}));\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/local-require.ts"),
+      'function require(ok: boolean): void {\n  if (!ok) throw new Error("no");\n}\nrequire(true);\n',
+    );
+    writeFileSync(
+      join(dir, "plugin/y/type-import.ts"),
+      'export type T = typeof import("../../tools/design/hub-controllers/skeleton.ts");\n',
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "plugin/y/computed.ts: imports a computed module specifier, which the gate cannot inspect",
+      "plugin/y/mocked.ts: imports a computed module specifier, which the gate cannot inspect",
+      "plugin/y/required.ts: imports a computed module specifier, which the gate cannot inspect",
+      "plugin/y/template.ts: imports a computed module specifier, which the gate cannot inspect",
+    ]);
+  });
+
+  test("follows a local dependency in an excluded directory and fails closed on a missing fixture", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "packages/x/src/generated"), { recursive: true });
+    mkdirSync(join(dir, "packages/x/src/fixtures"), { recursive: true });
+    mkdirSync(join(dir, "plugin/y"), { recursive: true });
+    mkdirSync(join(dir, "tools/design/hub-controllers"), { recursive: true });
+    writeFileSync(
+      join(dir, "tools/design/hub-controllers/skeleton.ts"),
+      "export const Skeleton = 1;\n",
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/generated/bridge.ts"),
+      'import { Skeleton } from "../../../../tools/design/hub-controllers/skeleton.ts";\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/main.ts"),
+      'import "./generated/bridge.ts";\n',
+    );
+    writeFileSync(join(dir, "plugin/y/ok.ts"), "export const ok = 1;\n");
+    expect(isolationIssues(dir).issues).toEqual([
+      "packages/x/src/main.ts: imports a test-only Hub controller module",
+    ]);
+    writeFileSync(
+      join(dir, "packages/x/src/generated/broken.js"),
+      "export const = ;\n",
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/breaks.ts"),
+      'import "./generated/broken.js";\n',
+    );
+    writeFileSync(
+      join(dir, "packages/x/src/missing-fixture.ts"),
+      'import "./fixtures/missing.ts";\n',
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      "packages/x/src/breaks.ts: reaches packages/x/src/generated/broken.js, which could not be read or parsed: Failed to scan imports",
+      "packages/x/src/main.ts: imports a test-only Hub controller module",
+      "packages/x/src/missing-fixture.ts: imports ./fixtures/missing.ts, which the gate cannot inspect",
+    ]);
+  });
+
   test("fails the gate when a shipped root reaches a dependency it cannot scan", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
     temps.push(dir);

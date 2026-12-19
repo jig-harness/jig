@@ -130,14 +130,16 @@ changes) in the same pull request; until then a row that claims evidence
 the readers cannot see fails.
 
 Two checks keep a fixture out of production: production mode mounts no
-handler that `productionHandler` did not make, and nothing under `packages/`
-or `plugin/` may import these modules, directly or through any resolved
-dependency. The isolation check resolves every local specifier form the
-runtime resolves and reports a local form it cannot inspect, or a dependency
-it cannot read or parse, that a shipped file reaches: a hole in the graph
-cannot pass as clean. The code cannot tell whether a new
-handler merely repeats a sample, so each batch's own contract cases and
-review must show its handler does the work.
+handler that `productionHandler` did not make, and no shipped file under
+`packages/` or `plugin/` may import these modules, directly or through any
+resolved dependency. The isolation check resolves every local specifier form
+the runtime resolves, follows a dependency into an excluded directory when the
+repository tracks it or the build wrote it, and reports a local form or a
+computed runtime import it cannot inspect, or a dependency it cannot read or
+parse, that a shipped file reaches: a hole in the graph cannot pass as clean.
+Test files under `__tests__` or named as tests do not ship and are not roots.
+The code cannot tell whether a new handler merely repeats a sample, so each
+batch's own contract cases and review must show its handler does the work.
 
 ## How to run it
 
