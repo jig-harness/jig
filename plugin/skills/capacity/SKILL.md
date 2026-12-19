@@ -1,6 +1,6 @@
 ---
 name: capacity
-description: "Plan a dispatch host's account mix from what its accounts, stages and models spent (jig dispatch capacity), in an offline scenario simulator. Not for one pull request's state (use operator)."
+description: "Plan a dispatch host's account mix from what its accounts, stages and models spent (jig dispatch capacity), in an offline scenario simulator. Not for one pull request's state (use drive-pr)."
 argument-hint: "[--days n] [--ai-review-db path]... [--snapshot file] [--catalog file]"
 disable-model-invocation: true
 allowed-tools: "Read Edit Write Bash(bun *) Bash(jig dispatch capacity *)"

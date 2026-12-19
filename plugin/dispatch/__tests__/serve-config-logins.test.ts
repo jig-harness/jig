@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { servedPeople } from "../lib/serve-config.ts";
+import { servedPeople } from "../../shared/machine-file/serve-config.ts";
 
 test("serve[].forge takes an Enterprise Managed User and refuses a bot or a non-login", () => {
   const serve = (forge: string[]) =>

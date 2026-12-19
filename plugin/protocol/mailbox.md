@@ -6,7 +6,7 @@ A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop
 loop that works a pull request's review rounds until it is ready to merge)
 runs headless, with nobody at its keyboard. Its mailbox is the one way to
 steer or stop it while it runs: a person, the session that started the
-drive, `drives.ts --stop` or `jig send` writes a message, and the drive acts
+drive or `drives.ts --stop` writes a message, and the drive acts
 on it at its next checkpoint. This chapter is for a program that writes to
 a running drive or reads what it answered.
 

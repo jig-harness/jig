@@ -8,7 +8,12 @@ import {
   type FailureGrouping,
   type FailureSettings,
 } from "./failures.ts";
-import { type Checked, count, invalid, only } from "./machine-values.ts";
+import {
+  type Checked,
+  count,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 
 const FAILURES_KEYS = [
   "backoff",

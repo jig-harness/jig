@@ -34,9 +34,6 @@ files:
   - path: plugin/dispatch/__tests__/followup.test.ts
     issue: "#3604"
     reason: "Dispatch follow-up suite takes ~83-125 s in CI."
-  - path: plugin/dispatch/__tests__/hub-world-forge.test.ts
-    issue: "#3604"
-    reason: "Dispatch hub-world-forge suite takes ~124-179 s in CI."
   - path: plugin/dispatch/__tests__/notices-retire.test.ts
     issue: "#3604"
     reason: "Dispatch notices-retire suite takes ~127-187 s in CI."

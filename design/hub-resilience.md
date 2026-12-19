@@ -14,7 +14,7 @@ of recovery. This design changes no shipped behavior.
 
 ## What time a decision uses
 
-Extend the [portable ports](../plugin/hub/core/ports.ts) with a
+Extend the [portable ports](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/ports.ts) with a
 [clock source](../GLOSSARY.md#clock-source), cancellable waits and
 a source of random samples. Pass them to every transport and supervisor.
 Keep platform APIs and libraries in adapters.

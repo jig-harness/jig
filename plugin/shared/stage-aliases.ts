@@ -5,7 +5,7 @@
  * `accounts[].stages` in the machine file, `routing.stages` in the
  * repository's configuration) reads it as `rearm`, the stage's one name
  * everywhere past the parser: launch records, claims, snapshots, state,
- * telemetry and `jig send`.
+ * telemetry and earlier command records.
  */
 export const STAGE_ALIASES: Readonly<Record<string, string>> = {
   drive: "rearm",

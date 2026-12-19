@@ -36,7 +36,10 @@ integration tests cover those better.
   `sorry`, `admit`, `sorryAx`, or custom `axiom`. `tools/formal/check-formal.ts`
   scans lexically for those tokens, and its compiled `CollectAxioms` check over
   every discovered `.lean` module (including `Main.lean`) rejects `sorryAx`
-  only; it does not police other axiom dependencies.
+  across the project. [Registered properties](JigFormal/Obligations.lean)
+  also pin the statement, permitted axioms and direct project dependencies.
+  Follow the [retirement rules](README.md#replacing-a-test-with-a-proof)
+  before deleting an assertion.
 - **Pin the toolchain with its digest.** Changing [lean-toolchain](lean-toolchain)
   requires updating [lean-toolchain.sha256](lean-toolchain.sha256) to the
   published SHA-256 of the Linux release archive; CI verifies the download
@@ -56,6 +59,17 @@ integration tests cover those better.
   terminal-state fence), either harden the TypeScript code with a regression
   test or record the precondition in [README.md](README.md) and the protocol's
   design doc.
+
+## Hosted Hub models
+
+Models under `quint/hub/` are registered in [hub/index.json](hub/index.json) and
+checked by `tools/formal/check-hub-models.ts`. Keep each model independent of
+production code, give every action an index entry, keep a safe driver named
+`step` plus one faulty driver per seeded fault, and declare bounds that reach
+both the fault and a witness run. Never edit digests by hand: run
+`bun tools/formal/check-hub-models.ts --write`. Run `--index` before pushing;
+the Apalache checks need Java 21 (`JIG_REQUIRE_APALACHE=1` makes a missing
+runtime fail).
 
 ## Commands
 

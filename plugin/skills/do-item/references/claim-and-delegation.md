@@ -55,9 +55,8 @@ elsewhere (a missing authorization or ownership filter, an off-by-one, a
 swallowed error, a missing `await`, an unparameterized query, a hidden
 dependency on the wall clock), not a typo, a single content fix or a one-off
 data regression. Run one explore scout for sibling occurrences of the same
-class before delegating: on the `scout` worker role where the host admits it
-([scout-workers.md](scout-workers.md)), otherwise as a subagent using the
-scout role, or a fast, inexpensive model when that role is unset. Three or
+class before delegating as a subagent using the scout role, or a fast,
+inexpensive model when that role is unset. Three or
 fewer mechanically identical siblings: add them to the delegation prompt as further locations to fix in the same PR. Four
 or more, or siblings spanning several owners or modules: **stop**, post a
 tracker comment listing them, and ask the user whether to (1) expand this
@@ -125,9 +124,7 @@ How each of these fields matches an issue (labels ignoring case, title
 keywords, path globs, first or every match) is the
 [rule matchers' chapter](../../../protocol/rule-matchers.md)'s to say. Unless
 Step 2 returned `reuse`, run the scouts it names once item 2 has started the
-issue: on the `scout` worker role where the host admits it
-([scout-workers.md](scout-workers.md)), otherwise as subagents using the
-scout role.
+issue as subagents using the scout role.
 
 **Deriving the route (`determine_route.ts`).** It prints
 `{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:

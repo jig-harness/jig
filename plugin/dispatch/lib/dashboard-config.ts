@@ -8,7 +8,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { repoSlug } from "../../hub/core/host-wire.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
 import type { ViewerScope } from "./dashboard-viewer-scope.ts";
 import type { MachineConfig } from "./machine-config.ts";
@@ -25,7 +24,7 @@ import {
   invalid,
   only,
   text,
-} from "./machine-values.ts";
+} from "../../shared/machine-file/values.ts";
 
 const DASHBOARD_KEYS = [
   "listen",
@@ -207,6 +206,14 @@ function parseOptionalViewer(
   if (given.viewer === undefined || given.viewer === null) return ok(undefined);
   const v = text(given.viewer, "dashboard.hub.viewer");
   return v.ok ? ok(v.value.trim().toLowerCase()) : v;
+}
+
+/** An `owner/name` repository, lower-cased, or null when `value` names none. */
+const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
+function repoSlug(value: string): string | null {
+  const normalized = value.trim().toLowerCase();
+  return REPOSITORY.test(normalized) ? normalized : null;
 }
 
 function grantSlug(

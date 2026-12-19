@@ -7,11 +7,8 @@
  * the pull request and the driver generation. Every process the session
  * starts inherits it.
  *
- * `jig send` reads `JIG_LAUNCH` to refuse the commands that are a person's
- * (`send/lib/verbs.ts`). That stops a skill's mistake. It does not stop a
- * session that sets out to act as its person, which can clear the variable
- * or call the forge itself with the credentials it holds
- * ([Addresses chapter](../protocol/addresses.md)).
+ * Earlier releases used `JIG_LAUNCH` to refuse commands reserved for a
+ * person. Sessions still carry it so skills can identify their launch.
  *
  * A drive a dispatched session armed also knows that launch when it does not
  * run under it: a terminal tab's login shell does not inherit `JIG_LAUNCH`,
@@ -32,9 +29,6 @@ export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
 
 const dispatchLaunchId = new RegExp(LAUNCH_RECORD_ID_PATTERN);
 
-/** Set on a worker's child harness: its launch is the stage's, not its parent's. */
-export const WORKER_CHILD_VARIABLE = "JIG_WORKER_CHILD";
-
 /** The variable naming the session this process runs in. */
 export const SESSION_VARIABLE = "JIG_SESSION_ID";
 
@@ -43,22 +37,6 @@ export function launchOf(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   const value = (env[LAUNCH_VARIABLE] ?? "").trim();
-  return value === "" ? null : value;
-}
-
-/**
- * The session this process runs in, or `null` outside one: the id the
- * dispatcher gives a stage it starts, minted by the launch record for a
- * harness that takes one (`dispatch/lib/stage-env.ts`). It exists because a
- * harness does not export its own session id into the subprocesses it starts,
- * so a delegated worker would lose the session that started it; a name Jig
- * manages keeps the stage harness-neutral
- * ([ADR-0026](../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
- */
-export function sessionOf(
-  env: Record<string, string | undefined> = process.env,
-): string | null {
-  const value = (env[SESSION_VARIABLE] ?? "").trim();
   return value === "" ? null : value;
 }
 

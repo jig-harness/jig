@@ -5,11 +5,14 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { dump } from "../../shared/yaml.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
-import { providerHold, providerIdentity } from "../lib/provider-account.ts";
+import {
+  providerHold,
+  providerIdentity,
+} from "../../shared/machine-file/provider-account.ts";
 
 import { providerLaunchOf } from "../lib/accounts.ts";
-import { providerRefusal } from "../lib/provider-allow.ts";
-import { withProviderVariables } from "../lib/provider-environment.ts";
+import { providerRefusal } from "../../shared/machine-file/provider-allow.ts";
+import { withProviderVariables } from "../../shared/machine-file/provider-environment.ts";
 
 const COMMAND = { credential_command: ["op", "read", "--no-newline"] };
 

@@ -15,8 +15,15 @@ import { driversOf, type HostDrivers } from "./host-drivers.ts";
 import type { AccountWeights } from "./local-weights.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { ReadRecord } from "./launches.ts";
-import { type ServedStage, stageAccounts } from "./account-stages.ts";
-import { narrowing, pickupTierAccounts, type Tier } from "./account-tiers.ts";
+import {
+  type ServedStage,
+  stageAccounts,
+} from "../../shared/machine-file/stages.ts";
+import {
+  narrowing,
+  pickupTierAccounts,
+  type Tier,
+} from "../../shared/machine-file/tiers.ts";
 import { formatWallBlock } from "./account-reserve.ts";
 import { stageCapSummary } from "./account-stage-caps.ts";
 

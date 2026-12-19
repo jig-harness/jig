@@ -119,10 +119,6 @@ describe("what counts as an import", () => {
     for (const path of [
       "plugin/dispatch/lib/state.ts",
       "plugin/chat/webhook.ts",
-      "plugin/hub/core/ports.ts",
-      "plugin/send/cli.ts",
-      "plugin/ask/cli.ts",
-      "plugin/worker/leases.ts",
       "dashboard/src/main.ts",
     ])
       expect(isRetiring(path)).toBe(true);
@@ -413,10 +409,6 @@ describe("the local state's import closure", () => {
     const expected = [
       "plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts",
       SERVED_CLAIM,
-      "plugin/skills/do-item/scripts/lib/start-command.ts -> plugin/dispatch/lib/machine-config.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts",
-      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts",
     ];
     expect(crossings(roots).sort()).toEqual([...expected].sort());
     expect(reachedRetiring(roots, expected)).toEqual([]);

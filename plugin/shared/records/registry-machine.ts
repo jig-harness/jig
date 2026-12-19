@@ -402,46 +402,6 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
-    "dispatch-hub-probe",
-    "dispatch/lib/hub-probe.ts",
-    `${DISPATCH_DIR}probe/hub/state.json`,
-    1,
-    "The host's cursor in its pinned hub's change feed and the last call's service, start and answer times, and failure, shared across sibling service probe jobs in the same cycle. A cursor advances once all named wakes record.",
-  ),
-  plain(
-    "machine",
-    "dispatch-owner-tick",
-    "dispatch/lib/owner-ticks.ts",
-    `${DISPATCH_DIR}owner-ticks/<run>.json`,
-    1,
-    "A running tick's process identity and the repositories whose local owner claims it began with. A hello uses these to answer each undo request.",
-  ),
-  plain(
-    "machine",
-    "dispatch-hub-owner-mode",
-    "dispatch/lib/hub-owner-mode.ts",
-    `${DISPATCH_DIR}hub-owner-leases-<hub fingerprint>`,
-    0,
-    "An empty file that marks a hub known to govern owner effects, so a change to an older release does not return the duties to local ownership.",
-  ),
-  plain(
-    "machine",
-    "hub-owner-disable-file",
-    "hub/process/owner-disable-file.ts",
-    "<hub settings file>.owner-records/disables.json",
-    1,
-    "The generation and disable drain end or undo for each repository, outside the enrollment backup's restore.",
-  ),
-  plain(
-    "machine",
-    "hub-owner-presence",
-    "hub/process/owner-presence.ts",
-    "<hub database directory>/owner-presence.sqlite",
-    0,
-    "A separate SQLite file whose write lock the live hub process holds so a local release can choose its drain time.",
-  ),
-  plain(
-    "machine",
     "dispatch-jira-probe",
     "dispatch/lib/change-probe-jira.ts",
     `${DISPATCH_DIR}probe-jira/state.json`,
@@ -470,7 +430,7 @@ export const DISPATCHER: RecordKind[] = [
     "dispatch/lib/dashboard-act-log.ts",
     `${DISPATCH_DIR}dashboard/acts.jsonl`,
     0,
-    "Every act the dashboard's act route ran through `jig send` and every act request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. Only the dashboard reads it, for `GET /acts`; no component of the line does.",
+    "Every act the dashboard's earlier act route ran and every request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. No current writer: an earlier release's act route on the private socket wrote it. The dashboard reads it for `GET /acts`, and `dispatch/lib/station-answers.ts` takes the tailnet senders of earlier acts from it as answer evidence.",
   ),
   plain(
     "machine",
@@ -509,86 +469,6 @@ export const MACHINE: RecordKind[] = [
     version: 1,
     meaning:
       "Managed plugin snapshot and per-profile lock written before a Claude Code provider launch so jig@jig registration stays idempotent, crash-recoverable and synchronized across plugin upgrades.",
-  },
-  {
-    name: "hub-host-report-checkpoint",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_state",
-    version: 2,
-    meaning:
-      "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
-  },
-  {
-    name: "hub-host-report-record",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_records",
-    version: 2,
-    meaning:
-      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, except a receipt's, which goes back to waiting; the retained records support backfill.",
-  },
-  {
-    name: "hub-host-report-receipt",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_receipts",
-    version: 2,
-    meaning:
-      "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
-  },
-  {
-    name: "hub-host-report-rejected-receipt",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_rejected_receipts",
-    version: 3,
-    meaning:
-      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; the run-wide shape a released copy writes and reads alone, superseded by the per-repository row below.",
-  },
-  {
-    name: "hub-host-report-rejected-receipt-repo",
-    medium: "machine",
-    owner: "hub/host/report-receipts.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_rejected_receipt_repos",
-    version: 4,
-    meaning:
-      "A rejected receipt per repository and run — a row the byte bound dropped, a body too large for a page — so a file another repository's row still holds is read again while it can change and replays the dropped row once the hub loses its state; dropped with the receipt retention.",
-  },
-  {
-    name: "hub-host-report-pending-drop",
-    medium: "machine",
-    owner: "hub/host/report-bound.ts",
-    at: `${DISPATCH_DIR}hub-report.sqlite`,
-    table: "report_pending_drop",
-    version: 5,
-    meaning:
-      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until the receipt file of the run the count was handed to is written and the next report clears it, so a drain or tick stopped in between still reports what it dropped.",
-  },
-  {
-    name: "hub-host-report-observation",
-    medium: "machine",
-    owner: "hub/host/report.ts",
-    at: `${DISPATCH_DIR}hub-report-observations.sqlite`,
-    table: "report_observations",
-    version: 1,
-    meaning:
-      "The latest bounded observation of each forge record this dispatcher saw while enrolled. Ticks write these while offline or while another tick sends, and a sender reads only repositories a verified hello approved.",
-  },
-  {
-    name: "hub-host-drive-polls-saved",
-    medium: "machine",
-    owner: "hub/host/drive-polls.ts",
-    at: `${DISPATCH_DIR}hub-drive-polls.sqlite`,
-    table: "drive_polls_saved",
-    version: 1,
-    meaning:
-      "How many polls this host's drive passes did not make, per repository and UTC day, because the hub's change feed held their wait. Each pass adds its own in one statement; the dispatcher's report sends the counts only to a hub whose hello accepts them.",
   },
   {
     name: "test-fixture-registry-names",

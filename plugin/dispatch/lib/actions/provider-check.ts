@@ -10,7 +10,7 @@
  * it. A command that does not answer is `unreachable`: that launch starts
  * nothing and the next tick may launch again.
  */
-import type { AllowList } from "../provider-allow.ts";
+import type { AllowList } from "../../../shared/machine-file/provider-allow.ts";
 import type { ApplyState } from "./launch.ts";
 
 /**

@@ -31,7 +31,7 @@ export { isCredentialKey };
  * later record can still print it. What bounds them is their source: a
  * credential command whose output holds too many values is refused before
  * any is remembered (`MOST_VALUES_PER_COMMAND` in
- * `dispatch/lib/provider-credential.ts`).
+ * `shared/machine-file/provider-credential.ts`).
  */
 const remembered = new Map<string, string | null>();
 

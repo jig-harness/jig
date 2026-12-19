@@ -50,7 +50,10 @@ import {
   type MachineConfigCode,
   readMachineConfig,
 } from "./machine-config.ts";
-import { providerAllowedHosts, providerHold } from "./provider-account.ts";
+import {
+  providerAllowedHosts,
+  providerHold,
+} from "../../shared/machine-file/provider-account.ts";
 import {
   type HeldFailure,
   heldRefusal,
@@ -62,12 +65,15 @@ import {
   commandResolved,
   holdForCredentialCommand,
 } from "./credential-state.ts";
-import { credentialEnvOf, withheldNames } from "./credential-env.ts";
+import {
+  credentialEnvOf,
+  withheldNames,
+} from "../../shared/machine-file/credential-env.ts";
 import {
   CREDENTIAL_HANDOFF,
   WITHHELD_HANDOFF,
   withoutVariables,
-} from "./provider-environment.ts";
+} from "../../shared/machine-file/provider-environment.ts";
 import {
   closeLaunch,
   heldCredential,

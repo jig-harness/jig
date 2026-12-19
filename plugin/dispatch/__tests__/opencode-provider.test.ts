@@ -34,14 +34,14 @@ import {
   slotTable,
 } from "../lib/accounts.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { machineAccounts } from "../lib/machine-accounts.ts";
+import { machineAccounts } from "../../shared/machine-file/accounts.ts";
 import {
   type CredentialSettings,
   credentialSettings,
   providerAccount,
   providerHold,
-} from "../lib/provider-account.ts";
-import type { AllowList } from "../lib/provider-allow.ts";
+} from "../../shared/machine-file/provider-account.ts";
+import type { AllowList } from "../../shared/machine-file/provider-allow.ts";
 import {
   claimAccountDirectory,
   materializeProviderPinFiles,

@@ -6,11 +6,11 @@ import {
   providerPassEnvironment,
 } from "../lib/accounts.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import {
   PROVIDER_KEYS,
   ROUTING_PREFIXES,
-} from "../lib/provider-environment.ts";
+} from "../../shared/machine-file/provider-environment.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
 
 /** The host's environment as a tick sees it: its own settings, and every provider's key. */

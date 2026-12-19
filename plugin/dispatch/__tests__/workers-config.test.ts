@@ -14,7 +14,7 @@ import {
 } from "../lib/machine-config.ts";
 import { parseOverlap } from "../lib/overlap-config.ts";
 import { dispatchSection } from "../lib/section.ts";
-import { WORKERS_DEFAULTS } from "../lib/workers-config.ts";
+import { WORKERS_DEFAULTS } from "../../shared/machine-file/workers-config.ts";
 
 const tempDirs: string[] = [];
 

@@ -197,7 +197,7 @@ export interface ReviewSource {
   rowsLeftOut: number;
 }
 
-/** The outcomes a `jig worker` brief records. */
+/** The outcomes an isolated brief records. */
 export const WORKER_STATUSES = [
   "ok",
   "blocked",
@@ -226,7 +226,7 @@ export interface WorkerTokenTotals {
   output: number | null;
 }
 
-/** What a group of `jig worker` briefs spent and how they ended. */
+/** What a group of isolated briefs spent and how they ended. */
 export interface WorkerSpend {
   briefs: number;
   /** Briefs by how each ended. */
@@ -258,7 +258,7 @@ export interface WorkerModelSpend extends WorkerSpend {
 }
 
 /**
- * What `jig worker` briefs on this host spent over the window, from the
+ * What isolated briefs on this host spent over the window, from the
  * worker telemetry file. It stands beside the stages and accounts, never in
  * them: a brief's tokens are counted here only, whatever else recorded
  * them. `unreadable` when the file is there and did not read, so its spend
@@ -284,7 +284,7 @@ export interface CapacitySnapshot {
   reviewSources: ReviewSource[];
   coupling: Coupling;
   findings: Finding[];
-  /** `jig worker` briefs in the window; absent when the host recorded none. */
+  /** Isolated briefs in the window; absent when the host recorded none. */
   workers?: WorkerSummary;
   /** What did not read and is left out of the counts. */
   unread: {
