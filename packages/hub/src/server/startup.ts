@@ -43,7 +43,7 @@ const isCheckpoint = (
   (position.seq === 0) ===
     (position.digest === EMPTY_RECOVERY_CHECKPOINT.digest);
 
-function isOrigin(value: string): boolean {
+export function isOrigin(value: string): boolean {
   const url = URL.parse(value);
   return (
     (url?.protocol === "https:" || url?.protocol === "http:") &&
@@ -51,7 +51,7 @@ function isOrigin(value: string): boolean {
   );
 }
 
-function bindAddress(
+export function bindAddress(
   address: HubAddress | undefined,
   listener: HubListener,
 ): HubAddress {

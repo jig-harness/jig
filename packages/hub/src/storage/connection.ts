@@ -67,6 +67,12 @@ export class HubStorageError extends Error {
   }
 }
 
+export class ForeignInstance extends HubStorageError {
+  constructor() {
+    super("invalid-database", "Hub instance identity mismatch");
+  }
+}
+
 export type Decision =
   | { readonly ok: true; readonly changed: boolean }
   | { readonly ok: false; readonly code: Exclude<StorageRefusal, "busy"> }
@@ -223,10 +229,7 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )
-    throw new HubStorageError(
-      "invalid-database",
-      "Hub instance identity mismatch",
-    );
+    throw new ForeignInstance();
   const heads = db
     .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
     .all();
