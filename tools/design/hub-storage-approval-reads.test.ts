@@ -445,6 +445,59 @@ test("a report that regresses a read's confirmed event revision is disputed", ()
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
 });
 
+test("connector claims must match the contents of confirmed reviews", () => {
+  for (const [revision, actorId, disputed] of [
+    [1, "user-one", true],
+    [2, "user-other", true],
+    [2, "user-one", false],
+  ] as const) {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    const evidence = approvedBy(["one"]);
+    readNow(store, pull, [pullRead({ approvalEvidence: evidence })]);
+    reported(
+      store,
+      pullHint(
+        {
+          approvalEvidence: {
+            ...evidence,
+            events: evidence.events.map((event) => ({
+              ...event,
+              revision,
+              actorId,
+              reviewerId: actorId,
+              occurredAtMs: 950,
+            })),
+          },
+        },
+        2,
+      ),
+    );
+    expect(disputes(f)).toEqual(disputed ? [[HISTORY, "open"]] : []);
+    expect(emitted(store, 2_000).ok).toBe(!disputed);
+  }
+});
+
+test("a stale connector member cannot dispute a history in a changing batch", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  reported(store, approvalHint(["one", "two"], 3));
+  readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
+  ]);
+  const before = store.captureSourceTarget(pull);
+  expect(
+    store.recordConnectorBatch(
+      [approvalHint(["one"], 2), pullHint({ prNumber: 8 }, 1)],
+      () => undefined,
+      { credentialId: "reader", recordedAtMs: 1_000 },
+    ),
+  ).toMatchObject({ ok: true, payload: { acceptedCount: 1 } });
+  expect(disputes(f)).toEqual([]);
+  expect(store.captureSourceTarget(pull)).toEqual(before);
+  expect(emitted(store, 2_000).ok).toBe(true);
+});
+
 test("a complete issue report cannot omit an event only a trusted read confirmed", () => {
   using f = fixture();
   using store = openHubStorage(f.config);

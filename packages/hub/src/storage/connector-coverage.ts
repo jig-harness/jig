@@ -15,7 +15,7 @@ import {
   statedMerge,
 } from "./connector-disputes.ts";
 import { canonicalJson } from "./records.ts";
-import { historyOf } from "./source-history.ts";
+import { contradictsConfirmedHistory, historyOf } from "./source-history.ts";
 import { projectDisputedHistory } from "./source-projection.ts";
 import type { SourceObservation } from "./source.ts";
 
@@ -63,17 +63,15 @@ function compareHistory(
  WHERE e.p=${p} AND e.family=${family} AND e.entity=json_extract(item.value,'$[0]')
  AND e.revision>json_extract(item.value,'$[1]') AND ${borneOut}) LIMIT 1`,
   );
-  if (regression) return "disputed";
-  const confirmedRegression = first(
-    tx,
-    sql`
- SELECT 1 FROM json_each(${confirmed}) AS item
- WHERE EXISTS (SELECT 1 FROM observation AS o
- WHERE o.p=${p} AND o.binding=${target} AND o.source=${source}
- AND o.event_id=json_extract(item.value,'$[0]')
- AND json_extract(o.details,'$.event.revision')>json_extract(item.value,'$[1]') LIMIT 1)`,
-  );
-  return confirmedRegression ? "disputed" : "consistent";
+  return regression ||
+    contradictsConfirmedHistory(
+      tx,
+      { partition: p, target },
+      source,
+      history.events,
+    )
+    ? "disputed"
+    : "consistent";
 }
 
 // A pull has one merge. Keep distinct claims for reconciliation, but never
@@ -133,7 +131,7 @@ export function checkHistory(
   if (input.kind === "ci")
     return {
       effective: input,
-      record: (_newest: boolean) => undefined,
+      record: () => undefined,
     };
   const merge = mergeClaim(tx, partition, target, input);
   const check = compareHistory(tx, partition, target, input);
@@ -146,8 +144,7 @@ export function checkHistory(
     : input;
   return {
     effective,
-    /** `newest` says the report became the target's newest from its source. */
-    record(newest: boolean) {
+    record() {
       if (check === "missing-transition")
         throw new HubStorageError(
           "invalid-input",
@@ -157,7 +154,6 @@ export function checkHistory(
       const recorded = { partition, target, input };
       if (merge?.disputed) openDispute(tx, recorded, "merge");
       if (check === "disputed") openDispute(tx, recorded, "history");
-      if (!newest) return;
       restate(tx, partition, statedHistory(input));
       restate(tx, partition, statedMerge(target, input));
       if (disputed) projectDisputedHistory(tx, recorded);

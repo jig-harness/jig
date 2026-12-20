@@ -131,16 +131,16 @@ function applyObservations(
   let retainedPage = false;
   for (const member of members) {
     if (retainApprovalPage(tx, reporter, member)) retainedPage = true;
-    // A replay is recognised before history is checked: the retained history
-    // may already hold later corrections that the replayed revision predates.
-    if (comparePriorObservation(tx, member.input) === "repeat") continue;
+    // A page can complete a snapshot even when its outer revision is old.
+    // Once retained, only a new observation can dispute current history.
+    const prior = comparePriorObservation(tx, member.input);
+    if (prior === "stale" || prior === "repeat") continue;
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
-    history.record(decision.changed);
+    history.record();
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
-    if (!decision.changed) continue;
     assignments.push(readRevision(tx, member));
     if (member.input.kind === "forge")
       releaseSupersededPages(tx, partition, member.input.observation);
