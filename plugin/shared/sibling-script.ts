@@ -17,16 +17,17 @@ export function siblingScript(
   name: string,
   args: string[] = [],
 ): string[] | null {
-  const compiled = runningCompiled();
+  // The harness can start no script file: its own program holds the scripts.
+  if (runningCompiled()) return skillArgv(basename(root), name, args);
   const isDirectory = statSync(root, { throwIfNoEntry: false })?.isDirectory();
-  if (isDirectory !== true && !compiled) return null;
+  if (isDirectory !== true) return null;
   const own = join(root, "scripts");
   // A dangling link is the sibling's own incomplete install.
   if (lstatSync(own, { throwIfNoEntry: false }) !== undefined) {
     const file = join(own, `${name}.ts`);
     return existsSync(file) ? tsArgv(file, args) : null;
   }
-  return compiled || existsSync(join(root, "SKILL.md"))
+  return existsSync(join(root, "SKILL.md"))
     ? skillArgv(basename(root), name, args)
     : null;
 }

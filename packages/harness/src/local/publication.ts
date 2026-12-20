@@ -167,7 +167,12 @@ class Publisher {
     act: Publication,
     { github }: Admission,
   ): Promise<Outcome<readonly Remote[]>> {
-    const named = each(act.repositories, remoteIn);
+    // A gh run given no environment of its own inherits this process's.
+    const inherited =
+      act.system === "github" && act.repositories.length === 0
+        ? (act.env ?? this.#at.env)[NAMES_REPOSITORY]
+        : undefined;
+    const named = each(inherited ? [inherited] : act.repositories, remoteIn);
     if (!named.ok || act.nodes.length === 0) return named;
     const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
     if (!homes.ok) return unverified(homes.reason);

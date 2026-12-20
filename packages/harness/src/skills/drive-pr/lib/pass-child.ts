@@ -32,7 +32,7 @@ const OWN_HELPER_SCRIPT =
 
 /** The harness running a script of one of those families, from its arguments after the program. */
 const HARNESS_HELPER =
-  /^(?:--no-env-file \S*[\\/](?:main|skill-program)\.ts )?skill (?:--cwd \S+ )?(?:drive-pr|resolve-review-comments|do-item) /;
+  /^(?:--no-env-file \S*[\\/](?:main|skill-program)\.ts )?skill (?:--cwd .+? )?(?:drive-pr|resolve-review-comments|do-item) /;
 
 /** Helper interpreters, compared by basename with their complete path preserved. */
 const RUNTIME_BASENAME = /(?:^|[\\/])(?:bun|node)(?:\.exe)?$/i;

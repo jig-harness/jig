@@ -2,7 +2,10 @@
 // run inside the harness in the current checkout. The skill texts and the
 // scripts themselves start every script this way. A script that only reads
 // needs no installed set and no network of its own; anything it publishes is
-// first proven again (`local/publication.ts`).
+// first proven again (`local/publication.ts`). A command the caller typed and a
+// script only starts (`foreground-wait launch -- <command>`, and what
+// `pass-guard` lets through) is the caller's act, not the script's, and is not
+// proven here.
 import { mainExit } from "../../../../plugin/shared/cli.ts";
 import { guardPublications } from "../../../../plugin/shared/outbound/publication.ts";
 import { MANAGED_MARK, personEnv } from "../agent-env.ts";

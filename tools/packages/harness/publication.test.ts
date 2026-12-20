@@ -318,6 +318,40 @@ describe("what the publication writes to is proven, not only the checkout", () =
       ).toMatch(REFUSED);
   });
 
+  test("a repository this process's own environment names for a run given none", async () => {
+    await other();
+    install({ GH_REPO: "acme/other" });
+    expect(await runs(["gh", "pr", "ready", "3"])).toMatch(REFUSED);
+    expect(await runs(["gh", "pr", "ready", "3", "-R", "acme/app"])).toBe(
+      "sent",
+    );
+  });
+
+  test("a mutation that names nothing it writes to", async () => {
+    install();
+    expect(
+      await runs([
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        "query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{id}}}",
+        "-f",
+        "t=PRRT_9",
+      ]),
+    ).toStartWith("authority-unverified: ");
+  });
+
+  test("a word that asks for help only as an option's value", async () => {
+    await other();
+    install();
+    const help = ["gh", "pr", "comment", "3", "-R", "acme/other", "--help"];
+    expect(await runs(help)).toBe("sent");
+    expect(await runs([...help.slice(0, -1), "--body", "--help"])).toMatch(
+      REFUSED,
+    );
+  });
+
   test("the tree a drive names", async () => {
     await other();
     install({

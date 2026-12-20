@@ -234,6 +234,10 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
+- **What the options before the file do.** They keep the working directory's
+  `.env` and `bunfig.toml` from running code in the launcher. A skill's text
+  starts it with a plain `bun`, as it starts every other script, so run a skill
+  only in a checkout you trust.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
@@ -1245,8 +1249,8 @@ ignored without a notice, so each of them has to be moved by hand:
 
 **On each machine**, for both tools:
 
-1. Stop the drives running there (`bun <drive-pr skill>/scripts/drives.ts`
-   lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
+1. Stop the drives running there (the old plugin's
+   `bun <drive-pr skill>/scripts/drives.ts` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
    says where a skill's folder is). A running drive keeps the code it started
    with, and removing the old plugin deletes the scripts it calls.
 2. From a checkout of this repository, run `bun tools/plugin/setup.ts`. It

@@ -187,7 +187,15 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  return { ...about, nodes: [...nodesIn(variables), ...inlineNodes(document)] };
+  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
+  return {
+    ...about,
+    nodes,
+    // Else only the checkout would be proven, which it may not write to.
+    ...(nodes.length === 0 && about.repositories.length === 0
+      ? { unreadable: "nothing in it says what it writes to" }
+      : {}),
+  };
 }
 
 /** What a `gh api graphql` run publishes, its document read from the fields or the input. */
@@ -263,6 +271,12 @@ function apiMethod(args: readonly string[]): string {
   return (named ?? (sends ? "POST" : "GET")).toUpperCase();
 }
 
+/** Whether a `gh` run only prints its help; after an option the word may be that option's value. */
+const asksForHelp = (args: readonly string[]): boolean =>
+  args.some(
+    (arg, at) => arg === "--help" && args[at - 1]?.startsWith("-") !== true,
+  );
+
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
 function ghPublication(
   args: readonly string[],
@@ -273,7 +287,7 @@ function ghPublication(
     (arg, at) =>
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
-  if (command === "" || args.includes("--help")) return null;
+  if (command === "" || asksForHelp(args)) return null;
   const named = [flagValue(args, ["-R", "--repo"]), env.GH_REPO].find(Boolean);
   const repositories = named === undefined ? [] : [named];
   if (args[0] !== "api")

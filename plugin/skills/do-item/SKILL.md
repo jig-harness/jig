@@ -33,7 +33,7 @@ would expand the unset variable to an empty string. The reference files under
 `references/` write the same directory as `<skill-dir>`. Sibling skills are
 reached the same way, e.g. `${CLAUDE_SKILL_DIR}/../changelog/scripts/check.ts`;
 drive-pr's scripts run in Jig's standalone harness, through
-`${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts -- skill drive-pr <script>`,
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
 which says how to install it when it is missing.
 
 Run every command from the root of the repository the issue belongs to. Never

@@ -59,4 +59,4 @@ export function scriptCommand(path: string): string {
 
 /** A command line contains a running driver: `drive.ts` as a path token, or the harness running `drive-pr drive`. */
 export const DRIVER_COMMAND =
-  /(^|[\s/\\])(?:drive\.ts["']?|skill (?:--cwd \S+ )?drive-pr drive)(\s|$)/;
+  /(^|[\s/\\])(?:drive\.ts["']?|skill (?:--cwd .+? )?drive-pr drive)(\s|$)/;
