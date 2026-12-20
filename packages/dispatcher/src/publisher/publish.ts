@@ -363,7 +363,13 @@ export function createPublisher(options: PublisherOptions) {
       throw new PublicationProblem("failed", BRANCH_MOVED);
     if (reference.baseSha !== comparisonBaseSha)
       throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
-    await git.prepare(reference.baseBranch, comparisonBaseSha, false);
+    try {
+      await git.prepare(reference.baseBranch, comparisonBaseSha, true);
+    } catch (error) {
+      if (error instanceof PublicationProblem && error.ends === "failed")
+        throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
+      throw error;
+    }
     const preview = previewOf(
       content,
       await git.publicationPolicy(),
@@ -597,8 +603,15 @@ export function createPublisher(options: PublisherOptions) {
       },
       async () => {
         if (round && publicationDecisionId) {
-          const refused = await roundPushRefusal(prepared);
-          if (refused) return { refused };
+          const reason = await roundWriteRefusal(prepared, baseSha);
+          if (reason)
+            return {
+              refused: {
+                kind: "git-lease-rejected",
+                reason,
+                refusedAtMs: now(),
+              },
+            };
         }
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
@@ -683,14 +696,17 @@ export function createPublisher(options: PublisherOptions) {
         { effectKind: "forge.write", target },
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
         async () => {
-          if (publicationDecisionId)
+          const applied = await seen();
+          if (!applied && publicationDecisionId)
             await requireRoundComparison(prepared, prepared.commit);
-          await seen();
         },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const written = await write();
+          const reason = publicationDecisionId
+            ? await roundWriteRefusal(prepared, prepared.commit)
+            : undefined;
+          const written = reason ? { refused: reason } : await write();
           return "id" in written
             ? { applied: wroteAs(written.id) }
             : {
@@ -770,18 +786,14 @@ export function createPublisher(options: PublisherOptions) {
       throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
   }
 
-  /** The reservation can wait for the Hub. Compare again before invoking git. */
-  async function roundPushRefusal(prepared: Prepared) {
+  /** The reservation can wait for the Hub. Compare again before writing. */
+  async function roundWriteRefusal(prepared: Prepared, headSha: string) {
     try {
-      await requireRoundComparison(prepared, prepared.baseSha);
+      await requireRoundComparison(prepared, headSha);
     } catch (error) {
       if (!(error instanceof PublicationProblem || error instanceof Unanswered))
         throw error;
-      return {
-        kind: "git-lease-rejected",
-        reason: error.message,
-        refusedAtMs: now(),
-      } as const;
+      return error.message;
     }
     return undefined;
   }

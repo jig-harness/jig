@@ -3,7 +3,7 @@
 // never a second one, whenever the program ends.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -412,25 +412,32 @@ test("a round without its recorded comparison keeps host approval", async () => 
   expect(host.effects.handOvers).toEqual([]);
 });
 
-function dashboardRound(host: PublisherScratch) {
-  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+function dashboardRound(
+  host: PublisherScratch,
+  { replyOnly = false, base = "main" } = {},
+) {
+  const proposal = replyOnly
+    ? replyingRound(host).proposal
+    : host.propose(host.patch());
+  if (!replyOnly)
+    host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
   host.forge.pulls.push({
     number: 41,
     title: "Work",
     body: "",
     draft: true,
     head: BRANCH,
-    base: "main",
+    base,
   });
   const workId = "pull:github.com:12345:41";
   return host.request(
-    { ...host.propose(host.patch()), workId },
+    { ...proposal, workId },
     {
       workId,
       round: {
         prNumber: 41,
         branch: BRANCH,
-        comparisonBaseSha: host.remote.baseSha,
+        comparisonBaseSha: host.remote.show("rev-parse", base),
       },
     },
   );
@@ -477,6 +484,47 @@ test("a dashboard round refuses when the base moves before the push is handed ov
   });
   expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
   expect(host.reports.at(-1)).toMatchObject({ roundComparisonMoved: true });
+});
+
+test("a reply-only approval refuses a head that moves after consumption", async () => {
+  await using host = publisherScratch();
+  const request = dashboardRound(host, { replyOnly: true });
+  host.forge.reviewThread = "thread-1";
+  host.effects.beforeHandOver = () => {
+    host.remote.commit("MORE.md", "The head moved.\n");
+    host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  };
+  expect(await host.start(dashboard).publish(request)).toMatchObject({
+    state: "failed",
+  });
+  expect(host.forge.threadReplies).toEqual([]);
+  expect(host.reports.at(-1)).toMatchObject({ roundComparisonMoved: true });
+});
+
+test("a dashboard round reads protection from its own comparison base", async () => {
+  await using host = publisherScratch();
+  const config = ".config/jig.yaml";
+  mkdirSync(join(host.root, "clone", ".config"));
+  host.remote.commit(
+    config,
+    "pull_requests: { merge: { protected_paths: [] } }\n",
+  );
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git("switch", "--quiet", "-c", "managed");
+  const comparison = host.remote.commit(
+    config,
+    "pull_requests: { merge: { protected_paths: [README.md] } }\n",
+  );
+  host.remote.git("push", "--quiet", "origin", "managed");
+  host.remote.git("checkout", "--quiet", "--detach", host.remote.baseSha);
+  const request = dashboardRound(host, { base: "managed" });
+  expect(await host.start(dashboard).publish(request)).toEqual(published);
+  expect(host.reports[0]).toMatchObject({
+    publicationPreview: {
+      protectedFiles: ["README.md"],
+      round: { baseBranch: "managed", baseSha: comparison },
+    },
+  });
 });
 
 test("a dashboard round reports that its base moved before it prepared a preview", async () => {

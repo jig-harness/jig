@@ -109,6 +109,8 @@ function scriptedForge(headOf: (branch: string) => string) {
     unread: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
+    reviewThread: undefined as string | undefined,
+    threadReplies: [] as string[],
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
@@ -130,9 +132,32 @@ function scriptedForge(headOf: (branch: string) => string) {
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      // No thread that a round could answer is there any more.
-      if (pathname === "/graphql")
-        return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+      if (pathname === "/graphql") {
+        const { query, variables } = (await request.json()) as {
+          query: string;
+          variables: { id: string; body: string };
+        };
+        if (variables.id !== script.reviewThread)
+          return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+        if (query.includes("mutation JigReply")) {
+          script.threadReplies.push(variables.body);
+          return Response.json({
+            data: { made: { comment: { id: "reply-1" } } },
+          });
+        }
+        return Response.json({
+          data: {
+            node: {
+              __typename: "PullRequestReviewThread",
+              comments: { totalCount: 1, nodes: [] },
+              pullRequest: {
+                number: 41,
+                repository: { nameWithOwner: script.name },
+              },
+            },
+          },
+        });
+      }
       if (pathname === `/repos/${REPO}`)
         return Response.json({
           full_name: script.name,

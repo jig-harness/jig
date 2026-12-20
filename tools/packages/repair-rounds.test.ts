@@ -327,7 +327,10 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.waiting(PULL, "approval");
                 await openReview();
                 expect(await detail.textContent()).toContain("Clarified it.");
-                expect(await detail.textContent()).toContain("gates");
+                expect(await detail.textContent()).toContain("Check gates");
+                expect(await detail.textContent()).toContain(
+                  "Review item PRRT_browser",
+                );
                 expect(await detail.textContent()).toContain(
                   forge.head(BRANCH),
                 );

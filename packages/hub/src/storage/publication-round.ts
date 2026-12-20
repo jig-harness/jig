@@ -53,8 +53,8 @@ export function roundInputs(db: Queries, workId: string, attempt: number) {
   const round = roundOfAttempt(db, workId, attempt);
   return (
     round && [
-      ...round.points.map(({ id }) => id),
-      ...round.checks.map(({ name }) => name.slice(0, 256)),
+      ...round.points.map(({ id }) => `Review item ${id}`.slice(0, 256)),
+      ...round.checks.map(({ name }) => `Check ${name}`.slice(0, 256)),
     ]
   );
 }
