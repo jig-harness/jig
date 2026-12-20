@@ -8,6 +8,7 @@ import {
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
+import { pullJudgment } from "./pull-readiness.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -44,6 +45,7 @@ export interface WorkItem {
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
 }
 
@@ -173,11 +175,13 @@ export function workItemOperations(db: Queries, now: () => number) {
     const ordered = orderOf(workId);
     const newest = newestAttempt(workId);
     const offeredUntilMs = offeredUntil(workId, nowMs);
+    const judgment = pullJudgment(db, item, nowMs);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
+      ...(judgment ? { pullJudgment: judgment } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),

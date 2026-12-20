@@ -347,7 +347,7 @@ const PROVIDER = {
   "circleci-checks": "circleci",
 } as const;
 
-function checkRun(check: Json) {
+export function checkRun(check: Json) {
   return {
     provider:
       named(PROVIDER, object(object(check.checkSuite)?.app)?.slug) ?? "custom",
@@ -364,7 +364,7 @@ function checkRun(check: Json) {
 }
 
 /** A status is replaced, not updated, so its context is its lasting identity. */
-function commitStatus(status: Json) {
+export function commitStatus(status: Json) {
   return {
     provider: "custom" as const,
     runId: `status-${createHash("sha256").update(String(status.context)).digest("hex").slice(0, 32)}`,

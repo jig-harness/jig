@@ -30,11 +30,11 @@ const APPROVAL = /^[a-f0-9]{24}$/;
 
 // The host proves what it opened. After an interruption the owner may have found
 // the pull request instead, and the Hub has read it.
-const NUMBER = sql`CASE e.status
+export const openedPullNumber = sql`CASE e.status
   WHEN 'confirmed-applied' THEN json_extract(e.evidence,'$.appliedProof.forgeRecordId')
   WHEN 'operator-resolved' THEN json_extract(e.evidence,'$.operatorDecision.appliedEvidence.targetRef') END`;
-const OPENED = sql`e.p='work' AND e.effect_kind='forge.write'
-  AND json_extract(e.target_body,'$.action')='pr-open' AND ${NUMBER} IS NOT NULL`;
+export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
+  AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
@@ -50,8 +50,8 @@ export function publicationOf(
 ): PublicationWithApproval | undefined {
   const opened = first<{ number: string | null }>(
     db,
-    sql`SELECT ${NUMBER} AS number FROM effect AS e
-      WHERE ${OPENED} AND e.work_id=${workId} AND e.attempt_no=${attempt}`,
+    sql`SELECT ${openedPullNumber} AS number FROM effect AS e
+      WHERE ${openedPullEffect} AND e.work_id=${workId} AND e.attempt_no=${attempt}`,
   );
   const number = pullNumber(opened?.number ?? null);
   const decision = proposalRecord(proposal)?.decision;
@@ -87,7 +87,7 @@ export function openedPulls(
   const [kind, forge, repository, number] = id.split(":");
   const sought =
     kind === "pull"
-      ? sql`${NUMBER}=${number} AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
+      ? sql`${openedPullNumber}=${number} AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
       : sql`e.work_id=${id}`;
   return db
     .all<{
@@ -96,10 +96,10 @@ export function openedPulls(
       repo: string | null;
       host_id: string;
     }>(
-      sql`SELECT e.work_id,${NUMBER} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id
+      sql`SELECT e.work_id,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-        WHERE ${OPENED} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
+        WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
     )
     .flatMap(({ work_id: workId, number: recordId, repo, host_id }) => {
       const [, source, scope] = workId.split(":");
