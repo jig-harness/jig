@@ -238,6 +238,16 @@ function coordinatorWriter(
     });
   }
 
+  /** Whether this writer can still decide: it was not paused or disposed, and
+   * the independent log still holds its fence. A fence another start moved
+   * pauses it, so the next decision is refused without a trial. */
+  async function ready(): Promise<boolean> {
+    if (paused || disposed) return false;
+    const held = await options.log.withCurrentFence(fence, () => true);
+    if (!held.ok && held.code === "stale-fence") paused = true;
+    return held.ok && !paused && !disposed;
+  }
+
   function purge(
     reservationId: string,
     marker: RecoveryPurgeMarker,
@@ -261,6 +271,7 @@ function coordinatorWriter(
     sign,
     purge,
     serving: () => !paused && !disposed,
+    ready,
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
@@ -303,6 +314,7 @@ export async function recoverHubStorage(
         partitionHead: (partition: string) => readHead(read, partition),
         fence,
         sign: writer.sign,
+        ready: writer.ready,
         [Symbol.dispose]: writer[Symbol.dispose],
       },
     ),

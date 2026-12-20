@@ -190,7 +190,7 @@ function listenerServer(
       const correlation: ReplyCorrelation = {};
       try {
         const frame =
-          (relay && relayFrame(context, listener, request, relay)) ??
+          (relay && (await relayFrame(context, listener, request, relay))) ??
           (await requestFrame(context, listener, request, correlation));
         writeFrame(
           response,
