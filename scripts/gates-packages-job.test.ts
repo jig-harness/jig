@@ -330,3 +330,109 @@ test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () =
   const kept = gateRun(false, "checks", ROOT, { CI: "true" });
   expect(kept.stages.map((s) => s.name)).toContain("bun run packages");
 });
+
+// The installed Hub walkthrough needs a PostgreSQL primary with a synchronous
+// standby; the packages job starts the pair and refuses to run the test
+// without its URL.
+test("the packages job starts the PostgreSQL pair before the walkthrough and refuses an empty URL", () => {
+  const wf = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const steps = stepsOf(wf.jobs.packages);
+  const setup = steps.findIndex(
+    (step) =>
+      step.id === "hub-postgres" &&
+      String(step.run).includes("tools/packages/start-hub-postgres.sh"),
+  );
+  const walkthrough = steps.findIndex((step) =>
+    String(step.run ?? "").includes("./tools/packages/hub-program.test.ts"),
+  );
+  expect(setup).toBeGreaterThan(-1);
+  expect(walkthrough).toBeGreaterThan(setup);
+  // A failing setup or walkthrough must fail the job.
+  for (const index of [setup, walkthrough])
+    expect(steps[index]?.["continue-on-error"]).toBeUndefined();
+  expect(steps.some((step) => step.id === "install")).toBe(true);
+  expect(steps[setup]?.if).toBe(
+    "$" + "{{ !cancelled() && steps.install.outcome == 'success' }}",
+  );
+  expect(steps[walkthrough]?.if).toBe(
+    "$" + "{{ !cancelled() && steps.hub-postgres.outcome == 'success' }}",
+  );
+  const env = steps[walkthrough]?.env as Record<string, string>;
+  expect(env.JIG_HUB_POSTGRES_TEST_URL).toBe(
+    "$" + "{{ steps.hub-postgres.outputs.url }}",
+  );
+  expect(String(steps[walkthrough]?.run)).toContain(
+    '"${JIG_HUB_POSTGRES_TEST_URL:?',
+  );
+  // The other cases in the file need no database, so the step also proves the
+  // PostgreSQL case itself ran and passed rather than being skipped.
+  expect(String(steps[walkthrough]?.run)).toContain("pipefail");
+  expect(String(steps[walkthrough]?.run)).toContain(
+    "(pass) open Relay, try login and work, stop during a held request and restart",
+  );
+  // The image is pinned by digest, as the actions are by commit.
+  const image = (steps[setup]?.env as Record<string, string> | undefined)
+    ?.HUB_POSTGRES_VERSION;
+  expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
+});
+
+function runPostgresScript(replication: string) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    // A docker that fails `inspect` (no old containers), prints the given
+    // replication state for the pg_stat_replication query and answers the rest
+    // with an id, as the real one does, which must never reach stdout.
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/usr/bin/env bash
+[ "$1" = inspect ] && exit 1
+case "$*" in *pg_stat_replication*) echo '${replication}';; *) echo stub-id;; esac
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const result = Bun.spawnSync(
+      ["bash", join(ROOT, "tools/packages/start-hub-postgres.sh")],
+      {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HUB_POSTGRES_DEADLINE_SECONDS: "1",
+        },
+      },
+    );
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+posixOnly(
+  "the PostgreSQL setup fails without a URL unless the standby is synchronous",
+  () => {
+    const result = runPostgresScript("sb|async");
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(
+      "waiting for the standby to be synchronous",
+    );
+  },
+);
+
+posixOnly(
+  "the PostgreSQL setup prints the owner URL once the standby is synchronous",
+  () => {
+    const result = runPostgresScript("sb|sync");
+    expectSpawnExit(result, 0, "start-hub-postgres.sh");
+    expect(result.stdout).toBe(
+      "postgres://hub_owner@127.0.0.1:57432/jig_hub_test\n",
+    );
+  },
+);
