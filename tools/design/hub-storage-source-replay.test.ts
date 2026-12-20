@@ -188,7 +188,8 @@ async function scan(
 async function driveScans(hub: RecoveredHubStorage) {
   const boundary = await scan(hub, "first", []);
   const marked = hub.sourceItem(issue.partition, issue.target);
-  expect(marked?.verification).toBe("stale-unverified");
+  assert(marked);
+  expect(marked.verification).toBe("stale-unverified");
   expect(
     await hub.confirmInventoryDeletion({
       ...boundary,

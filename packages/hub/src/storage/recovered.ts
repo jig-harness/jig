@@ -293,7 +293,8 @@ export async function recoverHubStorage(
     sourceOperations(read, mutate),
     hostOperations(mutate, now),
   );
-  const reads = Object.assign(
+  const sources = Object.assign(
+    intake,
     sourceReadOperations(read, mutate),
     sourceItemOperations(read),
     inventoryOperations(read, mutate),
@@ -318,7 +319,7 @@ export async function recoverHubStorage(
     ),
   );
   return success(
-    Object.assign(intake, reads, decisions, effects, {
+    Object.assign(sources, decisions, effects, {
       partitionHead: (partition: string) => readHead(read, partition),
       fence,
       sign: writer.sign,
