@@ -26,7 +26,11 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
-import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
+import {
+  type SourcePosition,
+  sourceEvidenceMatches,
+  startedEvidenceMatches,
+} from "./source.ts";
 
 export type ExclusiveTarget =
   | {
@@ -462,7 +466,7 @@ export function currentAttemptEvidence(
     decodeOffer(record.payload).inputs.every(
       (position) =>
         readHead(tx, position.partition) !== undefined &&
-        sourceEvidenceMatches(tx, position),
+        startedEvidenceMatches(tx, position),
     )
   );
 }

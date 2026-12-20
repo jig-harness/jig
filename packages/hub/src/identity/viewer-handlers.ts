@@ -51,7 +51,7 @@ function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
 export function viewerHandlers(
   context: IdentityContext,
   { tokens }: ViewerSessions,
-): Pick<HubHandlers, "feed" | "auth"> {
+): Required<Pick<HubHandlers, "feed" | "auth">> {
   const { hub, instance, now } = context;
 
   const serveHello: HubHandler = (request) => {
