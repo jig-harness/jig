@@ -1,6 +1,6 @@
 // Scope: the way of one issue through the installed programs: an enrolled host,
-// the administrator's `dispatch` command, the governed reads behind it and the
-// host's own feed. The in-process suite covers each rule.
+// the administrator's `dispatch` command or the pickup label, the governed reads
+// behind it and the host's own feed. The in-process suite covers each rule.
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import { list } from "./hub-read-fixture.ts";
 import {
   ISSUE_PARTITION,
   openSources,
@@ -103,6 +104,29 @@ test.skipIf(!postgres)(
           expect((await poll(null)).events).toEqual(served?.events ?? []);
           expect((await poll(served?.cursor ?? null)).events).toEqual([]);
         }, start);
+
+        // With a pickup label, a marked issue needs no command.
+        const labels = list([{ name: "pickup" }]);
+        apis.open([{}, { number: 13, labels }]);
+        const github = { ...sources.github, pickupLabel: "pickup" };
+        await serve(
+          async () => {
+            const { events } = await poll(served?.cursor ?? null, 20_000);
+            expect(events).toMatchObject([
+              {
+                kind: "work.offered",
+                payload: {
+                  workId: "issue:github.com:1001:13",
+                  target: { itemId: "13" },
+                },
+              },
+            ]);
+          },
+          {
+            ...apis.start,
+            overrides: { sources: { ...sources, github } },
+          },
+        );
         expect(apis.registry.fake.defects).toEqual([]);
       },
     );

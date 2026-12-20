@@ -2,188 +2,31 @@
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
 import { expect, spyOn, test } from "bun:test";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
+import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
 import {
-  createDispatch,
-  type IssueSource,
-} from "../../packages/hub/src/program/dispatch.ts";
-import {
-  type RecoveredHubStorage,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
-import {
-  type HostBatchReply,
-  isHostBatchReply,
-} from "../../packages/protocol/src/contract/entry.ts";
-import {
-  enrollmentScratch,
-  openHost,
-  openHub,
-  request,
-  type Scratch,
-  signedBy,
-  type TestHub,
-} from "./hub-enrollment-fixture.ts";
-import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+  claim,
+  deliver,
+  feedOf,
+  ISSUE,
+  OFFER_MS,
+  type Offers,
+  openOffers,
+  REPO,
+  refusal,
+  SCOPE,
+  stop,
+  WORK_ID,
+} from "./hub-offers-fixture.ts";
+import { openHost, request } from "./hub-enrollment-fixture.ts";
+import { BASE } from "./hub-intake-fixture.ts";
 import {
   absentIssue,
   baseAnswer,
   issueAnswer,
   list,
-  openReads,
   refused,
-  REPOSITORY,
 } from "./hub-read-fixture.ts";
-import { CLOCK_MS, INSTANCE_ID } from "./hub-server-data.ts";
-
-const REPO = "example-owner/sample";
-const ISSUE = { repo: REPO, number: "12" };
-const WORK_ID = `issue:${FORGE}:${REPO_ID}:12`;
-const PARTITION = trackerPartition(FORGE);
-const TARGET = JSON.stringify([String(REPO_ID), "12"]);
-const SCOPE = { repositories: [REPO], queues: ["default"] };
-const OFFER_MS = 600_000;
-
-type Served = HostBatchReply["payload"];
-
-/** A host's requests for its feed, from its own enrollment file. */
-function feedOf(
-  host: ReturnType<typeof openHost>,
-  hub: TestHub,
-  scratch: Scratch,
-) {
-  async function ask(cursor: string | null, more: object = {}) {
-    const enrollment = host.state.read();
-    if (!enrollment) throw new Error("the host is not enrolled");
-    const message = {
-      kind: "host.feed",
-      v: 1,
-      id: "poll",
-      payload: { cursor, waitMs: 0, ...more },
-    };
-    return await signedBy(
-      enrollment,
-      hub.pin,
-      scratch.clock,
-      "/v1/feed",
-      message,
-      { "x-jig-recovery-epoch": String(enrollment.recoveryEpoch) },
-    )();
-  }
-  return {
-    ask,
-    async poll(cursor: string | null, more?: object): Promise<Served> {
-      const reply = await ask(cursor, more);
-      const { status, ...message } = reply;
-      expect({ status, reply }).toMatchObject({ status: 200 });
-      expect(isHostBatchReply(message)).toBe(true);
-      return reply.payload as Served;
-    },
-  };
-}
-
-async function openOffers({ partition = true } = {}) {
-  const scratch = enrollmentScratch();
-  const hub = await openHub(scratch, INSTANCE_ID);
-  if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
-  const host = openHost(scratch, hub);
-  const asked = { ...request, scope: SCOPE };
-  const reads = await openReads({
-    storage: hub.hub,
-    nowMs: scratch.clock.now,
-  });
-  reads.answer("JigBase", () => baseAnswer());
-  reads.answer("JigIssue", () => issueAnswer());
-  const command = (
-    change: Partial<IssueSource> = {},
-    storage: RecoveredHubStorage = hub.hub,
-  ) =>
-    createDispatch({
-      storage,
-      clock: { wallMs: scratch.clock.now },
-      random: randomBytes,
-      source: {
-        forgeId: FORGE,
-        repositories: [REPOSITORY],
-        scope: reads.scope,
-        refresher: reads.refresher,
-        reader: reads.github,
-        ...change,
-      },
-    });
-  // The Hub has one command, which its callers share.
-  const shared = command();
-  const dispatch = (
-    issue: { repo: string; number: string } = ISSUE,
-    ...own: Parameters<typeof command>
-  ) => (own.length === 0 ? shared : command(...own))(issue);
-  return {
-    scratch,
-    hub,
-    host,
-    reads,
-    dispatch,
-    join: () => host.join(asked),
-    feed: feedOf(host, hub, scratch),
-    async [Symbol.asyncDispose]() {
-      reads[Symbol.dispose]();
-      await hub[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-    },
-  };
-}
-
-type Offers = Awaited<ReturnType<typeof openOffers>>;
-
-const refusal = (code: string) => expect.objectContaining({ code });
-
-/** A webhook delivery for the issue, as the intake records it. */
-let deliveries = 0;
-async function deliver({ hub }: Offers) {
-  deliveries += 1;
-  const delivery = await hub.hub.recordWebhookDelivery({
-    partition: PARTITION,
-    target: TARGET,
-    authenticatedIdentity: `delivery-${deliveries}`,
-    bodyDigest: `sha256:${"d".repeat(64)}`,
-    receivedAtMs: CLOCK_MS,
-  });
-  expect(delivery.ok).toBe(true);
-}
-
-const stop = ({ hub }: Offers, target: string, action: "hold" | "stop") =>
-  hub.hub.recordWorkControl({
-    requestId: `${action}-1`,
-    revision: 1,
-    target,
-    action,
-    actor: "operator",
-  });
-
-/** Claim the served offer as its host would. */
-function claim({ hub, host, scratch }: Offers, served: Served) {
-  const [event] = served.events;
-  const enrollment = host.state.read();
-  if (event?.kind !== "work.offered" || !enrollment)
-    throw new Error("nothing was offered");
-  const nowMs = scratch.clock.now();
-  const { offerId, workId, evidenceRevision, evaluationGeneration } =
-    event.payload;
-  return hub.hub.claimWork({
-    id: "claim",
-    hostId: enrollment.hostId,
-    boot: enrollment.incarnation,
-    grantRevision: event.payload.grantRevision,
-    authorityGeneration: 1,
-    offerId,
-    workId,
-    expectedEvidenceRevision: evidenceRevision,
-    evaluationGeneration,
-    leaseId: "lease",
-    expiresAtMs: nowMs + 60_000,
-    nowMs,
-  });
-}
 
 test("a dispatched issue reaches its host once, also after the Hub restarts", async () => {
   await using offers = await openOffers();

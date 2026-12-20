@@ -78,6 +78,7 @@ test("the installed dispatcher and administration commands carry one host and on
         dispatch: createDispatch({
           storage: hub.hub,
           clock: { wallMs: scratch.clock.now },
+          inTurn: (run) => run(),
           random: randomBytes,
         }),
       },

@@ -1,0 +1,402 @@
+// Scope: offers made without a command: which marked issues the running Hub
+// offers to its host, what it keeps of the ones that wait, and when it looks
+// again. The evaluator's own rules have their suite beside it.
+import { expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
+import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  claim,
+  deliver,
+  ISSUE,
+  OFFER_MS,
+  openOffers,
+  PARTITION,
+  stop,
+  WORK_ID,
+} from "./hub-offers-fixture.ts";
+import { issueAnswer, list, outage } from "./hub-read-fixture.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
+
+const LABEL = "pickup";
+const MARKED = list([{ name: LABEL }]);
+const { signal } = new AbortController();
+const target = (number: number) => issueTarget(String(REPO_ID), String(number));
+const workId = (number: number) => `issue:${FORGE}:${REPO_ID}:${number}`;
+const blockedBy = (...numbers: number[]) =>
+  list(
+    numbers.map((number) => ({
+      number,
+      repository: { databaseId: REPO_ID },
+    })),
+  );
+
+type Fields = Record<string, unknown>;
+
+/** A Hub whose issues a test sets. Each change has a later update time. */
+async function openPickups(join = true) {
+  const offers = await openOffers();
+  const { hub, reads, scratch, source, inTurn } = offers;
+  if (join) await offers.join();
+  const issues = new Map<number, Fields>();
+  const started = scratch.clock.now();
+  let changes = 0;
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({
+      number: variables.number,
+      ...issues.get(variables.number as number),
+    }),
+  );
+  const options = () => ({
+    storage: hub.hub,
+    clock: {
+      wallMs: scratch.clock.now,
+      sleep: async () => {
+        await Bun.sleep(1);
+        return "elapsed" as const;
+      },
+    },
+    random: randomBytes,
+    source,
+    label: LABEL,
+    inTurn,
+  });
+  const set = (number: number, fields: Fields) => {
+    changes += 1;
+    const updatedAt = Temporal.Instant.fromEpochMilliseconds(
+      started + changes * 1_000,
+    ).toString();
+    issues.set(number, { labels: MARKED, updatedAt, ...fields });
+  };
+  return {
+    ...offers,
+    options,
+    set,
+    /** Change an issue at the source, and let the Hub read it. */
+    async change(number: number, fields: Fields = {}) {
+      set(number, fields);
+      const result = await reads.refresher.refresh({
+        partition: PARTITION,
+        target: target(number),
+      });
+      expect(result).toEqual({ kind: "refreshed" });
+    },
+    evaluate: () => createPickups(options()).evaluate(signal),
+    /** The open offers of the host, by work ID. */
+    async offered() {
+      const { events } = await offers.feed.poll(null);
+      return events.map(({ payload }) =>
+        "workId" in payload ? payload.workId : "",
+      );
+    },
+    /** What is stored about a marked issue. */
+    stored(number: number) {
+      const { workIdOf } = issueNames(source);
+      const issue = hub.hub
+        .pickupWork({
+          partition: PARTITION,
+          repositoryIds: [String(REPO_ID)],
+          label: LABEL,
+          workIdOf,
+        })
+        .issues.find((found) => found.workId === workId(number));
+      if (!issue) throw new HubFixtureError("the issue is not marked");
+      return issue;
+    },
+    reasons(number: number) {
+      return this.stored(number).record.waiting?.reasons.map(
+        ({ code }) => code,
+      );
+    },
+    [Symbol.asyncDispose]: () => offers[Symbol.asyncDispose](),
+  };
+}
+
+type Pickups = Awaited<ReturnType<typeof openPickups>>;
+
+test("a marked issue is offered once, and the offer and a wait outlive a restart", async () => {
+  await using pickups = await openPickups();
+  const { hub, scratch, reads } = pickups;
+  await pickups.change(12);
+  await pickups.change(13, { labels: list([{ name: "other" }]) });
+  await pickups.change(14, { blockedBy: blockedBy(12) });
+  expect(await pickups.evaluate()).toBe(scratch.clock.now() + OFFER_MS);
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+  const { offer, record } = pickups.stored(12);
+  expect(offer).toMatchObject({ evaluation: 1 });
+  const wait = {
+    sinceMs: scratch.clock.now(),
+    tier3SinceMs: null,
+    promotedMs: null,
+  };
+  expect(record).toEqual({ offerId: offer?.offerId ?? "", wait });
+  expect(pickups.stored(14).record).toEqual({
+    waiting: {
+      status: "blocked",
+      reasons: [{ code: "blocked-by", blockerIds: [WORK_ID] }],
+      nextDeadlineMs: null,
+    },
+  });
+
+  await hub.restart();
+  const decisions = hub.hub.decisions();
+  const read = reads.requests.length;
+  expect(await pickups.evaluate()).toBe(offer?.expiresAtMs ?? 0);
+  expect(pickups.stored(12)).toMatchObject({ offer, record });
+  expect(pickups.reasons(14)).toEqual(["blocked-by"]);
+  // Nothing changed, so nothing is written or asked.
+  expect(hub.hub.decisions()).toBe(decisions);
+  expect(reads.requests).toHaveLength(read);
+
+  scratch.advance(OFFER_MS);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+  expect(pickups.stored(12).offer).toMatchObject({ evaluation: 2 });
+});
+
+test("an issue that may not start waits, and the Hub keeps the reason", async () => {
+  for (const [reason, prepare] of [
+    [
+      "held",
+      (pickups: Pickups) =>
+        pickups.change(12, {
+          labels: list([{ name: LABEL }, { name: "jig:hold" }]),
+        }),
+    ],
+    ["held", (pickups: Pickups) => stop(pickups, WORK_ID, "hold")],
+    ["stopped", (pickups: Pickups) => stop(pickups, WORK_ID, "stop")],
+    // A delivery that was not read yet may say anything.
+    ["not-ready", deliver],
+    [
+      "not-ready",
+      (pickups: Pickups) =>
+        pickups.change(12, { blockedBy: list(blockedBy(12).nodes, "more") }),
+    ],
+  ] as const) {
+    await using pickups = await openPickups();
+    await pickups.change(12);
+    await prepare(pickups);
+    await pickups.evaluate();
+    expect(await pickups.offered()).toEqual([]);
+    expect(pickups.reasons(12)).toEqual([reason]);
+  }
+  await using alone = await openPickups(false);
+  await alone.change(12);
+  await alone.evaluate();
+  expect(alone.reasons(12)).toEqual(["not-granted"]);
+});
+
+test("only one host that is connected and may work there gets an offer", async () => {
+  await using pickups = await openPickups();
+  const { hub, options } = pickups;
+  await pickups.change(12);
+  const [only] = hub.hub.enrollments();
+  if (!only) throw new HubFixtureError("the host is not enrolled");
+  for (const hosts of [
+    [{ ...only, boot: "earlier" }],
+    [only, { ...only, hostId: "other" }],
+    [{ ...only, scope: { ...only.scope, repositories: ["other/one"] } }],
+  ]) {
+    const storage = { ...hub.hub, enrollments: () => hosts };
+    await createPickups({ ...options(), storage }).evaluate(signal);
+    expect(pickups.reasons(12)).toEqual(["not-granted"]);
+  }
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+});
+
+test("nothing is offered during a quarantine, and the end of it counts", async () => {
+  await using pickups = await openPickups();
+  const { hub } = pickups;
+  await pickups.change(12);
+  await pickups.evaluate();
+  await hub.restart(0, "restore");
+  const { active, endsAtMs } = hub.hub.quarantine();
+  expect(active).toBe(true);
+  expect(await pickups.evaluate()).toBe(endsAtMs);
+  expect(pickups.stored(12).offer).toBeUndefined();
+  expect(pickups.reasons(12)).toEqual(["hub-down"]);
+});
+
+test("a dependency holds its issue until it is closed, and again when it reopens", async () => {
+  await using pickups = await openPickups();
+  const { reads } = pickups;
+  // Nothing ever named 9, which was closed long ago.
+  pickups.set(9, { state: "CLOSED", labels: list([]) });
+  await pickups.change(8, { labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8, 9) });
+  const before = reads.requests.length;
+  await pickups.evaluate();
+  expect(
+    reads.requests.slice(before).map(({ variables }) => variables.number),
+  ).toEqual([9]);
+  expect(pickups.stored(12).record.waiting?.reasons).toEqual([
+    { code: "blocked-by", blockerIds: [workId(8)] },
+  ]);
+
+  await pickups.change(8, { state: "CLOSED", labels: list([]) });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+
+  await pickups.change(8, { labels: list([]) });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(pickups.reasons(12)).toEqual(["blocked-by"]);
+
+  // An issue that is closed itself is done, whatever its label says.
+  await pickups.change(8, { state: "CLOSED", labels: list([]) });
+  await pickups.change(12, { state: "CLOSED" });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+});
+
+test("a finished attempt is not followed by another one without a command", async () => {
+  await using pickups = await openPickups();
+  const { feed, scratch, dispatch } = pickups;
+  await pickups.change(12);
+  await pickups.evaluate();
+  const claimed = await claim(pickups, await feed.poll(null));
+  expect(claimed).toMatchObject({ ok: true });
+  // The lease has its own row, so a renewal of it changes no record.
+  const released = await pickups.evaluate();
+  expect(released).toBe(scratch.clock.now() + 120_000);
+  expect(pickups.stored(12).record).not.toHaveProperty("waiting");
+  scratch.advance(120_000);
+  await pickups.change(12, { title: "Changed" });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(pickups.reasons(12)).toEqual(["budget-exhausted"]);
+  await expect(dispatch()).rejects.toMatchObject({ code: "already-claimed" });
+});
+
+test("the offer of a command is left alone, also while the issue is blocked", async () => {
+  await using pickups = await openPickups();
+  await pickups.change(8, { labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8) });
+  await pickups.evaluate();
+  const { offerId } = await pickups.dispatch(ISSUE);
+  await pickups.evaluate();
+  expect(pickups.stored(12).offer).toMatchObject({ offerId });
+  expect(pickups.reasons(12)).toEqual(["blocked-by"]);
+});
+
+test("an answer about an earlier generation records no offer", async () => {
+  await using pickups = await openPickups();
+  const { hub, options, scratch } = pickups;
+  await pickups.change(12);
+  let late = 0;
+  const overtaken = createPickups({
+    ...options(),
+    storage: {
+      ...hub.hub,
+      offerWork: async (...[terms]: Parameters<typeof hub.hub.offerWork>) => {
+        late += 1;
+        const first = await hub.hub.offerWork({ ...terms, offerId: "first" });
+        expect(first.ok).toBe(true);
+        scratch.advance(OFFER_MS);
+        return await hub.hub.offerWork(terms);
+      },
+    },
+  });
+  await overtaken.evaluate(signal);
+  expect(late).toBe(1);
+  expect(await pickups.offered()).toEqual([]);
+});
+
+test("an unread base and an unverified binding are asked for again", async () => {
+  await using pickups = await openPickups();
+  const { reads, scratch, source, options } = pickups;
+  await pickups.change(13);
+  await pickups.evaluate();
+  await pickups.change(12);
+  reads.answer("JigBase", () => outage);
+  const retryAtMs = scratch.clock.now() + 60_000;
+  expect(await pickups.evaluate()).toBe(retryAtMs);
+  expect(pickups.reasons(12)).toEqual(["missing-base-sha"]);
+  expect(await pickups.offered()).toEqual([workId(13)]);
+
+  for (const [kind, again] of [
+    ["unavailable", retryAtMs],
+    ["outside", null],
+  ] as const) {
+    const unbound = createPickups({
+      ...options(),
+      source: {
+        ...source,
+        scope: { check: async () => ({ kind, cause: "down" }) as never },
+      },
+    });
+    expect(await unbound.evaluate(signal)).toBe(again);
+    expect(pickups.reasons(12)).toEqual(["not-enrolled"]);
+  }
+});
+
+test("an issue that loses its label keeps no record", async () => {
+  await using pickups = await openPickups();
+  await pickups.change(8, { labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8) });
+  await pickups.evaluate();
+  await pickups.change(12, { labels: list([]) });
+  await pickups.evaluate();
+  await pickups.change(12, { labels: list([{ name: LABEL }]) });
+  expect(pickups.stored(12).record).toEqual({});
+});
+
+test("only a decision or a deadline starts an evaluation", async () => {
+  await using pickups = await openPickups();
+  const { hub, options, scratch, source } = pickups;
+  let looks = 0;
+  const work = hub.hub.pickupWork;
+  const defects: string[] = [];
+  const storage = {
+    ...hub.hub,
+    pickupWork: (query: Parameters<typeof work>[0]) => {
+      looks += 1;
+      return work(query);
+    },
+  };
+  const until = async (what: string, done: () => boolean) => {
+    const end = performance.now() + 4_000;
+    while (!done()) {
+      if (performance.now() > end) throw new HubFixtureError(what);
+      await Bun.sleep(1);
+    }
+  };
+  const settled = async () => {
+    let last = -1;
+    while (last !== looks) {
+      last = looks;
+      await Bun.sleep(50);
+    }
+    return looks;
+  };
+  const running = startPickups({
+    ...options(),
+    source: { ...source, pickupLabel: LABEL },
+    storage,
+    onDefect: () => defects.push("defect"),
+  });
+  await settled();
+  await pickups.change(12);
+  await until("no offer", () => pickups.stored(12).offer !== undefined);
+  const quiet = await settled();
+  await Bun.sleep(50);
+  expect(looks).toBe(quiet);
+
+  scratch.advance(OFFER_MS);
+  await until("no new offer", () => pickups.stored(12).offer?.evaluation === 2);
+  await running?.[Symbol.asyncDispose]();
+  const ended = looks;
+  await pickups.change(12);
+  await Bun.sleep(20);
+  expect(looks).toBe(ended);
+  // Without a label nothing is offered unasked.
+  const onDefect = () => defects.push("defect");
+  expect(startPickups({ ...options(), onDefect })).toBeUndefined();
+  expect(defects).toEqual([]);
+});
