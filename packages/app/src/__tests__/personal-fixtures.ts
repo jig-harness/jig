@@ -108,6 +108,8 @@ export class FakeGitHub {
     assignees: [],
   };
   blockers: string[] = [];
+  labels: string[] = [];
+  issueRepo = REPO;
   /** Whether no request gets through. */
   down = false;
   comments: Comment[] = [];
@@ -130,12 +132,15 @@ export class FakeGitHub {
     const comments = pathname.endsWith("/comments");
     if (comments)
       this.comments.push({ user: this.user, body: String(body.body) });
+    else if (pathname.endsWith("/labels")) this.labels.push(...body.labels);
     else this.issue.assignees.push(...body.assignees);
     if (this.onWrite) return this.onWrite();
     return Response.json(
       comments
         ? { html_url: `https://github.com/${REPO}/pull/8#issuecomment-1` }
-        : { assignees: this.#assignees() },
+        : pathname.endsWith("/labels")
+          ? this.labels.map((name) => ({ name }))
+          : { assignees: this.#assignees() },
       { status: 201 },
     );
   };
@@ -168,7 +173,8 @@ export class FakeGitHub {
           ...this.issue,
           number: 5,
           assignees: this.#assignees(),
-          repository_url: `https://api.github.com/repos/${REPO}`,
+          labels: this.labels.map((name) => ({ name })),
+          repository_url: `https://api.github.com/repos/${this.issueRepo}`,
         };
   }
 }

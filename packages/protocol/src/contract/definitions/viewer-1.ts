@@ -666,6 +666,9 @@ export const viewerPart1 = {
           csrfToken: Type.Optional(
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
+          githubPickupLabel: Type.Optional(
+            Type.String({ minLength: 1, maxLength: 64 }),
+          ),
         },
         { additionalProperties: false },
       ),
