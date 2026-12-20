@@ -127,6 +127,7 @@ export function checkHistory(
   partition: string,
   target: string,
   input: SourceObservation,
+  stale: boolean,
 ) {
   if (input.kind === "ci")
     return {
@@ -134,6 +135,9 @@ export function checkHistory(
       record: () => undefined,
     };
   const merge = mergeClaim(tx, partition, target, input);
+  // A stale outer revision can supply a historical merge claim without
+  // changing what the current revision says about the pull.
+  if (stale) return { effective: input, record: () => merge?.record() };
   const check = compareHistory(tx, partition, target, input);
   const disputed =
     merge?.disputed ||

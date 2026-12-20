@@ -115,6 +115,13 @@ function readRevision(
   };
 }
 
+function rowWriteCount(tx: Queries): bigint {
+  return (
+    first<{ count: bigint }>(tx, sql`SELECT total_changes() AS count`)?.count ??
+    0n
+  );
+}
+
 function applyObservations(
   tx: Queries,
   partition: string,
@@ -128,25 +135,33 @@ function applyObservations(
     return decide(tx);
   });
   releaseAbandonedPages(tx, partition, reporter.recordedAtMs);
-  let retainedPage = false;
+  const before = rowWriteCount(tx);
   for (const member of members) {
-    if (retainApprovalPage(tx, reporter, member)) retainedPage = true;
-    // A page can complete a snapshot even when its outer revision is old.
-    // Once retained, only a new observation can dispute current history.
+    retainApprovalPage(tx, reporter, member);
+    // Late pages and independently revised events can fill retained history.
+    // Only a new outer observation can dispute the current projection.
     const prior = comparePriorObservation(tx, member.input);
-    if (prior === "stale" || prior === "repeat") continue;
-    const history = checkHistory(tx, partition, member.target, member.input);
+    if (prior === "repeat") continue;
+    const history = checkHistory(
+      tx,
+      partition,
+      member.target,
+      member.input,
+      prior === "stale",
+    );
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
     history.record();
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
+    if (!decision.changed) continue;
     assignments.push(readRevision(tx, member));
     if (member.input.kind === "forge")
       releaseSupersededPages(tx, partition, member.input.observation);
   }
+  const wroteHistoryOrObservation = rowWriteCount(tx) !== before;
   boundApprovalPages(tx, partition);
-  return retainedPage || assignments.length > 0 ? changed : unchanged;
+  return wroteHistoryOrObservation ? changed : unchanged;
 }
 
 interface InvalidInputFailure {

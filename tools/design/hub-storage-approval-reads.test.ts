@@ -498,6 +498,26 @@ test("a stale connector member cannot dispute a history in a changing batch", ()
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
+test("a stale connector report still retains independent event revisions", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const recent = { ...approvedBy(["one"]), coverage: "partial" as const };
+  reported(store, pullHint({ approvalEvidence: recent }, 3));
+  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+  const before = store.captureSourceTarget(pull);
+  const retained = f.db.query(`SELECT revision FROM event_record
+    WHERE family='connector-approval' AND entity='[7,"event-two"]'`);
+  expect(retained.values()).toEqual([]);
+  expect(report(store, approvalHint(["one", "two"], 2))).toMatchObject({
+    ok: true,
+    payload: { acceptedCount: 0 },
+  });
+  expect(retained.values()).toEqual([[1]]);
+  expect(disputes(f)).toEqual([]);
+  expect(store.captureSourceTarget(pull)).toEqual(before);
+  expect(emitted(store, 2_000).ok).toBe(true);
+});
+
 test("a complete issue report cannot omit an event only a trusted read confirmed", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
