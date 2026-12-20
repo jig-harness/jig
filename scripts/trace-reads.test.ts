@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import type { CheckInputs, Tree } from "./scope-inputs.ts";
@@ -15,6 +16,7 @@ import {
   auditTrace,
   auditTraceFile,
   auditWithRetries,
+  gitIgnored,
   LOST_CALL_PROBLEM,
   parseTrace,
   rootExit,
@@ -629,5 +631,33 @@ describe("the audit around a real check", () => {
       undefined,
     );
     expect(rootExit("")).toBe(undefined);
+  });
+});
+
+describe("a lookup beyond a workspace link", () => {
+  test.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "creating symlinks needs a privilege Windows withholds",
+    ),
+  )("is audited as the package directory it reaches, not asked of git", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-trace-beyond-"));
+    temps.push(root);
+    expectSpawnExit(Bun.spawnSync(["git", "init", "-q", root]), 0);
+    write(root, ".gitignore", "node_modules\n");
+    write(root, "packages/p/src/a.ts", "x");
+    mkdirSync(join(root, "node_modules"));
+    symlinkSync("../packages/p", join(root, "node_modules/p"));
+    const violations = auditTrace(
+      parseTrace(
+        `1 openat(AT_FDCWD<${root}>, "node_modules/p/src", O_RDONLY|O_DIRECTORY) = 3`,
+        root,
+      ),
+      inputs(["packages/p/src/a.ts"]),
+      tree(["packages/p/src/a.ts"]),
+      root,
+      gitIgnored(root),
+    );
+    expect(violations).toEqual([]);
   });
 });

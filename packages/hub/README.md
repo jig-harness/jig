@@ -88,8 +88,12 @@ from loopback.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database. It needs a disposable local
-PostgreSQL cluster with an empty `jig_hub_test` database and an owner
-connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates roles and tables.
+PostgreSQL primary with a synchronous standby and an empty `jig_hub_test`
+database, and the owner connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates
+roles and tables. `tools/packages/start-hub-postgres.sh` starts such a pair in
+Docker and prints the URL; the
+[tools README](../../tools/packages/README.md#installed-hub-walkthrough-on-postgresql)
+shows how to run the test and remove the pair. CI's `packages` job runs it.
 
 ## Starting the server
 
@@ -263,8 +267,8 @@ SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
 [admission suite](../../tools/design/hub-storage-admission.test.ts) covers
 concurrent decisions, host restarts and burn escalation. The
-[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
-admission and lost replies against the checked vectors. The
+[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 

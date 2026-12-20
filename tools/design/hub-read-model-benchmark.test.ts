@@ -385,35 +385,23 @@ onLinux("short runs on SQLite drive the real operations", () => {
     }
   }, 30_000);
 
-  test("each injected fault fails the run and prints no timing", async () => {
-    const cases = layouts.flatMap((layout) =>
-      injections.map((fault) => ({ layout, fault })),
-    );
-    const check = (result: Awaited<ReturnType<typeof run>>, i: number) => {
-      const { layout, fault } = cases[i] as (typeof cases)[number];
-      const label = `${layout} ${fault}`;
-      expectSpawnExit(result, 1, label);
-      expect(result.stdout, label).toBe("");
-      const want = {
-        stale: "stale",
-        duplicate: "duplicated",
-        unauthorized: "unauthorized",
-        newer: "newer",
-      }[fault];
-      expect(result.stderr, label).toContain(`FAULT ${want}`);
-    };
-    // Two runs at a time: one run starts every actor `actorConfigs` returns,
-    // and the whole fault matrix at once would put several times as many Bun
-    // processes on a small runner.
-    for (let i = 0; i < cases.length; i += 2) {
-      const batch = await Promise.all(
-        cases
-          .slice(i, i + 2)
-          .map(({ layout, fault }) =>
-            run(["--layout", layout, "--inject", fault]),
-          ),
-      );
-      for (const [j, result] of batch.entries()) check(result, i + j);
+  const faultNames = {
+    stale: "stale",
+    duplicate: "duplicated",
+    unauthorized: "unauthorized",
+    newer: "newer",
+  } as const;
+  // One case per injected fault, each with its own limit: a single run starts
+  // every actor, and the whole matrix in one case outgrew 60 s on slow runners.
+  for (const layout of layouts) {
+    for (const fault of injections) {
+      test(`each injected fault fails the run and prints no timing: ${layout} ${fault}`, async () => {
+        const label = `${layout} ${fault}`;
+        const result = await run(["--layout", layout, "--inject", fault]);
+        expectSpawnExit(result, 1, label);
+        expect(result.stdout, label).toBe("");
+        expect(result.stderr, label).toContain(`FAULT ${faultNames[fault]}`);
+      }, 60_000);
     }
-  }, 60_000);
+  }
 });

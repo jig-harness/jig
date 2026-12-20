@@ -197,8 +197,8 @@ could forge or forget.
 
    `--bots-only` is always on: an unattended sweep never acts on human threads
    (§ 2). Forward the invocation's own drive flags — `--keep-draft`,
-   `--max-rounds N`, `--handoff-at …`, `--pass-model M`, `--pass-args "W"`
-   — to `arm-drive.ts`,
+   `--max-rounds N`, `--handoff-at …`, `--pass-model M`, `--pass-args "W"`,
+   `--targeted-checks`, `--no-targeted-checks` — to `arm-drive.ts`,
    which puts them in `command` before `drive.ts`'s `--`, never in the pass
    prompt; for `--pass-model` it also writes the model the value resolves
    to into the pass command's `--model`, for `--pass-args` the words before
