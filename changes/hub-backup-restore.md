@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Breaking:** The installed Hub refuses to start on a database that came from a backup, or whose origin is unclear, until `main.js restore` has opened it. The recovery log gains the table `recovery_database` and the routine `recovery_record_database`. **Consumer action:** required at machine. Provision the recovery log again from the SQL files and grants in the Hub's README.
+- **Breaking:** The installed Hub refuses to start on a database that came from a backup, or whose origin is unclear, until `main.js restore` has opened it. The recovery log gains the table `recovery_database` and the routine `recovery_record_database`. **Consumer action:** required at machine. On an existing recovery log, run the statements for these two objects from the Hub's SQL files, then repeat the operator grants.
 
 ### Fixed
 

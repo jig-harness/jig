@@ -111,7 +111,8 @@ crashed database, so the evidence lies outside the database:
   from an earlier run, is refused.
 - The Hub writes `<databasePath>-stopped` when it stops, with the file's last
   change. After a crash the write-ahead log is there instead and is newer than
-  the database. A file overwritten in place matches neither.
+  the database. A file overwritten in place matches neither. A
+  serving Hub pauses when another program changes the file.
 - A file made by `backup` carries a mark that only `restore` removes.
 
 When this evidence is missing or unclear, the Hub asks for a restore. So expect

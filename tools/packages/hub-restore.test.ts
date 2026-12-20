@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
   copyFileSync,
-  existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
@@ -25,6 +25,7 @@ import {
   untouched,
 } from "../../packages/hub/src/storage/origin.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { grant } from "../design/hub-storage-fixture.ts";
 import { hubFiles, type Step } from "./hub-restore-fixture.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
@@ -209,11 +210,34 @@ test("a checkpoint inside a commit does not look like a replaced file", () => {
   }
 });
 
+test("a copy written over a serving Hub pauses it and is refused afterwards", async () => {
+  using hub = installation();
+  const { databasePath } = hub.storage;
+  hub.start("decide");
+  copyFileSync(databasePath, hub.backup);
+  {
+    using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+    const { authority } = await recoverAuthority(
+      { log: port, coordinator: port },
+      hub.storage,
+      createSystemClock(),
+      "reconcile",
+    );
+    using serving = authority;
+    await Bun.sleep(10);
+    hub.put("over");
+    expect(
+      await serving.recordDirectoryGrant({ ...grant, destinations: ["work"] }),
+    ).toEqual({ ok: false, code: "recovery-paused" });
+  }
+  expect(hub.start()).toEqual(refused);
+});
+
 test("a backup is a separate file that replaces nothing", () => {
   using hub = installation();
   hub.start("backup");
   const bytes = readFileSync(hub.backup);
-  expect(existsSync(`${hub.backup}.partial`)).toBe(false);
   expect(() => hub.start("backup")).toThrow();
   expect(readFileSync(hub.backup)).toEqual(bytes);
+  expect(readdirSync(hub.dir).filter((f) => /partial/.test(f))).toEqual([]);
 });

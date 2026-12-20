@@ -47,7 +47,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
-import { closeDatabase, commit, untouched } from "./origin.ts";
+import { closeDatabase, watchDatabase } from "./origin.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
@@ -76,6 +76,7 @@ function coordinatorWriter(
   now: () => number,
 ) {
   const { db, sqlite, reader, fence, capture } = connection;
+  const file = watchDatabase(databasePath);
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -84,7 +85,7 @@ function coordinatorWriter(
   function close() {
     reader.close();
     try {
-      closeDatabase(sqlite, databasePath, untouched(databasePath));
+      closeDatabase(sqlite, databasePath, file.unchanged());
     } catch (error) {
       diagnose(options.onFailure, error);
     }
@@ -126,6 +127,10 @@ function coordinatorWriter(
       Number(position.epoch) !== fence.recoveryEpoch
     ) {
       pause("stale-fence");
+      return undefined;
+    }
+    if (!file.unchanged()) {
+      pause("database file replaced");
       return undefined;
     }
     return position;
@@ -214,7 +219,7 @@ function coordinatorWriter(
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
-      commit(sqlite, databasePath);
+      file.commit(sqlite);
       return outcome;
     });
 
@@ -261,7 +266,7 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
-      commit(sqlite, databasePath);
+      file.commit(sqlite);
       return changed;
     });
   }
@@ -281,7 +286,7 @@ function coordinatorWriter(
       if (!added.ok) return pause(added.code);
       if (disposed) return pause();
       insertPartition(db, partition);
-      commit(sqlite, databasePath);
+      file.commit(sqlite);
       return changed;
     });
   }

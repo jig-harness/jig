@@ -9,7 +9,7 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
-import { requirePorts } from "./ports.ts";
+import { holdPorts } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 
@@ -71,7 +71,7 @@ async function serve(
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
   // A second Hub on this machine is refused here, while the first one serves.
-  await requirePorts(server.listeners);
+  await using ports = await holdPorts(server.listeners);
   await using anchor = await connectRecovery(
     config.recoveryUrl,
     config.recoveryOperatorUrl,
@@ -81,6 +81,7 @@ async function serve(
       logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
   );
   using stop = termination(config.shutdownMs);
+  await ports.disposeAsync();
   const result = await startHub({
     ...server,
     relay,

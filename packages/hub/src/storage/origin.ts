@@ -63,6 +63,20 @@ export function untouched(databasePath: string): boolean {
   }
 }
 
+/** Follow the file while this process serves it. Only its own commits may
+ * change the file. A copy written over it is seen before the next decision. */
+export function watchDatabase(databasePath: string) {
+  let known = stamp(databasePath);
+  return {
+    unchanged: () =>
+      Boolean(stat(databasePath)) && stamp(databasePath) === known,
+    commit(sqlite: Database) {
+      commit(sqlite, databasePath);
+      known = stamp(databasePath);
+    },
+  };
+}
+
 /** Commit, and keep the write-ahead log the newer file. A checkpoint inside
  * the commit writes the database last, as replacing it would. File times have
  * a resolution of a few milliseconds, so wait for the next one. */

@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   openSync,
   readSync,
-  renameSync,
   rmSync,
 } from "node:fs";
 import {
@@ -46,10 +47,7 @@ function mark(databasePath: string, applicationId: number) {
 /** Copy the committed state to a new file. The Hub may keep serving. */
 export function writeBackup(config: ListenerStorageConfig, target: string) {
   verifyStored(config);
-  if (existsSync(target))
-    throw new HubStorageError("invalid-input", "The backup file exists");
-  const partial = `${target}.partial`;
-  rmSync(partial, { force: true });
+  const partial = `${target}.${randomUUID()}.partial`;
   closeSync(openSync(partial, "wx", 0o600));
   try {
     {
@@ -61,7 +59,8 @@ export function writeBackup(config: ListenerStorageConfig, target: string) {
     const file = openSync(partial, "r");
     fsyncSync(file);
     closeSync(file);
-    renameSync(partial, target);
+    // Unlike a rename, a link never replaces a file that exists.
+    linkSync(partial, target);
   } finally {
     rmSync(partial, { force: true });
   }
