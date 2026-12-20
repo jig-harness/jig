@@ -65,14 +65,14 @@ import {
   taxonomySetting,
 } from "../../../../../plugin/shared/taxonomy/config.ts";
 import { lintTaxonomyFile } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { declaresLabel } from "../../../../../plugin/shared/taxonomy/validate.ts";
+import { declaresLabel } from "../../shared/taxonomy/validate.ts";
 import { determineAgents, loadCatalog } from "./determine_agent.ts";
 import {
   type AgentRouting,
   catalogPathFromOverlay,
   areaOfLabel,
   parseAgentRouting,
-} from "../../../../../plugin/shared/pickup/agent-routing.ts";
+} from "../../shared/pickup/agent-routing.ts";
 import {
   deriveType,
   type IssueFacts,

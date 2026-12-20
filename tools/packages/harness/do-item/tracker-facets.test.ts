@@ -19,17 +19,17 @@ import {
   sharedNumber,
   valueMap,
 } from "../../../../plugin/shared/tracker/facets/values.ts";
-import { labelCodec } from "../../../../plugin/shared/tracker/facets/label.ts";
+import { labelCodec } from "../../../../packages/harness/src/shared/tracker/facets/label.ts";
 import {
   type CoreTracker,
   withFacets,
-} from "../../../../plugin/shared/tracker/facets/tracker.ts";
+} from "../../../../packages/harness/src/shared/tracker/facets/tracker.ts";
 import type { NewIssue } from "../../../../plugin/shared/tracker/port.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../../../../plugin/shared/tracker/linear.ts";
-import { linearFacets } from "../../../../plugin/shared/tracker/linear-facets.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { linearFacets } from "../../../../packages/harness/src/shared/tracker/linear-facets.ts";
 import { movedFacets } from "../../../../packages/harness/src/skills/file-issue/lib/move.ts";
 import {
   parseNewIssue,

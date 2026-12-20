@@ -19,7 +19,7 @@ import {
   trustedEntryFor,
   trustVerdict,
   updateTypeOf,
-} from "../../../plugin/shared/drive/trusted-automation.ts";
+} from "../../../packages/harness/src/shared/drive/trusted-automation.ts";
 import { ok, failed } from "../../../plugin/shared/outcome.ts";
 import {
   authorSatisfied,

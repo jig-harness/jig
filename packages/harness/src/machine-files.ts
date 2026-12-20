@@ -8,7 +8,7 @@
 // tested one.
 import { join } from "node:path";
 import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
-import { exclusiveInstallLock } from "../../../plugin/shared/gc-lock.ts";
+import { exclusiveInstallLock } from "./shared/gc-lock.ts";
 import { run } from "../../../plugin/shared/proc.ts";
 import { personEnv } from "./agent-env.ts";
 import { HOOK_TARGET, refreshCodexHook } from "./codex-hook.ts";

@@ -27,7 +27,7 @@ import {
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
-import { DRIVER_REPORT_VARIABLE } from "../../../../../../../plugin/shared/driver-report.ts";
+import { DRIVER_REPORT_VARIABLE } from "../../../../shared/driver-report.ts";
 import { SESSION_VARIABLE } from "../../../../../../../plugin/shared/launched-session.ts";
 import { PASS_GUARD_ENV } from "../../../../../../../plugin/shared/drive-pass-guard.ts";
 import {
@@ -44,7 +44,7 @@ import { span } from "../../../../../../../plugin/shared/trace.ts";
 
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
-import type { FailingStatus } from "../../../../../../../plugin/shared/ci-status.ts";
+import type { FailingStatus } from "../../../../shared/ci-status.ts";
 
 const DIAGNOSIS_REPORT_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_REPORT";
 const DIAGNOSIS_HEAD_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_HEAD";

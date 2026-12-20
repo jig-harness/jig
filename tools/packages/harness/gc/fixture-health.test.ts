@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { harnessEnv } from "./harness-env.ts";
-import { stateInodeCheck } from "../../../../plugin/shared/fixture-health.ts";
+import { stateInodeCheck } from "../../../../packages/harness/src/shared/fixture-health.ts";
 import {
   readReceipt,
   receiptPaths,

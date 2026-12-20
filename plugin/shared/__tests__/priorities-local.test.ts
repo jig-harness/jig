@@ -14,13 +14,13 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
-import { readHostLocalFile } from "../host-local-file.ts";
+import { readHostLocalFile } from "../../../packages/harness/src/shared/host-local-file.ts";
 import {
   effectiveRecords,
   localPrioritiesPath,
   type LocalPrioritiesRead,
   readLocalPriorities,
-} from "../priorities/local.ts";
+} from "../../../packages/harness/src/shared/priorities/local.ts";
 import { objective, record, SCOPE } from "./priorities-fixtures.ts";
 
 const posix = process.platform !== "win32";

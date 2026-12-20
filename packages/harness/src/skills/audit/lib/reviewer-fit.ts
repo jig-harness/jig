@@ -5,10 +5,7 @@
  * that ran is one the drive will not wait for). Read by `config-fit.ts`.
  */
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import {
-  normalLogin,
-  type Pull,
-} from "../../../../../../plugin/shared/detect.ts";
+import { normalLogin, type Pull } from "../../../shared/detect.ts";
 import {
   evidenceProblem,
   REVIEWER_EVIDENCE,

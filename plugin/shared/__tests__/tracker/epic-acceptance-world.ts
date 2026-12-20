@@ -4,12 +4,12 @@
  * verdict-backed modes.
  */
 import { isoFromMs, parseMs } from "../../time.ts";
-import type { IntegrationReader } from "../../pickup/epic-acceptance.ts";
-import type { ScopeAssessment } from "../../pickup/epic-sweep-plan.ts";
+import type { IntegrationReader } from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
+import type { ScopeAssessment } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import {
   DEFAULT_VOCABULARY,
   type ReconcileVocabulary,
-} from "../../pickup/epic-child.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 import type {
   CanonicalState,
   CommentFact,

@@ -3,13 +3,13 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { fixtureRegistryUsage } from "../../../../plugin/shared/fixture-registry-index.ts";
+import { fixtureRegistryUsage } from "../../../../packages/harness/src/shared/fixture-registry-index.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 
 const registration = resolve(
   import.meta.dir,
-  "../../../../plugin/shared/test-fixture-registry.ts",
+  "../../../../packages/harness/src/shared/test-fixture-registry.ts",
 );
 const bases: string[] = [];
 afterEach(() => {

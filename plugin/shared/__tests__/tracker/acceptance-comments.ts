@@ -5,7 +5,7 @@
 import {
   encodeEpicAcceptanceMeta,
   type EpicVerdict,
-} from "../../epic-closure.ts";
+} from "../../../../packages/harness/src/shared/epic-closure.ts";
 import { isoFromMs, parseMs } from "../../time.ts";
 import type { CommentFact } from "../../tracker/port.ts";
 

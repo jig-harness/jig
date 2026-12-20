@@ -26,8 +26,8 @@
  * other comment opening with a marker is ignored and reported. When two
  * creations race, the lower comment id is canonical.
  */
-import { FORGE_BODY_LIMIT } from "../../../../../../../plugin/shared/records/comment-limit.ts";
-export { FORGE_BODY_LIMIT } from "../../../../../../../plugin/shared/records/comment-limit.ts";
+import { FORGE_BODY_LIMIT } from "../../../../shared/records/comment-limit.ts";
+export { FORGE_BODY_LIMIT } from "../../../../shared/records/comment-limit.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import {
   redact,
@@ -49,7 +49,7 @@ import {
 import {
   isTrustedAuthor,
   type VerifiedAuthor,
-} from "../../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../../shared/trusted-authors.ts";
 import { matches } from "../../../../../../../plugin/shared/shapes.ts";
 import { heldFromLedger } from "./ledger-held.ts";
 import { isOptionalTargetedChecks } from "./targeted-checks.ts";

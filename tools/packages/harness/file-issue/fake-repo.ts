@@ -21,7 +21,7 @@ import {
   type CorePoolIssue,
   type CoreTracker,
   withFacets,
-} from "../../../../plugin/shared/tracker/facets/tracker.ts";
+} from "../../../../packages/harness/src/shared/tracker/facets/tracker.ts";
 import {
   FACETS,
   type Facet,

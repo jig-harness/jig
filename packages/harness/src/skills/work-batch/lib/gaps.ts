@@ -13,8 +13,8 @@
  * least urgent.
  */
 
-import { withScreenCoverage } from "../../../../../../plugin/shared/facet-screens.ts";
-import { JIRA_TIMEOUT_MS } from "../../../../../../plugin/shared/tracker/jira/transport.ts";
+import { withScreenCoverage } from "../../../shared/facet-screens.ts";
+import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import type {
   PoolIssue,

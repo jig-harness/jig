@@ -31,7 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { parseTrackerConfig } from "../../../plugin/shared/tracker/config.ts";
-import { linearTracker } from "../../../plugin/shared/tracker/linear.ts";
+import { linearTracker } from "../../../packages/harness/src/shared/tracker/linear.ts";
 import { teamKeys } from "../../../plugin/shared/tracker/keys.ts";
 import {
   BudgetError,

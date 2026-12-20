@@ -3,7 +3,7 @@ import {
   compactSummaryReport,
   parseSummaryReportLite,
   rebuildSummaryUnaddressed,
-} from "../../../plugin/shared/summary-compact.ts";
+} from "../../../packages/harness/src/shared/summary-compact.ts";
 import type { SummaryReport } from "../../../packages/harness/src/skills/drive-pr/summary-findings.ts";
 
 function sampleReport(): SummaryReport {

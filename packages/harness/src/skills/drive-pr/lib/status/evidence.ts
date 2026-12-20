@@ -56,7 +56,7 @@ import {
   failingStatus,
   isAbortedStatus,
   isFailingStatus,
-} from "../../../../../../../plugin/shared/ci-status.ts";
+} from "../../../../shared/ci-status.ts";
 
 // ── Reviewer identity ────────────────────────────────────────────────────────
 // Identify the posting reviewer by its GitHub APP SLUG, not by check-run name.

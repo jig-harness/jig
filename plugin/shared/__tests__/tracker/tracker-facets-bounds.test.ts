@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import type { IncompleteQuery } from "../../tracker/port.ts";
 import {
   conn,

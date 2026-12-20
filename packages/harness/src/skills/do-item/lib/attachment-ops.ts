@@ -18,7 +18,7 @@ import {
   type AttachmentFile,
   attachReplacing,
 } from "../../../../../../plugin/shared/tracker/attachment.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { TrackerRequestError } from "../../../../../../plugin/shared/tracker/port.ts";
 
 /** One operation, as `tracker.ts` runs it. */

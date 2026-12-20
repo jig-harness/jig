@@ -18,7 +18,7 @@ import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 
 import { atomicWrite } from "./fsutil.ts";
-import { isDecisionDigest } from "../../../../../../../plugin/shared/decisions/digest.ts";
+import { isDecisionDigest } from "../../../../shared/decisions/digest.ts";
 import {
   ANSWER_FORM_NAMES,
   type AnswerForm,

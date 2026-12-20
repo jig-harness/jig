@@ -75,7 +75,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRemoteName } from "../../../../../plugin/shared/consumer.ts";
-import { realBinaryForAuthorizedCall } from "../../../../../plugin/shared/drive-pass-shim.ts";
+import { realBinaryForAuthorizedCall } from "../../shared/drive-pass-shim.ts";
 import {
   fail,
   isDigits,

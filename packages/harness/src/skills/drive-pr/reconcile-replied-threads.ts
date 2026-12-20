@@ -136,7 +136,7 @@ import {
   hasLeaveOpenMarker,
   isProvisionalReply,
   qualifyingOutcome as sharedQualifyingOutcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+} from "../../shared/drive/outcome.ts";
 import {
   ghCall,
   readTimeoutEnv,

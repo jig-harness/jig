@@ -3,7 +3,7 @@ import { classifyProviderRefusal } from "../../../../../../../plugin/shared/outb
 import {
   classifyProviderTransportReset,
   type ProviderTransportReset,
-} from "../../../../../../../plugin/shared/outbound/provider-transport.ts";
+} from "../../../../shared/outbound/provider-transport.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import { observeLines } from "./pass-output-lines.ts";
 

@@ -37,7 +37,7 @@ import {
 import {
   poll,
   PollTimeoutError,
-} from "../../../../../../../plugin/shared/retry.ts";
+} from "../../../../../../../lib/retry/retry.ts";
 import {
   ExitError,
   cliScopeSignal,

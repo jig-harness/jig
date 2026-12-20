@@ -23,7 +23,7 @@ import {
   readPickup,
   renewPickup,
   withFileLock,
-} from "../../../../../../plugin/shared/pickup/intent-chain-pickup.ts";
+} from "../../../shared/pickup/intent-chain-pickup.ts";
 import { ANY_KEY_SOURCE } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { topLevelParagraphs } from "./markdown-paragraphs.ts";
 import {

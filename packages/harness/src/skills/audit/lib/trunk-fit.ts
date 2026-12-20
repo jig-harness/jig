@@ -4,7 +4,7 @@
  * `pull_requests.title_pattern`. Both read the clone's own refs as of its
  * last fetch; the audit never fetches.
  */
-import { run } from "../../../../../../plugin/shared/detect.ts";
+import { run } from "../../../shared/detect.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
   type KeyForm,

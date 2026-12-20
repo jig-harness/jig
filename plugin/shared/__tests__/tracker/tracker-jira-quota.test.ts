@@ -8,13 +8,13 @@ import {
   memoryBudgetStore,
   TrackerRateLimited,
 } from "../../outbound/budget.ts";
-import { jiraAuthorization } from "../../tracker/jira/credential.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
 import {
   jiraBudgetKey,
   jiraBudgetKeys,
   jiraQuotaWindow,
-} from "../../tracker/jira/quota.ts";
-import { httpTransport } from "../../tracker/jira/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/jira/quota.ts";
+import { httpTransport } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 
 describe("Jira's hourly point quota", () => {
   const now = 1_000_000;
@@ -61,7 +61,7 @@ describe("the Jira transport's budget record", () => {
     const home = mkdtempSync(join(tmpdir(), "jira-legacy-quota-"));
     const quota = join(
       import.meta.dir,
-      "../../../shared/tracker/jira/quota.ts",
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
     );
     const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
     const time = join(import.meta.dir, "../../../shared/time.ts");
@@ -108,7 +108,7 @@ describe("the Jira transport's budget record", () => {
     const home = mkdtempSync(join(tmpdir(), "jira-legacy-window-"));
     const quota = join(
       import.meta.dir,
-      "../../../shared/tracker/jira/quota.ts",
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
     );
     const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
     const time = join(import.meta.dir, "../../../shared/time.ts");
@@ -156,7 +156,7 @@ describe("the Jira transport's budget record", () => {
     const home = mkdtempSync(join(tmpdir(), "jira-legacy-expired-"));
     const quota = join(
       import.meta.dir,
-      "../../../shared/tracker/jira/quota.ts",
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
     );
     const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
     const time = join(import.meta.dir, "../../../shared/time.ts");
@@ -197,7 +197,7 @@ describe("the Jira transport's budget record", () => {
     const home = mkdtempSync(join(tmpdir(), "jira-legacy-hold-"));
     const quota = join(
       import.meta.dir,
-      "../../../shared/tracker/jira/quota.ts",
+      "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
     );
     const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
     const time = join(import.meta.dir, "../../../shared/time.ts");

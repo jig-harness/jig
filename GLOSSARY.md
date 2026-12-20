@@ -2772,7 +2772,7 @@ make, use the entry's term instead.
   is mine to do" (a driver taking over a drive, a run following up a merge,
   a driver announcing a head safe to merge), carrying a *record envelope*
   whose key names what it claims. Every kind is posted, read back and
-  decided by one module (`plugin/shared/records/forge-claims.ts`) under one
+  decided by one module (`packages/harness/src/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
   takeover claim whose owner never acted lapses after the [lease window](#lease-window)), and
   a later claimant stands down. The forge cannot create
@@ -4641,7 +4641,7 @@ make, use the entry's term instead.
   pass that asks for the resource shares one reading; across evaluations each
   page is asked again with its *ETag*, and the page after the last one is asked
   too (the **tail probe**), so a page added at the end is not missed
-  ([observed paged reads](plugin/shared/outbound/observed-pages.ts)).
+  ([observed paged reads](packages/harness/src/shared/outbound/observed-pages.ts)).
 - **NDJSON (newline-delimited JSON)** — structured JSON records written one per
   line, so a command can consume them as a stream.
 - <a id="trace-span"></a>**Trace span** — a timed record of one operation, such as a command or a

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { TrackerConfigError } from "../../tracker/config-error.ts";
 import { TrackerRequestError } from "../../tracker/port.ts";
-import { JiraApiError } from "../../tracker/jira/transport.ts";
+import { JiraApiError } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import {
   APP,
   assignable,
@@ -866,7 +866,9 @@ describe("Jira adapter: assignments", () => {
 
 describe("Jira adapter: dates", () => {
   it("formats JQL dates in the profile's zone", async () => {
-    const { jqlDate } = await import("../../tracker/jira/jql.ts");
+    const { jqlDate } = await import(
+      "../../../../packages/harness/src/shared/tracker/jira/jql.ts"
+    );
     expect(jqlDate(at("2026-07-01T22:30:00Z"), "America/New_York")).toBe(
       "2026-07-01 18:30",
     );

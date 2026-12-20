@@ -6,7 +6,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { framedDecisionProblems } from "../../../../plugin/shared/decisions/framed.ts";
+import { framedDecisionProblems } from "../../../../packages/harness/src/shared/decisions/framed.ts";
 import type { ParkedDecision } from "../../../../plugin/shared/decisions/park.ts";
 import {
   applyPlan,

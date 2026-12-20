@@ -14,7 +14,7 @@ import { CONFIG_SCHEMA } from "./shipped.ts";
 import {
   LensConfigError,
   triggerOf,
-} from "../../../../../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../../shared/review-lenses/lens-file.ts";
 
 const FIELD_TYPES = [
   "string",

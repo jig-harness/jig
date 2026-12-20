@@ -22,7 +22,7 @@ import {
   checkFilePage,
   parseListings,
   trustedEntryFor,
-} from "../../../../../../plugin/shared/drive/trusted-automation.ts";
+} from "../../../shared/drive/trusted-automation.ts";
 
 type BoundedGet = (
   path: string,

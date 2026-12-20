@@ -7,13 +7,13 @@ import {
   type ClaimDraft,
   claimBody,
   readClaim,
-} from "../records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
   FOLLOWUP_KEY,
   manualClaim,
   saysOf,
-} from "../records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import type { Writer } from "../records/writer.ts";
 
 export interface MarkerPost {

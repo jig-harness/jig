@@ -4,7 +4,7 @@
  * (`shared/drive/ci-policy.ts`); every predicate takes them as arguments.
  */
 
-import type { CommitStatus } from "../../../../../../plugin/shared/ci-status.ts";
+import type { CommitStatus } from "../../../shared/ci-status.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isGitSha } from "../../../../../../plugin/shared/drive/cli.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";

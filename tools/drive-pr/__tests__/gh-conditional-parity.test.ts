@@ -1,8 +1,8 @@
 /** The drive and shared callers bind one cache implementation to their own process transports. */
 import { describe, expect, it } from "bun:test";
-import * as shared from "../../../plugin/shared/gh-conditional.ts";
+import * as shared from "../../../packages/harness/src/shared/gh-conditional.ts";
 import * as drive from "../../../packages/harness/src/skills/drive-pr/lib/gh-conditional.ts";
-import { createConditionalCache } from "../../../plugin/shared/gh-conditional.ts";
+import { createConditionalCache } from "../../../packages/harness/src/shared/gh-conditional.ts";
 
 describe("shared conditional cache", () => {
   it("exposes the same API to the drive and other skills", () => {

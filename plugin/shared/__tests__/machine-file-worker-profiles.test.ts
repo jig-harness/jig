@@ -15,17 +15,17 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readHostLocalFile } from "../host-local-file.ts";
+import { readHostLocalFile } from "../../../packages/harness/src/shared/host-local-file.ts";
 import {
   type MachineFile,
   parseMachineFileText,
-} from "../machine-file/config.ts";
+} from "../../../packages/harness/src/shared/machine-file/config.ts";
 import {
   briefProfileProblem,
   loadBriefProfiles,
   MAX_PROFILE_BYTES,
   readBriefProfile,
-} from "../machine-file/worker-profiles.ts";
+} from "../../../packages/harness/src/shared/machine-file/worker-profiles.ts";
 
 const tempDirs: string[] = [];
 

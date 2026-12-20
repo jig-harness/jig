@@ -56,7 +56,7 @@ import {
   DECLINED_OUTCOMES,
   OUTCOMES,
   qualifyingOutcome,
-} from "../../../plugin/shared/drive/outcome.ts";
+} from "../../../packages/harness/src/shared/drive/outcome.ts";
 import {
   type CommitSample,
   count,

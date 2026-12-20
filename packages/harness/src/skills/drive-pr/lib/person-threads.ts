@@ -27,13 +27,13 @@
 import {
   repositoryAuthorTrust,
   type VerifiedAuthor,
-} from "../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../shared/trusted-authors.ts";
 import { valueAt } from "../../../../../../plugin/shared/guards.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { fail } from "../../../../../../plugin/shared/drive/cli.ts";
 import { readDriveState } from "./driver/rearm.ts";
-import { qualifyingOutcome } from "../../../../../../plugin/shared/drive/outcome.ts";
+import { qualifyingOutcome } from "../../../shared/drive/outcome.ts";
 import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 import { isPersonsComment } from "./provisional.ts";
 import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";

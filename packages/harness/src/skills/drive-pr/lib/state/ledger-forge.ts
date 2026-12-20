@@ -15,22 +15,18 @@
  * write.
  */
 import { ghRepoEnvFor } from "../../../../../../../plugin/shared/gh-repo-env.ts";
-import {
-  abortReason,
-  exitWhy,
-  forge,
-} from "../../../../../../../plugin/shared/drive/forge.ts";
+import { abortReason, exitWhy, forge } from "../../../../shared/drive/forge.ts";
 import {
   readLogin,
   resolveLogin,
-} from "../../../../../../../plugin/shared/drive/forge-login.ts";
+} from "../../../../shared/drive/forge-login.ts";
 
 export { forge, readLogin, resolveLogin };
 import {
   type RepositoryAuthorTrust,
   repositoryAuthorTrust,
   verifyGitHubComments,
-} from "../../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { localWriter } from "../../../../../../../plugin/shared/records/writer.ts";

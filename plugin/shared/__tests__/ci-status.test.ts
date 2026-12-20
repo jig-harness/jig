@@ -11,7 +11,7 @@ import {
   failingStatus,
   isAbortedStatus,
   isFailingStatus,
-} from "../ci-status.ts";
+} from "../../../packages/harness/src/shared/ci-status.ts";
 
 const status = (
   state: string,

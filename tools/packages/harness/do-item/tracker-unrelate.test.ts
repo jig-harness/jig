@@ -11,14 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { jiraAuthorization } from "../../../../plugin/shared/tracker/jira/credential.ts";
-import { httpTransport as jiraHttp } from "../../../../plugin/shared/tracker/jira/transport.ts";
-import { httpTransport as gitHubHttp } from "../../../../plugin/shared/tracker/github/transport.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import { httpTransport as jiraHttp } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import { httpTransport as gitHubHttp } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import {
   httpTransport as linearHttp,
   type LinearTransport,
   linearTracker,
-} from "../../../../plugin/shared/tracker/linear.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import type { Tracker } from "../../../../plugin/shared/tracker/port.ts";
 import {
   type CallRecord,

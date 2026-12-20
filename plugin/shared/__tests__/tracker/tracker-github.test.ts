@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { TrackerRequestError } from "../../tracker/port.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { GitHubApiError } from "../../tracker/github/transport.ts";
+import { GitHubApiError } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import {
   boardAnswer,
   conn,

@@ -9,17 +9,17 @@ import { isAbsolute } from "node:path";
 import {
   CORE_ARMS,
   planArms,
-} from "../../../../plugin/shared/followup/arms.ts";
+} from "../../../../packages/harness/src/shared/followup/arms.ts";
 import {
   ACTS,
   authorityTable,
-} from "../../../../plugin/shared/followup/authority.ts";
+} from "../../../../packages/harness/src/shared/followup/authority.ts";
 import { planItem } from "../../../../packages/harness/src/skills/followup/lib/item-status.ts";
 import {
   recordVerdict,
   type RunFile,
 } from "../../../../packages/harness/src/skills/followup/lib/run.ts";
-import { parseFollowupSettings } from "../../../../plugin/shared/followup/settings.ts";
+import { parseFollowupSettings } from "../../../../packages/harness/src/shared/followup/settings.ts";
 import {
   pendingArm,
   renderSettled,

@@ -408,7 +408,7 @@ observations without a reliable order before relying on them.
   For instance, an omitted assignee is unknown and a null assignee
   confirms the issue is unassigned. A partial inventory cannot delete
   items. Limit unverified sources to display and notifications
-  until a trusted [tracker adapter](../plugin/shared/tracker/index.ts)
+  until a trusted [tracker adapter](../packages/harness/src/shared/tracker/index.ts)
   can check current facts and enforce the requested operation.
 - **Slack.** Keep [notification delivery](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/chat/webhook.ts)
   separate from the [chat bridge](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).

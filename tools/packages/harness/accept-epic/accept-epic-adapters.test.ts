@@ -9,7 +9,7 @@ import {
   type EpicVerdict,
   newestEpicAcceptance,
   newestEpicVerdict,
-} from "../../../../plugin/shared/epic-closure.ts";
+} from "../../../../packages/harness/src/shared/epic-closure.ts";
 import { world } from "../../../../plugin/shared/__tests__/tracker/epic-acceptance-world.ts";
 import {
   conn,
@@ -27,9 +27,9 @@ import {
 import {
   formatVerdictComment,
   readAcceptance,
-} from "../../../../plugin/shared/pickup/epic-acceptance.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { linearTracker } from "../../../../plugin/shared/tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 
 const STATES = parseTrackerConfig({}).states;
 const WRITER = { host: "sha256:0123456789abcdef" };
