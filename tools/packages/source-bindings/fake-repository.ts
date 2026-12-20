@@ -59,6 +59,8 @@ const ADMIN_ROLE_ID = 5;
 const sha1 = (value: unknown): string =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex");
 
+export const blobOid = (file: FakeFile): string => sha1(["blob", file]);
+
 export class FakeRepository {
   readonly id: number;
   readonly nodeId: string;
@@ -71,6 +73,7 @@ export class FakeRepository {
   readonly rulesets: FakeRuleset[] = [];
   readonly #commits = new Map<string, FakeCommit>();
   readonly #trees = new Map<string, ReadonlyMap<string, FakeFile>>();
+  readonly #blobs = new Map<string, FakeFile>();
   #edits = 0;
 
   constructor(options: {
@@ -95,7 +98,12 @@ export class FakeRepository {
   addTree(files: ReadonlyMap<string, FakeFile>): string {
     const oid = sha1(["tree", [...files].sort(([a], [b]) => (a < b ? -1 : 1))]);
     this.#trees.set(oid, files);
+    for (const file of files.values()) this.#blobs.set(blobOid(file), file);
     return oid;
+  }
+
+  blob(oid: string): FakeFile | undefined {
+    return this.#blobs.get(oid);
   }
 
   addCommit(input: {
