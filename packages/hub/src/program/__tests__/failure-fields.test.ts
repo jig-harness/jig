@@ -9,6 +9,14 @@ test("every pause cause logs only its code and the partition and entry it concer
       partition: "work",
       seq: 7,
     });
+  // A partition whose name embeds identifiers logs its kind only.
+  expect(
+    failureFields("history-gap", { partition: 'repo:["org","repo"]' }),
+  ).toEqual({ code: "history-gap", partition: "repo" });
+  expect(failureFields("history-gap", { partition: "odd name" })).toEqual({
+    code: "history-gap",
+    partition: "other",
+  });
   // An error object, such as a storage or driver failure, logs a code only.
   const driver = Object.assign(new Error(`connect failed: ${secret}`), {
     code: "ERR_POSTGRES_CONNECTION_CLOSED",

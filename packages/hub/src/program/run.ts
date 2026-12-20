@@ -10,7 +10,7 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
-import { FAILURE_CODES } from "./failure-fields.ts";
+import { FAILURE_CODES, PARTITION_KINDS } from "./failure-fields.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -186,7 +186,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
         "hub.recovery-failure": {
           code: { codes: [...FAILURE_CODES] },
-          partition: "identifier",
+          partition: { codes: [...PARTITION_KINDS] },
           seq: "finite",
         },
       },
