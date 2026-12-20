@@ -48,7 +48,7 @@ function parseCharClass(
   const bodyStart = invert ? pos + 2 : pos + 1;
   const searchFrom = glob[bodyStart] === "]" ? bodyStart + 1 : bodyStart;
   const closePos = glob.indexOf("]", searchFrom);
-  if (closePos < 0) return { part: "\\[", step: 1 };
+  if (closePos < 0) return "unclosed [";
   const raw = glob.slice(bodyStart, closePos);
   if (!hasValidRanges(raw)) return `invalid character range in [${raw}]`;
   const escaped = raw.replace(/[\\\]^]/g, "\\$&");
@@ -201,20 +201,31 @@ function splitFirstBraceGroup(glob: string): {
   return null;
 }
 
-/** Expand top-level `{a,b}` brace groups (bounded) so slashes inside braces split cleanly. */
-function expandTopLevelBraces(glob: string, limit = 64): string[] {
+/**
+ * Expand top-level `{a,b}` brace groups (bounded) so slashes inside braces split cleanly.
+ * Reports truncation so callers can fail closed instead of silently dropping alternatives.
+ */
+function expandTopLevelBraces(
+  glob: string,
+  limit = 64,
+): { readonly branches: readonly string[]; readonly truncated: boolean } {
   const group = splitFirstBraceGroup(glob);
-  if (group === null) return [glob];
-  const out: string[] = [];
+  if (group === null) return { branches: [glob], truncated: false };
+  const branches: string[] = [];
   for (const part of group.parts) {
+    if (branches.length >= limit) {
+      return { branches: branches.slice(0, limit), truncated: true };
+    }
     const expanded = expandTopLevelBraces(
       `${group.prefix}${part}${group.suffix}`,
-      limit - out.length,
+      limit - branches.length,
     );
-    out.push(...expanded);
-    if (out.length >= limit) return out.slice(0, limit);
+    branches.push(...expanded.branches);
+    if (expanded.truncated) {
+      return { branches: branches.slice(0, limit), truncated: true };
+    }
   }
-  return out;
+  return { branches, truncated: false };
 }
 
 function segmentMatchesLiteral(pattern: string, literal: string): boolean {
@@ -263,7 +274,9 @@ export function globReachesDir(glob: string, dir: string): boolean {
   if (globProblem(glob) !== null) return false;
   const cleanDir = bareDir(dir);
   if (cleanDir === "") return true;
-  return expandTopLevelBraces(glob).some((branch) =>
+  const expanded = expandTopLevelBraces(glob);
+  if (expanded.truncated) return true;
+  return expanded.branches.some((branch) =>
     singleGlobReachesDir(branch, cleanDir),
   );
 }
@@ -273,8 +286,11 @@ export function globsMeet(a: string, b: string): boolean {
   if (globProblem(a) !== null || globProblem(b) !== null) return false;
   if (!WILDCARD_RE.test(a)) return a === b || matchesGlob(a, b);
   if (!WILDCARD_RE.test(b)) return matchesGlob(b, a);
-  return expandTopLevelBraces(a).some((ba) =>
-    expandTopLevelBraces(b).some((bb) => {
+  const expandedA = expandTopLevelBraces(a);
+  const expandedB = expandTopLevelBraces(b);
+  if (expandedA.truncated || expandedB.truncated) return true;
+  return expandedA.branches.some((ba) =>
+    expandedB.branches.some((bb) => {
       const da = staticDir(ba);
       const db = staticDir(bb);
       if (da === "" || db === "") return true;

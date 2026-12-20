@@ -20,7 +20,9 @@ import {
   type EligiblePickupEntry,
   evaluateRepoPickups,
 } from "./pickup-pipeline.ts";
+import { serialPickupHold } from "./overlap.ts";
 import { compareIds, inferLane } from "./ranking.ts";
+import { UNKNOWN_FOOTPRINT } from "./types.ts";
 import {
   type HostTurnWithheld,
   orderAcrossRepositories,
@@ -31,6 +33,7 @@ import type {
   EligibilityResult,
   EligibleDutyOffer,
   EligibleOffer,
+  InFlightWork,
   OverlapWait,
   RankingPolicy,
   RepoState,
@@ -98,6 +101,8 @@ function buildNonPickupDraft(
     expedited: item.priority === 1,
     target: item.target,
     memberWorkIds: [item.workId],
+    memberItemIds: [item.itemId],
+    footprint: item.footprint ?? UNKNOWN_FOOTPRINT,
     exclusiveTargets: dedupeExclusiveTargets(defaultExclusiveTargets(item)),
     reason: `${item.actionKind} ready`,
   };
@@ -249,6 +254,8 @@ function admitDrafts(
   const offers: EligibleOffer[] = [];
   const claimedKeys = new Map<string, string>(heldMap);
   const perRepoCount = new Map<string, number>();
+  // Serialized areas are occupied only by offers actually admitted in this order.
+  const serialWork = new Map<string, InFlightWork[]>();
 
   for (const draft of orderedDrafts) {
     const repoName = draft.repo.repo;
@@ -266,10 +273,59 @@ function admitDrafts(
     ) {
       continue;
     }
+    const serialAreas =
+      draft.item.actionKind === "pickup"
+        ? (draft.repo.serializedAreas ?? [])
+        : [];
+    if (serialAreas.length > 0) {
+      const admitted = serialWork.get(repoName) ?? [];
+      const hold = serialPickupHold({
+        areas: serialAreas,
+        areaGlobs: (area) => draft.repo.areaGlobs?.[area] ?? [],
+        candidate: {
+          workId: draft.item.workId,
+          itemIds: draft.memberItemIds,
+          footprint: draft.footprint,
+          expedited: draft.expedited,
+        },
+        inFlight: [...(draft.repo.inFlight ?? []), ...admitted],
+      });
+      if (hold !== undefined) {
+        for (const workId of draft.memberWorkIds) {
+          waiting.push({
+            workId,
+            repo: repoName,
+            status: "blocked",
+            reasons: [
+              {
+                code: "serialized-hold",
+                area: hold.area,
+                behind: hold.behind,
+                unknown: hold.unknown,
+              },
+            ],
+            nextDeadlineMs: null,
+          });
+        }
+        continue;
+      }
+    }
     for (const target of draft.exclusiveTargets) {
       claimedKeys.set(exclusiveTargetKey(target), draft.item.workId);
     }
     perRepoCount.set(repoName, repoUsed + 1);
+    if (serialAreas.length > 0) {
+      const admitted = serialWork.get(repoName) ?? [];
+      admitted.push({
+        kind: "pickup",
+        ref: draft.item.workId,
+        workId: draft.item.workId,
+        linkedItemIds: draft.memberItemIds,
+        footprint: draft.footprint,
+        quiet: false,
+      });
+      serialWork.set(repoName, admitted);
+    }
     offers.push(buildOfferFromDraft(draft, nowMs, offerTtlMs));
     // Record non-lead batch members only once the lead offer is actually admitted.
     for (const memberId of draft.memberWorkIds.slice(1)) {

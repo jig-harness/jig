@@ -43,6 +43,14 @@ export function defaultExclusiveTargets(
       },
     ];
   }
+  if (item.target.targetKind === "followup") {
+    return item.target.owedArms.map((arm) => ({
+      kind: "tracker-assignment" as const,
+      sourceInstanceId: item.repo,
+      workspaceId: item.repo,
+      itemId: arm,
+    }));
+  }
   return [];
 }
 

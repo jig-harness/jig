@@ -317,9 +317,8 @@ describe("pure eligibility evaluator edge cases", () => {
     // Whitespace-only defaultBranchSha must not emit a red-base-check duty.
     expect(res.duties).toHaveLength(0);
 
-    // Active lease does not shadow a stalled pickup that has crossed stalledAfterMs.
-    const stalled = evaluateEligibility({
-      nowMs: NOW + 20_000,
+    // A live active lease blocks a stalled retry until the prior attempt releases.
+    const stallInput = {
       repos: [repo("acme/app")],
       items: [
         pickup("stalled-with-lease", {
@@ -347,15 +346,32 @@ describe("pure eligibility evaluator edge cases", () => {
           },
         }),
       ],
-    });
-    expect(stalled.offers.map((o) => o.workId)).toEqual([
-      "acme/app#stalled-with-lease",
+    };
+    const stalled = evaluateEligibility({ ...stallInput, nowMs: NOW + 20_000 });
+    expect(stalled.offers).toEqual([]);
+    const stalledLease = stalled.waiting.find(
+      (w) => w.workId === "acme/app#stalled-with-lease",
+    );
+    expect(stalledLease?.status).toBe("active");
+    expect(stalledLease?.reasons).toEqual([
+      {
+        code: "active-lease",
+        attempt: 3,
+        releaseAtMs: NOW + 120_000,
+      },
     ]);
-    expect(stalled.offers[0]?.attempt).toBe(4);
     expect(stalled.duties[0]?.target).toMatchObject({
       dutyKind: "notice",
       occurrenceId: "acme/app#stalled-notice@4:stalled",
     });
+    const released = evaluateEligibility({
+      ...stallInput,
+      nowMs: NOW + 120_000,
+    });
+    expect(released.offers.map((o) => o.workId)).toEqual([
+      "acme/app#stalled-with-lease",
+    ]);
+    expect(released.offers[0]?.attempt).toBe(4);
 
     // Duplicate itemIds in the same repo require all matching entries to be done before unblocking.
     const dupBlocker = evaluateEligibility({
@@ -486,9 +502,11 @@ describe("pure eligibility evaluator edge cases", () => {
     expect(
       affectedWorkIds(state, { kind: "deadline-reached", nowMs: NOW + 4_000 }),
     ).toEqual([]);
+    // Expiring `a1` also refreshes its cross-repository exclusive-target
+    // competitor, which waited with no independent deadline.
     expect(
       affectedWorkIds(state, { kind: "deadline-reached", nowMs: NOW + 5_000 }),
-    ).toEqual(["acme/a#a1"]);
+    ).toEqual(["acme/a#a1", "acme/b#shared-target"]);
 
     expect(
       affectedWorkIds(state, {

@@ -424,9 +424,11 @@ describe("pure eligibility evaluator", () => {
         }),
       ],
     };
+    // The due item's footprint is unknown, so every open pickup in its repo is
+    // refreshed alongside it.
     expect(
       affectedWorkIds(deadlineState, { kind: "deadline-reached", nowMs: NOW }),
-    ).toEqual(["acme/a#due"]);
+    ).toEqual(["acme/a#due", "acme/a#future"]);
   });
 
   test("serializes conflicting exclusive targets across offers in the same evaluation", () => {

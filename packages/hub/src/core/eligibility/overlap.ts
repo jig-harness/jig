@@ -210,20 +210,34 @@ export function combinedFootprint(parts: readonly Footprint[]): Footprint {
   };
 }
 
-/** Combine member waits for a batch: earliest start, tier-3 start, and promotion. */
+/**
+ * Combine member waits for a batch without granting a subset's progress to every
+ * member: the batch starts patience at the latest member start, and a tier-3
+ * timer or promotion applies only once every member has one (taking the latest).
+ * A member with no prior wait starts waiting at `nowMs`.
+ */
 export function combinedWait(
   waits: readonly (OverlapWait | undefined)[],
+  nowMs: number,
 ): OverlapWait | undefined {
+  if (waits.every((w) => w === undefined)) return undefined;
   const kept = waits.filter((w): w is OverlapWait => w !== undefined);
-  if (kept.length === 0) return undefined;
-  const earliest = (values: readonly (number | null)[]) => {
+  const latest = (values: readonly (number | null)[]) => {
     const some = values.filter((v): v is number => v !== null);
-    return some.length === 0 ? null : Math.min(...some);
+    return some.length === 0 ? null : Math.max(...some);
   };
+  const allWaitingTier3 = waits.every(
+    (w) => w !== undefined && w.tier3SinceMs !== null,
+  );
+  const allPromoted = waits.every(
+    (w) => w !== undefined && w.promotedMs !== null,
+  );
   return {
-    sinceMs: Math.min(...kept.map((w) => w.sinceMs)),
-    tier3SinceMs: earliest(kept.map((w) => w.tier3SinceMs)),
-    promotedMs: earliest(kept.map((w) => w.promotedMs)),
+    sinceMs: Math.max(...waits.map((w) => w?.sinceMs ?? nowMs)),
+    tier3SinceMs: allWaitingTier3
+      ? latest(kept.map((w) => w.tier3SinceMs))
+      : null,
+    promotedMs: allPromoted ? latest(kept.map((w) => w.promotedMs)) : null,
   };
 }
 
@@ -423,7 +437,7 @@ function nextWaitOf(
     tier3SinceMs: null,
     promotedMs: null,
   };
-  const tier3SinceMs = base.tier3SinceMs ?? (raw === 3 ? nowMs : null);
+  const tier3SinceMs = raw === 3 ? (base.tier3SinceMs ?? nowMs) : null;
   const promotedMs =
     base.promotedMs ??
     (shouldPromote(raw, tier3SinceMs, nowMs, settings.boundPatienceMs)
@@ -496,6 +510,17 @@ function placeCandidate(
     promotesAtMs,
     wait,
   };
+}
+
+/** Place one member against an already-evaluated footprint using its own prior wait. */
+export function placeMemberOverlap(
+  candidate: OverlapCandidate,
+  evaluation: FootprintEvaluation,
+  previous: OverlapWait | undefined,
+  nowMs: number,
+  settings: OverlapSettings,
+): PlacedOverlap {
+  return placeCandidate(candidate, 0, evaluation, previous, nowMs, settings);
 }
 
 function pickNextPlaced(
@@ -704,4 +729,21 @@ export function serialPickupHolds(input: {
     });
   }
   return held;
+}
+
+/** Evaluate a serialized-area hold for one candidate against existing occupants. */
+export function serialPickupHold(input: {
+  readonly areas: readonly string[];
+  readonly areaGlobs: (area: string) => readonly string[];
+  readonly candidate: SerialCandidate;
+  readonly inFlight: readonly InFlightWork[];
+}): SerialHold | undefined {
+  if (input.areas.length === 0) return undefined;
+  const model = { areaGlobs: input.areaGlobs };
+  return firstAreaHold(
+    input.candidate,
+    input.areas,
+    blockingInFlightFor(input.candidate, input.inFlight),
+    model,
+  );
 }

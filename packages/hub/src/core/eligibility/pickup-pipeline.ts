@@ -22,8 +22,8 @@ import {
   type OverlapModel,
   overlapTurns,
   patienceKeyOf,
+  placeMemberOverlap,
   type PlacedOverlap,
-  serialPickupHolds,
 } from "./overlap.ts";
 import {
   isWeightedLane,
@@ -33,6 +33,7 @@ import {
 } from "./ranking.ts";
 import {
   type ExclusiveTargetSpec,
+  type Footprint,
   type InFlightWork,
   type OverlapTier,
   type OverlapWait,
@@ -62,6 +63,8 @@ export interface CandidateDraft {
   readonly expedited: boolean;
   readonly target: WorkOfferTarget;
   readonly memberWorkIds: readonly string[];
+  readonly memberItemIds: readonly string[];
+  readonly footprint: Footprint;
   readonly exclusiveTargets: readonly ExclusiveTargetSpec[];
   readonly reason: string;
 }
@@ -134,63 +137,25 @@ function pushGroupWait(
   }
 }
 
-function applySerialHolds(
+function serialConfigGate(
   repo: RepoState,
   groups: readonly BatchGroup[],
-  byWorkId: ReadonlyMap<string, EligiblePickupEntry>,
-  inFlight: readonly InFlightWork[],
-  overlapModel: OverlapModel,
   waiting: WaitingItem[],
 ): BatchGroup[] {
   const undecidedReason =
     repo.serializedUndecidedReason ?? invalidRepoGlobReason(repo);
-  if (undecidedReason !== null) {
-    for (const group of groups) {
-      pushGroupWait(
-        waiting,
-        repo.repo,
-        group.memberWorkIds,
-        "blocked",
-        [{ code: "serialized-undecided", detail: undecidedReason }],
-        null,
-      );
-    }
-    return [];
-  }
-  const serialHeld = serialPickupHolds({
-    areas: repo.serializedAreas ?? [],
-    areaGlobs: (area) => overlapModel.areaGlobs(area),
-    candidates: groups.map((group) => {
-      const lead = (byWorkId.get(group.leadWorkId) as EligiblePickupEntry).item;
-      return {
-        workId: group.leadWorkId,
-        itemIds: group.memberItemIds,
-        footprint: group.footprint,
-        expedited: isExpeditedPickup(lead, repo),
-      };
-    }),
-    inFlight,
-  });
-  return groups.filter((group) => {
-    const hold = serialHeld.get(group.leadWorkId);
-    if (hold === undefined) return true;
+  if (undecidedReason === null) return [...groups];
+  for (const group of groups) {
     pushGroupWait(
       waiting,
       repo.repo,
       group.memberWorkIds,
       "blocked",
-      [
-        {
-          code: "serialized-hold",
-          area: hold.area,
-          behind: hold.behind,
-          unknown: hold.unknown,
-        },
-      ],
+      [{ code: "serialized-undecided", detail: undecidedReason }],
       null,
     );
-    return false;
-  });
+  }
+  return [];
 }
 
 function draftFromPlaced(
@@ -226,6 +191,8 @@ function draftFromPlaced(
     expedited: placed.expedited,
     target: buildPickupTarget(entry.item, group.memberItemIds, repo),
     memberWorkIds: group.memberWorkIds,
+    memberItemIds: group.memberItemIds,
+    footprint: group.footprint,
     exclusiveTargets,
     reason: `${rankInfo.reason} (tier ${placed.tier})${batchSuffix}`,
   };
@@ -253,6 +220,49 @@ function recordMemberWaits(
   }
 }
 
+function latestDeadline(values: readonly (number | null)[]): number | null {
+  const present = values.filter((v): v is number => v !== null);
+  return present.length === 0 ? null : Math.max(...present);
+}
+
+/**
+ * Gate a batch group's placement on every member's own wait so one member's
+ * promotion or patience never grants early admission to a newly added sibling.
+ */
+function gatePlacedByMembers(
+  placed: PlacedOverlap,
+  group: BatchGroup,
+  byWorkId: ReadonlyMap<string, EligiblePickupEntry>,
+  existingWaits: Readonly<Record<string, OverlapWait>>,
+  overlapModel: OverlapModel,
+  nowMs: number,
+): PlacedOverlap {
+  if (group.memberWorkIds.length <= 1) return placed;
+  const members = group.memberWorkIds.map((id) => {
+    const entry = byWorkId.get(id) as EligiblePickupEntry;
+    return placeMemberOverlap(
+      {
+        workId: id,
+        priority: patienceKeyOf(entry.item.priority),
+        footprint: group.footprint,
+      },
+      placed.evaluation,
+      existingWaits[id],
+      nowMs,
+      overlapModel.settings,
+    );
+  });
+  const tier = Math.max(...members.map((m) => m.tier)) as OverlapTier;
+  return {
+    ...placed,
+    tier,
+    patienceEndsMs:
+      tier === 2 ? latestDeadline(members.map((m) => m.patienceEndsMs)) : null,
+    promotesAtMs:
+      tier === 3 ? latestDeadline(members.map((m) => m.promotesAtMs)) : null,
+  };
+}
+
 function recordPlacedOverlap(
   placed: PlacedOverlap,
   group: BatchGroup,
@@ -266,17 +276,25 @@ function recordPlacedOverlap(
   nextWaits: Record<string, OverlapWait>,
   waiting: WaitingItem[],
 ): CandidateDraft | null {
+  const gated = gatePlacedByMembers(
+    placed,
+    group,
+    byWorkId,
+    existingWaits,
+    overlapModel,
+    nowMs,
+  );
   recordMemberWaits(
     group,
-    placed,
+    gated,
     existingWaits,
     overlapModel,
     nowMs,
     nextWaits,
   );
-  if (overlapModel.settings.holdTier3 === true && placed.tier === 3) {
+  if (overlapModel.settings.holdTier3 === true && gated.tier === 3) {
     const promotesAtMs =
-      placed.promotesAtMs ?? nowMs + overlapModel.settings.boundPatienceMs + 1;
+      gated.promotesAtMs ?? nowMs + overlapModel.settings.boundPatienceMs + 1;
     pushGroupWait(
       waiting,
       repo.repo,
@@ -285,9 +303,9 @@ function recordPlacedOverlap(
       [
         {
           code: "overlap-bound",
-          boundPath: placed.evaluation.bound?.path ?? "",
-          boundPaths: placed.evaluation.boundPaths,
-          cost: placed.evaluation.cost,
+          boundPath: gated.evaluation.bound?.path ?? "",
+          boundPaths: gated.evaluation.boundPaths,
+          cost: gated.evaluation.cost,
           promotesAtMs,
         },
       ],
@@ -295,17 +313,19 @@ function recordPlacedOverlap(
     );
     return null;
   }
-  return draftFromPlaced(placed, group, entry, rankInfo, repo, byWorkId);
+  return draftFromPlaced(gated, group, entry, rankInfo, repo, byWorkId);
 }
 
 function buildGroupWaitMap(
   groups: readonly BatchGroup[],
   existingWaits: Readonly<Record<string, OverlapWait>>,
+  nowMs: number,
 ): Map<string, OverlapWait> {
   const waitMap = new Map<string, OverlapWait>();
   for (const group of groups) {
     const joined = combinedWait(
       group.memberWorkIds.map((id) => existingWaits[id]),
+      nowMs,
     );
     if (joined !== undefined) waitMap.set(group.leadWorkId, joined);
   }
@@ -339,7 +359,7 @@ function collectOverlapDrafts(input: {
   readonly waiting: WaitingItem[];
 }): CandidateDraft[] {
   const { repo, groups, byWorkId, rankedById, overlapModel, nowMs } = input;
-  const waitMap = buildGroupWaitMap(groups, input.existingWaits);
+  const waitMap = buildGroupWaitMap(groups, input.existingWaits, nowMs);
   const groupByLead = new Map(groups.map((g) => [g.leadWorkId, g]));
   const candidates = buildOverlapCandidates(groups, byWorkId);
 
@@ -533,14 +553,7 @@ export function evaluateRepoPickups(
         },
   );
 
-  const unheldGroups = applySerialHolds(
-    repo,
-    groups,
-    byWorkId,
-    inFlight,
-    overlapModel,
-    waiting,
-  );
+  const unheldGroups = serialConfigGate(repo, groups, waiting);
   return collectOverlapDrafts({
     repo,
     groups: unheldGroups,

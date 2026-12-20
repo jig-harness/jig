@@ -216,12 +216,27 @@ describe("overlap evaluation and tiers", () => {
     expect(merged.incomplete).toBe(true);
     expect(merged.files).toEqual(["a.ts"]);
 
-    const wait = combinedWait([
-      undefined,
-      { sinceMs: 200, tier3SinceMs: 300, promotedMs: null },
-      { sinceMs: 100, tier3SinceMs: null, promotedMs: 500 },
-    ]);
-    expect(wait).toEqual({ sinceMs: 100, tier3SinceMs: 300, promotedMs: 500 });
+    const wait = combinedWait(
+      [
+        undefined,
+        { sinceMs: 200, tier3SinceMs: 300, promotedMs: null },
+        { sinceMs: 100, tier3SinceMs: null, promotedMs: 500 },
+      ],
+      1_000,
+    );
+    expect(wait).toEqual({
+      sinceMs: 1_000,
+      tier3SinceMs: null,
+      promotedMs: null,
+    });
+    const all = combinedWait(
+      [
+        { sinceMs: 200, tier3SinceMs: 300, promotedMs: 500 },
+        { sinceMs: 100, tier3SinceMs: 250, promotedMs: 700 },
+      ],
+      1_000,
+    );
+    expect(all).toEqual({ sinceMs: 200, tier3SinceMs: 300, promotedMs: 700 });
     expect(DEFAULT_OVERLAP.maxPerFile).toBe(4);
   });
 });

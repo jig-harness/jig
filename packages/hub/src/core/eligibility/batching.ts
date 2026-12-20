@@ -345,6 +345,49 @@ function splitNonContiguous(
  * separated by another ranked item split into contiguous runs so lower-ranked
  * items never jump ahead of intervening work.
  */
+function collectBatchMembers(
+  group: readonly BatchCandidate[],
+  policy: BatchPolicy,
+  model?: OverlapModel,
+): BatchCandidate[][] {
+  const remaining = [...group];
+  const batches: BatchCandidate[][] = [];
+  while (remaining.length >= 2) {
+    const members = selectBatchMembers(remaining, policy, model);
+    if (members.length === 0) break;
+    const lead = members[0] as BatchCandidate;
+    remaining.splice(remaining.indexOf(lead), 1);
+    if (members.length < 2) continue;
+    for (const member of members.slice(1)) {
+      remaining.splice(remaining.indexOf(member), 1);
+    }
+    batches.push(members);
+  }
+  return batches;
+}
+
+function collectContiguousBatches(
+  run: readonly BatchCandidate[],
+  policy: BatchPolicy,
+): BatchCandidate[][] {
+  const remaining = [...run];
+  const batches: BatchCandidate[][] = [];
+  while (remaining.length >= 2) {
+    const members = selectContiguousMembers(remaining, policy);
+    if (members.length === 0) break;
+    const leadIndex = remaining.indexOf(members[0] as BatchCandidate);
+    remaining.splice(leadIndex, members.length);
+    if (members.length >= 2) batches.push(members);
+  }
+  return batches;
+}
+
+/**
+ * Group ranked pickup candidates into single or multi-item batch offers while
+ * preserving the lead's ranked order. Under `enforceOrderContiguity`, members
+ * separated by another ranked item split into contiguous runs so lower-ranked
+ * items never jump ahead of intervening work.
+ */
 export function batchPickups(
   candidates: readonly BatchCandidate[],
   context: BatchingContext | undefined,
@@ -358,12 +401,11 @@ export function batchPickups(
   const absorbed = new Set<string>();
   for (const group of buckets.values()) {
     const runs = context.enforceOrderContiguity
-      ? splitNonContiguous(group, rankIndex).map((run) =>
-          selectContiguousMembers(run, context.policy),
+      ? splitNonContiguous(group, rankIndex).flatMap((run) =>
+          collectContiguousBatches(run, context.policy),
         )
-      : [selectBatchMembers(group, context.policy, context.overlapModel)];
+      : collectBatchMembers(group, context.policy, context.overlapModel);
     for (const run of runs) {
-      if (run.length < 2) continue;
       const lead = run[0] as BatchCandidate;
       batchedByLead.set(lead.workId, {
         leadWorkId: lead.workId,

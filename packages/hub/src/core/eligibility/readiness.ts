@@ -145,15 +145,52 @@ function headMovedReason(
   return `its head moved (${granted.slice(0, 7)}, then ${pr.headSha.slice(0, 7)})`;
 }
 
-function listingWithdraws(
+interface ListingCheck {
+  readonly status: "clear" | "withdrawn" | "unknown";
+  readonly why: string;
+}
+
+function listingCheck(
   pr: PrListingFacts,
   kept: KeptPrReadiness | null,
-): string | null {
-  if (pr.isDraft === true) return "it is a draft";
-  if (pr.mergeableState === "dirty") return "it conflicts with its base";
-  const threads = pr.unresolvedThreads ?? 0;
-  if (threads > 0) return `${threads} review thread(s) are unresolved`;
-  return headMovedReason(pr, kept);
+): ListingCheck {
+  if (pr.isDraft === true) return { status: "withdrawn", why: "it is a draft" };
+  if (pr.mergeableState === "dirty") {
+    return { status: "withdrawn", why: "it conflicts with its base" };
+  }
+  if (pr.unresolvedThreads !== undefined && pr.unresolvedThreads > 0) {
+    return {
+      status: "withdrawn",
+      why: `${pr.unresolvedThreads} review thread(s) are unresolved`,
+    };
+  }
+  if (pr.isDraft === undefined) {
+    return {
+      status: "unknown",
+      why: "the listing did not report its draft status",
+    };
+  }
+  if (pr.mergeableState === undefined || pr.mergeableState === "unknown") {
+    return {
+      status: "unknown",
+      why: "the listing did not report whether it merges cleanly",
+    };
+  }
+  if (pr.unresolvedThreads === undefined) {
+    return {
+      status: "unknown",
+      why: "the listing did not report its unresolved review thread count",
+    };
+  }
+  if (pr.headSha === undefined) {
+    return {
+      status: "unknown",
+      why: "the listing did not report its head SHA",
+    };
+  }
+  const moved = headMovedReason(pr, kept);
+  if (moved !== null) return { status: "withdrawn", why: moved };
+  return { status: "clear", why: "" };
 }
 
 function formatAgeMs(atMs: number, nowMs: number): string {
@@ -187,14 +224,33 @@ function boardCardVerdict(card: PrBoardCard): PrReadinessVerdict {
   return { verdict: "not-ready", why: card.says };
 }
 
-function nonBoardWithdrawal(input: PrReadinessInput): string | null {
-  const listed = listingWithdraws(input.pr, input.kept);
-  if (listed !== null) return listed;
+function nonBoardWithdrawal(
+  input: PrReadinessInput,
+): PrReadinessVerdict | null {
+  const listed = listingCheck(input.pr, input.kept);
+  if (listed.status === "withdrawn") {
+    return { verdict: "not-ready", why: listed.why };
+  }
   const settled = isPrDriveSettled(input.drive, input.pr);
-  if (!settled.met) return settled.fact;
-  if (input.launchingDrive === true) return "a drive is launching on it";
+  if (!settled.met) return { verdict: "not-ready", why: settled.fact };
+  if (input.launchingDrive === true) {
+    return { verdict: "not-ready", why: "a drive is launching on it" };
+  }
   if (input.waitingNeed != null) {
-    return `a need waits on a person (${input.waitingNeed.cause}): ${input.waitingNeed.reason}`;
+    return {
+      verdict: "not-ready",
+      why: `a need waits on a person (${input.waitingNeed.cause}): ${input.waitingNeed.reason}`,
+    };
+  }
+  if (listed.status === "unknown") {
+    const last =
+      input.kept === null
+        ? "no earlier reading is kept"
+        : `last reading was ${formatAgeMs(input.kept.atMs, input.nowMs)} old`;
+    return {
+      verdict: "unknown",
+      why: `listing facts incomplete: ${listed.why}; ${last}`,
+    };
   }
   return null;
 }
@@ -204,7 +260,7 @@ export function evaluatePrReadiness(
   input: PrReadinessInput,
 ): PrReadinessVerdict {
   const withdrawn = nonBoardWithdrawal(input);
-  if (withdrawn !== null) return { verdict: "not-ready", why: withdrawn };
+  if (withdrawn !== null) return withdrawn;
   const { pr, board, kept, nowMs } = input;
   if (board === undefined)
     return notRead("the board read did not run", kept, nowMs);

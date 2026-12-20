@@ -63,6 +63,13 @@ export type SourceChangeEvent =
       readonly workId: string;
     }
   | {
+      readonly kind: "host-changed";
+    }
+  | {
+      readonly kind: "policy-changed";
+      readonly repo?: string;
+    }
+  | {
       readonly kind: "deadline-reached";
       readonly nowMs: number;
     };
@@ -144,7 +151,10 @@ function footprintImpactsItem(
   ) {
     return true;
   }
-  if (!fp.known || !changedFp.known) return false;
+  // An unreadable changed footprint may share files with any open pickup, so
+  // refresh conservatively instead of leaving its overlap evaluation stale.
+  if (!changedFp.known) return true;
+  if (!fp.known) return false;
   if (
     sharedUnits(
       canonicalFootprint(fp, model),
@@ -183,9 +193,6 @@ function sameRepoAffectedByFootprint(
     return [...affected];
   }
   const serializedAreas = repoState?.serializedAreas ?? [];
-  if (changedFp === undefined && serializedAreas.length === 0) {
-    return [...affected];
-  }
   const effectiveFp = changedFp ?? UNKNOWN_FOOTPRINT;
   const model = modelForRepo(repoState);
   const probe: InFlightWork[] = [
@@ -309,7 +316,7 @@ function deadlineDueWorkIds(
   state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
   nowMs: number,
 ): string[] {
-  const affected = new Set<string>();
+  const due = new Set<string>();
   const defaultDrain = state.limits?.defaultDrainMarginMs ?? 60_000;
   const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
   const expiredRepos = expiredRepoHoldRepos(state.repos, nowMs);
@@ -326,8 +333,23 @@ function deadlineDueWorkIds(
         nowMs,
       )
     ) {
-      affected.add(item.workId);
+      due.add(item.workId);
     }
+  }
+  // An expiring offer or lease can free its footprint or exclusive targets, so
+  // refresh every waiter affected by the same footprint or target as well.
+  const affected = new Set<string>(due);
+  for (const workId of due) {
+    const item = state.items.find((i) => i.workId === workId);
+    if (item === undefined) continue;
+    addReleasedFootprintAndTargets(
+      state.items,
+      repoByName.get(item.repo),
+      item.repo,
+      workId,
+      item.footprint,
+      affected,
+    );
   }
   return [...affected];
 }
@@ -364,26 +386,29 @@ function trackerChangedWorkIds(
   return [...affected];
 }
 
-function leaseChangedWorkIds(
+function addReleasedFootprintAndTargets(
   items: readonly WorkItemState[],
   repoState: RepoState | undefined,
-  event: Extract<SourceChangeEvent, { kind: "lease-changed" }>,
-): string[] {
-  const released = items.find((i) => i.workId === event.workId);
-  const affected = new Set<string>(
-    sameRepoAffectedByFootprint(
-      items,
-      repoState,
-      event.repo,
-      released?.footprint,
-      event.workId,
-    ),
-  );
-  if (released === undefined) return [...affected];
+  repo: string,
+  workId: string,
+  footprint: Footprint | undefined,
+  affected: Set<string>,
+): void {
+  for (const id of sameRepoAffectedByFootprint(
+    items,
+    repoState,
+    repo,
+    footprint,
+    workId,
+  )) {
+    affected.add(id);
+  }
+  const released = items.find((i) => i.workId === workId);
+  if (released === undefined) return;
   const releasedTargets = new Set(
     defaultExclusiveTargets(released).map(exclusiveTargetKey),
   );
-  if (releasedTargets.size === 0) return [...affected];
+  if (releasedTargets.size === 0) return;
   // Check across all repos because tracker-assignment exclusivity can span repositories.
   for (const item of items) {
     if (
@@ -394,6 +419,23 @@ function leaseChangedWorkIds(
       affected.add(item.workId);
     }
   }
+}
+
+function leaseChangedWorkIds(
+  items: readonly WorkItemState[],
+  repoState: RepoState | undefined,
+  event: Extract<SourceChangeEvent, { kind: "lease-changed" }>,
+): string[] {
+  const released = items.find((i) => i.workId === event.workId);
+  const affected = new Set<string>();
+  addReleasedFootprintAndTargets(
+    items,
+    repoState,
+    event.repo,
+    event.workId,
+    released?.footprint,
+    affected,
+  );
   return [...affected];
 }
 
@@ -451,6 +493,15 @@ export function affectedWorkIds(
       break;
     case "lease-changed":
       ids = leaseChangedWorkIds(state.items, repoByName.get(event.repo), event);
+      break;
+    case "host-changed":
+      ids = state.items.map((item) => item.workId);
+      break;
+    case "policy-changed":
+      ids =
+        event.repo !== undefined
+          ? repoWorkIds(state.items, event.repo)
+          : state.items.map((item) => item.workId);
       break;
     case "deadline-reached":
       ids = deadlineDueWorkIds(state, event.nowMs);

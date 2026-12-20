@@ -359,22 +359,13 @@ function evaluatePendingStallGate(
   };
 }
 
-function isStalledRetryDue(item: WorkItemState, nowMs: number): boolean {
-  return (
-    item.actionKind === "pickup" &&
-    item.stall !== undefined &&
-    item.stall.retryAllowed &&
-    nowMs >= item.stall.idleSinceMs + item.stall.stalledAfterMs
-  );
-}
-
 function evaluateLeaseOrOfferGate(
   item: WorkItemState,
   attempt: number,
   deadline: number | null,
   ctx: GateContext,
 ): GateOutcome | null {
-  if (item.activeLease !== undefined && !isStalledRetryDue(item, ctx.nowMs)) {
+  if (item.activeLease !== undefined) {
     const drain = item.activeLease.drainMarginMs ?? ctx.defaultDrainMarginMs;
     const releaseAtMs = item.activeLease.expiresAtMs + drain;
     if (ctx.nowMs < releaseAtMs) {

@@ -15,10 +15,7 @@ export {
   inFlightBucketOf,
   siblingAffinity,
 } from "./batching.ts";
-export {
-  evaluateEligibility,
-  exclusiveTargetKey,
-} from "./evaluator.ts";
+export { evaluateEligibility, exclusiveTargetKey } from "./evaluator.ts";
 export {
   bareDir,
   globProblem,
@@ -44,11 +41,13 @@ export {
   overlapTurns,
   patienceKeyOf,
   type PlacedOverlap,
+  placeMemberOverlap,
   reachesArea,
   resolveOverlapSettings,
   roundChance,
   type SerialCandidate,
   type SerialHold,
+  serialPickupHold,
   serialPickupHolds,
   sharedUnits,
   walkOverlap,
