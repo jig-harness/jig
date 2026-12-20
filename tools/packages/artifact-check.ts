@@ -113,7 +113,7 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
     {
       modules: ["child_process", "async_hooks", "bun:sqlite"],
       reason:
-        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite)",
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite)",
     },
   ],
 ]);

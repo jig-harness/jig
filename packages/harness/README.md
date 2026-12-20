@@ -32,6 +32,11 @@ and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
 
+The Hub keeps the text given in `--reason` to explain the request later. Its
+administrator can remove the text. Leave out passwords and personal details.
+A reason has at most 256 characters on `work retry` and `work stop`, and 512
+on `work hold` and `work release`.
+
 ## Receipts and watches
 
 Read the work's current evidence revision before sending a request. Set

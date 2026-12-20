@@ -30,8 +30,7 @@ export const PROTOCOL = 1;
 
 /**
  * The operations this harness implements, by their protocol names:
- * `owner.duty` has no duty with a complete typed output contract yet, and
- * local admission is not part of this release.
+ * `owner.duty` has no duty with a complete typed output contract yet.
  */
 export const OPERATIONS = [
   "harness.handshake",
@@ -41,6 +40,7 @@ export const OPERATIONS = [
   "ci.repair",
   "followup.execute",
   "worker.evidence.refresh",
+  "local.unmanaged.run",
   "worker.cancel",
 ] as const;
 
