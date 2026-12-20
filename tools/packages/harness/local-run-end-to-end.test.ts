@@ -1,0 +1,424 @@
+// The real harness program, compiled and installed outside this repository
+// with a clean home, starting skills with no hub, no dispatcher and no
+// marketplace: an unmanaged checkout's skill starts, for a person and for
+// another skill; and whatever cannot be proven unmanaged starts nothing and
+// writes nothing. GitHub is the suite's fake behind the public API's own
+// name, and PATH leads only to programs that record being run.
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { git } from "../../plugin/artifact.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
+import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
+import { lockedTool } from "./release.ts";
+import { agentLog, planAgent } from "./session.ts";
+import {
+  FORGE_HOST,
+  type Home,
+  homeEnv,
+  installInto,
+  type Ran,
+  releaseWith,
+  runProgram,
+  startSuite,
+  type Suite,
+} from "./suite.ts";
+
+const SLOW = 60_000;
+const SLUG = `${APP.owner}/${APP.name}`;
+const ORIGIN = `https://github.com/${SLUG}.git`;
+
+/** Environment variables of one run. */
+type Env = Record<string, string>;
+
+describe.skipIf(
+  skipsOnWindows(
+    "process-lifecycle",
+    "the agent runs in a POSIX process group and the fixtures are shell scripts",
+  ),
+)("jig run without a hub", () => {
+  let suite: Suite;
+  let github: PublicGitHub;
+  let estate: Estate;
+  let installed: Home;
+  let checkout: string;
+  /** The suite's release with both tools in its lockfile. */
+  let release: string;
+
+  beforeAll(async () => {
+    suite = await startSuite();
+    // The estate is another one for every test.
+    github = await startPublicGitHub(suite.scratch, (url, init) =>
+      estate.fake.fetch(url, init),
+    );
+    checkout = clone("app");
+    const claude = lockedTool("claude-code", suite.pluginRoot);
+    release = releaseWith(suite, "both-tools", (manifest) => ({
+      ...manifest,
+      tools: [...manifest.tools, claude],
+    }));
+    const made = await installInto(suite, "person", release, {
+      tools: ["codex", "claude-code"],
+      forge: "github.com=https://api.github.com",
+    });
+    expectSpawnExit(made.ran, 0, "jig install");
+    installed = made;
+  }, SLOW);
+  afterAll(() => {
+    github?.stop();
+    suite?.stop();
+  });
+  beforeEach(() => {
+    estate = new Estate();
+    github.asked.length = 0;
+    planAgent(suite, { exitCode: 0 });
+    stateRegistries({ registries: [] });
+  });
+
+  /** An empty checkout whose remote is `origin`. */
+  function clone(name: string, origin = ORIGIN): string {
+    const dir = join(suite.scratch, "checkouts", name);
+    mkdirSync(dir, { recursive: true });
+    git(dir, ["init", "-q"]);
+    git(dir, ["remote", "add", "origin", origin]);
+    return dir;
+  }
+
+  const registriesFile = (): string =>
+    join(dirname(installed.recordFile), "registries.json");
+  const stateRegistries = (value: unknown): void =>
+    writeFileSync(registriesFile(), JSON.stringify(value), { mode: 0o600 });
+
+  /** Runs the installed program in a checkout with the person's token. */
+  const jig = (
+    args: string[],
+    { cwd = checkout, env = {}, input = "", home = installed } = {} as {
+      cwd?: string;
+      env?: Env;
+      input?: string;
+      home?: Home;
+    },
+  ): Promise<Ran> =>
+    runProgram(home.record().harness.path, args, {
+      cwd,
+      env: homeEnv(suite, home.home, {
+        GH_TOKEN: PERSON,
+        ...github.env,
+        ...env,
+      }),
+      input,
+    });
+
+  /** The run was refused before any agent, any program on PATH and any write. */
+  const expectRefused = (ran: Ran, exitCode: number, reason: string): void => {
+    expectSpawnExit(ran, exitCode, reason);
+    expect(ran.stderr).toContain(reason);
+    expect(agentLog(suite)).toEqual([]);
+    expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
+    expectOnlyReads();
+  };
+
+  /** GitHub knew every request, and none of them could change anything. */
+  const expectOnlyReads = (): void => {
+    expect(estate.fake.defects).toEqual([]);
+    const writes = estate.fake.requests.filter(
+      ({ method, operation, body }) =>
+        method !== "GET" &&
+        (operation === null || /^\s*mutation\b/.test(String(body.query))),
+    );
+    expect(writes).toEqual([]);
+  };
+
+  /** Who the machine's cost ledger says sent requests, from the person's own state folder. */
+  const recordedCallers = (): unknown[] => {
+    const file = ".local/state/jig/tracker/budget.sqlite";
+    const ledger = new Database(join(installed.home, file), { readonly: true });
+    try {
+      return ledger
+        .query(
+          "SELECT DISTINCT caller FROM outbound_cost WHERE system = 'github'",
+        )
+        .all();
+    } finally {
+      ledger.close();
+    }
+  };
+
+  const request = (edit: Record<string, unknown> = {}) => ({
+    schema: "jig-local-request/v1",
+    id: "r1",
+    workflow: "followup",
+    args: ["7"],
+    cwd: checkout,
+    ...edit,
+  });
+
+  describe("an unmanaged checkout", () => {
+    beforeEach(async () => {
+      estate.registry(await records(UNMANAGED));
+    });
+
+    test("starts the skill with the person's own credentials and only reads before it", async () => {
+      const ran = await jig(["run", "do-item", "#12"]);
+      expectSpawnExit(ran, 0, "jig run do-item");
+      const [started] = agentLog(suite);
+      expect(started?.args).toEqual([
+        "-p",
+        "--plugin-dir",
+        suite.pluginRoot,
+        "/jig:do-item #12",
+      ]);
+      expect(started?.cwd).toBe(checkout);
+      expect(started?.env).toMatchObject({ GH_TOKEN: PERSON });
+      expect(estate.fake.requests.length).toBeGreaterThan(0);
+      expectOnlyReads();
+      expect(new Set(github.asked)).toEqual(new Set(["api.github.com:443"]));
+      expect(recordedCallers()).toEqual([{ caller: "harness/local-run" }]);
+      expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
+    });
+
+    test("gives another skill one JSON answer, and keeps the tool's output off standard output", async () => {
+      planAgent(suite, { exitCode: 3, stdout: "words for a person\n" });
+      const ran = await jig(["run", "--request"], {
+        input: `${JSON.stringify(request())}\n`,
+      });
+      expectSpawnExit(ran, 1, "jig run --request");
+      expect(ran.stdout).toBe(
+        `${JSON.stringify({ schema: "jig-local-result/v1", id: "r1", ok: true, tool: "claude-code", exitCode: 3 })}\n`,
+      );
+      expect(ran.stderr).toContain("words for a person");
+      expect(agentLog(suite)[0]?.args).toContain("/jig:followup 7");
+    });
+
+    test("answers a request that is not one with why", async () => {
+      for (const input of [
+        JSON.stringify(request({ force: true })),
+        "",
+        `${JSON.stringify(request())}\n${JSON.stringify(request())}`,
+      ]) {
+        const ran = await jig(["run", "--request"], { input: `${input}\n` });
+        expectRefused(ran, 2, "jig: invalid-request: ");
+        expect(JSON.parse(ran.stdout)).toMatchObject({
+          schema: "jig-local-result/v1",
+          id: null,
+          ok: false,
+          code: "invalid-request",
+        });
+      }
+    });
+
+    test("does not start Codex, which cannot be held to the installed plugin", async () => {
+      expectRefused(
+        await jig(["run", "--tool", "codex", "do-item", "#12"]),
+        1,
+        "jig: effect-forbidden: codex skill runs are refused",
+      );
+      expect(estate.fake.requests).toEqual([]);
+      const only = await installInto(suite, "codex-only", suite.release, {
+        forge: "github.com=https://api.github.com",
+      });
+      expectSpawnExit(only.ran, 0, "jig install");
+      expectRefused(
+        await jig(["run", "do-item", "#12"], { home: only }),
+        1,
+        "jig: effect-forbidden: codex skill runs are refused",
+      );
+    });
+
+    test("does not start inside a managed worker", async () => {
+      expectRefused(
+        await jig(["run", "do-item", "12"], {
+          env: { JIG_MANAGED_WORKER: "1" },
+        }),
+        1,
+        "jig: effect-forbidden: ",
+      );
+      expect(estate.fake.requests).toEqual([]);
+    });
+
+    test("does not let a variable send gh elsewhere or load code", async () => {
+      const ran = await jig(["run", "do-item", "fix it"], {
+        env: {
+          GH_REPO: "other/managed",
+          GH_HOST: "other.example",
+          BUN_INSTALL: "/opt/bun",
+        },
+      });
+      expectSpawnExit(ran, 0, "jig run do-item");
+      const given = agentLog(suite)[0]?.env;
+      for (const name of ["GH_REPO", "GH_HOST", "BUN_INSTALL"])
+        expect(given).not.toHaveProperty(name);
+    });
+
+    test("gives its credential to nobody who cannot prove to be GitHub", async () => {
+      const { NODE_EXTRA_CA_CERTS: _, ...untrusted } = github.env;
+      const ran = await runProgram(
+        installed.record().harness.path,
+        ["run", "do-item", "12"],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            NODE_TLS_REJECT_UNAUTHORIZED: "0",
+            ...untrusted,
+          }),
+        },
+      );
+      expectRefused(ran, 1, "jig: authority-unverified: ");
+      expect(estate.fake.requests).toEqual([]);
+    });
+  });
+
+  describe("what cannot be proven unmanaged is refused", () => {
+    test("a fresh clone of a managed repository whose own policy was reverted", async () => {
+      estate.registry(await records({}));
+      const source = clone("reverted-source");
+      const commit = (policy: string, message: string): void => {
+        writeFileSync(join(source, "policy.yaml"), policy);
+        git(source, ["add", "policy.yaml"]);
+        git(source, [
+          ...["-c", "user.name=t", "-c", "user.email=t@example.com"],
+          ...["commit", "-q", "-m", message],
+        ]);
+      };
+      commit("hub: none\n", "before the hub");
+      commit("hub: hub-a\n", "enroll");
+      commit("hub: none\n", "revert the enrollment");
+      const fresh = join(suite.scratch, "checkouts", "reverted");
+      git(suite.scratch, ["clone", "-q", source, fresh]);
+      git(fresh, ["remote", "set-url", "origin", ORIGIN]);
+      const refused = `jig: authority-unverified: github.com/${SLUG}: it is managed by a hub`;
+      expectRefused(
+        await jig(["run", "drive-pr", "7"], { cwd: fresh }),
+        1,
+        refused,
+      );
+      const ran = await jig(["run", "--request"], {
+        input: `${JSON.stringify(request({ cwd: fresh }))}\n`,
+      });
+      expectRefused(ran, 1, refused);
+      expect(JSON.parse(ran.stdout)).toMatchObject({
+        id: "r1",
+        ok: false,
+        code: "authority-unverified",
+      });
+    });
+
+    test("a checkout on a machine whose operator has not said where registries are", async () => {
+      estate.registry(await records(UNMANAGED));
+      rmSync(registriesFile());
+      expectRefused(
+        await jig(["run", "do-item", "12"]),
+        1,
+        "registries.json does not exist",
+      );
+      stateRegistries({ registries: [{ owner: "acme" }] });
+      expectRefused(
+        await jig(["run", "do-item", "12"]),
+        1,
+        "jig: authority-unverified: ",
+      );
+      stateRegistries({ registries: [] });
+      expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
+    });
+
+    test("a run with no credential to ask with", async () => {
+      expectRefused(
+        await jig(["run", "do-item", "12"], { env: { GH_TOKEN: "" } }),
+        1,
+        "there is no GitHub credential to ask with",
+      );
+    });
+
+    test("a checkout on another forge, which is sent no credential", async () => {
+      const elsewhere = clone(
+        "elsewhere",
+        `https://${FORGE_HOST}/acme/app.git`,
+      );
+      expectRefused(
+        await jig(["run", "do-item", "12"], { cwd: elsewhere }),
+        1,
+        `jig: authority-unverified: ${FORGE_HOST}/acme/app: `,
+      );
+      expect(github.asked).toEqual([]);
+    });
+
+    test("an installation whose record gives GitHub another address", async () => {
+      const home = await installInto(suite, "redirected", release, {
+        tools: ["claude-code"],
+        forge: `github.com=${suite.forge.apiBase}`,
+      });
+      expectSpawnExit(home.ran, 0, "jig install");
+      writeFileSync(
+        join(dirname(home.recordFile), "registries.json"),
+        JSON.stringify({ registries: [] }),
+        { mode: 0o600 },
+      );
+      expectRefused(
+        await jig(["run", "do-item", "12"], { home }),
+        1,
+        "does not name https://api.github.com for github.com",
+      );
+      expect(suite.forge.requests).toEqual([]);
+      expect(github.asked).toEqual([]);
+    });
+
+    test("a repository the arguments name", async () => {
+      estate.registry(await records(UNMANAGED));
+      for (const argument of [
+        "https://github.com/acme/hidden/pull/3",
+        "look at acme/hidden#3 first",
+        "--repo=acme/hidden",
+      ])
+        expectRefused(
+          await jig(["run", "drive-pr", argument]),
+          1,
+          "jig: authority-unverified: github.com/acme/hidden: ",
+        );
+      expectRefused(
+        await jig(["run", "drive-pr", "https://tracker.example/7"]),
+        1,
+        "names no repository on a forge",
+      );
+    });
+
+    test("a tracker or a repository the configuration names", async () => {
+      estate.registry(await records(UNMANAGED));
+      const configured = (name: string, config: string): string => {
+        const dir = clone(name);
+        mkdirSync(join(dir, ".config"));
+        writeFileSync(join(dir, ".config", "jig.yaml"), config);
+        return dir;
+      };
+      for (const [name, config, reason] of [
+        [
+          "issues-elsewhere",
+          "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/hidden\n",
+          "github.com/acme/hidden: ",
+        ],
+        [
+          "other-tracker",
+          "issue_tracker:\n  adapter: linear\n  team: APP\n",
+          "the configured issue tracker is not GitHub Issues",
+        ],
+      ] as const)
+        expectRefused(
+          await jig(["run", "do-item", "12"], {
+            cwd: configured(name, config),
+          }),
+          1,
+          `jig: authority-unverified: ${reason}`,
+        );
+    });
+  });
+});

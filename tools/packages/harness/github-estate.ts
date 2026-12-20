@@ -1,0 +1,168 @@
+// Scope: what public GitHub shows of one owner to the harness's local runs:
+// the repository a checkout names, the owner's registry with its protected
+// branch, the organization's properties and memberships, and forks. The
+// repositories and the registry are the source-binding suite's strict fake;
+// this adds only the routes the search for a registry reads.
+import {
+  type GitHub,
+  githubAs,
+  type Transport,
+} from "../../../packages/harness/src/local/github.ts";
+import type { ModeRecord } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
+import { sha256Hex } from "../../../packages/hub/src/core/source-bindings/digest.ts";
+import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import type { CallRecord } from "../../../plugin/shared/outbound/ledger.ts";
+import {
+  FakeGitHub,
+  type FakeRequest,
+} from "../source-bindings/fake-github.ts";
+import {
+  FakeRepository,
+  type Role,
+} from "../source-bindings/fake-repository.ts";
+import { seed } from "../source-bindings/github-registry.ts";
+
+export const OWNER = { login: "acme", id: 9001 };
+export const APP = { owner: OWNER.login, name: "app", id: 1001 };
+export const REGISTRY = ".jig-hub-authority";
+/** A person's token, and an App installation's, which GitHub tells apart by how it begins. */
+export const PERSON = "gho_the_person";
+export const INSTALLATION = "ghs_the_app";
+
+const json = (status: number, body: unknown, headers = {}): Response =>
+  Response.json(body, { status, headers });
+const NOT_FOUND = { message: "Not Found", status: "404" };
+
+/** A change of the record of `APP`: its new fields, or null for a deletion of the file. */
+export type Edit = Partial<ModeRecord> | null;
+
+export class Estate {
+  readonly repositories: FakeRepository[] = [];
+  readonly fake: FakeGitHub;
+  readonly calls: CallRecord[] = [];
+  /** What each route answers in place of its usual answer. */
+  readonly answers = new Map<string, () => Response>();
+  /** The property values of the owner's repositories. */
+  properties: unknown = [];
+  membership: Record<string, unknown> = {
+    state: "active",
+    role: "admin",
+    organization: OWNER,
+  };
+  scopes = "gist, read:org, repo";
+  selection: "all" | "selected" = "all";
+  /** What a repository was forked from, by its name. */
+  readonly parents = new Map<string, string>();
+  readonly #ownerType: "Organization" | "User";
+
+  constructor(
+    options: { ownerType?: "Organization" | "User"; role?: Role } = {},
+  ) {
+    const { ownerType = "Organization", role = "admin" } = options;
+    this.#ownerType = ownerType;
+    this.repository(APP.name, APP.id);
+    this.fake = new FakeGitHub(this.repositories, {
+      [PERSON]: { ...OWNER, role },
+      [INSTALLATION]: { login: "acme-app[bot]", id: 9009, role },
+    });
+    this.fake.hook = (request, serve) =>
+      this.answers.get(request.route)?.() ?? this.#answer(request, serve);
+  }
+
+  /** A further repository of `owner`. */
+  repository(
+    name: string,
+    id: number,
+    owner: { login: string; id: number } = OWNER,
+  ): FakeRepository {
+    const made = new FakeRepository({
+      id,
+      name,
+      owner: { ...owner, type: this.#ownerType },
+    });
+    this.repositories.push(made);
+    return made;
+  }
+
+  /** A registry of the owner, protected unless asked otherwise, whose branch holds `trees` in turn. */
+  registry(
+    trees: readonly Record<string, string>[],
+    options: { name?: string; id?: number; protected?: boolean } = {},
+  ): FakeRepository {
+    const made = this.repository(options.name ?? REGISTRY, options.id ?? 4004);
+    if (options.protected !== false) made.addRuleset();
+    seed(made, trees);
+    return made;
+  }
+
+  #answer(
+    request: FakeRequest,
+    serve: () => Response,
+  ): Response | Promise<Response> {
+    const { route, method } = request;
+    if (method !== "GET") return serve();
+    if (route.endsWith("/properties/values")) return json(200, this.properties);
+    if (route === `user/memberships/orgs/${OWNER.login}`)
+      return json(200, this.membership, { "x-oauth-scopes": this.scopes });
+    if (route === "installation/repositories?per_page=1")
+      return json(200, {
+        total_count: this.repositories.length,
+        repository_selection: this.selection,
+        repositories: [{ id: APP.id, name: APP.name, owner: OWNER }],
+      });
+    const parent = this.parents.get(route.replace(/^repos\//, ""));
+    const answer = serve();
+    return parent === undefined ? answer : withParent(answer, parent);
+  }
+
+  /** Makes GitHub say "not found" of a repository, as it does of one the caller may not see. */
+  hide(slug: string): void {
+    this.answers.set(`repos/${slug}`, () => json(404, NOT_FOUND));
+  }
+
+  /** GitHub as the holder of `token` sees it, through the governed transport. */
+  github(token = PERSON, transport: Partial<Transport> = {}): GitHub {
+    return githubAs(token, {
+      ...transport,
+      fetch: this.fake.fetch,
+      record: (call) => this.calls.push(call),
+      wait: () => Promise.resolve(),
+    });
+  }
+}
+
+/** The repository `answer` describes, as a fork of `parent`. */
+async function withParent(answer: Response, parent: string): Promise<Response> {
+  const [login, name] = parent.split("/");
+  return json(answer.status, {
+    ...((await answer.json()) as Record<string, unknown>),
+    fork: true,
+    parent: { name, owner: { login } },
+  });
+}
+
+/** The files of a registry after each edit of the record of `APP`, each record linked to the one before. */
+export async function records(
+  ...edits: readonly Edit[]
+): Promise<Record<string, string>[]> {
+  const trees: Record<string, string>[] = [{ "README.md": "Records.\n" }];
+  let before: string | null = null;
+  for (const edit of edits) {
+    if (edit === null) {
+      trees.push({ "README.md": "Records.\n" });
+      continue;
+    }
+    const text: string = recordText({
+      priorDigest: before === null ? null : await sha256Hex(before),
+      ...edit,
+    });
+    before = text;
+    trees.push({ "README.md": "Records.\n", [`repos/${APP.id}.json`]: text });
+  }
+  return trees;
+}
+
+export const UNMANAGED: Partial<ModeRecord> = {
+  mode: "unmanaged",
+  pinnedInstanceId: null,
+};

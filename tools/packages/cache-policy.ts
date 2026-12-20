@@ -310,6 +310,50 @@ export function cachePolicyProblems(
   ];
 }
 
+/**
+ * A package's declared bundled sources must exist, lie outside `packages/`
+ * and be held by a `globalDependencies` glob (`<dir>/**`), or a change to
+ * them would reuse a stale result.
+ */
+export function bundledSourceProblems(
+  turbo: unknown,
+  packages: { name: string; bundledSources?: string[] }[],
+  exists: (path: string) => boolean,
+): Finding[] {
+  const held = isRecord(turbo) ? names(turbo.globalDependencies) : [];
+  return packages.flatMap((pkg) =>
+    (pkg.bundledSources ?? []).flatMap((dir) => [
+      ...(dir === "packages" || dir.startsWith("packages/")
+        ? [
+            problem(
+              "bundled-source-in-packages",
+              `${pkg.name} bundles ${dir}, which is inside packages/; a package reads another through a workspace dependency`,
+              "declare a workspace dependency, or move the shared code out of packages/",
+            ),
+          ]
+        : []),
+      ...(exists(dir)
+        ? []
+        : [
+            problem(
+              "bundled-source-missing",
+              `${pkg.name} declares the bundled source ${dir}, which does not exist`,
+              "remove it from bundledSources or restore the folder",
+            ),
+          ]),
+      ...(held.includes(`${dir}/**`)
+        ? []
+        : [
+            problem(
+              "cache-key-missing",
+              `globalDependencies does not hold ${dir}/**, which ${pkg.name} bundles, so a change to it would reuse a stale result`,
+              `add ${dir}/** to globalDependencies`,
+            ),
+          ]),
+    ]),
+  );
+}
+
 /** A package that carries a Turborepo configuration of its own. */
 export function packageTurboProblems(
   dirs: string[],

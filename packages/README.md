@@ -50,6 +50,10 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   legacy preloads; package replays run in parallel with `--no-isolate` through
   the package gate alone (`bunfig.toml` leaves `packages/*/replay/**` out of
   the root test run so CI executes each replay once).
+- A package reads its own files and those of the workspace packages it depends
+  on. The harness also lists `plugin/shared` in its `bundledSources`, the one
+  declared way to bundle code the plugin keeps
+  ([how it is checked](../tools/packages/README.md#inputs)).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
@@ -69,7 +73,7 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   or from loopback on a desktop, or it sends nothing. Send it with
   `Content-Security-Policy: frame-ancestors 'none'`: a page cannot forbid its
   own framing, and another site could otherwise lay it under a click. The app
-  writes the answer record itself, since a package cannot import `plugin/`;
+  writes the answer record itself, since the app bundles nothing from `plugin/`;
   `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
   proof mapping is the obligation `dispatcher.route-work-order` in
@@ -83,16 +87,18 @@ input of the task that made it, and the cache stops matching.
 
 `harness` is the [standalone harness](../GLOSSARY.md#standalone-harness), the
 one program behind Jig's local work: `jig`, a single executable that a person
-installs once, apart from any agent plugin. In this release it carries out
-one *work order* for a dispatcher: it checks the order, its checkout and its
-evidence, starts the agent tool, checks what the tool left and returns a
-proposal. A work order publishes nothing itself and reads no network; only
-`jig hub` talks to a hub. Local runs with a person's own credentials are not part of
-this release; installing and verifying the set are. No release of it is
+installs once, apart from any agent plugin. It does two kinds of work. For a
+dispatcher it carries out one *work order*: it checks the order, its checkout
+and its evidence, starts the agent tool, checks what the tool left and returns
+a proposal. A work order publishes nothing itself and reads no network. For a
+person it runs a skill on [work no hub manages](#without-a-hub), with the
+person's own credentials. Only `jig hub` talks to a hub. No release of it is
 published yet, and no skill starts it yet.
 
 | Command | What it does |
 | --- | --- |
+| `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
+| `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -235,15 +241,129 @@ network access.
 
 ### Without a hub
 
-Local runs with a person's own credentials are not part of this release:
-`jig run` and the local admission it needs are separated from the shipped
-installer and launcher. The designed boundary remains that a local run starts
-only when every repository it can name is proven unmanaged, with the person's
-own token sent only to the address the installation record names for that
-host. The follow-up carries the authoritative registry discovery, the
-enrollment-history verification, the public-GitHub-only credential binding,
-the refusal of namespace defaults, the binding of Codex skill launches and the
-governed forge transport that boundary needs.
+`jig run` starts one skill of the installed plugin in the current checkout,
+with the person's own credentials. It asks no hub, no dispatcher and no
+marketplace:
+
+```sh
+jig run [--tool claude-code] do-item '#12'
+```
+
+The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
+nothing shows which copy of the skill it would follow.
+
+**What is proven.** The run starts only when every repository it can name
+beforehand is proven not to be managed by a hub:
+
+- every remote of the checkout, for fetching and for publishing, as git
+  rewrites its address, and every remote a branch names by address;
+- the repository gh was told to use instead (`gh repo set-default`);
+- the repositories the Jig configuration names: the one its issues are in and
+  the one reflections are kept in, read from the same layers as the skills
+  read. A project board must belong to an owner whose repository is proven;
+- every repository the arguments name: an address with any page behind it
+  (`https://github.com/acme/app/pull/3`), `acme/app#3` anywhere, and
+  `acme/app` as an argument of its own. An address that names no repository on
+  public GitHub refuses the run. Text in which `and/or` should stay a word
+  goes in one argument with the rest of the sentence;
+- for a fork among them, the repository it was made from.
+
+`GH_REPO` and `GH_HOST` would send gh somewhere else, so they are left out of
+the environment of git, gh and the agent.
+
+**Where the registry is.** The owner's
+[registry](hub/src/core/source-bindings/README.md) says who manages a
+repository. All three places that can name it are asked at every start:
+
+1. `~/.jig/harness/registries.json` (`JIG_HOME` moves `~/.jig`), where the
+   machine's operator names the registries kept elsewhere, in
+   [the form the hub reads](hub/src/core/source-bindings/README.md#the-github-registry).
+   Nothing but the operator can know of those, so a missing file refuses every
+   run. Where there are none, the operator says so:
+
+   ```json
+   {"registries":[]}
+   ```
+
+   Like the installation record, the file must belong to the user and be
+   writable by nobody else.
+2. The organization's `jig_authority_registry` repository property, which names
+   a repository of the same owner, on its default branch.
+3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
+
+Two that name different registries prove nothing.
+
+**What counts as proof.** The registry is verified as the hub verifies it: the
+rules that protect its branch, its whole history from the first commit, and
+the digest that ties each version of a record to the one before. Then one of
+these holds:
+
+- the repository's record says `unmanaged`;
+- no record of the repository ever existed there, and the owner declared no
+  default;
+- no registry was found, and the credential is shown to see every repository
+  of the owner: an organization owner's token with the `repo` scope, or an App
+  installation on all of the owner's repositories. Nothing shows this for a
+  token of a person's own account, so a repository there needs a registry.
+
+Everything else is refused as `authority-unverified`, with nothing started and
+nothing published: a record that says `managed`, whatever the checkout's own
+files say; a history that was rewritten or broken; a registry whose protection
+the credential cannot see; an answer that did not come. An owner's default
+(`org-default.json`) is not accepted for a repository without a record of its
+own, because it was declared for the owner as a whole: the owner can write
+that repository a record instead. The proof is read again at every start and
+never kept.
+
+A reader of a registry who may not edit its rules cannot see who may bypass
+them, so the operator's file then carries
+[their attestation](hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
+
+**The credential** is the person's own for public GitHub: `GH_TOKEN`, else
+`GITHUB_TOKEN`, else what the recorded gh gives. It goes to
+`https://api.github.com` and nowhere else: a checkout on another host is
+refused before a credential is looked for, as is an installation record that
+gives github.com another address; a redirect is not followed, and certificate
+checks cannot be turned off. GitHub Enterprise is not supported.
+
+**The requests** go through the
+[governed transport](../GLOSSARY.md#governed-transport) the skills use,
+bundled from `plugin/shared/`. They count against the machine's shared budget,
+are recorded in its cost ledger as `harness/local-run`, and stop at a deadline
+of five seconds for finding a registry and five for verifying it. One
+repository with a short registry history costs about 17 requests.
+
+Some things are **not** proven:
+
+- **A target nobody named.** A repository the arguments describe only in words
+  (`acme/app` inside a longer sentence included), or that the agent finds by
+  itself while it works. The agent has the person's own credentials and can
+  reach whatever they can.
+- **Another tracker.** A configured tracker other than GitHub Issues refuses
+  the run, because nothing yet ties its namespace to a registry.
+- **A registry with checkpoints.** The operator's file has no place for the
+  key that signs them, so such a registry is refused.
+- **A repository that came from another owner.** Its new owner's registry has
+  no record of it. This is a
+  [known gap](hub/src/core/source-bindings/README.md#left-out) of the
+  verification itself.
+
+**From a skill**, `jig run --request` reads one request, one line on standard
+input:
+
+```json
+{"schema":"jig-local-request/v1","id":"r1","workflow":"do-item","args":["#12"],"cwd":"/home/a/app"}
+```
+
+`tool` may name the agent tool; without it the first installed one that can run
+skills does. The answer is one line on standard output, and everything the
+tool prints goes to standard error:
+
+```json
+{"schema":"jig-local-result/v1","id":"r1","ok":true,"tool":"claude-code","exitCode":0}
+{"schema":"jig-local-result/v1","id":"r1","ok":false,"code":"authority-unverified","reason":"..."}
+```
 
 ### Making a release
 

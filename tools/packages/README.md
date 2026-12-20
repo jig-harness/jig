@@ -118,7 +118,8 @@ mapping dropped passes every build and fails here.
 ## Inputs
 
 A bundle, a typecheck and a replay may read their own package's files and
-those of the workspace packages it declares as dependencies (and theirs),
+those of the workspace packages it declares as dependencies (and theirs)
+and the repository folders its `package.json` names in `bundledSources`,
 because the cache key and the input digest hold exactly those. A file inside
 those directories must be one git lists (tracked or untracked, not ignored)
 or one a package's declared `generate` task lists in its `generated/outputs.json`
@@ -141,6 +142,16 @@ closure. The replay reads the metafile of each test entry point, binding
 each replay suite to the file its test file imports. The replay's tests also
 run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
+
+`bundledSources` is the one declared exception to "only its own directory": a
+list of repository folders whose code the package bundles from its single
+source, where the skills load it too. The harness lists `plugin/shared`. A
+listed folder must exist, lie outside
+`packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
+which the cache policy check requires. The input digest, the typecheck and the
+replay hold those folders, and a change under one selects the package's
+evidence. A package that does not list a folder may not read it. Nothing in
+`plugin/` may name or import `packages/`.
 
 ## What the check does not cover
 
@@ -186,8 +197,9 @@ allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
 `node:process`, whose import would hand out a loader under another name; code
 reads the `process` global; `EXTRA_MODULES` names the one exception with its
-reason: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools), a
+reasons: `@jig/harness` may import `node:child_process`, because it starts the
+agent tools, and `node:async_hooks` and `bun:sqlite`, because its governed
+GitHub transport records each call's caller, budget and cost), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
@@ -239,6 +251,7 @@ still denies and records calls to bind a socket.
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
+| `harness/github-estate.ts`, `public-github.ts`                    | Test support: what public GitHub shows a local run.           |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
 

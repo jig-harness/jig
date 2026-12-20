@@ -1,0 +1,159 @@
+// Scope: proving that a repository is not managed by a hub before anything is
+// done to it with a person's own credentials (`OP-ID-11`, for `OP-WORK-09`).
+// The registry is found by discovery.ts and then verified exactly as the hub
+// verifies it: its branch protection, its whole record history and its signed
+// checkpoints. Every error and every doubt refuses, and so does a namespace
+// default, which this harness does not accept as a proof.
+import {
+  type ConfiguredRegistry,
+  createSourceBindings,
+  GitHubRefStore,
+  isRefusal,
+  type SourceBindings,
+} from "@jig/hub/source-bindings";
+import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
+import { now } from "../time.ts";
+import {
+  discoverRegistry,
+  readRepository,
+  type Repository,
+} from "./discovery.ts";
+import { GITHUB, type GitHub } from "./github.ts";
+import type { Remote } from "./remotes.ts";
+
+/** How long the reads of one repository may take, before its registry's own five seconds. */
+const DISCOVERY_MS = 5_000;
+
+const unverified = (where: string, problem: string): Refusal =>
+  refuse("authority-unverified", `${where}: ${problem}`);
+
+/** What a proof reads with. */
+export interface Admission {
+  readonly github: GitHub;
+  readonly registries: readonly ConfiguredRegistry[];
+  readonly nowMs?: () => number;
+}
+
+/** The verifiers of the registries met so far, each made once so it reads a history once. */
+class Verifiers {
+  readonly #made = new Map<string, SourceBindings>();
+  readonly #admission: Admission;
+
+  constructor(admission: Admission) {
+    this.#admission = admission;
+  }
+
+  of(registry: ConfiguredRegistry): SourceBindings {
+    const key = `${registry.repositoryId}\n${registry.location.branch}`;
+    const held = this.#made.get(key);
+    if (held !== undefined) return held;
+    const nowMs = this.#admission.nowMs ?? now;
+    const made = createSourceBindings({
+      store: new GitHubRefStore({
+        api: this.#admission.github.api,
+        registry,
+        nowMs,
+      }),
+      location: registry.location,
+      nowMs,
+    });
+    this.#made.set(key, made);
+    return made;
+  }
+}
+
+/** Why the registry does not prove `repository` unmanaged; nothing when it does. */
+async function recordProblem(
+  verifier: SourceBindings,
+  repository: Repository,
+  where: string,
+): Promise<Refusal | undefined> {
+  const binding = await verifier.verify({
+    kind: "repository",
+    forgeId: GITHUB,
+    ownerId: String(repository.ownerId),
+    repoId: String(repository.id),
+  });
+  if (isRefusal(binding)) return unverified(where, binding.reason);
+  if (binding.mode === "managed")
+    return unverified(
+      where,
+      "it is managed by a hub, so its work is the dispatcher's and not a local run's",
+    );
+  return binding.proof === "namespace-never-enrolled"
+    ? unverified(
+        where,
+        "only its owner's default (org-default.json) speaks for it, which a local run does not accept; its owner can write it a record of its own",
+      )
+    : undefined;
+}
+
+/** One repository proven unmanaged, with what it was forked from; or the refusal. */
+async function proven(
+  { owner, name }: Remote,
+  where: string,
+  { github, registries, nowMs = now }: Admission,
+  verifiers: Verifiers,
+): Promise<Outcome<Repository>> {
+  const deadlineAt = nowMs() + DISCOVERY_MS;
+  const { answer, found } = await readRepository(
+    github,
+    owner,
+    name,
+    deadlineAt,
+  );
+  if (found === undefined)
+    return unverified(
+      where,
+      `GitHub did not show it under that name${answer.ok ? "" : ` (${answer.reason})`}`,
+    );
+  const registry = await discoverRegistry(
+    github,
+    found,
+    registries,
+    deadlineAt,
+  );
+  if (!registry.ok) return unverified(where, registry.reason);
+  const problem =
+    registry.value === undefined
+      ? undefined
+      : await recordProblem(verifiers.of(registry.value), found, where);
+  return problem ?? ok(found);
+}
+
+const nameOf = ({ host, owner, name }: Remote): string =>
+  `${host}/${owner}/${name}`;
+
+/**
+ * Proves every repository unmanaged, and those that forks among them publish
+ * to; the first that cannot be is the refusal. `admit` finds the credential,
+ * and is asked only once every target is on the host it belongs to.
+ */
+export async function unmanagedProblem(
+  targets: readonly Remote[],
+  admit: () => Outcome<Admission>,
+): Promise<Refusal | undefined> {
+  const foreign = targets.find(({ host }) => host !== GITHUB);
+  if (foreign !== undefined)
+    return unverified(
+      nameOf(foreign),
+      `a local run is only admitted on ${GITHUB}, the one host a credential is bound to`,
+    );
+  const admission = admit();
+  if (!admission.ok) return admission;
+  const verifiers = new Verifiers(admission.value);
+  const left = new Map(
+    targets.map((target) => [nameOf(target).toLowerCase(), target]),
+  );
+  // A map is walked in the order it was filled, entries added on the way included.
+  for (const target of left.values()) {
+    const where = nameOf(target);
+    const read = await proven(target, where, admission.value, verifiers);
+    if (!read.ok) return read;
+    if (read.value.parent === undefined) continue;
+    const parent = { host: GITHUB, ...read.value.parent };
+    const key = nameOf(parent).toLowerCase();
+    if (!left.has(key)) left.set(key, parent);
+  }
+  return undefined;
+}

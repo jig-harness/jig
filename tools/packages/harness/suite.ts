@@ -23,7 +23,11 @@ import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
-import { TOOL_IDS, toolFor } from "../../../packages/harness/src/tools.ts";
+import {
+  TOOL_IDS,
+  type ToolId,
+  toolFor,
+} from "../../../packages/harness/src/tools.ts";
 import {
   buildName,
   lockedTool,
@@ -305,8 +309,21 @@ export function releaseWith(
   return dir;
 }
 
-/** The arguments that install `release` with the suite's agent as Claude Code. */
-export const installArgs = (suite: Suite, release: string): string[] => [
+/** What is installed beside the harness: the tools the suite's agent stands for, and the forge. */
+export interface InstalledWith {
+  readonly tools?: readonly ToolId[];
+  readonly forge?: string;
+}
+
+/** The arguments that install `release` with the suite's agent as each tool. */
+export const installArgs = (
+  suite: Suite,
+  release: string,
+  {
+    tools = ["codex"],
+    forge = `${FORGE_HOST}=${suite.forge.apiBase}`,
+  }: InstalledWith = {},
+): string[] => [
   "install",
   "--release",
   release,
@@ -314,10 +331,12 @@ export const installArgs = (suite: Suite, release: string): string[] => [
   join(release, "release.pub"),
   "--git",
   suite.git,
-  "--tool",
-  `codex=${suite.pluginRoot},${suite.agent}`,
+  ...tools.flatMap((id) => [
+    "--tool",
+    `${id}=${suite.pluginRoot},${suite.agent}`,
+  ]),
   "--forge",
-  `${FORGE_HOST}=${suite.forge.apiBase}`,
+  forge,
 ];
 
 /** A clean home, and what is installed in it. */
@@ -343,11 +362,12 @@ export async function installInto(
   suite: Suite,
   name: string,
   release: string = suite.release,
+  installedWith: InstalledWith = {},
 ): Promise<Home & { readonly ran: Ran }> {
   const home = newHome(suite, name);
   const ran = await runProgram(
     join(release, buildName()),
-    installArgs(suite, release),
+    installArgs(suite, release, installedWith),
     { cwd: suite.checkout, env: homeEnv(suite, home.home) },
   );
   return { ...home, ran };

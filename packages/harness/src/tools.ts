@@ -1,6 +1,7 @@
 // Scope: the agent tools the harness starts: for each, the arguments of a
-// work order, the variables that carry its own account, which models it runs,
-// whether managed work may start it, and how it reports the tokens it used.
+// work order and of a skill, the variables that carry its own account, which
+// models it runs, whether managed work may start it, and how it reports the
+// tokens it used.
 // A tool is added here and nowhere else.
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
@@ -22,6 +23,14 @@ interface OrderLaunch {
   readonly pluginRoot: string;
 }
 
+/** A skill's launch, with the person at the terminal or without. */
+interface SkillLaunch {
+  readonly skill: string;
+  readonly args: readonly string[];
+  readonly pluginRoot: string;
+  readonly interactive: boolean;
+}
+
 interface Tool {
   readonly provider: string;
   /** The whole name of a model this tool runs. */
@@ -31,6 +40,8 @@ interface Tool {
   /** Whether managed work may be started on this tool in this release. */
   readonly managed: boolean;
   readonly order: (launch: OrderLaunch) => readonly string[];
+  /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
+  readonly skill?: (launch: SkillLaunch) => readonly string[];
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -129,6 +140,12 @@ const TABLE = {
       "--add-dir",
       launch.outputDir,
     ],
+    skill: ({ skill, args, pluginRoot, interactive }) => [
+      ...(interactive ? [] : ["-p"]),
+      "--plugin-dir",
+      pluginRoot,
+      [`/${skill}`, ...args].join(" "),
+    ],
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -154,6 +171,8 @@ const TABLE = {
       "OPENAI_BASE_URL",
     ],
     managed: true,
+    // No `skill`: Codex takes no plugin folder for one run, so it could
+    // follow another installed copy of the skill, or none.
     // No configuration and no rule of the host applies. Codex reads a
     // checkout's own configuration only when the host's says it is trusted,
     // so without the host's the checkout's does not apply either. An MCP

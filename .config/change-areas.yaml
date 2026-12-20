@@ -762,7 +762,7 @@ areas:
     category: library
     paths: ["packages/harness/**"]
     workspace: ["packages/harness"]
-    impliedBy: [package-protocol, packages-shared]
+    impliedBy: [package-protocol, package-hub, plugin-shared, packages-shared]
     deployTier: none
     validation:
       profile: area

@@ -48,6 +48,7 @@
         "jig": "./src/main.ts",
       },
       "dependencies": {
+        "@jig/hub": "workspace:*",
         "@jig/protocol": "workspace:*",
       },
     },
