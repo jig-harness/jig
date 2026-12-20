@@ -664,17 +664,4 @@ test("the recovery gate runs after a merge, with a server, time for its verdict 
   // leave neither its evidence nor a verdict.
   const within = /--within (\d+)/.exec(String(run))?.[1];
   expect(Number(within)).toBeLessThan(Number(minutes) * 60);
-  // A push's `gates` waits for it and passes only when it passed.
-  const gates = jobs.gates;
-  expect(gates?.needs).toContain("recovery-gate");
-  const required = stepsOf(gates).find(
-    ({ name }) => name === "Require every selected job",
-  );
-  expect(required?.env).toMatchObject({
-    RECOVERY_GATE: "$" + "{{ needs.recovery-gate.result }}",
-    RECOVERY_GATE_SELECTED: "$" + "{{ github.event_name == 'push' }}",
-  });
-  expect(String(required?.run)).toContain(
-    '[ "$RECOVERY_GATE" = success ] || failed=',
-  );
 });

@@ -18,7 +18,6 @@ import {
   openOnExhaustedFailure,
   raiseProbeFloor,
   recoverRecord,
-  resumeStopped,
   settleProbe,
 } from "./breaker.ts";
 import type { BreakerRegistry, KeyRegistration } from "./breaker-registry.ts";
@@ -891,11 +890,6 @@ export async function runProbe(
   return ok(withReconciliation(report.value, reconciliation));
 }
 
-/**
- * Settle a probe's result on the breaker under the permit it was sent with. A
- * claim that is no longer the current one, in this coordinator's fence, changes
- * nothing.
- */
 export async function settleOnBreaker(
   deps: GovernedDependencies,
   request: Pick<ProbeRequest, "key" | "currentFence">,
@@ -961,7 +955,6 @@ type SchedulerFailureCode =
   | "deadline-passed"
   | "store-unavailable";
 
-/** What a decision on one key needs. It sends nothing. */
 type KeyDependencies = Pick<
   GovernedDependencies,
   "clock" | "registry" | "store"
@@ -1030,17 +1023,5 @@ export async function recoverKey(
       recoveryEpoch,
     );
     return { next, answer: { advanced: next !== null } };
-  });
-}
-
-/** Let a new process check a key that an earlier one stopped checking. */
-export async function resumeStoppedKey(
-  deps: KeyDependencies,
-  key: string,
-  deadline?: Deadline,
-): Promise<Outcome<{ resumed: boolean }, SchedulerFailureCode>> {
-  return transactKey(deps, key, deadline, (current, registration) => {
-    const next = resumeStopped(current, registration, momentOf(deps.clock));
-    return { next, answer: { resumed: next !== null } };
   });
 }

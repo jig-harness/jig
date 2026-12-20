@@ -3,14 +3,18 @@
 // appended to the independent recovery log, then committed. A coordinator that
 // is paused or fenced, a damaged record and a record of another registration
 // all answer that the store is unavailable, so nothing is sent on a guess.
-import { type BreakerRecord, initialRecord } from "../core/breaker.ts";
+import {
+  type BreakerRecord,
+  initialRecord,
+  resumeStopped,
+} from "../core/breaker.ts";
 import type {
   BreakerRegistry,
   KeyRegistration,
 } from "../core/breaker-registry.ts";
 import type { BreakerStore, StoreFailureCode } from "../core/breaker-store.ts";
 import type { HubClock } from "../core/clock.ts";
-import { recoverKey, resumeStoppedKey } from "../core/governed-call.ts";
+import { recoverKey } from "../core/governed-call.ts";
 import { failed, ok, type Outcome } from "../core/outcome.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GrantBlock } from "./window-budget.ts";
@@ -118,12 +122,20 @@ export function createRecoveredBreakerStore(
   const store = storedRecords(options);
   const moved = new Map<string, Promise<boolean>>();
 
+  /** Let this process check a key that an earlier one stopped checking. */
+  const resume = (key: string) =>
+    store.transact(key, (current) => {
+      const registration = registry.get(key);
+      const moment = { nowMs: clock.wallMs(), sample: () => clock.sample() };
+      const next = registration && resumeStopped(current, registration, moment);
+      return { next: next ?? null, answer: next !== null };
+    });
+
   async function move(key: string): Promise<boolean> {
     const deps = { clock, registry, store };
     const { recoveryEpoch } = storage.fence;
     const done =
-      (await recoverKey(deps, key, recoveryEpoch)).ok &&
-      (await resumeStoppedKey(deps, key)).ok;
+      (await recoverKey(deps, key, recoveryEpoch)).ok && (await resume(key)).ok;
     if (!done) moved.delete(key);
     return done;
   }
