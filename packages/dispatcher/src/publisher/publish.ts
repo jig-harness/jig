@@ -58,7 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { type PublisherSettings, tokenFileOf, tokenUse } from "./settings.ts";
+import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { pushEffect, savedApproval } from "./recovery.ts";
 import {
@@ -145,21 +145,18 @@ export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
   /** The token of the repository's owner, and no other owner's. */
-  const tokenOf = (repo: string) => tokenUse.of(tokenFileOf(settings, repo));
-  const places = (repo: string) => {
-    const token = tokenOf(repo);
-    return {
-      git: gitRepository(
-        repositoryDirectory(directory, repo),
-        repo,
-        settings,
-        token,
-      ),
-      forge: githubForge(settings.forge.api, repo, token),
-      threads: githubThreads(settings.forge.api, repo, token),
-      tracker: githubTracker(settings.forge.api, repo, token),
-    };
-  };
+  const tokenOf = (repo: string) => tokenUse.for(settings, repo);
+  const places = (repo: string, token = tokenOf(repo)) => ({
+    git: gitRepository(
+      repositoryDirectory(directory, repo),
+      repo,
+      settings,
+      token,
+    ),
+    forge: githubForge(settings.forge.api, repo, token),
+    threads: githubThreads(settings.forge.api, repo, token),
+    tracker: githubTracker(settings.forge.api, repo, token),
+  });
   const allowed = ({ repo, forge }: Prepared) =>
     settings.repositories.includes(repo) &&
     forge.api === settings.forge.api &&
@@ -1026,7 +1023,7 @@ export function createPublisher(options: PublisherOptions) {
             publication,
             pause,
             effects,
-            token: { lasts: () => tokenOf(request.claim.repo).lasts() },
+            token: tokenOf(request.claim.repo),
           },
           request,
         ),

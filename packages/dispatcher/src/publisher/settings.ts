@@ -232,6 +232,11 @@ export const tokenUse = {
     Object.assign(() => readToken(path), {
       lasts: () => void readToken(path, LAST_USE_MS),
     }),
+  /** The token of a repository's owner, its file found when first used. */
+  for: (settings: PublisherSettings, repo: string) =>
+    Object.assign(() => tokenUse.of(tokenFileOf(settings, repo))(), {
+      lasts: () => tokenUse.of(tokenFileOf(settings, repo)).lasts(),
+    }),
   /** A token is renewed at any moment, and its file costs no request. */
   pace: (error: unknown): "steady" | "growing" =>
     error instanceof SettingsProblem ? "steady" : "growing",
