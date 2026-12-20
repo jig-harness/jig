@@ -211,6 +211,34 @@ async function alsoReached(
 const nameOf = ({ host, owner, name }: Remote): string =>
   `${host}/${owner}/${name}`;
 
+/** One target proven, with its place in `evidence`; the repositories it leads to, or the refusal. A repository is read once, however many numbers name pull requests of it. */
+async function proveOne(
+  target: Remote,
+  admission: Admission,
+  verifiers: Verifiers,
+  evidence: Map<string, Proof>,
+): Promise<Outcome<readonly Remote[]>> {
+  const where = nameOf(target);
+  const known = evidence.get(where.toLowerCase());
+  const read =
+    known === undefined
+      ? await proven(target, where, admission, verifiers)
+      : ok(known);
+  if (!read.ok) return read;
+  const more = await alsoReached(target, read.value, admission);
+  if (!more.ok) return more;
+  const [head] = target.pull === undefined ? [] : more.value;
+  const heads =
+    head === undefined
+      ? read.value.heads
+      : [...(read.value.heads ?? []), `${target.pull}>${nameOf(head)}`];
+  evidence.set(where.toLowerCase(), {
+    ...read.value,
+    ...(heads === undefined ? {} : { heads }),
+  });
+  return more;
+}
+
 /**
  * Proves every repository unmanaged, and those that forks among them publish
  * to; the first that cannot be is the refusal. `admit` finds the credential,
@@ -239,29 +267,9 @@ export async function provenTargets(
   const evidence = new Map<string, Proof>();
   // A map is walked in the order it was filled, entries added on the way included.
   for (const target of left.values()) {
-    const where = nameOf(target);
-    // A repository is read and proven once, however many numbers name pull requests of it.
-    const known = evidence.get(where.toLowerCase());
-    const read =
-      known === undefined
-        ? await proven(target, where, admission.value, verifiers)
-        : ok(known);
-    if (!read.ok) return read;
-    const more = await alsoReached(target, read.value, admission.value);
-    if (!more.ok) return more;
-    const [head] = target.pull === undefined ? [] : more.value;
-    evidence.set(where.toLowerCase(), {
-      ...read.value,
-      ...(head === undefined
-        ? {}
-        : {
-            heads: [
-              ...(read.value.heads ?? []),
-              `${target.pull}>${nameOf(head)}`,
-            ],
-          }),
-    });
-    for (const next of more.value) {
+    const step = await proveOne(target, admission.value, verifiers, evidence);
+    if (!step.ok) return step;
+    for (const next of step.value) {
       const key = `${nameOf(next)}#/`.toLowerCase();
       if (!left.has(key)) left.set(key, next);
     }
