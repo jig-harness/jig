@@ -2,38 +2,29 @@
 // governed source read and offer it to the one enrolled host. Every reason not
 // to offer it is refused by name, and nothing is recorded then.
 import type { HubClock } from "../core/clock.ts";
-import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import {
-  type GithubReader,
-  type GithubRepository,
-  issueTarget,
-  type RefreshResult,
-  type SourceRefresher,
-  type SourceScope,
-} from "../intake/index.ts";
+import type { GithubRepository, RefreshResult } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import {
-  type ExclusiveTarget,
-  type RecoveredHubStorage,
-  trackerPartition,
-} from "../storage/index.ts";
-import { canonicalJson } from "../storage/records.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
-
-/** The governed access to the configured GitHub repositories. */
-export interface IssueSource {
-  readonly forgeId: string;
-  readonly repositories: readonly GithubRepository[];
-  readonly scope: SourceScope;
-  readonly refresher: Pick<SourceRefresher, "refresh">;
-  readonly reader: Pick<GithubReader, "base">;
-}
+import {
+  grantedHosts,
+  HOLD_LABEL,
+  type InTurn,
+  type IssueSource,
+  issueWork,
+  pickupTerms,
+  repoName,
+  repositorySubject,
+} from "./issue-offers.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
   readonly clock: Pick<HubClock, "wallMs">;
   readonly random: (size: number) => Buffer;
-  readonly source?: IssueSource;
+  readonly source?: IssueSource | undefined;
+  /** One command at a time, and none beside an offer the evaluator records: the
+   * read of a second one for the same issue would end the first one's offer. */
+  readonly inTurn: InTurn;
 }
 
 export interface IssueName {
@@ -42,10 +33,6 @@ export interface IssueName {
   readonly number: string;
 }
 
-/** The label a person puts on an issue that nothing may start. */
-const HOLD_LABEL = "jig:hold";
-/** An offer waits this long for the host, which asks at least every 30 s. */
-const OFFER_MS = 600_000;
 /** The command line stops waiting after 30 s. */
 const READ_MS = 20_000;
 /** A delivery can overtake the read that the offer rests on. */
@@ -95,10 +82,7 @@ function onlyHost(
   repo: string,
   nowMs: number,
 ): StoredEnrollment {
-  const [host, ...others] = enrollments.filter(
-    ({ role, status, grantExpiresAtMs }) =>
-      role === "dispatcher" && status === "active" && grantExpiresAtMs > nowMs,
-  );
+  const [host, ...others] = grantedHosts(enrollments, nowMs);
   if (!host) throw new RefusedCommand("no-host", "no host is enrolled");
   if (others.length > 0)
     throw new RefusedCommand(
@@ -118,20 +102,16 @@ async function boundRepository(
   repo: string,
 ): Promise<{ source: IssueSource; repository: GithubRepository }> {
   const repository = source?.repositories.find(
-    ({ owner, name }) => `${owner}/${name}`.toLowerCase() === repo,
+    (configured) => repoName(configured) === repo,
   );
   if (!source || !repository)
     throw new RefusedCommand(
       "not-bound",
       "the configuration does not name this repository",
     );
-  const subject: SourceSubject = {
-    kind: "repository",
-    forgeId: source.forgeId,
-    ownerId: repository.ownerId,
-    repoId: repository.repositoryId,
-  };
-  const answer = await source.scope.check(subject);
+  const answer = await source.scope.check(
+    repositorySubject(source, repository),
+  );
   if (answer.kind === "outside")
     throw new RefusedCommand(
       "not-bound",
@@ -146,7 +126,7 @@ async function boundRepository(
 }
 
 export function createDispatch(options: DispatchOptions) {
-  const { storage, clock, random } = options;
+  const { storage, clock, random, inTurn } = options;
 
   /** What the Hub knows of the issue after the read, if it may start. */
   function startable(partition: string, target: string) {
@@ -165,26 +145,14 @@ export function createDispatch(options: DispatchOptions) {
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
-    const { forgeId } = source;
-    const { repositoryId } = repository;
     const host = onlyHost(storage.enrollments(), repo, clock.wallMs());
-    const partition = trackerPartition(forgeId);
-    const target = issueTarget(repositoryId, number);
-    const exclusive: ExclusiveTarget = {
-      kind: "tracker-assignment",
-      sourceInstanceId: forgeId,
-      workspaceId: repositoryId,
-      itemId: number,
-    };
-    const work = {
-      workId: `issue:${forgeId}:${repositoryId}:${number}`,
-      target: canonicalJson([partition, target]),
-      targets: [exclusive],
-    };
+    const issue = issueWork(source.forgeId, repository.repositoryId, number);
+    const { partition, target } = issue.source;
+    const { workId } = issue.work;
     /** Reading the issue again would end an offer or an attempt that rests on
      * it, so each read comes right after this check. */
     function checkFree() {
-      const free = storage.offerObstacle(work);
+      const free = storage.offerObstacle(issue.work);
       if (!free.ok) throw refused(free.code);
     }
 
@@ -197,23 +165,18 @@ export function createDispatch(options: DispatchOptions) {
       checkRead(await source.refresher.refresh({ partition, target }, signal));
       const { title, watermark } = startable(partition, target);
       const offerId = random(16).toString("hex");
-      const offered = await storage.offerWork({
-        ...work,
-        offerId,
-        evidenceRevision: watermark,
-        inputs: [{ partition, target, watermark }],
-        hostId: host.hostId,
-        boot: host.boot,
-        grantRevision: host.grantRevision,
-        repo,
-        actionKind: "pickup",
-        offered: { targetKind: "pickup", itemId: number, baseSha: base.value },
-        lifetimeMs: OFFER_MS,
-        publishTo: { sourceInstanceId: forgeId, repositoryId },
-      });
+      const offered = await storage.offerWork(
+        pickupTerms(issue, host, {
+          offerId,
+          watermark,
+          repo,
+          number,
+          baseSha: base.value,
+        }),
+      );
       if (offered.ok)
         return {
-          workId: work.workId,
+          workId,
           offerId,
           hostId: host.hostId,
           title,
@@ -224,14 +187,7 @@ export function createDispatch(options: DispatchOptions) {
     }
   }
 
-  let last: Promise<unknown> = Promise.resolve();
-  /** One command at a time: the read of a second one for the same issue would
-   * end the offer the first one has just made. */
-  return function dispatch(issue: IssueName) {
-    const turn = last.then(() => offer(issue));
-    last = turn.catch(() => undefined);
-    return turn;
-  };
+  return (issue: IssueName) => inTurn(() => offer(issue));
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;
