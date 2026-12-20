@@ -1,5 +1,6 @@
 // Scope: the page's own files on their way to a browser: built with the app,
 // loaded by the Hub and passed on by the front, each unchanged.
+import { Glob } from "bun";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +54,16 @@ test("the page names only files that come with it", () => {
   ].map(([, name]) => name ?? "");
   expect(named).toContain("manrope.ttf");
   expect(named.filter((name) => !served.includes(name))).toEqual([]);
+});
+
+test("the one stylesheet holds every part it is written in", () => {
+  const styles = readFileSync(join(out, "styles.css"), "utf8");
+  expect(styles).not.toContain("@import");
+  const src = join(root, "packages/app/src");
+  for (const file of new Glob("*.css").scanSync(src))
+    expect(styles).toContain(
+      readFileSync(join(src, file), "utf8").replace(/^@import .*;\n/gm, ""),
+    );
 });
 
 test("the Hub and the front hand a browser every file unchanged", async () => {

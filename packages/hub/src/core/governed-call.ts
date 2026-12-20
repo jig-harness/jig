@@ -955,10 +955,7 @@ type SchedulerFailureCode =
   | "deadline-passed"
   | "store-unavailable";
 
-type KeyDependencies = Pick<
-  GovernedDependencies,
-  "clock" | "registry" | "store"
->;
+type KeyDependencies = Omit<GovernedDependencies, "budget" | "trust">;
 
 async function transactKey<Answer>(
   deps: KeyDependencies,
