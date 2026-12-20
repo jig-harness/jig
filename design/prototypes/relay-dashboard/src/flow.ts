@@ -47,6 +47,8 @@ export const labels: Record<Phase, string> = {
 };
 export type Entry = {
   phase: Phase;
+  /** The evidence state to restore if a request is withdrawn before it starts. */
+  beforeRequest?: Phase;
   by?: string;
   auto?: boolean;
   running?: boolean;
@@ -121,7 +123,7 @@ function lastPosition(b: Board, id: number) {
 function recheck(b: Board, id: number) {
   for (const n of siblings(id)) {
     const e = b[n];
-    if (canRequest(e.phase)) b[n] = { ...e, phase: "recheck" };
+    if (canRequest(e.phase)) b[n] = { ...e, phase: "recheck", running: true };
     if (id === 90 && e.dependency)
       b[n] = { ...e, dependency: false, running: e.phase === "enabled" };
   }
@@ -149,6 +151,7 @@ function request(board: Board, id: number, acknowledged: boolean): Entry {
       : "unknown";
   return {
     ...e,
+    beforeRequest: e.phase,
     phase,
     by: you,
     running: true,
@@ -157,16 +160,26 @@ function request(board: Board, id: number, acknowledged: boolean): Entry {
 }
 function cancel(e: Entry, id: number): Entry {
   if (!automatic(e)) return e;
-  const waiting =
-    e.phase === "enabled" || !proof.some((r) => r.issue === id) || e.moved;
-  const phase = waiting ? "waiting" : e.protected ? "protected" : "unchecked";
-  return { ...e, phase, auto: false, by: undefined, running: false };
+  const original = pulls.find((r) => r.issue === id);
+  const phase = e.moved
+    ? "waiting"
+    : (e.beforeRequest ?? (original ? initialPhase(original) : "waiting"));
+  return {
+    ...e,
+    phase,
+    beforeRequest: undefined,
+    auto: false,
+    by: undefined,
+    running: false,
+  };
 }
 function result(board: Board, id: number, event: Signal): Entry {
   const e = board[id];
   switch (event) {
     case "pass":
     case "fail":
+      if (e.phase === "recheck" && event === "pass")
+        return { ...e, phase: "protected", running: false, protected: true };
       if (e.phase === "checking")
         return {
           ...e,
@@ -179,7 +192,7 @@ function result(board: Board, id: number, event: Signal): Entry {
         return { ...e, phase: "merged", running: false };
       break;
     case "clear":
-      if (e.phase === "enabled" && !e.dependency && id !== 46)
+      if (e.phase === "enabled" && !e.dependency)
         return {
           ...e,
           phase: "queued",
@@ -209,7 +222,9 @@ function transition(board: Board, id: number, event: Signal): Entry {
     case "cancel":
       return cancel(e, id);
     case "lift":
-      return e.phase === "hold" ? { ...e, phase: "waiting" } : e;
+      return e.phase === "hold"
+        ? { ...e, phase: "waiting", dependency: false }
+        : e;
     default:
       return result(board, id, event);
   }

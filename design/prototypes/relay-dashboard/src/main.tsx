@@ -27,7 +27,7 @@ import Inbox, { useInbox, resetAnswers } from "./Inbox";
 import Health from "./Health";
 
 import { Demo, useDemo } from "./Demo";
-import { canRequest, labels } from "./flow";
+import { labels } from "./flow";
 import { head, MergeControl } from "./MergeControl";
 function RecordEvidence({ page, row }: { page: string; row: WorkItem }) {
   const { board, scene } = useDemo();
@@ -45,15 +45,17 @@ function RecordEvidence({ page, row }: { page: string; row: WorkItem }) {
         </p>
       )}
       <p>
-        {hasDiff(row)
-          ? "Revision " +
-            (entry ? head(row, entry) : row.revision) +
-            " · +" +
-            row.plus +
-            " −" +
-            row.minus +
-            " lines"
-          : ""}
+        {entry?.moved
+          ? "Revision " + head(row, entry) + " · diff pending fresh evidence"
+          : hasDiff(row)
+            ? "Revision " +
+              (entry ? head(row, entry) : row.revision) +
+              " · +" +
+              row.plus +
+              " −" +
+              row.minus +
+              " lines"
+            : ""}
       </p>
     </>
   );
@@ -138,8 +140,8 @@ function App({ provider, end }: { provider: Provider; end: () => void }) {
   const [order, setOrder] = useState(ready.map((x) => x.issue));
   const { open, status } = useInbox(scope);
   const { board, scene } = useDemo();
-  const count = visible(ready, scope).filter((r) =>
-    canRequest(board[r.issue].phase),
+  const count = visible(ready, scope).filter(
+    (r) => board[r.issue].phase === "ready",
   ).length;
   const { page, selected } = view;
   useEffect(() => {

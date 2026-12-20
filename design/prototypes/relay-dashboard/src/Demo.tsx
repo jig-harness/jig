@@ -48,7 +48,9 @@ function Clock({ entry, id }: { entry: Entry; id: number }) {
           ? "github"
           : entry.phase === "enabled"
             ? "clear"
-            : undefined;
+            : entry.phase === "recheck"
+              ? "pass"
+              : undefined;
     if (!signal) return;
     const timer = setTimeout(
       () => send(id, signal),
@@ -85,6 +87,7 @@ export function Demo({ children }: { children: ReactNode }) {
     function load() {
       if (!params().has("state")) return;
       const s = sample();
+      if (s === scene) return;
       setScene(s);
       set(start(s));
       if (params().has("phone"))
@@ -150,6 +153,11 @@ export function Picker() {
             if (s === "run") return send(83, "run");
             if (s === "approval") return send(90, "run");
             if (s === "fail" && checking) return send(83, "fail");
+            if (s === scene) {
+              set(start(s));
+              announce(scenes[s]);
+              return;
+            }
             location.hash =
               (["overview", "offline", "empty"].includes(s)
                 ? "merge"

@@ -103,8 +103,7 @@ export default function Picker({
     setActive(null);
     button.current?.focus({ preventScroll: true });
     const next = options[i]?.value;
-    if (next !== undefined && next !== value)
-      onChange({ target: { value: next } });
+    if (next !== undefined) onChange({ target: { value: next } });
   }
 
   function typeahead(e: KeyboardEvent<HTMLButtonElement>, current: number) {

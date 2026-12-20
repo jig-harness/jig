@@ -139,7 +139,7 @@ export function Account({ provider }: { provider: Provider }) {
                   <ShieldCheck />
                   Sample permissions
                 </dt>
-                <dd>View work and answer requests</dd>
+                <dd>View work, answer requests and submit simulated merges</dd>
                 <dt>
                   <Layers3 />
                   Scope

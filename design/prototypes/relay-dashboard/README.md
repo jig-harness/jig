@@ -70,7 +70,7 @@ sign-ins use fictional identities. This demo embeds its data and provides
 no access control.
 
 - **Session and access** shows the viewer’s identity. The accounts listed on Work rows belong to agents.
-- **Personal accounts** simulates adding an account and checking its availability. No provider receives a request.
+- **Personal accounts** simulates adding, reconnecting and removing AI accounts. No provider receives a request.
 - **Repositories** lets you search by owner and name. Open a repository to preview pausing new pickups for yourself. Existing work continues. Removing a repository from your list preserves its pickup setting and access. Use **Undo** or restore it from **Removed**. Sign-out or reload resets these changes.
 
 On Work, filter by **studio** to see a repository without priorities or change
@@ -142,7 +142,7 @@ Append the fragment to `dist/index.html`. Relay uses the issue number on Merge a
 | `#merge/83?state=changed` | Changed · Nothing merged. The commit changed from b3af109 to d71c06a. Review the new commit. | Merge when ready · Off |
 | `#merge/83?state=queue` | Checking · An agent is checking b3af109. If it passes, it merges automatically. Switched on by Kit. · One at a time into main | Merge when ready · On |
 | `#merge/88?state=queue` | In line · Switched on by Maya Chen. Waiting for the previous merge. An agent will check this commit next. | Merge when ready · On |
-| `#merge/88?state=merged` | Checking again · The main branch changed. Waiting for fresh checks. | None on this protected change |
+| `#merge/88?state=merged` | Checking again · The main branch changed. Waiting for fresh checks. The list still says Auto-merge on while this detail names the recheck. | None on this protected change |
 | `#merge/92` | Report stale · Pine last reported 32 minutes ago. Wait for a new report. | None |
 | `#merge?state=empty` | Nothing to merge · No pull requests are ready. Follow their progress in Work. | Work |
 | `#merge?state=offline` | Can’t reach the Hub. Last update on 18 Dec 2026 at 14:05 UTC. Merge controls are off. | Disabled |

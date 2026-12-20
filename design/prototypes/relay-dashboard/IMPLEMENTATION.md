@@ -28,9 +28,12 @@ when available, its scope and whether coverage is complete.
    before matching, counting or offering commands.
 2. Stage all pages of one `viewer.snapshot` under that scope. Publish them
    together. Start `viewer.changes` with the first page’s feed cursor.
-   If a change arrives in parts, keep the old cursor, check batch identity
-   and sequence, suspend commands and publish only the complete revision.
-   Discard mismatched parts. Reload on reset or cursor expiry.
+   If a change arrives in parts, request each next `partIndex` with the last
+   committed cursor and the same `batchId`, verify `batchTotal` and contiguous
+   `batchPart` values, suspend commands and publish only the complete revision
+   with its final non-null cursor. Discard mismatched parts and resume from the
+   last committed cursor; reload when the batch is incomplete, inconsistent,
+   reset or expired.
 3. On sign-out, account change, narrower grants or expiry, clear the screen,
    pending confirmations, search results, local secrets and cached rows.
    Cancel requests and discard late replies from the previous scope.

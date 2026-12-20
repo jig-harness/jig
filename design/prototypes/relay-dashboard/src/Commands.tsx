@@ -84,7 +84,16 @@ function moveRow(action: Direction, preview: Preview) {
     target.index !== current
   ) {
     // Preview the selected record without activating a link or resetting page scroll.
-    history.replaceState(history.state, "", row.hash);
+    try {
+      const query = location.hash.split("?")[1];
+      history.replaceState(
+        history.state,
+        "",
+        row.hash + (query ? "?" + query : ""),
+      );
+    } catch {
+      // Local-file previews can reject History updates; selection still works.
+    }
     preview(route(row.hash));
     detail?.scrollTo(0, 0);
   }

@@ -343,7 +343,7 @@ function MergeList({
           </div>
           {initial.map((r, i) => {
             const active = row.issue === r.issue;
-            const riskMax = Math.max(...initial.map((x) => x.churn));
+            const riskMax = Math.max(1, ...initial.map((x) => x.churn));
             return (
               <div
                 className={"mg-row mg-item" + (active ? " mg-on" : "")}
@@ -547,6 +547,7 @@ export default function Merge({
     .sort(rank);
   const inScope = (r: WorkItem) => scope === "All" || r.host === scope;
   const sorted = all.filter(inScope);
+  const verified = sorted.filter((r) => board[r.issue].phase === "ready");
   // Reserve the original slots while results arrive. Re-rank on the next visit.
   const initial = proof
     .filter((r) => inScope(r) && canRequest(snapshot[r.issue].phase))
@@ -581,7 +582,7 @@ export default function Merge({
       <div className="mg-top">
         <div>
           <h1>
-            Ready to merge <span>{sorted.length}</span>
+            Ready to merge <span>{verified.length}</span>
           </h1>
           <p className="mg-lead">
             Choose a pull request to see what would change.
