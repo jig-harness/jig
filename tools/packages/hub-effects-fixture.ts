@@ -27,7 +27,10 @@ import {
   effectLedger,
   type Observation,
 } from "../../packages/dispatcher/src/effects/ledger.ts";
-import { linuxRuntime } from "../../packages/dispatcher/src/effects/runtime.ts";
+import {
+  linuxRuntime,
+  type Runtime,
+} from "../../packages/dispatcher/src/effects/runtime.ts";
 import {
   createHubClient,
   type HostSigner,
@@ -54,7 +57,7 @@ export const PATCH = `sha256:${"4".repeat(64)}`;
 const NEW_HEAD = "5".repeat(40);
 const digest = (digit: string) => `sha256:${digit.repeat(64)}`;
 
-export const launch: Effect = {
+export const launch = {
   effectKind: "launch",
   target: {
     workflow: "pickup",
@@ -62,7 +65,12 @@ export const launch: Effect = {
     workspaceDigest: digest("1"),
     bindingAuthorityGeneration: 1,
   },
-};
+} as const satisfies Effect;
+/** A launch whose agent the harness runs in an isolation. */
+export const isolated = {
+  ...launch,
+  target: { ...launch.target, model: "claude-sonnet-5-5" },
+} as const satisfies Effect;
 export const push = {
   effectKind: "git.push",
   target: {
@@ -136,24 +144,57 @@ export function destination(directory: string) {
   };
 }
 
-/** The stand-in for the host's machine: what Linux tells of its boot. */
+/** The stand-in for the host's machine: what Linux tells of its boot and of
+ * the service this process runs in. It starts outside any service. */
 export function machine(directory: string) {
-  const at = (name: string) => join(directory, "machine", name);
+  const at = (...names: string[]) => join(directory, "machine", ...names);
+  const write = (name: string, text: string | number) =>
+    writeFileSync(at(name), `${text}\n`);
   function start(boot: string, id = "m".repeat(32)) {
-    mkdirSync(join(directory, "machine"), { recursive: true });
-    writeFileSync(at("id"), `${id}\n`);
-    writeFileSync(at("boot"), `${boot}\n`);
+    mkdirSync(at("groups"), { recursive: true });
+    write("id", id);
+    write("boot", boot);
   }
   if (!existsSync(at("id"))) start("boot-1");
+  const invocation = existsSync(at("invocation"))
+    ? readFileSync(at("invocation"), "utf8").trim()
+    : undefined;
   return {
     start,
-    runtime: linuxRuntime({ machine: at("id"), boot: at("boot") }),
+    at,
+    /** A run of a service, with the processes in its group and one below. */
+    service(
+      run: string,
+      {
+        name = "/jig.service",
+        main = [process.pid],
+        below = [] as number[],
+      } = {},
+    ) {
+      mkdirSync(at("groups", name, "below"), { recursive: true });
+      write("invocation", run);
+      write("group", `0::${name}`);
+      write("groups/cgroup.controllers", "");
+      write(`groups${name}/cgroup.procs`, main.join("\n"));
+      write(`groups${name}/below/cgroup.procs`, below.join("\n"));
+    },
+    runtime: linuxRuntime(
+      {
+        machine: at("id"),
+        boot: at("boot"),
+        group: at("group"),
+        groups: at("groups"),
+      },
+      { pid: process.pid, invocation },
+    ),
   };
 }
 
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
   readonly observe?: (effect: EffectTry) => Observation;
+  /** The machine itself, instead of its stand-in. */
+  readonly runtime?: Runtime;
 }
 
 /** The ledger of the host whose enrollment lies in `directory`. */
@@ -161,7 +202,11 @@ export function openLedger(
   directory: string,
   instanceId: string,
   now: () => number,
-  { wrap = (hub) => hub, observe = () => undefined }: LedgerParts = {},
+  {
+    wrap = (hub) => hub,
+    observe = () => undefined,
+    runtime = machine(directory).runtime,
+  }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
   const { hostId } = enrollment;
@@ -188,7 +233,7 @@ export function openLedger(
     }),
     now,
     observe: async (effect) => observe(effect),
-    runtime: machine(directory).runtime,
+    runtime,
   });
   return {
     ...ledger,
@@ -206,6 +251,7 @@ export async function claimed(
   enrollment: Enrollment,
   nowMs: number,
   workId = "work-1",
+  ref: string = branch.ref,
 ): Promise<AttemptLease> {
   const store = hub.hub;
   const ok = (result: { readonly ok: boolean }) =>
@@ -240,7 +286,10 @@ export async function claimed(
       evaluation: 1,
       remaining: 1,
       expiresAtMs: nowMs + 60_000,
-      targets: [branch, { ...assignment, itemId: workId }],
+      targets: [
+        { ...branch, ref },
+        { ...assignment, itemId: workId },
+      ],
       inputs: [input],
     }),
   );

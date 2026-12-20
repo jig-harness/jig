@@ -31,7 +31,7 @@ async function resolve(operations: Administration, input: Input) {
     );
   if (effectKind === "launch")
     throw new InvalidCommand(
-      "only its host can prove that a launch ended: restart the host's machine, and its dispatcher settles the launch",
+      "only its host can prove that a launch ended: restart the dispatcher's service there, or the host's machine if the launch stays held, and the dispatcher settles it",
     );
   const decided = {
     reservationId,
