@@ -58,6 +58,21 @@ function skippedText(
   );
 }
 
+function sourceText(
+  work: WorkItem,
+  ended: ReturnType<typeof sourceEnd>,
+): string[] {
+  if (work.baseChanged)
+    return [
+      ended === "merged"
+        ? "Merged into a different base than the attempt recorded."
+        : "The pull request targets a different base than the attempt recorded.",
+    ];
+  return ended && (work.item.kind === "issue" || !work.settled)
+    ? [ENDED[ended]]
+    : [];
+}
+
 /** Why the work is where it is, for a person. */
 function reasonOf(
   work: WorkItem,
@@ -69,8 +84,10 @@ function reasonOf(
   const idle = attempt?.terminal !== null;
   const ended = sourceEnd(item);
   const isSettled = work.settled !== undefined;
+  const baseRefusal =
+    idle && offeredUntilMs === undefined && order?.baseRefusal;
   return [
-    ...(ended && (item.kind === "issue" || !isSettled) ? [ENDED[ended]] : []),
+    ...sourceText(work, ended),
     ...settledText(work),
     ...controlText(work, nowMs),
     ...attemptText(work, nowMs, hostVisible),
@@ -79,6 +96,7 @@ function reasonOf(
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
     ...skippedText(work, visibleHostIds),
     ...repairText(work),
+    ...(baseRefusal ? [baseRefusal] : []),
     ...(idle &&
     !isSettled &&
     item.kind === "issue" &&
@@ -147,7 +165,9 @@ function facts(item: SourceItemView): Partial<Row> {
 /** What a pull request's row says about merging it. */
 function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   const { item } = work;
-  const target = mergeTargetOf(item, repoId, item.evidenceRevision);
+  const target = work.baseChanged
+    ? undefined
+    : mergeTargetOf(item, repoId, item.evidenceRevision);
   const readiness = readinessOf(work, nowMs);
   return {
     ...(target ? { mergeTarget: target } : {}),

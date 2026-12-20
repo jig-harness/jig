@@ -11,7 +11,11 @@ import { first, type Queries, readQuery } from "./connection.ts";
 import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
-import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import {
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+} from "./publication.ts";
 import { settlePull, unsettledMerge } from "./pull-settlement.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
@@ -23,6 +27,14 @@ import type {
 
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
+
+const generationOf = (db: Queries) =>
+  Number(
+    first<{ generation: bigint }>(
+      db,
+      sql`SELECT generation FROM instance_root WHERE singleton=1`,
+    )?.generation ?? 0,
+  );
 
 export function recordPullReadiness(
   db: Queries,
@@ -38,11 +50,17 @@ export function recordPullReadiness(
   const read = reads[0];
   if (!pullReadiness || read?.kind !== "forge") return;
   const pull = read.observation;
+  const sameBase = matchesOpeningBase(
+    db,
+    { partition, item: target },
+    pull.approvalEvidence?.baseRef,
+  );
   const { observedAtMs, headSha, baseSha } = pull;
   const row = readRow(db, partition, target);
   const history = row?.families[APPROVAL_FAMILY];
   const comparison = row?.families.comparison;
   const complete =
+    sameBase &&
     coverage === "complete" &&
     Boolean(headSha && baseSha) &&
     history?.coverage === "complete" &&
@@ -62,6 +80,7 @@ export function recordPullReadiness(
     binding: target,
     occurredAtMs: observedAtMs,
     body: {
+      authorityGeneration: generationOf(db),
       evidenceRevision: decidingRevision(db, partition),
       expiresAtMs,
       facts: pullReadiness,
@@ -70,6 +89,9 @@ export function recordPullReadiness(
       verdict,
     },
   });
+  // Keep the changed comparison so a merge wish can end even if the pull
+  // is later retargeted back. Only a merge into the recorded base can settle.
+  if (!sameBase) return withholdPullReadiness(db, { partition, target });
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   const ref = { partition, item: target };
@@ -119,6 +141,7 @@ function recordedVerdict(
   const { verdict, expiresAtMs } = event.body;
   if (
     !isCurrent ||
+    event.body.authorityGeneration !== generationOf(db) ||
     item.readinessExpiresAtMs !== expiresAtMs ||
     !verdict ||
     typeof verdict !== "object"
@@ -127,7 +150,7 @@ function recordedVerdict(
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
-    ...filesOf(event.body.facts, item),
+    ...fileFacts(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -138,24 +161,25 @@ function recordedVerdict(
   };
 }
 
-function filesOf(
+function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "files"> {
+): Pick<PullJudgment, "changedFiles" | "files"> {
   const facts = value as PullReadinessFacts | undefined;
-  const policy = facts?.policy?.dashboardMerge;
+  const policy = facts?.policy;
   const changed = facts?.changedFiles;
   if (
-    !policy ||
     !changed ||
     changed.headSha !== item.headSha ||
     changed.baseSha !== item.baseSha ||
-    !Array.isArray(changed.paths) ||
-    !Array.isArray(policy.protectedGlobs) ||
-    typeof policy.checkRequired !== "boolean"
+    !Array.isArray(changed.paths)
   )
     return {};
-  return { files: { ...policy, paths: changed.paths } };
+  const dashboard = policy?.dashboardMerge;
+  return {
+    changedFiles: changed,
+    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+  };
 }
 
 /** The first read after `since` that saw another head or base branch, or a hold

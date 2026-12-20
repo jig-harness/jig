@@ -7,6 +7,7 @@ import { type SkippedRunner, skippedRunners } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
+  matchesOpeningBase,
   openedPulls,
   type PublicationWithApproval,
   publicationOf,
@@ -45,6 +46,7 @@ export interface WorkItem {
   readonly changedAtMs: number;
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
+    readonly baseRefusal?: string;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
@@ -56,6 +58,7 @@ export interface WorkItem {
     readonly hostId: string;
     readonly skipped: readonly SkippedRunner[];
   };
+  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
   /** The newest pull request that an attempt opened, once it has ended: this
@@ -182,14 +185,17 @@ export function workItemOperations(db: Queries, now: () => number) {
       target: string;
       evidence_rev: bigint;
       remaining: bigint;
+      base_refusal: string | null;
     }>(
       db,
-      sql`SELECT target,evidence_rev,remaining FROM work_order WHERE p='work' AND work_id=${workId}`,
+      sql`SELECT target,evidence_rev,remaining,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
+        ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
@@ -231,12 +237,17 @@ export function workItemOperations(db: Queries, now: () => number) {
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
+    const baseChanged =
+      item.kind === "pull" &&
+      item.approval &&
+      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(baseChanged ? { baseChanged: true as const } : {}),
       ...(settled ? { settled } : {}),
       ...(repair
         ? { repair: { rounds: repair.rounds, decision: repair.decision } }

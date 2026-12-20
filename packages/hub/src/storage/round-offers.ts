@@ -59,7 +59,8 @@ function decide(tx: Queries, terms: RoundTerms, nowMs: number): Decision {
   if (isOffered(tx, workId, nowMs)) return refuse("already-offered");
   const { partition, item } = state.ref;
   const { round } = state.decision;
-  const { repo, prNumber, branch, headSha, baseSha, checks, task } = round;
+  const { repo, prNumber, branch, headSha, baseSha, baseBranch, checks, task } =
+    round;
   const [, sourceInstanceId = "", repositoryId = ""] = workId.split(":");
   const target = {
     kind: "branch",
@@ -114,6 +115,7 @@ function decide(tx: Queries, terms: RoundTerms, nowMs: number): Decision {
       branch,
       headSha,
       baseSha,
+      ...(baseBranch === undefined ? {} : { baseBranch }),
       ...(task === "ci.repair" ? { failedCheckCount: checks.length } : {}),
     },
     evidenceRevision,

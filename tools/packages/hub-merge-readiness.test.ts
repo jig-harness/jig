@@ -50,17 +50,24 @@ const threads = (resolved: readonly boolean[] = [], next?: string) => ({
   totalCount: resolved.length + (next ? 1 : 0),
 });
 
-const pull = (more: Record<string, unknown> = {}) =>
-  pullData({
+const pull = ({
+  baseRef = { target: { oid: BASE } },
+  ...more
+}: {
+  baseRef?: { target: { oid: string } } | null;
+  [key: string]: unknown;
+} = {}) => ({
+  ...pullData({
     reviewDecision: null,
     reviewThreads: threads(),
     mergeable: "MERGEABLE",
     headRef: {
       target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
     },
-    baseRef: { target: { oid: BASE } },
     ...more,
-  });
+  }),
+  baseRef,
+});
 
 function check(conclusion = "SUCCESS", databaseId = 12) {
   return {
@@ -80,26 +87,43 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
   };
 }
 
-function answer(pullRequest: unknown, configuredPolicy = policy): Response {
+function answer(
+  pullRequest: ReturnType<typeof pull> | null,
+  configuredPolicy: string | null = policy,
+  errors?: readonly object[],
+): Response {
   return Response.json({
+    ...(errors ? { errors } : {}),
     data: {
       repository: {
         databaseId: Number(repository.repositoryId),
         owner: { databaseId: Number(repository.ownerId) },
         nameWithOwner: slug,
-        policy: {
-          __typename: "Blob",
-          oid: "c".repeat(40),
-          text: configuredPolicy,
-          isTruncated: false,
+        pullRequest: pullRequest && {
+          ...pullRequest,
+          baseRef: pullRequest.baseRef && {
+            target: {
+              oid: pullRequest.baseRef.target.oid,
+              file:
+                configuredPolicy === null
+                  ? null
+                  : {
+                      object: {
+                        __typename: "Blob",
+                        oid: "c".repeat(40),
+                        text: configuredPolicy,
+                        isTruncated: false,
+                      },
+                    },
+            },
+          },
         },
-        pullRequest,
       },
     },
   });
 }
 
-async function setup() {
+async function setup(compareFiles = false) {
   const database = await recoveryDatabase("hub", ["directory", "work"]);
   const recovery = {
     log: database.use(openPostgresRecoveryLog(database.login("writer"))),
@@ -122,6 +146,20 @@ async function setup() {
   const clock = { ...governed.clock, wallMs: scratch.clock.now };
   let reply: Reply = () => answer(pull());
   let requests = 0;
+  let compareAnswer = {
+    base_commit: { sha: BASE },
+    merge_base_commit: { sha: BASE },
+    files: [
+      {
+        filename: "src/widget.ts",
+        previous_filename: ".github/widget.ts",
+        status: "renamed",
+        additions: 2,
+        deletions: 1,
+      },
+    ],
+  };
+  let comparison = () => answer(pull());
   const transport = createGraphqlTransport({
     source: "github",
     key: TRACKER,
@@ -129,11 +167,18 @@ async function setup() {
     requestId: () => uniqueRequestId("readiness-http"),
     clock,
     budget: governed.budget,
-    async fetch(_url, init) {
+    async fetch(url, init) {
       expect(new Headers(init.headers).get("authorization")).toBe(
         "Bearer fake-read-only",
       );
+      if (init.method === "GET") {
+        expect(url).toBe(
+          `https://api.github.com/repos/sample/widgets/compare/${BASE}...${HEAD}?per_page=1`,
+        );
+        return Response.json(compareAnswer);
+      }
       const { variables, query } = JSON.parse(String(init.body));
+      if (query.includes("query JigPullComparison")) return comparison();
       expect(query).toContain("query JigPullReadiness");
       for (const required of [
         "statusCheckRollup",
@@ -142,7 +187,7 @@ async function setup() {
         "reviewDecision",
         "headRefOid",
         "baseRefOid",
-        "HEAD:.config/jig.yaml",
+        'file(path: ".config/jig.yaml")',
       ])
         expect(query).toContain(required);
       requests += 1;
@@ -157,6 +202,7 @@ async function setup() {
     transport: transport.send,
     key: TRACKER,
     requestId: () => uniqueRequestId("readiness"),
+    comparisonFiles: compareFiles,
     tracksReadiness: (repo, number) =>
       hub.hub.tracksPullReadiness(repo, number),
   });
@@ -213,6 +259,15 @@ async function setup() {
     row,
     get requests() {
       return requests;
+    },
+    files: () =>
+      hub.hub.workItem(workId, [repository.repositoryId])?.pullJudgment
+        ?.changedFiles,
+    setFiles: (files: typeof compareAnswer.files) => {
+      compareAnswer = { ...compareAnswer, files };
+    },
+    setComparison: (next: typeof comparison) => {
+      comparison = next;
     },
     setReply: (next: Reply) => {
       reply = next;
@@ -277,6 +332,22 @@ test.skipIf(!postgresAddress)(
       mergeTarget: { headSha: NEXT_HEAD },
       ciStatus: "queued",
     });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a base branch without a policy file is read whole",
+  async () => {
+    await using run = await setup();
+    const path = ["repository", "pullRequest", "baseRef", "target", "file"];
+    const unanswered = (type: string) => () =>
+      answer(pull(), null, [{ type, path }]);
+    // GitHub reports a path that the commit does not hold as an error.
+    run.setReply(unanswered("NOT_FOUND"));
+    await establishReady(run);
+    run.setReply(unanswered("FORBIDDEN"));
+    await run.read();
+    expect(run.row()?.mergeReadiness).not.toBe("ready");
   },
 );
 
@@ -495,5 +566,44 @@ test.skipIf(!postgresAddress)(
       mergeReadiness: "blocked",
       blockerKinds: ["hold"],
     });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "readiness keeps a complete pinned comparison including previous paths",
+  async () => {
+    await using run = await setup(true);
+    await establishReady(run);
+    expect(run.files()).toMatchObject({
+      headSha: HEAD,
+      baseSha: BASE,
+      paths: ["src/widget.ts", ".github/widget.ts"],
+      files: [
+        {
+          path: "src/widget.ts",
+          previousPath: ".github/widget.ts",
+          additions: 2,
+          deletions: 1,
+        },
+      ],
+    });
+    run.setFiles(
+      Array.from({ length: 300 }, (_, i) => ({
+        filename: `src/${i}.ts`,
+        previous_filename: `old/${i}.ts`,
+        status: "renamed",
+        additions: 0,
+        deletions: 0,
+      })),
+    );
+    await run.read();
+    expect(run.files()).toBeUndefined();
+    run.setFiles([]);
+    run.setComparison(() =>
+      answer(pull({ baseRef: { target: { oid: NEXT_HEAD } } })),
+    );
+    await run.read();
+    expect(run.files()).toBeUndefined();
+    expect(run.row()?.mergeReadiness).toBe("checking");
   },
 );

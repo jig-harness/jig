@@ -73,7 +73,7 @@ const review = (threads: Threads, more: Record<string, unknown> = {}) => ({
   headRef: {
     target: { oid: HEAD, statusCheckRollup: { contexts: list([]) } },
   },
-  baseRef: { target: { oid: BASE } },
+  baseRef: { target: { oid: BASE, file: null } },
   ...more,
 });
 
@@ -178,7 +178,6 @@ async function pullOnHub() {
             databaseId: REPO_ID,
             nameWithOwner: REPO,
             owner: { databaseId: OWNER_ID },
-            policy: null,
             pullRequest: pullData(review(threads, more)),
           },
         }),
