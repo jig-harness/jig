@@ -1,104 +1,73 @@
 // Scope: the Inbox. Questions a person owes an answer stay apart from answers
 // sent from this page and from items that are settled at their source.
-import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
+import type {
+  ViewerDecision,
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
+import { icon, type IconName } from "./icons.ts";
 import {
-  h,
-  link,
-  notice,
-  replaceWithFocus,
-  sourceLink,
-  timestamp,
-  words,
-} from "./dom.ts";
+  cardHead,
+  type Entry,
+  entryRow,
+  evidence,
+  optionField,
+  type Origin,
+  originOf,
+  stageText,
+  titleOf,
+} from "./inbox-card.ts";
 import type { LiveState } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { stable } from "./stable.ts";
 import { answerable, orderedOptions } from "./structured-answer.ts";
-
-type Entry = { item: ViewerInboxItem; status?: string };
-type Option = ViewerDecision["framing"]["call"]["options"][number];
+import { hostText } from "./work-detail.ts";
 
 const PENDING =
-  "The station has not reported what it did. This shows only that GitHub has the answer.";
+  "Waiting for the station to report what it did. This shows only that GitHub has the answer.";
 
-function titleOf({ decision, summary }: ViewerInboxItem): string {
-  return decision?.framing.call.question ?? summary;
-}
+type Group = {
+  readonly title: string;
+  readonly sign: IconName;
+  readonly entries: readonly Entry[];
+  /** What the group says when it has nothing, if it stands even then. */
+  readonly empty?: string;
+  /** Whether the Hub reports such items, so that none of them means zero. */
+  readonly known?: boolean;
+};
 
-function entryRow(entry: Entry, selected: string | undefined): HTMLElement {
-  const { item, status } = entry;
-  const title = link(
-    titleOf(item),
-    relayHref("inbox", item.inboxId),
-    "record-title",
+/** Work that waits for a decision while the Hub sends no question for it. */
+export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
+  const known = new Set(
+    [...(view?.inbox.values() ?? [])]
+      .filter(({ category }) => category === "needs-decision")
+      .map(({ workId }) => workId),
   );
-  title.dataset.focus = item.inboxId;
-  const chosen = item.inboxId === selected;
-  if (chosen) title.setAttribute("aria-current", "true");
-  return h(
-    "li",
-    `work-row inbox-row${chosen ? " selected" : ""}`,
-    h(
-      "div",
-      "row-main",
-      h(
-        "div",
-        "record-identity",
-        h("span", "mono", item.repoId),
-        h("span", "", words(item.decision?.framing.class ?? item.category)),
-      ),
-      title,
-    ),
-    h(
-      "div",
-      "row-host",
-      status && h("span", "tag", status),
-      h("div", "muted", timestamp(item.createdAtMs)),
-    ),
+  return [...(view?.rows.values() ?? [])].filter(
+    ({ workId, blockerKinds }) =>
+      blockerKinds?.includes("human-decision") && !known.has(workId),
   );
 }
 
-function optionField(
-  option: Option,
-  recommended: boolean,
-  choose: () => void,
-): HTMLElement {
-  const input = h("input");
-  input.type = "radio";
-  input.name = "relay-answer";
-  input.value = option.id;
-  input.addEventListener("change", choose);
-  return h(
-    "label",
-    "answer-option",
-    input,
-    h(
-      "span",
-      "",
-      h("strong", "", option.name),
-      recommended && h("span", "tag ready", "Recommended"),
-      h("span", "", option.summary),
-      option.pay.length > 0 &&
-        h("span", "muted", `Costs: ${option.pay.join(" · ")}`),
-      option.obligation && h("span", "muted", option.obligation),
-      option.reversible === false && h("span", "bad", "Cannot be undone"),
-    ),
+function unaskedLine([first, ...more]: readonly ViewerRowUpdate[]) {
+  if (!first) return [];
+  const open = link(
+    more.length ? "Open the first in Work" : "Open it in Work",
+    relayHref("work", first.workId),
   );
-}
-
-function context(decision: ViewerDecision): HTMLElement[] {
-  const { call, steps, alreadyDone } = decision.framing;
+  open.dataset.focus = "unasked";
   return [
-    h("p", "", call.why),
-    ...(alreadyDone ? [h("p", "muted", "Done so far: ", alreadyDone)] : []),
-    ...(steps.length
-      ? [
-          h("h3", "", "Needed whichever you choose"),
-          h("ul", "", ...steps.map((step) => h("li", "", step))),
-        ]
-      : []),
+    h(
+      "p",
+      "inbox-unasked",
+      more.length
+        ? `${more.length + 1} items in Work wait for a person, and the Hub sends no question for them. `
+        : `“${first.title ?? first.workId}” waits for a person, and the Hub sends no question for it. `,
+      open,
+    ),
   ];
 }
 
@@ -109,9 +78,18 @@ export class InboxView {
   readonly #send: SendPanel;
   #state: LiveState;
   #item: ViewerInboxItem | undefined;
+  /** The question that stands open without a choice, kept while it is here so
+   * that an answer's receipt is not replaced by the next question. */
+  #first: string | undefined;
+  /** The Hub has sent something for the Inbox. One that sends no questions at
+   * all leaves it as empty as one without an open question. */
+  #asks = false;
+  readonly #top = h("div", "detail-top");
+  readonly #back = link("← All decisions", relayHref("inbox"), "detail-back");
+  readonly #stage = h("span", "");
+  readonly #origin = h("div", "inbox-origin");
   #optionId: string | undefined;
   #note = h("input");
-  #listKey = "";
   #cardKey = "";
 
   constructor(state: LiveState, writes: PersonalWrites) {
@@ -121,131 +99,167 @@ export class InboxView {
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Question");
+    this.#back.dataset.focus = "close-detail";
   }
 
-  update(state: LiveState, selected: string | undefined): void {
+  update(
+    state: LiveState,
+    selected: string | undefined,
+    opensFirst = false,
+  ): void {
     this.#state = state;
     const cards = [...(state.view?.inbox.values() ?? [])].sort(
       (a, b) => a.createdAtMs - b.createdAtMs,
     );
-    const open = cards.filter((item) => !this.#writes.answered(item));
+    this.#asks ||= cards.length > 0;
+    const open = cards
+      .filter((item) => !this.#writes.answered(item))
+      .map((item): Entry => ({ item, stage: "Open" }));
     // A question asked again or reworded takes its card back from the old answer.
-    const asked = new Set(open.map(({ inboxId }) => inboxId));
-    const answers = this.#writes
+    const asked = new Set(open.map(({ item }) => item.inboxId));
+    const outcomes = this.#writes
       .answers()
-      .filter(({ item }) => !asked.has(item.inboxId));
+      .filter(({ item }) => !asked.has(item.inboxId))
+      .map(
+        ({ item, outcome }): Entry => ({
+          item,
+          stage: outcome.state === "sent" ? "Answered" : "Outcome unknown",
+        }),
+      );
+    const decision = ({ item }: Entry) => item.category === "needs-decision";
+    const questions = open.filter(decision);
+    const actions = open.filter((entry) => !decision(entry));
+    const entries = [...outcomes, ...questions, ...actions];
+    const find = (inboxId: string | undefined) =>
+      entries.find(({ item }) => item.inboxId === inboxId);
+    if (!find(this.#first))
+      this.#first = (questions[0] ?? actions[0])?.item.inboxId;
+    const shown = selected ?? (opensFirst ? this.#first : undefined);
     this.#renderList(
       [
-        [
-          "Needs your answer",
-          open.filter(({ category }) => category === "needs-decision"),
-        ],
-        [
-          "Answered here",
-          answers.map(({ item, outcome }) => ({
-            item,
-            status: outcome.state === "sent" ? "Sent" : "Outcome unknown",
-          })),
-        ],
-        [
-          "Settled elsewhere",
-          open.filter(({ category }) => category !== "needs-decision"),
-        ],
+        {
+          title: "Needs your answer",
+          sign: "question",
+          entries: questions,
+          known: this.#asks,
+          empty: this.#asks
+            ? "No open requests in this view."
+            : "Unknown. The Hub has sent no question, and does not say whether one is open.",
+        },
+        { title: "Needs your action", sign: "warning", entries: actions },
+        {
+          title: "Recent outcomes",
+          sign: "clock",
+          entries: outcomes,
+          empty: "Answers you send from this page appear here.",
+        },
       ],
-      selected,
+      shown,
     );
-    const answered = answers.find(({ item }) => item.inboxId === selected);
-    const card =
-      answered?.item ?? cards.find(({ inboxId }) => inboxId === selected);
-    this.#renderCard(card, selected);
+    this.#renderCard(find(shown), shown, selected !== undefined);
   }
 
   dispose(): void {
     this.#send.cancel();
   }
 
-  #renderList(
-    groups: [string, (ViewerInboxItem | Entry)[]][],
-    selected: string | undefined,
-  ): void {
-    const entries = groups.map(([title, items]): [string, Entry[]] => [
-      title,
-      items.map((item) => ("item" in item ? item : { item })),
-    ]);
-    const key = JSON.stringify([
-      this.#state.view === undefined,
-      selected,
-      entries,
-    ]);
-    if (key === this.#listKey) return;
-    this.#listKey = key;
-    if (!this.#state.view) {
-      replaceWithFocus(this.root, notice("Waiting for the Hub feed."));
+  #originOf({ workId }: ViewerInboxItem): Origin {
+    const row = this.#state.view?.rows.get(workId);
+    return { row, host: row && hostText(row, this.#state) };
+  }
+
+  #renderList(groups: readonly Group[], shown: string | undefined): void {
+    const { view, now } = this.#state;
+    if (!view) {
+      paint(this.root, [notice("Waiting for the Hub feed.")]);
       return;
     }
-    const sections = entries.flatMap(([title, items], index) =>
-      items.length || index === 0
-        ? [
+    paint(
+      this.root,
+      groups
+        .filter(({ entries, empty }) => entries.length || empty)
+        .map(({ title, sign, entries, empty, known = true }, index) =>
+          h(
+            "section",
+            "",
             h(
-              "section",
-              "merge-group",
-              h("h2", "", `${title} · ${items.length}`),
-              items.length
-                ? h(
-                    "ul",
-                    "work-rows",
-                    ...items.map((entry) => entryRow(entry, selected)),
-                  )
-                : notice("No question is waiting for you."),
+              "h2",
+              "eyebrow inbox-group",
+              icon(sign, 15),
+              known ? `${title} · ${entries.length}` : title,
             ),
-          ]
-        : [],
+            entries.length
+              ? h(
+                  "ul",
+                  "inbox-rows",
+                  ...entries.map((entry) =>
+                    entryRow(entry, this.#originOf(entry.item), {
+                      opened: entry.item.inboxId === shown,
+                      now,
+                    }),
+                  ),
+                )
+              : h("p", "muted", empty),
+            ...(index ? [] : unaskedLine(unasked(view))),
+          ),
+        ),
     );
-    replaceWithFocus(this.root, ...sections);
   }
 
   #renderCard(
-    item: ViewerInboxItem | undefined,
-    selected: string | undefined,
+    entry: Entry | undefined,
+    shown: string | undefined,
+    chosen: boolean,
   ): void {
-    const key = JSON.stringify([selected, item && stable(item)]);
+    const item = entry?.item;
+    const key = JSON.stringify([shown, item && stable(item)]);
     if (key !== this.#cardKey) {
       const reframed =
         item !== undefined && item.inboxId === this.#item?.inboxId;
       this.#cardKey = key;
       this.#item = item;
       this.#optionId = undefined;
-      this.detail.hidden = selected === undefined;
+      this.detail.hidden = shown === undefined;
       replaceWithFocus(this.detail, ...this.#card(item, reframed));
+    }
+    paint(this.#top, chosen ? [this.#back] : []);
+    if (item) {
+      paint(this.#stage, [stageText(entry.stage)]);
+      paint(this.#origin, originOf(item, this.#originOf(item)));
     }
     this.#offer();
   }
 
   #card(item: ViewerInboxItem | undefined, reframed: boolean): HTMLElement[] {
-    const close = link("Close", relayHref("inbox"), "button subtle");
-    close.dataset.focus = "close-detail";
-    const top = h("div", "detail-top", close);
+    const top = this.#top;
     if (!item)
       return [top, notice("This question is no longer in your Inbox.")];
-    const row = this.#state.view?.rows.get(item.workId);
-    const intro = h(
-      "div",
-      "detail-intro",
-      h("p", "mono", `${item.repoId} · ${words(item.category)}`),
-      h("h2", "", titleOf(item)),
-      item.summary !== titleOf(item) && h("p", "", item.summary),
-      h(
-        "p",
-        "",
-        link("Open work", relayHref("work", item.workId), "inline-link"),
-        row?.url && sourceLink("Open source", row.url),
-      ),
-      h("p", "muted", "Asked ", timestamp(item.createdAtMs)),
-      reframed && notice("The question changed. Choose again."),
-    );
+    const title = titleOf(item);
+    const why = item.decision?.framing.call.why;
     const read = answerable(item);
-    if ("fault" in read) return [top, intro, notice(read.fault)];
-    return [top, intro, this.#form(read.decision), this.#send.root];
+    return [
+      top,
+      h("div", "inbox-line", cardHead(item), this.#stage),
+      h("h2", "", title),
+      ...[why, item.summary]
+        .filter((text) => text && text !== title)
+        .map((text) => h("p", "muted", text)),
+      ...(reframed ? [notice("The question changed. Choose again.")] : []),
+      this.#origin,
+      evidence(item),
+      ...("fault" in read
+        ? [notice(read.fault)]
+        : [
+            this.#form(read.decision),
+            this.#send.root,
+            h(
+              "p",
+              "muted inbox-note",
+              icon("checked", 16),
+              "You answer as yourself. Nothing is sent until you confirm it.",
+            ),
+          ]),
+    ];
   }
 
   #form(decision: ViewerDecision): HTMLElement {
@@ -260,13 +274,16 @@ export class InboxView {
     this.#note.type = "text";
     this.#note.maxLength = 500;
     this.#note.addEventListener("input", () => this.#offer());
+    const { steps } = decision.framing;
     return h(
       "div",
-      "detail-section",
-      ...context(decision),
+      "answer-form",
+      steps.length > 0 && h("h3", "", "Needed whichever you choose"),
+      steps.length > 0 &&
+        h("ul", "", ...steps.map((step) => h("li", "", step))),
       h(
         "fieldset",
-        "facet-group",
+        "",
         h("legend", "", "Your answer"),
         ...choices,
         h("label", "facet-field", "Note (optional, public)", this.#note),
