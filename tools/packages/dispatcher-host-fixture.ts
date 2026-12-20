@@ -276,7 +276,12 @@ export async function openExecutionHost(suite: Suite, name: string) {
       0,
       "systemd-run",
     );
-    return { event: eventIn(output) };
+    return {
+      event: eventIn(output),
+      /** Kill the dispatcher alone. The rest is left to systemd. */
+      kill: () =>
+        userManager("kill", "--kill-whom=main", "--signal=KILL", unit),
+    };
   }
 
   /** Start the dispatcher. Its events are read from its output file. */

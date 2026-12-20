@@ -25,7 +25,7 @@ export const FOLLOWUP_RUNS = {
   },
   manual: {
     meaning:
-      "A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`marker.ts claim`): the run writes its own outcome onto it (`marker.ts done`).",
+      "A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`followup marker claim`): the run writes its own outcome onto it (`followup marker done`).",
   },
 } as const satisfies Readonly<Record<string, FollowupValue>>;
 
@@ -46,11 +46,11 @@ export const FOLLOWUP_OUTCOMES = {
   manual: {
     running: {
       meaning:
-        "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it.",
+        "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`followup marker failed`) until a person marks it done or deletes it.",
     },
     done: {
       meaning:
-        "A person's run finished its last act (`marker.ts done`): the follow-up is finished.",
+        "A person's run finished its last act (`followup marker done`): the follow-up is finished.",
     },
   },
 } as const satisfies Readonly<

@@ -28,5 +28,5 @@ release: minor
   checks before each start, refuses managed Codex orders and advertises no
   owner duty without a typed output contract; Windows and other
   platforms without that walk refuse managed reads. No release of the harness
-  is published yet and no skill starts it, so Jig runs as before.
+  is published yet.
   **Consumer action:** none.

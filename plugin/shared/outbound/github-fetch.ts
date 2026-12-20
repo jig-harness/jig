@@ -584,7 +584,14 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     sending: Sending,
   ): Promise<OutboundFailure | null> {
     if (sending.publishes == null) return null;
-    const refusal = await publicationRefusal(sending.publishes);
+    const { signal, deadlineAt } = sending.call;
+    const refusal = await publicationRefusal({
+      ...sending.publishes,
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(Math.max(0, Math.ceil(deadlineAt - now()))),
+      ]),
+    });
     return refusal === null
       ? null
       : outboundFailure("unauthorized", refusal.reason);

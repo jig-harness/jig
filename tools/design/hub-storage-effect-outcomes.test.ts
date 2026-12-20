@@ -4,6 +4,7 @@ import {
   accepted,
   assignment,
   branch,
+  grant,
   unchanged,
 } from "./hub-storage-fixture.ts";
 import {
@@ -51,6 +52,19 @@ const second = { reservation: "c".repeat(32), invocation: "d".repeat(32) };
 
 type Hub = Awaited<ReturnType<typeof open>>;
 type Consume = Awaited<ReturnType<typeof reserveLaunch>>;
+
+/** The same host after a restart, as its grant then names it. */
+async function restarted(hub: Hub, consume: Consume): Promise<Consume> {
+  const revision = consume.grantRevision + 1;
+  const boot = `boot-${revision}`;
+  const subject = consume.hostId;
+  const revised = { ...grant, subject, revision, incarnation: boot };
+  expect(await hub.recordDirectoryGrant(revised)).toEqual(accepted);
+  expect(
+    await hub.applyDirectoryGrant({ subject, revision, destination: "work" }),
+  ).toEqual(accepted);
+  return { ...consume, boot, grantRevision: revision };
+}
 
 const keyed = (consume: Consume, key: string) => ({
   ...consume,
@@ -268,35 +282,55 @@ test("a reservation that expired unconsumed holds its target no longer", async (
   expect(hub.effectStatus(reservationId)?.state).toBe("abandoned");
 });
 
-test("a fence settles only the launch whose runtime handle it names", async () => {
+test("a fence settles only the launch it names, and only from a later incarnation that saw it", async () => {
   using f = recoveryFixture();
   using hub = await open(f);
   const consume = await reserveLaunch(hub);
   expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
-  const fence = (handle: string) =>
+  const { boot, invocationId } = consume;
+  const fence = (changed: object = {}) =>
     ({
       resolution: "confirmed-absent",
       absenceEvidence: {
         kind: "runtime-fence",
-        previousIncarnation: consume.boot,
-        currentIncarnation: consume.boot,
+        previousIncarnation: boot,
+        currentIncarnation: "boot-2",
         workerRunId: "run",
-        runtimeHandleId: `cgroup:${handle}`,
+        runtimeHandleId: `unit:1:${invocationId}`,
         fenceKind: "cgroup-exited",
         observedProcesses: 0,
         terminalExitObservedAtMs: 201,
         checkedAtMs: 202,
+        ...changed,
       },
     }) as const;
-  expect(
-    await hub.settleEffect(keyed(consume, "f0"), fence(second.invocation)),
-  ).toEqual(unproven);
+  // The incarnation that launched cannot fence its own launch.
+  for (const currentIncarnation of [boot, "boot-2"])
+    expect(
+      await hub.settleEffect(
+        keyed(consume, `own-${currentIncarnation}`),
+        fence({ currentIncarnation }),
+      ),
+    ).toEqual(unproven);
+  const later = await restarted(hub, consume);
+  expect(later.boot).toBe("boot-2");
+  for (const [key, wrong] of Object.entries({
+    handle: { runtimeHandleId: `unit:1:${second.invocation}` },
+    earlier: { previousIncarnation: "boot-0" },
+    reporter: { currentIncarnation: "boot-3" },
+  }))
+    expect(await hub.settleEffect(keyed(later, key), fence(wrong))).toEqual(
+      unproven,
+    );
   expect(hub.effectStatus(reservationId)?.exclusivityHeld).toBe(true);
+  expect(await hub.settleEffect(keyed(later, "f1"), fence())).toEqual({
+    ...accepted,
+    state: "confirmed-absent",
+  });
+  // The attempt stays the earlier incarnation's: the later one starts
+  // nothing in it.
   expect(
-    await hub.settleEffect(keyed(consume, "f1"), fence(consume.invocationId)),
-  ).toEqual({ ...accepted, state: "confirmed-absent" });
-  expect(
-    await reserve(hub, consume, {
+    await reserve(hub, later, {
       effectKind: "launch",
       target: {
         workflow: "pickup",
@@ -305,7 +339,7 @@ test("a fence settles only the launch whose runtime handle it names", async () =
         bindingAuthorityGeneration: 1,
       },
     }),
-  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  ).toMatchObject({ ok: false, code: "lease-lost" });
 });
 
 test("an attempt has one launch under way, whichever targets it holds", async () => {
@@ -455,12 +489,13 @@ test("an escalated launch leaves only by the fence of its own worker, and by no 
     state: "escalated",
     exclusivityHeld: true,
   });
+  const later = await restarted(hub, consume);
   const fence = {
     resolution: "confirmed-absent",
     absenceEvidence: {
       kind: "runtime-fence",
       previousIncarnation: consume.boot,
-      currentIncarnation: consume.boot,
+      currentIncarnation: later.boot,
       workerRunId: "run",
       runtimeHandleId: `boot:1:${invocationId}`,
       fenceKind: "cgroup-exited",
@@ -469,14 +504,15 @@ test("an escalated launch leaves only by the fence of its own worker, and by no 
       checkedAtMs: 203,
     },
   } as const;
-  expect(await hub.settleEffect(keyed(consume, "f"), fence)).toMatchObject({
+  expect(await hub.settleEffect(keyed(later, "f"), fence)).toMatchObject({
     ...accepted,
     state: "confirmed-absent",
   });
   expect(hub.escalatedEffects()).toEqual([]);
-  // The attempt goes on without a second launch.
+  // The attempt stays the earlier incarnation's: the later one starts
+  // nothing in it.
   expect(
-    await reserve(hub, consume, {
+    await reserve(hub, later, {
       effectKind: "launch",
       target: {
         workflow: "pickup",
@@ -485,8 +521,8 @@ test("an escalated launch leaves only by the fence of its own worker, and by no 
         bindingAuthorityGeneration: 1,
       },
     }),
-  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  ).toMatchObject({ ok: false, code: "lease-lost" });
   expect(
-    await reserve(hub, consume, { effectKind: "git.push", target: push }),
-  ).toMatchObject(accepted);
+    await reserve(hub, later, { effectKind: "git.push", target: push }),
+  ).toMatchObject({ ok: false, code: "lease-lost" });
 });
