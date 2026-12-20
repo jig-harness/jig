@@ -83,7 +83,7 @@ describe.skipIf(process.platform === "win32")(
       git(cwd, ["remote", "add", "origin", "https://github.com/acme/app.git"]);
       mkdirSync(join(cwd, "home"));
       const r = runScript(script, [...args], fix, {
-        start: [PROGRAM, "resolve-review-comments", script],
+        start: [PROGRAM, "skill", "resolve-review-comments", script],
         stdin: "**accepted** — fixed the guard.\n",
         cwd,
         env: managed ? { JIG_TEST_BECOMES_MANAGED: "1" } : {},

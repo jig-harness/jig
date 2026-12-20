@@ -13,7 +13,7 @@
  * is unknown and counts nowhere.
  *
  * Each pull request is sorted as M11's conflict metric sorts the
- * scoreboard's cohort (`drive-pr/scripts/lib/fractal-conflicts.ts`):
+ * scoreboard's cohort (`harness:skills/drive-pr/lib/fractal-conflicts.ts`):
  * conflicted when a conflicted replayed merge or a live conflict event names
  * it or lies in its own history; observed clean when the replay reached its
  * head, replayed every merge of its history and found none, and the forge

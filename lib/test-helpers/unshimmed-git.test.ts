@@ -21,7 +21,7 @@ const ALLOWED = new Set([
   "lib/test-helpers/unshimmed-git.test.ts",
   // Native Windows only, where no shim scripts are installed.
   "tools/plugin/git-bash.test.ts",
-  "plugin/skills/drive-pr/__tests__/round-plan-cli.test.ts",
+  "tools/drive-pr/__tests__/round-plan-cli.test.ts",
   // Names the command as data its guard classifies.
   "plugin/hooks/__tests__/drive-pass-guard.test.ts",
 ]);

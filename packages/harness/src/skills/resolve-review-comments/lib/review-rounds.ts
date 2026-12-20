@@ -2,7 +2,7 @@
  * This loop's half of the review round counter: `await-round.ts` counts a
  * round when one becomes ready, and settles the rounds when the pull request
  * converges. The count lives in `/drive-pr`'s database, one record per pull
- * request shared with the drive (`drive-pr/scripts/lib/state/review-rounds.ts`),
+ * request shared with the drive (`harness:skills/drive-pr/lib/state/review-rounds.ts`),
  * reached through its state script's unleased verbs (`count-round`,
  * `open-rounds`, `settle-rounds`), started as a process rather than
  * imported: the import direction is `/drive-pr` → this skill.

@@ -2,7 +2,7 @@
  * Whether this process runs in a session the line started: a dispatched
  * launch, or a drive's pass. The dispatcher (`main`'s release) sets
  * `JIG_LAUNCH` to the launch record it runs, and a driver
- * (`skills/drive-pr/scripts/lib/driver/main.ts`) hands every pass it starts
+ * (`harness:skills/drive-pr/lib/driver/main.ts`) hands every pass it starts
  * the launch it inherited or, for a drive nobody dispatched, its own name:
  * the pull request and the driver generation. Every process the session
  * starts inherits it.

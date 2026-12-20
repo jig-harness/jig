@@ -123,7 +123,7 @@ the shared process tree and registry code.
 and [`windows-process.test.ts`](../../plugin/shared/__tests__/windows-process.test.ts)
 cover retained ownership, uncertain reads, deadlines, handoff, completion
 authority and retries.
-[`windows-process-tree.test.ts`](../../plugin/skills/drive-pr/__tests__/windows-process-tree.test.ts)
+[`windows-process-tree.test.ts`](../../tools/drive-pr/__tests__/windows-process-tree.test.ts)
 launches a registered runner outside the pass's tree and checks that its
 observed descendants disappear after cancellation.
 
