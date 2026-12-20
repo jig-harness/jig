@@ -1,7 +1,6 @@
 // Scope: the host's one slot, as it is on disk. Each step is written before it
 // is taken, so whatever kills this process, the next one knows what may have
-// happened. It never continues an attempt: it ends what is left of it and
-// gives the work back.
+// happened. It resolves what the attempt left before it takes more work.
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";

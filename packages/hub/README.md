@@ -681,11 +681,19 @@ protected. `"approval": false` in the settings turns every wait off.
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
 
+After a restart, the dispatcher checks the remote branch for the exact
+commit it pushed, approved or needing no approval, and finishes the original
+attempt's draft while its lease is valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+Keep that file with the dispatcher's state. Work shows why recovery stops if
+the branch is missing or points to another commit. A hold pauses publication
+until release, and a stop or a lost lease ends it.
+
 From Work, a result that waits lists the protected paths it changes and one
 **Publish** button, which asks the host to publish that result. Before
 pressing it, read the commit with the command that `proposals` prints on the
-host. The dashboard records who published it and when. You can also stop the attempt from Work. A press of **Publish**
-expires after an hour and during a restore. A network interruption can delay delivery until the same
+host. The dashboard records who published it and when. You can also stop the
+attempt from Work. A press of **Publish** expires after an hour and during a
+restore. A network interruption can delay delivery until the same
 dispatcher reconnects. Restarting the dispatcher ends its waiting attempt.
 
 To enable this, first install a dispatcher that understands the approval

@@ -2,9 +2,12 @@
 // attempt opens is published at once, unless it changes a file that the base
 // branch's policy protects; then it waits for the owner's approval.
 import { expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   BRANCH,
+  Killed,
   type PublisherScratch,
   publisherScratch,
 } from "./publisher-fixture.ts";
@@ -167,4 +170,44 @@ test("a file the base branch protects right before the push is not pushed unaske
   });
   expect(host.remote.branches()).not.toContain(BRANCH);
   expect(host.forge.pulls).toEqual([]);
+});
+
+test("a restart after the push of an unasked pickup opens its draft", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  host.effects.killAfter = "git.push";
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const target = host.effects.effects[0];
+  assert(target?.effectKind === "git.push");
+  const { workId, attempt, leaseId, evidenceRevision } = request.claim;
+  const effect = { ...target, workId, attempt };
+  const pushed = {
+    tryId: 1,
+    slot: "git.push",
+    incarnation: "previous",
+    request: {
+      ...effect,
+      leaseId,
+      expectedEvidenceRevision: evidenceRevision,
+      grantRevision: 1,
+      effectDigest: effectDigest(effect),
+      idempotencyKey: "push",
+    },
+    reservationId: "reservation",
+    invocationId: "invocation",
+    step: "applied",
+    proof: null,
+    started: null,
+    code: null,
+    place: null,
+    reported: true,
+  } as const;
+  expect(
+    await host.start().resume(
+      request,
+      () => [pushed],
+      async () => undefined,
+    ),
+  ).toEqual({ state: "published", pullRequest: 41 });
+  expect(host.forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
 });

@@ -1660,10 +1660,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "aa85973c2a0980c890ba4864ecb5fd99aaf3a724a753be995128a96282f44d8c",
+      "specSha256": "eaa10839ac0f697af7242092414f349243638bc4c845d859adc81900b1c50981",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model admits a renewal by its grant revision only, and that check is unchanged; it has neither lease times nor holds. The Lean admission model ends a lease at its expiry. The section now lets the same incarnation renew the lease of a recorded proposal later, while its attempt is still open and still holds its targets, so for the model that lease has not expired yet. A repair round that has nothing left to answer gets no renewal, which the models already allow as the end of a lease."
+      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor renewing an unexpired issue proposal under unchanged grant terms leaves its grant check unchanged. The model still fences the retired incarnation."
     },
     {
       "id": "OP-HOST-06",
