@@ -4,7 +4,7 @@
 // host's journal and the owner's command are the real ones; the forge is a file
 // with one line for each write that arrived.
 import { strict as assert } from "node:assert";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts";
@@ -14,16 +14,26 @@ import { openAdministration } from "../../packages/hub/src/program/administratio
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   attemptOnHub,
+  claimed,
+  isolated,
   launch,
   launched,
   opened,
   pullRequest,
   push,
   pushed,
+  recordProposal,
 } from "./hub-effects-fixture.ts";
 
 type On = Awaited<ReturnType<typeof attemptOnHub>>;
-type Write = typeof push | typeof pullRequest;
+/** A push to whichever branch. */
+interface Push {
+  readonly effectKind: "git.push";
+  readonly target: Omit<typeof push.target, "branch"> & {
+    readonly branch: string;
+  };
+}
+type Write = Push | typeof pullRequest;
 
 const WRITES = [
   {
@@ -515,37 +525,144 @@ const launchAgain = (on: On) => async () => {
   return { applied: launched };
 };
 
-for (const [point, state, recorded, started] of LAUNCHES)
-  test(`a launch killed ${point} is held until its machine has restarted, and never repeated`, async () => {
-    await using on = await attemptOnHub({ realTime: true });
-    await killAt(on, launch, point);
-    const held = async () => {
+/** Look for the end of the one launch, as the dispatcher does after a start. */
+async function launchStays(on: On, effect: typeof launch | typeof isolated) {
+  using ledger = on.open();
+  await ledger.recover();
+  const { state } = await ledger.perform(on.lease, effect, launchAgain(on));
+  const { exclusivityHeld } =
+    on.hub.hub.effectStatus(reservation(ledger)) ?? assert.fail("no effect");
+  expect(exclusivityHeld).toBe(state === "running" || state === "uncertain");
+  return exclusivityHeld;
+}
+
+for (const proof of ["its machine", "its service"] as const)
+  for (const [point, state, recorded, started] of LAUNCHES)
+    test(`a launch killed ${point} is held until ${proof} has restarted, and never repeated`, async () => {
+      await using on = await attemptOnHub({ realTime: true });
+      const { machine } = on;
+      const byMachine = proof === "its machine";
+      const effect = byMachine ? launch : isolated;
+      machine.service("run-1");
+      await killAt(on, effect, point);
+      // The worker may still run.
+      expect(await launchStays(on, effect)).toBe(true);
+      if (byMachine) machine.start("boot-2");
+      else machine.service("run-2");
+      // Nobody proves the end of a launch that counts as its own.
+      expect(await launchStays(on, effect)).toBe(true);
+      await on.host.restart();
       using ledger = on.open();
-      await ledger.recover();
-      expect(
-        await ledger.perform(on.lease, launch, launchAgain(on)),
-      ).toMatchObject({ state: state === "applied" ? "running" : "uncertain" });
-      expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
-        exclusivityHeld: true,
+      expect(await ledger.recover()).toMatchObject([
+        { outcome: { state, reported: true } },
+      ]);
+      expect(await ledger.recover()).toEqual([]);
+      const id = reservation(ledger);
+      expect(on.hub.hub.effectStatus(id)).toMatchObject({
+        state: recorded,
+        exclusivityHeld: false,
       });
-    };
-    // The worker may still run, wherever it went. Another machine's boot says
-    // nothing of this one.
-    await held();
-    on.machine.start("boot-2", "n".repeat(32));
-    await held();
-    on.machine.start("boot-2");
+      if (state === "absent")
+        expect(ledger.history("work-1", 1).at(-1)?.proof).toMatchObject({
+          runtimeHandleId: expect.stringMatching(
+            byMachine ? /^boot:boot-1:/ : /^unit:run-1:/,
+          ),
+        });
+      await ledger.perform(on.lease, effect, launchAgain(on));
+      expect(on.destination.sent()).toHaveLength(started);
+    });
+
+test("a later run of the service proves nothing while anything else may run", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const { machine } = on;
+  machine.service("run-1");
+  await killAt(on, isolated, "after sending");
+  await on.host.restart();
+  const self = process.pid;
+  const groups = machine.at("groups");
+  const cases: readonly [string, () => void][] = [
+    ["the same run", () => machine.service("run-1")],
+    [
+      "another process in the group",
+      () => machine.service("run-2", { main: [self, 4242] }),
+    ],
+    ["one in a group below", () => machine.service("run-2", { below: [4242] })],
+    [
+      "a group without this process",
+      () => machine.service("run-2", { main: [] }),
+    ],
+    ["another service", () => machine.service("run-2", { name: "/b.service" })],
+    ["no service", () => writeFileSync(machine.at("group"), "0::/a.scope\n")],
+    ["no name of the run", () => rmSync(machine.at("invocation"))],
+    [
+      "control groups of version 1",
+      () => rmSync(join(groups, "cgroup.controllers")),
+    ],
+    [
+      "an unreadable group",
+      () => rmSync(join(groups, "jig.service/below/cgroup.procs")),
+    ],
+    ["another machine", () => machine.start("boot-2", "n".repeat(32))],
+  ];
+  for (const [what, change] of cases) {
+    machine.start("boot-1");
+    machine.service("run-2");
+    change();
+    expect([what, await launchStays(on, isolated)]).toEqual([what, true]);
+  }
+  machine.start("boot-1");
+  machine.service("run-2");
+  expect(await launchStays(on, isolated)).toBe(false);
+});
+
+test("a worker that could leave the service, or a launch outside one, is held until the machine restarts", async () => {
+  for (const [effect, inService] of [
+    [launch, true],
+    [isolated, false],
+  ] as const) {
+    await using on = await attemptOnHub({ realTime: true });
+    const { machine } = on;
+    if (inService) machine.service("run-1");
+    await killAt(on, effect, "after sending");
+    await on.host.restart();
+    machine.service("run-2");
+    expect(await launchStays(on, effect)).toBe(true);
+    machine.start("boot-2");
+    expect(await launchStays(on, effect)).toBe(false);
+  }
+});
+
+for (const arrived of [true, false])
+  test(`a fence that ${arrived ? "arrived without an answer" : "never arrived"} before another restart settles the launch after it`, async () => {
+    await using on = await attemptOnHub({ realTime: true });
+    on.machine.service("run-1");
+    await killAt(on, isolated, "after sending");
+    await on.host.restart();
+    on.machine.service("run-2");
+    {
+      using ledger = on.open({
+        wrap: (hub) => ({
+          ...hub,
+          async reconcile(payload) {
+            if (arrived) await hub.reconcile(payload);
+            throw new EnrollmentFailure("hub-unreachable", "no answer");
+          },
+        }),
+      });
+      expect(await ledger.recover()).toMatchObject([
+        { outcome: { state: "absent", reported: false } },
+      ]);
+    }
+    await on.host.restart();
+    on.machine.service("run-3");
     using ledger = on.open();
     expect(await ledger.recover()).toMatchObject([
-      { outcome: { state, reported: true } },
+      { outcome: { state: "absent", reported: true } },
     ]);
-    expect(await ledger.recover()).toEqual([]);
     expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
-      state: recorded,
+      state: "confirmed-absent",
       exclusivityHeld: false,
     });
-    await ledger.perform(on.lease, launch, launchAgain(on));
-    expect(on.destination.sent()).toHaveLength(started);
   });
 
 test("the owner cannot end a launch, because the server cannot see its worker", async () => {
@@ -565,4 +682,97 @@ test("the owner cannot end a launch, because the server cannot see its worker", 
     state: "escalated",
     exclusivityHeld: true,
   });
+});
+
+test("a destination that cannot be read leaves the effect uncertain, and it is looked for again", async () => {
+  await using on = await attemptBefore(pullRequest);
+  const remote = forge(on, opened);
+  remote.cut("after");
+  const unread = () => {
+    throw new Error("GitHub answered 403");
+  };
+  {
+    using ledger = on.open({ observe: unread });
+    expect(
+      await ledger.perform(on.lease, pullRequest, remote.write(pullRequest)),
+    ).toMatchObject({ state: "uncertain", reported: true });
+    for (const _ of [1, 2])
+      expect(await ledger.recover()).toMatchObject([
+        { outcome: { state: "uncertain" } },
+      ]);
+  }
+  remote.cut(undefined);
+  using ledger = on.open({ observe: remote.look });
+  expect(await ledger.recover()).toMatchObject([
+    { outcome: { state: "applied", reported: true } },
+  ]);
+  expect(on.destination.sent()).toHaveLength(1);
+});
+
+test("an effect whose recovery fails does not keep the others from theirs", async () => {
+  await using on = await attemptOnHub();
+  const other: Push = {
+    ...push,
+    target: { ...push.target, branch: "other" },
+  };
+  const lease = await claimed(
+    on.hub,
+    on.enrollment,
+    on.scratch.clock.now(),
+    "work-2",
+    "refs/heads/other",
+  );
+  recordProposal(on.hub, lease);
+  let broken: string | undefined;
+  const remote = forge(on, pushed);
+  remote.cut("after");
+  using ledger = on.open({
+    observe: remote.look,
+    wrap: (hub) => ({
+      ...hub,
+      async reconcile(payload) {
+        if (payload.reservationId === broken) throw new Error("a defect");
+        return await hub.reconcile(payload);
+      },
+    }),
+  });
+  await ledger.perform(on.lease, push, remote.write(push));
+  await ledger.perform(lease, other, remote.write(other));
+  broken = reservation(ledger);
+  remote.cut(undefined);
+  expect(await ledger.recover()).toMatchObject([
+    { error: expect.any(Error) },
+    { outcome: { state: "applied", reported: true } },
+  ]);
+  broken = undefined;
+  expect(await ledger.recover()).toMatchObject([
+    { outcome: { state: "applied", reported: true } },
+  ]);
+  expect(await ledger.recover()).toEqual([]);
+});
+
+test("lost answers to a consume use up no try, because nothing was handed over", async () => {
+  await using on = await attemptOnHub();
+  const remote = forge(on, pushed);
+  let losses = MAX_TRIES + 1;
+  using ledger = on.open({
+    wrap: (hub) => ({
+      ...hub,
+      async consume(payload) {
+        const receipt = await hub.consume(payload);
+        losses -= 1;
+        if (losses < 0) return receipt;
+        throw new EnrollmentFailure("hub-unreachable", "the answer is lost");
+      },
+    }),
+  });
+  for (let each = 0; each <= MAX_TRIES; each += 1)
+    expect(
+      await ledger.perform(on.lease, push, remote.write(push)),
+    ).toMatchObject({ state: "not-started", reported: true });
+  expect(on.destination.sent()).toEqual([]);
+  expect(
+    await ledger.perform(on.lease, push, remote.write(push)),
+  ).toMatchObject({ state: "applied", reported: true });
+  expect(on.destination.sent()).toHaveLength(1);
 });

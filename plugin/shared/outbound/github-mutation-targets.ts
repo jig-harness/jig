@@ -28,12 +28,16 @@ const OPERATION =
 const INPUT_FIELD =
   /[\s,]*(\w+)\s*:\s*(\$\w+|"[a-zA-Z0-9_=-]+"|true|false|null)[\s,]*/gy;
 const NODE_ID = /^[a-zA-Z0-9_+=/:-]+$/;
+// The content of a write, the caller's own word, and an issue's type and
+// fields, which are its organization's vocabulary: none is a thing written to.
 const NON_TARGET = new Set([
   "body",
   "title",
   "state",
   "stateReason",
   "replaceParent",
+  "issueTypeId",
+  "issueFields",
   "clientMutationId",
 ]);
 

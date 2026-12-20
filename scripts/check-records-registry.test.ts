@@ -513,6 +513,22 @@ describe("findings", () => {
     }
   });
 
+  test("an owner in the harness is a file of a local skill's scripts", () => {
+    const dir = scratch({
+      "plugin/a.ts": "",
+      "packages/harness/src/main.ts": "",
+      "packages/harness/src/skills/do-item/a.ts": "",
+    });
+    const faults = (owner: string) =>
+      findings(dir, [], [{ ...kind, markers: [], owner }], []);
+    expect(faults("harness:skills/do-item/a.ts")).toEqual([]);
+    for (const owner of [
+      "harness:../main.ts",
+      "harness:skills/do-item/gone.ts",
+    ])
+      expect(faults(owner)).toHaveLength(1);
+  });
+
   test("a registry entry the code no longer names, and an owner that is gone", () => {
     const found = findings(
       dir,
@@ -579,6 +595,21 @@ describe("the gate", () => {
     expect(r.stderr.toString()).toContain(
       'plugin/shared/new.ts:2: [records-registry] the hidden marker "jig-unregistered" is in no registered record kind',
     );
+  });
+
+  test("reads the local skills' scripts in the harness, and not the rest of it", () => {
+    const source = 'export const MARK = "<!-- jig-unregistered -->";\n';
+    const inSkills = "packages/harness/src/skills/do-item/new.ts";
+    const r = gate(root, scratch({ [inSkills]: source, "plugin/a.ts": "" }));
+    expectSpawnExit(r, 1);
+    expect(r.stderr.toString()).toContain(
+      `${inSkills}:1: [records-registry] the hidden marker "jig-unregistered"`,
+    );
+    const outside = gate(
+      root,
+      scratch({ "packages/harness/src/gc/new.ts": source, "plugin/a.ts": "" }),
+    );
+    expect(outside.stderr.toString()).not.toContain("jig-unregistered");
   });
 
   test("cannot check without a plugin directory", () => {

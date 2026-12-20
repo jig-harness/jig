@@ -45,7 +45,7 @@ export function handOffResult(start: StartResult): HandOff {
     earliest: until ?? null,
     remedy:
       until === undefined
-        ? `read ${issue} on the tracker, then run tracker.ts start again`
-        : `run tracker.ts start at or after ${until}`,
+        ? `read ${issue} on the tracker, then run do-item tracker start again`
+        : `run do-item tracker start at or after ${until}`,
   };
 }
