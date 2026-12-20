@@ -299,10 +299,14 @@ export function tabTitle(pr: string): string {
 /** A live drive on the PR, as `drives.ts --json` lists it. */
 export interface LiveDrive {
   pid: number | null;
+  /** The working tree the claim names, which ties a row to the tree this arm launched in. */
+  worktree: string | null;
   started: string | null;
   log: string | null;
   model: string | null;
   permissionMode: string | null;
+  /** The live drive's own choice of targeted local checks; `null` when its claim records none. */
+  targetedChecks: boolean | null;
   doctor: unknown;
 }
 
@@ -387,24 +391,34 @@ async function recordTabSafely(
   }
 }
 
-/** Poll until the clone lists a drive on the PR that started after the tab opened, or `confirmMs` passes. */
+/**
+ * Poll until the clone lists a drive on the PR in `request.tree` that started
+ * after the tab opened, or `confirmMs` passes. A request that asked for a
+ * targeted-checks choice keeps looking within the window for the claim to show
+ * it, returning the last matched row if it never does.
+ */
 async function awaitDrive(
   request: ArmRequest,
   opened: number,
   deps: TabDeps,
 ): Promise<LiveDrive | null> {
   const deadline = opened + deps.confirmMs;
+  const wantsChoice = targetedAsked(request.forward) !== null;
+  let matched: LiveDrive | null = null;
   for (;;) {
     const left = deadline - deps.now();
-    if (left <= 0) return null;
+    if (left <= 0) return matched;
     const drive = await deps.liveDrive(request, Math.ceil(left / 1000));
     if (
       drive !== null &&
       drive !== "unreadable" &&
+      drive.worktree === request.tree &&
       parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
-    )
-      return drive;
-    if (deadline - deps.now() <= 0) return null;
+    ) {
+      matched = drive;
+      if (!wantsChoice || drive.targetedChecks !== null) return drive;
+    }
+    if (deadline - deps.now() <= 0) return matched;
     await deps.sleep(deps.pollMs);
   }
 }
@@ -454,10 +468,13 @@ export function liveDriveIn(json: unknown, pr: string): LiveDrive | null {
     const text = (v: unknown) => (typeof v === "string" ? v : null);
     return {
       pid: typeof row.pid === "number" ? row.pid : null,
+      worktree: text(diag.worktree),
       started: text(diag.started),
       log: text(diag.log),
       model: text(diag.model),
       permissionMode: text(diag.permissionMode),
+      targetedChecks:
+        typeof diag.targetedChecks === "boolean" ? diag.targetedChecks : null,
       doctor: row.doctor ?? null,
     };
   }
@@ -503,6 +520,77 @@ export interface ArmReport {
   tail: string[];
   drive: LiveDrive | null;
   handles: { list: string; stop: string } | null;
+  /** The targeted local checks: what this request asked for, and what the drive runs with. */
+  targetedChecks: TargetedChecksReport;
+}
+
+/**
+ * What an arm says of the targeted local checks. `drive` is the choice a live
+ * drive's own claim shows: the one this arm's tab started, or the one that
+ * already held the pull request (the request did not apply). It is `null`
+ * where no claim has shown one, which a driver's does only once it has
+ * started: a request this arm only forwards takes effect with its driver, and
+ * is refused with that driver when another drive holds the pull request.
+ */
+export interface TargetedChecksReport {
+  asked: "opt-in" | "withdraw" | null;
+  drive: boolean | null;
+  source: string;
+}
+
+/** What `forward` asks of the targeted local checks. */
+export function targetedAsked(
+  forward: readonly string[],
+): TargetedChecksReport["asked"] {
+  if (forward.includes("--targeted-checks")) return "opt-in";
+  return forward.includes("--no-targeted-checks") ? "withdraw" : null;
+}
+
+/** When a forwarded request takes effect. */
+const ONCE_HELD = "taken up by the driver as it starts";
+
+/** The report's targeted-checks part for a request that has not met a live drive. */
+function askedTargetedChecks(forward: readonly string[]): TargetedChecksReport {
+  const asked = targetedAsked(forward);
+  if (asked === null)
+    return {
+      asked,
+      drive: null,
+      source: "not asked; the drive keeps what it recorded, else off",
+    };
+  return asked === "opt-in"
+    ? { asked, drive: null, source: `--targeted-checks, ${ONCE_HELD}` }
+    : { asked, drive: null, source: `--no-targeted-checks, ${ONCE_HELD}` };
+}
+
+/** The report's targeted-checks part for a drive this arm started: its own claim's word once it shows one. */
+function armedTargetedChecks(
+  chosen: ArmReport,
+  drive: LiveDrive,
+): TargetedChecksReport {
+  const asked = chosen.targetedChecks;
+  return drive.targetedChecks === null
+    ? asked
+    : {
+        ...asked,
+        drive: drive.targetedChecks,
+        source: "the drive's own claim",
+      };
+}
+
+/** The report's targeted-checks part once a live drive already held the pull request: its choice, not the request's. */
+function liveTargetedChecks(
+  chosen: ArmReport,
+  drive: LiveDrive,
+): TargetedChecksReport {
+  return {
+    asked: chosen.targetedChecks.asked,
+    drive: drive.targetedChecks,
+    source:
+      drive.targetedChecks === null
+        ? "the live drive's claim shows no choice; this request did not apply to it"
+        : "the live drive's own record; this request did not apply to it",
+  };
 }
 
 /**
@@ -558,6 +646,7 @@ export function failedReport(
     tail: [],
     drive: null,
     handles: known === null ? null : driveHandles(known),
+    targetedChecks: askedTargetedChecks(request.forward),
   };
 }
 
@@ -666,6 +755,7 @@ function tabReport(
               ? "the live drive records no model"
               : "the live drive's own record, not this request",
           permissionMode: outcome.drive.permissionMode ?? "unknown",
+          targetedChecks: liveTargetedChecks(chosen, outcome.drive),
         },
         exit: 0,
       };
@@ -676,6 +766,7 @@ function tabReport(
           status: "armed",
           tab: { ...tab, terminal: outcome.terminal },
           drive: outcome.drive,
+          targetedChecks: armedTargetedChecks(chosen, outcome.drive),
         },
         exit: 0,
       };
