@@ -195,4 +195,4 @@ is served on.
 | E5 | [#3587](https://github.com/jig-harness/jig/issues/3587) | Shared organizational scaffolding bundles (deferred) | open |
 | E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) | open |
 | E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) | open |
-| E8 | [#3555](https://github.com/jig-harness/jig/issues/3555) | [Merging from the dashboard](../merge-from-dashboard.md), until it has an issue of its own (deferred) |
+| E8 | [#3555](https://github.com/jig-harness/jig/issues/3555) | [Merging from the dashboard](../merge-from-dashboard.md), until it has an issue of its own (deferred) | open |

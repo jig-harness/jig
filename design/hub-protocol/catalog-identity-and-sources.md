@@ -644,7 +644,9 @@ and disables the corresponding action. Never infer permission from a field.
   number and revision must match the row. Require `checking: false`,
   `mergeReadiness: "ready"` and a live `readinessExpiresAtMs`. On any
   change of head, base or readiness, drop the target and confirmation.
-  Treat `mergeCommand` as display text only. Never offer merge on a phone.
+  Treat `mergeCommand` as display text only. Never offer this merge, sent
+  with a token the browser holds, on a phone. A merge the Hub carries out
+  ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -901,7 +903,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
 - **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
 - **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session: a service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
-- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready` `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no stop on the work (`409 work-stopped`)
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
 - **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The wish is an instruction to the Hub, never a permission to merge: each merge still needs `effect.reserve` and `effect.consume` (`OP-EFF-05`) against evidence read for it
 - **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one `pr.merge` at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
 - **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)

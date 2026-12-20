@@ -2875,6 +2875,7 @@
         "merge-check",
         "earlier-merge",
         "host",
+        "host-silent",
         "hold",
         "stop",
         "human-gate",
@@ -3064,6 +3065,9 @@
           "enum": [
             "not-permitted",
             "no-merge-identity",
+            "held",
+            "failed-check",
+            "needs-computer",
             "protected-paths",
             "too-many-protected-paths",
             "pull-closed"
@@ -3075,7 +3079,7 @@
           "items": {
             "$ref": "#/$defs/mergeWait"
           },
-          "maxItems": 17,
+          "maxItems": 18,
           "uniqueItems": true
         },
         "protectedPaths": {

@@ -131,10 +131,11 @@ person asks for the merge in the hosted Hub's dashboard
 - **Which identity carries it out:** the dedicated merge App of
   [ADR-0030](ADR-0030-delegate-merges-at-the-certified-head.md), with its
   pinned head, fresh evidence, single send and absence of any bypass. An
-  installation with one host and one owner may choose its publisher's App
-  instead. That gives up a separate log and a separate off switch; a second
-  host or a second person who may merge needs the dedicated App. A person's
-  own token is never used.
+  installation with one host and one owner may choose its publisher's existing
+  GitHub identity instead. That gives up a separate log and a separate off
+  switch, and, where its account may bypass the branch rules, GitHub as a second
+  guard. A second host or a second person who may merge needs the dedicated App.
+  The browser never holds or sends a credential for this.
 - **What is recorded:** who asked, when, the commit they saw, the identity that
   merged and the result. The merge commit names the person's forge login and
   the request.
@@ -143,4 +144,4 @@ ADR-0030's classes and its exclusions from delegated merging are unchanged. A
 pull request that touches an excluded path can be merged this way only by a
 single press after the person has been shown those paths.
 [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md) is amended for the
-write route this needs; its rule against merging on a phone still applies.
+write route this needs and for asking from a phone.

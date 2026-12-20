@@ -21,6 +21,7 @@ export const viewerPart3 = {
       "merge-check",
       "earlier-merge",
       "host",
+      "host-silent",
       "hold",
       "stop",
       "human-gate",
@@ -120,6 +121,9 @@ export const viewerPart3 = {
           [
             "not-permitted",
             "no-merge-identity",
+            "held",
+            "failed-check",
+            "needs-computer",
             "protected-paths",
             "too-many-protected-paths",
             "pull-closed",
@@ -128,7 +132,7 @@ export const viewerPart3 = {
         ),
       ),
       waitsFor: Type.Array(Type.Ref("#/$defs/mergeWait"), {
-        maxItems: 17,
+        maxItems: 18,
         uniqueItems: true,
       }),
       protectedPaths: Type.Optional(

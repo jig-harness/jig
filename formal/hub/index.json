@@ -2055,10 +2055,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "91afea4d367312e2ecfa570bba9433b999f6d2b795c4d6cf550ecf578398adfe",
+      "specSha256": "4b756442b4785b4c0daae6b877d6610a8c328747c32f1aee3c376240ccc216ac",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Only the link to the relocated drive readiness implementation changed. The modeled inventory behavior is unchanged."
+      "unchangedReason": "Only the wording about merging from a phone's browser changed; intake and its inventory are unchanged."
     },
     {
       "id": "OP-VIEW-01",
@@ -2221,7 +2221,7 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b3c5b0a914e474228575149df9cf875f36696f7e8de5ef5d96efdbf79592c8f1",
+      "specSha256": "d1bb99f31986743c2c6b133f68bf99ee5c4fe426020e486c9fb1a36afc3f490f",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",

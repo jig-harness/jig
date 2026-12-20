@@ -2,7 +2,7 @@
 title: "ADR-0023: Browser actions use the person's credential and a local unlock"
 type: adr
 status: amended
-description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge on a phone, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
+description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge sent by a phone's browser, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
 version: "1.1"
 last_updated: 2026-12-20
@@ -261,7 +261,7 @@ a trusted host carries it out
 [design](../../design/merge-from-dashboard.md)).
 
 - **What protects the route.** The person's dashboard session, the origin and
-  cross-site request checks, a confirmation of the exact commit, and a
+  cross-site request checks, the exact commit shown to the person, and a
   capability granted for merging. None of them proves that a person is at the
   device.
 - **The risk above, and its condition.** The route stays off until every host
@@ -269,6 +269,15 @@ a trusted host carries it out
   session nor reach the dashboard as that person. What remains is a program the
   person runs under their own account outside Jig. Such a program can already
   use that person's forge login, so the route gives it no new power.
-- **What is unchanged.** No merge on a phone. Every other act keeps its path
-  and the exception to ADR-0021, since no attested proof enables this route. A
-  passkey answer the Hub itself verifies may be added later.
+- **On a phone.** "No merge on a phone" guarded against a browser that merges by
+  itself, with a token kept on the phone and nothing behind it that checks. Here
+  the press is a request, the owner's host merges after judging everything
+  again, and the phone holds no forge credential. So a person may ask for a
+  merge from a phone as from a computer. A change to protected paths still needs
+  a computer until the Hub can verify a device unlock. The Hub tells a phone by
+  the browser's headers, which a person can change, so this guards against a
+  hurried look and is not proof.
+- **What is unchanged.** A browser that merges with its own token still never
+  does so on a phone, and a phone's token still has no right to merge. Every
+  other act keeps its path and the exception to ADR-0021, since no attested proof
+  enables this route.
