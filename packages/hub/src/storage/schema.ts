@@ -17,6 +17,10 @@ import revokedEffects from "./migrations/0006_revoked_effects.sql" with {
   type: "text",
 };
 
+import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
+  type: "text",
+};
+
 import {
   BACKUP_APPLICATION_ID,
   HUB_APPLICATION_ID,
@@ -32,6 +36,7 @@ const migrations = [
   origin,
   measurement,
   revokedEffects,
+  mergeWishes,
 ];
 
 function schema(db: Database) {

@@ -1,3 +1,4 @@
+import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -552,7 +553,10 @@ export async function recoverHubStorage(
       Object.assign(decisions, effects, measured),
       Object.assign(
         hosts,
-        publicationDecisionOperations(writer.mutate, read, now),
+        Object.assign(
+          publicationDecisionOperations(writer.mutate, read, now),
+          mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+        ),
         {
           addPartition: writer.addPartition,
           serving: writer.serving,

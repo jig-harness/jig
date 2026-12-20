@@ -1645,9 +1645,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "1aa20cc3d2bd50504896302a1f61d13a9490414a94a731f3cb1d63ebae2d0264",
+      "specSha256": "3340a17a97c6806e87566f44296edb5a1a395ee3a7e153b5837749a8de62aa9d",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "source-intake"]
+      "rules": ["access", "publication", "recovery", "source-intake"],
+      "unchangedReason": "The models use an abstract work target. The recorded base branch gives that target a stable destination and leaves the modeled claim, grant and recovery transitions intact."
     },
     {
       "id": "OP-HOST-05",
@@ -2231,11 +2232,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "113c258afd54d07c5a6ab25f74127d96377785c09590659e85d56d37f2169684",
+      "specSha256": "07144d5747fe7cc9210cd8e77e7721b48bb482e626b2b1cff8fcfa4472ebc195",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "This deferred operation remains unbound. The build will define an effect contract for dashboard authority."
+      "unchangedReason": "The browser grant, protected paths and exact comparison are exercised by the listener tests. The publisher effect model belongs with reserve and consume."
     },
     {
       "id": "OP-VIEW-17",
@@ -2243,11 +2244,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "945f8c768979916be96ece3a936bc7b31bb18d638a9398bf96af3377d9f92fa2",
+      "specSha256": "17f5b39c64d9e62e24d9ebd02d3ebd1f78abcc95f18bbe8b92b70c0e458f505b",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+      "unchangedReason": "Withdrawal and recording use the recovered work writer. The publisher effect will add the competing consume transition."
     },
     {
       "id": "OP-VIEW-18",
@@ -2255,11 +2256,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4a35c00bf6c5f85a970a238ebceb69587a1f255d8ccb259d88925ec5ed097bba",
+      "specSha256": "8f9efb42fca38a2b7abf577833fc46b64970c5e3349e2c630a6a3900e3732d2a",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+      "unchangedReason": "The response is a read of scoped records and bounded presentation. It adds no effect admission transition."
     },
     {
       "id": "OP-VIEW-19",

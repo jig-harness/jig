@@ -84,12 +84,16 @@ function access(input: Record<string, unknown>): SourceAccess {
 }
 
 function repository(value: unknown): GithubRepository {
-  exact(value, ["owner", "ownerId", "name", "repositoryId"]);
+  const { baseBranch, ...fields } = Object(value) as Record<string, unknown>;
+  exact(fields, ["owner", "ownerId", "name", "repositoryId"]);
+  if (baseBranch !== undefined && typeof baseBranch !== "string")
+    fail("Invalid repository baseBranch");
   return {
-    owner: forgeName(value.owner, "repository owner"),
-    ownerId: contractId(value.ownerId, "repository ownerId"),
-    name: forgeName(value.name, "repository name"),
-    repositoryId: contractId(value.repositoryId, "repositoryId"),
+    owner: forgeName(fields.owner, "repository owner"),
+    ownerId: contractId(fields.ownerId, "repository ownerId"),
+    name: forgeName(fields.name, "repository name"),
+    repositoryId: contractId(fields.repositoryId, "repositoryId"),
+    ...(baseBranch === undefined ? {} : { baseBranch }),
   };
 }
 

@@ -17,6 +17,8 @@ function mergeOperation(
     audience: "feed",
     ...call,
     scope: "later",
+    requestKind: `merge.${verb}`,
+    replyKind: verb === "show" ? "merge.status" : "request.recorded",
     idempotencyClass,
     requestSchemaRef: `viewer.schema.json#/$defs/merge${verb.charAt(0).toUpperCase()}${verb.slice(1)}Request`,
     replySchemaRef: `viewer.schema.json#/$defs/${reply}`,
