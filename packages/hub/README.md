@@ -198,9 +198,10 @@ the database or the recovery log. A Hub without `sources` has nothing to ask.
 | The source is bound elsewhere or to nobody, or its record cannot be trusted. | Logs `hub.binding-refused` with the source and the cause, lists it in `refusedSources`, and goes on with the others. |
 | Nothing: the registry could not be read. | Logs the same event, then stops as `registry-unavailable`. Nothing has changed, and `start` still refuses the copy. |
 
-After `registry-unavailable`, make the registry reachable or replace its token,
-then run `restore` again. To go on without a source, take it out of `sources`
-first. The other refusals need no second restore: the running Hub
+After `registry-unavailable`, make the registry reachable or replace the token
+in `registryTokenFile`, then run `restore` again. That token only has to read: a
+restore needs no registry-write credential, so one revoked after the activation
+stays revoked. To go on without a source, take it out of `sources` first. The other refusals need no second restore: the running Hub
 asks the registry itself before it reads a source, and serves one again only
 once the registry binds it to this Hub.
 

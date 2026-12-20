@@ -102,6 +102,7 @@ test.skipIf(!postgres)(
       expect(stopped.stdout).toBe("");
       expect(stopped.stderr).toContain("registry-unavailable: ");
       expect(stopped.stderr).toContain("main.js restore <configuration>");
+      expect(stopped.stderr).toContain("no registry-write credential");
       for (const source of ["example-owner/sample", "team-1"])
         expect(stopped.stderr).toContain(`"source":"${source}"`);
       await closed();
