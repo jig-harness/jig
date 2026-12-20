@@ -206,6 +206,7 @@ export function createDispatch(options: DispatchOptions) {
         actionKind: "pickup",
         offered: { targetKind: "pickup", itemId: number, baseSha: base.value },
         lifetimeMs: OFFER_MS,
+        publishTo: { sourceInstanceId: forgeId, repositoryId },
       });
       if (offered.ok)
         return {

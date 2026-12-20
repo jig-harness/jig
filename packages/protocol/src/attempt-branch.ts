@@ -1,0 +1,12 @@
+// Scope: the branch one attempt publishes to. The Hub reserves it with the
+// offer and the host pushes to it, so both take the name from here.
+import { createHash } from "node:crypto";
+
+/** The branch of an attempt. An agent cannot choose where its work goes, and
+ * no two attempts of one issue share a branch. */
+export function attemptBranch(workId: string, attempt: number): string {
+  const item =
+    /:([A-Za-z0-9-]{1,64})$/.exec(workId)?.[1] ??
+    createHash("sha256").update(workId).digest("hex").slice(-16);
+  return `jig/issue-${item}-${attempt}`;
+}

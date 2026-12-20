@@ -292,6 +292,9 @@ after ten minutes, when a delivery or another read of the issue replaces its
 evidence, and when the host starts a new process or gets another grant. Run
 `dispatch` again then: each offer allows one attempt.
 
+The claim of an offer holds the issue and one new branch in its repository,
+`jig/issue-<number>-<attempt>`, to which the attempt publishes.
+
 A cursor belongs to one host of one Hub. After a changed grant or a restored
 Hub, the reply sets `reset` and the feed starts again from the first open
 offer. The host follows the new cursor until a batch is empty, and has then seen
