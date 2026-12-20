@@ -312,10 +312,10 @@ function expiredRepoHoldRepos(
   return expired;
 }
 
-function deadlineDueWorkIds(
+function dueItemIds(
   state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
   nowMs: number,
-): string[] {
+): Set<string> {
   const due = new Set<string>();
   const defaultDrain = state.limits?.defaultDrainMarginMs ?? 60_000;
   const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
@@ -336,6 +336,15 @@ function deadlineDueWorkIds(
       due.add(item.workId);
     }
   }
+  return due;
+}
+
+function deadlineDueWorkIds(
+  state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
+  nowMs: number,
+): string[] {
+  const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
+  const due = dueItemIds(state, nowMs);
   // An expiring offer or lease can free its footprint or exclusive targets, so
   // refresh every waiter affected by the same footprint or target as well.
   const affected = new Set<string>(due);

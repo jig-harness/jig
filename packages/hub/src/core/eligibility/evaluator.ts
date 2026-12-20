@@ -243,6 +243,62 @@ function buildOfferFromDraft(
   };
 }
 
+function hasSerialAreas(draft: CandidateDraft): boolean {
+  return (
+    draft.item.actionKind === "pickup" &&
+    (draft.repo.serializedAreas ?? []).length > 0
+  );
+}
+
+function serialOccupant(draft: CandidateDraft): InFlightWork {
+  return {
+    kind: "pickup",
+    ref: draft.item.workId,
+    workId: draft.item.workId,
+    linkedItemIds: draft.memberItemIds,
+    footprint: draft.footprint,
+    quiet: false,
+  };
+}
+
+/** Block a draft held behind an offer already admitted in this evaluation. */
+function blockSerialHold(
+  draft: CandidateDraft,
+  admitted: readonly InFlightWork[],
+  waiting: WaitingItem[],
+): boolean {
+  if (!hasSerialAreas(draft)) return false;
+  const hold = serialPickupHold({
+    areas: draft.repo.serializedAreas ?? [],
+    areaGlobs: (area) => draft.repo.areaGlobs?.[area] ?? [],
+    candidate: {
+      workId: draft.item.workId,
+      itemIds: draft.memberItemIds,
+      footprint: draft.footprint,
+      expedited: draft.expedited,
+    },
+    inFlight: [...(draft.repo.inFlight ?? []), ...admitted],
+  });
+  if (hold === undefined) return false;
+  for (const workId of draft.memberWorkIds) {
+    waiting.push({
+      workId,
+      repo: draft.repo.repo,
+      status: "blocked",
+      reasons: [
+        {
+          code: "serialized-hold",
+          area: hold.area,
+          behind: hold.behind,
+          unknown: hold.unknown,
+        },
+      ],
+      nextDeadlineMs: null,
+    });
+  }
+  return true;
+}
+
 function admitDrafts(
   orderedDrafts: readonly CandidateDraft[],
   heldMap: ReadonlyMap<string, string>,
@@ -273,58 +329,14 @@ function admitDrafts(
     ) {
       continue;
     }
-    const serialAreas =
-      draft.item.actionKind === "pickup"
-        ? (draft.repo.serializedAreas ?? [])
-        : [];
-    if (serialAreas.length > 0) {
-      const admitted = serialWork.get(repoName) ?? [];
-      const hold = serialPickupHold({
-        areas: serialAreas,
-        areaGlobs: (area) => draft.repo.areaGlobs?.[area] ?? [],
-        candidate: {
-          workId: draft.item.workId,
-          itemIds: draft.memberItemIds,
-          footprint: draft.footprint,
-          expedited: draft.expedited,
-        },
-        inFlight: [...(draft.repo.inFlight ?? []), ...admitted],
-      });
-      if (hold !== undefined) {
-        for (const workId of draft.memberWorkIds) {
-          waiting.push({
-            workId,
-            repo: repoName,
-            status: "blocked",
-            reasons: [
-              {
-                code: "serialized-hold",
-                area: hold.area,
-                behind: hold.behind,
-                unknown: hold.unknown,
-              },
-            ],
-            nextDeadlineMs: null,
-          });
-        }
-        continue;
-      }
-    }
+    const admittedSerial = serialWork.get(repoName) ?? [];
+    if (blockSerialHold(draft, admittedSerial, waiting)) continue;
     for (const target of draft.exclusiveTargets) {
       claimedKeys.set(exclusiveTargetKey(target), draft.item.workId);
     }
     perRepoCount.set(repoName, repoUsed + 1);
-    if (serialAreas.length > 0) {
-      const admitted = serialWork.get(repoName) ?? [];
-      admitted.push({
-        kind: "pickup",
-        ref: draft.item.workId,
-        workId: draft.item.workId,
-        linkedItemIds: draft.memberItemIds,
-        footprint: draft.footprint,
-        quiet: false,
-      });
-      serialWork.set(repoName, admitted);
+    if (hasSerialAreas(draft)) {
+      serialWork.set(repoName, [...admittedSerial, serialOccupant(draft)]);
     }
     offers.push(buildOfferFromDraft(draft, nowMs, offerTtlMs));
     // Record non-lead batch members only once the lead offer is actually admitted.

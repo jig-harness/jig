@@ -150,6 +150,20 @@ interface ListingCheck {
   readonly why: string;
 }
 
+function missingListingFact(pr: PrListingFacts): string | null {
+  if (pr.isDraft === undefined)
+    return "the listing did not report its draft status";
+  if (pr.mergeableState === undefined || pr.mergeableState === "unknown") {
+    return "the listing did not report whether it merges cleanly";
+  }
+  if (pr.unresolvedThreads === undefined) {
+    return "the listing did not report its unresolved review thread count";
+  }
+  if (pr.headSha === undefined)
+    return "the listing did not report its head SHA";
+  return null;
+}
+
 function listingCheck(
   pr: PrListingFacts,
   kept: KeptPrReadiness | null,
@@ -158,36 +172,14 @@ function listingCheck(
   if (pr.mergeableState === "dirty") {
     return { status: "withdrawn", why: "it conflicts with its base" };
   }
-  if (pr.unresolvedThreads !== undefined && pr.unresolvedThreads > 0) {
+  if ((pr.unresolvedThreads ?? 0) > 0) {
     return {
       status: "withdrawn",
       why: `${pr.unresolvedThreads} review thread(s) are unresolved`,
     };
   }
-  if (pr.isDraft === undefined) {
-    return {
-      status: "unknown",
-      why: "the listing did not report its draft status",
-    };
-  }
-  if (pr.mergeableState === undefined || pr.mergeableState === "unknown") {
-    return {
-      status: "unknown",
-      why: "the listing did not report whether it merges cleanly",
-    };
-  }
-  if (pr.unresolvedThreads === undefined) {
-    return {
-      status: "unknown",
-      why: "the listing did not report its unresolved review thread count",
-    };
-  }
-  if (pr.headSha === undefined) {
-    return {
-      status: "unknown",
-      why: "the listing did not report its head SHA",
-    };
-  }
+  const missing = missingListingFact(pr);
+  if (missing !== null) return { status: "unknown", why: missing };
   const moved = headMovedReason(pr, kept);
   if (moved !== null) return { status: "withdrawn", why: moved };
   return { status: "clear", why: "" };

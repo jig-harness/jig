@@ -122,7 +122,7 @@ describe("review regressions", () => {
 
   test("a follow-up offer carries exclusive targets", () => {
     const item = pickup("f", {
-      actionKind: "followup",
+      actionKind: "followup.execute",
       target: {
         targetKind: "followup",
         prNumber: 5,
