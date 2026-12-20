@@ -1878,9 +1878,7 @@ These are set per machine or per run, not committed:
 | `AWAIT_ROUND_CHECKS_MAX_AGE` | Seconds a still-waiting read of a pull request's checks may be reused while nothing on GitHub changed; default 300, `0` always reads |
 | `JIG_TURN_BUDGET`, `JIG_TURN_BUDGET_MARGIN`, `JIG_TURN_BUDGET_REFIRE` | Turn budget (default 1000, `0` disables counting), margin for the first notice (default 50), and repeat interval (unset or `0` gives one reminder halfway through the margin). Claude Code gets a wrap-up warning. Codex gets the count for information. |
 | `JIG_TURN_BUDGET_STATE_DIR` | Where the turn-budget hook keeps its per-session state; default `jig-turn-budget` under the temporary directory |
-| `JIG_LAUNCHER_ROLE` | Set by the line, never by a person: `command` in the `jig` command's script, so the launcher does not upgrade the plugin first; unset, the launcher upgrades first when the job is `gc --scheduled` ([`upgrade`](#upgrade-user-file-only)) |
-| `JIG_SCHEDULED_UPGRADE` | Set by the line, never by a person: the launcher passes a timer's job what its scheduled upgrade came to, a line of JSON of at most 8 KiB (its `detail` shortened to 2,000 characters), which the job writes into its receipt as `upgrade`; a line that does not read is recorded as a failed upgrade quoting it |
-| `JIG_UPGRADE_SCHEDULED` | Set by the line, never by a person: `1` tells the installed copy's `jig upgrade --jobs-only` that a timer's job runs it, so it leaves a loaded launchd job's file for the next `jig upgrade` a person runs |
+| `JIG_UPGRADE_SCHEDULED` | Set by the line, never by a person: `1` tells the installed copy's `jig upgrade --jobs-only` that `jig upgrade --scheduled` started it |
 | `JIG_LAUNCH` | Set by the line, never by a person: the launch record a dispatched session runs under (the dispatcher's wrapper sets it), or the driver a drive's pass belongs to |
 | `JIG_DISPATCHED_FROM` | Set by the line, never by a person: the launch record of the dispatched session that armed a drive, which a drive armed in a terminal tab does not run under. The driver hands it to every pass; what a pass reports as its launch stays `JIG_LAUNCH` |
 | `JIG_TARGETED_CHECKS` | Set by the line, never by a person: `1` in every pass of a drive that opted in to the targeted local checks (`arm-drive.ts --targeted-checks`, recorded with the drive so a re-arm, a restart and a takeover keep it), removed from every pass of a drive that did not. It is the drive's own choice and no launch record: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM` are never set for it. A gate command that honours `gates.dispatch_fast` reads it beside a launch id; only the exact value `1` counts |
@@ -1911,13 +1909,14 @@ clones:
 
 ## `upgrade` (user file only)
 
-Whether this machine's timers keep the plugin current, and how often at
-most ([automatic updates](README.md#automatic-updates)). Before
-collection's run and each dispatcher tick, the job's launcher runs `jig upgrade --scheduled` from the installed
-plugin copy; with no `upgrade` section it does, at most once an hour
-whichever timer fires first. Only the user file (`~/.jig/jig.yaml`, or
-`$JIG_HOME/jig.yaml`) sets it: it describes one machine, and a repository's
-file or the environment is not read for it.
+Whether `jig upgrade --scheduled` may update the plugin on this machine, and
+how often at most. Jig installs no timer that runs it: put it on your own
+schedule if you want updates without asking
+([automatic updates](README.md#automatic-updates)). With no `upgrade`
+section it updates at most once an hour, however often it is started. Only
+the user file (`~/.jig/jig.yaml`, or `$JIG_HOME/jig.yaml`) sets it: it
+describes one machine, and a repository's file or the environment is not read
+for it.
 
 ```yaml
 upgrade:
@@ -1926,9 +1925,8 @@ upgrade:
 
 `upgrade: off` (or `false`) opts the machine out, as does
 `jig install --no-upgrade`, which writes `upgrade.enabled: false` and
-keeps the section's other settings. A section that does not read fails the
-timers' upgrades and `jig doctor`'s `upgrade` check, naming the file; the
-jobs still run.
+keeps the section's other settings. A section that does not read fails `jig upgrade --scheduled` and
+`jig doctor`'s `upgrade` check, naming the file.
 
 | Setting in the user file's `upgrade` section | Default / meaning |
 |----------------------------------------------|-------------------|
@@ -1938,12 +1936,12 @@ jobs still run.
 The latest attempt is kept under `~/.local/state/jig/upgrade/`: when it ran,
 what it came to and the process that made it. An attempt still running
 withholds the next one while its process lives, however long it takes. One
-whose process died before it finished (stopped at the launcher's deadline,
+whose process died before it finished (stopped from outside,
 say) counts as a failed attempt: the next is withheld until `every` has
 passed since it started. A `jig upgrade` you run that succeeds counts as the
 interval's upgrade too. A machine whose marketplace is pinned to a tag or
 another ref receives nothing, and a plugin Claude Code loads in place from a
-local marketplace folder is skipped; each says so in the job's receipt.
+local marketplace folder is skipped; each says so in the line it prints.
 
 ## `gc`
 
@@ -1957,7 +1955,7 @@ command can be registered as a collection kind.
 | `gc.worktree_roots` | distinct path list | Empty; roots containing the tool's worktrees, relative to the repository or absolute. `drive-pr` creates the working tree for a pull request that has none under the first root. A root that does not exist on the machine that runs the audit is not reported: a repository names the roots of every machine it is worked on. The agent tool's directory in the primary checkout (`.claude/worktrees`) is inspected whatever this lists, and needs no entry. The process opener's clone-specific root under `$JIG_HOME/worktrees` is also derived and inspected whenever present, even after switching runtimes | audit, gc, drive-pr |
 | `gc.scratch_prefixes` | distinct path list | Empty; path prefixes of scratch directory names, relative to the repository or absolute; a filesystem root is refused | audit, gc |
 | `gc.regenerable_paths` | distinct literal relative path list | `[.fallow]`; ignored paths that can be rebuilt, relative to each worktree. A path covers itself and its descendants only, never a similarly named sibling or a symbolic link. Trailing `/` is optional. No absolute paths, traversal, glob characters or `.context/` content outside `.context/scratch/`; Git metadata is refused. An explicit list replaces the default; `[]` disables it. The receipt names each path with rule `regenerable-path` | audit, gc |
-| `gc.verified_files` | map from literal relative file paths to absolute executable paths | Empty. Each entry names an ignored file whose content must be checked, by an executable the machine trusts, before worktree collection. A covered file keeps the worktree: verified content is preserved rather than removed until a removal can exclude writers. File paths follow the literal-path restrictions above, with no trailing `/` or overlapping entries. See the [verifier contract](gc/README.md#content-verifiers). | audit, gc |
+| `gc.verified_files` | map from literal relative file paths to absolute executable paths | Empty. Each entry names an ignored file whose content must be checked, by an executable the machine trusts, before worktree collection. A covered file keeps the worktree: verified content is preserved rather than removed until a removal can exclude writers. File paths follow the literal-path restrictions above, with no trailing `/` or overlapping entries. See the verifier contract. | audit, gc |
 
 A collecting run fetches `.config/jig.yaml` from the remote URL and base branch
 recorded at install. It intersects that declaration with the confirmed kinds,
@@ -1981,21 +1979,20 @@ system temporary directory plus the `jig-test-tmp.` name prefix in
 `/tmp`). Refresh the installed collector after changing its bounds. Persistent
 test registrations permit collection only where they prove the scope's
 holders gone. Unresolved child launches and legacy scratch remain retained.
-See [test scratch](gc/README.md#test-scratch) for the ownership checks.
+See test scratch for the ownership checks.
 
 The machine's test fixture registry admits at most 100,000 registrations by
 default. Set `JIG_TEST_FIXTURE_REGISTRY_LIMIT` to a positive safe integer to
 override the limit. Other values use the default. Installing the scheduled
 collector and dispatcher records the value from the installing shell, so set
 it there as well as for test runners and `jig doctor`, and every participant
-uses the same limit. `jig upgrade` keeps the value an installed job already
-recorded, so after changing the limit run `jig install gc --yes` and
-(with `main`'s dispatcher) `jig install dispatch --yes` again from the shell
+uses the same limit. An installed job keeps the value it already
+recorded, so after changing the limit run `jig gc install --yes` again from the shell
 that sets it. Every fixture
 writer on that host must
 use the admission check for the limit to apply across test runs.
 
-`jig doctor gc` reports the registry count, the free inode share of the
+`jig gc doctor` reports the registry count, the free inode share of the
 filesystem containing Jig's state directory and any admission token that
 blocks collection and that gc cannot prove its holder gone. An
 [inode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
@@ -2015,12 +2012,10 @@ evidence.
 
 These settings live only in the user file (`$JIG_HOME/jig.yaml`, default
 `~/.jig/jig.yaml`); they cannot be set by a repository or environment override.
-Run `jig install gc` to review the proposed entry, then repeat with `--yes`
-to confirm it and install the scheduler (before `jig` is on `PATH`, run
-`bun --no-env-file --config=<plugin>/gc/bunfig.toml <plugin>/jig.ts install gc`
-from the installed plugin copy; see
-[the `jig` command](README.md#the-jig-command)). Installation must run from
-the installed plugin copy, outside a Git checkout.
+Run `jig gc install` to review the proposed entry, then repeat with `--yes`
+to confirm it and install the scheduler. The installed standalone harness
+runs it and schedules its own program; it refuses when the installation does
+not verify. `jig gc install --uninstall` needs no installation check.
 
 | Setting in the user file's `gc` section | Default / meaning |
 |----------------------------------------|-------------------|
@@ -2032,25 +2027,24 @@ the installed plugin copy, outside a Git checkout.
 | `hour` | 4; local hour (0–23) for the daily scheduled run |
 | `collect_day` | 0; local weekday (Sunday 0 through Saturday 6) on which the daily run collects |
 | `min_free_bytes` | 429496729600 (400 GiB); collect on other days when available space in the home filesystem falls below this threshold. Set to 0 for weekday-only collection |
-| `archive_max_bytes` | 67108864 (64 MiB); the most the one-time archive of one worktree's ignored content may hold, for a worktree made before marking began ([the collector's README](gc/README.md#ignored-content)); 0 archives nothing, so that content keeps vetoing |
-| `verifier_roots` | Empty; normalized absolute installation directories writable only by the machine, beneath which a `gc.verified_files` verifier must resolve; the verifier file itself must be owned by the collector's account or root, writable by neither group nor others, carry no other hard link, and sit beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, since a checkout can hard-link a file it may write and change it through the alias; a verifier with a Git checkout marker in an ancestor is refused too, of this repository or any other; Jig checks the authorized file on an opened descriptor and runs a private copy of it, so a later replacement cannot change what executes, and mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable rather than trusted unchecked ([the verifier contract](gc/README.md#content-verifiers)). Empty trusts no verifier, which keeps every worktree the declaration covers |
-| `orca.command` | Unset; the absolute path of Orca's command (`orca`, or `orca-ide` on Linux). When set, the worktrees kind tells worktrees Orca manages from plain ones and collects them through Orca ([the collector's README](gc/README.md#worktrees-orca-manages)), and the machine kind `orca-terminals` closes idle [run tabs](gc/README.md#run-tabs) |
+| `archive_max_bytes` | 67108864 (64 MiB); the most the one-time archive of one worktree's ignored content may hold, for a worktree made before marking began (the collector's README); 0 archives nothing, so that content keeps vetoing |
+| `verifier_roots` | Empty; normalized absolute installation directories writable only by the machine, beneath which a `gc.verified_files` verifier must resolve; the verifier file itself must be owned by the collector's account or root, writable by neither group nor others, carry no other hard link, and sit beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, since a checkout can hard-link a file it may write and change it through the alias; a verifier with a Git checkout marker in an ancestor is refused too, of this repository or any other; Jig checks the authorized file on an opened descriptor and runs a private copy of it, so a later replacement cannot change what executes, and mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable rather than trusted unchecked (the verifier contract). Empty trusts no verifier, which keeps every worktree the declaration covers |
+| `orca.command` | Unset; the absolute path of Orca's command (`orca`, or `orca-ide` on Linux). When set, the worktrees kind tells worktrees Orca manages from plain ones and collects them through Orca (the collector's README), and the machine kind `orca-terminals` closes idle run tabs |
 | `orca.terminal_idle_hours` | 24; hours since a run tab's last output (or its opening, when Orca reports no output time) before the `orca-terminals` kind may close it, and only while no command is running in it at collection time; a command that finished moments ago earns no further grace. Allowed range 24–8760, so machine policy can only lengthen the guard |
 
-The job records Bun's executable, the installed command's path, `HOME`,
+The job records the installed harness program, `HOME`,
 `PATH`, `JIG_HOME`, and any explicit `TMPDIR`, `LOCK_ROOT` or `LOCK_NAME`.
-`jig upgrade` keeps what the job records when it rewrites it for a new
-release; `jig install gc --yes` records them afresh.
-Collection uses the same machine-wide heavy-run lock as gate runs. Scheduled
-and child Bun invocations use the plugin's trusted configuration and disable
-checkout environment files and preloads.
+Installing a new harness release moves the job to the new program and keeps
+what the job records; `jig gc install --yes` records them afresh.
+Collection uses the same machine-wide heavy-run lock as gate runs. The scheduled run is the installed harness program itself, which loads no
+checkout environment files or preloads.
 Report-only runs also write receipts, under
-`~/.local/state/jig/gc/<date>/<run-id>.json`. `jig receipts gc` lists them;
-`jig receipts gc <date>` lists a day and `jig receipts gc <run-id>` prints a
+`~/.local/state/jig/gc/<date>/<run-id>.json`. `jig gc receipts` lists them;
+`jig gc receipts <date>` lists a day and `jig gc receipts <run-id>` prints a
 run. Use `jig gc --json` for the receipt schema on standard output.
 
 The available collectors and remaining rollout work are in
-[the collector's README](gc/README.md).
+the standalone harness's resource collection README.
 
 ## `dispatch`
 

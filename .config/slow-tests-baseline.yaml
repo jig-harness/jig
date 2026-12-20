@@ -19,7 +19,7 @@ files:
   - path: plugin/__tests__/upgrade-doctor.test.ts
     issue: "#3607"
     reason: "Upgrade doctor integration suite takes ~93-126 s in CI."
-  - path: plugin/gc/__tests__/agent-worktrees.test.ts
+  - path: tools/packages/harness/gc/agent-worktrees.test.ts
     issue: "#3607"
     reason: "GC agent-worktrees suite takes ~88-95 s in CI."
   - path: plugin/skills/audit/__tests__/config-fit.test.ts

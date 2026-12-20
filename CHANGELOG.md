@@ -2865,7 +2865,7 @@ Repositories can focus enforced pickup starts on their objectives.
 
 ### Added
 
-- Worktree garbage collection can [verify the contents of individual ignored files](plugin/gc/README.md#content-verifiers) before considering them regenerable. A verifier must resolve beneath an installation root the machine owns and nothing else can write; the verifier file itself must also be owned by the machine's account, writable by neither group nor others, free of other hard links, and beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, so a checkout cannot change it through a hard link or a group-writable directory, and no other account can swap the root's path; a verifier with a Git checkout marker in an ancestor is refused, though a worktree reaching an external Git directory carries no marker, so the installation root's own protection is what makes it trustworthy. Jig checks the authorized file on an opened descriptor and runs a private copy of it, so replacing the file after the checks cannot change what executes; mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable. Reports show the check's outcome, and every worktree the declaration covers is preserved rather than removed until a removal can exclude writers, since a covered file landing after the last check, or appearing at a path absent then, would be lost.
+- Worktree garbage collection can [verify the contents of individual ignored files](packages/harness/src/gc/README.md#content-verifiers) before considering them regenerable. A verifier must resolve beneath an installation root the machine owns and nothing else can write; the verifier file itself must also be owned by the machine's account, writable by neither group nor others, free of other hard links, and beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, so a checkout cannot change it through a hard link or a group-writable directory, and no other account can swap the root's path; a verifier with a Git checkout marker in an ancestor is refused, though a worktree reaching an external Git directory carries no marker, so the installation root's own protection is what makes it trustworthy. Jig checks the authorized file on an opened descriptor and runs a private copy of it, so replacing the file after the checks cannot change what executes; mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable. Reports show the check's outcome, and every worktree the declaration covers is preserved rather than removed until a removal can exclude writers, since a covered file landing after the last check, or appearing at a path absent then, would be lost.
 
 ## [0.374.1] - 2026-12-06
 
@@ -5011,7 +5011,7 @@ The drive doctor asks its forge client who it is once per run, and the dispatche
 
 ### Fixed
 
-- `jig gc` collects a process-runtime worktree that Orca also lists. Orca lists every Git worktree of a repository whose external worktrees it shows, so on a host with both runtimes such worktrees were always kept as unverified ("also listed by Orca") and piled up with every dispatched run. A process-owned worktree is now collectible when the process owner's evidence and Orca's registry both say it is finished: every launch that names it has ended with its recorded processes dead, and Orca shows no agent at work and no live terminal in it. A registry that cannot be read, or a terminal whose agents Orca cannot report, keeps the worktree as unverified and the reason names Orca. Git state, pull request, ignored content, process holders and idleness are checked as before, so a worktree with uncommitted work or unpushed commits is still kept. See [gc's process runtime section](plugin/gc/README.md).
+- `jig gc` collects a process-runtime worktree that Orca also lists. Orca lists every Git worktree of a repository whose external worktrees it shows, so on a host with both runtimes such worktrees were always kept as unverified ("also listed by Orca") and piled up with every dispatched run. A process-owned worktree is now collectible when the process owner's evidence and Orca's registry both say it is finished: every launch that names it has ended with its recorded processes dead, and Orca shows no agent at work and no live terminal in it. A registry that cannot be read, or a terminal whose agents Orca cannot report, keeps the worktree as unverified and the reason names Orca. Git state, pull request, ignored content, process holders and idleness are checked as before, so a worktree with uncommitted work or unpushed commits is still kept. See [gc's process runtime section](packages/harness/src/gc/README.md).
 - On the process runtime, a pickup whose worktree create hook left a daemon
   running in the new worktree (a build tool's, started by a dependency
   install) was held in the tick that prepared it, as a workspace with a
@@ -7239,7 +7239,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
 ### Fixed
 
 - GitHub dispatch reads missing issues in bounded batches and reuses unchanged assigned queues between scheduled full refreshes, reducing repeated requests. An incomplete change probe refreshes the queue; failed reads retain their age and still require fresh checks before a pickup starts.
-- `jig gc` now holds a worktree Orca manages to the commit and branch its final proof saw, and holds the worktree's `HEAD.lock` from the last comparison through `orca worktree rm`. A commit made on a detached head after the proof keeps the worktree, and one tried while Orca removes it fails with git's "cannot lock ref" error; before, either was lost with the worktree. While Orca's answer leaves the removal unsettled the lock stays in place, and the next collection takes it over; a `HEAD.lock` no ended gc run left keeps the worktree before its remove hook runs. A repository that keeps its refs in reftable now keeps its Orca worktrees, as it already kept an agent tool's. [plugin/gc/README.md](plugin/gc/README.md#worktrees-orca-manages) says what the collector guarantees.
+- `jig gc` now holds a worktree Orca manages to the commit and branch its final proof saw, and holds the worktree's `HEAD.lock` from the last comparison through `orca worktree rm`. A commit made on a detached head after the proof keeps the worktree, and one tried while Orca removes it fails with git's "cannot lock ref" error; before, either was lost with the worktree. While Orca's answer leaves the removal unsettled the lock stays in place, and the next collection takes it over; a `HEAD.lock` no ended gc run left keeps the worktree before its remove hook runs. A repository that keeps its refs in reftable now keeps its Orca worktrees, as it already kept an agent tool's. [packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#worktrees-orca-manages) says what the collector guarantees.
 - `jig gc` no longer reads Orca's answer that it is still deleting a worktree as a removal or a refusal: the launch guard claim stays until a later collection settles it.
 
 ## [0.256.3] - 2026-11-16
@@ -7483,7 +7483,7 @@ The dispatch dashboard shows how many pull requests are ready to merge outside i
   a stopped run leaves behind names `jig gc`. In a repository that keeps its
   refs in reftable, where that lock holds nothing, every tree is kept
   before its remove hook runs
-  ([plugin/gc/README.md](plugin/gc/README.md#worktrees-an-agent-tool-makes)).
+  ([packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#worktrees-an-agent-tool-makes)).
 - The drive-pr README now says plainly how forge send pacing works:
   processes that send with the same GitHub credential key are admitted to send
   at least 200 milliseconds apart (a delayed send can still start closer to
@@ -7899,7 +7899,7 @@ Protocol chapter.
   once more; the claim is released when that call answers, or when the
   worktree is gone from Orca's list and from the disk. The receipt says when
   a claim is kept and why
-  ([the launch guard record](plugin/gc/README.md#the-launch-guard-record)).
+  ([the launch guard record](packages/harness/src/gc/README.md#the-launch-guard-record)).
   **Consumer action:** none.
 
 ## [0.238.7] - 2026-11-15
@@ -8320,7 +8320,7 @@ The turn-budget guard no longer asks Codex for a new approval with every Jig rel
   handoff. Any
   other ignored path still keeps the worktree, and the reason names it. The
   receipt lists each path set aside with its rule (`details.setAside`). See
-  [the collector's rule](plugin/gc/README.md#ignored-content).
+  [the collector's rule](packages/harness/src/gc/README.md#ignored-content).
 - The steward's digest now includes each target's workspace state, bounded
   pass output, linked open and merged pull requests and failing-check
   history on the head and base commits. Unavailable reads remain explicit,
@@ -8567,8 +8567,8 @@ A cold read of a served Linear queue no longer costs about three requests for ea
   and one with commits no remote branch and no merged pull request's head
   holds is kept. A drive's tree record still decides while it describes the
   head. The reason names the pull request and whether the record or the
-  forge named it ([plugin/gc/README.md § Detached
-  worktrees](plugin/gc/README.md#detached-worktrees)).
+  forge named it ([packages/harness/src/gc/README.md § Detached
+  worktrees](packages/harness/src/gc/README.md#detached-worktrees)).
 
 ## [0.223.4] - 2026-11-13
 
@@ -10959,7 +10959,7 @@ The installed timers now keep the plugin current: a machine that runs the dispat
 
 ### Added
 
-- **`jig gc` and Jig's plugin for Orca share a launch guard record.** Before it removes a worktree Orca manages, gc writes an admission for it under `~/.local/state/jig/orca-guard/`, and it keeps the worktree when the plugin's launch marker for it is within its 120 s settling window or not older than the admission, whatever Orca's registry says. The admission is deleted whether the worktree goes or stays, and each collection of an Orca checkout first deletes launch markers older than a day. The plugin's `agent.launch.before` hook reads the same files to refuse a launch into a worktree gc is removing, which closes the gap between gc's last read of Orca's registry and `orca worktree rm`. The format is a contract a dependency-free reader can follow: the directory per platform, one file per entry published by a rename (an admission by an exclusive link), the key (the SHA-256 of the worktree's path as Orca reports it) and the guard record kinds with their exact JSON ([gc/README.md](plugin/gc/README.md#the-launch-guard-record), [RECORDS.md](plugin/RECORDS.md)).
+- **`jig gc` and Jig's plugin for Orca share a launch guard record.** Before it removes a worktree Orca manages, gc writes an admission for it under `~/.local/state/jig/orca-guard/`, and it keeps the worktree when the plugin's launch marker for it is within its 120 s settling window or not older than the admission, whatever Orca's registry says. The admission is deleted whether the worktree goes or stays, and each collection of an Orca checkout first deletes launch markers older than a day. The plugin's `agent.launch.before` hook reads the same files to refuse a launch into a worktree gc is removing, which closes the gap between gc's last read of Orca's registry and `orca worktree rm`. The format is a contract a dependency-free reader can follow: the directory per platform, one file per entry published by a rename (an admission by an exclusive link), the key (the SHA-256 of the worktree's path as Orca reports it) and the guard record kinds with their exact JSON ([gc/README.md](packages/harness/src/gc/README.md#the-launch-guard-record), [RECORDS.md](plugin/RECORDS.md)).
 - **Each Orca checkout's receipt line says whether collection was guarded.** gc trusts the guard only while the plugin's heartbeat is no more than 180 s old; without one it collects as before. `details.guard` is `guarded` or `unguarded`, the reason says why, and the report prints it beside the runtime, as in `(orca, unguarded)`.
 
 ## [0.142.1] - 2026-11-05

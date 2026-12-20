@@ -24,8 +24,10 @@ export function fixture() {
   const config = { databasePath: join(dir, "hub.sqlite"), instance };
   const db = new Database(config.databasePath, { create: true });
   migrateHub(db);
+  // A deadline long past: this Hub's first six minutes are over. Zero would
+  // start them at the next recovery.
   db.exec(`
-    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',1);
     INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),
       ('work','work',0,NULL,NULL),
       ('host:runner','host',0,NULL,NULL),('tracker:tracker','tracker',0,NULL,NULL)`);

@@ -7,6 +7,9 @@ import {
 } from "./connection.ts";
 import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
+import { inventoryOperations } from "./inventory.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
 import { workOperations } from "./work.ts";
@@ -30,6 +33,8 @@ export type {
   SourcePosition,
   WebhookDelivery,
 } from "./source.ts";
+export * from "./source-model.ts";
+export { inventoryTarget } from "./inventory.ts";
 export type {
   ExclusiveTarget,
   OwnerLease,
@@ -45,6 +50,9 @@ export function openHubStorage(config: ListenerStorageConfig) {
   return {
     ...directoryOperations(db, mutate),
     ...sourceOperations(db, mutate),
+    ...sourceReadOperations(db, mutate),
+    ...sourceItemOperations(db),
+    ...inventoryOperations(db, mutate),
     ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),

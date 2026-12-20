@@ -10,9 +10,7 @@
  * recorded, by the absolute paths found at install.
  *
  * The script carries a marker line, so a file at that path that `jig install`
- * did not write is never replaced or removed. It sets
- * `JIG_LAUNCHER_ROLE=command`, which tells the launcher a person started it:
- * only a timer's job upgrades the plugin first (`launcher.ts`).
+ * did not write is never replaced or removed.
  */
 import {
   mkdirSync,
@@ -26,7 +24,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { failureExit } from "../shared/cli.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
-import { commandScriptCall, launcherCall } from "./installed-job.ts";
+import { commandScriptCall, launcherCall } from "./launcher-call.ts";
 import type { RefreshResult } from "./refresh.ts";
 import {
   installedScript,
@@ -35,7 +33,7 @@ import {
   guardLauncher,
   launcherSnapshotIn,
   staleLauncherFiles,
-} from "./scheduler.ts";
+} from "./launcher-files.ts";
 
 /** The line that marks the script as one `jig install` wrote. */
 const MARKER = "jig: written by jig install";
@@ -87,7 +85,7 @@ export function commandText(
         : `if not defined JIG_LAUNCHER_DEADLINE_SEC set JIG_LAUNCHER_DEADLINE_SEC=${deadlineSec}\r\n`;
     // setlocal keeps the variables out of the caller's console.
     return ok(
-      `@echo off\r\nrem ${MARKER}; ${purpose}.\r\nsetlocal\r\nset JIG_LAUNCHER_ROLE=command\r\n${deadline}${quoted.join(" ")} %*\r\n`,
+      `@echo off\r\nrem ${MARKER}; ${purpose}.\r\nsetlocal\r\n${deadline}${quoted.join(" ")} %*\r\n`,
     );
   }
   const deadline =
@@ -95,7 +93,7 @@ export function commandText(
       ? ""
       : `JIG_LAUNCHER_DEADLINE_SEC="\${JIG_LAUNCHER_DEADLINE_SEC:-${deadlineSec}}"\nexport JIG_LAUNCHER_DEADLINE_SEC\n`;
   return ok(
-    `#!/bin/sh\n# ${MARKER}; ${purpose}.\nJIG_LAUNCHER_ROLE=command\nexport JIG_LAUNCHER_ROLE\n${deadline}exec ${command.map(shellQuote).join(" ")} "$@"\n`,
+    `#!/bin/sh\n# ${MARKER}; ${purpose}.\n${deadline}exec ${command.map(shellQuote).join(" ")} "$@"\n`,
   );
 }
 
