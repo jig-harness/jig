@@ -10,6 +10,7 @@ import {
 } from "../recovery-log/integrity.ts";
 import type {
   AppendRecoveryEntry,
+  RecoveryFailureCode,
   RecoveryPurgeMarker,
   RecoveryResult,
 } from "../recovery-log/port.ts";
@@ -185,6 +186,13 @@ function coordinatorWriter(
     return refuse("recovery-paused");
   }
 
+  /** Another start moved the fence, or the log is no longer the one this run
+   * writes. An unavailable log can come back, so it pauses nothing here. */
+  function pauseForGood(code: RecoveryFailureCode) {
+    if (code === "stale-fence" || code === "invalid-anchor-evidence")
+      pause(code);
+  }
+
   function write<Result extends Decision>(
     decide: (
       position: NonNullable<ReturnType<typeof readPosition>>,
@@ -295,7 +303,7 @@ function coordinatorWriter(
             return grantStale;
           return synchronousValue(emit);
         });
-        if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
+        if (!frame.ok) pauseForGood(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
         diagnose(options.onFailure, error, recorded);
@@ -306,8 +314,8 @@ function coordinatorWriter(
 
   /** Whether this writer can still decide: it was not paused or disposed, its
    * file was not replaced, and the independent log still holds its fence. A
-   * fence another start moved pauses it, so the next decision is refused
-   * without a trial. */
+   * fence another start moved or a replaced log pauses it, so the next
+   * decision is refused without a trial. */
   async function ready(): Promise<boolean> {
     if (paused || disposed) return false;
     if (!file.unchanged()) {
@@ -315,7 +323,7 @@ function coordinatorWriter(
       return false;
     }
     const held = await options.log.withCurrentFence(fence, () => true);
-    if (!held.ok && held.code === "stale-fence") pause(held.code);
+    if (!held.ok) pauseForGood(held.code);
     return held.ok && !paused && !disposed;
   }
 
