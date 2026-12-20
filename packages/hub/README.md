@@ -185,7 +185,7 @@ up among the issues the Hub already keeps. The reply says what happened:
 
 | Reply | Meaning |
 | --- | --- |
-| `202 recorded` | The item waits for a read. This is durable before the reply. |
+| `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
 | `200 duplicate` | The same event was recorded before. |
 | `200 ignored` | The event names no item whose facts the Hub keeps. |
 | `400` | The bytes are signed but do not have the shape the source sends. |
