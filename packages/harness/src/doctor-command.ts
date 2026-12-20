@@ -177,7 +177,10 @@ export function commandChecks(
   const otherBun = `<the absolute path of Bun ${TESTED_BUN} or newer>`;
   // The Bun the script names is the one that failed, so its own fix asks for another.
   const bun = bunCheck(state.bun, repairFix(record, otherBun));
-  const fix = repairFix(record, state.bun ?? otherBun);
+  const fix = repairFix(
+    record,
+    bun.status === "fail" ? otherBun : (state.bun ?? otherBun),
+  );
   if (!state.current)
     return [
       bun,

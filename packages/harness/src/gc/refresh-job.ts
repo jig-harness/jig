@@ -88,7 +88,7 @@ export async function jobNotToRemove(home: string): Promise<JobKept | null> {
   return isDefaultHome(home) || (read.ok && !jobPresent(read.value))
     ? null
     : {
-        why: "which Jig home the job belongs to cannot be read, so it stays; run the uninstall from that home",
+        why: "which Jig home the job belongs to cannot be read, so it stays; remove the jig-gc job from the scheduler by hand, or run the uninstall without JIG_HOME",
         failed: true,
       };
 }
