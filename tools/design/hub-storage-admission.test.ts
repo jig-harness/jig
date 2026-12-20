@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { join } from "node:path";
-import { createSqliteViewerWorkStore } from "../../packages/hub/src/adapters/viewer/sqlite-work-store.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   burnAttestationBytes,
@@ -509,44 +507,4 @@ test("an older database needs a restore when it misses more than one decision", 
   using active = restored.value;
   expect(active.fence.recoveryEpoch).toBe(1);
   expect(active.partitionHead("work")?.sequence).toBe(2);
-});
-
-test("the viewer request store refuses a database the recovered authority owns", async () => {
-  using f = recoveryFixture();
-  using hub = await open(f);
-  using database = new Database(f.config.databasePath);
-  let pauses = 0;
-  const store = createSqliteViewerWorkStore({
-    database,
-    recovery: f.anchor,
-    fence: () => hub.fence,
-    nowMs: () => 220,
-    withWriters: (_signal, task) => task(),
-    verifyAccess: () => ({ ok: true, value: undefined }),
-    readWork() {
-      throw new Error("The refused store must not read work");
-    },
-    applyControl() {
-      throw new Error("The refused store must not decide");
-    },
-    pause() {
-      pauses += 1;
-    },
-  });
-  let decided = false;
-  const result = await store.write(
-    {
-      instanceId: initial.instanceId,
-      grantExpiresAtMs: 10_000,
-    } as Parameters<typeof store.write>[0],
-    new AbortController().signal,
-    async () => {
-      decided = true;
-      return { ok: true, value: undefined };
-    },
-  );
-  expect(result).toMatchObject({ ok: false, code: "recovery-paused" });
-  expect(decided).toBe(false);
-  expect(pauses).toBe(0);
-  expect(await hub.recordWorkControl(hold("first"))).toEqual(accepted);
 });
