@@ -32,7 +32,7 @@ every finding about that tool from every repository.
 ## 1. Reconcile
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/review.ts" reconcile
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review-reflections review reconcile
 ```
 
 Each `approved` finding whose commit, or its pull request's merge commit, is
@@ -48,7 +48,7 @@ continue with step 2.
 ## 2. Load
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/review.ts" load [--class <c>] [--target <t>] [--severity <s>] [--since <time>]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review-reflections review load [--class <c>] [--target <t>] [--severity <s>] [--since <time>]
 ```
 
 `groups` holds the open findings by owner, class and target, the most
@@ -98,7 +98,7 @@ session, stop here and report the proposals.
 ## 5. Escalate
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/review.ts" plan
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review-reflections review plan
 ```
 
 lists the classes in scope at the escalation threshold (`file`: file one
@@ -110,7 +110,7 @@ exist: file nothing for that class and report it with `tracker`. After
 the issue exists, and the person approved escalating:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/review.ts" escalate <class> <issue> [--owner tool:jig]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review-reflections review escalate <class> <issue> [--owner tool:jig]
 ```
 
 escalates every open or deferred finding of the class that the owner owns
@@ -131,7 +131,7 @@ object per line, then run:
 ```
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <decisions.jsonl> -- bun "${CLAUDE_SKILL_DIR}/scripts/review.ts" record --session '{"model":"<model id>"}'
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <decisions.jsonl> -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review-reflections review record --session '{"model":"<model id>"}'
 ```
 
 `approved` records where the change is (commit and pull request); the next

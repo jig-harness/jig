@@ -12,8 +12,12 @@
     "@optique/core": "1.3.6"
   },
   "bundledSources": [
+    "plugin/.claude-plugin",
     "plugin/shared",
-    "plugin/skills/drive-pr/scripts"
+    "plugin/skills/adr/scripts",
+    "plugin/skills/do-item/scripts",
+    "plugin/skills/drive-pr/scripts",
+    "plugin/skills/review/lenses"
   ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

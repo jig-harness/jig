@@ -28,7 +28,7 @@ severity is at most `WARNING`.
 ## 1. Select
 
 ```sh
-bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/scripts/review.ts" lenses "<session>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review review lenses "<session>"
 ```
 
 Append `--lens=<id>` once per lens the caller named with `--lens`: it runs
@@ -47,7 +47,7 @@ stop the review and report the error as the helper names it.
 For each lens that runs:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/scripts/review.ts" brief "<session>" "<lens id>" "<earlier-findings file>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review review brief "<session>" "<lens id>" "<earlier-findings file>"
 ```
 
 The last argument is a file holding Tier 1's and Tier 2's findings, so the
@@ -81,7 +81,7 @@ these the host and the harness offer:
    reviewed tree:
 
    ```sh
-   bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/scripts/review.ts" agent "<session>" "<brief>" claude -p --add-dir "<reviewed root>"
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review review agent "<session>" "<brief>" claude -p --add-dir "<reviewed root>"
    ```
 
    Another harness's command goes in place of `claude -p` (Codex's is
@@ -104,7 +104,7 @@ Write a JSON file with the path of the selection the helper saved
 lenses ran, and the other tiers' results, then run:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/scripts/summarize-lenses.ts" "<summary input>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review summarize-lenses "<summary input>"
 ```
 
 ```json

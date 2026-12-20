@@ -321,7 +321,7 @@ GitLab CI `script:` list, a Jenkins `sh` step or a CircleCI `run`.
 ## Triage before attribution
 
 The [fresh-base probe](../../GLOSSARY.md) is runner-independent:
-[`fix-ci`'s `probe-base.ts`](../../plugin/skills/fix-ci/scripts/probe-base.ts)
+[`fix-ci`'s `probe-base.ts`](../../packages/harness/src/skills/fix-ci/probe-base.ts)
 takes the base branch, the failing test's name (`--expect`), the JUnit
 report the command writes (`--junit`, with the runner's flag from *Skipped
 is not passed* above) and the command that runs the one failing file,

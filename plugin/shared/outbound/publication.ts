@@ -19,8 +19,8 @@ import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
 export interface Publication {
-  /** The system written to: `github`, `git`, `linear`, `jira` or `notion`. */
-  readonly system: "github" | "git" | "linear" | "jira" | "notion";
+  /** The system written to; `store` is the reflection store a repository configured a command for. */
+  readonly system: "github" | "git" | "linear" | "jira" | "notion" | "store";
   /** The act, for a message: `gh pr comment`, `git push`. No value the request carries. */
   readonly act: string;
   /** The repositories it names, each `owner/name` or `host/owner/name`. */

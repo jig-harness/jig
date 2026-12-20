@@ -65,7 +65,7 @@ Each source yields the same record per conflicted path: the operation, the
 path, the kind of file, the conflicting regions with a cause for each
 (below), and the decision and reason when they are known.
 
-1. **Replay** (`resolve-conflicts/scripts/history.ts`): for every merge commit
+1. **Replay** (`packages/harness/src/skills/resolve-conflicts/history.ts`): for every merge commit
    reachable from the repository's refs, and from the forge's pull-request
    heads when they have been fetched, run
    `git merge-tree --write-tree` on its two parents, with

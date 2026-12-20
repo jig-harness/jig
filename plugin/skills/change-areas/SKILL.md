@@ -42,7 +42,7 @@ included (leaving them out under-reports a new file, often the one most in
 need of a gate):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve.ts" --worktree --base origin/main
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas resolve --worktree --base origin/main
 ```
 
 Use the repository's base branch for `origin/main`. An empty list means
@@ -136,7 +136,7 @@ The rules that are wrong more often than not:
 Then check the catalog, and fix every problem it prints:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/check.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
 Exit 0 is valid, 1 a problem (each printed), 2 a catalog that cannot be

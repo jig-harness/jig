@@ -292,8 +292,6 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   fail,
   isDigits,
@@ -313,7 +311,6 @@ import {
   readTimeoutEnv,
   resolvePr,
   run,
-  tsArgv,
 } from "../../../shared/drive/proc.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { refuseProvisional } from "./lib/provisional.ts";
@@ -327,10 +324,7 @@ import {
   verifyGitHubComments,
 } from "../../../shared/trusted-authors.ts";
 import { valueAt } from "../../../shared/guards.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const rrcScripts = join(here, "..", "..", "resolve-review-comments", "scripts");
-const replyToThread = join(rrcScripts, "reply-to-thread.ts");
+import { skillArgv } from "../../../shared/skill-program.ts";
 
 /**
  * Is this outcome fix-dependent (held, never resolved on the spot)?
@@ -1001,20 +995,23 @@ async function main(): Promise<number> {
       !hasLeaveOpenMarker(body)
         ? `${body}\n\n${LEAVE_OPEN_MARKER}`
         : body;
-    const posted = await run(tsArgv(replyToThread, [threadId]), {
-      stdin: postBody,
-      timeoutSec: helperTimeoutSec,
-      stderr: "inherit",
-      // This is triage-thread.ts's own single reply-to-thread.ts call site —
-      // every guard governing whether postBody may legitimately carry
-      // LEAVE_OPEN_MARKER already ran above (the `!leaveOpen` refusal, the
-      // doubling-avoidance check), so this call is always the sanctioned
-      // producer regardless of whether postBody ends in the marker this time.
-      // Set unconditionally rather than only when the marker was actually
-      // appended: a caller-composed body that already ends in the marker under
-      // `--leave-open` is equally sanctioned.
-      env: { ...process.env, [LEAVE_OPEN_MARKER_PRODUCER_ENV]: "1" },
-    });
+    const posted = await run(
+      skillArgv("resolve-review-comments", "reply-to-thread", [threadId]),
+      {
+        stdin: postBody,
+        timeoutSec: helperTimeoutSec,
+        stderr: "inherit",
+        // This is triage-thread.ts's own single reply-to-thread.ts call site —
+        // every guard governing whether postBody may legitimately carry
+        // LEAVE_OPEN_MARKER already ran above (the `!leaveOpen` refusal, the
+        // doubling-avoidance check), so this call is always the sanctioned
+        // producer regardless of whether postBody ends in the marker this time.
+        // Set unconditionally rather than only when the marker was actually
+        // appended: a caller-composed body that already ends in the marker under
+        // `--leave-open` is equally sanctioned.
+        env: { ...process.env, [LEAVE_OPEN_MARKER_PRODUCER_ENV]: "1" },
+      },
+    );
     if (posted.code !== 0) return posted.code;
     const postedUrl = posted.stdout.trim();
     if (postedUrl === "") {

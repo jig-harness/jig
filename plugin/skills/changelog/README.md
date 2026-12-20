@@ -70,7 +70,7 @@ release: minor
   emphasis. Anything that could change how the changelog renders after it (a
   code block, raw HTML, a quote, a table, an image) is refused, wherever it sits.
 
-The full rules are in the [scripts reference](scripts/README.md) and
+The full rules are in the [scripts reference](references/scripts.md) and
 [`SKILL.md`](SKILL.md).
 
 ## Consumer actions
@@ -133,7 +133,7 @@ ordinary text. Where it sets
 `changelog.consumer_actions_record` to a path, the release step derives the
 **consumer-actions record** there: every action the changelog's released
 sections declare, as JSON a tool reads without the changelog, rewritten in each
-release commit. `bun "<skill-dir>/scripts/consumer-actions-record.ts" --check` fails when the committed
+release commit. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog consumer-actions-record --check` fails when the committed
 file is not what the changelog derives, so it is never edited by hand. The
 record needs Keep a Changelog, which leaves each entry as its note wrote it.
 
@@ -171,7 +171,7 @@ an existing changelog, after a correction to an earlier release, and whenever
 a person wants to know the file is well formed:
 
 ```sh
-bun "<skill-dir>/scripts/lint.ts"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog lint
 ```
 
 `--json` prints the findings as JSON instead. Each finding names the file, the line, the rule and what to change, ending
@@ -397,7 +397,7 @@ lists; setup does both with you.
 
 Only where the repository turned the skill on, as its integration branch holds
 the configuration: each asks first through a command that reads the base's
-configuration rather than the branch's own (`check.ts`, or `bun "<skill-dir>/scripts/convert.ts" --dry-run` for `resolve-conflicts`, which converts before merging), so a
+configuration rather than the branch's own (`check.ts`, or `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog convert --dry-run` for `resolve-conflicts`, which converts before merging), so a
 branch that predates the adoption is asked too.
 `do-item` writes the note before it opens the pull request and runs the check
 with the other gates; `drive-pr` and `resolve-review-comments` update the note in
@@ -421,6 +421,6 @@ setting for you. CI providers other than GitHub can run the check and the
 release step, but have no template yet.
 
 The commands are `check.ts`, `lint.ts`, `status.ts`, `release.ts`, `convert.ts`, `tag.ts`
-and `release-access.ts` in [`scripts/`](scripts/README.md), run with Bun from
-the repository's root; each prints the plugin version it ran as. Their tests are in
-[`__tests__/`](https://github.com/jig-harness/jig/tree/main/plugin/skills/changelog/__tests__).
+and `release-access.ts` ([reference](references/scripts.md)), run by the
+standalone harness from the repository's root; each prints the plugin version it ran as. Their tests are in
+[`__tests__/`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/changelog).

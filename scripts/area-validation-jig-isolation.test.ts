@@ -24,7 +24,10 @@ test("on Jig's catalog an isolated plugin sub-area stays in the area profile wit
       "plugin/skills/plan-epic/scripts/plan-epic.ts",
       "./plugin/skills/plan-epic/",
     ],
-    ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
+    [
+      "packages/harness/src/skills/fix-ci/parse-log.ts",
+      "./plugin/skills/fix-ci/",
+    ],
     ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
   ] as const) {
     const plan = planOf(file);

@@ -928,7 +928,7 @@ async function runSummaryReport(
   return 0;
 }
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   let base = "";
   let head = "HEAD";
   let repo = process.env.DRIVE_PR_WORKTREE || process.cwd();

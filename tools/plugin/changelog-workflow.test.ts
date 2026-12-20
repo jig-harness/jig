@@ -29,7 +29,7 @@ import {
   KEEP_CHANGELOG,
   repository,
   write,
-} from "../../plugin/skills/changelog/__tests__/scratch.ts";
+} from "../packages/harness/changelog/scratch.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const skill = join(root, "plugin/skills/changelog");

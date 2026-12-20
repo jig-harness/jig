@@ -43,7 +43,7 @@ function noteFinding(f: ReturnType<typeof setup>): void {
       process.execPath,
       resolve(
         import.meta.dir,
-        "../../../../plugin/skills/reflect/scripts/journal.ts",
+        "../../../../packages/harness/src/skills/reflect/journal.ts",
       ),
       "note",
     ],

@@ -220,7 +220,7 @@ where it counts as wholly removed. The parser reads paths from the `+++ b/` and
 special character; it unquotes them, and a path that matches no entry of
 the effective file list stops the review.
 
-`plugin/skills/review/scripts/select-lenses.ts` takes the effective file
+`packages/harness/src/skills/review/select-lenses.ts` takes the effective file
 list and `<effective-diff>` as arguments and runs inside the base snapshot
 with the enumerated environment, like every policy command in `review`
 ([Policy comes from the base branch](../plugin/skills/review/SKILL.md#policy-comes-from-the-base-branch-not-the-change-under-review)).

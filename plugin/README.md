@@ -609,7 +609,7 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+   `jig skill resolve-review-comments consumer-config`
    prints the values or says what is missing, and
    `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
@@ -623,7 +623,7 @@ committed: no copy of the skill, no install script, no generated files.
    [those fields](CONFIGURATION.md#a-hosts-opt-in-to-bypass). The
    [configuration layers](CONFIGURATION.md#configuration-layers) section
    explains the order, and
-   `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts` shows
+   `jig skill resolve-review-comments jig-config` shows
    which layer set each value.
 
 2. **Tell agents and people where the skill comes from.** Add a short section

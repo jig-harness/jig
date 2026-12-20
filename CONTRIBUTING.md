@@ -987,8 +987,8 @@ work as part of the plugin:
   every [configuration layer](plugin/CONFIGURATION.md#configuration-layers); never
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
-  run `plugin/skills/resolve-review-comments/scripts/jig-config.ts <field>`,
-  reached from the skill by its sibling path, not to open the file. Fail with a clear message when a required value is
+  run `jig skill resolve-review-comments jig-config <field>` through the
+  plugin's `runtime/standalone-harness.ts`, not to open the file. Fail with a clear message when a required value is
   missing, and accept older files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's

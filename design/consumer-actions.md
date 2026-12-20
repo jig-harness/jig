@@ -116,7 +116,7 @@ names none), from the changelog's released sections, since the notes are gone
 once released: for each release that has at least one action or retraction,
 its version, each action's id, strength, levels, description, instruction and
 hints, and the ids it retracts. The record's format is in the
-[changelog skill's scripts reference](../plugin/skills/changelog/scripts/README.md#the-consumer-actions-record). Releases without an action are not listed,
+[changelog skill's scripts reference](../plugin/skills/changelog/references/scripts.md#the-consumer-actions-record). Releases without an action are not listed,
 so the file grows by the number of releases that ask something, not by every
 release. It is a derived file (regenerated, never edited by hand, with a
 freshness check beside the other derived files,

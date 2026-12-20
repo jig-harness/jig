@@ -651,7 +651,7 @@ try {
         process.execPath,
         join(
           import.meta.dir,
-          "../../../plugin/skills/reflect/scripts/journal.ts",
+          "../../../packages/harness/src/skills/reflect/journal.ts",
         ),
         "note",
       ],
