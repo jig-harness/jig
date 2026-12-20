@@ -73,11 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
+export const issueDelivery = (
+  updatedAt = "2026-12-16T10:00:00Z",
+  number = 12,
+) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number: 12, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },

@@ -24,7 +24,10 @@ import {
 } from "./harness/suite.ts";
 import type { Program } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
+import { list } from "./hub-read-fixture.ts";
 import {
+  ISSUE_PARTITION,
+  issueDelivery,
   openSources,
   pullDelivery,
   readHub,
@@ -81,7 +84,7 @@ export async function openFirstRun(
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
   forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
   apis.state.base = forge.baseSha;
-  const issues: number[] = [];
+  const issues = new Map<number, Record<string, unknown>>();
   const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
@@ -245,6 +248,18 @@ globalThis.setTimeout = Object.assign(
     return { status: response.status, answer: JSON.parse(text) as unknown };
   }
 
+  async function deliver(delivery: ReturnType<typeof issueDelivery>) {
+    const answer = await sendRequest(new URL(webhooks), {
+      path: "/webhooks/github",
+      ...delivery,
+      headers: delivery.headers.map(([name, value]) => [
+        name,
+        name === "X-GitHub-Delivery" ? crypto.randomUUID() : value,
+      ]),
+    });
+    assert.equal(answer.status, 202);
+  }
+
   /** An issue by its number, or other work by its ID. */
   type Item = number | string;
   const workIdOf = (item: Item) =>
@@ -287,15 +302,25 @@ globalThis.setTimeout = Object.assign(
           updated_at: Temporal.Now.instant().toString(),
         },
       });
-      const answer = await sendRequest(new URL(webhooks), {
-        path: "/webhooks/github",
-        ...delivery,
-        headers: delivery.headers.map(([name, value]) => [
-          name,
-          name === "X-GitHub-Delivery" ? crypto.randomUUID() : value,
-        ]),
+      await deliver(delivery);
+    },
+    /** A person sets the labels of an issue, and the Hub comes to know it. */
+    async label(issue: number, ...labels: string[]) {
+      const updatedAt = Temporal.Now.instant().toString();
+      const named = list(labels.map((name) => ({ name })));
+      issues.set(issue, { number: issue, updatedAt, labels: named });
+      apis.open([...issues.values()]);
+      await deliver(issueDelivery(updatedAt, issue));
+      await eventually(`the labels of ${issue}`, () => {
+        const known = readHub(config.databasePath, (db) =>
+          db
+            .query<{ label: string }, [string, string]>(
+              "SELECT value_text AS label FROM item_facet WHERE p=? AND item=? AND facet='issue-label'",
+            )
+            .all(ISSUE_PARTITION, JSON.stringify(["1001", String(issue)])),
+        );
+        return known.map(({ label }) => label).join() === labels.join();
       });
-      assert.equal(answer.status, 202);
     },
     /** What Relay shows of one piece of work, once the Hub knows it. */
     async work(item: Item) {
@@ -325,8 +350,8 @@ globalThis.setTimeout = Object.assign(
     },
     /** Write an issue at its source, where the Hub and the host read it. */
     openIssue(issue: number) {
-      issues.push(issue);
-      apis.open(issues.map((number) => ({ number })));
+      issues.set(issue, { number: issue });
+      apis.open([...issues.values()]);
       writeFileSync(
         at(`issue-${issue}.json`),
         JSON.stringify({

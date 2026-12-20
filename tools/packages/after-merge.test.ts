@@ -206,6 +206,7 @@ test.skipIf(isSkipped)(
       await serve(
         async () => {
           expect(await world.publish(12)).toBe(41);
+          await world.label(12, "jig:hold");
         },
         { crash: true },
       );
@@ -215,6 +216,9 @@ test.skipIf(isSkipped)(
       planFollowup(merged, 12, { stays: true });
       await serve(async () => {
         await world.says(12, `#41 was merged as ${merged.slice(0, 12)}`);
+        await world.says(12, "Its follow-up waits until the hold or stop");
+        expect(world.attempts(pullId(41))).toEqual([]);
+        await world.label(12);
         await agentEvent(suite, "staying");
         await world.says(12, "Its follow-up is under way");
         const [snapshot = "{}"] = world.snapshots();
