@@ -324,8 +324,9 @@ Every process of the service then has it in its environment, which other
 processes of the same user can read. Without one the order is refused. The
 files that `claude` itself signs in with are never read, copied or shown to
 the agent, because they can hold sign-ins for other services. The harness
-blanks the value in what it passes on from standard error, and refuses and
-deletes a result or patch that contains it.
+blanks the value in what it passes on from standard error. If it finds the
+value in a result or artifact it discards the attempt's output and refuses
+the proposal. It also refuses usage that names the value as a model.
 
 What this does not close: the agent can read its own model sign-in, as any
 program can that uses one. It can send it only to the model's host, but could

@@ -1,7 +1,6 @@
 // Scope: what an agent that ended left, as the payload of its order's reply:
 // its own report, the files it lists as this harness measured them, and the
 // tokens its tool reported.
-import { join } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { classifyAntigravityFailure } from "./antigravity.ts";
 import { collectArtifacts, isDiscarded } from "./artifacts.ts";
@@ -27,6 +26,7 @@ function usageOf(
   tool: InstalledTool,
   end: AgentEnd,
   startedAtMs: number,
+  secrets: readonly string[],
 ): Outcome<unknown> {
   const { provider, usage } = TOOLS[tool.id];
   const models = usage(end.stdout, order.payload.execution.model);
@@ -35,6 +35,10 @@ function usageOf(
       "dependency-unavailable",
       `${tool.id} reported no token usage, which a proposal must carry`,
     );
+  if (
+    models.some(({ model }) => secrets.some((secret) => model.includes(secret)))
+  )
+    return refuse("internal-defect", "the agent's usage held its sign-in");
   const endedAtMs = Math.max(now(), startedAtMs);
   const total = (pick: "input" | "output") =>
     models.reduce((sum, one) => sum + one[pick], 0);
@@ -126,7 +130,7 @@ export function proposalOf(
   );
   if (!body.ok) return refuse("internal-defect", body.reason);
   const secrets = signInsOf(prepared.tool.id, process.env);
-  if (isDiscarded(join(prepared.outputDir, RESULT_FILE), body.value, secrets))
+  if (isDiscarded(prepared.outputDir, body.value, secrets))
     return refuse("internal-defect", "the agent's result held its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
@@ -143,7 +147,7 @@ export function proposalOf(
     secrets,
   );
   if (!made.ok) return made;
-  const usage = usageOf(order, prepared.tool, end, startedAtMs);
+  const usage = usageOf(order, prepared.tool, end, startedAtMs, secrets);
   return usage.ok
     ? proposalPayload(
         order,

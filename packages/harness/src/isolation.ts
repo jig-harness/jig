@@ -7,15 +7,12 @@
 // through the harness alone. Linux with bubblewrap is the one way there is;
 // anywhere else managed work on such a tool is refused.
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readlinkSync,
   realpathSync,
-  rmSync,
   statSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -36,6 +33,7 @@ import {
   VERIFIED,
 } from "./isolation-check.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
+import { removeAttemptDirectory } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { InstallationRecord } from "./record.ts";
 import {
@@ -251,27 +249,6 @@ export function isolationRefusal(
   return unavailable(`${tool} was not started, ${why}`.slice(0, 400));
 }
 
-/** Removes what was made for the attempt, whatever rights the agent left on it. */
-function removeAll(scratch: string): void {
-  const remove = (): void => rmSync(scratch, { recursive: true, force: true });
-  const open = (dir: string): void => {
-    chmodSync(dir, 0o700);
-    for (const entry of readdirSync(dir, { withFileTypes: true }))
-      if (entry.isDirectory()) open(join(dir, entry.name));
-  };
-  try {
-    remove();
-  } catch {
-    try {
-      open(scratch);
-      remove();
-    } catch (error) {
-      // The attempt's result stands; what is left holds no file of the person's.
-      console.error(`jig: ${scratch} was not removed (${errorName(error)})`);
-    }
-  }
-}
-
 /** What is started, and what the check inside is told to expect. */
 function entered(
   prepared: Prepared,
@@ -340,7 +317,7 @@ export async function isolate(
   const opened: (() => void)[] = [];
   const end = (): void => {
     for (const close of opened) close();
-    removeAll(scratch);
+    removeAttemptDirectory(scratch);
   };
   try {
     mkdirSync(join(scratch, "git"));

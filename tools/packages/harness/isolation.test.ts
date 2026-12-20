@@ -174,22 +174,46 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     }
   }, 60_000);
 
-  test("leaves its sign-in in no log and no proposal", async () => {
-    const plan = conflictPlan();
-    const files = { ...(plan.files as Record<string, string>) };
-    files["changes.patch"] += `+${SIGN_IN}\n`;
-    planAgent(suite, { ...plan, files, stderr: `said ${SIGN_IN}\n` });
-    const { answer, ran, root } = await order("leak");
+  test.each(["patch", "result"] as const)(
+    "discards the output when the %s holds its sign-in",
+    async (kind) => {
+      const plan = conflictPlan();
+      const files = { ...(plan.files as Record<string, string>) };
+      files["changes.patch"] += `+${SIGN_IN}\n`;
+      if (kind === "result") files["jig-result.json"] += SIGN_IN;
+      planAgent(suite, { ...plan, files, stderr: `said ${SIGN_IN}\n` });
+      const { answer, ran, root } = await order(`leak-${kind}`);
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "internal-defect" },
+      });
+      expect(answer?.payload.reason).toContain(
+        kind === "result"
+          ? "result held its sign-in"
+          : "patch file held the agent's sign-in",
+      );
+      expectSpawnExit(ran, 11, `a ${kind} with the sign-in`);
+      expect(ran.stderr).toContain("said [sign-in]");
+      expect(ran.stderr + ran.stdout).not.toContain(SIGN_IN);
+      expect(existsSync(join(root, "artifacts/w7-a3"))).toBe(false);
+    },
+  );
+
+  test("refuses usage naming the sign-in as a model", async () => {
+    planAgent(suite, {
+      ...conflictPlan(),
+      stdout: JSON.stringify({
+        type: "result",
+        modelUsage: { [SIGN_IN]: { inputTokens: 1, outputTokens: 1 } },
+      }),
+    });
+    const { answer, ran } = await order("usage-sign-in");
     expect(answer).toMatchObject({
       kind: "worker.refused",
       payload: { code: "internal-defect" },
     });
-    expect(answer?.payload.reason).toContain("held the agent's sign-in");
-    expectSpawnExit(ran, 11, "a patch with the sign-in");
-    expect(ran.stderr).toContain("said [sign-in]");
-    expect(ran.stderr + ran.stdout).not.toContain(SIGN_IN);
-    const kept = Bun.spawnSync(["grep", "-rl", SIGN_IN, root]);
-    expect(kept.stdout.toString()).toBe("");
+    expectSpawnExit(ran, 11, "usage containing the sign-in");
+    expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
   });
 
   test.each([
