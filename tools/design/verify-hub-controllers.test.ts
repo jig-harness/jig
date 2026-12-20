@@ -828,7 +828,11 @@ describe("the check", () => {
       errorOk: (message) => (message as { kind?: unknown }).kind === "error",
     };
     const rig: Rig = {
-      signatures: inventory.signatures,
+      // This rig holds no samples, so it leaves out deferred operations whose
+      // request schema is already designed: probing one needs a sample.
+      signatures: inventory.signatures.filter(
+        (s) => s.status !== "deferred" || s.requestSchemaRef === undefined,
+      ),
       bindings: {},
       samples: new Map(),
       codec,

@@ -427,23 +427,29 @@ describe.skipIf(
     expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
       expect.arrayContaining(["async_hooks", "bun:sqlite"]),
     );
-    // The Hub holds its listening sockets, and the harness an isolated
-    // agent's way to its model; no other package may open one.
+    // The Hub holds its listening sockets, the harness an isolated agent's way
+    // to its model, and the dispatcher an isolated install's way to the public
+    // registry; no other package may open one.
     const listens =
       'import { createServer } from "node:net";\nconsole.log(createServer);\n';
-    for (const name of ["@jig/hub", "@jig/harness"])
+    for (const name of ["@jig/hub", "@jig/harness", "@jig/dispatcher"])
       expect(problems(name, listens)).not.toContain("imports node:net");
-    for (const name of ["@jig/probe", "@jig/dispatcher"])
+    for (const name of ["@jig/probe", "@jig/front"])
       expect(problems(name, listens)).toContain("imports node:net");
-    // In the harness, the one file that is the way to the model.
-    const sources = resolve(import.meta.dir, "../../packages/harness/src");
-    const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
-      (file) =>
-        /from ["'](?:node:)?net["']/.test(
-          readFileSync(join(sources, file), "utf8"),
-        ),
-    );
-    expect(users).toEqual(["model-gateway.ts"]);
+    // In these two, the one file that is that way.
+    for (const [name, only] of [
+      ["harness", "model-gateway.ts"],
+      ["dispatcher", "host/registry-gateway.ts"],
+    ] as const) {
+      const sources = resolve(import.meta.dir, `../../packages/${name}/src`);
+      const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
+        (file) =>
+          /from ["'](?:node:)?net["']/.test(
+            readFileSync(join(sources, file), "utf8"),
+          ),
+      );
+      expect(users).toEqual([only]);
+    }
     for (const { modules, reason } of EXTRA_MODULES.values()) {
       expect(modules.length).toBeGreaterThan(0);
       expect(reason).not.toBe("");

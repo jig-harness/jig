@@ -136,7 +136,7 @@ supersessions and reapprovals. Show who acted, when, the commit reviewed
 and any gaps. Mark earlier commits as history. Link to the forge for review.
 Keep [readiness](../../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
 and [delegated merge](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
-unchanged. Phones offer neither approval nor merge.
+unchanged. Phones offer neither approval nor a merge sent from the browser.
 
 Replace Work, Merge and linked summaries in one complete batch, including
 same-head dismissals and changes in requirements. Discard older detail
@@ -172,9 +172,10 @@ Stage 3b must close the following cutover parity gaps against the initial
    directly from the browser under the user's own credential (encrypted locally
    via WebAuthn pseudo-random-function (`PRF`) key derivation where supported)
    and never passes personal forge or tracker tokens through the hub.
-5. **No merge on phone:** Phone viewports suppress the merge command and
-   delegated merge trigger (`OP-EFF-05`), restricting phone interactions to
-   triage, Inbox replies, holds and stops.
+5. **No merge sent by a phone's browser:** A phone suppresses the merge command
+   and delegated merge trigger (`OP-EFF-05`). It offers triage, Inbox replies,
+   holds and stops and, once built, asking for the merge the Hub carries out
+   ([merge-from-dashboard.md](../merge-from-dashboard.md)).
 6. **Health view capacity, aggregate tokens and circuit-breaker holds:**
    At cutover, Health surfaces host-level aggregate `metrics24h.tokenSummary`
    (distinguishing explicit `0` from omitted unreported cache fields), active

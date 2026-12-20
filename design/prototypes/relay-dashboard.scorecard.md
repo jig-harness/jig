@@ -1,5 +1,7 @@
 # Relay dashboard · Merge review
 
+This review looked at the version in which Phone A could not merge and Phone B asked for an unlock each time. Since then both merge as a computer does, and only protected files differ. That change has the type check and tests behind it, not a new browser review.
+
 Reviewed the [standalone export](relay-dashboard/README.md#open-the-demo) built from the prototype changes on `hub-1.0` base `57d7c32719f07cd7605ae0270bac13708825e448`. This [rubric](rubric.md) applies to the proposed merge flow, including its Work rows and details. It does not extend approval to a live merge service.
 
 | Block | Result | Evidence |
@@ -13,7 +15,7 @@ Reviewed the [standalone export](relay-dashboard/README.md#open-the-demo) built 
 | Vocabulary | pass | The [state table](relay-dashboard/README.md#state-addresses-and-words) maps sample addresses to copy. “Auto-merge on” stays visible in Merge and Work until sending. Details identify the requester and distinguish checks from waiting. |
 | Reshaping | pass | Branch order adds a numbered list. Findings replace actions. Protected files add a reading step. Preview removes merge controls. Empty removes the list and offline preserves dated rows. |
 | Brand | pass | [Merge](relay-dashboard/src/Merge.tsx) keeps Relay’s type, palette, split view, rank markers, impact diagram and phone navigation. |
-| Decisions argued | pass | [Sketches](relay-dashboard/README.md#two-sketches-for-merge) compare direct row buttons with a selected pane. [Choices](relay-dashboard/README.md#choices-and-open-decisions) cover preview, order, stopping, confirmation and both phone policies. |
+| Decisions argued | pass | [Sketches](relay-dashboard/README.md#two-sketches-for-merge) compare direct row buttons with a selected pane. [Choices](relay-dashboard/README.md#choices-and-open-decisions) cover preview, order, stopping, confirmation and protected files on a phone. |
 | Neutral data | pass | [Work samples](relay-dashboard/src/work.json), [proofs](relay-dashboard/src/mergeData.ts) and [actors](relay-dashboard/src/flow.ts) use invented records. |
 | Scenarios | pass | Inspected the state menu scenes in Chrome 159 at 1440 × 960, 390 × 844 and 320 × 640, light and dark, with both phone variants. Repeated the captures after layout changes. |
 
