@@ -4,15 +4,26 @@
 // verifies it: its branch protection, its whole record history and its signed
 // checkpoints. Every error and every doubt refuses, and so does a namespace
 // default, which this harness does not accept as a proof.
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type ConfiguredRegistry,
   createSourceBindings,
+  type GitHubApi,
   GitHubRefStore,
   isRefusal,
   type SourceBindings,
 } from "@jig/hub/source-bindings";
+import { Defect } from "../../../../plugin/shared/errors.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
-import { fields, listOf, parseJson, text } from "../shape.ts";
+import {
+  closed,
+  fields,
+  listOf,
+  parseJson,
+  type Read,
+  text,
+  whole,
+} from "../shape.ts";
 import { now } from "../time.ts";
 import {
   discoverRegistry,
@@ -36,7 +47,12 @@ export interface Admission {
 }
 
 /** What the verifiers of one run remember, so a second proof checks that no registry's history was rewritten after the first. */
-export type VerifierMemory = Map<string, SourceBindings>;
+export type VerifierMemory = Map<string, RegistryVerifier>;
+
+interface RegistryVerifier {
+  readonly verifier: SourceBindings;
+  readonly calls: AsyncLocalStorage<GitHubApi>;
+}
 
 /** The verifiers of the registries met so far, each made once so it reads a history once. */
 class Verifiers {
@@ -48,22 +64,43 @@ class Verifiers {
     this.#made = made;
   }
 
-  of(registry: ConfiguredRegistry): SourceBindings {
+  recordProblem(
+    registry: ConfiguredRegistry,
+    repository: Repository,
+    where: string,
+  ): Promise<Refusal | undefined> {
     const key = `${registry.repositoryId}\n${registry.location.branch}`;
-    const held = this.#made.get(key);
-    if (held !== undefined) return held;
+    const held = this.#made.get(key) ?? this.#make(registry);
+    this.#made.set(key, held);
+    return held.calls.run(this.#admission.github.api, () =>
+      recordProblem(held.verifier, repository, where),
+    );
+  }
+
+  #make(registry: ConfiguredRegistry): RegistryVerifier {
+    const calls = new AsyncLocalStorage<GitHubApi>();
+    const current = (): GitHubApi => {
+      const api = calls.getStore();
+      if (api === undefined) throw new Defect("Missing registry read scope");
+      return api;
+    };
     const nowMs = this.#admission.nowMs ?? now;
-    const made = createSourceBindings({
-      store: new GitHubRefStore({
-        api: this.#admission.github.api,
-        registry,
+    return {
+      calls,
+      verifier: createSourceBindings({
+        store: new GitHubRefStore({
+          api: {
+            graphql: (request) => current().graphql(request),
+            rest: (request) => current().rest(request),
+            pages: (request) => current().pages(request),
+          },
+          registry,
+          nowMs,
+        }),
+        location: registry.location,
         nowMs,
       }),
-      location: registry.location,
-      nowMs,
-    });
-    this.#made.set(key, made);
-    return made;
+    };
   }
 }
 
@@ -97,8 +134,14 @@ async function recordProblem(
 export type Proof = Repository & {
   readonly registry: string;
   /** For each pull request of it the run is about, the repository its head was in. */
-  readonly heads?: readonly string[];
+  readonly heads?: readonly PullHead[];
 };
+
+const PULL_HEAD = closed({
+  pull: whole(1),
+  repository: text(/^github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
+});
+type PullHead = Read<typeof PULL_HEAD>;
 
 /** What a local run gives the tool it starts: what was proven of each repository, by its ID. */
 export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
@@ -111,7 +154,6 @@ export const identityOf = ({
   registry,
   defaultBranch,
   parent,
-  heads,
 }: Proof): string =>
   JSON.stringify({
     ownerId,
@@ -126,28 +168,34 @@ export const identityOf = ({
             owner: parent.owner.toLowerCase(),
             name: parent.name.toLowerCase(),
           },
-    heads: [...(heads ?? [])].sort(),
   });
 
-export const writtenProof = (proof: readonly Proof[]): string =>
-  JSON.stringify(proof.map((each) => [String(each.id), identityOf(each)]));
+const SNAPSHOT = closed({
+  id: whole(1),
+  owner: text(/^[A-Za-z0-9._-]+$/),
+  name: text(/^[A-Za-z0-9._-]+$/),
+  identity: text(/^\P{Cc}+$/u),
+  heads: listOf(PULL_HEAD),
+});
+export type LaunchRepository = Read<typeof SNAPSHOT>;
 
-/** The identities a launch wrote, by repository ID; none when no run started this, undefined when they cannot be read. */
+export const writtenProof = (proof: readonly Proof[]): string =>
+  JSON.stringify(
+    proof.map((repo) => ({
+      id: repo.id,
+      owner: repo.owner,
+      name: repo.name,
+      heads: repo.heads ?? [],
+      identity: identityOf(repo),
+    })),
+  );
+
 export function launchProof(
   written: string | undefined,
-): ReadonlyMap<string, string> | undefined {
-  if (!written) return new Map();
-  const read = parseJson(
-    written,
-    listOf((value, at) => {
-      const pair = listOf(text(/^\P{Cc}{1,512}$/u))(value, at);
-      return pair.ok && pair.value.length !== 2 ? { ok: false, at } : pair;
-    }),
-    LAUNCH_PROOF,
-  );
-  return read.ok
-    ? new Map(read.value.map(([id = "", identity = ""]) => [id, identity]))
-    : undefined;
+): Outcome<readonly LaunchRepository[]> {
+  if (written === undefined) return ok([]);
+  const read = parseJson(written, listOf(SNAPSHOT), LAUNCH_PROOF);
+  return read.ok ? ok(read.value) : unverified(LAUNCH_PROOF, "cannot be read");
 }
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
@@ -179,7 +227,7 @@ async function proven(
   const problem =
     registry.value === undefined
       ? undefined
-      : await recordProblem(verifiers.of(registry.value), found, where);
+      : await verifiers.recordProblem(registry.value, found, where);
   const at = registry.value;
   return (
     problem ??
@@ -277,11 +325,14 @@ async function proveOne(
   if (!read.ok) return read;
   const more = await alsoReached(target, read.value, admission);
   if (!more.ok) return more;
-  const [head] = target.pull === undefined ? [] : more.value;
+  const [head] = more.value;
   const heads =
-    head === undefined
+    target.pull === undefined || head === undefined
       ? read.value.heads
-      : [...(read.value.heads ?? []), `${target.pull}>${nameOf(head)}`];
+      : [
+          ...(read.value.heads ?? []),
+          { pull: target.pull, repository: nameOf(head).toLowerCase() },
+        ];
   evidence.set(where.toLowerCase(), {
     ...read.value,
     ...(heads === undefined ? {} : { heads }),

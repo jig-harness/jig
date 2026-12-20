@@ -142,7 +142,9 @@ async function claim(
 function ownStanding(
   { own, verdict, winner }: CheckAnswer,
   args: MarkerArguments & { comment: number },
-): { refused: { code: number; message: string } } | { run: "tick" | "manual" } {
+):
+  | { refused: { code: number; message: string } }
+  | { run: "tick" | "manual"; ended: boolean } {
   if (own === null || !own.trusted)
     return {
       refused: {
@@ -164,7 +166,8 @@ function ownStanding(
         message: `an earlier marker (comment ${winner.id} by ${winner.login}) holds the follow-up; stop before acting`,
       },
     };
-  return { run: own.says.value.run };
+  const { run, ended } = own.says.value;
+  return { run, ended };
 }
 
 async function checkOrDone(
@@ -185,24 +188,31 @@ async function checkOrDone(
       `comment ${args.comment} is a dispatcher's marker: on main's release its session records its result through the jig dispatch result command its prompt names`,
     );
   if (args.verb === "failed") return labelFailedRun(target);
-  const ended = await shared.end(target, args.comment);
-  if (!ended.ok)
-    return stop(
-      1,
-      `the marker could not be marked done: ${ended.failure.reason}`,
-    );
-  await labelDone(target);
-  return 0;
+  if (!standing.ended) {
+    const ended = await shared.end(target, args.comment);
+    if (!ended.ok)
+      return stop(
+        1,
+        `the marker could not be marked done: ${ended.failure.reason}`,
+      );
+  }
+  return labelDone(target);
 }
 
-/** The follow-up's end as the pull request's state label, best effort: the marker it marked done records the end. */
-async function labelDone(target: PullSharedTarget): Promise<void> {
-  const { line } = await labelFollowupEnd({
+/** Project the completion label. A repeat can repair the label once a refusal clears. */
+async function labelDone(target: PullSharedTarget): Promise<number> {
+  const label = await labelFollowupEnd({
     slug: target.repo,
     pr: target.pr,
     outcome: "done",
   });
-  if (line !== null) console.error(`followup marker: ${line}`);
+  if (label.line !== null) console.error(`followup marker: ${label.line}`);
+  return labelFailed(label)
+    ? stop(
+        1,
+        "the marker is done; rerun marker done with the same comment to retry the label",
+      )
+    : 0;
 }
 
 /**

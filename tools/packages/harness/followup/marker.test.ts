@@ -8,6 +8,8 @@
  */
 import { scriptArgs } from "../skill-script.ts";
 import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { claimBody } from "../../../../plugin/shared/records/forge-claims.ts";
 import {
@@ -178,12 +180,41 @@ describe("marker check", () => {
 describe("marker done and failed", () => {
   it("marks a person's marker done, keeping its comment", async () => {
     const forge = forgeWith([manualComment(50, "drive-bot")]);
+    writeFileSync(join(forge.dir, "label-config"), "{}");
     const out = await marker(forge, withRepo("done", "999", "--comment", "50"));
     expectSpawnExit(out, 0);
     const [comment] = posted(forge);
     expect(comment?.body).toContain('"outcome":"done"');
     expect(comment?.body.split("\n").at(-1)).toBe(
       "jig dispatch follow-up · run: manual · outcome: done",
+    );
+  });
+
+  it("reports an incomplete label and retries an already completed marker without editing it", async () => {
+    const forge = forgeWith([manualComment(50, "drive-bot")]);
+    const args = withRepo("done", "999", "--comment", "50");
+    writeFileSync(
+      join(forge.dir, "label-config"),
+      "dispatch:\n  labels:\n    enabled: true\n",
+    );
+    writeFileSync(join(forge.dir, "reject-label"), "");
+    const first = await marker(forge, args);
+    expectSpawnExit(first, 1);
+    expect(first.stderr).toContain("marker is done");
+    expect(posted(forge)[0]?.body).toContain('"outcome":"done"');
+
+    rmSync(join(forge.dir, "reject-label"));
+    expectSpawnExit(await marker(forge, args), 0);
+    expect(
+      forge
+        .calls()
+        .filter(
+          (call) =>
+            call.includes("PATCH") && call.includes("/issues/comments/50"),
+        ),
+    ).toHaveLength(1);
+    expect(readFileSync(join(forge.dir, "label"), "utf8")).toContain(
+      "followed-up",
     );
   });
 

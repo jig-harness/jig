@@ -115,7 +115,9 @@ follows the same steps:
 forge account: `claim <PR>` posts a person's run's marker and exits 3 when an earlier one holds the follow-up,
 `check|done|failed <PR> --comment <id>` re-reads it before an outside act,
 marks it done (setting `followed-up`) or records a failed run
-(`followup-failed`, marker left as it is). Exits: 0 done, 1 the forge could not
+(`followup-failed`, marker left as it is). If the completion label fails after
+the marker is saved, repeat `marker done` with the same comment to retry the
+label. Exits: 0 done, 1 the forge could not
 be read or written, 2 usage or an untrusted marker, 3 an earlier marker holds.
 
 ## Authority

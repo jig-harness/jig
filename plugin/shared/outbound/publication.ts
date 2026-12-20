@@ -35,6 +35,7 @@ export interface Publication {
   /** Where the command runs, when that is not this process's own directory or environment. */
   readonly cwd?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** The stable code a refused publication carries, in its failure and at the start of its reason. */
@@ -447,6 +448,7 @@ export function commandPublication(
     readonly stdin?: string | undefined;
     readonly cwd?: string | undefined;
     readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+    readonly signal?: AbortSignal | undefined;
   },
 ): Publication | null {
   const [program = "", ...args] = argv;
@@ -485,6 +487,8 @@ export function guardedRunner<
     stdin?: string | undefined;
     cwd?: string | undefined;
     env?: Readonly<Record<string, string | undefined>> | undefined;
+    signal?: AbortSignal;
+    timeoutSec?: number;
   },
 >(
   run: (argv: string[], options: O) => Promise<T>,
@@ -494,8 +498,33 @@ export function guardedRunner<
     if (guard === undefined) return run(argv, options);
     const publication = commandPublication(argv, options);
     if (publication === null) return run(argv, options);
-    return publicationRefusal(publication).then((refusal) =>
-      refusal === null ? run(argv, options) : refuse(refusal),
-    );
+    const began = performance.now();
+    const timeout = options.timeoutSec;
+    const signal =
+      timeout === undefined
+        ? options.signal
+        : AbortSignal.any([
+            ...(options.signal === undefined ? [] : [options.signal]),
+            AbortSignal.timeout(Math.ceil(timeout * 1000)),
+          ]);
+    return publicationRefusal({ ...publication, signal }).then((refusal) => {
+      if (refusal !== null) return refuse(refusal);
+      if (signal?.aborted === true)
+        return refuse(
+          failed(AUTHORITY_UNVERIFIED, "publication was cancelled").failure,
+        );
+      return run(
+        argv,
+        timeout === undefined
+          ? options
+          : {
+              ...options,
+              timeoutSec: Math.max(
+                0,
+                timeout - (performance.now() - began) / 1000,
+              ),
+            },
+      );
+    });
   };
 }

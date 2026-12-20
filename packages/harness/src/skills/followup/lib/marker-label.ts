@@ -5,9 +5,8 @@
  * `done` and `failed`).
  *
  * The setting is `dispatch.labels` on the repository's default branch, as a
- * drive reads it (`default-branch-labels.ts`). The write is best effort: its
- * forge calls run under `ghCall`'s deadline, the edit only when the labels
- * disagree, and a failure is one line the caller prints.
+ * drive reads it (`default-branch-labels.ts`). Forge calls run under
+ * `ghCall`'s deadline and the edit is sent only when the labels disagree.
  */
 import { failureText } from "../../../../../../plugin/shared/failure-text.ts";
 import type { StateName } from "../../../../../../plugin/shared/pr-labels/projection.ts";

@@ -557,7 +557,8 @@ Then end as `settle` says:
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and
-the ending is done. A wait leaves it open. In a session the dispatcher started, the wrapper
+the ending is done. If the marker is saved but the label fails, rerun
+`marker done` with the same comment to retry the label. A wait leaves the marker open. In a session the dispatcher started, the wrapper
 ends the marker; record only what the table's last column says. Its closing
 report comes last, with the `jig dispatch report` command its prompt names
 (on `main`'s release),

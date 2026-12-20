@@ -48,6 +48,7 @@ import {
   ok,
   type Outcome,
 } from "../shared/outcome.ts";
+import { SKILL_PLUGIN_ROOT } from "../shared/skill-program.ts";
 import { errorName } from "./standalone-harness-files.ts";
 import {
   DIGEST,
@@ -112,6 +113,7 @@ export async function launch(
     env: harnessEnvironment(place.env),
     handshakeMs: place.handshakeMs ?? HANDSHAKE_MS,
   };
+  delete session.env[SKILL_PLUGIN_ROOT];
   if (release !== undefined) {
     if (args[0] !== "install")
       return invalid("--release can only start the install command");
@@ -120,6 +122,8 @@ export async function launch(
   }
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
+  if (args[0] === "skill" && harness.value.pluginRoot !== undefined)
+    session.env[SKILL_PLUGIN_ROOT] = harness.value.pluginRoot;
   const ready = await handshake(harness.value, session);
   return ready.ok ? invoke(harness.value, args, session) : ready;
 }

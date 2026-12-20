@@ -321,6 +321,7 @@ export class Desk {
     this.#registry = this.estate.registry(this.#records.slice(0, 2));
     this.forge.close();
     this.forge = fakeForge([...(given.comments ?? [])], { login: "drive-bot" });
+    writeFileSync(join(this.forge.dir, "label-config"), "{}");
     this.world = trackerWorld([], [], undefined, given.world);
     this.#limited = given.limitedUntil;
     const dir = join(this.scratch, `checkout-${this.#made++}`);

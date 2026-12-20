@@ -182,6 +182,24 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it("counts sign-prefixed and blank edits while excluding tests from review sizing", () => {
+  writeFileSync(join(repo, "base.txt"), "++value;\n\n");
+  git("add", "base.txt");
+  git("commit", "-qm", "change code");
+  commitLines("sizing.test.ts", 5);
+  const r = spawnSync(
+    process.execPath,
+    [...scriptArgs("do-item/changed-lines"), "origin/main"],
+    {
+      cwd: repo,
+      env: cleanEnv(),
+      encoding: "utf8",
+    },
+  );
+  expect(r.status).toBe(0);
+  expect(r.stdout.trim()).toBe("3");
+});
+
 describe("countChangedLines", () => {
   it("adds added and deleted lines, ignoring binary files", () => {
     expect(countChangedLines("3\t1\ta.ts\n-\t-\tlogo.png\n10\t0\tb.ts\n")).toBe(

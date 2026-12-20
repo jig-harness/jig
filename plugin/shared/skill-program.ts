@@ -7,6 +7,9 @@
  */
 import { join } from "node:path";
 
+/** The plugin root matched by the launcher against the installation record. */
+export const SKILL_PLUGIN_ROOT = "JIG_SKILL_PLUGIN_ROOT";
+
 let program: readonly string[] | undefined;
 
 /** Says how this process starts the harness, when it is the harness. */

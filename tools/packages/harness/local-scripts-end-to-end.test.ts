@@ -35,15 +35,18 @@ const RUNTIME = join(import.meta.dir, "..", "..", "..", "plugin", "runtime");
 const SLOW = 60_000;
 
 /** The command a skill text gives, with the plugin's directory filled in. */
-const start: Starter = ([skill, script]) => [
-  process.execPath,
-  "--no-env-file",
-  `--config=${join(RUNTIME, "bunfig.toml")}`,
-  join(RUNTIME, "standalone-harness.ts"),
-  "skill",
-  skill,
-  script,
-];
+const fromRuntime =
+  (runtime: string): Starter =>
+  ([skill, script]) => [
+    process.execPath,
+    "--no-env-file",
+    `--config=${join(runtime, "bunfig.toml")}`,
+    join(runtime, "standalone-harness.ts"),
+    "skill",
+    skill,
+    script,
+  ];
+const start = fromRuntime(RUNTIME);
 
 /** Each step that publishes, with what it sends: an operation of the tracker, or a call of `gh`. */
 const PUBLISHING: Readonly<
@@ -102,7 +105,7 @@ describe.skipIf(
   beforeAll(async () => {
     desk = new Desk();
     await desk.open();
-    suite = await startSuite();
+    suite = await startSuite(true);
     const made = await installInto(suite, "scripts", suite.release, {
       forge: "github.com=https://api.github.com",
     });
@@ -118,6 +121,31 @@ describe.skipIf(
     desk?.close();
     suite?.stop();
   });
+
+  test(
+    "finds guidance in the installed plugin that launched the skill",
+    async () => {
+      const root = suite.claudePluginRoot;
+      if (root === undefined) throw new Error("Missing Claude plugin fixture");
+      const made = await installInto(suite, "two-tools", suite.release, {
+        extra: ["--tool", `claude-code=${root},${suite.agent}`],
+      });
+      expectSpawnExit(made.ran, 0, "jig install");
+      await desk.prepare({});
+      writeFileSync(
+        join(desk.checkout, ".config/jig.yaml"),
+        "do_item:\n  guidance:\n    - labels: [bug]\n      skills: [jig:review]\n",
+      );
+      const ran = await desk.run(
+        ["do-item", "determine_agent", "issue.json"],
+        fromRuntime(join(root, "runtime")),
+        made.home,
+      );
+      expectSpawnExit(ran, 0);
+      expect(JSON.parse(ran.stdout).guidance.missing_skills).toEqual([]);
+    },
+    SLOW,
+  );
 
   describe("leave what v0.442.5 left", () => {
     const captured = JSON.parse(readFileSync(CAPTURED, "utf8")) as Record<

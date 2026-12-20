@@ -168,8 +168,8 @@ const PLUGIN_PARTS = [
 ];
 
 /** The parts of this repository's plugin the suite's workflows name, copied out of it. */
-function copyPlugin(to: string): void {
-  const files = git(ROOT, ["ls-files", "-z", "--", ...PLUGIN_PARTS])
+function copyPlugin(to: string, parts: readonly string[] = PLUGIN_PARTS): void {
+  const files = git(ROOT, ["ls-files", "-z", "--", ...parts])
     .split("\0")
     .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
   for (const path of files)
@@ -184,6 +184,7 @@ export interface Suite {
   readonly manifest: ReleaseManifest;
   readonly key: KeyObject;
   readonly pluginRoot: string;
+  readonly claudePluginRoot?: string;
   /** Where the agent's program, plan and log are. */
   readonly agentDir: string;
   readonly agent: string;
@@ -196,7 +197,7 @@ export interface Suite {
 }
 
 /** Builds everything once. */
-export async function startSuite(): Promise<Suite> {
+export async function startSuite(withClaudePlugin = false): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
   );
@@ -207,6 +208,8 @@ export async function startSuite(): Promise<Suite> {
   };
   const pluginRoot = at("plugin");
   copyPlugin(pluginRoot);
+  const claudePluginRoot = withClaudePlugin ? at("claude-plugin") : undefined;
+  if (claudePluginRoot !== undefined) copyPlugin(claudePluginRoot, ["plugin"]);
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
@@ -218,7 +221,12 @@ export async function startSuite(): Promise<Suite> {
     out: release,
     key,
     sequence: 3,
-    tools: [lockedTool(codex, pluginRoot)],
+    tools: [
+      lockedTool(codex, pluginRoot),
+      ...(claudePluginRoot === undefined
+        ? []
+        : [lockedTool("claude-code", claudePluginRoot)]),
+    ],
   });
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
@@ -241,6 +249,7 @@ export async function startSuite(): Promise<Suite> {
     manifest,
     key,
     pluginRoot,
+    ...(claudePluginRoot === undefined ? {} : { claudePluginRoot }),
     agentDir,
     agent,
     checkout,

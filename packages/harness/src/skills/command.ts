@@ -3,6 +3,7 @@
 // scripts themselves start every script this way. A script that only reads
 // needs no installed set and no network of its own; anything it publishes is
 // first proven again (`local/publication.ts`).
+import { registerSignalHandler } from "../../../../plugin/shared/cleanup.ts";
 import { mainExit } from "../../../../plugin/shared/cli.ts";
 import { attempt } from "../../../../plugin/shared/outcome.ts";
 import { guardPublications } from "../../../../plugin/shared/outbound/publication.ts";
@@ -80,13 +81,20 @@ export async function runSkill(
         `${skill} has no script of that name; it has ${names(scripts)}`,
       ),
     );
+  const stopped = new AbortController();
+  using _cancellation = registerSignalHandler(() => stopped.abort());
   guardPublications(
-    installedGuard(place(), (installed, at, env) =>
-      admissionFor(installed, at, personEnv(env), new AbortController().signal),
+    installedGuard(place(), (installed, at, env, signal) =>
+      admissionFor(
+        installed,
+        at,
+        personEnv(env),
+        AbortSignal.any([stopped.signal, signal]),
+      ),
     ),
   );
   // A script reads its arguments where Bun puts them for a script of its own.
   process.argv = [process.argv[0] ?? "", `${skill}/${script}`, ...rest];
   const main = await load();
-  return mainExit(script, main);
+  return await mainExit(script, main);
 }

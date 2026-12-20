@@ -122,6 +122,7 @@ async function runs(
     stdin?: string;
     cwd?: string;
     env?: Record<string, string | undefined>;
+    signal?: AbortSignal;
   } = {},
 ): Promise<string> {
   const run = guardedRunner(
@@ -427,9 +428,16 @@ describe("what cannot be told is refused", () => {
 });
 
 describe("a run that jig run started", () => {
-  const launched = async (): Promise<string> => {
+  const launched = async (pull?: number): Promise<string> => {
     const proof = await provenTargets(
-      [{ host: "github.com", owner: "acme", name: "app" }],
+      [
+        {
+          host: "github.com",
+          owner: "acme",
+          name: "app",
+          ...(pull === undefined ? {} : { pull }),
+        },
+      ],
       () => ({ ok: true, value: { github: estate.github(), registries: [] } }),
     );
     if (!proof.ok) throw new Error(proof.reason);
@@ -441,17 +449,43 @@ describe("a run that jig run started", () => {
     expect(await runs(["git", "push"])).toBe("sent");
   });
 
-  test("is refused when that repository is another one by now", async () => {
-    const proof = JSON.stringify(
-      (JSON.parse(await launched()) as [string, string][]).map(
-        ([id, identity]) => [
-          id,
-          identity
-            .replace(".jig-hub", "x")
-            .replace('"ownerId":9001', '"ownerId":9002'),
-        ],
+  test("publishes after rechecking the unchanged pull request from launch", async () => {
+    install({ [LAUNCH_PROOF]: await launched(3) });
+    expect(await runs(["git", "push"])).toBe("sent");
+    expect(
+      estate.fake.requests.filter(
+        ({ route }) => route === "repos/acme/app/pulls/3",
       ),
-    );
+    ).toHaveLength(2);
+  });
+
+  test("refuses after the pull request's head repository changes", async () => {
+    install({ [LAUNCH_PROOF]: await launched(3) });
+    estate.repository("fork", 1002);
+    estate.heads.set(3, "acme/fork");
+    expect(await runs(["git", "push"])).toContain("pull request head changed");
+  });
+
+  test("refuses a repository whose slug now identifies another unmanaged repository", async () => {
+    install({ [LAUNCH_PROOF]: await launched() });
+    estate.repositories.shift();
+    estate.repository("app", 1002);
+    expect(await runs(["git", "push"])).toContain("is not what it was");
+  });
+
+  test("a cancelled publication never starts the writer", async () => {
+    install();
+    expect(
+      await runs(["git", "push"], { signal: AbortSignal.abort() }),
+    ).toContain("publication was cancelled");
+    expect(estate.calls).toEqual([]);
+  });
+
+  test("is refused when that repository is another one by now", async () => {
+    estate.parents.set("acme/app", "acme/parent");
+    estate.repository("parent", 1002);
+    const proof = await launched();
+    estate.parents.delete("acme/app");
     install({ [LAUNCH_PROOF]: proof });
     expect(await runs(["git", "push"])).toContain("is not what it was");
     install({ [LAUNCH_PROOF]: "{" });

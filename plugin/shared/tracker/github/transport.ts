@@ -554,6 +554,7 @@ function receivedCutAnswer(
 /** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
 async function ifProven(
   payload: { query: string; variables: Record<string, unknown> },
+  signal: AbortSignal,
   send: () => Promise<Posted>,
 ): Promise<Posted> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
@@ -562,7 +563,9 @@ async function ifProven(
     repositories: [],
   });
   const refusal =
-    publishes === null ? null : await publicationRefusal(publishes);
+    publishes === null
+      ? null
+      : await publicationRefusal({ ...publishes, signal });
   return refusal === null
     ? send()
     : {
@@ -716,7 +719,7 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                ifProven({ query, variables }, () =>
+                ifProven({ query, variables }, bound, () =>
                   postOnce(
                     fetchImpl,
                     url,

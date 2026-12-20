@@ -1,10 +1,11 @@
 /** Count added and removed non-test lines without a shell pipeline. */
 import { defaultGitRunner } from "../../../../../plugin/shared/change-areas/resolve.ts";
 
-function changedLineCount(diff: string): number {
-  return diff
-    .split("\n")
-    .filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---)/.test(line)).length;
+function changedLineCount(numstat: string): number {
+  let total = 0;
+  for (const [, added, removed] of numstat.matchAll(/^(\d+)\t(\d+)\t/gm))
+    total += Number(added) + Number(removed);
+  return total;
 }
 
 export function main([base, ...excludes]: string[]): number {
@@ -26,7 +27,13 @@ export function main([base, ...excludes]: string[]): number {
         ];
     console.log(
       changedLineCount(
-        defaultGitRunner(["diff", `${base}...HEAD`, "--", ...patterns]),
+        defaultGitRunner([
+          "diff",
+          "--numstat",
+          `${base}...HEAD`,
+          "--",
+          ...patterns,
+        ]),
       ),
     );
     return 0;
