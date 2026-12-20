@@ -5,7 +5,11 @@ import type {
 } from "@jig/protocol/contract";
 import { h, link, sourceLink, timestamp, words } from "./dom.ts";
 import type { LiveState } from "./live-viewer.ts";
-import { currentApproval, mergeStatus } from "./merge-evidence.ts";
+import {
+  currentApproval,
+  type MergeStatus,
+  mergeStatus,
+} from "./merge-evidence.ts";
 
 export function recordId(row: ViewerRowUpdate): string {
   return (
@@ -117,6 +121,12 @@ export function reasonText(reason: string): HTMLElement {
   return text;
 }
 
+const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
+  ready: "Ready to merge",
+  blocked: "Merge blocked",
+  checking: "Checking",
+};
+
 /** `listed` rows come from a Hub without feeds. It judges no merge, so their
  * own state says where the work is. */
 export function statusBadges(
@@ -136,20 +146,11 @@ export function statusBadges(
     own && h("span", `tag ${style ?? ""}`.trimEnd(), text),
     row.workflowState && h("span", "tag", words(row.workflowState)),
     row.driveState && h("span", "tag execution", words(row.driveState)),
-    merge &&
-      h(
-        "span",
-        `tag ${merge}`,
-        merge === "ready"
-          ? "Ready to merge"
-          : merge === "blocked"
-            ? "Merge blocked"
-            : "Checking",
-      ),
+    merge && h("span", `tag ${merge}`, mergeLabels[merge]),
   );
-  for (const kind of row.blockerKinds ?? [])
-    if (!own || kind !== names)
-      tags.append(h("span", "tag blocked", words(kind)));
+  const said = own ? names : undefined;
+  const blockers = row.blockerKinds?.filter((kind) => kind !== said) ?? [];
+  tags.append(...blockers.map((kind) => h("span", "tag blocked", words(kind))));
   return tags;
 }
 

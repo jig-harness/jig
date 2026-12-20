@@ -35,7 +35,7 @@ export function stateOf(
   nowMs: number,
   hostVisible: boolean,
 ): ViewerRowUpdate["state"] {
-  const { item, attempt, controls, order } = work;
+  const { item, attempt, controls } = work;
   const open = attempt?.terminal === null;
   const ended = open ? undefined : sourceEnd(item);
   if (ended) return ended;
@@ -43,6 +43,16 @@ export function stateOf(
     return hostVisible && awaitsApproval(work, nowMs) ? "waiting" : "running";
   if (controls.includes("stop")) return "stopped";
   if (open) return "checking";
+  return idleState(work, nowMs, hostVisible);
+}
+
+/** The state of work that no attempt is open for and nobody stopped. */
+function idleState(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): ViewerRowUpdate["state"] {
+  const { controls, order } = work;
   const readiness = readinessOf(work, nowMs);
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
@@ -85,6 +95,20 @@ function resultText(work: WorkItem): string[] {
   ];
 }
 
+function endText(
+  work: WorkItem,
+  number: number,
+  terminal: string,
+  hostVisible: boolean,
+): string[] {
+  if (hostVisible && isPublished(work)) return resultText(work);
+  return [
+    hostVisible && SHORT_CODE.test(terminal)
+      ? `Attempt ${number} ended: ${terminal}.`
+      : `Attempt ${number} ended.`,
+  ];
+}
+
 /** Where the newest attempt stands. */
 export function attemptText(
   work: WorkItem,
@@ -94,14 +118,7 @@ export function attemptText(
   const { attempt } = work;
   if (!attempt) return [];
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
-  if (terminal !== null) {
-    if (hostVisible && isPublished(work)) return resultText(work);
-    return [
-      hostVisible && SHORT_CODE.test(terminal)
-        ? `Attempt ${number} ended: ${terminal}.`
-        : `Attempt ${number} ended.`,
-    ];
-  }
+  if (terminal !== null) return endText(work, number, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (!isLive(work, nowMs))
     return [
