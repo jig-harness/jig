@@ -159,7 +159,10 @@ export async function reserveClaimed(
     effectKind: "launch",
     workId: claim.workId,
     attempt: 1,
-    target,
+    target: {
+      ...target,
+      bindingAuthorityGeneration: claim.authorityGeneration,
+    },
   } as const;
   expect(
     await hub.reserveEffect({

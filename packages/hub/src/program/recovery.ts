@@ -32,6 +32,8 @@ export interface RecoveryPorts {
   readonly coordinator: RecoveryCoordinatorPort;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Runs after the rehearsal. What it refuses has changed nothing. */
+  readonly beforeFence?: () => Promise<void>;
 }
 
 function verified<T>(
@@ -106,7 +108,7 @@ function pinEvidence(
  * database that is ahead of, behind or different from the anchor never reaches
  * the listeners. */
 export async function recoverAuthority(
-  { log, coordinator, onFailure }: RecoveryPorts,
+  { log, coordinator, onFailure, beforeFence }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
   reason: Reason,
@@ -143,15 +145,18 @@ export async function recoverAuthority(
     ...(onFailure ? { onFailure } : {}),
   };
   verified(await rehearseRecovery(storage, options));
+  await beforeFence?.();
   const authority = verified(await recoverHubStorage(storage, options));
   try {
-    const { schemaVersion, quarantineEndsAtMs, partitions } = checked(
-      "storage-unavailable",
-      () => {
-        using reader = openHubStorage(storage);
-        return reader.startupSnapshot();
-      },
-    );
+    const {
+      schemaVersion,
+      quarantineEndsAtMs,
+      authorityGeneration,
+      partitions,
+    } = checked("storage-unavailable", () => {
+      using reader = openHubStorage(storage);
+      return reader.startupSnapshot();
+    });
     const recovery = pinEvidence(
       authority,
       partitions,
@@ -164,7 +169,7 @@ export async function recoverAuthority(
     const last = { partition: "directory", seq: recovery.anchor.seq };
     reported(await log.recordRun(authority.fence, null), last);
     reported(await log.withCurrentFence(authority.fence, () => true), last);
-    return { authority, schemaVersion, recovery };
+    return { authority, authorityGeneration, schemaVersion, recovery };
   } catch (error) {
     authority[Symbol.dispose]();
     throw error;
@@ -239,6 +244,7 @@ export async function connectRecovery(
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
+  beforeFence?: () => Promise<void>,
 ) {
   const options = diagnostics(logger);
   const log = checked("recovery-unavailable", () =>
@@ -252,7 +258,12 @@ export async function connectRecovery(
       [Symbol.asyncDispose]: () => coordinator.close(),
     };
     const recovered = await recoverAuthority(
-      { log, coordinator, onFailure: failures(logger) },
+      {
+        log,
+        coordinator,
+        onFailure: failures(logger),
+        ...(beforeFence ? { beforeFence } : {}),
+      },
       storage,
       clock,
       reason,

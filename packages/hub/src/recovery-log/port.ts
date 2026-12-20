@@ -145,13 +145,25 @@ export interface RecordedRun {
   readonly stoppedCommits: number | null;
 }
 
+/** Why the fence moves. A restore names the authority generation it gives the
+ * Hub, which must be higher than every one recorded before. */
+export type FenceAdvance =
+  | "reconcile"
+  | { readonly authorityGeneration: number };
+
 /** Coordinator changes require credentials separate from the hub writer. */
 export interface RecoveryCoordinatorPort {
   readCoordinator(instanceId: string): Promise<RecoveryResult<RecoveryFence>>;
   /** The run that last served, or undefined when none has. */
   readRun(instanceId: string): Promise<RecoveryResult<RecordedRun | undefined>>;
+  /** The authority generation of the last restore, or undefined before one. */
+  readAuthorityGeneration(
+    instanceId: string,
+  ): Promise<RecoveryResult<number | undefined>>;
+  /** Moves the fence. A restore also increments the recovery epoch and records
+   * its authority generation in the same commit. */
   advanceFence(
     expected: RecoveryFence,
-    reason: "reconcile" | "restore",
+    advance: FenceAdvance,
   ): Promise<RecoveryResult<RecoveryFence>>;
 }
