@@ -677,6 +677,7 @@ function appDeliveryLog(now: () => number) {
   const posts: number[] = [];
   const pages: string[] = [];
   let sent = 0;
+  let holdPosts = false;
   function add(
     delivery: Delivery,
     status: number,
@@ -698,6 +699,9 @@ function appDeliveryLog(now: () => number) {
     add,
     posts,
     pages,
+    holdRetries() {
+      holdPosts = true;
+    },
     key: keys.privateKey.export({ type: "pkcs8", format: "pem" }),
     answer(request: Request) {
       const [header, claims, proof] = (
@@ -724,6 +728,11 @@ function appDeliveryLog(now: () => number) {
         return new Response(null, { status: 401 });
       const url = new URL(request.url);
       if (request.method === "POST") {
+        if (holdPosts)
+          return new Response(null, {
+            status: 429,
+            headers: { "Retry-After": "3600" },
+          });
         const id = Number(url.pathname.split("/").at(-2));
         if (!entries[id - 1]) return new Response(null, { status: 404 });
         posts.push(id);
@@ -989,6 +998,35 @@ test.skipIf(!postgres)(
         afterGap.some(
           ({ event, fields }) =>
             event === "hub.source" && fields.fault === "delivery-log-expired",
+        ),
+      ).toBe(true);
+
+      const beforeHold = through() ?? 0;
+      gitHub.add(issueDelivery("2026-12-14T00:00:00Z"), 503);
+      gitHub.holdRetries();
+      clock.set(4 * 24 * 3_600_000 + 122_000);
+      apis.state.pull = {
+        title: "Pull recovered during App quota hold",
+        updatedAt: "2027-03-16T10:00:00Z",
+      };
+      const held = await serve(async () => {
+        await until("repository read during the App quota hold", () =>
+          read(
+            (db) =>
+              db
+                .query(
+                  "SELECT 1 FROM source_item WHERE title='Pull recovered during App quota hold'",
+                )
+                .get() !== null,
+          ),
+        );
+        expect(through()).toBe(beforeHold);
+        expect(gitHub.posts.length).toBe(posts + 1);
+      }, start);
+      expect(
+        held.some(
+          ({ event, fields }) =>
+            event === "hub.source" && fields.fault === "redelivery-unavailable",
         ),
       ).toBe(true);
     });

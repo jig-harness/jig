@@ -154,7 +154,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
 
   async function redeliver(
     pending: readonly Failure[],
-  ): Promise<number | null> {
+  ): Promise<{ readonly waitMs: number | null } | undefined> {
     for (const { newest } of pending.slice(0, MAX_REDELIVERIES)) {
       if (signal.aborted || !serving()) break;
       const answer = await log.redeliver(newest.id, signal, () =>
@@ -162,11 +162,11 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
       );
       if (!answer.ok) {
         report(answer.failure.code);
-        return answer.failure.waitMs;
+        return answer.failure;
       }
       await clock.sleep(SEND_SPACING_MS, signal);
     }
-    return null;
+    return undefined;
   }
 
   async function checkpoint(now: number): Promise<number | undefined> {
@@ -183,12 +183,30 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
   let gapScan: { through: number; complete: boolean } | undefined;
 
   async function scanGap(cutoff: number, reason: string | undefined) {
+    if (signal.aborted || !serving()) return;
     if (!gapScan && reason !== undefined) {
       report(reason);
       gapScan = { through: cutoff, complete: false };
     }
     if (gapScan && !gapScan.complete)
       gapScan.complete = await options.scanRepository(signal);
+  }
+
+  async function recoverPending(pending: readonly Failure[], through: number) {
+    const held = await redeliver(pending);
+    if (held && !gapScan) await scanGap(through, "redelivery-unavailable");
+    return held?.waitMs ?? null;
+  }
+
+  async function inspectLog(since: number, floor: number, cutoff: number) {
+    await scanGap(cutoff, since < floor ? "delivery-log-expired" : undefined);
+    const page = await readLog(Math.max(since, floor));
+    if (!gapScan) {
+      if (page.kind === "held")
+        await scanGap(cutoff, "delivery-log-unavailable");
+      else if (page.capped) await scanGap(cutoff, "delivery-log-page-limit");
+    }
+    return page;
   }
 
   async function advance(since: number, cutoff: number) {
@@ -206,20 +224,12 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     if (since === undefined || !serving()) return null;
     const cutoff = now - LOG_SETTLE_MS;
     const floor = now - RETENTION_MS;
-    const page = await readLog(Math.max(since, floor));
+    const page = await inspectLog(since, floor, cutoff);
     if (page.kind === "held") return page.waitMs;
-
-    const gap =
-      since < floor
-        ? "delivery-log-expired"
-        : page.capped
-          ? "delivery-log-page-limit"
-          : undefined;
-    await scanGap(cutoff, gap);
     const through = gapScan?.through ?? cutoff;
     const failures = collect(page.entries, repositoryId, through);
     const { pending, waiting } = toRetry(failures, now, options.lastAttempt);
-    if (pending.length > 0) return await redeliver(pending);
+    if (pending.length > 0) return await recoverPending(pending, through);
     if (waiting) return null;
     if (!gapScan && failures.length > 0)
       await scanGap(through, "redelivery-failed");
@@ -235,7 +245,11 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
       } catch (error) {
         report(faultKind(error));
       }
-      await clock.sleep(Math.max(INTERVAL_MS, wait ?? 0), signal);
+      const next =
+        gapScan && !gapScan.complete
+          ? INTERVAL_MS
+          : Math.max(INTERVAL_MS, wait ?? 0);
+      await clock.sleep(next, signal);
     }
   }
 

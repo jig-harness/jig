@@ -979,9 +979,9 @@ body shares its durable identity with the original. Delivery payloads
 request a fresh read of their target.
 
 Three days is the GitHub retention limit. If the checkpoint is older, the
-page limit leaves a gap, or a delivery cannot be redelivered successfully, the Hub
+page limit leaves a gap, or log access or redelivery is unavailable, the Hub
 logs the gap and reads the open issues and pulls using the inventory scanner.
-It advances the checkpoint after both scans finish. This restores current
+It advances the checkpoint after both scans finish and the visible retries are accounted for. This restores current
 facts after expiry. Only deliveries GitHub still keeps can be replayed.
 
 ### Receiving webhooks
