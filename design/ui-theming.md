@@ -24,8 +24,8 @@ plan's later item, a repository's theme. The dashboard's icon is built:
 | Page | Drawn | Colours today | Dark mode |
 | --- | --- | --- | --- |
 | Dispatch dashboard | built once by `dashboard/build.ts` into `plugin/dispatch/dashboard-page/`, served by `plugin/dispatch/dashboard.ts` under a content policy | `dashboard/src/styles.css`, Jig's look | yes |
-| Decision, explainer and audit sheets | written per run by each skill's script, through the sheet kit (`plugin/skills/decide/scripts/sheet-kit/`) | `PALETTE`, `TOKEN_TINTS` and `OUTCOME_INK` in the kit | no |
-| Code-stats report | `plugin/skills/code-stats/scripts/report.html`, a template the report script fills | its own `:root` block | yes |
+| Decision, explainer and audit sheets | written per run by each skill's script, through the sheet kit (`packages/harness/src/skills/decide/sheet-kit/`) | `PALETTE`, `TOKEN_TINTS` and `OUTCOME_INK` in the kit | no |
+| Code-stats report | `packages/harness/src/skills/code-stats/report.html`, a template the report script fills | its own `:root` block | yes |
 
 The difference matters for a theme: the dashboard is a page built before it
 ships, so anything a machine adds to it is added when the server serves it;

@@ -18,7 +18,7 @@ against the epic's acceptance criteria and records one of three
 
 ## What it does and does not do
 
-Its script (`scripts/accept-epic.ts`) does the mechanical part: it reads the
+Its script (`jig skill accept-epic accept-epic`) does the mechanical part: it reads the
 epic and every child through the tracker (refusing a partial list), counts
 them, derives the epic's `design/plan.md` and `ROADMAP.md` entries from a title
 naming its plan item (`Item 61: …`), or takes them from a scope input, and

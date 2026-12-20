@@ -38,7 +38,7 @@ export interface Lens {
 }
 
 /** The prefix only a seed lens's id carries. */
-const SEED_PREFIX = "jig.";
+export const SEED_PREFIX = "jig.";
 const KEYS = ["id", "version", "rules", "lever", "trigger", "evidence"];
 const SECTIONS = ["## Look for", "## Not a finding", "## Evidence"];
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;

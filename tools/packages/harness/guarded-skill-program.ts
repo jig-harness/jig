@@ -2,7 +2,8 @@
 // (`OP-ID-11`) reading the strict fake GitHub in place of the public one. The
 // checkout is proven unmanaged first, as at the launch of a run; with
 // `JIG_TEST_BECOMES_MANAGED` set it is managed from then on, before the script
-// does anything; with `JIG_TEST_MANAGES_WHEN_FILE` naming a path it becomes
+// does anything; with `JIG_TEST_MANAGED_AFTER` it lets that many publications
+// through first; with `JIG_TEST_MANAGES_WHEN_FILE` naming a path it becomes
 // managed from the first proof made after that file exists, so a fixture can
 // change authority while a process runs. A script the script starts runs
 // through this program too (`JIG_TEST_SKILL_PROGRAM`).
@@ -23,9 +24,11 @@ process.env.JIG_TEST_SKILL_PROGRAM = import.meta.path;
 
 const estate = new Estate();
 estate.repository("widgets", 1002);
-estate.nodes = [
-  { __typename: "Issue", repository: { nameWithOwner: "acme/app" } },
-];
+estate.nodes = (ids) =>
+  ids.map(() => ({
+    __typename: "Issue",
+    repository: { nameWithOwner: "acme/app" },
+  }));
 const trees = await records(UNMANAGED, { authorityGeneration: 2 });
 const registry = estate.registry(trees.slice(0, 2));
 const home = process.env.HOME ?? "";
@@ -74,13 +77,27 @@ launched = true;
 if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined) becomeManaged();
 
 // `skill` is the harness's own command word, as a script's child names it.
-const command = process.argv.slice(3);
+const command = process.argv.slice(process.argv[2] === "skill" ? 3 : 2);
 if (command[0] === "--cwd") {
   const [, cwd] = command.splice(0, 2);
   if (cwd === undefined) throw new Defect("--cwd requires a directory");
   process.chdir(cwd);
 }
-guardPublications(guard);
+const { JIG_TEST_MANAGED_AFTER: after } = process.env;
+let asked = 0;
+
+guardPublications((publication) => {
+  if (after !== undefined && asked === Number(after)) becomeManaged();
+  asked += 1;
+  // The fake GitHub has one owner, so a report about Jig itself is proven as
+  // one to its repository.
+  return guard({
+    ...publication,
+    repositories: publication.repositories.map((name) =>
+      name === "jig-harness/jig" ? "acme/app" : name,
+    ),
+  });
+});
 const call = await scriptCall(command);
 if (!call.ok) throw new Defect(call.reason);
 process.exitCode = await runScript(call.value);

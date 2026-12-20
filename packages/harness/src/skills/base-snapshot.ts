@@ -4,8 +4,7 @@
 import { given, type Scripts } from "./script.ts";
 
 export const SCRIPTS: Scripts = {
-  "locate-rules": async () =>
-    (await import("../../../../plugin/skills/adr/scripts/locate.ts")).main,
+  "locate-rules": async () => (await import("./adr/locate.ts")).command,
   "resolve-role": async () =>
     given(
       (await import("../../../../plugin/shared/pickup/resolve-role.ts")).main,

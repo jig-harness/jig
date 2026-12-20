@@ -345,10 +345,10 @@ groups:
         - "skillSearch > reads the tools' homes from the environment"
       plugin/shared/__tests__/spec-resolve.test.ts:
         - "the specs configuration > reads the repository's heading and refuses what it cannot use, naming the file"
-      plugin/skills/audit/__tests__/config-fit-link-paths.test.ts:
+      tools/packages/harness/audit/config-fit-link-paths.test.ts:
         - "a command spelled with final sigma reaches the sigma entry"
         - "a hard link does not hide the sigma entry a final sigma reaches"
-      plugin/skills/audit/__tests__/config-fit.test.ts:
+      tools/packages/harness/audit/config-fit.test.ts:
         - "the configuration file > a gate script CI only mentions, or runs with arguments that cannot be kept, is suggested as such"
         - "the configuration file > a gate script CI runs is the suggested gate command, ahead of a package script"
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"
@@ -370,9 +370,9 @@ groups:
         - "detection's cache > is off when asked, and under a test run unless a folder is named"
       plugin/shared/__tests__/tracker/tracker-github-setup.test.ts:
         - "GitHub transport > through gh > reports the errors of a failed run whose output parses"
-      plugin/skills/docs/__tests__/gates.test.ts:
+      tools/packages/harness/docs/gates.test.ts:
         - "a gate killed by a signal > is failed, not a scan with findings"
-      plugin/skills/docs/__tests__/one-pass.test.ts:
+      tools/packages/harness/docs/one-pass.test.ts:
         - "what the repository configures or lacks > an unknown field or a missing configured path is refused with its source"
       tools/packages/harness/resolve-review-comments/scanner-annotations.test.ts:
         - "list-scanner-annotations.ts > exits 0 with nothing printed where the default scanner does not run"

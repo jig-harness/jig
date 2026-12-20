@@ -152,6 +152,24 @@ describe("the isolation scan", () => {
     });
   });
 
+  test("reads a page imported as text as a string, whatever it would load", () => {
+    const dir = sandbox();
+    put(dir, "packages/x/page.html", "<script src='./x.js'></script>\n");
+    put(
+      dir,
+      "packages/x/a.ts",
+      'import page from "./page.html" with { type: "text" };\n',
+    );
+    put(
+      dir,
+      "packages/x/b.ts",
+      'import page from "./page.html" with { type: "file" };\n',
+    );
+    expect(isolationIssues(dir).issues).toEqual([
+      `packages/x/b.ts: ${refused("./page.html")}`,
+    ]);
+  });
+
   test("refuses require and createRequire under any receiver", () => {
     const sources = {
       literal: `require(${HELPER});\n`,

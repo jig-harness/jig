@@ -54,6 +54,11 @@ export async function runSkill(
   if (!command.ok) return refused(command);
   const call = await scriptCall(command.value);
   if (!call.ok) return refused(call);
+  if (call.value.skill === "audit") {
+    const { auditDataProblem } = await import("./audit/lib/shipped.ts");
+    const problem = auditDataProblem();
+    if (problem !== undefined) return refused(problem);
+  }
   const stopped = new AbortController();
   using _cancellation = registerSignalHandler(() => stopped.abort());
   guardPublications(

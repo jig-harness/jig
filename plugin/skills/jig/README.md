@@ -30,7 +30,7 @@ that already describes it, and then drafts the report with
 `draft` for the report, `file` to file a draft a person confirmed.
 
 ```sh
-bun "<plugin>/skills/jig/scripts/report-bug.ts" draft --skill "drive-pr" --symptom "parks on a pull request whose checks are green" --what "what-happened.txt" --expected "the drive converges" --channel "stable" --out "draft.json"
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill jig report-bug draft --skill "drive-pr" --symptom "parks on a pull request whose checks are green" --what "what-happened.txt" --expected "the drive converges" --channel "stable" --out "draft.json"
 ```
 
 The script reads the plugin version, the operating system and, inside

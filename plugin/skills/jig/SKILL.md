@@ -27,6 +27,15 @@ manifest folder, `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json`;
 with no manifest either, say the version is unknown and read the default
 branch).
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
+Before each write to the tracker the harness proves again that no hub manages
+the repository. `authority-unverified` means that this write was not sent:
+stop, report what was written before it, and do not send it another way.
+
 ## Where the reference is
 
 Read the copy that is installed, not the one on GitHub's `main`: it
@@ -111,7 +120,7 @@ filing is publishing: a person confirms every report before it is filed.
 2. **Look for it** among Jig's issues, open and closed:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" search "<skill> <words of the symptom>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug search "<skill> <words of the symptom>"
    ```
 
    When an issue already describes it, say so and offer to add the new
@@ -126,7 +135,7 @@ filing is publishing: a person confirms every report before it is filed.
 4. **Draft it**, one line, each value in quotes:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
    ```
 
    Add `--last-working "<version>"` when it worked before, and
@@ -151,7 +160,7 @@ filing is publishing: a person confirms every report before it is filed.
 7. **File it** once the person agrees:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" file "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug file "<draft file>"
    ```
 
    It prints the new issue's address; report it. The issue is created with

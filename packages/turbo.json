@@ -31,7 +31,8 @@
     "plugin/shared/vendor/js-yaml.mjs",
     "plugin/.claude-plugin/**",
     "plugin/shared/**",
-    "plugin/skills/adr/scripts/**"
+    "plugin/skills/audit/**",
+    "plugin/skills/red-team/references/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

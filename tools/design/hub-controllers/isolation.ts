@@ -12,7 +12,8 @@
  * - a path is relative, a built-in, an installed package, or a workspace
  *   package's entry that its `exports` maps to one plain file. Subpath
  *   imports (`#name`), path aliases, conditional or wildcard exports, URLs and
- *   absolute paths are refused;
+ *   absolute paths are refused, and so is a page, which can load scripts,
+ *   unless `type: "text"` makes it a string;
  * - a computed path, `require` and `createRequire` under any receiver,
  *   `import x = require(…)`, `new Worker(…)` and the modules in
  *   `REFUSED_MODULES` are refused. `bun:test` is one of them, so shipped code
@@ -121,11 +122,17 @@ function treeOf(root: string): Tree {
   };
 }
 
-/** The repository file a relative path reaches, tracked or written by the build; a page can load scripts, so none. */
-function localFile(tree: Tree, from: string, path: string): string | undefined {
+/** The repository file a relative path reaches, tracked or written by the build; a page can load scripts, so none unless it is read as text. */
+function localFile(
+  tree: Tree,
+  from: string,
+  path: string,
+  asText = false,
+): string | undefined {
   const base = posix.normalize(posix.join(posix.dirname(from), path));
   if (TEST_ONLY.test(base)) return base;
-  if (base.startsWith("../") || base.endsWith(".html")) return undefined;
+  if (base.startsWith("../") || (base.endsWith(".html") && !asText))
+    return undefined;
   return (
     resolveImport(from, path, tree.files) ??
     (isFile(join(tree.root, base)) ? base : undefined)
@@ -152,8 +159,10 @@ function resolveSpecifier(
   tree: Tree,
   from: string,
   specifier: string,
+  asText: boolean,
 ): string | null | undefined {
-  if (/^\.{1,2}\//u.test(specifier)) return localFile(tree, from, specifier);
+  if (/^\.{1,2}\//u.test(specifier))
+    return localFile(tree, from, specifier, asText);
   const builtin = specifier.replace(/^node:/u, "");
   if (REFUSED_MODULES.has(builtin)) return undefined;
   return BUILTINS.has(builtin) || /^bun(?::|$)/u.test(specifier)
@@ -219,6 +228,18 @@ interface Source {
   readonly problem?: string;
 }
 
+/** Whether an import declaration asks for its file as a string. */
+const readsAsText = ({ attributes }: AstNode): boolean =>
+  Array.isArray(attributes) &&
+  attributes.some(
+    (attribute: unknown) =>
+      isNode(attribute) &&
+      isNode(attribute.key) &&
+      (attribute.key.name ?? attribute.key.value) === "type" &&
+      isNode(attribute.value) &&
+      literalText(attribute.value) === "text",
+  );
+
 /** What one parsed file loads, and the first thing in it the check refuses. */
 function sourceOf(tree: Tree, from: string, program: AstNode): Source {
   const loads: string[] = [];
@@ -228,7 +249,9 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
     if (!isNode(node.source)) return;
     const specifier = literalText(node.source);
     const to =
-      specifier === null ? undefined : resolveSpecifier(tree, from, specifier);
+      specifier === null
+        ? undefined
+        : resolveSpecifier(tree, from, specifier, readsAsText(node));
     if (typeof to === "string") loads.push(to);
     if (to === undefined)
       problem ??= cannotInspect(

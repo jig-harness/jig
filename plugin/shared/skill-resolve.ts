@@ -30,7 +30,7 @@ export interface SkillSearch {
   codexDir: string;
   /** The user's home, whose `.agents/skills` holds skills either tool reads. */
   home: string;
-  /** This plugin's `skills/` directory. */
+  /** This plugin's `skills/` directory, or `null` where it is not known. */
   pluginSkills: string | null;
   /** Where managed settings are read from; the platform's directory when unset. */
   managedDir?: string;
@@ -38,11 +38,7 @@ export interface SkillSearch {
   platform?: NodeJS.Platform;
 }
 
-/**
- * The search for `root`, from the environment and this plugin's own place. A
- * program that carries this module outside the plugin names the plugin's
- * `skills/` itself.
- */
+/** The search for `root`, from the environment and this plugin's own place, unless a program outside the plugin says where that is. */
 export function skillSearch(
   root: string,
   env: Record<string, string | undefined> = process.env,

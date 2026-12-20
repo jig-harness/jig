@@ -37,6 +37,7 @@ function scratch(files: Record<string, string>): string {
 const DRIVE = "packages/harness/src/skills/drive-pr/a.ts";
 const DO_ITEM = "plugin/skills/do-item/scripts/b.ts";
 const FOLLOWUP = "plugin/skills/followup/scripts/c.ts";
+const MOVED = "packages/harness/src/skills/decide/d.ts";
 const IMPORT_DO_ITEM =
   'import { b } from "../../../../../plugin/skills/do-item/scripts/b.ts";\nexport const a = b;\n';
 
@@ -60,6 +61,12 @@ describe("where an importer sits", () => {
     expect(placeOf("plugin/shared/__tests__/x.test.ts")).toBe("shared");
     expect(placeOf("tools/drive-pr/__tests__/x.test.ts")).toBeNull();
     expect(placeOf("plugin/dispatch/a.ts")).toBeNull();
+  });
+
+  test("names the group of a skill whose scripts moved into the harness", () => {
+    expect(placeOf(MOVED)).toBe("planning");
+    expect(placeOf("packages/harness/src/skills/run.ts")).toBeNull();
+    expect(placeOf("tools/packages/harness/decide/a.test.ts")).toBeNull();
   });
 
   test("lists each skill in one group only", () => {
@@ -124,6 +131,22 @@ describe("the edges", () => {
     expect(findings.map((f) => f.line)).toEqual([2, 3, 4, 5, 6]);
   });
 
+  test("judges a moved skill's scripts like the ones in the plugin", () => {
+    const findings = judgeEdges([
+      { from: MOVED, to: DRIVE, line: 1 },
+      { from: DRIVE, to: MOVED, line: 2 },
+      { from: "plugin/shared/a.ts", to: MOVED, line: 3 },
+      {
+        from: MOVED,
+        to: "packages/harness/src/skills/audit/score.ts",
+        line: 4,
+      },
+      { from: "packages/harness/src/skills/run.ts", to: MOVED, line: 5 },
+    ]);
+    expect(findings.map((f) => f.line)).toEqual([1, 2, 3]);
+    expect(findings[1]?.problem).toContain("a script of the decide skill");
+  });
+
   test("keeps the retiring group apart in both directions", () => {
     const retiring = "plugin/skills/steward/scripts/a.ts";
     expect(judgeEdges([{ from: retiring, to: DRIVE, line: 1 }])).toHaveLength(
@@ -168,6 +191,11 @@ describe("the group table", () => {
     expect(
       unnamedSkills([DRIVE, "plugin/skills/github-actions/SKILL.md"]),
     ).toEqual([]);
+    expect(
+      unnamedSkills(["packages/harness/src/skills/brand-new/x.ts", MOVED]).map(
+        (found) => found.file,
+      ),
+    ).toEqual(["packages/harness/src/skills/brand-new"]);
   });
 });
 

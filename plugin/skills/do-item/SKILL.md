@@ -247,7 +247,7 @@ preserving the exact commands, guards, and routing below.
 Before routing, open
 [references/claim-and-delegation.md § Optional pre-checks](references/claim-and-delegation.md#optional-pre-checks-before-routing)
 when any applies: third-party tool premise check; small-issue batch check
-(`batch_sizes`, via `work-batch/scripts/candidates.ts`); generalizable `bug`
+(`batch_sizes`, via `skill work-batch candidates`); generalizable `bug`
 without pattern evidence (bug pattern pre-scout); or docs frontmatter
 pre-flight.
 

@@ -149,7 +149,7 @@ development and shipped as a version.
 | [Conflicts and CI repair](#conflicts-and-ci-repair) | `harness:skills/resolve-conflicts/`, `harness:skills/fix-ci/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
 | [Changelog and release](#the-changelog-and-the-release) | `harness:skills/changelog/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
 | [Hooks](#hooks) | `hooks/turn-budget-guard.ts` | every session (it acts on them) | the session (a hook error) | a Jig change |
-| [The audit](#the-audit-probes-and-judgement) | `skills/audit/scripts/` | the audit session's judgement | `record.ts check`; Jig's audit-fit gate | the audit session |
+| [The audit](#the-audit-probes-and-judgement) | `harness:skills/audit/` | the audit session's judgement | `record.ts check`; Jig's audit-fit gate | the audit session |
 | [Decisions, documents, reflection](#decisions-documents-and-reflection) | the `decide`, `adr`, `docs`, `reflect` and `review-reflections` scripts | the skills' sessions | the session (non-zero exit); the docs gates | the session; a person approves |
 | [The other skills](#the-other-skills) | each skill's `scripts/`, where it has one | the skill's session | the session | the session |
 | [Jig's own site and post-merge pass](#in-jigs-own-repository-the-site-and-the-post-merge-pass) | the site build and deploy workflow, `scripts/website-sync.ts` | follow-up and site-update sessions | the deploy run; the follow-up's website arm | the follow-up session, in a follow-up pull request |
@@ -245,8 +245,9 @@ development and shipped as a version.
   harness has a launcher of its own, `runtime/standalone-harness.ts`. It
   checks that program against its installation record before every start and
   refuses a mismatch with exit 4
-  ([how](README.md#the-standalone-harness)). The scripts of `do-item` and
-  `followup` start through it.
+  ([how](README.md#the-standalone-harness)). The planning, audit and authoring
+  skills, `do-item`, `followup` and `jig doctor`'s configuration check start
+  their scripts through it.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
 - **If it fails.** A command that cannot find the installed copy stops with a
@@ -503,9 +504,9 @@ its own records (ledger, lease, mailbox), described below.
 - **Reasoned.** `file-issue`, `do-item`, `work-batch`, the deferral step and
   `reflect` decide what to file, label or comment; the scripts write it.
   `file-issue` checks labels against the repository's taxonomy
-  (`skills/file-issue/scripts/validate-labels.ts`) and asks a person first
+  (`harness:skills/file-issue/validate-labels.ts`) and asks a person first
   unless the autonomy level says otherwise
-  (`skills/file-issue/scripts/confirm-step.ts`).
+  (`harness:skills/file-issue/confirm-step.ts`).
   Every transport and every `ghCall` reports a failed call as one of the
   closed [failure classes](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   (`shared/outbound/failure.ts`, the `gh` runs read once in
@@ -628,12 +629,12 @@ its own records (ledger, lease, mailbox), described below.
 
 ### The audit: probes and judgement
 
-- **Deterministic.** `skills/audit/scripts/score.ts` tests every criterion
+- **Deterministic.** `harness:skills/audit/score.ts` tests every criterion
   that has a probe against the tracked files and scores one whose
-  precondition is missing `absent`; `skills/audit/scripts/config-fit.ts`
+  precondition is missing `absent`; `harness:skills/audit/config-fit.ts`
   checks the repository's configuration against the schema and the
-  repository; `skills/audit/scripts/record.ts check` refuses a record with a
-  criterion unscored or without evidence; `skills/audit/scripts/report.ts`
+  repository; `harness:skills/audit/record.ts check` refuses a record with a
+  criterion unscored or without evidence; `harness:skills/audit/report.ts`
   renders the audit sheet. In Jig, a gate holds Jig's own record and
   configuration to the audit skill (`scripts/check-audit-fit.ts`).
 - **Reasoned.** The audit session scores every criterion no probe decides,
@@ -644,10 +645,10 @@ its own records (ledger, lease, mailbox), described below.
 
 ### Decisions, documents and reflection
 
-- **Deterministic.** `skills/decide/scripts/resolve-precedent.ts` searches
+- **Deterministic.** `harness:skills/decide/resolve-precedent.ts` searches
   the repository's decision records and settled policy before any ruling;
-  `skills/adr/scripts/validate-rules.ts` checks the rules derived from
-  decision records; the `docs` skill's gates (`skills/docs/scripts/`) check
+  `harness:skills/adr/validate-rules.ts` checks the rules derived from
+  decision records; the `docs` skill's gates (`harness:skills/docs/`) check
   frontmatter, the generated index, dates and review scars;
   `harness:skills/reflect/reflect.ts` and
   `harness:skills/review-reflections/review.ts` read and write the
@@ -683,14 +684,14 @@ and fixes its call. What the script settles, and what the model decides:
 
 | Skill | Its scripts settle | The model decides |
 |-------|--------------------|-------------------|
-| [code-stats](skills/code-stats/README.md) | everything: `skills/code-stats/scripts/code-stats.ts` classifies every tracked file and counts its lines | nothing; a session only runs it and reads the result |
-| [descar](skills/descar/SKILL.md) | which subtrees to work first (`corpus-order.ts`), which lines read like history (`reading-list.ts`, a reading list, not a verdict), and which documents other open pull requests change (`open-pr-docs.ts`), all in `skills/descar/scripts/` | what to remove or rewrite in each document |
-| [explain](skills/explain/SKILL.md) | the sheet's rendering (`skills/explain/scripts/explainer-sheet/`) | what the explanation says and which sources it cites |
-| [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`skills/red-team/scripts/red-team.ts`) | each persona's reading and findings |
-| [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`skills/plan-epic/scripts/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
-| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`skills/accept-epic/scripts/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`do-item epic-sweep --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
-| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`skills/work-batch/scripts/candidates.ts`); each issue's claim (`do-item tracker claim`) | whether the issues form one coherent change, and the change itself |
-| [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`skills/design-brief-builder/scripts/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
+| [code-stats](skills/code-stats/README.md) | everything: `harness:skills/code-stats/code-stats.ts` classifies every tracked file and counts its lines | nothing; a session only runs it and reads the result |
+| [descar](skills/descar/SKILL.md) | which subtrees to work first (`corpus-order.ts`), which lines read like history (`reading-list.ts`, a reading list, not a verdict), and which documents other open pull requests change (`open-pr-docs.ts`), all in `harness:skills/descar/` | what to remove or rewrite in each document |
+| [explain](skills/explain/SKILL.md) | the sheet's rendering (`harness:skills/explain/explainer-sheet/`) | what the explanation says and which sources it cites |
+| [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`harness:skills/red-team/red-team.ts`) | each persona's reading and findings |
+| [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`harness:skills/plan-epic/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
+| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`harness:skills/accept-epic/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`harness:skills/do-item/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
+| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`harness:skills/work-batch/candidates.ts`); each issue's claim (`harness:skills/do-item/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
+| [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`harness:skills/design-brief-builder/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
 | [github-actions](skills/github-actions/SKILL.md), [programmatic-execution](skills/programmatic-execution/SKILL.md), [promote-memory](skills/promote-memory/SKILL.md) | none: they have no scripts of their own | all of it: the workflow review, the analysis script it writes, the lesson promoted |
 
 ## Where the boundary rests on instructions

@@ -189,7 +189,10 @@ jig doctor    [--json]
   naming it and the agent tool's error; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the
   repository, offline (the audit itself also reads the forge and the
-  tracker). Outside a repository that check is skipped. It exits 1 when
+  tracker). That check runs in the
+  [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness):
+  it is skipped outside a repository and where no harness is installed, and
+  fails where the installed one is refused. It exits 1 when
   any check fails; `--json` prints every check. This checks installation and
   configuration, not individual drives. For a stopped driver or stranded CI
   hold, use the
@@ -225,12 +228,13 @@ is a `jig` program installed once on the machine, apart from the plugin and
 with releases of its own. It takes over the local work of the plugin's scripts,
 so that the copy each agent tool keeps of the plugin can stay small. These
 skills need it, because their scripts are in it: `do-item`, `drive-pr`, `followup`,
-`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`,
-`change-areas`, `changelog`, `reflect` and `review-reflections`. Keep using the
-earlier plugin release until a compatible signed harness release is available.
-The release manifest identifies the plugin trees tested with that harness.
-Install that set before switching the plugin and run `jig doctor` to verify it.
-The plugin carries the launcher that starts the harness:
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect`, `review-reflections` and the planning, audit and authoring skills.
+Keep using the earlier plugin release until
+a compatible signed harness release is available. The release manifest
+identifies the plugin trees tested with that harness. Install that set before
+switching the plugin and run `jig doctor` to verify it. The plugin carries
+the launcher that starts the harness:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
@@ -636,7 +640,7 @@ committed: no copy of the skill, no install script, no generated files.
    `jig skill resolve-review-comments consumer-config` (the
    [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
-   `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
+   `bun <plugin>/runtime/standalone-harness.ts -- skill audit config-fit` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
    fields, commands and paths that do not exist, required checks that never
    run).
@@ -887,10 +891,10 @@ explain:
 Every field, with its default and the detection behind it, is in the
 [configuration reference](CONFIGURATION.md#procedure-skills).
 
-`decide` and `explain` render with one shared sheet kit, which lives in
-`decide`; `decide` also checks the prose of a decision request with a
+`decide` and `explain` render with one shared sheet kit, which the
+`decide` scripts hold; `decide` also checks the prose of a decision request with a
 Simplified Technical English linter, a TypeScript port of a third-party tool
-(see its [README](skills/decide/scripts/ste-lint/README.md)).
+(see its [README](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/ste-lint/README.md)).
 
 `review` finds the decision rules through `adr`'s locator, and `fix-ci` runs
 its validation plan through `drive-pr`'s round planner, so the plugin keeps
