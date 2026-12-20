@@ -27,6 +27,8 @@ export interface HostConfig {
   readonly gh: string;
   /** Where each attempt gets a directory of its own. */
   readonly attempts: string;
+  /** What the owner lets the publisher do (publisher/settings.ts). */
+  readonly publisherFile: string;
   /** While this file exists, the host claims nothing. */
   readonly pauseFile: string;
   readonly isPaused: () => boolean;
@@ -140,6 +142,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     git: path(config, "git"),
     gh: path(config, "gh"),
     attempts: join(state, "attempts"),
+    publisherFile: join(state, "publisher.json"),
     pauseFile,
     isPaused: () => existsSync(pauseFile),
   };

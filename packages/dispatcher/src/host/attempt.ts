@@ -28,7 +28,7 @@ import {
   type ReleaseReason,
 } from "./hub.ts";
 import { readIssue } from "./issue.ts";
-import { keepLease, pause } from "./lease.ts";
+import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { aloneInUnit, ProgramFailed } from "./process.ts";
 import type { Offer, Slot } from "./slot.ts";
 import {
@@ -99,6 +99,10 @@ export interface Finished {
   readonly root: string;
   /** Ends when the attempt may do nothing more. */
   readonly signal: AbortSignal;
+  /** Why the attempt may not act now, although it is not over. */
+  readonly obstacle: KeptLease["obstacle"];
+  /** Ask the hub about the lease now. */
+  readonly recheck: KeptLease["renewNow"];
 }
 
 export interface HostPorts {
@@ -107,8 +111,15 @@ export interface HostPorts {
   readonly slot: Slot;
   /** Without one nothing can be started, so nothing is claimed. */
   readonly ledger?: LaunchLedger;
-  /** Publish what an attempt proposed and tell the hub its result. */
+  /** Publish what an attempt proposed and tell the hub its result. Returns
+   * early when the attempt's signal ends. */
   readonly finish: (finished: Finished) => Promise<void>;
+  /** Why this host could not publish the work of an offer, or undefined. */
+  readonly refuses?: (offer: Offer) => string | undefined;
+  /** An attempt is over for this host, however it ended. */
+  readonly over?: (grant: Grant) => void;
+  /** The agent's sign-in, for the harness alone. */
+  readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;
 }
@@ -147,9 +158,11 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])
       return "No checkout of the repository is set up on this host";
+    const refused = ports.refuses?.(offer);
+    if (refused) return refused;
     const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
     try {
-      return await incompatibility(config.harness, scratch);
+      return await incompatibility(config.harness, scratch, ports.signIn);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -191,6 +204,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   /** Give the lease back. Until the hub heard it, the slot stays taken. */
   async function release(offer: Offer, grant: Grant, reason: ReleaseReason) {
     slot.write({ phase: "ending", offer, grant, reason });
+    ports.over?.(grant);
     try {
       await workspaceOf(offer, grant).remove();
     } catch (error) {
@@ -274,7 +288,11 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         async () => {
           slot.write({ phase: "launched", offer, grant });
           try {
-            session = await startHarness(config.harness, rootOf(grant));
+            session = await startHarness(
+              config.harness,
+              rootOf(grant),
+              ports.signIn,
+            );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
             const refusedAtMs = clock.now();
@@ -340,6 +358,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     grant: Grant,
     ledger: LaunchLedger,
     halt: Halt,
+    lease: KeptLease,
   ): Promise<ReleaseReason> {
     const { signal } = halt;
     const { workId, attempt, target } = grant;
@@ -383,10 +402,20 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       exitedAtMs: clock.now(),
     });
     if (mismatch) throw new ProgramFailed(mismatch);
+    lease.workerEnded();
+    const { obstacle, renewNow: recheck } = lease;
+    if (!signal.aborted)
+      await ports.finish({
+        offer,
+        grant,
+        answer,
+        root: rootOf(grant),
+        signal,
+        obstacle,
+        recheck,
+      });
     if (signal.aborted)
       return signal.reason === "host-shutdown" ? "host-shutdown" : "stopped";
-    const root = rootOf(grant);
-    await ports.finish({ offer, grant, answer, root, signal });
     return "completed";
   }
 
@@ -421,7 +450,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         await using lease = keepLease(hub, clock, grant, stop);
         onRunning(lease.renewNow);
         try {
-          reason = await work(offer, grant, ledger, { signal, stop });
+          reason = await work(offer, grant, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
           log("not-started", { workId: grant.workId, reason: error.message });

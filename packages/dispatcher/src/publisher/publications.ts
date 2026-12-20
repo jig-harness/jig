@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -45,6 +46,19 @@ export type Ended =
 export interface EndedAt {
   readonly end: Ended;
   readonly endedAtMs: number;
+}
+
+/** What a publication waits for, so that its owner can see it. */
+export interface Waiting {
+  readonly for:
+    | "approval"
+    | "release"
+    | "hub"
+    | "forge"
+    | "evidence"
+    | "decision";
+  readonly reason: string;
+  readonly sinceMs: number;
 }
 
 const nameOf = (parts: readonly unknown[]) =>
@@ -84,6 +98,9 @@ const isPrepared = (value: unknown): value is Prepared =>
 const isApproval = (value: unknown): value is { readonly id: string } =>
   has(value, "id") && typeof value.id === "string";
 
+const isWaiting = (value: unknown): value is Waiting =>
+  has(value, "for", "reason", "sinceMs");
+
 const isEnded = (value: unknown): value is EndedAt =>
   has(value, "end", "endedAtMs") &&
   has(value.end, "state") &&
@@ -97,6 +114,9 @@ function syncDirectory(path: string) {
     closeSync(folder);
   }
 }
+
+/** Where a dispatcher with this state directory keeps its publications. */
+export const publisherDirectory = (state: string) => join(state, "publisher");
 
 /** The publisher's own copy of a repository. */
 export const repositoryDirectory = (directory: string, repo: string) =>
@@ -154,6 +174,10 @@ export function openPublications(root: string) {
       approved: (id: string) => read(folder, "approval", isApproval)?.id === id,
       approve: (id: string, approvedAtMs: number) =>
         write(folder, "approval", { id, approvedAtMs }),
+      waitsFor: () => read(folder, "waiting", isWaiting),
+      wait: (waiting: Waiting) => write(folder, "waiting", waiting),
+      goOn: () =>
+        rmSync(join(directory, folder, "waiting.json"), { force: true }),
       ended: () => read(folder, "ended", isEnded),
       end(end: Ended, endedAtMs: number): EndedAt {
         const ended = { end, endedAtMs };

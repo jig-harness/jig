@@ -144,7 +144,7 @@ export const hasUserManager =
 
 /** How the dispatcher's unit runs its command, for a unit of a test's own. */
 export function unitProperties(): string[] {
-  const unit = hostUnit([]);
+  const unit = hostUnit([], "/dev/null");
   return unit
     .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
     .split("\n")

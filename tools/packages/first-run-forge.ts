@@ -1,0 +1,171 @@
+// Scope: one GitHub repository on a loopback address, with the same URLs as a
+// server of its own: the REST API the publisher asks, and git over HTTP in
+// front of a bare repository on this disk.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+
+const GIT = unshimmedGit() ?? "git";
+
+const ENV = {
+  PATH: "/usr/bin:/bin",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Owner",
+  GIT_AUTHOR_EMAIL: "owner@example.test",
+  GIT_COMMITTER_NAME: "Owner",
+  GIT_COMMITTER_EMAIL: "owner@example.test",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  const ran = Bun.spawnSync([GIT, ...args], { cwd, env: ENV });
+  expectSpawnExit(ran, 0, `git ${args[0]}`);
+  return ran.stdout.toString().trim();
+}
+
+interface Pull {
+  readonly number: number;
+  readonly draft: boolean;
+  readonly title: string;
+  readonly head: string;
+  readonly base: string;
+}
+
+/** What happens after the forge did something and before it says so. */
+type Hook = () => Promise<void> | void;
+
+/** Git's own server side of one request, as a web server would run it. */
+async function gitBackend(root: string, request: Request): Promise<Response> {
+  const { pathname, search } = new URL(request.url);
+  const child = Bun.spawn([GIT, "http-backend"], {
+    env: {
+      ...ENV,
+      GIT_PROJECT_ROOT: root,
+      GIT_HTTP_EXPORT_ALL: "1",
+      REMOTE_USER: "jig",
+      PATH_INFO: pathname,
+      QUERY_STRING: search.slice(1),
+      REQUEST_METHOD: request.method,
+      CONTENT_TYPE: request.headers.get("content-type") ?? "",
+      HTTP_CONTENT_ENCODING: request.headers.get("content-encoding") ?? "",
+      GIT_PROTOCOL: request.headers.get("git-protocol") ?? "",
+    },
+    stdin: await request.bytes(),
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const answer = Buffer.from(await child.stdout.bytes());
+  await child.exited;
+  const at = answer.indexOf("\r\n\r\n");
+  const headers = new Headers();
+  for (const line of answer.subarray(0, at).toString().split("\r\n")) {
+    const [name = "", value = ""] = line.split(/: (.*)/s);
+    headers.set(name, value);
+  }
+  const status = Number(headers.get("status")?.split(" ")[0] ?? 200);
+  headers.delete("status");
+  return new Response(answer.subarray(at + 4), { status, headers });
+}
+
+export function openForge(root: string, repo: string, token: string) {
+  const bare = join(root, `${repo}.git`);
+  mkdirSync(bare, { recursive: true });
+  git(bare, "init", "--quiet", "--bare", "--initial-branch=main");
+  const clone = join(root, "clone");
+  git(root, "clone", "--quiet", bare, clone);
+  git(clone, "checkout", "--quiet", "-B", "main");
+  writeFileSync(join(clone, "README.md"), "The sample.\n");
+  git(clone, "add", "README.md");
+  git(clone, "commit", "--quiet", "-m", "base");
+  git(clone, "push", "--quiet", "origin", "main");
+
+  const state = {
+    pulls: [] as Pull[],
+    /** How many pushes arrived. */
+    pushes: 0,
+    /** Lose the next push before anything of it is done. */
+    losesPush: false,
+    afterPush: (() => undefined) as Hook,
+    afterPull: (() => undefined) as Hook,
+  };
+  const shown = (pull: Pull) => ({
+    number: pull.number,
+    head: {
+      ref: pull.head,
+      sha: git(bare, "rev-parse", pull.head),
+      repo: { full_name: repo },
+    },
+    base: { ref: pull.base },
+  });
+
+  async function rest(request: Request, path: string, search: string) {
+    if (path === `/repos/${repo}`)
+      return Response.json({ full_name: repo, default_branch: "main" });
+    if (path !== `/repos/${repo}/pulls`)
+      return Response.json({}, { status: 404 });
+    if (request.method === "GET") {
+      const head = new URLSearchParams(search).get("head");
+      const [owner] = repo.split("/");
+      return Response.json(
+        state.pulls
+          .filter((pull) => `${owner}:${pull.head}` === head)
+          .map(shown),
+      );
+    }
+    const asked = (await request.json()) as Omit<Pull, "number">;
+    const pull = { ...asked, number: state.pulls.length + 41 };
+    state.pulls.push(pull);
+    await state.afterPull();
+    return Response.json(shown(pull), { status: 201 });
+  }
+
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 120,
+    async fetch(request) {
+      const { pathname, search } = new URL(request.url);
+      const given = request.headers.get("authorization");
+      if (given !== `Bearer ${token}` && given !== `Basic ${basic}`)
+        return Response.json({}, { status: 401 });
+      if (pathname.startsWith("/api/v3/"))
+        return await rest(request, pathname.slice("/api/v3".length), search);
+      const isPush = pathname.endsWith("/git-receive-pack");
+      if (isPush && state.losesPush) {
+        state.losesPush = false;
+        return new Response("", { status: 502 });
+      }
+      const answer = await gitBackend(root, request);
+      if (isPush) {
+        state.pushes += 1;
+        await state.afterPush();
+      }
+      return answer;
+    },
+  });
+
+  return Object.assign(state, {
+    server: `http://127.0.0.1:${server.port}`,
+    clone,
+    baseSha: git(clone, "rev-parse", "HEAD"),
+    /** A patch of the agent's, against the base commit. */
+    patchOf(text: string) {
+      writeFileSync(join(clone, "README.md"), text);
+      const patch = `${git(clone, "diff")}\n`;
+      git(clone, "checkout", "--quiet", "--", "README.md");
+      return patch;
+    },
+    /** Name the clone's origin as the host's checkout does. */
+    originIs: (url: string) => git(clone, "remote", "set-url", "origin", url),
+    branches: () =>
+      git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+        .split("\n")
+        .filter((branch) => branch !== "main"),
+    show: (...args: string[]) => git(bare, "show", ...args),
+    stop: () => server.stop(true),
+  });
+}
+
+export type Forge = ReturnType<typeof openForge>;
