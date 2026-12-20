@@ -1,29 +1,18 @@
 // Scope: one line of the Work table: what an item is, where it stands and how
 // big its change is. Everything else it has to say is in its details.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { h, sourceLink } from "./dom.ts";
+import { h } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
-  recordLinks,
+  priorityName,
+  recordIdentity,
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
 
-/** Ranks as the Hub sends them, from 1. No rank is known to be none when the
- * tracker says so, and unknown when it says nothing. */
-const ranks = [
-  ["⇈", "Urgent"],
-  ["▴", "High"],
-  ["◆", "Medium"],
-  ["▾", "Low"],
-] as const;
-
 function priorityCell({ priority }: ViewerRowUpdate): HTMLElement {
-  const [glyph, label] =
-    priority === undefined
-      ? ["?", "Unknown"]
-      : (ranks[(priority ?? 0) - 1] ?? ["○", "Unset"]);
+  const [glyph, label] = priorityName(priority);
   const sign = h("span", "", glyph);
   sign.setAttribute("aria-hidden", "true");
   const cell = h(
@@ -123,22 +112,7 @@ export function tableRow(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityCell(row),
-    h(
-      "div",
-      "record-name",
-      title,
-      h(
-        "div",
-        "record-identity",
-        h("span", "", `${row.repoId} ·`),
-        ...recordLinks(row).map(({ text, url }) => {
-          const page = sourceLink(text, url);
-          // The age repaints this line, which must not take focus from a link.
-          page.dataset.focus = `${row.workId} ${text}`;
-          return page;
-        }),
-      ),
-    ),
+    h("div", "record-name", title, recordIdentity(row)),
     state,
     diffCell(row),
     commentsCell(row),
