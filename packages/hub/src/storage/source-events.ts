@@ -22,6 +22,7 @@ export type SourceEventFamily =
   | "trusted-confirmation"
   | "coverage-gap"
   | "pull-readiness"
+  | "pull-settlement"
   | "link"
   | "inventory-scan"
   | "inventory-page"

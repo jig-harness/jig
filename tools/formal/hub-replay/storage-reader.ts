@@ -12,7 +12,7 @@ import { attemptOf, hex, hostIdOf, hostOf, unhex } from "./identifiers.ts";
 /** The model's word for a stored effect kind; any other kind keeps its own. */
 const EFFECT_KINDS: Record<string, string> = {
   launch: "launch",
-  "tracker.write": "external-write",
+  "forge.write": "external-write",
 };
 
 /** The model revision a stored grant revision of a host stands for, or a text
