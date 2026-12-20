@@ -32,7 +32,7 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
-import { startHub } from "../../packages/hub/src/server.ts";
+import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
@@ -160,7 +160,7 @@ export async function openHub(
         expectedPackageDigest: HUB_PACKAGE,
         packageDigest: HUB_PACKAGE,
         compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
-        schemaVersion: 3,
+        schemaVersion: HUB_SCHEMA_VERSION,
         recovery: {
           local: head,
           anchor: head,
@@ -225,8 +225,13 @@ export async function openHub(
         ),
       };
     },
-    async restart(port = 0, reason?: "reconcile" | "restore") {
+    async restart(
+      port = 0,
+      reason?: "reconcile" | "restore",
+      whileStopped?: () => void,
+    ) {
       await stop();
+      whileStopped?.();
       running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {
@@ -255,7 +260,7 @@ export const request: JoinRequest = {
 export function signedBy(
   enrollment: Enrollment,
   hub: HubPin,
-  clock: HostClock,
+  clock: Pick<HostClock, "now">,
   path: string,
   message: object,
   changed: Partial<SignedComponents> = {},
