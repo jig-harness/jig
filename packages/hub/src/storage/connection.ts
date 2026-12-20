@@ -5,7 +5,9 @@ import { isAbsolute } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
+import { openAlone } from "./alone.ts";
 import { requireHubSchema } from "./schema.ts";
+import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
   readonly databasePath: string;
@@ -213,7 +215,7 @@ function verifyIntegers(db: Database) {
         `SELECT ${checks.join(",")} FROM ${quote(name)} WHERE ${checks.join(" OR ")} LIMIT 1`,
       )
       .values()[0];
-    const invalid = row?.indexOf(1n);
+    const invalid = row?.findIndex((found) => Number(found) === 1);
     if (invalid !== undefined && invalid >= 0)
       throw new HubStorageError(
         "invalid-database",
@@ -222,8 +224,12 @@ function verifyIntegers(db: Database) {
   }
 }
 
-function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
-  requireHubSchema(db);
+function verifyDatabase(
+  db: Database,
+  pin: ListenerStorageConfig["instance"],
+  applicationId?: number,
+) {
+  requireHubSchema(db, applicationId);
   const root = db
     .query<
       { instance_id: string; generation: bigint; manifest_digest: string },
@@ -362,6 +368,46 @@ function provisionedPath(databasePath: string): string {
       "Hub SQLite requires a provisioned absolute database path",
     );
   return databasePath;
+}
+
+/** Verify the stored identity without changing the file or its log. */
+export function verifyStored(config: ListenerStorageConfig) {
+  readStored(config, () => undefined);
+}
+
+/** Verify a database and read from it, without changing the file, its log or
+ * a lock that its writer sees. A copy can be read without the log beside it. */
+export function readStored<T>(
+  { databasePath, instance }: ListenerStorageConfig,
+  read: (db: Queries) => T,
+  copy?: { readonly backup: boolean },
+): T {
+  let sqlite: Database | undefined;
+  try {
+    const path = provisionedPath(databasePath);
+    sqlite = copy
+      ? openAlone(path)
+      : new Database(path, {
+          readonly: true,
+          strict: true,
+          safeIntegers: true,
+        });
+    const stored = sqlite;
+    return stored
+      .transaction(() => {
+        verifyDatabase(
+          stored,
+          instance,
+          copy?.backup ? BACKUP_APPLICATION_ID : undefined,
+        );
+        return read(drizzle(stored));
+      })
+      .deferred();
+  } catch (error) {
+    throw databaseFailure(error);
+  } finally {
+    sqlite?.close();
+  }
 }
 
 export function connect(config: ListenerStorageConfig) {

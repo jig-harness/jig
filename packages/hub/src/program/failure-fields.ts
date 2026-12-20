@@ -25,6 +25,7 @@ export const FAILURE_CODES = [
   "unavailable",
   "unverified-append",
   "recovery-paused",
+  "database-replaced",
   "invalid-database",
   "storage-error",
   "unknown",
@@ -32,6 +33,7 @@ export const FAILURE_CODES = [
   | RecoveryFailureCode
   | "unverified-append"
   | "recovery-paused"
+  | "database-replaced"
   | HubStorageErrorCode
   | "unknown"
 )[];
