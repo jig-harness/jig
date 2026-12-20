@@ -448,8 +448,7 @@ function memberProblem(file: string, node: AstNode): string | undefined {
 
 function hubImports(specifier: string): string[] | undefined {
   if (moduleName(specifier) === "http") return ["createServer"];
-  if (specifier === "bun:sqlite")
-    return ["constants", "Database", "SQLiteError"];
+  if (specifier === "bun:sqlite") return ["Database", "SQLiteError"];
   return undefined;
 }
 

@@ -1,4 +1,4 @@
-import { constants, Database, SQLiteError } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -6,12 +6,16 @@ import { pathToFileURL } from "node:url";
 export const unreadable = (error: unknown) =>
   error instanceof SQLiteError && [11, 26].includes(error.errno & 0xff);
 
+// SQLITE_OPEN_READONLY and SQLITE_OPEN_URI.
+const openReadonly = 0x01;
+const openUri = 0x40;
+
 /** Open a database file without its log, as if no log lay beside it. Bun takes
  * a URI only with numeric flags, so integers arrive as numbers. */
 export function openAlone(databasePath: string): Database {
   return new Database(
     `${pathToFileURL(databasePath).href}?immutable=1`,
-    constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+    openReadonly | openUri,
   );
 }
 
