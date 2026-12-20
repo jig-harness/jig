@@ -150,8 +150,10 @@ export function browserWrite(
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
   switch (path) {
+    case "/feed/merge/wish":
     case "/feed/work/publication/decide":
       return 8 * 1024;
+    case "/feed/merge/withdraw":
     case "/v1/epoch":
     case "/v1/join-status":
       return 4 * 1024;
