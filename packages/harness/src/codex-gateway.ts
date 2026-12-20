@@ -1,6 +1,7 @@
 // Scope: the one way from an isolated Codex to its model. Codex asks an
 // address without any sign-in; the harness outside takes exactly one kind of
 // request, the one that has the model answer, and adds the sign-in to it.
+// What that request may ask the service to do is codex-request.ts's.
 // The agent so finds no sign-in to read, and cannot use the account for
 // anything else it opens, such as the connectors a ChatGPT account may hold
 // for a forge. The harness passes on what is said without keeping it, and
@@ -15,6 +16,7 @@ import {
 } from "node:http";
 import { request as encrypted } from "node:https";
 import type { Environment } from "./agent-env.ts";
+import { passable } from "./codex-request.ts";
 import { type CodexAccess, resetAt, resetText } from "./codex-sign-in.ts";
 import {
   errorName,
@@ -38,10 +40,12 @@ const BEGIN_MS = 120_000;
 const MOST_CLIENTS = 64;
 /** The most of a refusal's body that is read to find the reason. */
 const REFUSAL_BYTES = 64 * 1024;
+/** The most of a request that is read: a long conversation with its pictures. */
+const REQUEST_BYTES = 64 * 1024 * 1024;
 
 /** The headers Codex describes its request with. Any other is the harness's to say, or nobody's. */
 const PASSED_ON =
-  /^(?:accept|content-(?:encoding|length|type)|originator|session-id|thread-id|user-agent|x-client-request-id|x-(?:openai-internal-)?codex-[a-z-]+)$/;
+  /^(?:accept|content-type|originator|session-id|thread-id|user-agent|x-client-request-id|x-(?:openai-internal-)?codex-[a-z-]+)$/;
 /** What the service sets for the person's own browser or connection. */
 const NOT_PASSED_BACK = ["connection", "keep-alive", "set-cookie"];
 
@@ -81,7 +85,41 @@ function resetsAt(
   );
 }
 
-/** What the service's refusal of the account means for the order, or undefined for any other answer. */
+const reachedWhileRunning = (resetsAtMs: number | undefined): Refusal =>
+  limitReached(
+    "budget-exhausted",
+    `the Codex account's usage limit was reached while the agent ran; ${resetText(resetsAtMs)}`,
+    resetsAtMs,
+  );
+
+/** The limit an answer's headers say is used up: what is asked after it would be paid with bought credits. */
+function usedUp(headers: IncomingHttpHeaders): Refusal | undefined {
+  const spent = ["primary", "secondary"].filter(
+    (name) => Number(headers[`x-codex-${name}-used-percent`]) >= 100,
+  );
+  const resets = spent.flatMap(
+    (name) => resetAt(Number(headers[`x-codex-${name}-reset-at`])) ?? [],
+  );
+  return spent.length === 0
+    ? undefined
+    : reachedWhileRunning(
+        resets.length === 0 ? undefined : Math.max(...resets),
+      );
+}
+
+/** A used up limit, as the service itself tells Codex of one. */
+const limitBody = ({ reason, limit }: Refusal): string =>
+  JSON.stringify({
+    error: {
+      type: "usage_limit_reached",
+      message: reason,
+      ...(limit?.resetsAtMs === undefined
+        ? {}
+        : { resets_at: Math.floor(limit.resetsAtMs / 1_000) }),
+    },
+  });
+
+/** What the service's refusal of the account or its model means for the order, or undefined for any other answer. */
 function refusalOf(
   { statusCode, headers }: IncomingMessage,
   body: string,
@@ -91,15 +129,16 @@ function refusalOf(
       "unauthorized",
       "the model's service refused the Codex sign-in while the agent ran",
     );
-  if (statusCode !== 429) return undefined;
   const read = parseJson(body, fields, "refusal");
-  const error = fields(read.ok ? read.value.error : undefined, "error");
-  const resetsAtMs = resetsAt(headers, error.ok ? error.value : {});
-  return limitReached(
-    "budget-exhausted",
-    `the Codex account's usage limit was reached while the agent ran; ${resetText(resetsAtMs)}`,
-    resetsAtMs,
-  );
+  const held = fields(read.ok ? read.value.error : undefined, "error");
+  const error = held.ok ? held.value : {};
+  if (statusCode === 429) return reachedWhileRunning(resetsAt(headers, error));
+  return error.code === "model_not_found"
+    ? refuse(
+        "dependency-unavailable",
+        "the model's service does not offer the order's model to the Codex account",
+      )
+    : undefined;
 }
 
 export interface CodexGateway {
@@ -108,13 +147,30 @@ export interface CodexGateway {
   close(): void;
 }
 
+/** The whole body of a request, or undefined when it is too long or breaks off. */
+async function bodyOf(client: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of client as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > REQUEST_BYTES) return undefined;
+      chunks.push(chunk);
+    }
+  } catch {
+    return undefined;
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 /** Passes one request on with the sign-in, and its answer back as it comes. */
 function pass(
   client: IncomingMessage,
+  body: string,
   reply: ServerResponse,
   to: URL,
   access: CodexAccess,
-  heard: (refusal: Refusal | undefined) => void,
+  heard: (refusal: Refusal | undefined, isUsedUp?: boolean) => void,
 ): void {
   const ask = (to.protocol === "https:" ? encrypted : plain)(to, {
     method: "POST",
@@ -140,17 +196,17 @@ function pass(
       answer.statusCode ?? 502,
       only(answer.headers, (name) => !NOT_PASSED_BACK.includes(name)),
     );
-    if (answer.statusCode === 200) heard(undefined);
-    else if (answer.statusCode === 401 || answer.statusCode === 429) {
-      let body = "";
+    if (answer.statusCode === 200) heard(usedUp(answer.headers), true);
+    else {
+      let said = "";
       answer.setEncoding("utf8").on("data", (chunk: string) => {
-        if (body.length < REFUSAL_BYTES) body += chunk;
+        if (said.length < REFUSAL_BYTES) said += chunk;
       });
-      answer.once("end", () => heard(refusalOf(answer, body)));
+      answer.once("end", () => heard(refusalOf(answer, said)));
     }
     answer.pipe(reply);
   });
-  client.pipe(ask);
+  ask.end(body);
 }
 
 /** Listens on the socket file at `path` for the agent's requests to its model. */
@@ -160,22 +216,40 @@ export async function openCodexGateway(
   access: CodexAccess,
 ): Promise<Outcome<CodexGateway>> {
   let last: Refusal | undefined;
+  /** The limit that is used up. From then on the harness answers as the service does without credits. */
+  let limit: Refusal | undefined;
   let asked = 0;
   let heard = 0;
   // Answers may come out of order: the request that was asked last counts.
-  const noteFor = (turn: number) => (refusal: Refusal | undefined) => {
-    if (turn < heard) return;
-    heard = turn;
-    last = refusal;
-  };
-  const server = createServer((client, reply) => {
+  const noteFor =
+    (turn: number) =>
+    (refusal: Refusal | undefined, isUsedUp = false) => {
+      if (isUsedUp) limit ??= refusal;
+      if (turn < heard) return;
+      heard = turn;
+      last = refusal;
+    };
+  const answer = async (
+    client: IncomingMessage,
+    reply: ServerResponse,
+  ): Promise<void> => {
     if (client.method !== "POST" || client.url !== ANSWERS) {
       reply.writeHead(403).end();
       return;
     }
-    asked += 1;
-    pass(client, reply, to, access, noteFor(asked));
-  });
+    const body = passable((await bodyOf(client)) ?? "");
+    if (body === undefined)
+      reply.writeHead(403).end("jig passes no such request on to the model");
+    else if (limit !== undefined)
+      reply
+        .writeHead(429, { "content-type": "application/json" })
+        .end(limitBody(limit));
+    else {
+      asked += 1;
+      pass(client, body, reply, to, access, noteFor(asked));
+    }
+  };
+  const server = createServer((client, reply) => void answer(client, reply));
   // Nothing is tunnelled: no address is reached but by the request above.
   server.on("connect", (_request, socket) => {
     socket.on("error", () => socket.destroy());
@@ -192,7 +266,7 @@ export async function openCodexGateway(
     );
   }
   return ok({
-    refusal: () => last,
+    refusal: () => limit ?? last,
     close: () => {
       server.close();
       server.closeAllConnections();

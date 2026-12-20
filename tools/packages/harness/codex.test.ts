@@ -5,7 +5,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -314,19 +313,22 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
   test.each([
     [429, "budget-exhausted"],
     [401, "unauthorized"],
+    [400, "dependency-unavailable"],
   ])(
     "says what a %d of its model means for the order",
     async (status, code) => {
       const resetsAtMs = inAnHour();
       plan({ files: {}, exitCode: 1, asksLast: true });
-      const error = {
-        type: "usage_limit_reached",
-        resets_at: resetsAtMs / 1_000,
-      };
-      suite.model.answer = { status, body: { error } };
+      const error =
+        status === 400
+          ? { code: "model_not_found" }
+          : { type: "usage_limit_reached", resets_at: resetsAtMs / 1_000 };
+      suite.model.answer = { status, body: { error }, headers: {} };
       const { answer } = await order(`refused-${status}`);
       expect(answer?.payload).toMatchObject({ code });
       if (status === 429) expect(resetOf(answer)).toBe(resetsAtMs);
+      if (status === 400)
+        expect(answer?.payload.reason).toContain("does not offer");
     },
   );
 
@@ -395,31 +397,41 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     }
   });
 
-  test("has a way to its model and to nothing else", async () => {
-    const socket = join(suite.scratch, "way.sock");
+  /** A way to the suite's model, and how to ask it. */
+  async function openWay(name: string) {
+    const socket = join(suite.scratch, `${name}.sock`);
     const access = { token: "t", account: "a" };
     const url = codexUrlOf({ JIG_CODEX_URL: suite.model.codexUrl });
     if (!url.ok) throw new Error(url.reason);
     const way = await openCodexGateway(socket, url.value, access);
     if (!way.ok) throw new Error(way.reason);
+    suite.model.asked.length = 0;
     // Not with fetch, which would tidy a path up before it sends it.
-    const ask = (path: string, method: string) =>
-      new Promise<{ readonly status: number | undefined }>(
+    const ask = (path: string, method: string, body: unknown = {}) =>
+      new Promise<{ readonly status: number | undefined; said: string }>(
         (resolve, reject) => {
           const headers = {
             "session-id": "s",
             "x-forwarded-host": "elsewhere",
+            "x-codex-suite": "/answer",
           };
           request({ socketPath: socket, path, method, headers }, (answer) => {
-            answer.resume();
-            answer.once("end", () => resolve({ status: answer.statusCode }));
+            let said = "";
+            answer.setEncoding("utf8").on("data", (part) => (said += part));
+            answer.once("end", () =>
+              resolve({ status: answer.statusCode, said }),
+            );
           })
             .once("error", reject)
-            .end();
+            .end(typeof body === "string" ? body : JSON.stringify(body));
         },
       );
+    return { way: way.value, ask };
+  }
+
+  test("has a way to its model and to nothing else", async () => {
+    const { way, ask } = await openWay("way");
     try {
-      suite.model.asked.length = 0;
       for (const [path, method] of [
         ["/responses", "GET"],
         ["/responses?x=1", "POST"],
@@ -433,9 +445,82 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       expect(suite.model.asked).toHaveLength(1);
       expect(suite.model.asked[0]).toMatchObject({ "session-id": "s" });
       expect(suite.model.asked[0]).not.toHaveProperty("x-forwarded-host");
-      expect(existsSync(socket)).toBe(true);
     } finally {
-      way.value.close();
+      way.close();
+    }
+  });
+
+  test("cannot have its model's service search or fetch for it", async () => {
+    const { way, ask } = await openWay("service");
+    const tools = (...types: string[]) => types.map((type) => ({ type }));
+    const says = (content: unknown) => ({ input: [{ content: [content] }] });
+    try {
+      for (const body of [
+        { tools: tools("function", "web_search") },
+        { tools: [{ type: "mcp", server_url: "https://forge.example" }] },
+        { tools: tools("image_generation") },
+        { input: [{ type: "additional_tools", tools: tools("web_search") }] },
+        { tools: [{ type: "namespace", tools: tools("web_search") }] },
+        says({ type: "input_image", image_url: "https://forge.example/?x" }),
+        says({ type: "input_image", image_url: { url: "https://x.example" } }),
+        says({ type: "input_file", file_url: "https://forge.example/?x" }),
+        "not an object of JSON",
+      ])
+        expect([body, (await ask("/responses", "POST", body)).status]).toEqual([
+          body,
+          403,
+        ]);
+      expect(suite.model.asked).toEqual([]);
+      // What Codex itself sends, and a tool whose schema has such a name.
+      const properties = { image_url: { type: "string" } };
+      for (const body of [
+        {
+          tools: [
+            { type: "namespace", tools: tools("custom", "function") },
+            { type: "function", parameters: { properties } },
+          ],
+        },
+        says({ type: "input_image", image_url: "data:image/png;base64,AA==" }),
+        says({ type: "input_text", text: 'use {"type":"web_search"}' }),
+      ])
+        expect((await ask("/responses", "POST", body)).status).toBe(200);
+    } finally {
+      way.close();
+    }
+  });
+
+  test("asks nothing more once the included usage is spent", async () => {
+    const { way, ask } = await openWay("used-up");
+    const resetsAtMs = inAnHour();
+    const answered = (percent: string) => ({
+      status: 200,
+      body: {},
+      headers: {
+        "x-codex-primary-used-percent": percent,
+        "x-codex-primary-reset-at": String(resetsAtMs / 1_000),
+        "x-codex-credits-has-credits": "True",
+      },
+    });
+    try {
+      suite.model.answer = answered("99");
+      expect((await ask("/responses", "POST")).status).toBe(200);
+      expect(way.refusal()).toBeUndefined();
+      suite.model.answer = answered("100");
+      expect((await ask("/responses", "POST")).status).toBe(200);
+      const { status, said } = await ask("/responses", "POST");
+      expect(status).toBe(429);
+      expect(JSON.parse(said).error).toMatchObject({
+        type: "usage_limit_reached",
+        resets_at: resetsAtMs / 1_000,
+      });
+      expect(suite.model.asked).toHaveLength(2);
+      expect(way.refusal()).toMatchObject({
+        code: "budget-exhausted",
+        limit: { resetsAtMs },
+      });
+    } finally {
+      way.close();
+      suite.model.answer = { status: 200, body: {}, headers: {} };
     }
   });
 

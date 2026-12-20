@@ -287,7 +287,7 @@ export function planAgent(suite: Suite, plan: Fields): void {
   suite.model.plan = JSON.stringify(plan);
   suite.model.log.length = 0;
   suite.model.asked.length = 0;
-  suite.model.answer = { status: 200, body: {} };
+  suite.model.answer = { status: 200, body: {}, headers: {} };
 }
 
 /** What a process was started with, or nothing when it is gone or another user's. */

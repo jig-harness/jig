@@ -449,8 +449,10 @@ serves only once. So the agent never gets it:
 - **Added on the way out.** The agent's Codex asks an address inside the
   isolation, without a sign-in. The harness passes on one kind of request, the
   one that has the model answer (`POST /responses`), and adds the sign-in
-  there. Everything else is refused, so the account's connectors and Codex's
-  own web search cannot be reached.
+  there. Everything else is refused, and so is a request that has the service
+  do something of its own: search the web, call a connector or an MCP server,
+  or fetch a file or picture from an address. This holds for every command the
+  agent starts, not only for Codex.
 
 **A reached limit.** It is an answer of its own and not a failed attempt. The
 session ends with `worker.refused`, and the reason names the time the limit
@@ -467,7 +469,10 @@ day, and `null` for no time.
 
 Only the usage the subscription includes counts before an agent starts: an
 account that holds bought credits is refused all the same once that usage is
-spent, and so is one that does not say how much is used. An agent that passes the limit while it runs may still use such credits.
+spent, and so is one that does not say how much is used. While an agent runs,
+the harness reads the used share from each answer. Once it is 100 %, nothing
+more is passed on and the order ends with `budget-exhausted`. Only answers that
+were already under way may use credits.
 
 An agent on a tool that the harness does not isolate gets a short list of
 variables: the paths and locale a program needs, a proxy, and the model

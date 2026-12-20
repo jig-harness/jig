@@ -86,7 +86,8 @@ async function askAsCodex(path: string, body: string): Promise<string> {
   const answer = await fetch(`${base}/responses`, {
     method: "POST",
     headers: { "x-codex-suite": path, authorization: "Bearer the-agents-own" },
-    body,
+    // What Codex sends is always an object.
+    body: body === "" ? "{}" : body,
   });
   return answer.text();
 }

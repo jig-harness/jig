@@ -87,7 +87,11 @@ function startModel() {
     plan: "{}",
     log: [] as Record<string, unknown>[],
     /** What an agent's last question is answered with. */
-    answer: { status: 200, body: {} as unknown },
+    answer: {
+      status: 200,
+      body: {} as unknown,
+      headers: {} as Record<string, string>,
+    },
     /** The headers of every request Codex's way passed on. */
     asked: [] as Record<string, string>[],
   };
@@ -104,6 +108,7 @@ function startModel() {
       if (what === "/answer")
         return Response.json(model.answer.body, {
           status: model.answer.status,
+          headers: model.answer.headers,
         });
       return new Response(model.plan);
     },
