@@ -308,6 +308,36 @@ describe("review regressions", () => {
     ).toHaveLength(3);
   });
 
+  test("grant, fence, policy and default-branch changes expand to competitors", () => {
+    const shared = {
+      kind: "tracker-assignment" as const,
+      sourceInstanceId: "acme/app",
+      workspaceId: "acme/app",
+      itemId: "shared",
+    };
+    const state = {
+      repos: [repo(), repo({ repo: "zeta/other" })],
+      items: [
+        pickup("p", { exclusiveTargets: [shared] }),
+        pickup("rival", { repo: "zeta/other", exclusiveTargets: [shared] }),
+        pickup("unrelated", { repo: "zeta/other" }),
+      ],
+    };
+    const want = ["acme/app#p", "zeta/other#rival"];
+    for (const event of [
+      { kind: "grant-changed" as const, repo: "acme/app" },
+      { kind: "fence-changed" as const, repo: "acme/app" },
+      { kind: "policy-changed" as const, repo: "acme/app" },
+      {
+        kind: "ci-changed" as const,
+        repo: "acme/app",
+        defaultBranch: true,
+      },
+    ]) {
+      expect(affectedWorkIds(state, event)).toEqual(want);
+    }
+  });
+
   test("a stop on a pickup refreshes its non-pickup, global-cap and exclusive-target competitors", () => {
     const shared = {
       kind: "tracker-assignment" as const,

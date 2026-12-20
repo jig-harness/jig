@@ -94,10 +94,6 @@ export function isEvaluationCurrent(input: {
   );
 }
 
-function repoWorkIds(items: readonly WorkItemState[], repo: string): string[] {
-  return items.filter((item) => item.repo === repo).map((item) => item.workId);
-}
-
 function hasInvalidRepoGlobs(repoState: RepoState | undefined): boolean {
   if (repoState === undefined) return false;
   if ((repoState.serializedUndecidedReason ?? null) !== null) return true;
@@ -448,37 +444,50 @@ function leaseChangedWorkIds(
   return [...affected];
 }
 
-function controlChangedWorkIds(
+/**
+ * Work to refresh when a repository-wide change can withdraw offers, including
+ * a batch's: the whole repository, the exclusive-target and footprint
+ * competitors of all its work, and every item under a global offer cap.
+ */
+function repoWithdrawalWorkIds(
   state: Pick<EligibilityInput, "items" | "repos" | "limits">,
-  event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
+  repo: string,
 ): string[] {
   const items = state.items;
-  const repoItems = items.filter((item) => item.repo === event.repo);
-  const named = (item: WorkItemState): boolean =>
-    item.workId === event.targetId ||
-    item.itemId === event.targetId ||
-    item.stableId === event.targetId;
-  if (event.targetId !== undefined && !repoItems.some(named)) return [];
-  // A stop or hold can withdraw offers, including a batch's, and free the
-  // repository's capacity, the exclusive targets of every batch member and
-  // footprints. Refresh the whole repository, every competitor of any of its
-  // work, and every item under a global offer cap.
   if (state.limits?.maxOffers !== undefined) {
     return items.map((item) => item.workId);
   }
-  const repoState = state.repos.find((r) => r.repo === event.repo);
+  const repoItems = items.filter((item) => item.repo === repo);
+  const repoState = state.repos.find((r) => r.repo === repo);
   const affected = new Set<string>(repoItems.map((item) => item.workId));
   for (const item of repoItems) {
     addReleasedFootprintAndTargets(
       items,
       repoState,
-      item.repo,
+      repo,
       item.workId,
       item.footprint,
       affected,
     );
   }
   return [...affected];
+}
+
+function controlChangedWorkIds(
+  state: Pick<EligibilityInput, "items" | "repos" | "limits">,
+  event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
+): string[] {
+  const named = (item: WorkItemState): boolean =>
+    item.workId === event.targetId ||
+    item.itemId === event.targetId ||
+    item.stableId === event.targetId;
+  if (
+    event.targetId !== undefined &&
+    !state.items.some((item) => item.repo === event.repo && named(item))
+  ) {
+    return [];
+  }
+  return repoWithdrawalWorkIds(state, event.repo);
 }
 
 /**
@@ -507,7 +516,7 @@ export function affectedWorkIds(
       break;
     case "ci-changed":
       ids = event.defaultBranch
-        ? repoWorkIds(state.items, event.repo)
+        ? repoWithdrawalWorkIds(state, event.repo)
         : event.workId !== undefined
           ? [event.workId]
           : [];
@@ -517,7 +526,7 @@ export function affectedWorkIds(
       break;
     case "grant-changed":
     case "fence-changed":
-      ids = repoWorkIds(state.items, event.repo);
+      ids = repoWithdrawalWorkIds(state, event.repo);
       break;
     case "lease-changed":
       ids = leaseChangedWorkIds(state.items, repoByName.get(event.repo), event);
@@ -528,7 +537,7 @@ export function affectedWorkIds(
     case "policy-changed":
       ids =
         event.repo !== undefined
-          ? repoWorkIds(state.items, event.repo)
+          ? repoWithdrawalWorkIds(state, event.repo)
           : state.items.map((item) => item.workId);
       break;
     case "deadline-reached":
