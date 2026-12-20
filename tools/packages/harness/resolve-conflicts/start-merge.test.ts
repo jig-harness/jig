@@ -16,7 +16,7 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   earlierRef,
   landingOf,
-} from "../../../../plugin/shared/conflicts/earlier-base.ts";
+} from "../../../../packages/harness/src/shared/conflicts/earlier-base.ts";
 import { type Run, Scratch } from "./scratch.ts";
 
 /**

@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { registerCleanup } from "../cleanup.ts";
+import { registerCleanup } from "../../../../../plugin/shared/cleanup.ts";
 import { splitNul } from "./git.ts";
 import { DECISIONS } from "./snapshot.ts";
 

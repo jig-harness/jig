@@ -23,7 +23,7 @@ import {
   concludedCommit,
   type MergeConflictEvent,
 } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/events.ts";
-import type { Snapshot } from "../../../../plugin/shared/conflicts/snapshot.ts";
+import type { Snapshot } from "../../../../packages/harness/src/shared/conflicts/snapshot.ts";
 import { type Run, Scratch } from "./scratch.ts";
 
 let s: Scratch;

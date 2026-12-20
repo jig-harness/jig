@@ -15,7 +15,7 @@ import {
 import type {
   PathEntry,
   Snapshot,
-} from "../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../../../packages/harness/src/shared/conflicts/snapshot.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 let s: Scratch;

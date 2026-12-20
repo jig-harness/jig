@@ -878,7 +878,7 @@ claim arbitrated as the live driver arbitrates it, re-checked against every
 read the write is built from, and leaves any other ledger as it is, saying
 so. Until one
 runs in that clone, a dead driver's ledger keeps saying "running", and it
-counts as dead once its heartbeat is past the lease window, or at once for a
+counts as dead once its heartbeat is past the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window), or at once for a
 reader on the driver's own host that shows its run ended. The body is cut to the forge's 65,536 limit by dropping
 held items' outcomes first, the narrative second and the visible list of
 parked decisions third; a parked decision is never dropped from the data, so
