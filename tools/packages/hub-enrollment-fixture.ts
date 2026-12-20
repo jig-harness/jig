@@ -43,6 +43,7 @@ import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import {
   type HubRecoveryOptions,
+  type RecoveredHubStorage,
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
@@ -271,7 +272,7 @@ export async function openHub(
   return {
     config,
     anchor,
-    get hub() {
+    get hub(): RecoveredHubStorage {
       return running.hub;
     },
     get admin() {
