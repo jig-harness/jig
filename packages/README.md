@@ -26,7 +26,7 @@ describes the complete installations.
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
 | `dispatcher` | The dispatcher on each execution host. | `hub-v` |
-| `integration` | The private integration runtime. | `hub-v` |
+| `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 `plugin/` refers to these packages, and the plugin's artifact is built without
@@ -422,6 +422,22 @@ read, and expects each refusal. It fails when a client's artifact holds the
 path or request kind of a route only other bindings hold, when another
 artifact does not hold that string (so the scan could not see it), or when
 an artifact imports anything but the allowed built-in modules.
+
+## Private reporting
+
+The [private reporting poller](integration/README.md) runs where the sources
+are reachable. Its checkpoint can contain source data. Keep it private and
+give one process at a time access to it.
+
+On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
+continuous integration handlers for `startHub`. The caller supplies the
+active grant lookup. The handlers check the whole batch and repeat the
+permission check inside the storage transaction. Reports remain unverified
+and cannot authorize work.
+
+This package interface still needs production enrollment, program startup
+wiring, shared reader coordination, inventory storage and replay of the
+original keyed reply. The restart test uses a simulated Hub for that reply.
 
 ## The hub's portable core and adapters
 
