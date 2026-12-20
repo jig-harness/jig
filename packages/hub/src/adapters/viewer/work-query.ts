@@ -66,8 +66,11 @@ const RULES: {
   repoIds: ({ repoId }, wanted) => wanted.includes(repoId),
   // A row names its host only to whoever may see it.
   hostIds: ({ hostId }, wanted) => isOneOf(hostId, wanted),
-  unclaimedOnly: (_, wanted, { attempt }) =>
-    !wanted || attempt?.terminal !== null,
+  // Nor does it tell anybody else whether that host is still at work.
+  unclaimedOnly: ({ hostId }, wanted, { attempt }) =>
+    !wanted ||
+    hostId === null ||
+    (hostId !== undefined && attempt?.terminal !== null),
   issueKeys: ({ issueKey, linkedIssues = [] }, wanted) =>
     wanted.some((key) =>
       [issueKey, ...linkedIssues.map((issue) => issue.issueKey)].some((own) =>

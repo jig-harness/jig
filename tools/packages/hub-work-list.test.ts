@@ -239,12 +239,15 @@ test("a filter tells a viewer no more than the rows do", async () => {
       [ISSUE, HOST, now + DAY, now],
     );
   });
-  // It runs, which every reader sees. Where it runs is not for this one.
-  expect((await listed(hub, { filter: { unclaimedOnly: true } })).ids).toEqual([
-    at(21),
-    at(20),
-    PULL,
-  ]);
+  // The row says only that a host took it, so the filter does not tell when that
+  // host is done either.
+  const unclaimed = async () =>
+    (await listed(hub, { filter: { unclaimedOnly: true } })).ids;
+  expect(await unclaimed()).toEqual([at(21), at(20), PULL]);
+  storeWork(hub, (db) => {
+    db.run("UPDATE attempt SET terminal='aborted'");
+  });
+  expect(await unclaimed()).toEqual([at(21), at(20), PULL]);
   expect(await listed(hub, { filter: { hostIds: [HOST] } })).toMatchObject({
     ids: [],
     totalEstimate: 0,

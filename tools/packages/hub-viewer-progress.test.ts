@@ -7,6 +7,7 @@ import type {
   ViewerBatchReply,
   ViewerRowUpdate,
   ViewerSnapshotReply,
+  WorkListReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -171,6 +172,21 @@ test("a result waits for its owner, is published, and links the pull request to 
   });
   expect(bob.row()).not.toHaveProperty("linkedPulls");
   expect(bob.row(PULL)).not.toHaveProperty("linkedIssues");
+  const unclaimed = async (headers: Record<string, string>) => {
+    const filter = { unclaimedOnly: true };
+    const { payload } = await ask(
+      hub,
+      "feed",
+      "/feed/work/list",
+      headers,
+      frame("work.list", { filter }),
+    );
+    const { items } = payload as unknown as WorkListReply["payload"];
+    return items.map(({ workId }) => workId);
+  };
+  // Nor does a filter: only Alice learns that the work is free again.
+  expect(await unclaimed(asAlice)).toEqual([WORK, PULL]);
+  expect(await unclaimed(asBob)).toEqual([PULL]);
 });
 
 test("a pull request that names its issue still shows that an attempt opened it", async () => {
