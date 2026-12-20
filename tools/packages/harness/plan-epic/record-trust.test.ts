@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../../../../plugin/shared/pickup/claim-marker.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import {
   markerLine,
   recordStands,

@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { parseOrcaEnvelope } from "../orca-workspace/envelope.ts";
+import { parseOrcaEnvelope } from "../../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import {
   CREATE_HOOK_CLAIM,
   CREATE_HOOK_MARK,
-} from "../orca-workspace/hooks.ts";
-import { openBranch } from "../orca-workspace/open.ts";
-import { boundedHook, type OpenPort } from "../orca-workspace/port.ts";
-import type { RunResult } from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/hooks.ts";
+import { openBranch } from "../../../packages/harness/src/shared/orca-workspace/open.ts";
+import {
+  boundedHook,
+  type OpenPort,
+} from "../../../packages/harness/src/shared/orca-workspace/port.ts";
+import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 import { failed, ok as answered } from "../outcome.ts";
 import { type Answer, fail, fakeContext, ok } from "./fake-context.ts";
 

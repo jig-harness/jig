@@ -5,9 +5,9 @@ import {
   resolveFacets,
   type ResolvedFacet,
 } from "../../tracker/facets/config.ts";
-import { checkJiraFacets } from "../../tracker/jira/facets.ts";
+import { checkJiraFacets } from "../../../../packages/harness/src/shared/tracker/jira/facets.ts";
 import { TrackerRequestError } from "../../tracker/port.ts";
-import { httpFailure } from "../../tracker/jira/transport.ts";
+import { httpFailure } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 import {
   PRIORITIES,

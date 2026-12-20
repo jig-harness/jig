@@ -4,7 +4,7 @@
  * the forge or from the hub's copy.
  */
 import { expect, spyOn, test } from "bun:test";
-import * as trusted from "../../../plugin/shared/trusted-authors.ts";
+import * as trusted from "../../../packages/harness/src/shared/trusted-authors.ts";
 import { forgeRearmReader } from "../../../packages/harness/src/skills/drive-pr/lib/fleet-health-rearms.ts";
 import * as forge from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts";
 import {

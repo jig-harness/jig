@@ -3,7 +3,7 @@
  */
 
 import type { TrackerConfig } from "../../../../../../plugin/shared/tracker/config.ts";
-import { knownAdapters } from "../../../../../../plugin/shared/tracker/index.ts";
+import { knownAdapters } from "../../../shared/tracker/index.ts";
 import { issueKeysOf } from "../../../../../../plugin/shared/tracker/keys.ts";
 
 /**

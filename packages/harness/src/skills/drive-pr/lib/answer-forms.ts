@@ -3,14 +3,14 @@ import { createHash } from "node:crypto";
 import {
   digestClaims,
   splitAnswerDigest,
-} from "../../../../../../plugin/shared/decisions/digest.ts";
+} from "../../../shared/decisions/digest.ts";
 import { normalizeAnswerText } from "../../../../../../plugin/shared/decisions/answer-normalize.ts";
-import { choiceInText } from "../../../../../../plugin/shared/decision-card.ts";
+import { choiceInText } from "../../../shared/decision-card.ts";
 import {
   renderParkedDecision,
   type ParkedDecision,
 } from "../../../../../../plugin/shared/decisions/park.ts";
-import type { VerifiedAuthor } from "../../../../../../plugin/shared/trusted-authors.ts";
+import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import {
   redact,
   redactStrings,

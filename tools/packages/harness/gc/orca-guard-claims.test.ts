@@ -17,7 +17,7 @@ import {
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
-import { admit } from "../../../../plugin/shared/orca-guard.ts";
+import { admit } from "../../../../packages/harness/src/shared/orca-guard.ts";
 import type {
   Receipt,
   ReceiptLine,
@@ -34,7 +34,7 @@ import {
 
 const GUARD_MODULE = resolve(
   import.meta.dir,
-  "../../../../plugin/shared/orca-guard.ts",
+  "../../../../packages/harness/src/shared/orca-guard.ts",
 );
 const KEPT = "the launch guard claim stays";
 

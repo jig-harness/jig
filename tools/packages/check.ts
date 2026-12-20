@@ -16,15 +16,19 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { resolveBaseRef } from "../../lib/base-ref.ts";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
+import { writeWorkingArtifact } from "../plugin/artifact.ts";
+import { pluginArtifactImportProblems } from "./artifact-check.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import {
   couldNotCheck,
@@ -398,6 +402,33 @@ async function acquireCheckoutLock(
   }
 }
 
+/** Check the plugin half before selecting the package evidence to run. */
+function pluginBoundary(root: string): number | undefined {
+  const artifact = mkdtempSync(join(tmpdir(), "jig-package-plugin-"));
+  try {
+    const written = writeWorkingArtifact(root, artifact);
+    const problems = pluginArtifactImportProblems(artifact, written);
+    if (!problems.length) return undefined;
+    reportFindings(
+      problems.map(({ file, problem }) => ({
+        rule: "installed-package-boundary",
+        file,
+        problem,
+        remedy:
+          "bundle shared source into the artifact and call the harness through its launcher",
+      })),
+    );
+    return 1;
+  } catch (error) {
+    return couldNotCheck(
+      NAME,
+      error instanceof Error ? error.message : String(error),
+    );
+  } finally {
+    rmSync(artifact, { recursive: true, force: true });
+  }
+}
+
 /** What could stop the check before anything runs: a missing file or a policy violation. */
 function preflight(root: string): number | undefined {
   const turboJson = join(root, TURBO_JSON);
@@ -431,7 +462,7 @@ function preflight(root: string): number | undefined {
       JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as unknown,
     ),
   ];
-  if (!policy.length) return undefined;
+  if (!policy.length) return pluginBoundary(root);
   reportFindings(policy);
   return 1;
 }

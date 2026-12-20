@@ -44,21 +44,21 @@ import {
   type OwnWrite,
   ownWriteLine,
   writeOwnState,
-} from "../../../../../../../plugin/shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../../../../../plugin/shared/pr-labels/default-branch.ts";
-import { labelForge } from "../../../../../../../plugin/shared/pr-labels/forge.ts";
+} from "../../../../shared/pr-labels/write.ts";
+import { defaultBranchLabels } from "../../../../shared/pr-labels/default-branch.ts";
+import { labelForge } from "../../../../shared/pr-labels/forge.ts";
 import {
   type ParkLike,
   parkCauses,
-} from "../../../../../../../plugin/shared/pr-labels/blocked.ts";
+} from "../../../../shared/pr-labels/blocked.ts";
 import type { LabelConfig } from "../../../../../../../plugin/shared/pr-labels/projection.ts";
 import {
   type BlockedPr,
   blockedLine,
   projectBlocked,
-} from "../../../../../../../plugin/shared/pickup/blocked-move.ts";
+} from "../../../../shared/pickup/blocked-move.ts";
 import { issueKeysOf } from "../../../../../../../plugin/shared/tracker/keys.ts";
-import { openTracker } from "../../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../../shared/tracker/index.ts";
 import { ownTrackerConfig } from "../../../../../../../plugin/shared/tracker/config.ts";
 import { forge } from "../state/ledger-forge.ts";
 import { driveStopClass } from "../status/exit-classes.ts";

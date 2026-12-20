@@ -12,8 +12,8 @@ import {
   probeBranch,
   refreshBaseRef,
   repoIdentity,
-} from "../orca-workspace/git.ts";
-import { localContext } from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/git.ts";
+import { localContext } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 import { fail, fakeContext, ok } from "./fake-context.ts";
 
 const R = "/repo";

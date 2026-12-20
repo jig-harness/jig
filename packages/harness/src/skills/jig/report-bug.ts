@@ -73,7 +73,7 @@ import {
   commandPublication,
   publicationRefusal,
 } from "../../../../../plugin/shared/outbound/publication.ts";
-import { pluginVersion } from "../../../../../plugin/shared/plugin-version.ts";
+import { pluginVersion } from "../../shared/plugin-version.ts";
 import { currentMs, parseMs } from "../../../../../plugin/shared/time.ts";
 
 /** Jig's own repository, where its issues are filed. */

@@ -8,7 +8,10 @@ import {
   loadSchema,
   parseSchema,
 } from "../../../../packages/harness/src/skills/audit/lib/schema.ts";
-import { draftConfig, type Fact } from "../../../../plugin/shared/detect.ts";
+import {
+  draftConfig,
+  type Fact,
+} from "../../../../packages/harness/src/shared/detect.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 
 /** The audit's configuration schema, the one a draft is checked against. */

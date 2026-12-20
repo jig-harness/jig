@@ -507,7 +507,7 @@ criteria:
     evidence: "plugin/skills/resolve-review-comments/SKILL.md defines moot as distinct from rejected and asks the reply to name what superseded the finding; the recent moot replies do; the tool checks the token, not that text"
   M7/verdict-declared-not-inferred:   # standard, requires convention
     # The author declares the terminal state in a machine-readable, anchored form at reply time, rather than leaving it to be reconstructed from prose.
-    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by plugin/shared/drive/outcome.ts into loop metrics, which count unparseable replies as unanswered
+    # prior: mechanical: Anchored leading token **(accepted|rejected|wont-fix|deferred|moot)** checked in reply-to-thread.ts; decoded by packages/harness/src/shared/drive/outcome.ts into loop metrics, which count unparseable replies as unanswered
     score: mechanical
     evidence: "reply-to-thread.ts anchors a leading **(accepted|rejected|wont-fix|deferred|moot)** token; shared/drive/outcome.ts counts anything else as unanswered; all 91 recent replies are tokenised"
   M7/verdict-validated-at-write-time:   # strict, requires mechanical

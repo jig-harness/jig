@@ -29,7 +29,7 @@ import { inspectLock, prLockName } from "./driver/locks.ts";
 import { DRIVE_EXIT } from "./status/terminal-states.ts";
 import { driveState } from "./driver/paths.ts";
 import { labelDrive } from "./driver/state-labels.ts";
-import { stopKey } from "../../../../../../plugin/shared/pr-labels/blocked.ts";
+import { stopKey } from "../../../shared/pr-labels/blocked.ts";
 import {
   helperTimeoutSeconds,
   pidAlive,

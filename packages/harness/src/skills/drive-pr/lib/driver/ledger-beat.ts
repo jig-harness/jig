@@ -23,7 +23,7 @@ import {
   forgeLimitHeld,
   withIsolatedForgeLimit,
 } from "../../../../../../../plugin/shared/outbound/forge-limit-seen.ts";
-import { failureText } from "../../../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../../../shared/failure-text.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import {
   type HeartbeatRefresh,

@@ -11,7 +11,7 @@ import {
   oneIssue,
 } from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import { footprintOperations } from "../../../../packages/harness/src/skills/do-item/lib/footprint-ops.ts";
-import { trackerFootprints } from "../../../../plugin/shared/tracker/footprints.ts";
+import { trackerFootprints } from "../../../../packages/harness/src/shared/tracker/footprints.ts";
 import type { Issue } from "../../../../plugin/shared/tracker/port.ts";
 import { OutboundError } from "../../../../plugin/shared/outbound/failure.ts";
 

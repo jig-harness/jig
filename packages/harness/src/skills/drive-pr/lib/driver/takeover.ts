@@ -68,7 +68,7 @@ import { type DriveLock, liveHolder } from "./locks.ts";
 
 import { armCommand, parseJson } from "./rearm.ts";
 
-import { redactReportText } from "../../../../../../../plugin/shared/closing-report.ts";
+import { redactReportText } from "../../../../shared/closing-report.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";

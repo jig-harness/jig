@@ -40,7 +40,7 @@ import {
   type ChangeNote,
   parseNote,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
-import { banner } from "../../../../../plugin/shared/changelog/banner.ts";
+import { banner } from "../../shared/changelog/banner.ts";
 import {
   branchRules,
   type NoteEntries,
@@ -52,7 +52,7 @@ import { checkBase } from "../../../../../plugin/shared/changelog/branches.ts";
 import {
   creditRefusals,
   isBreaking,
-} from "../../../../../plugin/shared/changelog/common-changelog.ts";
+} from "../../shared/changelog/common-changelog.ts";
 import {
   type ChangelogConfig,
   changes,
@@ -72,7 +72,7 @@ import {
   authorsIn,
   isBot,
   originLinks,
-} from "../../../../../plugin/shared/changelog/history.ts";
+} from "../../shared/changelog/history.ts";
 import {
   checkReleasePullRequest,
   headRef,

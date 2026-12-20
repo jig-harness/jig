@@ -4,7 +4,7 @@ import {
   type RepositoryAuthorTrust,
   readGitHubRepositoryLogin,
   repositoryAuthorTrust,
-} from "../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../shared/trusted-authors.ts";
 import {
   BudgetError,
   type RestSpendGate,

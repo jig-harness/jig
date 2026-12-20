@@ -1,5 +1,5 @@
 /** The ledger's JSON fields, shared by its reader and the stable marker schema. */
-import { OUTCOMES } from "../../../../../../../plugin/shared/drive/outcome.ts";
+import { OUTCOMES } from "../../../../shared/drive/outcome.ts";
 import {
   type Infer,
   matches,

@@ -4,7 +4,7 @@ import {
   isTrustedAuthor,
   repositoryAuthorTrust,
   verifyGitHubComments,
-} from "../trusted-authors.ts";
+} from "../../../packages/harness/src/shared/trusted-authors.ts";
 
 describe("GitHub repository author trust", () => {
   for (const association of ["MEMBER", "COLLABORATOR"]) {

@@ -305,7 +305,7 @@ import {
   LEAVE_OPEN_MARKER_PRODUCER_ENV,
   type Outcome,
   qualifyingOutcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+} from "../../shared/drive/outcome.ts";
 import { refuseOverrulingPersonThread } from "./lib/person-threads.ts";
 import {
   ghCall,
@@ -323,7 +323,7 @@ import {
 import {
   repositoryAuthorTrust,
   verifyGitHubComments,
-} from "../../../../../plugin/shared/trusted-authors.ts";
+} from "../../shared/trusted-authors.ts";
 import { valueAt } from "../../../../../plugin/shared/guards.ts";
 
 const replyToThread = skillScript("resolve-review-comments", "reply-to-thread");

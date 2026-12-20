@@ -41,7 +41,7 @@ import {
   journalPath,
   repositoryId,
   sessionBlock,
-} from "../../../../../plugin/shared/reflection/context.ts";
+} from "../../shared/reflection/context.ts";
 import {
   configuredTracker,
   withinTrackerDeadline,
@@ -56,7 +56,7 @@ import {
   isClassName,
   ownerOf,
   parseObject,
-} from "../../../../../plugin/shared/reflection/events.ts";
+} from "../../shared/reflection/events.ts";
 import {
   adoptPending,
   finishOwnAdoptions,
@@ -64,23 +64,23 @@ import {
   markSending,
   readJournal,
   unsent,
-} from "../../../../../plugin/shared/reflection/journal.ts";
+} from "../../shared/reflection/journal.ts";
 import {
   MODES,
   type ReflectionSettings,
   whenReflectionOn,
-} from "../../../../../plugin/shared/reflection/settings.ts";
+} from "../../shared/reflection/settings.ts";
 import { failureOf, orExit, Store, storeState } from "./lib/store-client.ts";
 import { readHotspotReport, recordHotspots } from "./lib/hotspots.ts";
 import {
   chooseOperation,
   last,
   type ParsedArgs,
-} from "../../../../../plugin/shared/reflection/args.ts";
+} from "../../shared/reflection/args.ts";
 import {
   loadClassSeeds,
   type SeededClass,
-} from "../../../../../plugin/shared/reflection/class-seeds.ts";
+} from "../../shared/reflection/class-seeds.ts";
 
 const USAGE = `usage:
   reflect.ts status

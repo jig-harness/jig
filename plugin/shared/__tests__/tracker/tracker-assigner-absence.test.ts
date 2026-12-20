@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { AssignerUnknown } from "../../tracker/assigner-unknown.ts";
-import { GitHubApiError } from "../../tracker/github/transport.ts";
-import { JiraApiError } from "../../tracker/jira/transport.ts";
+import { AssignerUnknown } from "../../../../packages/harness/src/shared/tracker/assigner-unknown.ts";
+import { GitHubApiError } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
+import { JiraApiError } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { gitHub } from "./github-fixtures.ts";
 import { FACTORY, issue, jira, routes } from "./jira-fixtures.ts";
 

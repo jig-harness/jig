@@ -13,7 +13,7 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver-presence.ts";
 import { writeDriverRecord } from "../../../packages/harness/src/skills/drive-pr/lib/ledger-stop.ts";
 import { putLock } from "./state-rows.ts";
-import type { ProbeRun } from "../../../plugin/shared/process-cwd.ts";
+import type { ProbeRun } from "../../../packages/harness/src/shared/process-cwd.ts";
 
 const STARTED = "2026-11-07T12:00:00.000Z";
 const CLONE = "0123456789abcdef";

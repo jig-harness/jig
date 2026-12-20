@@ -59,6 +59,8 @@ const MERGE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 const PAGE = new Set([
   "/",
   "/favicon.svg",
+  "/license.third-party.txt",
+  "/manrope.ttf",
   "/relay.html",
   "/relay.js",
   "/styles.css",

@@ -8,7 +8,7 @@ import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
-import { processAlive } from "../../../plugin/shared/orca-workspace/process-start.ts";
+import { processAlive } from "../../../packages/harness/src/shared/orca-workspace/process-start.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { type Home, homeEnv, type Ran, type Suite } from "./suite.ts";
 

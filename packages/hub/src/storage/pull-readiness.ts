@@ -73,6 +73,8 @@ export function recordPullReadiness(
       evidenceRevision: decidingRevision(db, partition),
       expiresAtMs,
       facts: pullReadiness,
+      headSha,
+      baseRef: pull.approvalEvidence?.baseRef,
       verdict,
     },
   });
@@ -136,6 +138,29 @@ function fileFacts(
     changedFiles: changed,
     ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
   };
+}
+
+/** The first read after `since` that saw another head or base branch, or a hold
+ * label. It stays on record, so undoing the change does not undo the answer. */
+export function comparisonEnd(
+  db: Queries,
+  { partition, item }: Pick<SourceItemView, "partition" | "item">,
+  since: { evidenceRevision: number; headSha: string; baseRef: string },
+): "head-moved" | "base-changed" | "hold" | undefined {
+  const { evidenceRevision, headSha, baseRef } = since;
+  return (
+    first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
+      db,
+      sql`SELECT reason FROM (SELECT revision,CASE
+        WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
+      END AS reason FROM event_record
+      WHERE p=${partition} AND entity=${item} AND family=${FAMILY}
+        AND json_extract(body,'$.evidenceRevision')>${evidenceRevision})
+      WHERE reason IS NOT NULL ORDER BY revision LIMIT 1`,
+    )?.reason ?? undefined
+  );
 }
 
 export const pullJudgment = (

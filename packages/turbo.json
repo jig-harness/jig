@@ -23,6 +23,7 @@
     "lib/cli.ts",
     "lib/files.ts",
     "lib/record.ts",
+    "lib/retry/**",
     "lib/tree-root.ts",
     "lib/bounded-shell.ts",
     "plugin/shared/guards.ts",

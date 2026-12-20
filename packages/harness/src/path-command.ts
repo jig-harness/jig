@@ -10,7 +10,7 @@ import { lstatSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
-import { shellWords } from "../../../plugin/shared/shell-words.ts";
+import { shellWords } from "./shared/shell-words.ts";
 import {
   LAUNCHER_CONFIG,
   LAUNCHER_ENTRY,

@@ -17,6 +17,7 @@ import {
 } from "./connection.ts";
 import {
   describeMergePull,
+  liveMergeWish,
   type MergeDecisionScope,
   mergePulls,
 } from "./merge-pulls.ts";
@@ -93,7 +94,7 @@ function recordWish(
   const { nowMs, epoch } = scope;
   const prior = readMergeWish(db, pullId);
   if (prior) {
-    const { stage } = currentMergeWish(prior, epoch, nowMs);
+    const { stage } = liveMergeWish(db, prior, item, scope);
     if (stage !== "ended" && stage !== "merged")
       return refuse("exclusive-target-conflict");
   }
@@ -106,6 +107,9 @@ function recordWish(
     pullId,
     repoId: target.repoId,
     workId: target.work.workId,
+    heldBy: [target.work, target.pull, ...target.origins].map(
+      ({ workId }) => workId,
+    ),
     principalId: caller.access.principalId,
     grantRevision: caller.access.grantRevision,
     epoch,

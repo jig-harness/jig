@@ -27,7 +27,7 @@ import {
   type EpicAcceptanceFact,
   type ReconcileChildInput,
   type ReconcileInput,
-} from "../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 import {
   comment,
   verdictComment,

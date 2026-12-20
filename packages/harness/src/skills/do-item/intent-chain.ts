@@ -70,7 +70,7 @@ import {
   prunePickups,
   withFileLock,
   writePickup,
-} from "../../../../../plugin/shared/pickup/intent-chain-pickup.ts";
+} from "../../shared/pickup/intent-chain-pickup.ts";
 import { issueKeysOrNull } from "../../../../../plugin/shared/tracker/keys.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 

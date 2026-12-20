@@ -35,7 +35,7 @@ import {
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import { defaultGitRunner } from "../../../../../plugin/shared/change-areas/resolve.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { claimSession } from "../../../../../plugin/shared/pickup/claim-marker.ts";
+import { claimSession } from "../../shared/pickup/claim-marker.ts";
 import {
   boundedInput,
   ownCatalog,
@@ -48,9 +48,9 @@ import {
   WRITER_SOURCES,
   type WriterSource,
 } from "./lib/footprint-writer.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import type { Tracker } from "../../../../../plugin/shared/tracker/port.ts";
-import { failureExit } from "../../../../../plugin/shared/pickup/failure-exit.ts";
+import { failureExit } from "../../shared/pickup/failure-exit.ts";
 
 const USAGE =
   "usage: jig skill do-item write-footprint <issue-key> --source <pickup|scout|filing> (--paths <file> | --diff) [--base <ref>] [--dry-run]";

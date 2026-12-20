@@ -60,26 +60,26 @@ import {
   type MachineFile,
   machineFilePath,
   parseMachineFileText,
-} from "../../plugin/shared/machine-file/config.ts";
+} from "../../packages/harness/src/shared/machine-file/config.ts";
 import {
   type Checked,
   each,
   invalid,
   only,
   text,
-} from "../../plugin/shared/machine-file/values.ts";
+} from "../../packages/harness/src/shared/machine-file/values.ts";
 import {
   type ProviderAccount,
   providerHold,
-} from "../../plugin/shared/machine-file/provider-account.ts";
+} from "../../packages/harness/src/shared/machine-file/provider-account.ts";
 import {
   allowedProviders,
   providerRefusal,
-} from "../../plugin/shared/machine-file/provider-allow.ts";
+} from "../../packages/harness/src/shared/machine-file/provider-allow.ts";
 import {
   compatibleRoute,
   PROVIDER_PROFILE_HOSTS,
-} from "../../plugin/shared/machine-file/provider-environment.ts";
+} from "../../packages/harness/src/shared/machine-file/provider-environment.ts";
 import { isMapping, jigHome } from "../../plugin/shared/config-layers.ts";
 import { errnoCode } from "../../plugin/shared/errors.ts";
 import {
@@ -88,7 +88,7 @@ import {
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
-import { microsOf } from "../../plugin/shared/outbound/provider-money.ts";
+import { microsOf } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import { currentMs, parseMs } from "../../plugin/shared/time.ts";
 import { load } from "../../plugin/shared/yaml.ts";
 import { digestOf } from "./canonical.ts";

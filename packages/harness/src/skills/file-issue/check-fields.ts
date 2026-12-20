@@ -62,9 +62,9 @@ import {
   facetsOf,
   trackerConfigFrom,
 } from "../../../../../plugin/shared/tracker/config.ts";
-import { readTaxonomy } from "../../../../../plugin/shared/tracker/facets/complete.ts";
+import { readTaxonomy } from "../../shared/tracker/facets/complete.ts";
 import { TrackerConfigError } from "../../../../../plugin/shared/tracker/config-error.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import type { Facet } from "../../../../../plugin/shared/tracker/port.ts";
 import {
   copy,

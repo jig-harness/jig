@@ -4,7 +4,7 @@
  * one: only the program is rewritten, and the schedule, descriptions and
  * environment the install recorded stay.
  */
-import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
+import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { altersRuntime } from "../agent-env.ts";
 import { isDefaultHome, type MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";

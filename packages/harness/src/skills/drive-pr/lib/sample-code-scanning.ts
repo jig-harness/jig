@@ -2,7 +2,7 @@
 import {
   alertNumberOf,
   summarizeAlert,
-} from "../../../../../../plugin/shared/review-threads/code-scanning.ts";
+} from "../../../shared/review-threads/code-scanning.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 

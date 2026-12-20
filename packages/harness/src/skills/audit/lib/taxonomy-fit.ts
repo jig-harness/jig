@@ -22,7 +22,7 @@ import {
   compileOpenPattern,
   lintTaxonomyFile,
 } from "../../../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { declaresLabel } from "../../../../../../plugin/shared/taxonomy/validate.ts";
+import { declaresLabel } from "../../../shared/taxonomy/validate.ts";
 import { probedFiles } from "./criteria.ts";
 import { at, type Finding } from "./schema.ts";
 

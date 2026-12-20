@@ -31,7 +31,7 @@ import {
   namedRepository,
   type ObservedOptions,
   withObservedEvaluation,
-} from "../outbound/observed-pages.ts";
+} from "../../../packages/harness/src/shared/outbound/observed-pages.ts";
 import { traceGhRunner } from "../trace.ts";
 
 interface Run {

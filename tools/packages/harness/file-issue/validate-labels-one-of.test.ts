@@ -10,7 +10,7 @@ import {
   lintTaxonomyFile,
   type Taxonomy,
 } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { validateLabels } from "../../../../plugin/shared/taxonomy/validate.ts";
+import { validateLabels } from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
 import { placementMayChangeInvalidity } from "../../../../packages/harness/src/skills/file-issue/validate-labels.ts";
 
 const fixture = join(
