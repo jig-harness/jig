@@ -23,7 +23,7 @@ Record each component separately even when several share a tag.
 | Component | Release | Who installs and verifies it |
 | --- | --- | --- |
 | Hub server and administration tools | `hub-v` | Service operator checks storage, recovery log and pending work |
-| Dashboard app | `hub-v` | Service operator serves immutable assets and checks cached desktop and phone clients on reconnect |
+| Dashboard app | `hub-v` | Service operator serves immutable assets; the server enforces exchange versions and permissions |
 | Trusted front (`feed` and `auth` listeners of the Hub, where deployed) | `hub-v` | Access operator checks viewer identity and forwarding to the Hub |
 | Integration runtime | `hub-v` | Source operator checks observation formats, credentials and durable cursors |
 | Dispatcher and publisher | `hub-v` | Host supervisor checks enrollment, claims and publication receipts |
@@ -42,17 +42,24 @@ contracts to the artifact digest. Track installed, active, staged and
 last verified versions and digests by installation, platform and scope,
 including last contact, interface versions, schema and outstanding jobs.
 Distinguish absent optional components from unreachable installations.
-Serving an app, including a cached desktop or phone app, uses the
-[viewer exchange](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
+Serving an app, including a cached browser, desktop or phone app, uses
+the [viewer exchange](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
 as its separately versioned operation contract. The server enforces
 message versions and permissions independently on every operation and
-rejects an incompatible version. Browser build reports, including the
-optional `packageDigest` in `viewer.hello`, stay advisory: the schema
-cannot attest the running browser assets, so a reported or omitted
-digest never establishes app membership. The service operator checks
-cached desktop and phone clients against the signed set on reconnect,
-and refuses a cached app that cannot negotiate a supported exchange
-version until it reloads or installs a verified successor.
+rejects an incompatible exchange version. Browser build reports,
+including the optional `packageDigest` in `viewer.hello`, stay
+advisory: the schema cannot attest the running browser assets, so a
+reported or omitted digest never establishes app membership. The signed
+set therefore guarantees tested exchange and operation versions, not
+exact build membership, for browser apps: an unlisted or revoked
+browser build that negotiates a supported exchange version can still
+reconnect even when that build was never tested for the combination.
+Compatibility evidence for browser apps names those tested exchange and
+operation versions in the signed transition. The service operator
+serves immutable assets and stops a revoked browser app by revoking its
+viewer grant or tokens, or by withdrawing the exchange version it
+negotiates, refusing it as incompatible until it reloads or installs a
+verified successor.
 
 ### Authorize a path
 
