@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
+  type FenceAdvance,
   type ReadRecoveryTail,
   type RecoveryCheckpoint,
   type RecoveryFence,
@@ -80,11 +81,11 @@ function serveAnchor(path: string) {
         case "/coordinator":
           return Response.json(await anchor.readCoordinator(body as string));
         case "/fence": {
-          const { expected, reason } = body as {
+          const { expected, advance } = body as {
             expected: RecoveryFence;
-            reason: "reconcile" | "restore";
+            advance: FenceAdvance;
           };
-          return Response.json(await anchor.advanceFence(expected, reason));
+          return Response.json(await anchor.advanceFence(expected, advance));
         }
         default:
           return new Response(null, { status: 404 });

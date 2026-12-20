@@ -253,6 +253,27 @@ async function install(cwd: string) {
     } else expectSpawnExit(result, 0, action);
     return output;
   }
+  /** Run a command to its end while this process goes on, as a server that the
+   * command asks must. */
+  async function runBeside(
+    action: string,
+    { overrides, preload, env: added }: ServeOptions = {},
+  ) {
+    const child = Bun.spawn(command(action, overrides, preload), {
+      cwd,
+      env: { ...env, ...added },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      child.stdout.text(),
+      child.stderr.text(),
+      child.exited,
+    ]);
+    expect(stdout + stderr).not.toMatch(/PRIVATE KEY|postgres:\/\//);
+    return { stdout, stderr, exitCode };
+  }
   async function serve(
     walk: (
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
@@ -335,7 +356,7 @@ async function install(cwd: string) {
       },
       repository,
     );
-  return { cwd, config, run, serve, enrollment, clock, signIn };
+  return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload
