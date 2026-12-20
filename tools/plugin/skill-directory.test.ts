@@ -64,16 +64,23 @@ test("a skill's harness command starts the plugin copy's launcher once its direc
     .split("\n")
     .find((l) => l.includes(" -- skill code-stats code-stats --json"));
   expect(line).toBeDefined();
-  const [, launcher = "", rest = ""] =
+  const [, config, launcher, rest] =
     (line ?? "")
-      .replace(variable, dir)
+      .replaceAll(variable, dir)
       .replace(/\s+#.*$/, "")
-      .match(/^bun "([^"]+)"(.*)$/) ?? [];
+      .match(/^bun --no-env-file --config="([^"]+)" "([^"]+)"(.*)$/) ?? [];
+  expect(config).toBeDefined();
+  expect(launcher).toBeDefined();
   const home = join(scratch, "no-harness");
   fs.mkdirSync(home);
   const run = spawnSync(
     process.execPath,
-    [launcher, ...rest.trim().split(/\s+/)],
+    [
+      "--no-env-file",
+      `--config=${config}`,
+      launcher ?? "",
+      ...(rest ?? "").trim().split(/\s+/),
+    ],
     {
       cwd: home,
       env: { ...env, HOME: home, JIG_HOME: join(home, ".jig") },

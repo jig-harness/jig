@@ -173,8 +173,8 @@ describe("orchestrate's contract", () => {
     expect(text).toContain("The topic alone points at the record");
   });
 
-  const launch =
-    'bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- ';
+  const runtime = `\${CLAUDE_SKILL_DIR}/../../runtime`;
+  const launch = `bun --no-env-file --config="${runtime}/bunfig.toml" "${runtime}/standalone-harness.ts" -- `;
   const script = (line: string) =>
     line.startsWith(launch) ? line.slice(launch.length) : "";
 

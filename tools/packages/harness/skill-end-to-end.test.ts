@@ -172,7 +172,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         registry.refs.get("refs/heads/main") ?? null,
       );
       const refused = await fileIssue();
-      expect(refused.exitCode).not.toBe(0);
+      expectSpawnExit(refused, 9, "filing an issue in a managed repository");
       expect(refused.stderr).toContain("authority-unverified:");
       expect(written).toEqual([]);
     }, 60_000);
