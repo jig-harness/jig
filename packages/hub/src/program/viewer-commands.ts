@@ -15,6 +15,7 @@ const CAPABILITIES: readonly string[] = [
   "fleet.read",
   "work.operate",
   "fleet.admin",
+  "work.merge",
 ] satisfies ViewerCapability[];
 const TOKEN_CLASSES = ["human-cli", "human-mcp", "service-read"] as const;
 const REPOSITORY = /^(?=.{3,200}$)[a-z0-9._-]+\/[a-z0-9._-]+$/;
@@ -36,6 +37,7 @@ function viewerScope(value: unknown) {
   const {
     capabilities,
     repositories,
+    forgeLogin,
     fleetScope = "none",
     ...unknown
   } = scope as Record<string, unknown>;
@@ -54,7 +56,10 @@ function viewerScope(value: unknown) {
     throw new InvalidCommand("invalid scope repositories");
   if (fleetScope !== "none" && fleetScope !== "all")
     throw new InvalidCommand("invalid scope fleetScope");
+  if (forgeLogin !== undefined && typeof forgeLogin !== "string")
+    throw new InvalidCommand("invalid scope forgeLogin");
   return {
+    ...(forgeLogin === undefined ? {} : { forgeLogin }),
     capabilities: [...new Set(capabilities)].sort(),
     repositories: [...new Set(repositories)].sort(),
     fleetScope,

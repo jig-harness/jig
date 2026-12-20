@@ -272,14 +272,41 @@ function endedProof(
   return undefined;
 }
 
+// A GitHub user login is a label, never the identity used to sign in.
+const FORGE_LOGIN = /^[a-z0-9](?:-?[a-z0-9]){0,38}$/i;
+
+function validViewerTerms({
+  forgeLogin,
+  principalKind,
+  capabilities,
+}: ViewerTerms) {
+  const hasLogin =
+    typeof forgeLogin === "string" &&
+    forgeLogin.length <= 39 &&
+    FORGE_LOGIN.test(forgeLogin);
+  if (forgeLogin !== undefined && !hasLogin) return false;
+  return (
+    !capabilities.includes("work.merge") ||
+    (principalKind === "human" && hasLogin)
+  );
+}
+
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Grant a viewer exactly these terms. The prior revision ends with it. */
     grantViewer(terms: ViewerTerms, actor: string) {
-      return mutate("directory", [], (tx) => ({
-        ...changed,
-        viewer: writeViewer(tx, { ...terms, status: "active" }, actor, clock()),
-      }));
+      return mutate("directory", [], (tx) => {
+        if (!validViewerTerms(terms)) return refuse("outside-scope");
+        return {
+          ...changed,
+          viewer: writeViewer(
+            tx,
+            { ...terms, status: "active" },
+            actor,
+            clock(),
+          ),
+        };
+      });
     },
 
     /** End a viewer's grant with its tokens and sessions. The caller may report
