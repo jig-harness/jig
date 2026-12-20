@@ -20,6 +20,7 @@ function strings(value: unknown): readonly string[] | undefined {
 
 const DEFAULT_POLICY: MergePolicy = {
   revision: null,
+  dashboardMerge: { protectedGlobs: [], checkRequired: true },
   requiredChecks: [],
   reviewerApp: null,
   reviewerPattern: null,
@@ -103,6 +104,27 @@ function holdLabels(
   return [...new Set(["jig:hold", `${prefix}hold`, ciHold])];
 }
 
+function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
+  const pulls = object(root.pull_requests);
+  const merge = object(pulls?.merge);
+  if (
+    (root.pull_requests !== undefined && !pulls) ||
+    (pulls?.merge !== undefined && !merge)
+  )
+    return {};
+  const paths =
+    merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
+  const check = merge?.check ?? "always";
+  if (!paths || paths.length > 200 || (check !== "always" && check !== "none"))
+    return {};
+  return {
+    dashboardMerge: {
+      protectedGlobs: paths,
+      checkRequired: check === "always",
+    },
+  };
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -122,6 +144,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const witness = pattern === null ? null : reviewWitness(review, app);
   if (witness === undefined) return undefined;
   return {
+    ...dashboardMerge(root),
     requiredChecks,
     reviewerApp: app,
     reviewerPattern: pattern,

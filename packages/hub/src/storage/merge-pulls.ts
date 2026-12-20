@@ -1,0 +1,232 @@
+import type { MergeCheckSummary, MergeControl } from "@jig/protocol/contract";
+import { withWorkControls } from "../core/pull-readiness.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
+import { evaluateMergeControls } from "../work/merge-controls.ts";
+import { openedPulls } from "./publication.ts";
+import type { Queries } from "./connection.ts";
+import {
+  readEnrollments,
+  type StoredEnrollment,
+} from "./enrollment-records.ts";
+import { currentMergeWish, readMergeWish } from "./merge-wish-rows.ts";
+import type { SourceItemView } from "./source-model.ts";
+import { workIdOf } from "./work-id.ts";
+import { workItemOperations, type WorkItem } from "./work-items.ts";
+
+export interface MergeRepository {
+  readonly repositoryId: string;
+  readonly repoId: string;
+}
+
+export interface MergeReadiness {
+  /** Supplied by trusted Hub components. Missing or expired proof is false. */
+  readonly identityReady: boolean;
+  readonly check?: MergeCheckSummary;
+}
+
+export interface MergeDecisionScope {
+  readonly access: ViewerAccess;
+  readonly repositories: readonly MergeRepository[];
+  readonly computer: boolean;
+  readonly nowMs: number;
+  readonly epoch: number;
+  /** A verified proof for this enrollment, boot and epoch. */
+  readonly isolatedHost?: (
+    enrollment: Pick<
+      StoredEnrollment,
+      "hostId" | "boot" | "generation" | "grantRevision"
+    >,
+    nowMs: number,
+    epoch: number,
+    db: Queries,
+  ) => boolean;
+  readonly readiness?: (
+    target: Pick<MergeControl, "repoId" | "prNumber" | "headSha">,
+    nowMs: number,
+    epoch: number,
+    db: Queries,
+  ) => MergeReadiness;
+}
+
+interface Pull {
+  readonly repoId: string;
+  readonly work: WorkItem;
+  readonly pull: WorkItem;
+  readonly number: number;
+  readonly origins: readonly WorkItem[];
+}
+
+export function* mergePulls(
+  db: Queries,
+  workId: string,
+  scope: MergeDecisionScope,
+): Generator<Pull> {
+  const visible = scope.repositories.filter(({ repoId }) =>
+    scope.access.repositories.includes(repoId),
+  );
+  const ids = visible.map(({ repositoryId }) => repositoryId);
+  const items = workItemOperations(db, () => scope.nowMs);
+  const work = items.workItem(workId, ids);
+  if (!work) return;
+  const peers =
+    work.item.kind === "pull" ? [work.item] : linkedPulls(items, work, ids);
+  const seen = new Set<string>();
+  for (const peer of peers) {
+    if (peer.kind !== "pull" || !peer.prNumber) continue;
+    const id = workIdOf(peer);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const repoId = visible.find(
+      ({ repositoryId }) => repositoryId === peer.repositoryId,
+    )?.repoId;
+    const pull = repoId && items.workItem(id, ids);
+    if (repoId && pull)
+      yield {
+        repoId,
+        work,
+        pull,
+        number: peer.prNumber,
+        origins: originsOf(db, items, pull, ids),
+      };
+  }
+}
+
+function linkedPulls(
+  items: ReturnType<typeof workItemOperations>,
+  work: WorkItem,
+  ids: readonly string[],
+) {
+  const { published, links } = items.linkedItems(work.item, ids);
+  return [
+    ...published.map(({ peer }) => peer),
+    ...links
+      .filter(({ relation }) => relation !== "blocked-by")
+      .map(({ peer }) => peer),
+  ];
+}
+
+function originsOf(
+  db: Queries,
+  items: ReturnType<typeof workItemOperations>,
+  pull: WorkItem,
+  ids: readonly string[],
+) {
+  return [
+    ...new Set(openedPulls(db, pull.item).map(({ workId }) => workId)),
+  ].flatMap((workId) => items.workItem(workId, ids) ?? []);
+}
+
+function waits({ work, pull, origins }: Pull, nowMs: number) {
+  const relevant = [work, pull, ...origins];
+  const pending = relevant.flatMap(({ attempt }) =>
+    attempt?.terminal === null ? [attempt] : [],
+  );
+  const controls = relevant.flatMap((item) => item.controls);
+  const reasons = [...(pull.pullJudgment?.reasons ?? ["evidence" as const])];
+  if (pending.some(({ leaseExpiresAtMs }) => leaseExpiresAtMs <= nowMs))
+    reasons.push("evidence");
+  if (pending.some(({ publication }) => publication?.state === "waiting"))
+    reasons.push("human-gate");
+  return withWorkControls(reasons, controls, pending.length > 0);
+}
+
+function projectCheck(
+  check: MergeCheckSummary,
+  item: SourceItemView,
+  full: boolean,
+) {
+  const { findings, ...summary } = check;
+  return {
+    ...summary,
+    current:
+      check.current &&
+      check.headSha === item.headSha &&
+      check.baseSha === item.baseSha,
+    ...(full && findings ? { findings } : {}),
+  };
+}
+
+function hostsIsolated(db: Queries, scope: MergeDecisionScope): boolean {
+  const { isolatedHost, nowMs, epoch } = scope;
+  return readEnrollments(db).every(
+    ({ status, role, hostId, boot, generation, grantRevision }) =>
+      status !== "active" ||
+      role !== "dispatcher" ||
+      isolatedHost?.(
+        { hostId, boot, generation, grantRevision },
+        nowMs,
+        epoch,
+        db,
+      ) === true,
+  );
+}
+
+function controlsFor(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+  readiness: MergeReadiness | undefined,
+  check: MergeCheckSummary | undefined,
+  full: boolean,
+) {
+  const { access, nowMs, computer } = scope;
+  const { pull } = target;
+  const { state, headSha } = pull.item;
+  return evaluateMergeControls(
+    {
+      permitted: access.capabilities.includes("work.merge"),
+      computer,
+      identityReady: readiness?.identityReady === true,
+      isolated: readiness?.identityReady === true && hostsIsolated(db, scope),
+      closed: state === "closed" || state === "merged",
+      reasons: waits(target, nowMs),
+      ...(pull.pullJudgment?.files ? { files: pull.pullJudgment.files } : {}),
+      ...(check ? { check } : {}),
+      ...(headSha ? { headSha } : {}),
+    },
+    full,
+  );
+}
+
+export function describeMergePull(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+  full: boolean,
+): MergeControl {
+  const { nowMs, epoch } = scope;
+  const { pull, work, repoId, number } = target;
+  const { item } = pull;
+  const { headSha, title, approval, evidenceRevision } = item;
+  const identity = {
+    repoId,
+    prNumber: number,
+    ...(headSha ? { headSha } : {}),
+  };
+  const readiness = scope.readiness?.(identity, nowMs, epoch, db);
+  const check = readiness?.check && projectCheck(readiness.check, item, full);
+  const stored = readMergeWish(db, pull.workId);
+  const wish = stored && currentMergeWish(stored, epoch, nowMs);
+  const controls = controlsFor(db, target, scope, readiness, check, full);
+  const active =
+    wish &&
+    controls.unavailable !== "not-permitted" &&
+    wish.stage !== "ended" &&
+    wish.stage !== "merged";
+  return {
+    ...identity,
+    workId: work.workId,
+    evidenceRevision,
+    ...(approval ? { baseRef: approval.baseRef } : {}),
+    ...(title ? { title } : {}),
+    ...controls,
+    ...(active
+      ? {
+          button: "none",
+          whenReady: wish.mode === "when-ready" ? "on" : "unavailable",
+        }
+      : {}),
+    ...(wish ? { wish } : {}),
+    ...(check ? { check } : {}),
+  };
+}

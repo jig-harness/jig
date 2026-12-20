@@ -39,6 +39,9 @@ async function keep(
   read: TrustedRead,
   links: readonly LinkAssertion[] = [],
   coverage: Coverage = "complete",
+  pullReadiness?: Parameters<
+    TestHub["hub"]["recordTrustedRead"]
+  >[0]["pullReadiness"],
 ) {
   const ref = sourceItemOf(workId);
   assert(ref);
@@ -54,6 +57,7 @@ async function keep(
       coverage,
       reads,
       links,
+      ...(pullReadiness ? { pullReadiness } : {}),
     }),
   ).toEqual(ACCEPTED);
 }
@@ -87,6 +91,9 @@ type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
 
 interface PullCase {
   readonly facts?: Partial<Forge>;
+  readonly readiness?: Parameters<
+    TestHub["hub"]["recordTrustedRead"]
+  >[0]["pullReadiness"];
   /** The issues it says it closes. */
   readonly closes?: readonly string[];
   readonly repository?: typeof WIDGETS;
@@ -100,9 +107,9 @@ export async function keepPull(
     NonNullable<Forge["approvalEvidence"]>,
     "coverage" | "events"
   > = { coverage: "unknown", events: [] },
-  { facts = {}, closes, repository = WIDGETS }: PullCase = {},
+  { facts = {}, closes, repository = WIDGETS, readiness }: PullCase = {},
 ) {
-  const workId = PULL.replace(WIDGETS.repositoryId, repository.repositoryId);
+  const workId = `pull:${FORGE}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
   const links = closes && [
     {
       producer: FORGE,
@@ -139,7 +146,7 @@ export async function keepPull(
       ...facts,
     },
   };
-  await keep(hub, workId, atMs, read, links);
+  await keep(hub, workId, atMs, read, links, "complete", readiness);
 }
 
 export async function openWork(

@@ -23,7 +23,16 @@ export const MERGE_REASONS = [
 ] as const;
 export type MergeReason = (typeof MERGE_REASONS)[number];
 
+export interface MergeFileEvidence {
+  /** Complete for this comparison, including the old side of renames. */
+  readonly paths: readonly string[];
+  /** From the governed read of policy on the default branch. */
+  readonly protectedGlobs: readonly string[];
+  readonly checkRequired: boolean;
+}
+
 export interface MergePolicy {
+  readonly dashboardMerge?: Omit<MergeFileEvidence, "paths">;
   readonly revision: string | null;
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
@@ -50,6 +59,12 @@ export interface PullCheck {
 }
 
 export interface PullReadinessFacts {
+  /** Supplied only by a complete governed changed-file read. */
+  readonly changedFiles?: {
+    readonly headSha: string;
+    readonly baseSha: string;
+    readonly paths: readonly string[];
+  };
   readonly policy: MergePolicy | null;
   readonly checks: readonly PullCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
@@ -59,6 +74,7 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];
   readonly checks: "queued" | "failed" | "passed" | null;
 }

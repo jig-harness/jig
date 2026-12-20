@@ -1,3 +1,4 @@
+import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -522,19 +523,27 @@ export async function recoverHubStorage(
     now,
   );
   return success(
-    Object.assign(sources, Object.assign(decisions, effects, measured), hosts, {
-      addPartition: writer.addPartition,
-      serving: writer.serving,
-      partitionHead: (partition: string) => readHead(read, partition),
-      /** The committed quarantine state at the storage clock. */
-      quarantine: () => readQuery(() => quarantineState(read, now())),
-      fence,
-      sign: writer.sign,
-      ready: writer.ready,
-      stop: writer.stop,
-      anchorHeads,
-      [Symbol.dispose]: writer[Symbol.dispose],
-    }),
+    Object.assign(
+      sources,
+      Object.assign(decisions, effects, measured),
+      Object.assign(
+        hosts,
+        mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+      ),
+      {
+        addPartition: writer.addPartition,
+        serving: writer.serving,
+        partitionHead: (partition: string) => readHead(read, partition),
+        /** The committed quarantine state at the storage clock. */
+        quarantine: () => readQuery(() => quarantineState(read, now())),
+        fence,
+        sign: writer.sign,
+        ready: writer.ready,
+        stop: writer.stop,
+        anchorHeads,
+        [Symbol.dispose]: writer[Symbol.dispose],
+      },
+    ),
   );
 }
 

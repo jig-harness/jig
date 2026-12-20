@@ -166,6 +166,7 @@ async function serve(
     random: randomBytes,
     ...(sources?.github ? { repositoryOf } : {}),
     offeredTarget: authority.offeredTarget,
+    merge: { repositories },
   };
   const identity = await createHubIdentity(identityOptions);
   const hostOffers = hostFeed(identityOptions);

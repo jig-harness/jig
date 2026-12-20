@@ -19,6 +19,7 @@ const REFUSALS = {
   "grant-changed": [403, "The viewer grant changed during the request"],
   "credential-suspended": [403, "The credential is suspended"],
   "instance-mismatch": [403, "The request is for another Hub instance"],
+  "effect-forbidden": [403, "The current evidence does not permit this effect"],
   "csrf-failed": [403, "The browser origin or synchronizer token is invalid"],
   "not-found": [404, "The route is unavailable on this listener"],
   "method-not-allowed": [405, "The route does not accept this method"],

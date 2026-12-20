@@ -122,6 +122,10 @@ export async function openHub(
     readonly forge?: HubIdentityOptions["forge"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
+    readonly merge?: Omit<
+      NonNullable<Parameters<typeof createHubIdentity>[0]["merge"]>,
+      "repositories"
+    >;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -153,7 +157,7 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
     });
-    assert(recovered.ok);
+    assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
     const repositories = options.repositories ?? [];
@@ -173,6 +177,10 @@ export async function openHub(
       random,
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      merge: {
+        repositories,
+        ...options.merge,
+      },
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);

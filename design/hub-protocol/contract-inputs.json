@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 27,
-  "aggregateDigest": "a667299c6e90aaf03d7a49f96db2bd42c79bd927e842c50c3d323158213b5cb2",
+  "version": 28,
+  "aggregateDigest": "d3c07f006b1126d7d2456641559155e380a24a7645d63cb684e1695064168b70",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -21,7 +21,7 @@
     {
       "path": "design/hub-protocol/README.md",
       "role": "framing and error classes",
-      "sha256": "f5070f6b5256aa7293084c1e57579c189905193e97cd09ea0a1fc52d5be2a5f8"
+      "sha256": "7d7c4cb6b4710a91f574cb0f4a1bf4d3b17919fe6b369ee2cdca75283320de89"
     },
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
@@ -36,7 +36,7 @@
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "947956a6d3aace4714caf77c2e42283c7e89a32b92f0c6d29be9030d791b8bbe"
+      "sha256": "10c7f210e9792574e7b7a89c6944efc2bea5dc4f405e0e9a851cf0ea9af7d47e"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -51,7 +51,7 @@
     {
       "path": "design/hub-protocol/fixtures",
       "role": "examples",
-      "sha256": "52cda90290a74c2f258c6f0c208fd1f238c14bb124f3ae5e03c5d9a1bea9481a"
+      "sha256": "f2a89eb69fe015bb704d96474e77f0e19036c8ae1c8b6077ad5fd0e84de5b69e"
     },
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "15580e39e6b229a11ee94e5f1a6c84e85bd3fb6a9e835d87698d20f7404fbb78"
+      "sha256": "ac1d96532bdd307344363682681df18ce719c17d32cd503980d97ad0f96ad2bd"
     },
     {
       "path": "design/hub-protocol/traces.md",
@@ -107,6 +107,11 @@
       "path": "design/hub-storage/inventory.sql",
       "role": "storage",
       "sha256": "9d1dc05947140de3358dc677ee58ba504ac605291cdf518a77a29b2b84a4fa2b"
+    },
+    {
+      "path": "design/hub-storage/merge-wishes.sql",
+      "role": "merge wish state",
+      "sha256": "5d7aed50c5cd86850887ce8d7d2b464c5555c94815029107d8fd350e2f140d40"
     },
     {
       "path": "design/hub-storage/operations.md",

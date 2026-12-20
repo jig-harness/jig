@@ -37,6 +37,8 @@ export interface BindingDeclaration {
 const PRIVILEGED = ["host", "local", "webhooks", "internal", "outbound"];
 
 /** The intake an integration runtime reports; a dispatcher never sends it. */
+const DASHBOARD_MERGE = ["OP-VIEW-16", "OP-VIEW-17", "OP-VIEW-18"];
+
 const INTAKE = ["OP-SRC-05", "OP-SRC-06", "OP-SRC-07", "OP-SRC-08"];
 
 export const BINDINGS: readonly BindingDeclaration[] = [
@@ -84,6 +86,7 @@ export const BINDINGS: readonly BindingDeclaration[] = [
     listeners: ["feed"],
     directions: ["client-to-hub", "hub-to-client"],
     mcp: "never",
+    exclude: DASHBOARD_MERGE,
     forbiddenListeners: PRIVILEGED,
   },
   {
@@ -140,6 +143,9 @@ export const REQUIRED_CAPABILITIES: Readonly<
   "OP-VIEW-12": ["work.operate"],
   "OP-VIEW-13": ["work.read"],
   "OP-VIEW-15": ["health.read", "fleet.read"],
+  "OP-VIEW-16": ["work.merge"],
+  "OP-VIEW-17": ["work.merge", "work.operate"],
+  "OP-VIEW-18": ["work.read"],
 };
 
 /**
@@ -150,12 +156,6 @@ export const REQUIRED_CAPABILITIES: Readonly<
 export const UNBOUND: Readonly<Record<string, string>> = {
   "OP-VIEW-06":
     "`watchRecord` is the line `jig hub watch` prints to its own output, not a message on the wire; the command reads the feed through `viewer.snapshot` and `viewer.changes`.",
-  "OP-VIEW-16":
-    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
-  "OP-VIEW-17":
-    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
-  "OP-VIEW-18":
-    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
   "OP-WORK-11":
     "Designed, not served: the build that adds the merge check names its message kinds, which binds it for the worker.",
 };

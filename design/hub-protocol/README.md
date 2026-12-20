@@ -368,7 +368,8 @@ forges, trackers and third-party readers already depend on:
 | Outbound workflow webhooks and signed delivery callbacks | `later` | `OP-EXT-03`–`OP-EXT-04` | Post-cutover extension |
 | Shared account slot pools (`slot-pools-v1`) | `later` | `OP-EXT-05`–`OP-EXT-07` | Managed mode supersedes offline starts (`F[h]`/`G[h]`) |
 | Enterprise IdP human sign-in (GitHub OAuth / OIDC) and host self-enrollment | `later` | `OP-EXT-08`–`OP-EXT-11` | Aligned with `RFC 9421` + `recoveryEpoch` + dual-fingerprint confirmation |
-| A person merges from the dashboard: merge wish, withdrawal, merge state and merge check | `later` | `OP-VIEW-16`–`OP-VIEW-18`, `OP-WORK-11` | Designed in [merge-from-dashboard.md](../merge-from-dashboard.md); no binding carries them until they are built |
+| A person's dashboard merge wish, withdrawal and status | `later` | `OP-VIEW-16`–`OP-VIEW-18` | Browser only, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
+| The merge check | `later` | `OP-WORK-11` | Worker handoff, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
 | Agent inbox and outbox context messages | `later` | `OP-EXT-12`–`OP-EXT-13` | Context-only; never grants authority |
 | Advanced analytics comparison queries and paged JSON Lines exports | `later` | `OP-EXT-14` | Pinned revision set, cutoff and `grantRevision` |
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |

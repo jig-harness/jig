@@ -3304,6 +3304,10 @@
             },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "truncated": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false

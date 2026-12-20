@@ -5,6 +5,7 @@ import {
   judgePull,
   MERGE_REASONS,
   type PullJudgment,
+  type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery } from "./connection.ts";
 import { decidedNow } from "./records.ts";
@@ -83,6 +84,7 @@ function recordedVerdict(
   if (
     event.body.evidenceRevision !== evidenceRevision ||
     verification !== "current" ||
+    item.readinessExpiresAtMs !== expiresAtMs ||
     gap?.body.status === "open" ||
     typeof expiresAtMs !== "number" ||
     expiresAtMs <= nowMs ||
@@ -94,6 +96,7 @@ function recordedVerdict(
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
+    ...filesOf(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -102,6 +105,26 @@ function recordedVerdict(
         ? checks
         : null,
   };
+}
+
+function filesOf(
+  value: unknown,
+  item: SourceItemView,
+): Pick<PullJudgment, "files"> {
+  const facts = value as PullReadinessFacts | undefined;
+  const policy = facts?.policy?.dashboardMerge;
+  const changed = facts?.changedFiles;
+  if (
+    !policy ||
+    !changed ||
+    changed.headSha !== item.headSha ||
+    changed.baseSha !== item.baseSha ||
+    !Array.isArray(changed.paths) ||
+    !Array.isArray(policy.protectedGlobs) ||
+    typeof policy.checkRequired !== "boolean"
+  )
+    return {};
+  return { files: { ...policy, paths: changed.paths } };
 }
 
 export const pullJudgment = (

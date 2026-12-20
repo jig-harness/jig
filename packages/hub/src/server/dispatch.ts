@@ -398,6 +398,14 @@ async function authenticateRequest(
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
     ...deliveryHint(listener, headers),
+    ...(target.path.startsWith("/feed/merge/")
+      ? {
+          browserDevice: {
+            userAgent: headers.get("user-agent"),
+            mobile: headers.get("sec-ch-ua-mobile"),
+          },
+        }
+      : {}),
     message: undefined,
     rawBody,
   };
