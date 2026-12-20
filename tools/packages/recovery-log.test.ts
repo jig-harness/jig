@@ -304,7 +304,7 @@ test("persists a newer recovery epoch independently and fences old writers and r
     const next = accepted<RecoveryFence>(
       await anchorRequest(url, "fence", {
         expected: initialFence,
-        reason: "restore",
+        advance: { authorityGeneration: 2 },
       }),
     );
     expect(next).toEqual({
@@ -315,7 +315,7 @@ test("persists a newer recovery epoch independently and fences old writers and r
     expect(
       await anchorRequest(url, "fence", {
         expected: initialFence,
-        reason: "restore",
+        advance: { authorityGeneration: 2 },
       }),
     ).toEqual({
       ok: false,
@@ -346,7 +346,7 @@ test("persists a newer recovery epoch independently and fences old writers and r
     const reconciled = accepted<RecoveryFence>(
       await anchorRequest(restarted, "fence", {
         expected: next,
-        reason: "reconcile",
+        advance: "reconcile",
       }),
     );
     expect(reconciled).toEqual({ ...next, coordinatorFenceToken: 3 });

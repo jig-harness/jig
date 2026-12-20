@@ -230,16 +230,18 @@ BEGIN
 END
 $$;
 
+-- A restore names the authority generation it moves to. Null reconciles.
 CREATE FUNCTION public.recovery_advance_fence(
-  for_instance text, fence_token bigint, epoch bigint, restoring boolean
+  for_instance text, fence_token bigint, epoch bigint, restored_generation bigint
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   active public.coordinator%ROWTYPE;
+  restoring boolean := restored_generation IS NOT NULL;
 BEGIN
   IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
-  IF restoring IS NULL OR fence_token >= 9007199254740991
-      OR (restoring AND epoch >= 9007199254740991) THEN
+  IF fence_token >= 9007199254740991 OR (restoring AND (
+      epoch >= 9007199254740991 OR restored_generation NOT BETWEEN 2 AND 9007199254740991)) THEN
     RETURN 'invalid-input';
   END IF;
   SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
@@ -247,9 +249,17 @@ BEGIN
   IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
     RETURN 'stale-fence';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.authority_advance WHERE instance_id = for_instance
+      AND authority_generation >= restored_generation) THEN
+    RETURN 'invalid-input';
+  END IF;
   UPDATE public.coordinator
     SET coordinator_fence_token = fence_token + 1, recovery_epoch = epoch + restoring::integer
     WHERE instance_id = for_instance;
+  IF restoring THEN
+    INSERT INTO public.authority_advance
+      VALUES (for_instance, restored_generation, fence_token + 1, epoch + 1);
+  END IF;
   RETURN 'ok';
 END
 $$;
@@ -262,6 +272,6 @@ REVOKE ALL ON FUNCTION public.recovery_store_evidence(text, bigint, bigint, text
 REVOKE ALL ON FUNCTION public.recovery_purge_evidence(text, bigint, bigint, text, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_add_partition(text, bigint, bigint, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_record_run(text, bigint, bigint, bigint) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, bigint) FROM PUBLIC;
 
 COMMIT;

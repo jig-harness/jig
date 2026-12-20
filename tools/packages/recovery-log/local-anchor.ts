@@ -13,6 +13,7 @@ import {
   matchesFence,
   success,
   synchronousValue,
+  validAdvance,
   validateAppend,
   validEvidenceKey,
   validFence,
@@ -23,6 +24,7 @@ import {
 import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
+  type FenceAdvance,
   type HostedRecoveryLog,
   type ReadRecoveryTail,
   type RecoveryCoordinatorPort,
@@ -239,23 +241,35 @@ export function openLocalRecoveryAnchor(
     return verifyTail(request, latest, rows);
   });
 
+  const recordedGeneration = (instanceId: string) =>
+    db
+      .query<{ latest: number | null }, [string]>(
+        "SELECT max(authority_generation) AS latest FROM authority_advance WHERE instance_id=?",
+      )
+      .get(instanceId)?.latest ?? undefined;
+
   const advanceFence = db.transaction(
-    (expected: RecoveryFence, reason: "reconcile" | "restore") => {
-      if (
-        !validFence(expected) ||
-        expected.coordinatorFenceToken === Number.MAX_SAFE_INTEGER ||
-        (reason === "restore" &&
-          expected.recoveryEpoch === Number.MAX_SAFE_INTEGER)
-      ) {
-        return failure("invalid-input");
-      }
+    (expected: RecoveryFence, advance: FenceAdvance) => {
+      if (!validAdvance(expected, advance)) return failure("invalid-input");
       const active = checkFence(expected);
       if (!active.ok) return active;
+      const restoring = advance !== "reconcile";
       const next = {
         instanceId: expected.instanceId,
         coordinatorFenceToken: expected.coordinatorFenceToken + 1,
-        recoveryEpoch: expected.recoveryEpoch + Number(reason === "restore"),
+        recoveryEpoch: expected.recoveryEpoch + Number(restoring),
       };
+      if (restoring) {
+        const { authorityGeneration } = advance;
+        if ((recordedGeneration(next.instanceId) ?? 0) >= authorityGeneration)
+          return failure("invalid-input");
+        db.run("INSERT INTO authority_advance VALUES (?, ?, ?, ?)", [
+          next.instanceId,
+          authorityGeneration,
+          next.coordinatorFenceToken,
+          next.recoveryEpoch,
+        ]);
+      }
       db.run(
         "UPDATE coordinator SET coordinator_fence_token = ?, recovery_epoch = ? WHERE instance_id = ?",
         [next.coordinatorFenceToken, next.recoveryEpoch, next.instanceId],
@@ -288,8 +302,11 @@ export function openLocalRecoveryAnchor(
         return active ? success(active) : failure("unknown-head");
       });
     },
-    async advanceFence(expected, reason) {
-      return inStore(() => advanceFence.immediate(expected, reason));
+    async readAuthorityGeneration(instanceId) {
+      return inStore(() => success(recordedGeneration(instanceId)));
+    },
+    async advanceFence(expected, advance) {
+      return inStore(() => advanceFence.immediate(expected, advance));
     },
     async readRun(instanceId) {
       return inStore(() =>

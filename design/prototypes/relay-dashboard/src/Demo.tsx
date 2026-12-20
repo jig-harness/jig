@@ -31,7 +31,7 @@ const Context = createContext({
   board: start("overview"),
   scene: "overview" as Scene,
   phone: false,
-  locked: false,
+  needsComputer: (_e: Entry): boolean => false,
   send: (_id: number, _event: Signal): void => undefined,
 });
 
@@ -68,12 +68,13 @@ export function Demo({ children }: { children: ReactNode }) {
   );
   const prior = useRef(board);
   const [message, announce] = useState("");
-  const locked = phone && version === "A";
+  // Phone A has no device unlock, so protected files wait for a computer.
+  const needsComputer = (e: Entry) => phone && version === "A" && !!e.protected;
   function send(id: number, event: Signal) {
     if (
       scene === "offline" ||
       scene === "empty" ||
-      (locked && ["request", "acknowledge", "enable", "lift"].includes(event))
+      (event === "acknowledge" && needsComputer(board[id]))
     )
       return;
     set((b) => change(b, id, event));
@@ -112,7 +113,7 @@ export function Demo({ children }: { children: ReactNode }) {
   const offline = scene === "offline";
   return (
     <Context.Provider
-      value={{ board, scene, send, phone, locked, version, choose }}
+      value={{ board, scene, send, phone, needsComputer, version, choose }}
     >
       <div className="sr-only" role="status">
         {message}
