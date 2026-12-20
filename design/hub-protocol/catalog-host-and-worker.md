@@ -522,7 +522,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Allowed effects:** Produces local proposed artifacts only; trusted host publisher separately publishes `git.push` (`expectedHeadSha: null` for a new branch), `forge.write` (`action: "pr-open"` creating draft by default), and `tracker.write` (`action: "assign"` / `"state-transition"`) via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
-- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `proposal-mismatch`, `dependency-unavailable`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-03` — `conflict.resolve` (`v: 1`)
 
@@ -536,7 +536,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Allowed effects:** Produces local patch and verification evidence only; trusted host publisher separately validates, reserves, consumes and settles `git.push` via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
-- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `proposal-mismatch`, `dependency-unavailable`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-04` — `review.respond` (`v: 1`)
 
@@ -550,7 +550,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Allowed effects:** Proposes code changes and structured thread replies locally; trusted host publisher publishes push and thread replies via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
-- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `proposal-mismatch`, `dependency-unavailable`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 **Review completion.** A complete thread-only set fitting one reply can
 use the existing unpaged form. Only a current `OP-HOST-08` review inventory
@@ -600,7 +600,7 @@ of occurrences does not imply resolution or approval.
 - **Allowed effects:** Produces local repair patch and verification output; trusted host publisher publishes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
-- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `proposal-mismatch`, `dependency-unavailable`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-06` — `followup.execute` (`v: 1`)
 
@@ -614,7 +614,7 @@ of occurrences does not imply resolution or approval.
 - **Allowed effects:** Proposes follow-up settlement actions locally; trusted host publisher executes approved writes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
-- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `proposal-mismatch`, `dependency-unavailable`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-07` — `owner.duty` (`v: 1`)
 
