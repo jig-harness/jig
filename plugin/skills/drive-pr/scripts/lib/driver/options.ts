@@ -1,5 +1,6 @@
 import { fail, isDigits } from "../../../../../shared/drive/cli.ts";
 import { UNSUPPORTED_CLI_EXIT } from "./settings.ts";
+import type { TargetedFlag } from "./targeted-checks.ts";
 
 interface DriverOptions {
   pr: string;
@@ -27,6 +28,10 @@ interface DriverOptions {
   escalateConflicts: boolean;
   /** `--past-ceiling`: a person's override of a spent round ceiling; implies a re-arm (`circuit-breaker.ts`). */
   pastCeiling: boolean;
+  /** `--targeted-checks` (`on`) opts in to the targeted local checks; `--no-targeted-checks` (`off`) withdraws a recorded opt-in; neither keeps what the drive recorded (`targeted-checks.ts`). */
+  targetedChecks: TargetedFlag;
+  /** Both targeted-checks flags were given. */
+  targetedChecksBoth: boolean;
 }
 
 function flagValue(argv: string[], index: number): string {
@@ -51,6 +56,8 @@ const DRIVER_FLAGS = new Set([
   "--rearm-budget",
   "--escalate-conflicts",
   "--past-ceiling",
+  "--targeted-checks",
+  "--no-targeted-checks",
   "--bots-only",
   "--no-head-sync",
   "--timeout",
@@ -66,6 +73,36 @@ function passArgsValue(argv: string[], index: number): string {
   return value;
 }
 
+/** The driver's switches, each a flag that sets one field and takes no value. */
+const SWITCH_FIELDS = {
+  "--dry-run": "dryRun",
+  "--keep-draft": "keepDraft",
+  "--settle-worktree": "settleWorktree",
+  "--take-over": "takeOver",
+  "--window-reopened": "windowReopened",
+  "--rearm-budget": "rearmBudget",
+  "--escalate-conflicts": "escalateConflicts",
+  "--past-ceiling": "pastCeiling",
+} as const;
+
+/** `--targeted-checks` and `--no-targeted-checks`: the last asked word stands, and asking both is recorded for refusal. */
+function takeTargetedChecks(options: DriverOptions, flag: string): void {
+  const asked = flag === "--targeted-checks" ? "on" : "off";
+  if (options.targetedChecks !== undefined && options.targetedChecks !== asked)
+    options.targetedChecksBoth = true;
+  options.targetedChecks = asked;
+}
+
+/** Take a switch or a targeted-checks flag; `false` for any other flag. */
+function parseSwitch(options: DriverOptions, flag: string): boolean {
+  if (Object.hasOwn(SWITCH_FIELDS, flag))
+    options[SWITCH_FIELDS[flag as keyof typeof SWITCH_FIELDS]] = true;
+  else if (flag === "--targeted-checks" || flag === "--no-targeted-checks")
+    takeTargetedChecks(options, flag);
+  else return false;
+  return true;
+}
+
 /** Consume a driver option; the returned index includes any value it used. */
 function parseFlag(
   options: DriverOptions,
@@ -73,6 +110,7 @@ function parseFlag(
   index: number,
 ): number {
   const flag = argv[index] as string;
+  if (parseSwitch(options, flag)) return index;
   switch (flag) {
     case "--max-rounds":
       options.maxRounds = flagValue(argv, index);
@@ -89,30 +127,6 @@ function parseFlag(
     case "--pass-timeout":
       options.passTimeout = flagValue(argv, index);
       return index + 1;
-    case "--dry-run":
-      options.dryRun = true;
-      return index;
-    case "--keep-draft":
-      options.keepDraft = true;
-      return index;
-    case "--settle-worktree":
-      options.settleWorktree = true;
-      return index;
-    case "--take-over":
-      options.takeOver = true;
-      return index;
-    case "--window-reopened":
-      options.windowReopened = true;
-      return index;
-    case "--rearm-budget":
-      options.rearmBudget = true;
-      return index;
-    case "--escalate-conflicts":
-      options.escalateConflicts = true;
-      return index;
-    case "--past-ceiling":
-      options.pastCeiling = true;
-      return index;
     case "--bots-only":
       options.botsOnly = true;
       options.forward.push(flag);
@@ -151,6 +165,8 @@ export function parseDriverOptions(argv: string[]): DriverOptions {
     rearmBudget: false,
     escalateConflicts: false,
     pastCeiling: false,
+    targetedChecks: undefined,
+    targetedChecksBoth: false,
   };
   let sawDdash = false;
   for (let index = 0; index < argv.length; index++) {
@@ -159,6 +175,11 @@ export function parseDriverOptions(argv: string[]): DriverOptions {
     else if (arg === "--") sawDdash = true;
     else index = parseFlag(options, argv, index);
   }
+  if (options.targetedChecksBoth)
+    fail(
+      UNSUPPORTED_CLI_EXIT,
+      "drive.ts: --targeted-checks and --no-targeted-checks contradict each other; give one",
+    );
   if (options.takeOver && options.dryRun)
     fail(
       UNSUPPORTED_CLI_EXIT,

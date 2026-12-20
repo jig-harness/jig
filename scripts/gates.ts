@@ -21,10 +21,12 @@ import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
+  ciRun,
   type DispatchSelection,
   dispatchSelection,
   dispatchTestEnv,
   dispatchWorkers,
+  targetedReason,
   useDispatchFastGates,
 } from "./dispatch-gates.ts";
 import { cli } from "../lib/cli.ts";
@@ -496,46 +498,85 @@ export function dispatchPlan(
 export interface GateRun {
   stages: Stage[];
   notes: string[];
+  /** The targeted form: a dispatched session's, or an opted-in drive's. */
   dispatch: boolean;
+  /** Set when the targeted form ran because the drive opted in, with no dispatcher launch behind it. */
+  optedIn?: boolean;
   scoped?: boolean;
   manualFull?: boolean;
 }
 
+/** The note naming an opted-in drive's reason, and what CI keeps. */
+const OPTED_IN_NOTE =
+  "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy";
+
+/** What a targeted run says about its tests: the reason (a drive's opt-in) and the files it left to CI. */
+function targetedNotes(
+  optedIn: boolean,
+  selection: DispatchSelection | null,
+): string[] {
+  if (selection === null)
+    return optedIn
+      ? [
+          OPTED_IN_NOTE,
+          "targeted gates: omitted-test count unavailable (test selection failed)",
+        ]
+      : [];
+  const { tests, leftToCi } = selection;
+  const none = tests.length ? [] : ["no matching local test files"];
+  if (optedIn)
+    return [OPTED_IN_NOTE, ...none, `${leftToCi} test files left to CI`].map(
+      (note) => (note === OPTED_IN_NOTE ? note : `targeted gates: ${note}`),
+    );
+  return [
+    ...none,
+    ...(leftToCi ? [`${leftToCi} test files left to CI`] : []),
+  ].map((note) => `dispatch gates: ${note}`);
+}
+
 /**
- * The targeted run, or none outside an opted-in dispatch launch. A selection
- * that cannot be made is a stage that could not check, so the others report.
+ * The targeted run, or none outside a dispatched session and a drive that
+ * opted in to it. A selection that cannot be made is a stage that could not
+ * check, so the others report. A dispatcher's launch id is the reason when
+ * the session has both; a drive's own opt-in says so and always counts the
+ * test files it leaves to CI.
  */
 function dispatchRun(
   repository: string,
   env: Record<string, string | undefined>,
 ): GateRun | null {
-  let selection: DispatchSelection;
+  let selection: DispatchSelection | null = null;
+  let optedIn = false;
+  let failure: unknown;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
+    optedIn = targetedReason(env) === "opted-in";
     selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
+    failure = error;
+  }
+  const reason = optedIn ? { optedIn } : {};
+  if (selection === null) {
     const failed: Stage = {
-      name: "dispatch test selection",
+      name: optedIn ? "targeted test selection" : "dispatch test selection",
       check: () => {
-        throw error;
+        throw failure;
       },
     };
     return {
       stages: [...dispatchPlan([], env), failed],
-      notes: [],
+      notes: targetedNotes(optedIn, null),
       dispatch: true,
+      ...reason,
     };
   }
-  const { tests, leftToCi, packages } = selection;
   return {
-    stages: dispatchPlan(tests, env, { packages }),
-    notes: [
-      ...(tests.length ? [] : ["dispatch gates: no matching local test files"]),
-      ...(leftToCi
-        ? [`dispatch gates: ${leftToCi} test files left to CI`]
-        : []),
-    ],
+    stages: dispatchPlan(selection.tests, env, {
+      packages: selection.packages,
+    }),
+    notes: targetedNotes(optedIn, selection),
     dispatch: true,
+    ...reason,
   };
 }
 
@@ -568,9 +609,7 @@ function manualRun(
 
 function isManual(env: Record<string, string | undefined>): boolean {
   return (
-    env.CI !== "true" &&
-    env.CI !== "1" &&
-    !env.GITHUB_ACTIONS &&
+    !ciRun(env) &&
     !env[TEST_SHARD_ENV] &&
     !env[TEST_PATHS_ENV] &&
     !dispatchedFrom(env)
@@ -672,6 +711,11 @@ export function gateRun(
   };
 }
 
+/** The closing line of a targeted run that passed: the dispatcher's, or a drive's own opt-in. */
+export function targetedSummary(run: Pick<GateRun, "optedIn">): string {
+  return run.optedIn ? "targeted gates passed" : "dispatch gates passed";
+}
+
 export function omittedDispatchChecks(stages: Stage[]): string {
   const ran = new Set(stages.map((stage) => stage.name));
   const omitted = plan(
@@ -756,7 +800,7 @@ async function gates(fast: boolean): Promise<number> {
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);
   let result = summary(outcomes, fast || run.dispatch, part);
-  if (!status && run.dispatch) result = "dispatch gates passed";
+  if (!status && run.dispatch) result = targetedSummary(run);
   if (!status && run.scoped) result = "change-area gates passed";
   (status ? console.error : console.log)(
     run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
