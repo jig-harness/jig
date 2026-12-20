@@ -1,6 +1,7 @@
 // Scope: what carries out the effects of this host's attempts. The launch, the
-// push, the pull request and what a follow-up writes to the tracker go through
-// ONE ledger with one journal, so each is made at most once whatever ends this process.
+// push, the pull request, the replies and what a follow-up writes to the tracker
+// go through ONE ledger with one journal, so each is made at most once whatever
+// ends this process.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -14,6 +15,7 @@ import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { roundOf } from "./round.ts";
 
 type Effects = Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
 
@@ -30,16 +32,20 @@ function claimOf({ offer, grant }: Finished) {
     authorityGeneration,
     repo: offer.repo,
   };
-  switch (target.targetKind) {
-    case "pickup":
-      return { ...claim, baseSha: target.baseSha };
-    case "followup": {
-      const { prNumber, mergeSha } = target;
-      return { ...claim, baseSha: mergeSha, followup: { prNumber } };
-    }
-    case "pr-branch":
-      return undefined;
+  if (target.targetKind === "pickup")
+    return { ...claim, baseSha: target.baseSha };
+  if (target.targetKind === "followup") {
+    const { prNumber, mergeSha } = target;
+    return { ...claim, baseSha: mergeSha, followup: { prNumber } };
   }
+  const round = roundOf(offer)?.target;
+  return (
+    round && {
+      ...claim,
+      baseSha: round.headSha,
+      round: { prNumber: round.prNumber, branch: round.branch },
+    }
+  );
 }
 
 /** Why an answer holds no change to publish. */

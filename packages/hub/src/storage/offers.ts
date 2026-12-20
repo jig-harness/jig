@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
@@ -16,7 +17,6 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { madeEffect } from "./publication.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -30,6 +30,7 @@ import {
   retryPublicationObstacle,
   retrySlotObstacle,
 } from "./retry.ts";
+import { settlementOf } from "./pull-settlement.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -42,6 +43,7 @@ import {
   targetKey,
   type WorkOffer,
 } from "./work.ts";
+import { sourceItemOf } from "./work-id.ts";
 
 /** One `work.offered` event as the feed sends it. */
 export type OfferedWork = WorkOfferedEvent["payload"];
@@ -117,7 +119,8 @@ export function claimable(
 
 /** Whether a pending offer is shown to its host now. Later offers may pass one
  * that can never be claimed, because its pull request was merged. They wait
- * behind one that can still resume, but not behind a withheld follow-up. */
+ * behind one that can still resume, but not behind a withheld follow-up. A
+ * round whose pull request was merged is passed too, by the follow-up first. */
 function standingOf(
   tx: Queries,
   offer: PendingOffer,
@@ -126,7 +129,10 @@ function standingOf(
   const publication = retrySlotObstacle(tx, offer.work_id);
   if (publication?.merged) return "passed";
   if (!publication && claimable(tx, offer, nowMs)) return "ready";
-  return decodeOffer(offer.payload).followup ? "passed" : "waits";
+  const { followup } = decodeOffer(offer.payload);
+  const ref = sourceItemOf(offer.work_id);
+  const isMerged = ref && settlementOf(tx, ref)?.outcome === "merged";
+  return followup || isMerged ? "passed" : "waits";
 }
 
 /** Why this work cannot be offered now, whatever its source says. */

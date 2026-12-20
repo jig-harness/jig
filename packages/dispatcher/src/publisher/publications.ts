@@ -19,6 +19,22 @@ import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
+/** One answer to a review thread, as it will be posted. */
+export interface PreparedReply {
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly body: string;
+  /** Hidden in the body. It finds the reply again after a crash. */
+  readonly mark: string;
+  readonly resolve: boolean;
+}
+
+/** What a repair round changes instead of opening a pull request. */
+export interface PreparedRound {
+  readonly prNumber: number;
+  readonly replies: readonly PreparedReply[];
+}
+
 /** One write of a follow-up, as it will be made. */
 export type TrackerWrite =
   | {
@@ -60,11 +76,13 @@ export interface Prepared {
   readonly baseSha: string;
   readonly branch: string;
   readonly commit: string;
-  /** Absent when there is no patch. The commit is then the one it starts from. */
+  /** Absent when a round only replies, and for a follow-up. The commit is then
+   * the one it starts from. */
   readonly patchDigest?: string;
   readonly title: string;
   readonly body: string;
   readonly files: readonly ChangedFile[];
+  readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
 }
@@ -114,6 +132,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.patchDigest,
     content.title,
     content.body,
+    ...(content.round ? [content.round] : []),
     ...(content.followup ? [content.followup] : []),
   ]);
 

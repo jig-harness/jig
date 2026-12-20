@@ -28,7 +28,8 @@ export type PublishEffect =
       readonly target: {
         readonly repo: string;
         readonly branch: string;
-        readonly expectedHeadSha: null;
+        /** Where the branch is now, or null when it must not exist. */
+        readonly expectedHeadSha: string | null;
         readonly expectedNewHeadSha: string;
         readonly patchDigest: string;
         readonly bindingAuthorityGeneration: number;
@@ -47,9 +48,24 @@ export type PublishEffect =
       };
     }
   | {
+      readonly effectKind: "forge.write";
+      readonly target: ThreadTarget;
+    }
+  | {
       readonly effectKind: "tracker.write";
       readonly target: TrackerTarget;
     };
+
+/** One answer to a review thread. */
+export interface ThreadTarget {
+  readonly action: "reply-thread" | "resolve-thread";
+  readonly repo: string;
+  readonly prNumber: number;
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly bodyDigest: string;
+  readonly bindingAuthorityGeneration: number;
+}
 
 /** One thing that a follow-up writes to the issue of its merge. */
 export type TrackerTarget = {

@@ -22,6 +22,7 @@ import {
   startHarness,
   type Workflow,
 } from "./harness.ts";
+import { driveOrder } from "../drives/order.ts";
 import {
   type Grant,
   type HostHub,
@@ -37,6 +38,7 @@ import {
 import { readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { aloneInUnit, ProgramFailed } from "./process.ts";
+import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import type { Offer, Slot } from "./slot.ts";
 import {
   attemptWorkspace,
@@ -51,6 +53,7 @@ const READ_MS = 20_000;
 /** The harness waits five seconds for its answer. */
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
+const READ_TRIES = 3;
 
 const WORKFLOWS: Readonly<
   Record<Offer["target"]["targetKind"], Workflow | undefined>
@@ -79,6 +82,8 @@ interface Assignment {
   readonly workflow: Workflow;
   /** The commit the worker starts from. */
   readonly commit: string;
+  /** The commit of the base branch whose settings prepare the workspace. */
+  readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
   readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
   readonly order: (frozen: ReturnType<Workspace["freeze"]>) => Order;
@@ -179,7 +184,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   /** Why this host does not take an offer, or undefined. */
   async function obstacle(offer: Offer): Promise<string | undefined> {
     if (!ports.ledger) return "This build cannot reserve a launch";
-    const workflow = WORKFLOWS[offer.target.targetKind];
+    const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
     if (!workflow) return `This host does not take ${offer.actionKind} work`;
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
@@ -287,6 +292,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     return {
       workflow: "pickup",
       commit: baseSha,
+      base: baseSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
@@ -320,6 +326,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     return {
       workflow: "followup.execute",
       commit: mergeSha,
+      // The base branch has it already.
+      base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return await readMerge(config, offer.repo, target, limits);
@@ -342,6 +350,53 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     };
   }
 
+  function repair(
+    offer: Offer,
+    { workId, attempt, authorityGeneration }: Grant,
+    { kind, target }: NonNullable<ReturnType<typeof roundOf>>,
+  ): Assignment {
+    let found: Evidence | undefined;
+    return {
+      workflow: kind,
+      commit: target.headSha,
+      // The pull request's own files do not say how its workspace is made.
+      base: target.baseSha,
+      /** A round answers what it was given, so it is read once. */
+      async read(signal, timeoutMs) {
+        const limits = { signal, timeoutMs };
+        const read = roundReader(config, offer.repo, limits);
+        for (let tries = 1; !found; tries += 1)
+          try {
+            found = await read(await hub.world(workId), target);
+          } catch (error) {
+            // The lease is given back, so nothing is lost but this round.
+            if (signal.aborted || tries === READ_TRIES)
+              throw new ProgramFailed(
+                `The round could not be read: ${String(error)}`,
+              );
+            await pause(RETRY_MS, signal);
+          }
+        return found;
+      },
+      order({ snapshot, delivery }) {
+        const order = driveOrder(
+          randomId(),
+          offer,
+          {
+            attempt,
+            authorityGeneration,
+            snapshot: delivery,
+            execution: execution(PROCEDURES[kind]),
+          },
+          snapshot,
+        );
+        if (!order || order.kind === "conflict.resolve")
+          throw new ProgramFailed("The round does not fit a work order");
+        return order;
+      },
+    };
+  }
+
   /** The hub may grant only what it offered. */
   function assign(offer: Offer, grant: Grant): Assignment {
     const { target } = grant;
@@ -352,6 +407,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       if (target.targetKind === "pickup") return pickup(offer, grant, target);
       if (target.targetKind === "followup")
         return followup(offer, grant, target);
+      const round = roundOf({ ...offer, target });
+      if (round) return repair(offer, grant, round);
     }
     throw new ProgramFailed("The hub granted other work than it offered");
   }
@@ -468,9 +525,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         await assignment.read(signal, timeoutMs),
         clock.now(),
       );
-    // Both kinds start from a commit that is on the base branch already.
-    const { commit } = assignment;
-    await workspace.create({ sha: commit, base: commit }, signal);
+    const { commit, base } = assignment;
+    await workspace.create({ sha: commit, base }, signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
     const started = await launch(offer, grant, ledger, assignment);

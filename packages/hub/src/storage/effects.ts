@@ -33,6 +33,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { assigned, roundOfAttempt } from "./drive-rounds.ts";
 import {
   isTrackerWrite,
   sameTrackerWrite,
@@ -194,11 +195,7 @@ function hexIdentity(value: string) {
 function targetMatchesKind(kind: EffectKind, target: EffectTarget): boolean {
   switch (kind) {
     case "launch":
-      return (
-        isLaunchTarget(target) &&
-        target.workflow !== "owner.duty" &&
-        target.workflow !== "review.respond"
-      );
+      return isLaunchTarget(target) && target.workflow !== "owner.duty";
     case "git.push":
       return isGitPushTarget(target);
     case "forge.write":
@@ -315,8 +312,11 @@ function checkAdmissionTarget(
       current.proposal === null)
   )
     return conflict("proposal-mismatch");
-  // What is written about a change rests on the proposal the Hub has recorded.
-  if (effect.effect_kind === "tracker.write" && current.proposal === null)
+  // What is said about a change rests on the proposal the Hub has recorded.
+  if (
+    (threadWrite(target) || effect.effect_kind === "tracker.write") &&
+    current.proposal === null
+  )
     return conflict("proposal-mismatch");
   return undefined;
 }
@@ -413,27 +413,73 @@ function withinOffer(
   return !offered || offered.repo === target.repo.toLowerCase();
 }
 
+const threadWrite = (target: EffectTarget) =>
+  "action" in target &&
+  (target.action === "reply-thread" || target.action === "resolve-thread")
+    ? target
+    : undefined;
+
+/** A round moves its branch from the head it is bound to, and writes only to
+ * the threads it was given. No other attempt writes to a thread or launches a
+ * review: the round's own list is the complete one this Hub has read. */
+function withinRound(
+  tx: Queries,
+  { workId, attempt, target, effectKind }: EffectReservation,
+): boolean {
+  const round = roundOfAttempt(tx, workId, attempt);
+  if ("workflow" in target)
+    return round
+      ? target.workflow === round.task
+      : target.workflow !== "review.respond";
+  const thread = threadWrite(target);
+  if (!round) return !thread;
+  if (effectKind === "git.push" && "expectedHeadSha" in target)
+    return target.expectedHeadSha === round.headSha;
+  if (
+    thread?.prNumber !== round.prNumber ||
+    !assigned(round, thread.threadId, thread.threadRevision)
+  )
+    return false;
+  return (
+    thread.action === "reply-thread" ||
+    !!first(
+      tx,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND json_extract(target_body,'$.action')='reply-thread'
+        AND json_extract(target_body,'$.threadId')=${thread.threadId} AND ${madeEffect}`,
+    )
+  );
+}
+
 export const opensPullRequest = (
   target: EffectTarget,
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
-/** One attempt launches once, opens one pull request, comments once on its
- * issue and closes it once, whatever their content, and never repeats the very
- * effect it already made. One still under way counts, whichever targets it
- * holds. A runtime fence proves the worker can no longer run, so a later launch
- * needs a new attempt. A write that the owner found was never made may be asked
- * for again. */
+/** One attempt launches once, opens one pull request, moves an existing branch
+ * once, replies once to a thread, and comments once on the issue of its merge
+ * and closes it once, whatever their content, and never repeats the very effect
+ * it already made. One still under way counts, whichever targets it holds. A
+ * runtime fence proves the worker can no longer run, so a later launch needs a
+ * new attempt. A write that the owner found was never made may be asked for
+ * again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
+  const thread = threadWrite(target);
+  const movesBranch = "expectedHeadSha" in target && !!target.expectedHeadSha;
   const single =
     effectKind === "launch"
       ? sql`effect_kind='launch'`
       : opensPullRequest(target)
         ? sql`json_extract(target_body,'$.action')='pr-open'`
-        : isTrackerWrite(target)
-          ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
-          : sql`0`;
+        : thread
+          ? sql`json_extract(target_body,'$.action')=${thread.action}
+              AND json_extract(target_body,'$.threadId')=${thread.threadId}`
+          : movesBranch
+            ? sql`effect_kind='git.push'`
+            : isTrackerWrite(target)
+              ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
+              : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -450,10 +496,12 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
 function replacesAnother(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const action = "action" in target ? target.action : null;
+  const thread = threadWrite(target)?.threadId ?? null;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
+      AND json_extract(target_body,'$.threadId') IS ${thread}
       AND ${isTrackerWrite(target) ? sameTrackerWrite(target) : sql`1`}
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
@@ -567,6 +615,7 @@ export function effectOperations(
           if (
             !withinClaim(claimed, target) ||
             !withinOffer(tx, request) ||
+            !withinRound(tx, request) ||
             !withinFollowup(tx, workId, attempt, target)
           )
             return conflict("effect-forbidden");

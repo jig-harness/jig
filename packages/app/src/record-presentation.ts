@@ -56,6 +56,36 @@ export function recordLinks(
   return links.length ? links : [{ text: row.workId, url }];
 }
 
+/** Ranks as the Hub sends them, from 1. No rank is known to be none when the
+ * tracker says so, and unknown when it says nothing. */
+const ranks = [
+  ["⇈", "Urgent"],
+  ["▴", "High"],
+  ["◆", "Medium"],
+  ["▾", "Low"],
+] as const;
+
+export function priorityName(priority: number | null | undefined) {
+  return priority === undefined
+    ? (["?", "Unknown"] as const)
+    : (ranks[(priority ?? 0) - 1] ?? (["○", "Unset"] as const));
+}
+
+/** The line under a title in a list: the repository, and the record's pages. */
+export function recordIdentity(row: ViewerRowUpdate): HTMLElement {
+  return h(
+    "div",
+    "record-identity",
+    h("span", "", `${row.repoId} ·`),
+    ...recordLinks(row).map(({ text, url }) => {
+      const page = sourceLink(text, url);
+      // A repainted line must not take focus from its links.
+      page.dataset.focus = `${row.workId} ${text}`;
+      return page;
+    }),
+  );
+}
+
 type Blocker = NonNullable<ViewerRowUpdate["blockerKinds"]>[number];
 
 /** The record's own state, and the blocker it already names. An attempt asked
@@ -241,6 +271,9 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   return list;
 }
 
+/** All that `approvalSummary` says of an approval that leaves nothing to ask. */
+export const approvedByForge = "Forge approved";
+
 /** Approval has its own expiry. What the merge still waits for is the row's
  * readiness, which is shown beside it. */
 function approvalFresh(
@@ -281,7 +314,7 @@ export function approvalSummary(
     );
   }
   const facts: string[] = [];
-  if (approval.forgeDecision === "approved") facts.push("Forge approved");
+  if (approval.forgeDecision === "approved") facts.push(approvedByForge);
   // The badge "Review needed" already says what the forge requires.
   else if (
     approval.forgeDecision !== "review-required" ||

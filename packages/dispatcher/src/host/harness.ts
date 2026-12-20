@@ -4,16 +4,22 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  type CiProposedReply,
+  type CiRepairOrder,
+  isCiProposedReply,
   type FollowupExecuteOrder,
   type FollowupProposedReply,
   isErrorEnvelope,
   isFollowupProposedReply,
   isHarnessHandshakeReply,
   isPickupProposedReply,
+  isReviewProposedReply,
   isWorkerEvidenceRefreshRequest,
   isWorkerRefusedReply,
   type PickupExecuteOrder,
   type PickupProposedReply,
+  type ReviewProposedReply,
+  type ReviewRespondOrder,
   type WorkerCancelNotice,
 } from "@jig/protocol/contract";
 import { randomId } from "@jig/protocol/hub-client";
@@ -39,14 +45,26 @@ export interface HarnessRelease {
 
 /** The orders this host gives. */
 export type Order = Pick<
-  PickupExecuteOrder | FollowupExecuteOrder,
+  | PickupExecuteOrder
+  | ReviewRespondOrder
+  | CiRepairOrder
+  | FollowupExecuteOrder,
   "kind" | "payload"
 >;
-export type Workflow = "pickup" | "followup.execute";
+export type Workflow =
+  | "pickup"
+  | "review.respond"
+  | "ci.repair"
+  | "followup.execute";
 type Attempted = Pick<Order["payload"], "workId" | "attempt">;
 export type CancelReason = WorkerCancelNotice["payload"]["reason"];
 export type Delivery = Order["payload"]["snapshot"];
-export type Proposal = (PickupProposedReply | FollowupProposedReply)["payload"];
+export type Proposal = (
+  | PickupProposedReply
+  | ReviewProposedReply
+  | CiProposedReply
+  | FollowupProposedReply
+)["payload"];
 
 /** What came of an order. */
 export type Answer =
@@ -146,6 +164,8 @@ export async function startHarness(
 
   const isProposal = (frame: unknown, { kind }: Order) =>
     (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
+    (kind === "review.respond" && isReviewProposedReply(frame)) ||
+    (kind === "ci.repair" && isCiProposedReply(frame)) ||
     (kind === "followup.execute" && isFollowupProposedReply(frame));
 
   /** Answer the harness's question for what the snapshot says now. */

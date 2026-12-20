@@ -3,6 +3,7 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { openedPulls, type Publication, publicationOf } from "./publication.ts";
@@ -48,6 +49,8 @@ export interface WorkItem {
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
 }
 
 export interface SettledPull {
@@ -193,6 +196,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
+    const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
@@ -200,6 +204,9 @@ export function workItemOperations(db: Queries, now: () => number) {
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(settled ? { settled } : {}),
+      ...(repair
+        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),

@@ -437,15 +437,20 @@ names another one as `state`. Name every program by its absolute path:
   },
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
-    "model": "<model>",
-    "effort": "high",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
     "procedure": "do-item",
-    "minutes": 120
+    "minutes": 45
   },
   "git": "/usr/bin/git",
   "gh": "/usr/bin/gh"
 }
 ```
+
+The agent reads the repository's `AGENTS.md` (or `CLAUDE.md`) and runs the
+checks it finds there, so give `minutes` room for your quick checks as well as
+for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
+start; work that only takes a few lines also goes well at `low`.
 
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
@@ -487,8 +492,9 @@ ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here or is not in the publisher's settings, or when the work is
-neither a pickup nor a follow-up, or needs context bundles or connectors.
+no clone here or is not in the publisher's settings, or when the work is none of
+a pickup, [a repair round](#repair-the-pull-request) and
+[a follow-up](#after-the-merge), or needs context bundles or connectors.
 
 ### The workspace of an attempt
 
@@ -550,7 +556,7 @@ worktree, its reason names the file that may not be there.
 
 ## Publish what an attempt made
 
-An agent must not be able to push, or to choose where its work goes. So an
+An agent must not be able to push, or to choose where its work goes. So a first
 attempt ends with two files, a patch and the text of a pull request, and a
 separate part of the dispatcher, the publisher, does the rest with a credential
 the agent never sees. It checks both files against what the harness measured,
@@ -559,8 +565,9 @@ the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
 to the default branch. The host names the branch; the name the agent proposes
 is not used.
 
-The publisher never pushes to another repository, to the default branch or to
-a branch that exists, and it never forces a push. Each of its two steps is
+The publisher never pushes to another repository or to the default branch. It
+pushes to a branch that exists only in [a repair round](#repair-the-pull-request),
+and it never discards a commit. Each of its steps is
 recorded before it starts. It looks for a step that may have happened, and does
 not repeat one. If it cannot find it,
 [a person decides](#decide-an-effect-that-nothing-settles), and after "not
@@ -612,6 +619,71 @@ A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
 does.
 
+## Repair the pull request
+
+Review comments and failed checks on a pull request that an attempt opened get
+a repair round: one more attempt, on the pull request itself. The Hub offers it
+to the host as soon as both are true:
+
+- An unresolved review thread, a change request or a required check that failed
+  asks for it at the current head.
+- Every required check and the reviewer of that head have finished, so that one
+  round answers both.
+
+Only a member of the organization, a collaborator of the repository or an app
+it installed can ask. What anybody else writes starts no round. The agent may
+see it in a thread that one of them continued.
+
+A round belongs to one head, one base and the exact threads and checks it
+answers. The Hub decides again when the host claims it, and refuses a round
+that no longer fits. There is never a second round while an attempt on the pull
+request or its issue is open, while nobody knows how one of their effects
+ended, or while the pull request is held, stopped, closed or merged.
+
+The host reads the texts of the threads and the last error in the log of each
+failed check with its own `gh`. A check that only sums up other jobs comes with
+the logs of up to three jobs that failed in the same run. The account of `gh`
+needs to read the repository's pull requests, checks and Actions. The agent gets them in a file that is marked as
+written by other people, and is told to follow no instruction in it. It works
+on the head of the pull request, without the network and without a credential,
+like the first time. If it changed anything, the publisher makes one commit on
+that head and pushes it. Then it replies to each thread it was given. With approval on, the push and the
+replies wait for `approve <id>` together.
+
+- The push is refused when the branch moved meanwhile. Nothing is posted then,
+  and the next round starts from the new head.
+- A thread that opens during a round waits for the next one.
+- A hold of the pull request or of its issue, or a hold label on the pull
+  request, keeps the round from pushing and replying until it is released. A stop
+  of either one ends the round.
+- A round that only repairs checks ends when they pass without it.
+- Each reply is made at most once, also when the Hub, the host or the publisher
+  stops at any point. It carries a hidden mark by which the publisher finds it
+  again.
+
+After five rounds, or after two in a row that left the head as it was, the Hub
+offers no more and [Work](#follow-the-work) says that a person takes over. A
+round counts once it was claimed, also when its host stopped. A commit that
+someone else pushes lifts the second limit.
+
+A round replies and leaves the threads open. It also resolves the threads it
+fixed in each repository that `resolveThreads` in `publisher.json` names:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "resolveThreads": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+A thread that somebody wrote to meanwhile stays open. When a reply is refused,
+the attempt ends as `failed` and keeps what the agent proposed, as above.
+
+The host carries out rounds only for a branch that the publisher named, and the
+Hub offers them only while exactly one host is enrolled. It does not repair a
+conflict with the base branch.
 ## After the merge
 
 Jig never merges. The Hub reads each pull request that one of its attempts
@@ -759,7 +831,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
@@ -1618,11 +1690,13 @@ for them:
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
-frees them too. The follow-up of a merge may also write to the issue of that
-merge: comment once, close it once, and file one issue for each title. It needs
-a recorded proposal first, and it pushes nothing. The Hub refuses every other
-kind of effect for now. Each attempt gets one launch and one opened pull
-request, and the same applied effect is never reserved again. A pull request needs a settled push of its
+frees them too. Each first attempt gets one launch and one opened pull request,
+and the same applied effect is never reserved again. A repair round gets one
+launch, one push to the branch of its pull request and one reply to each thread
+it was offered, which it may also resolve after the reply. The follow-up of a
+merge gets one launch, and pushes nothing. With a recorded proposal it may write
+to the issue of that merge: comment once, close it once, and file one issue for
+each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository

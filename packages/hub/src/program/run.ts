@@ -23,6 +23,7 @@ import { takeTurns } from "./issue-offers.ts";
 import { startFollowups } from "./followups.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
+import { startRounds } from "./rounds.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -266,7 +267,7 @@ async function serve(
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
   await using _connectors = connectors.start();
-  const offering = (phase: "pickups" | "followups") => ({
+  const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
     random: randomBytes,
@@ -276,6 +277,7 @@ async function serve(
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
   await using _pickups = startPickups(offering("pickups"));
+  await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
   await using _upkeep = startMeasurementUpkeep({
     clock,
@@ -342,6 +344,7 @@ export async function run(command: "start" | "provision", args: string[]) {
               "startup",
               "administration",
               "pickups",
+              "rounds",
               "followups",
             ],
           },
