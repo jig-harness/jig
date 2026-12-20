@@ -1,0 +1,178 @@
+// Scope: the viewer feed on the `feed` and `auth` listeners (OP-VIEW-02 and
+// OP-VIEW-03), for whoever the listener has already verified. A poll is held
+// until something changes for its viewer, and the grant is read again before
+// every reply.
+import type {
+  ViewerChangesRequest,
+  ViewerSnapshotRequest,
+} from "@jig/protocol/contract";
+import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
+import { viewerValue } from "../identity/refusals.ts";
+import { sessionOf } from "../identity/viewer-handlers.ts";
+import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import type { HubHandler, HubReply } from "../server/types.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import { viewerLimiter } from "./limit.ts";
+import { checkAuthority } from "./recovery-authority.ts";
+
+export interface FeedReadOptions {
+  readonly hub: RecoveredHubStorage;
+  readonly viewers: Pick<
+    ViewerSessions,
+    "verifyAccess" | "accessNow" | "feedKey"
+  >;
+  readonly repositories: readonly BoundRepository[];
+  readonly now: () => number;
+}
+
+type Route = "viewer.changes" | "viewer.snapshot";
+
+export interface FeedReads extends Disposable {
+  readonly handlers: Readonly<Record<Route, HubHandler>>;
+}
+
+export function feedReads({
+  hub,
+  viewers,
+  repositories,
+  now,
+}: FeedReadOptions): FeedReads {
+  const feed = createRecoveredFeed({
+    storage: hub,
+    repositories,
+    cursorKey: viewers.feedKey,
+    recoveryEpoch: hub.fence.recoveryEpoch,
+    now,
+  });
+  const admit = viewerLimiter(now);
+  const ended = new AbortController();
+
+  function enter({ principalId }: ViewerAccess, isPoll: boolean): () => void {
+    const admitted = admit(principalId, isPoll);
+    if (typeof admitted === "function") return admitted;
+    throw new RequestRefusal(
+      admitted.code === "rate-limited" ? "rate-limited" : "hub-busy",
+      admitted.retryMs,
+    );
+  }
+
+  const answer = (
+    kind: string,
+    { id }: { readonly id: string },
+    value: object,
+    access: ViewerAccess,
+  ): HubReply => ({
+    status: 200,
+    message: {
+      kind,
+      v: 1,
+      id: crypto.randomUUID(),
+      replyTo: id,
+      payload: {
+        ...value,
+        scopeDigest: access.scopeDigest,
+        grantRevision: access.grantRevision,
+        grantExpiresAtMs: access.grantExpiresAtMs,
+        serverTimeMs: now(),
+      },
+    },
+  });
+
+  /** The viewer as the grant is now, once the Hub has proven that it still
+   * decides. The caller reads and answers without waiting again, so nothing
+   * comes between this and the reply. A changed grant or other visible hosts
+   * give another scope, which ends the cursors made under the old one. */
+  async function current(
+    access: ViewerAccess,
+    signal: AbortSignal,
+  ): Promise<ViewerAccess> {
+    await checkAuthority(hub, signal);
+    const renewed = viewerValue(await viewers.accessNow(access, signal));
+    if (renewed.grantExpiresAtMs <= now())
+      throw new RequestRefusal("grant-stale");
+    if (!renewed.capabilities.includes("work.read"))
+      throw new RequestRefusal("outside-scope");
+    return renewed;
+  }
+
+  /** Wait until there is something to tell, the wait is over, or the Hub stops
+   * holding polls. */
+  async function settled(
+    payload: ViewerChangesRequest["payload"],
+    access: ViewerAccess,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { waitMs = 0 } = payload;
+    if (waitMs === 0) return;
+    let woken = Promise.withResolvers<void>();
+    const wake = () => woken.resolve();
+    const over = AbortSignal.any([
+      signal,
+      ended.signal,
+      AbortSignal.timeout(waitMs),
+    ]);
+    // Listen before the first read, so no decision falls between the two.
+    const unsubscribe = hub.onDecision(wake);
+    over.addEventListener("abort", wake, { once: true });
+    try {
+      let since: ReturnType<typeof feed.quietSince>;
+      while (!over.aborted && viewers.verifyAccess(access).ok) {
+        woken = Promise.withResolvers<void>();
+        since = feed.quietSince(payload, access, since);
+        if (!since) return;
+        await woken.promise;
+      }
+    } finally {
+      unsubscribe();
+      over.removeEventListener("abort", wake);
+    }
+  }
+
+  return {
+    handlers: {
+      async "viewer.snapshot"(request) {
+        const { access } = sessionOf(request);
+        const leave = enter(access, false);
+        try {
+          const message = request.message as ViewerSnapshotRequest;
+          const { payload } = message;
+          let watermark: number | undefined;
+          for (;;) {
+            const reader = await current(access, request.signal);
+            const found = feed.snapshot(payload, reader, watermark);
+            if (found)
+              return answer(
+                "viewer.snapshot",
+                message,
+                viewerValue(found),
+                reader,
+              );
+            watermark = viewerValue(await feed.keep(payload, reader));
+          }
+        } finally {
+          leave();
+        }
+      },
+
+      async "viewer.changes"(request) {
+        const { access } = sessionOf(request);
+        const leave = enter(access, true);
+        try {
+          const message = request.message as ViewerChangesRequest;
+          const { payload } = message;
+          await settled(payload, access, request.signal);
+          const reader = await current(access, request.signal);
+          const batch = viewerValue(feed.changes(payload, reader));
+          return answer("viewer.batch", message, batch, reader);
+        } finally {
+          leave();
+        }
+      },
+    },
+    /** Answer every held poll now, and hold none from here on. */
+    [Symbol.dispose]: () => ended.abort(),
+  };
+}

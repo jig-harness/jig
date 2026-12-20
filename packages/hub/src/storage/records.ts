@@ -1,3 +1,4 @@
+import { canonicalText, NotCanonicalError } from "@jig/protocol/effect-journal";
 import { sql } from "drizzle-orm/sql";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import {
@@ -10,28 +11,15 @@ import {
   storedInteger,
 } from "./connection.ts";
 
-/** Encode only JSON data, sorting object keys by code unit for a stable body. */
+/** The stable text of JSON data. Anything else is the caller's mistake. */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "boolean")
-    return JSON.stringify(value);
-  if (typeof value === "string" && value.isWellFormed())
-    return JSON.stringify(value);
-  if (typeof value === "number" && Number.isSafeInteger(value))
-    return JSON.stringify(value);
-  if (Array.isArray(value))
-    return `[${Array.from(value, canonicalJson).join(",")}]`;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    Object.getPrototypeOf(value) === Object.prototype
-  ) {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort((a, b) => (a < b ? -1 : Number(a > b)))
-      .map((key) => `${canonicalJson(key)}:${canonicalJson(record[key])}`)
-      .join(",")}}`;
+  try {
+    return canonicalText(value);
+  } catch (error) {
+    if (error instanceof NotCanonicalError)
+      throw new HubStorageError("invalid-input", "invalid Hub JSON value");
+    throw error;
   }
-  throw new HubStorageError("invalid-input", "invalid Hub JSON value");
 }
 
 export function parseStoredJson(body: string | undefined): unknown {
