@@ -315,6 +315,10 @@ JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
   bun test tools/packages/recovery-log/sqlite-log.test.ts --timeout 600000
 ```
 
+`hub-log-file-program.test.ts` runs the installed Hub on such a log, with no
+database server: it provisions, decides, is killed, starts again, backs up and
+restores, and meets each refusal that an operator can cause.
+
 ## Installed Hub walkthrough on PostgreSQL
 
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.

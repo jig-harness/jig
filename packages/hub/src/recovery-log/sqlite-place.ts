@@ -17,18 +17,20 @@ import { dirname } from "node:path";
 // looked after the last change that the Hub made. No copy can have both.
 
 /** Why a recovery log in a file is refused, or stopped taking entries. */
-export type LogFaultCode =
-  | "log-missing"
-  | "log-exists"
-  | "log-leftovers"
-  | "log-invalid"
-  | "log-moved"
-  | "log-replaced"
-  | "log-insecure"
-  | "log-on-network"
-  | "log-busy"
-  | "log-full"
-  | "log-unavailable";
+export const LOG_FAULT_CODES = [
+  "log-missing",
+  "log-exists",
+  "log-leftovers",
+  "log-invalid",
+  "log-moved",
+  "log-replaced",
+  "log-insecure",
+  "log-on-network",
+  "log-busy",
+  "log-full",
+  "log-unavailable",
+] as const;
+export type LogFaultCode = (typeof LOG_FAULT_CODES)[number];
 
 export class RecoveryLogFault extends Error {
   readonly code: LogFaultCode;
