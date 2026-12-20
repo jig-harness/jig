@@ -65,6 +65,8 @@ export function recordPullReadiness(
       evidenceRevision: decidingRevision(db, partition),
       expiresAtMs,
       facts: pullReadiness,
+      headSha,
+      baseRef: pull.approvalEvidence?.baseRef,
       verdict,
     },
   });
@@ -114,12 +116,18 @@ function recordedVerdict(
   const last = lastRead(db, item, nowMs);
   if (!last) return undefined;
   const { event, isCurrent } = last;
-  const { verdict } = event.body;
-  if (!isCurrent || !verdict || typeof verdict !== "object")
+  const { verdict, expiresAtMs } = event.body;
+  if (
+    !isCurrent ||
+    item.readinessExpiresAtMs !== expiresAtMs ||
+    !verdict ||
+    typeof verdict !== "object"
+  )
     return { reasons: ["evidence"], checks: null };
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
+    ...filesOf(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -128,6 +136,49 @@ function recordedVerdict(
         ? checks
         : null,
   };
+}
+
+function filesOf(
+  value: unknown,
+  item: SourceItemView,
+): Pick<PullJudgment, "files"> {
+  const facts = value as PullReadinessFacts | undefined;
+  const policy = facts?.policy?.dashboardMerge;
+  const changed = facts?.changedFiles;
+  if (
+    !policy ||
+    !changed ||
+    changed.headSha !== item.headSha ||
+    changed.baseSha !== item.baseSha ||
+    !Array.isArray(changed.paths) ||
+    !Array.isArray(policy.protectedGlobs) ||
+    typeof policy.checkRequired !== "boolean"
+  )
+    return {};
+  return { files: { ...policy, paths: changed.paths } };
+}
+
+/** The first read after `since` that saw another head or base branch, or a hold
+ * label. It stays on record, so undoing the change does not undo the answer. */
+export function comparisonEnd(
+  db: Queries,
+  { partition, item }: Pick<SourceItemView, "partition" | "item">,
+  since: { evidenceRevision: number; headSha: string; baseRef: string },
+): "head-moved" | "base-changed" | "hold" | undefined {
+  const { evidenceRevision, headSha, baseRef } = since;
+  return (
+    first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
+      db,
+      sql`SELECT reason FROM (SELECT revision,CASE
+        WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
+      END AS reason FROM event_record
+      WHERE p=${partition} AND entity=${item} AND family=${FAMILY}
+        AND json_extract(body,'$.evidenceRevision')>${evidenceRevision})
+      WHERE reason IS NOT NULL ORDER BY revision LIMIT 1`,
+    )?.reason ?? undefined
+  );
 }
 
 export const pullJudgment = (

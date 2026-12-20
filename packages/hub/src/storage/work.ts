@@ -1,3 +1,4 @@
+import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -692,6 +693,7 @@ export function workOperations<Result>(
             : refuse("revision-conflict");
         tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
           VALUES ('work',${requestId},${target},${action},${actor},${revision},'{}')`);
+        endHeldWishes(tx, target, action);
         tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending' AND work_id IN
           (SELECT work_id FROM work_order WHERE p='work' AND (work_id=${target} OR target=${target}))`);
         return changed;
