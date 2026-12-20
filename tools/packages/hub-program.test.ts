@@ -144,6 +144,19 @@ test.skipIf(!postgres)(
             expect(asset.status).toBe(200);
             expect(asset.bytes.toString()).toContain(text);
           }
+          // Every answer on the viewer origin refuses framing, errors included.
+          for (const path of ["/", "/nope", "/auth/login"] as const) {
+            const answer = await sendRequest(new URL(auth), {
+              method: "GET",
+              path,
+              headers,
+            });
+            const at = answer.headers.findIndex(
+              (name, i) =>
+                i % 2 === 0 && name.toLowerCase() === "content-security-policy",
+            );
+            expect(answer.headers[at + 1]).toContain("frame-ancestors 'none'");
+          }
           const login = await sendRequest(new URL(auth), {
             method: "GET",
             path: "/auth/login",

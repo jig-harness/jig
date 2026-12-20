@@ -156,6 +156,20 @@ async function requestFrame(
   }
 }
 
+// Relay lives on the viewer origin, so nothing that origin answers, an error
+// included, may be framed by another page.
+function unframed(
+  listener: HubListener,
+  relay: HubOptions["relay"],
+  frame: ReplyFrame,
+): ReplyFrame {
+  if (!relay || (listener !== "feed" && listener !== "auth")) return frame;
+  if (frame.headers.has("content-security-policy")) return frame;
+  const headers = new Headers(frame.headers);
+  headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  return { ...frame, headers };
+}
+
 function listenerServer(
   context: DispatchContext,
   listener: HubListener,
@@ -178,7 +192,11 @@ function listenerServer(
         const frame =
           (relay && relayFrame(context, listener, request, relay)) ??
           (await requestFrame(context, listener, request, correlation));
-        writeFrame(response, frame, !request.complete);
+        writeFrame(
+          response,
+          unframed(listener, relay, frame),
+          !request.complete,
+        );
       } catch (cause) {
         reportDefect(context.onDefect, {
           phase: "request",
@@ -193,13 +211,13 @@ function listenerServer(
   // Handle parser and protocol refusals before Node can emit an unsigned reply.
   server.on("clientError", (_error, socket) => {
     void refusedProtocol(context, listener).then(
-      (frame) => writeRawFrame(socket, frame),
+      (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
       () => socket.destroy(),
     );
   });
   const refuseTunnel = (request: IncomingMessage, socket: Duplex) => {
     void refusedProtocol(context, listener, request).then(
-      (frame) => writeRawFrame(socket, frame),
+      (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
       () => socket.destroy(),
     );
   };
@@ -207,7 +225,7 @@ function listenerServer(
   server.on("upgrade", refuseTunnel);
   const expect = (request: IncomingMessage, response: ServerResponse) => {
     void refusedProtocol(context, listener, request).then(
-      (frame) => writeFrame(response, frame, true),
+      (frame) => writeFrame(response, unframed(listener, relay, frame), true),
       () => response.destroy(),
     );
   };
