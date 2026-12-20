@@ -11,13 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
-import { gitHubClient } from "../../tracker/github/client.ts";
+import { gitHubClient } from "../../../../packages/harness/src/shared/tracker/github/client.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { gitHubTracker } from "../../tracker/github/tracker.ts";
+import { gitHubTracker } from "../../../../packages/harness/src/shared/tracker/github/tracker.ts";
 import {
   ghTransport,
   requestRepository,
-} from "../../tracker/github/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import type { ghCall } from "../../drive/proc.ts";
 import { runWithFakeGh } from "../../../../lib/test-helpers/run-with-fake-gh.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -203,7 +203,10 @@ describe("an opened GitHub tracker", () => {
     dir = null;
   });
 
-  const TRACKER = join(import.meta.dir, "..", "..", "..", "shared", "tracker");
+  const TRACKER = join(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/tracker",
+  );
 
   /** Open the tracker in a child whose `gh` is `gh`, and run `use` on it. */
   function runTracker(scratch: string, gh: string, use: string, args = "") {
@@ -212,7 +215,7 @@ describe("an opened GitHub tracker", () => {
       gh,
       unset: ["GH_REPO", "GH_TOKEN", "GITHUB_TOKEN", "JIG_GITHUB_GRAPHQL_URL"],
       code: `import { openTracker } from ${JSON.stringify(join(TRACKER, "index.ts"))};
-         import { parseTrackerConfig } from ${JSON.stringify(join(TRACKER, "config.ts"))};
+         import { parseTrackerConfig } from ${JSON.stringify(join(import.meta.dir, "../../tracker/config.ts"))};
          const t = openTracker(parseTrackerConfig({ issue_tracker: { adapter: "github",
            github: { repository: ${JSON.stringify(SLUG)} } } }),
            ${JSON.stringify(scratch)}${args});

@@ -1,5 +1,5 @@
 // The plugin reaches the issue tracker only through the tracker interface:
-// the adapters in `plugin/shared/tracker/`, called
+// the adapters in `packages/harness/src/shared/tracker/`, called
 // through the `Tracker` port or `jig skill do-item tracker`. Anything else
 // that calls Linear directly is code a second tracker's adapter cannot reach.
 //
@@ -38,7 +38,7 @@
 //
 // Scope: every code file (TypeScript, JavaScript, shell, Python) under
 // `plugin/` outside the adapters' directory and under the standalone harness's
-// skill scripts (`packages/harness/src/skills/`), and every file of the
+// skill scripts and shared libraries, and every file of the
 // planning skills (`file-issue`, `work-batch`), whose procedures must name the
 // interface's commands rather than a tracker's tools. Tests (`__tests__/`,
 // `tools/packages/`) are out of scope: they ship with neither, and they
@@ -71,7 +71,9 @@ const ALLOW_RULE = "tracker-boundary-allowlist";
 const ALLOW_FILE = "scripts/tracker-boundary-allow.txt";
 
 /** The adapters' directory: the one place that may reach Linear directly. */
-export const ADAPTERS = "plugin/shared/tracker/";
+export const ADAPTERS = "packages/harness/src/shared/tracker/";
+const PLUGIN_TRACKER = "plugin/shared/tracker/";
+const HARNESS_SHARED = "packages/harness/src/shared/";
 
 /** The skill scripts that moved into the standalone harness. */
 const HARNESS_SKILLS = "packages/harness/src/skills/";
@@ -353,8 +355,11 @@ function runPattern(code: string): RegExp {
 
 /** Whether the boundary applies to a repository path. */
 export function inScope(path: string): boolean {
-  if (path.startsWith(HARNESS_SKILLS)) return CODE.test(path);
-  if (!path.startsWith("plugin/") || path.startsWith(ADAPTERS)) return false;
+  if (path.startsWith(ADAPTERS) || path.startsWith(PLUGIN_TRACKER))
+    return false;
+  if (path.startsWith(HARNESS_SKILLS) || path.startsWith(HARNESS_SHARED))
+    return CODE.test(path);
+  if (!path.startsWith("plugin/")) return false;
   if (path.split("/").includes("__tests__")) return false;
   return CODE.test(path) || PLANNING_SKILLS.some((p) => path.startsWith(p));
 }

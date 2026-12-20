@@ -6,12 +6,12 @@
 import { describe, expect, it } from "bun:test";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import { gitHubModel } from "../../../../plugin/shared/tracker/github/model.ts";
-import { jiraModel } from "../../../../plugin/shared/tracker/jira/model.ts";
+import { jiraModel } from "../../../../packages/harness/src/shared/tracker/jira/model.ts";
 import {
   blockedFieldValue,
   resolveBlockedFields,
-} from "../../../../plugin/shared/tracker/jira/blocked-fields.ts";
-import { openClause } from "../../../../plugin/shared/tracker/jira/jql.ts";
+} from "../../../../packages/harness/src/shared/tracker/jira/blocked-fields.ts";
+import { openClause } from "../../../../packages/harness/src/shared/tracker/jira/jql.ts";
 import { parseJiraSettings } from "../../../../plugin/shared/tracker/jira/settings.ts";
 import { blockedClaimRefusal } from "../../../../packages/harness/src/skills/do-item/lib/blocked-claim.ts";
 import type { PoolIssue } from "../../../../plugin/shared/tracker/port.ts";

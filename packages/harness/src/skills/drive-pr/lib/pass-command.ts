@@ -36,7 +36,7 @@ import {
   harnesses,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import type { HarnessName } from "../../../../../../plugin/shared/agent-harness/index.ts";
-import { deadlineLine } from "../../../../../../plugin/shared/session-deadline.ts";
+import { deadlineLine } from "../../../shared/session-deadline.ts";
 import type { RepairTask } from "./driver/settings.ts";
 
 /** The command that runs drive-pr's script `name`, as a pass types it. */

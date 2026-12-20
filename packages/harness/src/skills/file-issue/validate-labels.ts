@@ -39,10 +39,7 @@
  */
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
-import {
-  openTracker,
-  type Tracker,
-} from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker, type Tracker } from "../../shared/tracker/index.ts";
 import {
   FACETS,
   type NewIssue,
@@ -59,7 +56,7 @@ import {
   type IssueTypeInput,
   type Validation,
   validateLabels,
-} from "../../../../../plugin/shared/taxonomy/validate.ts";
+} from "../../shared/taxonomy/validate.ts";
 import type { Taxonomy } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
 
 const USAGE =

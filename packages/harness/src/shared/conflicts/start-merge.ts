@@ -45,7 +45,7 @@ import {
   PASS_GUARD_SHIM_DIR_ENV,
   readPassGuardShimConfig,
   realBinaryForAuthorizedCall,
-} from "../../../../../plugin/shared/drive-pass-shim.ts";
+} from "../drive-pass-shim.ts";
 import {
   isRecord,
   isString,

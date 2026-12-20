@@ -11,15 +11,18 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { admissionTokenCheck } from "../fixture-health.ts";
+import { admissionTokenCheck } from "../../../packages/harness/src/shared/fixture-health.ts";
 import {
   exclusiveGcLock,
   sharedGcLock,
   unprovenAdmissionTokens,
-} from "../gc-lock.ts";
+} from "../../../packages/harness/src/shared/gc-lock.ts";
 import { encodeIdentity, ownIdentity, thisHost } from "../liveness.ts";
 
-const lockModule = join(import.meta.dir, "../gc-lock.ts");
+const lockModule = join(
+  import.meta.dir,
+  "../../../packages/harness/src/shared/gc-lock.ts",
+);
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0))

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { diffLines } from "../../../../plugin/shared/review-lenses/diff-lines.ts";
+import { diffLines } from "../../../../packages/harness/src/shared/review-lenses/diff-lines.ts";
 import {
   boundEffectiveDiff,
   DEFAULT_EXCLUDED_DIFF_PATTERNS,

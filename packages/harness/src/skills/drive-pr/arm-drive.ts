@@ -140,7 +140,7 @@ import {
   defaultRunTabDeps,
   prSubject,
   recordRunTab,
-} from "../../../../../plugin/shared/orca-tabs.ts";
+} from "../../shared/orca-tabs.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 const USAGE =

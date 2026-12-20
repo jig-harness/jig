@@ -5,10 +5,12 @@ import {
   credentialRoute,
   LINEAR_CREDENTIAL_ROUTES,
   TEAM_VISIBLE_OPERATION,
-} from "../../tracker/linear-credential-routes.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-credential-routes.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
-const TRACKER = join(PLUGIN, "shared", "tracker");
+const REPO = join(PLUGIN, "..");
+const HARNESS = join(REPO, "packages/harness/src");
+const TRACKER = join(HARNESS, "shared", "tracker");
 
 /** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
 function sources(dir: string): string[] {
@@ -29,7 +31,7 @@ function sources(dir: string): string[] {
 }
 
 /** The files that send Linear documents: the adapter's own, and any other that takes a Linear transport. */
-const linearFiles = sources(PLUGIN).filter((file) => {
+const linearFiles = [...sources(PLUGIN), ...sources(HARNESS)].filter((file) => {
   const text = readFileSync(file, "utf8");
   return (
     (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
@@ -81,7 +83,7 @@ describe("the Linear credential map", () => {
     const dynamic = Object.fromEntries(
       linearFiles
         .map((file) => [
-          relative(PLUGIN, file),
+          relative(REPO, file),
           dynamicNames(readFileSync(file, "utf8")),
         ])
         .filter(([, n]) => n !== 0),
@@ -89,8 +91,8 @@ describe("the Linear credential map", () => {
     // The queue's builder (its names read by `queueQueryOf("…"`) and the
     // application's team probe; a new builder must be taught to the scan.
     expect(dynamic).toEqual({
-      "shared/tracker/linear-queue.ts": 1,
-      "shared/tracker/linear-routed-transport.ts": 1,
+      "packages/harness/src/shared/tracker/linear-queue.ts": 1,
+      "packages/harness/src/shared/tracker/linear-routed-transport.ts": 1,
     });
   });
 
@@ -105,7 +107,7 @@ describe("the Linear credential map", () => {
       const named =
         [...text.matchAll(/\b(?:query|mutation)\s+[A-Z]\w*\s*[({]/g)].length +
         dynamicNames(text);
-      if (opened > named) unread.push(relative(PLUGIN, file));
+      if (opened > named) unread.push(relative(REPO, file));
     }
     expect(unread).toEqual([]);
   });

@@ -38,19 +38,19 @@ import {
   readConfig,
 } from "../../../../../plugin/shared/consumer.ts";
 import { deferralTrackerConfig } from "./lib/deferral-config.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { valueAt } from "../../../../../plugin/shared/config-layers.ts";
 import {
   deferredEntries,
   type Recorded,
   SECTION_ANCHOR,
   withDeferredEntry,
-} from "../../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../shared/review-threads/deferred-section.ts";
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
-} from "../../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../shared/review-threads/ladder.ts";
 import {
   ghPrBodyForge,
   type PrBodyForge,

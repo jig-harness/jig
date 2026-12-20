@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { isoFromMs, parseMs } from "../../time.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { linearTracker } from "../../tracker/linear.ts";
-import { startForLine } from "../../tracker/start-for-line.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { startForLine } from "../../../../packages/harness/src/shared/tracker/start-for-line.ts";
 import {
   conn,
   gitHub,

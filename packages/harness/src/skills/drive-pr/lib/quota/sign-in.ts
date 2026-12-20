@@ -20,7 +20,7 @@
  * message.
  */
 import { basename, dirname } from "node:path";
-import { signInPhrase } from "../../../../../../../plugin/shared/sign-in-phrase.ts";
+import { signInPhrase } from "../../../../shared/sign-in-phrase.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { textOf } from "./record-text.ts";
 import type { QuotaBlock } from "./types.ts";

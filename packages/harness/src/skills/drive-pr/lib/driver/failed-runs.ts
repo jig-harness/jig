@@ -7,7 +7,7 @@ import {
 import { holdLabelPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts";
 import { timelineEvents } from "../pr-timeline.ts";
 import type { FailedRun } from "../status/workflow-runs.ts";
-import type { FailingStatus } from "../../../../../../../plugin/shared/ci-status.ts";
+import type { FailingStatus } from "../../../../shared/ci-status.ts";
 
 /** `failingStatuses` off a `drive-status.ts --json` report, shape-checked. */
 export function failedStatusesField(raw: unknown): FailingStatus[] {

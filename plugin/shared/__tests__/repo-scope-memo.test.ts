@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { createConditionalCache } from "../gh-conditional.ts";
+import { createConditionalCache } from "../../../packages/harness/src/shared/gh-conditional.ts";
 import { originRepo, originRepoFresh } from "../outbound/github-scope.ts";
 import { git as realGit, type RunResult } from "../proc.ts";
 

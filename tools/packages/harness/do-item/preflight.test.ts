@@ -10,7 +10,7 @@ import {
   preflightClaim,
   runPreflight,
 } from "../../../../packages/harness/src/skills/do-item/lib/preflight.ts";
-import { preflightCommandOf } from "../../../../plugin/shared/pickup/preflight-command.ts";
+import { preflightCommandOf } from "../../../../packages/harness/src/shared/pickup/preflight-command.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 const ROOT = process.cwd();

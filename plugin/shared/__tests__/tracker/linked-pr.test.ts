@@ -14,7 +14,7 @@ import {
   pullNumbersIn,
   linkLineKey,
   readLinkedPr,
-} from "../../pickup/linked-pr.ts";
+} from "../../../../packages/harness/src/shared/pickup/linked-pr.ts";
 import { numberKeys, teamKeys } from "../../tracker/keys.ts";
 
 const REPO = "example-org/example-repo";

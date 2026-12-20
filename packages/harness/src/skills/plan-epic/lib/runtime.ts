@@ -7,12 +7,12 @@
 
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import { trackerConfig } from "../../../../../../plugin/shared/tracker/config.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import {
   ANY_KEY_SOURCE,
   issueKeysOrNull,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
-import { executionPlanBlock } from "../../../../../../plugin/shared/pickup/execution-plan-block.ts";
+import { executionPlanBlock } from "../../../shared/pickup/execution-plan-block.ts";
 import { runOpsCheck, type OpsRunner } from "./ops-check.ts";
 import type { OpsCheck } from "./model.ts";
 import { defaultStartEvidence, type StartEvidence } from "./start-evidence.ts";

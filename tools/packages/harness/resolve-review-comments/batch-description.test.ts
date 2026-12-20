@@ -31,7 +31,7 @@ import {
 } from "../../../../packages/harness/src/skills/resolve-review-comments/defer-batch.ts";
 import { SEVERITY_TO_PRIORITY } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/severity-priority.ts";
 import { ExitError } from "../../../../plugin/shared/cli.ts";
-import { SEVERITY_UNKNOWN } from "../../../../plugin/shared/review-threads/ladder.ts";
+import { SEVERITY_UNKNOWN } from "../../../../packages/harness/src/shared/review-threads/ladder.ts";
 
 /** A workspace label as Linear returns it, with its group in `parent`. */
 const label = (name: string, group?: string) => ({

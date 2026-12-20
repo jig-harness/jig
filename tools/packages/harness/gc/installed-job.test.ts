@@ -18,7 +18,7 @@ import {
   readCommand,
 } from "../../../../packages/harness/src/path-command.ts";
 import { LAUNCHER_ENTRY } from "../../../../packages/harness/src/launcher-copy.ts";
-import { shellWords } from "../../../../plugin/shared/shell-words.ts";
+import { shellWords } from "../../../../packages/harness/src/shared/shell-words.ts";
 import type { JobSpec } from "../../../../packages/harness/src/gc/scheduler/job-spec.ts";
 import {
   type Job,

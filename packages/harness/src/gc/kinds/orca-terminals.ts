@@ -34,7 +34,7 @@ import {
   type RunTabDeps,
   readRunTabs,
   tabState,
-} from "../../../../../plugin/shared/orca-tabs.ts";
+} from "../../shared/orca-tabs.ts";
 import type { ProcessRow } from "../../../../../plugin/shared/process-table.ts";
 import {
   failed,

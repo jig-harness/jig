@@ -5,10 +5,10 @@ import {
   type ResolvedFacet,
   type TaxonomyValues,
 } from "../../tracker/facets/config.ts";
-import { labelCodec } from "../../tracker/facets/label.ts";
+import { labelCodec } from "../../../../packages/harness/src/shared/tracker/facets/label.ts";
 import { everyName, valueMap } from "../../tracker/facets/values.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { jiraModel } from "../../tracker/jira/model.ts";
+import { jiraModel } from "../../../../packages/harness/src/shared/tracker/jira/model.ts";
 import { parseJiraSettings } from "../../tracker/jira/settings.ts";
 import {
   gitHub,

@@ -5,8 +5,8 @@
  * environment.
  */
 import { jigHome } from "../../../../../plugin/shared/config-layers.ts";
-import { fixtureRegistryLimit } from "../../../../../plugin/shared/fixture-registry-index.ts";
-import { GcError } from "../../../../../plugin/shared/gc-error.ts";
+import { fixtureRegistryLimit } from "../../shared/fixture-registry-index.ts";
+import { GcError } from "../../shared/gc-error.ts";
 import {
   chmodSync,
   existsSync,

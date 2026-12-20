@@ -6,7 +6,10 @@
  */
 import { describe, expect, it } from "bun:test";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { gitHub } from "./github-fixtures.ts";
 import {
   type Call,

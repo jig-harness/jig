@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { checkBranch } from "../../../../packages/harness/src/skills/changelog/check.ts";
-import { convert } from "../../../../plugin/shared/changelog/convert.ts";
+import { convert } from "../../../../packages/harness/src/shared/changelog/convert.ts";
 import { noteName } from "../../../../plugin/shared/changelog/notes-dir.ts";
 import {
   cleanEnv,

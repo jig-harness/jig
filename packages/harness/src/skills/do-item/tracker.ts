@@ -136,7 +136,7 @@
 import { jiraStateMaps } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
 import { EXIT_OF_CLASS } from "../../../../../plugin/shared/outbound/failure.ts";
-import { failureExit } from "../../../../../plugin/shared/pickup/failure-exit.ts";
+import { failureExit } from "../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
 import {
@@ -144,11 +144,8 @@ import {
   type ClaimCommandResult,
   claimLockKey,
   withClaimLock,
-} from "../../../../../plugin/shared/pickup/claim-lock.ts";
-import {
-  claimIssue,
-  refusalBeforeWrite,
-} from "../../../../../plugin/shared/pickup/claim.ts";
+} from "../../shared/pickup/claim-lock.ts";
+import { claimIssue, refusalBeforeWrite } from "../../shared/pickup/claim.ts";
 import { launchOf } from "../../../../../plugin/shared/launched-session.ts";
 import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
@@ -158,14 +155,14 @@ import {
   postCommentChecked,
   preflightRefusal,
   withOverrideRecorded,
-} from "../../../../../plugin/shared/pickup/blocker-override.ts";
+} from "../../shared/pickup/blocker-override.ts";
 import {
   CLAIM_VALUED_OPTION,
   type ClaimOptions,
   WORK_BATCH_FLAG,
   normalizeClaimOptions,
   resolveClaimOptions,
-} from "../../../../../plugin/shared/pickup/claim-options.ts";
+} from "../../shared/pickup/claim-options.ts";
 import { getIssue } from "./get_issue.ts";
 import {
   claimPreflightCommand,
@@ -175,8 +172,8 @@ import {
 import {
   type ClaimSettings,
   claimSettingsFromDefaultBranch,
-} from "../../../../../plugin/shared/pickup/claim-settings.ts";
-import { claimWithMarkerFor } from "../../../../../plugin/shared/pickup/claim-token.ts";
+} from "../../shared/pickup/claim-settings.ts";
+import { claimWithMarkerFor } from "../../shared/pickup/claim-token.ts";
 import {
   consumerRoot,
   readOverlay,
@@ -186,9 +183,9 @@ import {
   isPrettyJson,
 } from "../../../../../plugin/shared/json-out.ts";
 import { syncPlanBlocks } from "./lib/plan-blocks.ts";
-import { executionPlanBlock } from "../../../../../plugin/shared/pickup/execution-plan-block.ts";
+import { executionPlanBlock } from "../../shared/pickup/execution-plan-block.ts";
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
-import { startCommand } from "../../../../../plugin/shared/pickup/start-command.ts";
+import { startCommand } from "../../shared/pickup/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
 import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
@@ -196,7 +193,7 @@ import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts
 import {
   closerSentence,
   parsePostMerge,
-} from "../../../../../plugin/shared/pickup/post-merge.ts";
+} from "../../shared/pickup/post-merge.ts";
 import {
   issueKeysOf,
   ANY_KEY_SOURCE,
@@ -204,8 +201,8 @@ import {
 import {
   CANONICAL_STATES,
   type CanonicalState,
-} from "../../../../../plugin/shared/tracker/index.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+} from "../../shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   CLOSED_STATE_TYPES,
   type IssuePatch,

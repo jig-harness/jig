@@ -12,7 +12,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { executionPlanBlock } from "../../../../../plugin/shared/pickup/execution-plan-block.ts";
+import { executionPlanBlock } from "../../shared/pickup/execution-plan-block.ts";
 import {
   DEFAULT_BLOCK,
   eligibleIssues,
@@ -22,7 +22,7 @@ import {
   planContradictions,
   type LiveIssue,
   readExecutionPlan,
-} from "../../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../shared/pickup/execution-plan.ts";
 import { ANY_KEY_SOURCE } from "../../../../../plugin/shared/tracker/keys.ts";
 import { TrackerRequestError } from "../../../../../plugin/shared/tracker/port.ts";
 

@@ -21,11 +21,8 @@
  * The caller opens the database read-only (`READ_ONLY_ENV`), so a read never
  * migrates another clone's rows or reads its state directory in.
  */
-import {
-  cwdHolders,
-  type ProbeRun,
-} from "../../../../../../plugin/shared/process-cwd.ts";
-import { localRunner } from "../../../../../../plugin/shared/orca-workspace/runner.ts";
+import { cwdHolders, type ProbeRun } from "../../../shared/process-cwd.ts";
+import { localRunner } from "../../../shared/orca-workspace/runner.ts";
 import { observedDriverGone } from "./driver-observation.ts";
 import {
   type Claim,

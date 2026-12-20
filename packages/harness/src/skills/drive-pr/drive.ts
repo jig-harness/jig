@@ -218,7 +218,7 @@ import { runMain } from "../../../../../plugin/shared/drive/cli.ts";
 import { span } from "../../../../../plugin/shared/trace.ts";
 import { main } from "./lib/driver/main.ts";
 import { driverRuntime } from "./lib/driver/runtime.ts";
-import { endOwnTab } from "../../../../../plugin/shared/orca-tabs.ts";
+import { endOwnTab } from "../../shared/orca-tabs.ts";
 import { driveExitClosesTab } from "./lib/status/terminal-states.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { ExitError } from "../../../../../plugin/shared/cli.ts";

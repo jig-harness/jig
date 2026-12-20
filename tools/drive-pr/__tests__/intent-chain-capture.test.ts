@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
-import { writePickup } from "../../../plugin/shared/pickup/intent-chain-pickup.ts";
+import { writePickup } from "../../../packages/harness/src/shared/pickup/intent-chain-pickup.ts";
 import {
   type CaptureInput,
   captureIntentChain,

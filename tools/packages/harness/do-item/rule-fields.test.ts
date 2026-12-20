@@ -12,7 +12,7 @@ import {
 import { parsePrPolicy } from "../../../../plugin/shared/drive/pr-policy.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import { determineAgents } from "../../../../packages/harness/src/skills/do-item/determine_agent.ts";
-import { parseAgentRouting } from "../../../../plugin/shared/pickup/agent-routing.ts";
+import { parseAgentRouting } from "../../../../packages/harness/src/shared/pickup/agent-routing.ts";
 import {
   deriveRoute,
   type RouteFacts,
@@ -21,7 +21,7 @@ import { issueSignals } from "../../../../packages/harness/src/skills/do-item/pr
 import {
   parseGuidance,
   resolveGuidance,
-} from "../../../../plugin/shared/pickup/guidance.ts";
+} from "../../../../packages/harness/src/shared/pickup/guidance.ts";
 import { parseRouting } from "../../../../plugin/shared/pickup/routing.ts";
 import { parseWorkTypes } from "../../../../plugin/shared/pickup/work-types.ts";
 

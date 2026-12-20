@@ -5,7 +5,7 @@
 
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
-import { classifyChildState } from "../../../../../plugin/shared/pickup/child-state.ts";
+import { classifyChildState } from "../../shared/pickup/child-state.ts";
 import {
   failingAsError,
   parseArgs,
@@ -20,14 +20,14 @@ import {
   type ReadEntry,
   type ScopeAssessment,
   type StatusEntry,
-} from "../../../../../plugin/shared/pickup/epic-sweep-plan.ts";
-import { epicKeyOf } from "../../../../../plugin/shared/pickup/epic-acceptance.ts";
+} from "../../shared/pickup/epic-sweep-plan.ts";
+import { epicKeyOf } from "../../shared/pickup/epic-acceptance.ts";
 import { closeAccepted, settleFollowups } from "./lib/epic-sweep-accepted.ts";
 import {
   fetchIntegrationHead,
   entriesAt,
   integrationEntries,
-} from "../../../../../plugin/shared/pickup/epic-sweep-branch.ts";
+} from "../../shared/pickup/epic-sweep-branch.ts";
 import {
   listSweepEpics,
   prepareSweepTracker,
@@ -38,10 +38,10 @@ import {
 import {
   epicChildDisposition,
   type ReconcileVocabulary,
-} from "../../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../shared/pickup/epic-child.ts";
 import type { Issue } from "../../../../../plugin/shared/tracker/port.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOf } from "../../../../../plugin/shared/tracker/keys.ts";
 import { statesForType } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 

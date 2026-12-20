@@ -128,7 +128,7 @@ export const FORGE: RecordKind[] = [
   {
     name: "drive-answer",
     medium: "forge",
-    owner: "shared/decisions/answer-record.ts",
+    owner: "harness:shared/decisions/answer-record.ts",
     at: "a comment on the pull request answering one parked item, or on a tracker item answering a pickup's decision",
     markers: ["jig-send-answer"],
     version: 1,
@@ -147,7 +147,7 @@ export const FORGE: RecordKind[] = [
   plain(
     "forge",
     "dispatch-state-label",
-    "shared/pr-labels/write.ts",
+    "harness:shared/pr-labels/write.ts",
     "a state label on the pull request (`jig:driving`, `jig:parked`, …)",
     0,
     "Where a pull request's drive or follow-up stands (`driving`, `parked`, …), written by the drive or the follow-up as it changes, for people and boards to filter by; never read to decide what to start.",
@@ -177,7 +177,7 @@ export const FORGE: RecordKind[] = [
   {
     name: "coderabbit-comment",
     medium: "forge",
-    owner: "shared/drive/bot-confirmation.ts",
+    owner: "harness:shared/drive/bot-confirmation.ts",
     foreign: "CodeRabbit",
     at: "the markers in CodeRabbit's comments",
     markers: [
@@ -219,7 +219,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "do-item-pr-association",
     medium: "tracker",
-    owner: "shared/pickup/linked-pr.ts",
+    owner: "harness:shared/pickup/linked-pr.ts",
     foreign: "the session following the do-item skill",
     at: "the opening comment on an item",
     markers: ["do-item-pr"],
@@ -240,7 +240,7 @@ export const TRACKER: RecordKind[] = [
   plain(
     "tracker",
     "tracker-claim",
-    "shared/pickup/claim.ts",
+    "harness:shared/pickup/claim.ts",
     "the item's assignee and its in-progress state",
     0,
     "A pickup's claim of an item: assigned to the claimant and moved to its in-progress state. A claim refuses an item someone else holds.",
@@ -266,7 +266,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "tracker-blocker-override",
     medium: "tracker",
-    owner: "shared/pickup/blocker-override.ts",
+    owner: "harness:shared/pickup/blocker-override.ts",
     at: "a comment on an item a person started ahead of its open blockers",
     markers: ["jig:blocker-override"],
     version: 0,
@@ -287,7 +287,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "tracker-claim-marker",
     medium: "tracker",
-    owner: "shared/pickup/claim-marker.ts",
+    owner: "harness:shared/pickup/claim-marker.ts",
     at: "a comment on an item a claim started, where `do_item.claim_marker` is set",
     markers: ["jig-claim", "jig-claim-data", "jig-claim-outcome"],
     version: 1,
@@ -298,7 +298,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "tracker-related",
     medium: "tracker",
-    owner: "shared/tracker/github/related-migration.ts",
+    owner: "harness:shared/tracker/github/related-migration.ts",
     at: "a legacy comment on a GitHub issue relating it to another, read until the migration marks it superseded",
     markers: ["jig:related", "jig:related-superseded"],
     version: 0,
@@ -308,7 +308,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "tracker-attachment",
     medium: "tracker",
-    owner: "shared/tracker/github/attachments.ts",
+    owner: "harness:shared/tracker/github/attachments.ts",
     at: "a comment on a GitHub issue holding a file attached to it, the file's text or a link to a hosted copy, where GitHub Issues has no file upload",
     markers: ["jig:attachment"],
     version: 0,
@@ -318,7 +318,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "tracker-blocked",
     medium: "tracker",
-    owner: "shared/pickup/blocked-move.ts",
+    owner: "harness:shared/pickup/blocked-move.ts",
     at: "a comment on an item the drive-ledger projection moved to blocked, naming its pull request, the stop and the state it left",
     markers: ["jig:blocked"],
     version: 0,
@@ -366,7 +366,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-acceptance-verdict",
     medium: "tracker",
-    owner: "shared/epic-closure.ts",
+    owner: "harness:shared/epic-closure.ts",
     foreign: "a person accepting an epic",
     at: "a line in a comment on an epic",
     markers: ["epic-acceptance-verdict"],
@@ -377,7 +377,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-sweep",
     medium: "tracker",
-    owner: "shared/pickup/epic-sweep-plan.ts",
+    owner: "harness:shared/pickup/epic-sweep-plan.ts",
     at: "a comment presenting epic closure proposals to a person",
     markers: ["jig:epic-sweep"],
     version: 0,
@@ -387,7 +387,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-waiver",
     medium: "tracker",
-    owner: "shared/epic-closure.ts",
+    owner: "harness:shared/epic-closure.ts",
     at: "a comment on an epic linking the person's reply",
     markers: ["jig:epic-waiver"],
     version: 0,
@@ -397,7 +397,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-acceptance-meta",
     medium: "tracker",
-    owner: "shared/epic-closure.ts",
+    owner: "harness:shared/epic-closure.ts",
     at: "a comment on an epic paired with the last-line `epic-acceptance-verdict` marker, read from write-verified unedited comments only",
     markers: ["jig-epic-acceptance"],
     version: 1,
@@ -408,7 +408,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-accept-claim",
     medium: "tracker",
-    owner: "shared/epic-closure.ts",
+    owner: "harness:shared/epic-closure.ts",
     at: "a claim comment on an epic per acceptance-pass launch, read from write-verified authors only",
     markers: ["jig-epic-accept-claim"],
     version: 1,
@@ -419,7 +419,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "epic-accept-request",
     medium: "tracker",
-    owner: "shared/epic-closure.ts",
+    owner: "harness:shared/epic-closure.ts",
     at: "a comment on an epic requesting a fresh acceptance pass, read from write-verified authors only",
     markers: ["jig-epic-accept-request"],
     version: 1,

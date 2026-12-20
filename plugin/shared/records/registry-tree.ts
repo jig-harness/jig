@@ -82,7 +82,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "process-worktree-owner",
-    "shared/process-worktree-owner.ts",
+    "harness:shared/process-worktree-owner.ts",
     "<git dir>/jig-process-owner.json",
     1,
     "Which process owns a checkout that the dispatcher of `main`'s release opened; nothing in this release writes it, and collection reads it so a checkout in use is kept.",
@@ -98,7 +98,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "reflection-journal",
-    "shared/reflection/journal.ts",
+    "harness:shared/reflection/journal.ts",
     "<git dir>/jig/reflection-journal.jsonl",
     1,
     "The worktree's journal of findings captured as they happen, before `reflect` sends them to the store; lines are only appended.",

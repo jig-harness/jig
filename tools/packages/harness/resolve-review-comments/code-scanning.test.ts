@@ -14,7 +14,7 @@ import { join } from "node:path";
 import {
   alertNumberOf,
   summarizeAlert,
-} from "../../../../plugin/shared/review-threads/code-scanning.ts";
+} from "../../../../packages/harness/src/shared/review-threads/code-scanning.ts";
 import {
   type Fixture,
   runScript,

@@ -20,7 +20,7 @@ import {
   type ChangeAreaCatalog,
   loadCatalogFile,
 } from "../../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import {
   TrackerRequestError,
   type Tracker,

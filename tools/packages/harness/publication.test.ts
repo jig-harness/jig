@@ -31,9 +31,9 @@ import {
   guardPublications,
   publicationRefusal,
 } from "../../../plugin/shared/outbound/publication.ts";
-import { httpTransport as jiraTransport } from "../../../plugin/shared/tracker/jira/transport.ts";
-import { httpTransport as linearTransport } from "../../../plugin/shared/tracker/linear-transport.ts";
-import { httpTransport as trackerTransport } from "../../../plugin/shared/tracker/github/transport.ts";
+import { httpTransport as jiraTransport } from "../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import { httpTransport as linearTransport } from "../../../packages/harness/src/shared/tracker/linear-transport.ts";
+import { httpTransport as trackerTransport } from "../../../packages/harness/src/shared/tracker/github/transport.ts";
 import { currentMs } from "../../../plugin/shared/time.ts";
 import type { FakeRepository } from "../source-bindings/fake-repository.ts";
 import { seed } from "../source-bindings/github-registry.ts";

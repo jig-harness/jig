@@ -13,7 +13,7 @@ import {
   type OpenPull,
   repoSlug,
   stacking,
-} from "../../../../../../plugin/shared/detect.ts";
+} from "../../../shared/detect.ts";
 import { reviewerProfile } from "../../../../../../plugin/shared/reviewer-profiles.ts";
 import { at } from "./schema.ts";
 

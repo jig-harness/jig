@@ -8,14 +8,14 @@ import {
   providerAccountSpend,
   providerLine,
 } from "../../../../packages/harness/src/budget/provider-accounts.ts";
-import type { MachineAccount } from "../../../../plugin/shared/machine-file/config.ts";
-import { providerIdentity } from "../../../../plugin/shared/machine-file/provider-account.ts";
+import type { MachineAccount } from "../../../../packages/harness/src/shared/machine-file/config.ts";
+import { providerIdentity } from "../../../../packages/harness/src/shared/machine-file/provider-account.ts";
 import { closeDatabase } from "../../../../plugin/shared/records/db.ts";
 import {
   reservePass,
   settlePass,
-} from "../../../../plugin/shared/outbound/provider-budget.ts";
-import { keepUsageReading } from "../../../../plugin/shared/machine-file/usage-windows.ts";
+} from "../../../../packages/harness/src/shared/outbound/provider-budget.ts";
+import { keepUsageReading } from "../../../../packages/harness/src/shared/machine-file/usage-windows.ts";
 import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
 

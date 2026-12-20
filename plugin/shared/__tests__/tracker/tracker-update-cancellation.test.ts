@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { gitHub, issueNode, conn, repoLabels } from "./github-fixtures.ts";
 import { jira, issue as jiraIssue, MEMBER } from "./jira-fixtures.ts";
-import { linearTracker } from "../../tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
 
 it("stops GitHub updates at each prerequisite request", async () => {

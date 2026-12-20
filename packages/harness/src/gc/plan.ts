@@ -29,7 +29,7 @@ import type { CollectionKind, KindName } from "./types.ts";
 import {
   confirmedVerifiedFiles,
   type VerifiedFiles,
-} from "../../../../plugin/shared/gc-verified-files.ts";
+} from "../shared/gc-verified-files.ts";
 
 function finding(
   repository: string,

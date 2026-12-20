@@ -14,8 +14,8 @@ import { prPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import {
   readClaimMarker,
   readClaimOutcome,
-} from "../../../../../../plugin/shared/pickup/claim-marker.ts";
-import { readLinkedPr } from "../../../../../../plugin/shared/pickup/linked-pr.ts";
+} from "../../../shared/pickup/claim-marker.ts";
+import { readLinkedPr } from "../../../shared/pickup/linked-pr.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
   homeRepo,
@@ -23,14 +23,14 @@ import {
   repoFromRemote,
   slug,
 } from "../../../../../../plugin/shared/tracker/github/refs.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../../plugin/shared/tracker/keys.ts";
 import type {
   IssueComment,
   Tracker,
 } from "../../../../../../plugin/shared/tracker/port.ts";
 import { trustedComment } from "./move-record.ts";
-import { forgeReads } from "../../../../../../plugin/shared/pickup/forge-reads.ts";
+import { forgeReads } from "../../../shared/pickup/forge-reads.ts";
 
 /**
  * Why a child counts as started, or why that cannot be told; `null` when

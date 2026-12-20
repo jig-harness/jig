@@ -10,7 +10,7 @@ import {
   admissionTokenCheck,
   fixtureRegistryCheck,
   stateInodeCheck,
-} from "../../../../plugin/shared/fixture-health.ts";
+} from "../shared/fixture-health.ts";
 import { jigHome } from "../record.ts";
 import { gcConfiguration } from "./config.ts";
 import { gcJobSpec } from "./job-spec.ts";

@@ -5,7 +5,7 @@
  * does not have, so each missing one is an error.
  */
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
-import { ghJson, texts } from "../../../../../../plugin/shared/detect.ts";
+import { ghJson, texts } from "../../../shared/detect.ts";
 import { at, type Finding } from "./schema.ts";
 
 type Config = Record<string, unknown>;

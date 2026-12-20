@@ -8,7 +8,7 @@ import {
   checkClosingReport,
   closingReportOf,
   isClosingReport,
-} from "../closing-report.ts";
+} from "../../../packages/harness/src/shared/closing-report.ts";
 import type { ParkedDecision } from "../decisions/park.ts";
 
 const QUESTION = "Should the export keep the old column?";

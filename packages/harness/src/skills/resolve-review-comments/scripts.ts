@@ -16,23 +16,14 @@ export const SCRIPTS: Scripts = {
   "list-scanner-annotations": async () =>
     (await import("./list-scanner-annotations.ts")).main,
   "list-unresolved-threads": async () =>
-    (
-      await import(
-        "../../../../../plugin/shared/review-threads/list-unresolved-threads.ts"
-      )
-    ).executeListUnresolvedThreads,
+    (await import("../../shared/review-threads/list-unresolved-threads.ts"))
+      .executeListUnresolvedThreads,
   "reply-to-thread": async () => (await import("./reply-to-thread.ts")).main,
   "resolve-thread": async () =>
-    (
-      await import(
-        "../../../../../plugin/shared/review-threads/resolve-thread.ts"
-      )
-    ).executeResolveThread,
+    (await import("../../shared/review-threads/resolve-thread.ts"))
+      .executeResolveThread,
   "triage-ladder": async () => (await import("./triage-ladder.ts")).main,
   "unresolve-thread": async () =>
-    (
-      await import(
-        "../../../../../plugin/shared/review-threads/unresolve-thread.ts"
-      )
-    ).executeUnresolveThread,
+    (await import("../../shared/review-threads/unresolve-thread.ts"))
+      .executeUnresolveThread,
 };

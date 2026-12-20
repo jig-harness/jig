@@ -1,7 +1,7 @@
 /** Keep a standing announcement's approval warning aligned with its live lane. */
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
-import { list } from "../../../../../../plugin/shared/records/forge-claims.ts";
+import { list } from "../../../shared/records/forge-claims.ts";
 import { MERGE_READY, OPENER, headMarker } from "./announce.ts";
 import type { Lane } from "./merge-ready.ts";
 import {

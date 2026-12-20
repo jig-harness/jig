@@ -16,8 +16,8 @@ import {
   CODERABBIT_CHAT_MARKER,
   CODERABBIT_CONFIRMATION_MARKER,
   isTransparentFollowUp,
-} from "../../../plugin/shared/drive/bot-confirmation.ts";
-import { qualifyingOutcome } from "../../../plugin/shared/drive/outcome.ts";
+} from "../../../packages/harness/src/shared/drive/bot-confirmation.ts";
+import { qualifyingOutcome } from "../../../packages/harness/src/shared/drive/outcome.ts";
 import {
   BUILTIN_FORMATS,
   jigFormats,
@@ -67,8 +67,8 @@ function readsThroughConfig(
         : []),
     ].join("\n"),
     [
-      `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/bot-confirmation.ts"))};`,
-      `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/outcome.ts"))};`,
+      `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/bot-confirmation.ts"))};`,
+      `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/outcome.ts"))};`,
       "const reads = [",
       '  "<!-- example-chat -->\\n[P1] The authorization guard is still missing",',
       '  "<!-- example-chat -->\\n🟠 **high** · 🏷️ category: correctness",',
@@ -120,8 +120,8 @@ describe("a transparent follow-up", () => {
     "uses the effective bot list for chat acknowledgements (%s)",
     (bots, expected) => {
       const script = [
-        `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/bot-confirmation.ts"))};`,
-        `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/outcome.ts"))};`,
+        `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/bot-confirmation.ts"))};`,
+        `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/outcome.ts"))};`,
         `console.log(JSON.stringify([isTransparentFollowUp({ authorLogin: "coderabbitai[bot]", body: ${JSON.stringify(ACKNOWLEDGEMENT)} }, qualifyingOutcome)]));`,
       ].join("\n");
       expect(
@@ -132,8 +132,8 @@ describe("a transparent follow-up", () => {
 
   test("does not default an invalid bot declaration", () => {
     const script = [
-      `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/bot-confirmation.ts"))};`,
-      `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/outcome.ts"))};`,
+      `import { isTransparentFollowUp } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/bot-confirmation.ts"))};`,
+      `import { qualifyingOutcome } from ${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/shared/drive/outcome.ts"))};`,
       `console.log(JSON.stringify([isTransparentFollowUp({ authorLogin: "coderabbitai[bot]", body: ${JSON.stringify(ACKNOWLEDGEMENT)} }, qualifyingOutcome)]));`,
     ].join("\n");
     expect(

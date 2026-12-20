@@ -3,7 +3,10 @@ import { describe, expect, it } from "bun:test";
 import assert from "node:assert/strict";
 import { queueNodeFields } from "../../linear-queue-selection.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import type { DispatchSource } from "../../tracker/port.ts";
 
 const conn = (

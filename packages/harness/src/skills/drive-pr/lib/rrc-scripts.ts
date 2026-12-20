@@ -19,11 +19,8 @@ export function runResolveThread(
   return runScriptInProcess(
     skillScript("resolve-review-comments", "resolve-thread"),
     async () =>
-      (
-        await import(
-          "../../../../../../plugin/shared/review-threads/resolve-thread.ts"
-        )
-      ).executeResolveThread,
+      (await import("../../../shared/review-threads/resolve-thread.ts"))
+        .executeResolveThread,
     args,
     opts,
   );
@@ -36,11 +33,8 @@ export function runUnresolveThread(
   return runScriptInProcess(
     skillScript("resolve-review-comments", "unresolve-thread"),
     async () =>
-      (
-        await import(
-          "../../../../../../plugin/shared/review-threads/unresolve-thread.ts"
-        )
-      ).executeUnresolveThread,
+      (await import("../../../shared/review-threads/unresolve-thread.ts"))
+        .executeUnresolveThread,
     args,
     opts,
   );
@@ -55,7 +49,7 @@ export function runListUnresolvedThreads(
     async () =>
       (
         await import(
-          "../../../../../../plugin/shared/review-threads/list-unresolved-threads.ts"
+          "../../../shared/review-threads/list-unresolved-threads.ts"
         )
       ).executeListUnresolvedThreads,
     args,

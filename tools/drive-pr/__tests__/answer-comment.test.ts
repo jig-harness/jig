@@ -12,8 +12,8 @@ import { describe, expect, it } from "bun:test";
 import { decodeMarker } from "../../../plugin/shared/records/envelope.ts";
 import { localWriter } from "../../../plugin/shared/records/writer.ts";
 import { BROWSER_HOST } from "../../../plugin/shared/records/writer-shape.ts";
-import { cardAnswerComments } from "../../../plugin/shared/decisions/answer-record.ts";
-import { decisionDigest } from "../../../plugin/shared/decisions/digest.ts";
+import { cardAnswerComments } from "../../../packages/harness/src/shared/decisions/answer-record.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../../plugin/shared/decisions/park.ts";
 import {
   ANSWER_TEXT_MAX,

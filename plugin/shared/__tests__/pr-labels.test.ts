@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { failed, ok, type Outcome } from "../outcome.ts";
-import { parseLabelConfig } from "../pr-labels/config.ts";
+import { parseLabelConfig } from "../../../packages/harness/src/shared/pr-labels/config.ts";
 import {
   DEFAULT_LABELS,
   type LabelConfig,
@@ -19,7 +19,7 @@ import {
   type OwnWriter,
   ownWriteLine,
   writeOwnState,
-} from "../pr-labels/write.ts";
+} from "../../../packages/harness/src/shared/pr-labels/write.ts";
 
 const ON: LabelConfig = { enabled: true, prefix: "jig:", onlyLabeled: false };
 const EXITS = { converged: 0, takenOver: 20 };

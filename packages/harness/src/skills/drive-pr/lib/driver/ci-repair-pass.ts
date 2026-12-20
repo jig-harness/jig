@@ -19,7 +19,7 @@ import { ciRepairPassModel } from "../pass-model.ts";
 import { repairRound } from "./pass-round.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { RepairDispatch } from "./settings.ts";
-import type { ProviderTransportReset } from "../../../../../../../plugin/shared/outbound/provider-transport.ts";
+import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
 import { restartAfterTransportReset } from "./transport-restart.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";

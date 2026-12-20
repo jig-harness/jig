@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import type { ProcessWorktreeOwner } from "../../../../plugin/shared/process-worktree-owner.ts";
+import type { ProcessWorktreeOwner } from "../../../../packages/harness/src/shared/process-worktree-owner.ts";
 import { harnessEnv } from "./harness-env.ts";
 import { gitEnvironment } from "../../../../packages/harness/src/gc/git.ts";
 

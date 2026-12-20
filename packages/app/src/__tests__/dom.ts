@@ -33,8 +33,11 @@ export function useDocument(): void {
   afterEach(() => close());
 }
 
-export async function until(predicate: () => boolean): Promise<void> {
-  const deadline = performance.now() + 500;
+export async function until(
+  predicate: () => boolean,
+  withinMs = 500,
+): Promise<void> {
+  const deadline = performance.now() + withinMs;
   while (!predicate() && performance.now() < deadline) await Bun.sleep(1);
   if (!predicate()) throw new Error("The view did not settle in time");
 }

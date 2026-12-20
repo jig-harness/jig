@@ -497,9 +497,9 @@ async function loadLadder(): Promise<LadderShape> {
   // a drive-pr copy installed without its sibling skill must still run every
   // mode that does not need it. This one does — bands are what the round cut
   // is made of — so its absence is a loud refusal, not a default.
-  let mod: typeof import("../../../../../plugin/shared/review-threads/ladder.ts");
+  let mod: typeof import("../../shared/review-threads/ladder.ts");
   try {
-    mod = await import("../../../../../plugin/shared/review-threads/ladder.ts");
+    mod = await import("../../shared/review-threads/ladder.ts");
   } catch (err) {
     return fail(
       1,

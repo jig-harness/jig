@@ -27,7 +27,7 @@ import {
   currentAutonomy,
 } from "../../../../../plugin/shared/autonomy.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
-import { filedByLine } from "../../../../../plugin/shared/issue-provenance.ts";
+import { filedByLine } from "../../shared/issue-provenance.ts";
 
 const isSkillName = (v: unknown): boolean =>
   typeof v === "string" && /^[a-z][a-z0-9-]*$/.test(v);

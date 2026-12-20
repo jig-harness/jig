@@ -9,7 +9,7 @@ import { swallow } from "../../plugin/shared/errors.ts";
 import {
   DiffError,
   unquote,
-} from "../../plugin/shared/review-lenses/diff-lines.ts";
+} from "../../packages/harness/src/shared/review-lenses/diff-lines.ts";
 
 export { DiffError, unquote };
 

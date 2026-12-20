@@ -3,7 +3,7 @@
  * to load and the policy its routing comes from.
  */
 import { ciRepairPolicySource } from "../../../../../../plugin/shared/ci-repair-policy.ts";
-import { ciRepairSettings } from "../../../../../../plugin/shared/ci-status.ts";
+import { ciRepairSettings } from "../../../shared/ci-status.ts";
 import { configSource } from "../../../../../../plugin/shared/consumer.ts";
 import { DecodeError } from "../../../../../../plugin/shared/guards.ts";
 import {

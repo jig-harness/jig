@@ -31,18 +31,18 @@ import {
   type PrioritiesRecord,
   isOwnReferenceProblem,
   referenceProblems,
-} from "../../../../../plugin/shared/priorities/record.ts";
+} from "../../shared/priorities/record.ts";
 import {
   readLaneWeights,
   weightsFilePath,
-} from "../../../../../plugin/shared/priorities/weights.ts";
+} from "../../shared/priorities/weights.ts";
 import {
   localPrioritiesPath,
   readLocalPriorities,
   repositoryReferenceProblem,
   unknownRepositoryProblem,
   unreadableRepositoryProblem,
-} from "../../../../../plugin/shared/priorities/local.ts";
+} from "../../shared/priorities/local.ts";
 
 const USAGE = [
   "usage: priorities.ts validate [--local] [--file <path>]",

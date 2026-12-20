@@ -51,7 +51,7 @@ import {
   readOverlay,
 } from "../../../../../plugin/shared/consumer.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../plugin/shared/tracker/keys.ts";
 import type {
   PoolIssue,

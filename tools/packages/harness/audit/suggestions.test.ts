@@ -3,7 +3,7 @@
  * a suggestion answering another finding still drafts like any other.
  */
 import { describe, expect, test } from "bun:test";
-import { draftConfig } from "../../../../plugin/shared/detect.ts";
+import { draftConfig } from "../../../../packages/harness/src/shared/detect.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   checkConfig,

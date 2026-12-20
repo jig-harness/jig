@@ -2,35 +2,35 @@
   "plainMachine": [
     [
       "gc-admission",
-      "shared/gc-lock.ts",
+      "harness:shared/gc-lock.ts",
       "~/.local/state/jig/gc-locks/<kind>/writer, reader-<pid>-<id>, {install,scratch}/writer-takeover.<hash>.lock",
       0,
       "Admission between creators, fixture registration publishers, and collectors. A creator's token keeps writers out. The writer file holds new creators back during collection or publication of a new fixture registration."
     ],
     [
       "gc-scratch-owner",
-      "shared/scratch-owner.ts",
+      "harness:shared/scratch-owner.ts",
       "<scratch folder>/.jig-scratch-owner.json",
       1,
       "The process that owns a scratch folder, so the collector removes the folder only once that owner is gone; an owner it cannot verify keeps the folder."
     ],
     [
       "gc-machine-entry",
-      "shared/gc-declaration.ts",
+      "harness:shared/gc-declaration.ts",
       "~/.jig/jig.yaml, its gc section",
       0,
       "What the standalone harness's `jig gc install` was asked to do on this machine: the collector's settings in the user file."
     ],
     [
       "test-fixture-membership",
-      "shared/test-fixture-registry.ts",
+      "harness:shared/test-fixture-registry.ts",
       "~/.local/state/jig/test-fixtures-v1/<tree>/nodes/<node>.json and <node>.claim, scope-<hash>.json and private startup configurations",
       1,
       "The scratch a working tree's test runs created, and the runs it belongs to, so the collector removes it only once its runs are proved finished."
     ],
     [
       "test-fixture-inventory-cursor",
-      "shared/fixture-registry-index.ts",
+      "harness:shared/fixture-registry-index.ts",
       "~/.local/state/jig/test-fixtures-v1.cursor",
       0,
       "The last folder a legacy collector read. The name index reads this once to initialize its collection position."

@@ -30,7 +30,7 @@ import {
   directlyConflicted,
   historyConflicted,
   replayComplete,
-} from "../../../../../../plugin/shared/drive/conflict-evidence.ts";
+} from "../../../shared/drive/conflict-evidence.ts";
 import type { CohortListing, CohortPr } from "./cohort.ts";
 import type { Range } from "./report.ts";
 

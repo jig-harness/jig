@@ -120,14 +120,14 @@ function isTransparentFollowUp(c: LiveComment): boolean {
   );
 }
 
-import { isTransparentFollowUp as isTransparentFollowUpShared } from "../../../../../plugin/shared/drive/bot-confirmation.ts";
+import { isTransparentFollowUp as isTransparentFollowUpShared } from "../../shared/drive/bot-confirmation.ts";
 import {
   fail,
   isDigits,
   runMain,
   short,
 } from "../../../../../plugin/shared/drive/cli.ts";
-import { qualifyingOutcome } from "../../../../../plugin/shared/drive/outcome.ts";
+import { qualifyingOutcome } from "../../shared/drive/outcome.ts";
 import {
   heldThreadMayResolve,
   resolveHeldUnlessAlertOpen,
@@ -142,7 +142,7 @@ import { runDriveState } from "./lib/state/client.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComment,
-} from "../../../../../plugin/shared/trusted-authors.ts";
+} from "../../shared/trusted-authors.ts";
 import { valueAt } from "../../../../../plugin/shared/guards.ts";
 
 function prefixLines(prefix: string, text: string): string {

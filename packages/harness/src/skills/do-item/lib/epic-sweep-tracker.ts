@@ -3,9 +3,9 @@ import {
   EPIC_WAIVER_MARKER,
   hasEpicWaiver,
   newestEpicVerdict,
-} from "../../../../../../plugin/shared/epic-closure.ts";
+} from "../../../shared/epic-closure.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
-import { sweepMarkerOnLastLine } from "../../../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+import { sweepMarkerOnLastLine } from "../../../shared/pickup/epic-sweep-plan.ts";
 import {
   numberKeys,
   teamKeys,

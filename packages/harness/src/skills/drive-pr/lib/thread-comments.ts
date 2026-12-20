@@ -5,7 +5,7 @@ import {
   type RepositoryAuthorTrust,
   readGitHubRepositoryLogin,
   repositoryAuthorTrust,
-} from "../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import {

@@ -10,7 +10,7 @@ import {
 import {
   declaresLabel,
   validateLabels,
-} from "../../../../plugin/shared/taxonomy/validate.ts";
+} from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
 import {
   type Deps,
   main,
