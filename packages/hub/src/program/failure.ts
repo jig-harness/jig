@@ -13,6 +13,7 @@ type Code =
   | "hub-unreachable"
   | "insecure-secret-file"
   | "invalid-private-key"
+  | "private-key-unreadable"
   | "token-write-failed";
 
 const restoreHint =

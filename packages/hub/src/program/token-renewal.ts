@@ -13,7 +13,7 @@ import {
 import {
   clearAlarmFile,
   type FileOps,
-  readRenewalState,
+  loadRenewalState,
   type TokenRenewalState,
   writeAlarmFile,
   writeAtomicPrivateFile,
@@ -35,6 +35,7 @@ const PRINTABLE = /^[\x21-\x7e]{1,4096}$/;
 export type TokenRenewalFailureCode =
   | "insecure-secret-file"
   | "invalid-private-key"
+  | "private-key-unreadable"
   | "app-access-denied"
   | "installation-not-found"
   | "github-rate-limited"
@@ -42,7 +43,8 @@ export type TokenRenewalFailureCode =
   | "github-unreachable"
   | "invalid-reply"
   | "token-already-expired"
-  | "token-write-failed";
+  | "token-write-failed"
+  | "state-write-failed";
 
 export interface TokenRenewalAlarm {
   readonly level: "error";
@@ -55,7 +57,13 @@ export interface TokenRenewalAlarm {
   readonly expired: boolean;
   readonly consecutiveFailures: number;
   readonly at: string;
+  readonly stateCorrupt?: true;
+  readonly stateWriteFailed?: true;
+  readonly alarmFileWriteFailed?: true;
   readonly alarmCommandFailed?: true;
+  readonly alarmCommandExitCode?: number;
+  readonly alarmCommandSignal?: string;
+  readonly alarmCommandError?: string;
 }
 
 export interface TokenRenewalRecovery {
@@ -263,6 +271,7 @@ async function mintOnce(
 ): Promise<MintResult> {
   const url = `${GITHUB_API_ORIGIN}/app/installations/${config.installationId}/access_tokens`;
   let response: Response;
+  let text: string | undefined;
   try {
     response = await fetchFn(url, {
       method: "POST",
@@ -278,15 +287,10 @@ async function mintOnce(
       tls: { rejectUnauthorized: true },
       signal: AbortSignal.timeout(config.requestTimeoutMs),
     } as RequestInit);
-  } catch {
-    return { ok: false, reason: "github-unreachable", transient: true };
-  }
-  if (response.status !== 201) {
-    await response.body?.cancel();
-    return classifyHttpStatus(response);
-  }
-  let text: string | undefined;
-  try {
+    if (response.status !== 201) {
+      await response.body?.cancel();
+      return classifyHttpStatus(response);
+    }
     text = await readBoundedText(response);
   } catch {
     return { ok: false, reason: "github-unreachable", transient: true };
@@ -301,10 +305,17 @@ async function mintOnce(
   return parseTokenReply(text, nowMs());
 }
 
+interface AlarmCommandResult {
+  readonly ok: boolean;
+  readonly exitCode?: number;
+  readonly signal?: string;
+  readonly errorCode?: string;
+}
+
 function defaultRunAlarmCommand(
   command: readonly string[],
   payload: string,
-): { readonly ok: boolean; readonly cause?: unknown } {
+): AlarmCommandResult {
   try {
     const result = Bun.spawnSync([...command], {
       stdin: Buffer.from(payload, "utf8"),
@@ -312,14 +323,27 @@ function defaultRunAlarmCommand(
       stderr: "pipe",
       timeout: ALARM_COMMAND_TIMEOUT_MS,
     });
-    return { ok: result.exitCode === 0 && result.signalCode === null };
+    if (result.exitCode === 0 && result.signalCode === null)
+      return { ok: true };
+    return {
+      ok: false,
+      ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+      ...(result.signalCode === null
+        ? {}
+        : { signal: String(result.signalCode) }),
+    };
   } catch (cause) {
-    return { ok: false, cause };
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    return {
+      ok: false,
+      errorCode: typeof code === "string" ? code : "spawn-error",
+    };
   }
 }
 
 function buildFailureAlarm(
   prior: TokenRenewalState | undefined,
+  stateCorrupt: boolean,
   reason: TokenRenewalFailureCode,
   httpStatus: number | undefined,
   nowMs: number,
@@ -342,6 +366,7 @@ function buildFailureAlarm(
     expired,
     consecutiveFailures,
     at,
+    ...(stateCorrupt ? { stateCorrupt: true } : {}),
   };
   const state: TokenRenewalState = {
     version: 1,
@@ -356,12 +381,26 @@ function buildFailureAlarm(
   return { alarm, state };
 }
 
-function bestEffortWrite(action: () => void): void {
+function tryPersist(
+  action: () => void,
+): { readonly ok: true } | { readonly ok: false; readonly cause: unknown } {
   try {
     action();
-  } catch {
-    // State or alarm file write failures must never suppress alerting.
+    return { ok: true };
+  } catch (cause) {
+    return { ok: false, cause };
   }
+}
+
+function runAlarmHook(
+  config: TokenRenewalConfig,
+  payload: string,
+  deps: TokenRenewalDeps,
+): AlarmCommandResult {
+  if (config.alarmCommand === undefined) return { ok: true };
+  if (deps.runAlarmCommand !== undefined)
+    return { ok: deps.runAlarmCommand(config.alarmCommand, payload) };
+  return defaultRunAlarmCommand(config.alarmCommand, payload);
 }
 
 function dispatchAlarmCommand(
@@ -369,16 +408,25 @@ function dispatchAlarmCommand(
   alarm: TokenRenewalAlarm,
   deps: TokenRenewalDeps,
 ): TokenRenewalAlarm {
-  if (config.alarmCommand === undefined) return alarm;
-  const payload = `${JSON.stringify(alarm)}\n`;
-  const ok = deps.runAlarmCommand
-    ? deps.runAlarmCommand(config.alarmCommand, payload)
-    : defaultRunAlarmCommand(config.alarmCommand, payload).ok;
-  if (ok) return alarm;
-  const updated: TokenRenewalAlarm = { ...alarm, alarmCommandFailed: true };
+  const outcome = runAlarmHook(config, `${JSON.stringify(alarm)}\n`, deps);
+  if (outcome.ok) return alarm;
+  const updated: TokenRenewalAlarm = {
+    ...alarm,
+    alarmCommandFailed: true,
+    ...(outcome.exitCode === undefined
+      ? {}
+      : { alarmCommandExitCode: outcome.exitCode }),
+    ...(outcome.signal === undefined
+      ? {}
+      : { alarmCommandSignal: outcome.signal }),
+    ...(outcome.errorCode === undefined
+      ? {}
+      : { alarmCommandError: outcome.errorCode }),
+  };
   if (config.alarmFile !== undefined) {
     const file = config.alarmFile;
-    bestEffortWrite(() => writeAlarmFile(file, updated));
+    if (!tryPersist(() => writeAlarmFile(file, updated, deps.fileOps)).ok)
+      return { ...updated, alarmFileWriteFailed: true };
   }
   return updated;
 }
@@ -386,23 +434,31 @@ function dispatchAlarmCommand(
 function emitFailureAlarm(
   config: TokenRenewalConfig,
   prior: TokenRenewalState | undefined,
+  stateCorrupt: boolean,
   reason: TokenRenewalFailureCode,
   httpStatus: number | undefined,
   nowMs: number,
   deps: TokenRenewalDeps,
 ): TokenRenewalOutcome {
-  const { alarm: baseAlarm, state } = buildFailureAlarm(
+  const { alarm: initialAlarm, state } = buildFailureAlarm(
     prior,
+    stateCorrupt,
     reason,
     httpStatus,
     nowMs,
   );
-  bestEffortWrite(() => writeRenewalState(config.stateFile, state));
+  const stateSaved = tryPersist(() =>
+    writeRenewalState(config.stateFile, state, deps.fileOps),
+  ).ok;
+  let alarm: TokenRenewalAlarm = stateSaved
+    ? initialAlarm
+    : { ...initialAlarm, stateWriteFailed: true };
   if (config.alarmFile !== undefined) {
     const file = config.alarmFile;
-    bestEffortWrite(() => writeAlarmFile(file, baseAlarm));
+    if (!tryPersist(() => writeAlarmFile(file, alarm, deps.fileOps)).ok)
+      alarm = { ...alarm, alarmFileWriteFailed: true };
   }
-  const alarm = dispatchAlarmCommand(config, baseAlarm, deps);
+  alarm = dispatchAlarmCommand(config, alarm, deps);
   deps.onEvent?.(alarm);
   return { ok: false, alarm };
 }
@@ -415,11 +471,13 @@ function loadPrivateKey(
   try {
     return { ok: true, key: readAppPrivateKey(file) };
   } catch (error) {
-    const reason: TokenRenewalFailureCode =
-      error instanceof Refusal && error.code === "insecure-secret-file"
-        ? "insecure-secret-file"
-        : "invalid-private-key";
-    return { ok: false, reason };
+    if (error instanceof Refusal) {
+      if (error.code === "insecure-secret-file")
+        return { ok: false, reason: "insecure-secret-file" };
+      if (error.code === "private-key-unreadable")
+        return { ok: false, reason: "private-key-unreadable" };
+    }
+    return { ok: false, reason: "invalid-private-key" };
   }
 }
 
@@ -457,20 +515,38 @@ function writeAllTokenFiles(
 function recordRenewalSuccess(
   config: TokenRenewalConfig,
   prior: TokenRenewalState | undefined,
+  stateCorrupt: boolean,
   minted: Extract<MintResult, { readonly ok: true }>,
   nowMs: number,
   deps: TokenRenewalDeps,
 ): TokenRenewalOutcome {
   const at = Temporal.Instant.fromEpochMilliseconds(nowMs).toString();
-  writeRenewalState(config.stateFile, {
+  const nextState: TokenRenewalState = {
     version: 1,
     expiresAt: minted.expiresAt,
     expiresAtMs: minted.expiresAtMs,
     renewedAt: at,
     consecutiveFailures: 0,
     alarmActive: false,
-  });
-  if (config.alarmFile !== undefined) clearAlarmFile(config.alarmFile);
+  };
+  const stateSaved = tryPersist(() =>
+    writeRenewalState(config.stateFile, nextState, deps.fileOps),
+  ).ok;
+  const alarmCleared =
+    config.alarmFile === undefined ||
+    tryPersist(() => clearAlarmFile(config.alarmFile as string, deps.fileOps))
+      .ok;
+  if (!stateSaved || !alarmCleared) {
+    return emitFailureAlarm(
+      config,
+      nextState,
+      stateCorrupt,
+      "state-write-failed",
+      undefined,
+      nowMs,
+      deps,
+    );
+  }
 
   const recovered = prior?.alarmActive === true;
   let recovery: TokenRenewalRecovery | undefined;
@@ -507,13 +583,16 @@ export async function renewGithubInstallationToken(
   const sleep =
     deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const prior = readRenewalState(config.stateFile);
+  const loadedState = loadRenewalState(config.stateFile);
+  const prior = loadedState.kind === "ok" ? loadedState.state : undefined;
+  const stateCorrupt = loadedState.kind === "corrupt";
 
   const loaded = loadPrivateKey(config.privateKeyFile);
   if (!loaded.ok)
     return emitFailureAlarm(
       config,
       prior,
+      stateCorrupt,
       loaded.reason,
       undefined,
       nowMs(),
@@ -526,6 +605,7 @@ export async function renewGithubInstallationToken(
     return emitFailureAlarm(
       config,
       prior,
+      stateCorrupt,
       minted.reason,
       minted.httpStatus,
       nowMs(),
@@ -536,11 +616,19 @@ export async function renewGithubInstallationToken(
     return emitFailureAlarm(
       config,
       prior,
+      stateCorrupt,
       "token-write-failed",
       undefined,
       nowMs(),
       deps,
     );
 
-  return recordRenewalSuccess(config, prior, minted, nowMs(), deps);
+  return recordRenewalSuccess(
+    config,
+    prior,
+    stateCorrupt,
+    minted,
+    nowMs(),
+    deps,
+  );
 }

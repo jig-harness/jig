@@ -28,7 +28,12 @@ export interface FileOps {
   readonly openSync: (path: string, flags: number, mode?: number) => number;
   readonly fchmodSync: (fd: number, mode: number) => void;
   readonly fchownSync: (fd: number, uid: number, gid: number) => void;
-  readonly writeSync: typeof writeSync;
+  readonly writeSync: (
+    fd: number,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+  ) => number;
   readonly fsyncSync: (fd: number) => void;
   readonly closeSync: (fd: number) => void;
   readonly renameSync: (oldPath: string, newPath: string) => void;
@@ -69,19 +74,31 @@ function writeAll(ops: FileOps, fd: number, bytes: Uint8Array): void {
   }
 }
 
+const UNSUPPORTED_DIR_FSYNC = new Set([
+  "EINVAL",
+  "EROFS",
+  "EBADF",
+  "EPERM",
+  "EOPNOTSUPP",
+  "EISDIR",
+  "ENOSYS",
+]);
+
 function syncDirectory(ops: FileOps, directory: string): void {
   let fd: number | undefined;
   try {
     fd = ops.openSync(directory, constants.O_RDONLY);
     ops.fsyncSync(fd);
-  } catch {
-    // Some filesystems do not allow fsync on a directory descriptor.
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== undefined && UNSUPPORTED_DIR_FSYNC.has(code)) return;
+    throw error;
   } finally {
     if (fd !== undefined) {
       try {
         ops.closeSync(fd);
       } catch {
-        // Best-effort close.
+        // Best-effort close on an already-synced directory descriptor.
       }
     }
   }
@@ -107,7 +124,6 @@ export function writeAtomicPrivateFile(
   options: { readonly owner?: TokenOwner; readonly ops?: FileOps } = {},
 ): void {
   const ops = options.ops ?? defaultFileOps();
-  assertNotDirectory(ops, targetPath);
   const directory = dirname(targetPath);
   const tempPath = join(
     directory,
@@ -116,6 +132,7 @@ export function writeAtomicPrivateFile(
   let fd: number | undefined;
   let renamed = false;
   try {
+    assertNotDirectory(ops, targetPath);
     fd = ops.openSync(tempPath, CREATE_FLAGS, PRIVATE_MODE);
     ops.fchmodSync(fd, PRIVATE_MODE);
     writeAll(ops, fd, Buffer.from(content, "utf8"));
@@ -127,7 +144,7 @@ export function writeAtomicPrivateFile(
     ops.renameSync(tempPath, targetPath);
     renamed = true;
     syncDirectory(ops, directory);
-  } catch {
+  } catch (cause) {
     if (fd !== undefined) {
       try {
         ops.closeSync(fd);
@@ -142,7 +159,8 @@ export function writeAtomicPrivateFile(
         // Best-effort cleanup of temp file.
       }
     }
-    throw new Refusal("token-write-failed");
+    if (cause instanceof Refusal) throw cause;
+    throw new Refusal("token-write-failed", cause);
   }
 }
 
@@ -198,6 +216,7 @@ function parseRenewalState(parsed: unknown): TokenRenewalState | undefined {
   if (
     expiresAt === undefined ||
     expiresAtMs === undefined ||
+    (expiresAt === null) !== (expiresAtMs === null) ||
     renewedAt === undefined ||
     consecutiveFailures === undefined
   )
@@ -213,35 +232,62 @@ function parseRenewalState(parsed: unknown): TokenRenewalState | undefined {
   };
 }
 
-function loadStateJson(
-  file: string,
-):
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly cause: unknown } {
+export type StateReadResult =
+  | { readonly kind: "ok"; readonly state: TokenRenewalState }
+  | { readonly kind: "missing" }
+  | { readonly kind: "corrupt"; readonly cause?: unknown };
+
+/** Read the renewer's last recorded non-secret token metadata, distinguishing
+ * first-run absence (`missing`) from an unreadable or corrupt state file. */
+export function loadRenewalState(file: string): StateReadResult {
+  let text: string;
   try {
-    return { ok: true, value: JSON.parse(readFileSync(file, "utf8")) };
+    text = readFileSync(file, "utf8");
   } catch (cause) {
-    return { ok: false, cause };
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    return code === "ENOENT" ? { kind: "missing" } : { kind: "corrupt", cause };
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (cause) {
+    return { kind: "corrupt", cause };
+  }
+  const state = parseRenewalState(parsed);
+  return state === undefined ? { kind: "corrupt" } : { kind: "ok", state };
 }
 
 /** Read the renewer's last recorded non-secret token metadata, if valid. */
 export function readRenewalState(file: string): TokenRenewalState | undefined {
-  const loaded = loadStateJson(file);
-  return loaded.ok ? parseRenewalState(loaded.value) : undefined;
+  const loaded = loadRenewalState(file);
+  return loaded.kind === "ok" ? loaded.state : undefined;
 }
 
 export function writeRenewalState(
   file: string,
   state: TokenRenewalState,
+  ops?: FileOps,
 ): void {
-  writeAtomicPrivateFile(file, `${JSON.stringify(state)}\n`);
+  writeAtomicPrivateFile(
+    file,
+    `${JSON.stringify(state)}\n`,
+    ops === undefined ? {} : { ops },
+  );
 }
 
-export function writeAlarmFile(file: string, alarm: TokenRenewalAlarm): void {
-  writeAtomicPrivateFile(file, `${JSON.stringify(alarm)}\n`);
+export function writeAlarmFile(
+  file: string,
+  alarm: TokenRenewalAlarm,
+  ops?: FileOps,
+): void {
+  writeAtomicPrivateFile(
+    file,
+    `${JSON.stringify(alarm)}\n`,
+    ops === undefined ? {} : { ops },
+  );
 }
 
-export function clearAlarmFile(file: string): void {
-  rmSync(file, { force: true });
+export function clearAlarmFile(file: string, ops?: FileOps): void {
+  const remove = ops?.rmSync ?? rmSync;
+  remove(file, { force: true });
 }

@@ -491,15 +491,16 @@ separate operator account (`jig-hub-renewer`) every **15 minutes** (well inside
 the hour) to mint a fresh installation token and atomically replace both
 `registryTokenFile` and `github.tokenFile`.
 
-`renew-github-token` signs an RS256
+`renew-github-token` signs an `RS256`
 [JSON Web Token (JWT)](../../GLOSSARY.md#jwt) with the App's private key, calls
 `https://api.github.com/app/installations/<installationId>/access_tokens` with
-redirects disabled and verified TLS, writes each target file to a sibling
-temporary file (`O_CREAT | O_EXCL | O_NOFOLLOW`), enforces mode `0600`, flushes
-it to disk, changes ownership to `tokenOwner` on the open descriptor, and swaps
-it into place with `rename`. Readers never observe a partial, empty or
-loose-mode file, and the running Hub picks up the new token on its next request
-without a restart.
+redirects disabled and verified
+[Transport Layer Security (TLS)](../../GLOSSARY.md#tls), writes each target
+file to a sibling temporary file (`O_CREAT | O_EXCL | O_NOFOLLOW`), enforces
+mode `0600`, flushes it to disk, changes ownership to `tokenOwner` on the open
+descriptor, and swaps it into place with `rename`. Readers never observe a
+partial, empty or loose-mode file, and the running Hub picks up the new token
+on its next request without a restart.
 
 #### 1. Prepare accounts, directory and renewal configuration
 
@@ -507,24 +508,25 @@ Run the steps below as `root` on the Hub host (outside the Hub's `jig-hub`
 account):
 
 ```sh
-useradd --system --no-create-home --shell /usr/sbin/nologin jig-hub-renewer
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin jig-hub-renewer
 install -d -m 0700 -o jig-hub-renewer -g jig-hub-renewer /etc/jig-hub-renewer /var/lib/jig-hub-renewer
-install -d -m 0750 -o jig-hub-renewer -g jig-hub /run/jig-hub/tokens
+install -d -m 0750 -o jig-hub-renewer -g jig-hub /run/jig-hub-tokens
 ```
 
-Persist `/run/jig-hub/tokens` across reboots with
+Persist `/run/jig-hub-tokens` across reboots with
 `/etc/tmpfiles.d/jig-hub-tokens.conf`:
 
 ```text
-d /run/jig-hub/tokens 0750 jig-hub-renewer jig-hub -
+d /run/jig-hub-tokens 0750 jig-hub-renewer jig-hub -
 ```
 
 Place the GitHub App's private key in Privacy-Enhanced Mail format at
 `/etc/jig-hub-renewer/app-private-key.pem`, owned by `jig-hub-renewer`, mode
-`0400` (unreadable by `jig-hub`). Look up `jig-hub`'s numeric user and group
-identifiers with `id -u jig-hub` and `id -g jig-hub`, and save
-`/etc/jig-hub-renewer/github-token.json` (mode `0600`, owned by
-`jig-hub-renewer`):
+`0400` (unreadable by `jig-hub`; `renew-github-token` refuses symlinks and any
+group or other permission bits even under `ProtectSystem=strict`). Look up
+`jig-hub`'s numeric user and group identifiers with `id -u jig-hub` and
+`id -g jig-hub`, and save `/etc/jig-hub-renewer/github-token.json` (mode
+`0600`, owned by `jig-hub-renewer`):
 
 ```json
 {
@@ -532,24 +534,26 @@ identifiers with `id -u jig-hub` and `id -g jig-hub`, and save
   "installationId": "<numeric installation ID>",
   "privateKeyFile": "/etc/jig-hub-renewer/app-private-key.pem",
   "tokenFiles": [
-    "/run/jig-hub/tokens/hub-registry-token",
-    "/run/jig-hub/tokens/github-read-token"
+    "/run/jig-hub-tokens/hub-registry-token",
+    "/run/jig-hub-tokens/github-read-token"
   ],
   "tokenOwner": { "uid": 1001, "gid": 1001 },
   "stateFile": "/var/lib/jig-hub-renewer/github-token-state.json",
-  "alarmFile": "/var/lib/jig-hub-renewer/github-token-alarm.json",
-  "alarmCommand": ["/usr/local/bin/jig-hub-page-operator"]
+  "alarmFile": "/var/lib/jig-hub-renewer/github-token-alarm.json"
 }
 ```
 
 - Point `sources.registryTokenFile` and `sources.github.tokenFile` in `hub.json`
-  at the same two paths in `/run/jig-hub/tokens/`.
-- `alarmCommand` is optional; when set, its first element must be an absolute
-  path and receives the alarm JSON on standard input with a 10-second timeout.
+  at the same two paths in `/run/jig-hub-tokens/`.
+- Under systemd, page through `OnFailure=jig-hub-github-token-alarm.service`
+  below and leave `alarmCommand` unset so each failure pages once. On hosts
+  without systemd, set `"alarmCommand": ["/usr/local/bin/jig-hub-page-operator"]`
+  instead; the executable receives the alarm JSON on standard input with no
+  arguments and a 10-second timeout.
 - Optional `repositories` and `permissions` fields narrow the minted token; only
   `"read"` values are accepted under `permissions`.
 - Keep `/etc/jig-hub-renewer` and `/var/lib/jig-hub-renewer` unreadable by
-  `jig-hub`, and keep `/run/jig-hub/tokens` unwritable by `jig-hub`.
+  `jig-hub`, and keep `/run/jig-hub-tokens` unwritable by `jig-hub`.
 
 #### 2. Install the 15-minute host timer and failure alarm
 
@@ -560,6 +564,7 @@ Create `/etc/systemd/system/jig-hub-github-token.service`:
 Description=Renew Jig Hub GitHub App installation token
 After=network-online.target
 Wants=network-online.target
+Before=jig-hub.service
 OnFailure=jig-hub-github-token-alarm.service
 
 [Service]
@@ -571,9 +576,14 @@ CapabilityBoundingSet=CAP_CHOWN
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/run/jig-hub/tokens /var/lib/jig-hub-renewer
+ReadWritePaths=/run/jig-hub-tokens /var/lib/jig-hub-renewer
 ExecStart=/usr/local/bin/bun --no-env-file --no-install /srv/hub/main.js renew-github-token /etc/jig-hub-renewer/github-token.json
 ```
+
+In the Hub's own systemd unit (`jig-hub.service`), add
+`Wants=jig-hub-github-token.service` and `After=jig-hub-github-token.service`
+so a host reboot populates `/run/jig-hub-tokens` before `main.js start` reads
+both token files.
 
 Create `/etc/systemd/system/jig-hub-github-token.timer`:
 
@@ -582,14 +592,17 @@ Create `/etc/systemd/system/jig-hub-github-token.timer`:
 Description=Renew Jig Hub GitHub App installation token every 15 minutes
 
 [Timer]
-OnBootSec=1min
-OnUnitActiveSec=15min
+OnCalendar=*:0/15
 AccuracySec=1min
 Persistent=true
 
 [Install]
 WantedBy=timers.target
 ```
+
+Using `OnCalendar=*:0/15` (rather than `OnUnitActiveSec=`) keeps the timer
+firing every 15 minutes even after a failed `oneshot` run, so renewals
+automatically recover once GitHub or App access returns.
 
 Create `/etc/systemd/system/jig-hub-github-token-alarm.service` to forward the
 recorded alarm when the renewal unit fails:
@@ -602,15 +615,23 @@ Description=Forward Jig Hub GitHub token renewal alarm
 Type=oneshot
 User=jig-hub-renewer
 Group=jig-hub-renewer
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
 ExecStart=/usr/local/bin/jig-hub-page-operator /var/lib/jig-hub-renewer/github-token-alarm.json
 ```
+
+Write `/usr/local/bin/jig-hub-page-operator` so it still pages if
+`github-token-alarm.json` is missing or unreadable (for example, if a syntax
+error in `github-token.json` stopped the renewer before it could write the
+alarm file).
 
 Reload and run the first renewal before starting the Hub:
 
 ```sh
 systemctl daemon-reload
 systemctl start jig-hub-github-token.service
-stat -c '%a %U:%G %n' /run/jig-hub/tokens/hub-registry-token /run/jig-hub/tokens/github-read-token
+stat -c '%a %U:%G %n' /run/jig-hub-tokens/hub-registry-token /run/jig-hub-tokens/github-read-token
 systemctl enable --now jig-hub-github-token.timer
 ```
 
@@ -621,9 +642,9 @@ Expect mode `600` and `jig-hub:jig-hub` on both files and no secret values in
 
 - **No-restart check:** record the running Hub's process identifier, trigger
   `systemctl start jig-hub-github-token.service`, confirm both files have newer
-  modification times and inodes (`stat -c '%i %y %n' ...`), confirm the Hub's
-  process identifier is unchanged, and verify the next webhook delivery or
-  source read succeeds.
+  modification times and inodes (`stat -c '%i %y %n' /run/jig-hub-tokens/hub-registry-token /run/jig-hub-tokens/github-read-token`),
+  confirm the Hub's process identifier is unchanged, and verify the next
+  webhook delivery or source read succeeds.
 - **Alarm contract:** on any failed renewal (after one retry for transient
   server or network faults), `renew-github-token` preserves the existing token
   files, keeps the current token's end time in `stateFile`, writes the alarm to
@@ -636,18 +657,19 @@ Expect mode `600` and `jig-hub:jig-hub` on both files and no secret values in
   minutes before the current token ends. The next successful renewal clears
   `alarmFile` and logs `hub.github-token-renewal-recovered`.
 - **Alarm drill (App access removed):** temporarily suspend the App installation
-  on GitHub (or point a scratch renewal configuration at a removed installation
-  after one initial renewal) and run
-  `systemctl start jig-hub-github-token.service`. Confirm the unit exits `1`,
-  `journalctl -u jig-hub-github-token.service` and
+  on GitHub and run `systemctl start jig-hub-github-token.service`. Confirm the
+  unit exits `1`, `journalctl -u jig-hub-github-token.service` and
   `/var/lib/jig-hub-renewer/github-token-alarm.json` report
   `"alarm":"github-installation-token-renewal-failed"` with
   `"reason":"app-access-denied"` (or `"installation-not-found"`),
   `"expired":false`, and `"currentTokenEndsAt"` matching the active token's end
-  time, and that `jig-hub-github-token-alarm.service` (or `alarmCommand`) fired.
-  Restore the App's access, run `systemctl start jig-hub-github-token.service`
-  again, and confirm `hub.github-token-renewal-recovered` and removal of
-  `github-token-alarm.json`.
+  time, and that `jig-hub-github-token-alarm.service` fired. Restore the App's
+  access, run `systemctl start jig-hub-github-token.service` again, and confirm
+  `hub.github-token-renewal-recovered` and removal of `github-token-alarm.json`.
+  To rehearse without touching the live installation, copy `github-token.json`
+  to a scratch file pointing at temporary token, state and alarm paths, run one
+  initial renewal, switch `installationId` to a removed installation, and invoke
+  `sudo -u jig-hub-renewer /usr/local/bin/bun --no-env-file --no-install /srv/hub/main.js renew-github-token /etc/jig-hub-renewer/drill-token.json`.
 
 ### Receiving webhooks
 

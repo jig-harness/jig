@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,35 +206,116 @@ describe("atomic token file writes", () => {
     ).toEqual([]);
   });
 
-  test("concurrent readers never observe a partial, empty or loose-mode file across rapid renewals", async () => {
+  test("a reader sees the complete prior token mid-write and across real concurrent-process renewals", async () => {
     const ws = workspace();
     const tokenA = `ghs_${"A".repeat(200)}`;
     const tokenB = `ghs_${"B".repeat(200)}`;
     writeAtomicPrivateFile(ws.registryTokenFile, `${tokenA}\n`);
     writeAtomicPrivateFile(ws.githubTokenFile, `${tokenA}\n`);
 
-    let stop = false;
-    let reads = 0;
-    const reader = (async () => {
-      while (!stop) {
-        for (const file of [ws.registryTokenFile, ws.githubTokenFile]) {
-          const value = readToken(file);
-          expect(value === tokenA || value === tokenB).toBe(true);
+    // 1. Deterministic mid-write check: before renameSync, the target file
+    // still holds the full previous token with mode 0600; after renameSync,
+    // it holds the full new token.
+    const baseOps = defaultFileOps();
+    let midWriteChecks = 0;
+    let renamed = false;
+    const observingOps = {
+      ...baseOps,
+      writeSync(
+        fd: number,
+        buffer: Uint8Array,
+        offset: number,
+        length: number,
+      ) {
+        const result = baseOps.writeSync(fd, buffer, offset, length);
+        expect(readToken(ws.registryTokenFile)).toBe(tokenA);
+        expect(statSync(ws.registryTokenFile).mode & 0o777).toBe(0o600);
+        midWriteChecks += 1;
+        return result;
+      },
+      fsyncSync(fd: number) {
+        baseOps.fsyncSync(fd);
+        expect(readToken(ws.registryTokenFile)).toBe(renamed ? tokenB : tokenA);
+        midWriteChecks += 1;
+      },
+      renameSync(from: string, to: string) {
+        expect(readToken(ws.registryTokenFile)).toBe(tokenA);
+        baseOps.renameSync(from, to);
+        renamed = true;
+      },
+    };
+    writeAtomicPrivateFile(ws.registryTokenFile, `${tokenB}\n`, {
+      ops: observingOps,
+    });
+    expect(midWriteChecks).toBeGreaterThanOrEqual(2);
+    expect(readToken(ws.registryTokenFile)).toBe(tokenB);
+
+    // 2. Real OS-level concurrency: a separate child process reads both files
+    // continuously while this process performs rapid atomic replacements.
+    const readyFile = join(ws.dir, "ready");
+    const stopFile = join(ws.dir, "stop");
+    const readerScript = `
+      import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+      const [readyFile, stopFile, f1, f2, tokenA, tokenB] = process.argv.slice(2);
+      let reads = 0;
+      writeFileSync(readyFile, "ready");
+      while (!existsSync(stopFile) || reads < 10) {
+        for (const file of [f1, f2]) {
+          const mode = statSync(file).mode & 0o777;
+          if (mode !== 0o600) {
+            console.error("BAD_MODE:" + mode.toString(8));
+            process.exitCode = 2;
+            break;
+          }
+          const value = readFileSync(file, "utf8").trim();
+          if (value !== tokenA && value !== tokenB) {
+            console.error("PARTIAL:" + value.length);
+            process.exitCode = 3;
+            break;
+          }
           reads += 1;
         }
-        await Bun.sleep(0);
+        if (process.exitCode) break;
       }
-    })();
-
-    for (let i = 0; i < 60; i += 1) {
-      const next = i % 2 === 0 ? tokenB : tokenA;
-      writeAtomicPrivateFile(ws.registryTokenFile, `${next}\n`);
-      writeAtomicPrivateFile(ws.githubTokenFile, `${next}\n`);
-      await Bun.sleep(0);
+      console.log(String(reads));
+    `;
+    const readerFile = join(ws.dir, "reader.ts");
+    writeFileSync(readerFile, readerScript);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-install",
+        "--no-env-file",
+        readerFile,
+        readyFile,
+        stopFile,
+        ws.registryTokenFile,
+        ws.githubTokenFile,
+        tokenA,
+        tokenB,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    try {
+      const deadline = performance.now() + 5_000;
+      while (!existsSync(readyFile) && performance.now() < deadline)
+        await Bun.sleep(5);
+      expect(existsSync(readyFile)).toBe(true);
+      for (let i = 0; i < 80; i += 1) {
+        const next = i % 2 === 0 ? tokenA : tokenB;
+        writeAtomicPrivateFile(ws.registryTokenFile, `${next}\n`);
+        writeAtomicPrivateFile(ws.githubTokenFile, `${next}\n`);
+      }
+    } finally {
+      writeFileSync(stopFile, "done");
     }
-    stop = true;
-    await reader;
-    expect(reads).toBeGreaterThan(0);
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      child.stdout.text(),
+      child.stderr.text(),
+    ]);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(Number(stdout.trim())).toBeGreaterThanOrEqual(10);
   });
 });
 
@@ -530,5 +612,55 @@ describe("renewal lifecycle and App-access-removed alarm drill", () => {
     expect(badKey.ok).toBe(false);
     if (badKey.ok) throw new Error("expected invalid-private-key");
     expect(badKey.alarm.reason).toBe("invalid-private-key");
+
+    // Symlinked private key is refused as insecure-secret-file; missing key as private-key-unreadable.
+    const symlinkKey = join(ws.dir, "key-link.pem");
+    symlinkSync(ws.privateKeyFile, symlinkKey);
+    const linkResult = await renewGithubInstallationToken(
+      { ...ws.config, privateKeyFile: symlinkKey },
+      {
+        fetch: async () => {
+          throw new Error("should not call GitHub");
+        },
+        nowMs: () => t0 + 900_000,
+      },
+    );
+    expect(linkResult.ok).toBe(false);
+    if (linkResult.ok) throw new Error("expected symlink refusal");
+    expect(linkResult.alarm.reason).toBe("insecure-secret-file");
+
+    const missingResult = await renewGithubInstallationToken(
+      { ...ws.config, privateKeyFile: join(ws.dir, "absent.pem") },
+      {
+        fetch: async () => {
+          throw new Error("should not call GitHub");
+        },
+        nowMs: () => t0 + 900_000,
+      },
+    );
+    expect(missingResult.ok).toBe(false);
+    if (missingResult.ok) throw new Error("expected missing key refusal");
+    expect(missingResult.alarm.reason).toBe("private-key-unreadable");
+
+    // Corrupt state file surfaces stateCorrupt on alarm, and a failing real alarmCommand records its exit code.
+    writeFileSync(ws.stateFile, "{corrupt", { mode: 0o600 });
+    const corruptAndExit = await renewGithubInstallationToken(
+      {
+        ...ws.config,
+        privateKeyFile: join(ws.dir, "absent.pem"),
+        alarmCommand: [process.execPath, "-e", "process.exitCode = 7"],
+      },
+      {
+        fetch: async () => {
+          throw new Error("should not call GitHub");
+        },
+        nowMs: () => t0 + 900_000,
+      },
+    );
+    expect(corruptAndExit.ok).toBe(false);
+    if (corruptAndExit.ok) throw new Error("expected failure");
+    expect(corruptAndExit.alarm.stateCorrupt).toBe(true);
+    expect(corruptAndExit.alarm.alarmCommandFailed).toBe(true);
+    expect(corruptAndExit.alarm.alarmCommandExitCode).toBe(7);
   });
 });

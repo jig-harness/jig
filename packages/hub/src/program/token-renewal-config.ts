@@ -2,11 +2,16 @@
 // installation token renewer. Keeps the App's private key outside the Hub's
 // configuration and service account, and refuses any write-scoped permission.
 import { createPrivateKey, type KeyObject } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
-import { ConfigurationError, exact, path } from "./fields.ts";
 import { Refusal } from "./failure.ts";
-import { readSecretFile } from "./secret-file.ts";
+import { ConfigurationError, exact, path } from "./fields.ts";
 
 const APP_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const INSTALLATION_ID = /^[1-9]\d{0,19}$/;
@@ -192,9 +197,37 @@ export function readTokenRenewalConfig(file: string): TokenRenewalConfig {
   };
 }
 
+const PRIVATE_KEY_OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+
+/** Read the App's private key file without allowing read-only mount exemptions
+ * (such as systemd's ProtectSystem=strict) to bypass owner or mode checks. */
+function readPrivateKeyBytes(file: string): string {
+  let fd: number;
+  try {
+    fd = openSync(file, PRIVATE_KEY_OPEN_FLAGS);
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ELOOP")
+      throw new Refusal("insecure-secret-file", cause, file);
+    throw new Refusal("private-key-unreadable", cause, file);
+  }
+  try {
+    const stat = fstatSync(fd);
+    const account = process.getuid?.() ?? stat.uid;
+    if (!stat.isFile() || stat.uid !== account || (stat.mode & 0o077) !== 0)
+      throw new Refusal("insecure-secret-file", undefined, file);
+    return readFileSync(fd, "utf8");
+  } catch (cause) {
+    if (cause instanceof Refusal) throw cause;
+    throw new Refusal("private-key-unreadable", cause, file);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Read and verify the GitHub App's RSA private key from a private file. */
 export function readAppPrivateKey(file: string): KeyObject {
-  const pem = readSecretFile(file);
+  const pem = readPrivateKeyBytes(file);
   try {
     const key = createPrivateKey(pem);
     if (key.asymmetricKeyType !== "rsa")
