@@ -61,6 +61,7 @@ export {
 export {
   createInventoryScanner,
   type EnumeratedScan,
+  settleScan,
   type InventoryScanOptions,
   type ScanRequest,
   type ScanResult,

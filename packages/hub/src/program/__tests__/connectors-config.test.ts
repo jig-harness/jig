@@ -122,9 +122,8 @@ describe("the grant of a connector", () => {
     live?: boolean;
   }) => {
     const stored = { ...enrollment, ...change.enrollment } as StoredEnrollment;
-    const { read, active } = connectorGrants(
+    const read = connectorGrants(
       {
-        enrollments: () => [stored],
         findCredential: () =>
           ({
             live: change.live ?? true,
@@ -139,23 +138,19 @@ describe("the grant of a connector", () => {
       },
       [gadgets],
     );
-    return {
-      active,
-      read: (incarnation = "boot") =>
-        read({
-          kind: "host",
-          audience: "integration",
-          credentialId: "credential",
-          incarnation,
-          instanceId: "hub",
-          recoveryEpoch: 1,
-        } as Parameters<typeof read>[0]),
-    };
+    return (incarnation = "boot") =>
+      read({
+        kind: "host",
+        audience: "integration",
+        credentialId: "credential",
+        incarnation,
+        instanceId: "hub",
+        recoveryEpoch: 1,
+      } as Parameters<typeof read>[0]);
   };
 
   test("pins each configured repository under its present name only", () => {
-    const { read, active } = open({});
-    expect(read()).toEqual({
+    expect(open({})()).toEqual({
       hostId: "host",
       revision: 4,
       expiresAtMs: 900,
@@ -169,18 +164,15 @@ describe("the grant of a connector", () => {
         binding("sample/unknown"),
       ],
     });
-    expect(active()).toMatchObject([{ hostId: "host", expiresAtMs: 1_000 }]);
   });
 
   test("ends with the credential, the enrollment and the process", () => {
-    expect(open({}).read("earlier-boot")).toBeUndefined();
+    expect(open({})("earlier-boot")).toBeUndefined();
     for (const change of [
       { live: false },
       { credential: { revokedAtMs: 1 } },
       { enrollment: { role: "dispatcher" } },
     ])
-      expect(open(change).read()).toBeUndefined();
-    for (const ended of [{ status: "revoked" }, { role: "dispatcher" }])
-      expect(open({ enrollment: ended }).active()).toEqual([]);
+      expect(open(change)()).toBeUndefined();
   });
 });

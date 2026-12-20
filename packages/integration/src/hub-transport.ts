@@ -5,10 +5,14 @@ import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { readEnrollmentFile } from "@jig/protocol/enrollment-file";
 import { createHubClient, type HostClock } from "@jig/protocol/hub-client";
 import type { IntakeTransport } from "./intake.ts";
+import type { PollTarget } from "./pages.ts";
 
 export interface HubTransportOptions {
   /** The file the enrollment commands wrote when this host joined. */
   readonly enrollmentFile: string;
+  /** The Hub and the host that the poll's checkpoint belongs to. Nothing is
+   * sent with the enrollment of another. */
+  readonly target: Pick<PollTarget, "hubInstanceId" | "credentialId">;
   readonly now?: () => number;
 }
 
@@ -22,6 +26,7 @@ const notEnrolled = (reason: string) =>
  */
 export function createHubTransport({
   enrollmentFile,
+  target,
   now = () => Temporal.Now.instant().epochMilliseconds,
 }: HubTransportOptions): IntakeTransport {
   const clock: Pick<HostClock, "now"> = { now };
@@ -32,6 +37,11 @@ export function createHubTransport({
     if (enrollment.role !== "integration")
       throw notEnrolled("This host did not join as an integration");
     if (enrollment.leaving) throw notEnrolled("This host asked to leave");
+    if (
+      enrollment.instanceId !== target.hubInstanceId ||
+      enrollment.hostId !== target.credentialId
+    )
+      throw notEnrolled("The enrollment is not the one the poll is for");
     const { credentialId, incarnation, authorityGeneration } = enrollment;
     const client = createHubClient(
       enrollment,

@@ -27,6 +27,8 @@ import type { HubHandler } from "./types.ts";
 
 /** A scope a connector has listed to its end. */
 export interface ConnectorEnumeration {
+  /** A signed snapshot settled it, so no row is left to ask about. */
+  readonly attested: boolean;
   readonly partition: string;
   readonly scope: InventoryScope;
   readonly scanBoundaryId: string;
@@ -45,9 +47,7 @@ export interface InventoryIntakeOptions extends ConnectorOptions {
     providerId: string,
     sourceInstanceId: string,
   ) => KeyObject | undefined;
-  /** Called after a signed snapshot that may have removed rows is durable. */
-  readonly onRemoved?: (partition: string) => void;
-  /** Called after the last page of a scan without one is durable. */
+  /** Called after the last page of a scan is durable. */
   readonly onEnumerated?: (enumeration: ConnectorEnumeration) => void;
 }
 
@@ -174,7 +174,7 @@ function snapshotOf(
 export function createInventoryIntakeHandlers(
   options: InventoryIntakeOptions,
 ): Readonly<Record<string, HubHandler>> {
-  const { storage, snapshotKey, onEnumerated, onRemoved } = options;
+  const { storage, snapshotKey, onEnumerated } = options;
   const answer = connectorAnswer(options);
   return {
     "intake.inventory.start"(request) {
@@ -237,9 +237,9 @@ export function createInventoryIntakeHandlers(
                 checkGrant,
               ),
             recorded() {
-              if (snapshot) onRemoved?.(partition);
-              else if (complete)
+              if (complete)
                 onEnumerated?.({
+                  attested: snapshot !== undefined,
                   partition,
                   scope,
                   scanBoundaryId,

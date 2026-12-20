@@ -21,6 +21,7 @@ import { scopeNamespace } from "./targets.ts";
 export type ScanStorage = StoragePort<
   | "startInventoryScan"
   | "recordInventoryPage"
+  | "settleInventoryScan"
   | "inventoryDeletionCandidates"
   | "confirmInventoryDeletion"
 > &
@@ -82,6 +83,27 @@ export interface EnumeratedScan extends ScanRequest, Enumerated {
 
 /** A scan that stopped before its end. */
 type Stopped = Exclude<ScanResult, { readonly kind: "completed" }>;
+
+/** Settle the rows a complete scan missed, part by part. Answers the refusal
+ * that ended it early, if one did. A later call goes on from there. */
+export async function settleScan(
+  storage: StoragePort<"settleInventoryScan">,
+  scan: { readonly partition: string; readonly scanBoundaryId: string },
+  nowMs: () => number,
+  signal?: AbortSignal,
+): Promise<StorageRefusal | undefined> {
+  const { partition, scanBoundaryId } = scan;
+  while (!signal?.aborted) {
+    const decision = await storage.settleInventoryScan({
+      partition,
+      scanBoundaryId,
+      nowMs: nowMs(),
+    });
+    if (!decision.ok) return decision.code;
+    if (!decision.changed) return undefined;
+  }
+  return undefined;
+}
 
 const MAX_PAGES = 1_000;
 const CANDIDATE_PAGE = 100;
@@ -271,6 +293,13 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       if (!started.ok) return await ended(request, started.code);
       const pages = await enumerate(request, reader, scanBoundaryId);
       if (typeof pages !== "number") return pages;
+      const refused = await settleScan(
+        storage,
+        { partition, scanBoundaryId },
+        nowMs,
+        request.signal,
+      );
+      if (refused !== undefined) return await ended(request, refused);
       const enumerated = { scanBoundaryId, pages };
       const result = await removeConfirmed(request, reader, enumerated);
       await notifyWork(options, partition);

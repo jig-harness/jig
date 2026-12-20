@@ -250,7 +250,13 @@ export interface InventoryScan {
   readonly totalPages: number | null;
   readonly complete: boolean;
   readonly completedAtMs: number | null;
+  /** What is left to do to the rows a complete scan missed. One write takes a
+   * bounded part, and `settleInventoryScan` does the rest. */
+  readonly settling: InventorySettling | null;
 }
+
+/** Mark the missed rows, or remove them as a signed snapshot says. */
+export type InventorySettling = "mark" | "remove";
 
 export interface InventoryPage {
   readonly partition: string;

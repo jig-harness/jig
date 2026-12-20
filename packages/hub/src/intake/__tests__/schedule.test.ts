@@ -33,6 +33,7 @@ async function open(
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
     check?: (repoId: string) => Promise<void>;
     sources?: ConfiguredSource[];
+    confirm?: (scanBoundaryId: string) => Promise<void>;
   } = {},
 ) {
   const clock = createScriptedClock();
@@ -63,6 +64,10 @@ async function open(
         note(`scan ${partition}`);
         return (await parts.scan?.(partition, clock)) ?? COMPLETED;
       },
+      async confirmMissing({ scanBoundaryId }: { scanBoundaryId: string }) {
+        note(`confirm ${scanBoundaryId}`);
+        await parts.confirm?.(scanBoundaryId);
+      },
     },
     recover: () => Promise.resolve(),
     onDefect: ({ cause }: { cause: string }) => note(`defect ${cause}`),
@@ -88,6 +93,39 @@ test("a partition whose reads take long holds up no other", async () => {
   expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
   expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0, 15_000]);
   held.resolve();
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("connectors' scans are asked about one at a time, the last of each scope", async () => {
+  const held = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let asked = 0;
+  const { clock, schedule, times } = await open({
+    confirm: () => held[asked++]?.promise ?? Promise.resolve(),
+  });
+  const list = (scanBoundaryId: string, namespace: string) =>
+    schedule.confirmMissing({
+      partition: "tracker:linear",
+      scope: { kind: "issues", namespace },
+      scanBoundaryId,
+      grantRevision: 1,
+      pages: 1,
+    });
+  for (const id of ["first", "second", "third"]) list(id, "team");
+  list("other", "support");
+  const done = async () => {
+    await clock.advance(0);
+    return ["first", "second", "third", "other"].filter(
+      (id) => times(`confirm ${id}`).length > 0,
+    );
+  };
+  expect(await done()).toEqual(["first"]);
+  held[0]?.resolve();
+  expect(await done()).toEqual(["first", "third"]);
+  held[1]?.resolve();
+  expect(await done()).toEqual(["first", "third", "other"]);
+  // The next one starts again after a rest.
+  list("second", "team");
+  expect(await done()).toHaveLength(4);
   await schedule[Symbol.asyncDispose]();
 });
 

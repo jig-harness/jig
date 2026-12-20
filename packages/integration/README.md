@@ -21,8 +21,9 @@ polling schedule. Supply these options for each call.
 - `source` with a read-only page reader and the maximum cost of one attempted
   read in the source's cost unit. The reader uses the source's governed
   transport and honors the supplied item limit and cancellation signal.
-- `send` with the transport that `createHubTransport({ enrollmentFile })`
-  returns. `enrollmentFile` is the private file that
+- `send` with the transport that `createHubTransport({ enrollmentFile, target })`
+  returns. Pass the same `target`: the transport sends nothing when the file
+  belongs to another Hub or host. `enrollmentFile` is the private file that
   [joining the Hub](../hub/README.md#private-connectors) with
   `--role integration` left on this machine:
   `~/.jig/dispatcher/<instance>.json`. Every request is signed anew with the

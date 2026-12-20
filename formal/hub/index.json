@@ -2008,10 +2008,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6a47e863f77ff025a9bc04461d03837be92ffd22585e38516124202bc072cc8b",
+      "specSha256": "554c0f1ca26abba2ab95030aec5eab88e29d0129dc30210a1463ee1f3d46b281",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Only the intake quota that follows in the section changed: it now also counts inventory requests. The model has no request quota, and the governed read is as before."
     },
     {
       "id": "OP-SRC-05",
@@ -2052,9 +2052,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "775234a15a65ff84df00a96f30c702dfa05360d73633e4116b5c8b7cfcf2344b",
+      "specSha256": "7cb09a0217778ba6a3f26f96e399d2d540bbec77a2de56134df766f9c584ab9e",
       "disposition": "modeled",
-      "rules": ["source-intake"]
+      "rules": ["source-intake"],
+      "unchangedReason": "The section now says in which form the page digests of a signed snapshot are joined. The model takes a verified snapshot as given and has no digests."
     },
     {
       "id": "OP-VIEW-01",

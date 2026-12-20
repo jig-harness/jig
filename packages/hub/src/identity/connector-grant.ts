@@ -2,11 +2,9 @@
 // the enrollment in the directory partition, with each repository it names
 // resolved to the stable ID the operator configured.
 import type {
-  IntegrationIntakeGrant,
   IntegrationSourceBinding,
   SourceIntakeOptions,
 } from "../server.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 
 /** A repository a connector may report about. Its name can change, so its
@@ -22,18 +20,14 @@ export interface ConnectorRepository {
 }
 
 /**
- * The grants of the enrolled connectors. `read` answers the grant behind one
- * authenticated request. Nothing is kept between
- * reads: a revoked, expired or replaced credential and a host process that was
+ * The grant behind one authenticated request. Nothing is kept between reads: a
+ * revoked, expired or replaced credential and a host process that was
  * restarted elsewhere all hold no grant at the next read.
  */
 export function connectorGrants(
-  hub: Pick<RecoveredHubStorage, "enrollments" | "findCredential">,
+  hub: Pick<RecoveredHubStorage, "findCredential">,
   repositories: readonly ConnectorRepository[],
-): {
-  read: SourceIntakeOptions["readGrant"];
-  active(): IntegrationIntakeGrant[];
-} {
+): SourceIntakeOptions["readGrant"] {
   const resolve = (
     binding: IntegrationSourceBinding,
   ): IntegrationSourceBinding => {
@@ -49,31 +43,21 @@ export function connectorGrants(
           aliases: repository.formerNames,
         };
   };
-  const grantOf = (
-    { hostId, grantRevision, scope, grantExpiresAtMs }: StoredEnrollment,
-    expiresAtMs = grantExpiresAtMs,
-  ): IntegrationIntakeGrant => ({
-    hostId,
-    revision: grantRevision,
-    expiresAtMs: Math.min(expiresAtMs, grantExpiresAtMs),
-    sourceBindings: (scope.sourceBindings ?? []).map(resolve),
-  });
-  return {
-    read({ credentialId, incarnation }) {
-      const found = hub.findCredential(credentialId);
-      return found?.live &&
-        found.credential.revokedAtMs === null &&
-        found.enrollment.role === "integration" &&
-        found.incarnation === incarnation
-        ? grantOf(found.enrollment, found.credential.expiresAtMs)
-        : undefined;
-    },
-    active: () =>
-      hub
-        .enrollments()
-        .filter(
-          ({ role, status }) => role === "integration" && status === "active",
-        )
-        .map((enrollment) => grantOf(enrollment)),
+  return ({ credentialId, incarnation }) => {
+    const found = hub.findCredential(credentialId);
+    if (
+      !found?.live ||
+      found.credential.revokedAtMs !== null ||
+      found.enrollment.role !== "integration" ||
+      found.incarnation !== incarnation
+    )
+      return undefined;
+    const { hostId, grantRevision, scope, grantExpiresAtMs } = found.enrollment;
+    return {
+      hostId,
+      revision: grantRevision,
+      expiresAtMs: Math.min(found.credential.expiresAtMs, grantExpiresAtMs),
+      sourceBindings: (scope.sourceBindings ?? []).map(resolve),
+    };
   };
 }

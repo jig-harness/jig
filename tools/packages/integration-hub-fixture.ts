@@ -12,15 +12,16 @@ const {
 );
 const [phase = "", enrollmentFile = "", credentialId = ""] =
   process.argv.slice(2);
-const send = createHubTransport({ enrollmentFile });
+const target = {
+  hubInstanceId: "hub",
+  credentialId,
+  sourceInstanceId: "tracker",
+  scope: "team",
+  factFamily: "tracker",
+} as const;
+const send = createHubTransport({ enrollmentFile, target });
 const result = await poll({
-  target: {
-    hubInstanceId: "hub",
-    credentialId,
-    sourceInstanceId: "tracker",
-    scope: "team",
-    factFamily: "tracker",
-  },
+  target,
   checkpointPath: "checkpoint",
   limits: {
     maxPages: 2,

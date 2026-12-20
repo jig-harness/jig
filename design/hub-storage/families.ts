@@ -186,7 +186,7 @@ export const EVENT_FAMILIES = {
     name: "inventory-scan",
     entity: "Scan boundary ID, in the source partition",
     binding: "The canonical scope",
-    body: "The scope, grant, connector, baseline and lifetime of one scan boundary, and when its enumeration closed",
+    body: "The scope, grant, connector, baseline and lifetime of one scan boundary, when its enumeration closed and what is left to do with the rows it missed",
     bodyFields: [
       "scope",
       "grantRevision",
@@ -195,6 +195,7 @@ export const EVENT_FAMILIES = {
       "issuedAtMs",
       "expiresAtMs",
       "completedAtMs",
+      "settling",
     ],
     writers: ["OP-SRC-08"],
     readers: ["OP-SRC-08"],

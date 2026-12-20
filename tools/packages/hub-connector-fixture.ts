@@ -89,7 +89,11 @@ export async function enrollConnector(
     name,
     `${hub.pin.instanceId}.json`,
   );
-  const send = createHubTransport({ enrollmentFile, now: scratch.clock.now });
+  const send = createHubTransport({
+    enrollmentFile,
+    target: { hubInstanceId: hub.pin.instanceId, credentialId: hostId },
+    now: scratch.clock.now,
+  });
   const { call } = connectorCalls(name, send);
   return {
     machine,

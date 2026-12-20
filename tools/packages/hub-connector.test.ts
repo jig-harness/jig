@@ -2,7 +2,9 @@
 // reports and inventories under its live grant, replies that repeat, and a
 // credential that reaches nothing else.
 import { generateKeyPairSync, sign } from "node:crypto";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { createHubTransport } from "../../packages/integration/src/hub-transport.ts";
+import type { IntakeTransport } from "../../packages/integration/src/intake.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
@@ -26,6 +28,12 @@ const report = (connector: Connector, ids: string[], id?: string) =>
     { observations: ids.map((itemId) => issue(itemId)) },
     id,
   );
+
+async function until(condition: () => boolean) {
+  const deadline = performance.now() + 5_000;
+  while (!condition() && performance.now() < deadline) await Bun.sleep(5);
+  expect(condition()).toBe(true);
+}
 
 describe("a report", () => {
   test("gets its original reply again, also from the Hub's next process", async () => {
@@ -159,13 +167,70 @@ describe("a report", () => {
     await using hub = await openHub(scratch, "hub");
     const connector = await enrollConnector(scratch, hub);
     await report(connector, ["a", "b"]);
-    const deadline = performance.now() + 2_000;
-    while (
-      hub.hub.nextSourceInvalidation(TRACKER) !== undefined &&
-      performance.now() < deadline
-    )
-      await Bun.sleep(5);
-    expect(hub.hub.nextSourceInvalidation(TRACKER)).toBeUndefined();
+    const left = () => hub.hub.nextSourceInvalidation(TRACKER);
+    await until(() => left() === undefined);
+
+    // The next start finishes one that was left, whoever may report by then.
+    await hub.admin.revokeHost({ hostId: connector.hostId, actor: "operator" });
+    await hub.hub.recordSourceObservation({
+      kind: "tracker",
+      trust: "connector",
+      coverage: "complete",
+      observation: issue("c"),
+    });
+    expect(left()).toBeDefined();
+    await hub.restart();
+    await until(() => left() === undefined);
+  });
+});
+
+describe("the transport", () => {
+  const wire = { path: "/v1/intake/tracker", method: "POST", body: "{}" };
+
+  test("sends nothing with the enrollment of another Hub or host", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    const { enrollmentFile, hostId } = await enrollConnector(scratch, hub);
+    using sent = spyOn(globalThis, "fetch");
+    for (const target of [
+      { hubInstanceId: "other", credentialId: hostId },
+      { hubInstanceId: "hub", credentialId: "other" },
+    ])
+      await expect(
+        createHubTransport({ enrollmentFile, target })(
+          wire as Parameters<IntakeTransport>[0],
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: "not-enrolled" });
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  test("ends with its caller, also while it asks for a new recovery epoch", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    const { enrollmentFile, hostId } = await enrollConnector(scratch, hub);
+    await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+    const send = createHubTransport({
+      enrollmentFile,
+      target: { hubInstanceId: "hub", credentialId: hostId },
+      now: scratch.clock.now,
+    });
+    const stop = new AbortController();
+    const real = globalThis.fetch;
+    const asked: string[] = [];
+    using _fetch = spyOn(globalThis, "fetch").mockImplementation(((
+      url: string,
+      init: RequestInit,
+    ) => {
+      const { pathname } = new URL(url);
+      asked.push(pathname);
+      if (pathname === "/v1/epoch") stop.abort();
+      return real(url, init);
+    }) as typeof fetch);
+    await expect(
+      send(wire as Parameters<IntakeTransport>[0], stop.signal),
+    ).rejects.toMatchObject({ code: "hub-unreachable" });
+    expect(asked).toEqual([wire.path, "/v1/epoch"]);
   });
 });
 
@@ -385,15 +450,41 @@ describe("an inventory", () => {
     await submit(connector, last, "last");
     await submit(connector, last, "last");
     expect(rows.known()).toEqual({ ...kept, c: "stale-unverified" });
-    expect(missing).toEqual([
-      {
-        partition: TRACKER,
-        scope: { kind: "issues", namespace: "team" },
-        scanBoundaryId: scan.scanBoundaryId,
-        grantRevision: scan.grantRevision,
-        pages: 2,
-      },
-    ]);
+    const listed = {
+      partition: TRACKER,
+      scope: { kind: "issues", namespace: "team" },
+      scanBoundaryId: scan.scanBoundaryId,
+      grantRevision: scan.grantRevision,
+      pages: 2,
+    };
+    expect(missing).toEqual([{ ...listed, attested: false }]);
+
+    // A Hub that stopped before its reader was done asks again while the
+    // boundary lives.
+    await hub.restart();
+    await until(() => missing.length > 1);
+    expect(missing.slice(1)).toEqual([expect.objectContaining(listed)]);
+    scratch.advance(15 * 60_000);
+    await hub.restart();
+    await Bun.sleep(50);
+    expect(missing).toHaveLength(2);
+  });
+
+  test("that missed more than one write can mark is settled without another request", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    const connector = await enrollConnector(scratch, hub);
+    using rows = openRows(hub);
+    const ids = Array.from({ length: 450 }, (_, id) => `i${id}`);
+    await knowIssues(hub, ["here", ...ids]);
+    const scan = await connector.scan();
+    await submit(connector, page(scan, 1, ["here"], true));
+    const verifications = () => Object.values(rows.known());
+    await until(() => !verifications().slice(1).includes("current"));
+    expect(rows.known().here).toBe("current");
+    expect(new Set(ids.map((id) => rows.known()[id]))).toEqual(
+      new Set(["stale-unverified"]),
+    );
   });
 
   test("a snapshot its provider signed deletes what it leaves out, an unproven one nothing", async () => {

@@ -182,14 +182,20 @@ export function createHubClient(
     message: { readonly id: string },
     challenge: string,
     isReply: Guard<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
-    const { response, bytes } = await post(path, JSON.stringify(message), {
-      "X-Jig-Recovery-Epoch": String(recoveryEpoch),
-    });
+    const { response, bytes } = await post(
+      path,
+      JSON.stringify(message),
+      { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
+      signal,
+    );
     return answer(verified(response, bytes, challenge), isReply);
   }
 
-  async function fetchEpoch(): Promise<EpochCurrentReply["payload"]> {
+  async function fetchEpoch(
+    signal?: AbortSignal,
+  ): Promise<EpochCurrentReply["payload"]> {
     const challenge = randomToken();
     const { payload } = await challenged(
       "/v1/epoch",
@@ -201,6 +207,7 @@ export function createHubClient(
       } as { id: string },
       challenge,
       isEpochCurrentReply,
+      signal,
     );
     return payload;
   }
@@ -258,7 +265,7 @@ export function createHubClient(
       message.payload.code !== "stale-recovery-epoch"
     )
       return reply;
-    await fetchEpoch();
+    await fetchEpoch(signal);
     return await signedOnce(path, body, signer, signal);
   }
 

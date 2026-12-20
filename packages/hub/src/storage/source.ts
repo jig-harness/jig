@@ -471,6 +471,17 @@ export function sourceOperations<Result>(
   commit = commitObservation,
 ) {
   return {
+    /** Every repository and tracker this Hub keeps, whoever reports it now. */
+    sourcePartitions(): readonly string[] {
+      return readQuery(() =>
+        db
+          .all<{ p: string }>(
+            sql`SELECT p FROM partition_head WHERE kind IN ('repo','tracker') ORDER BY p`,
+          )
+          .map(({ p }) => storedIdentifier(p)),
+      );
+    },
+
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
       return readQuery(() => {

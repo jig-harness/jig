@@ -102,7 +102,7 @@ table leaves out.
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
-| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs` | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
 | `chat-link` | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
@@ -463,17 +463,23 @@ An [inventory scan](../../GLOSSARY.md#inventory-scan), run by the Hub or by an
 enrolled connector, enumerates every item of its scope, open and closed. A
 connector's scan also ends with the grant it was issued under. The boundary
 lives 15 minutes and nothing extends it. Its baseline is the sequence of the
-write that started it. An incomplete enumeration changes no row. A complete one
-only marks the rows it missed: `presence` then holds `stale-unverified` under the key `item` until a
-trusted read settles whether the item exists. All marks are one write and so
-one recovery entry, which grows with the number of rows missed and has to fit
-the byte budget for reading the recovery log's tail. Marking them in bounded
-batches is not supported yet. Delete a marked row only while
-the boundary and its grant are live, the row is no newer than the baseline,
-and a direct read begun after the enumeration found the item absent with no
-delivery in between. The one other proof is a snapshot of the whole scope whose
-provider signed it: it removes the rows it leaves out in the write that closes
-the enumeration. The deletion removes the row, its facets and the links
+write that started it. An incomplete enumeration changes no row. Without a
+signed snapshot, a complete one only marks the rows it missed: `presence` then
+holds `stale-unverified` under the key `item` until a trusted read settles
+whether the item exists. Delete a marked row only while the boundary and its
+grant are live, the row is no newer than the baseline, and a direct read begun
+after the enumeration found the item absent with no delivery in between. The
+one other proof is a snapshot of the whole scope whose provider signed it: the
+rows it leaves out are removed instead of marked.
+
+One write marks or removes at most 200 rows and about 4 MiB, because each
+changed row is in the recovery entry of its write. The write that closes the
+enumeration takes the first part. While rows are left, the scan's `settling`
+names what to do with them, and later writes go on, also after the boundary
+ended or the Hub started again. A scan changes no row once another scan of its
+scope that began later is complete.
+
+The deletion removes the row, its facets and the links
 it asserts, leaves a marker and tells work. Links that other items assert to
 it stay theirs to retract.
 

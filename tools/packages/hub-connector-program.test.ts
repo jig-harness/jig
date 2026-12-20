@@ -107,6 +107,10 @@ test.skipIf(!postgres)(
               "walk",
               createHubTransport({
                 enrollmentFile: programs.enrollmentFile,
+                target: {
+                  hubInstanceId: config.instanceId,
+                  credentialId: hostId,
+                },
                 now: clock.now,
               }),
             );

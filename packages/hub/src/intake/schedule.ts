@@ -14,6 +14,7 @@ import type {
 } from "./inventory-scan.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
+import { inventoryTarget } from "../storage/index.ts";
 import { subjectPartition } from "./targets.ts";
 
 export interface ScheduleOptions extends WorkNotice {
@@ -218,21 +219,41 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   const running = run();
-  const confirming = new Set<Promise<void>>();
+  /** The last scan a connector completed of each scope, until its turn. */
+  const listed = new Map<string, EnumeratedScan>();
+  let confirming: Promise<void> | undefined;
+
+  /** Ask about one scan at a time, so that many of them share what the source
+   * allows with the deliveries. */
+  async function confirmListed(): Promise<void> {
+    for (const [scope, scan] of listed) {
+      if (signal.aborted) return;
+      listed.delete(scope);
+      await step(scan.partition, () =>
+        scanner.confirmMissing({ ...scan, signal }),
+      );
+    }
+    confirming = undefined;
+  }
+
   return {
     confirmMissing(scan) {
       if (signal.aborted) return;
-      const confirmed = step(scan.partition, () =>
-        scanner.confirmMissing({ ...scan, signal }),
-      ).finally(() => confirming.delete(confirmed));
-      confirming.add(confirmed);
+      // A later scan of the scope asks about the same rows and more.
+      const scope = JSON.stringify([
+        scan.partition,
+        inventoryTarget(scan.scope),
+      ]);
+      listed.delete(scope);
+      listed.set(scope, scan);
+      confirming ??= confirmListed();
     },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();
-      await Promise.all([running, ...confirming]);
+      await Promise.all([running, confirming]);
     },
   };
 }

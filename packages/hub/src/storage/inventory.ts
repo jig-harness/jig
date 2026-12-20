@@ -44,6 +44,7 @@ import type {
   InventoryScan,
   InventoryScanStart,
   InventoryScope,
+  InventorySettling,
 } from "./source-model.ts";
 import {
   checkedCapture,
@@ -65,6 +66,11 @@ import { checkSourcePartition } from "./source.ts";
 const BOUNDARY_LIFETIME_MS = 15 * 60_000;
 const MAX_PAGE_IDS = 500;
 const MAX_SCAN_PAGES = 1_000;
+/** What one write changes of the rows a scan missed. The recovery log keeps
+ * every changed row in the entry of its write, escaped twice and in a mark both
+ * before and after, and an entry past the log's own limit pauses the Hub. */
+const SETTLED_ROWS = 200;
+const SETTLED_BYTES = 4 * 1024 * 1024;
 
 function invalid(reason: string): never {
   throw new HubStorageError("invalid-input", reason);
@@ -110,6 +116,12 @@ function storedIssuer(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return storedIdentifier(value);
   throw new HubStorageError("invalid-database", "invalid stored scan issuer");
+}
+
+function storedSettling(value: unknown): InventorySettling | null {
+  if (value === null || value === undefined) return null;
+  if (value === "mark" || value === "remove") return value;
+  throw new HubStorageError("invalid-database", "invalid stored scan state");
 }
 
 interface StoredPage {
@@ -181,6 +193,7 @@ function readScan(
       latestEvent(db, partition, "inventory-page", scanBoundaryId),
       body.completedAtMs,
     ),
+    settling: storedSettling(body.settling),
   };
 }
 
@@ -242,29 +255,82 @@ function presentIds({ partition, scanBoundaryId }: InventoryScan) {
     WHERE page.p=${partition} AND page.family='inventory-page' AND page.entity=${scanBoundaryId}`;
 }
 
-/** Mark what a complete scan missed, and unmark what it saw. The mark is not a
- * fact, so the evidence revision stays. */
-function markUnseen(tx: Queries, scan: InventoryScan) {
+/** Whether a scan of the same scope that began later is complete. What it saw
+ * is newer, so this one no longer says anything about a row. */
+function isSuperseded(tx: Queries, scan: InventoryScan): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM event_record WHERE p=${scan.partition} AND family='inventory-scan'
+      AND binding=${canonicalJson({ ...scan.scope })} AND entity<>${scan.scanBoundaryId}
+      AND json_extract(body,'$.completedAtMs') IS NOT NULL
+      AND json_extract(body,'$.baselineEvidenceRevision')>${scan.baselineEvidenceRevision}`,
+  );
+}
+
+/** About what a row and all that goes with it take. */
+function storedSize(tx: Queries, stored: StoredRow): number {
+  const { p, item } = stored;
+  const parts = first<{ bytes: bigint }>(
+    tx,
+    sql`SELECT
+      COALESCE((SELECT SUM(octet_length(item)+octet_length(value_text)) FROM item_facet
+        WHERE p=${p} AND item=${item}),0)
+      +COALESCE((SELECT SUM(octet_length(item)+octet_length(peer)+octet_length(assertion_source))
+        FROM item_edge WHERE p=${p} AND item=${item}),0) AS bytes`,
+  );
+  const cells = Object.values(stored).map((cell) => String(cell));
+  return (
+    Buffer.byteLength(cells.join()) +
+    storedInteger(parts?.bytes, "stored item size")
+  );
+}
+
+/** Settle a bounded part of what a complete scan says about its scope: remove
+ * or mark the rows it missed, and unmark those it saw. A mark is not a fact,
+ * so the evidence revision stays. Answers whether nothing is left. */
+function settleRows(
+  tx: Queries,
+  scan: InventoryScan,
+  settling: InventorySettling,
+  verifiedAtMs: number,
+): boolean {
+  if (isSuperseded(tx, scan)) return true;
   const { rows, sourceId } = scopeSql(scan.scope);
   const mark = sql`json_extract(i.presence,${`$.${UNVERIFIED_KEY}`})`;
   const missed = tx.all<StoredRow>(
-    sql`SELECT i.* FROM source_item AS i WHERE ${unseen(scan)} AND ${mark} IS NULL`,
+    sql`SELECT i.* FROM source_item AS i WHERE ${unseen(scan)}
+      AND ${settling === "remove" ? sql`1` : sql`${mark} IS NULL`}
+      ORDER BY i.item LIMIT ${SETTLED_ROWS}`,
   );
   const seen = tx.all<StoredRow>(
     sql`SELECT i.* FROM source_item AS i WHERE i.p=${scan.partition} AND ${rows}
-      AND ${mark} IS NOT NULL AND ${sourceId} IN (${presentIds(scan)})`,
+      AND ${mark} IS NOT NULL AND ${sourceId} IN (${presentIds(scan)})
+      ORDER BY i.item LIMIT ${SETTLED_ROWS - missed.length}`,
   );
   const write = (stored: StoredRow, unverified: boolean) => {
     const row = decodeRow(stored);
     writeRow(tx, { ...row, unverified }, row.evidenceRevision);
   };
-  for (const row of missed) write(row, true);
-  for (const row of seen) write(row, false);
+  let bytes = 0;
+  for (const [index, stored] of [...missed, ...seen].entries()) {
+    bytes += storedSize(tx, stored);
+    if (index > 0 && bytes > SETTLED_BYTES) return false;
+    if (index >= missed.length) write(stored, false);
+    else if (settling === "mark") write(stored, true);
+    else removeUnattested(tx, scan, decodeRow(stored), verifiedAtMs);
+  }
+  return missed.length + seen.length < SETTLED_ROWS;
 }
 
 function checkPage(input: Omit<InventoryPage, "nowMs">): StoredPage {
   const pageSeq = safeInteger(input.pageSeq, "page sequence", 1);
-  if (pageSeq > MAX_SCAN_PAGES) invalid("a scan has at most 1,000 pages");
+  const complete = input.complete === true;
+  // The last page a scan may have has to end it, so that none starts in vain.
+  if (
+    Math.max(pageSeq, input.totalPages ?? 1) > MAX_SCAN_PAGES ||
+    (pageSeq === MAX_SCAN_PAGES && !complete)
+  )
+    invalid("a scan has at most 1,000 pages");
   if (input.presentIds.length > MAX_PAGE_IDS)
     invalid("a scan page names at most 500 items");
   const ids = input.presentIds.map(identifier);
@@ -275,7 +341,7 @@ function checkPage(input: Omit<InventoryPage, "nowMs">): StoredPage {
       input.totalPages === undefined
         ? null
         : safeInteger(input.totalPages, "total pages", 1),
-    complete: input.complete === true,
+    complete,
     presentIds: ids,
   };
 }
@@ -319,6 +385,7 @@ function appendScan(
     | "issuedAtMs"
     | "expiresAtMs"
     | "completedAtMs"
+    | "settling"
   >,
   occurredAtMs: number,
 ) {
@@ -337,6 +404,7 @@ function appendScan(
       issuedAtMs: boundary.issuedAtMs,
       expiresAtMs: boundary.expiresAtMs,
       completedAtMs: boundary.completedAtMs,
+      settling: boundary.settling,
     },
   });
 }
@@ -438,33 +506,34 @@ function pageChainDigest(
   );
 }
 
-/** Remove every row a provider's signed snapshot of the whole scope leaves out.
- * The snapshot must describe these very pages under this boundary. */
-function removeUnattested(
+/** The snapshot must describe these very pages under this boundary. */
+function checkSnapshot(
   tx: Queries,
   scan: InventoryScan,
   snapshot: NonNullable<ConnectorInventoryPage["snapshot"]>,
-  verifiedAtMs: number,
 ) {
   if (
     snapshot.baselineEvidenceRevision !== scan.baselineEvidenceRevision ||
     snapshot.pageChainDigest !== pageChainDigest(tx, scan)
   )
     invalid("the snapshot does not describe this scan");
-  const { partition, scanBoundaryId, grantRevision } = scan;
-  const missed = tx.all<StoredRow>(
-    sql`SELECT i.* FROM source_item AS i WHERE ${unseen(scan)} ORDER BY i.item`,
-  );
-  for (const stored of missed) {
-    const row = decodeRow(stored);
-    removeItem(tx, row, {
-      partition,
-      item: row.item,
-      scanBoundaryId,
-      grantRevision,
-      verifiedAtMs,
-    });
-  }
+}
+
+/** Remove a row that a provider's signed snapshot of the whole scope leaves
+ * out. */
+function removeUnattested(
+  tx: Queries,
+  { partition, scanBoundaryId, grantRevision }: InventoryScan,
+  row: ItemRow,
+  verifiedAtMs: number,
+) {
+  removeItem(tx, row, {
+    partition,
+    item: row.item,
+    scanBoundaryId,
+    grantRevision,
+    verifiedAtMs,
+  });
 }
 
 /** Issue a boundary whose baseline is this very write. */
@@ -484,13 +553,15 @@ function issueScan(
     issuedAtMs: nowMs,
     expiresAtMs: nowMs + BOUNDARY_LIFETIME_MS,
   };
-  appendScan(tx, { ...boundary, completedAtMs: null }, nowMs);
-  return { ...boundary, ...scanProgress(undefined, null) };
+  const started = { ...boundary, settling: null };
+  appendScan(tx, { ...started, completedAtMs: null }, nowMs);
+  return { ...started, ...scanProgress(undefined, null) };
 }
 
 /** Keep one page of a live scan. Only the page that completes the enumeration
- * changes any row: without a signed snapshot it marks the ones the whole scan
- * missed. */
+ * changes any row: it marks the ones the whole scan missed, or removes them if
+ * the provider signed the snapshot. What one write cannot take is left to
+ * `settleInventoryScan`. */
 function receivePage(
   tx: Queries,
   scan: InventoryScan,
@@ -500,10 +571,14 @@ function receivePage(
 ) {
   const { partition, scanBoundaryId } = scan;
   const received = receivedPage(tx, scan, page.pageSeq);
-  if (received)
-    return canonicalJson({ ...received }) === canonicalJson({ ...page })
+  if (received) {
+    // A page that names no total was kept with the one known by then.
+    const totalPages = page.totalPages ?? received.totalPages;
+    return canonicalJson({ ...received }) ===
+      canonicalJson({ ...page, totalPages })
       ? unchanged
       : refuse("revision-conflict");
+  }
   if (!followsScan(scan, page)) return refuse("stale-revision");
   appendEvent(tx, {
     partition,
@@ -518,9 +593,14 @@ function receivePage(
     },
   });
   if (page.complete) {
-    appendScan(tx, { ...scan, completedAtMs: nowMs }, nowMs);
-    if (snapshot) removeUnattested(tx, scan, snapshot, nowMs);
-    markUnseen(tx, scan);
+    if (snapshot) checkSnapshot(tx, scan, snapshot);
+    const settling = snapshot ? "remove" : "mark";
+    const settled = settleRows(tx, scan, settling, nowMs);
+    appendScan(
+      tx,
+      { ...scan, completedAtMs: nowMs, settling: settled ? null : settling },
+      nowMs,
+    );
     closeGap(tx, { partition, target: inventoryTarget(scan.scope) }, nowMs);
   }
   return changed;
@@ -592,6 +672,53 @@ export function inventoryOperations<Result>(
         if (!live.ok) return live;
         return receivePage(tx, live.scan, page, nowMs);
       });
+    },
+
+    /** Settle the next part of the rows a complete scan missed. Answers
+     * `unchanged` once nothing is left. The scan was complete in time, so its
+     * boundary may have ended since. */
+    settleInventoryScan(input: {
+      readonly partition: string;
+      readonly scanBoundaryId: string;
+      readonly nowMs: number;
+    }): Result {
+      const partition = checkSourcePartition(input.partition);
+      const scanBoundaryId = identifier(input.scanBoundaryId);
+      const nowMs = safeInteger(input.nowMs, "nowMs");
+      return mutate(partition, [], (tx) => {
+        const scan = readScan(tx, partition, scanBoundaryId);
+        if (!scan) return refuse("not-found");
+        const { settling, completedAtMs } = scan;
+        if (settling === null || completedAtMs === null) return unchanged;
+        if (settleRows(tx, scan, settling, completedAtMs))
+          appendScan(tx, { ...scan, settling: null }, nowMs);
+        return changed;
+      });
+    },
+
+    /** The complete scans of a partition that still have something to do: rows
+     * to settle, or a live boundary under which the Hub may ask about the rows
+     * a connector missed. */
+    openInventoryScans(
+      partition: string,
+      nowMs: number,
+    ): readonly InventoryScan[] {
+      const p = checkSourcePartition(partition);
+      const now = safeInteger(nowMs, "nowMs");
+      return readQuery(() =>
+        db
+          .all<{ entity: string }>(
+            sql`SELECT entity FROM event_record AS scan WHERE p=${p} AND family='inventory-scan'
+              AND json_extract(body,'$.completedAtMs') IS NOT NULL
+              AND (json_extract(body,'$.settling') IS NOT NULL
+                OR (json_extract(body,'$.issuedTo') IS NOT NULL
+                  AND json_extract(body,'$.expiresAtMs')>${now}))
+              AND revision=(SELECT MAX(revision) FROM event_record
+                WHERE p=scan.p AND family=scan.family AND entity=scan.entity)
+              ORDER BY occurred_ms,entity`,
+          )
+          .flatMap(({ entity }) => readScan(db, p, entity) ?? []),
+      );
     },
 
     /** Rows a complete scan missed, in item order. Pass the last item as

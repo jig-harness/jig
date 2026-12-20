@@ -10,13 +10,13 @@ import {
   faultKind,
   type IntakeDefect,
   notifyWork,
+  settleScan,
 } from "../intake/index.ts";
-import {
-  bindingScope,
-  type IntegrationIntakeGrant,
-} from "../server/connector-grant.ts";
 import { createIntakeQuota } from "../server/intake-quota.ts";
-import { createInventoryIntakeHandlers } from "../server/inventory-intake.ts";
+import {
+  type ConnectorEnumeration,
+  createInventoryIntakeHandlers,
+} from "../server/inventory-intake.ts";
 import { createSourceIntakeHandlers } from "../server/intake.ts";
 import type { HubHandlers } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -45,59 +45,80 @@ export interface ConnectorIntake {
 /** How long a notice that could not be finished waits for another try. */
 const SWEEP_MS = 30_000;
 
-/** The partitions one grant reports into. */
-const grantPartitions = ({ sourceBindings }: IntegrationIntakeGrant) =>
-  sourceBindings.flatMap((binding) =>
-    (["tracker", "forge", "ci"] as const)
-      .filter((family) => binding.factFamilies.includes(family))
-      .flatMap((family) => bindingScope(binding, family)?.partition ?? []),
-  );
-
 export function connectConnectors(
   options: ConnectorIntakeOptions,
 ): ConnectorIntake {
   const { config, storage, clock, sources, onDefect } = options;
   const nowMs = clock.wallMs;
-  const grants = connectorGrants(storage, config.repositories);
   const stopping = new AbortController();
   const { signal } = stopping;
   const notices = new Set<Promise<void>>();
 
-  /** Tell the work partition, without holding up the reply to the report. */
+  const report = (partition: string, cause: string) =>
+    onDefect({ stage: "drain", partition, cause });
+
+  /** Settle what complete scans of a partition left, then tell the work
+   * partition. */
+  async function finish(partition: string): Promise<void> {
+    try {
+      for (const { settling, scanBoundaryId } of storage.openInventoryScans(
+        partition,
+        nowMs(),
+      )) {
+        if (settling === null) continue;
+        const scan = { partition, scanBoundaryId };
+        const refused = await settleScan(storage, scan, nowMs, signal);
+        if (refused !== undefined) report(partition, refused);
+      }
+    } catch (error) {
+      report(partition, faultKind(error));
+    }
+    await notifyWork({ storage, nowMs, onDefect }, partition, signal);
+  }
+
+  /** Finish a partition without holding up the reply to the report. */
   function notify(partition: string): void {
     if (signal.aborted) return;
-    const notice = notifyWork(
-      { storage, nowMs, onDefect },
-      partition,
-      signal,
-    ).finally(() => notices.delete(notice));
+    const notice = finish(partition).finally(() => notices.delete(notice));
     notices.add(notice);
   }
 
-  async function sweepOnce(): Promise<void> {
-    for (const partition of new Set(grants.active().flatMap(grantPartitions)))
-      if (storage.partitionHead(partition))
-        await notifyWork({ storage, nowMs, onDefect }, partition, signal);
+  /** Every source partition, whoever may report it now: a report outlives the
+   * grant it came under. */
+  async function eachPartition(run: (partition: string) => unknown) {
+    try {
+      for (const partition of storage.sourcePartitions()) {
+        if (signal.aborted) return;
+        await run(partition);
+      }
+    } catch (error) {
+      report("work", faultKind(error));
+    }
+  }
+
+  function onEnumerated(scan: ConnectorEnumeration): void {
+    notify(scan.partition);
+    if (!scan.attested) sources?.confirmMissing(scan);
+  }
+
+  /** Ask again about the rows that live scans of connectors missed. */
+  function resume(partition: string): void {
+    for (const scan of storage.openInventoryScans(partition, nowMs()))
+      if (scan.issuedTo !== null)
+        sources?.confirmMissing({ ...scan, pages: scan.pagesReceived });
   }
 
   async function sweep(): Promise<void> {
+    await eachPartition(resume);
     while (!signal.aborted) {
-      try {
-        await sweepOnce();
-      } catch (error) {
-        onDefect({
-          stage: "drain",
-          partition: "work",
-          cause: faultKind(error),
-        });
-      }
+      await eachPartition(finish);
       await clock.sleep(SWEEP_MS, signal);
     }
   }
 
   const shared = {
     storage,
-    readGrant: grants.read,
+    readGrant: connectorGrants(storage, config.repositories),
     quota: createIntakeQuota(),
     now: nowMs,
   };
@@ -113,8 +134,7 @@ export function connectConnectors(
       ...createInventoryIntakeHandlers({
         ...shared,
         snapshotKey: snapshotKeyOf(config),
-        onRemoved: notify,
-        onEnumerated: (scan) => sources?.confirmMissing(scan),
+        onEnumerated,
       }),
     },
     start() {

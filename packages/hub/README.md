@@ -580,7 +580,7 @@ scope names each source, what the connector may say about it and nothing else:
       "trackerFactFamilies": ["issue-state", "assignee", "labels", "links"]
     },
     {
-      "sourceInstanceId": "github.com",
+      "sourceInstanceId": "forge.example",
       "scope": "acme/app",
       "factFamilies": ["forge", "ci"],
       "ciProviders": ["buildkite"]
@@ -662,8 +662,10 @@ A connector's inventory has the rules of the Hub's own
 [scan](#finding-deleted-items), with a boundary the Hub issues for 15 minutes.
 A missing page or an expired boundary changes no row, and a repeated request
 for the boundary returns the first one with its first expiry. When the last
-page has arrived, the rows the scan missed are marked unverified. A row is
-removed only in one of two ways:
+page has arrived, the rows the scan missed are marked unverified, up to 200 in
+one write and the rest right after it or at the next start. A scan that began
+before another one of the same scope and ended after it changes no row. A row
+is removed only in one of two ways:
 
 - The Hub reads the item itself and finds it absent.
 - The last page carries a snapshot of the whole scope, signed with a key in
@@ -674,9 +676,10 @@ Without either, the rows stay marked for a person to settle.
 The [connector suite](../../tools/packages/hub-connector.test.ts) sends signed
 requests of an enrolled connector to a running Hub. The
 [restart suite](../../tools/packages/integration-hub.test.ts) kills the
-installed poller on either side of the Hub's reply, and the
+installed poller on either side of the reply of a Hub in the test process. The
 [installed walkthrough](../../tools/packages/hub-connector-program.test.ts)
-runs both programs on PostgreSQL.
+runs the installed Hub on PostgreSQL and sends it requests through the poller's
+transport, without the poller itself.
 
 ## Independent Hub recovery log
 
