@@ -24,8 +24,8 @@ import {
   parseResolutionSection,
   quoteAlternate,
   subjectBranches,
-} from "../../../../plugin/shared/conflicts/replay.ts";
-import { parseObligations } from "../../../../plugin/shared/conflicts/obligations.ts";
+} from "../../../../packages/harness/src/shared/conflicts/replay.ts";
+import { parseObligations } from "../../../../packages/harness/src/shared/conflicts/obligations.ts";
 import {
   buildReport,
   type MergeRecord,

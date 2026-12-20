@@ -20,8 +20,27 @@ export function mergeDeadline(row: ViewerRowUpdate): number | undefined {
     : Math.min(row.readinessExpiresAtMs, row.updatedAtMs + 600_000);
 }
 
+function confirmsReady(
+  row: ViewerRowUpdate,
+  now: number,
+  deadline: number | undefined,
+): boolean {
+  return (
+    row.checking === false &&
+    row.mergeReadiness === "ready" &&
+    row.mergeTarget !== undefined &&
+    matchesPull(row.mergeTarget, row) &&
+    row.updatedAtMs <= now &&
+    deadline !== undefined
+  );
+}
+
 export function mergeStatus(row: ViewerRowUpdate, now: number): MergeStatus {
   if (row.state === "merged" || row.state === "closed") return undefined;
+  const deadline = mergeDeadline(row);
+  if (deadline !== undefined && deadline <= now) return "checking";
+  if (row.prNumber !== undefined && row.blockerKinds?.includes("hold"))
+    return "blocked";
   if (
     row.checking ||
     row.state === "checking" ||
@@ -35,20 +54,8 @@ export function mergeStatus(row: ViewerRowUpdate, now: number): MergeStatus {
     row.isDraft
   )
     return "blocked";
-  if (row.mergeReadiness === "ready" || row.state === "ready-to-merge") {
-    const deadline = mergeDeadline(row);
-    if (
-      row.checking === false &&
-      row.mergeReadiness === "ready" &&
-      row.mergeTarget &&
-      matchesPull(row.mergeTarget, row) &&
-      row.updatedAtMs <= now &&
-      deadline !== undefined &&
-      deadline > now
-    )
-      return "ready";
-    return "checking";
-  }
+  if (row.mergeReadiness === "ready" || row.state === "ready-to-merge")
+    return confirmsReady(row, now, deadline) ? "ready" : "checking";
   return row.prNumber === undefined ? undefined : "checking";
 }
 

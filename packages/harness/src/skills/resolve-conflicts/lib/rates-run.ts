@@ -24,12 +24,9 @@ import {
 } from "../../../../../../plugin/shared/drive/conflict-evidence.ts";
 import { type AskCohortPage, type CohortPr, readCohort } from "./cohort.ts";
 import { eventsPath } from "./events.ts";
-import { splitNul } from "../../../../../../plugin/shared/conflicts/git.ts";
+import { splitNul } from "../../../shared/conflicts/git.ts";
 import { buildRates, type FirstParent, type Rates } from "./rates.ts";
-import {
-  Git,
-  ReplayError,
-} from "../../../../../../plugin/shared/conflicts/replay.ts";
+import { Git, ReplayError } from "../../../shared/conflicts/replay.ts";
 import type { MergeRecord, Range, SkippedMerge } from "./report.ts";
 
 const DAY_MS = 86_400_000;

@@ -1,7 +1,11 @@
 // Scope: the open issues of one repository, listed in bounded, governed reads.
 // An issue that no delivery ever named becomes known this way, and so does a
 // change whose delivery was lost.
-import type { CoverageGapReason, HubStorage } from "../storage/index.ts";
+import type {
+  CoverageGapReason,
+  HubStorage,
+  SourceTarget,
+} from "../storage/index.ts";
 import { trackerPartition } from "../storage/index.ts";
 import type { OnDefect } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
@@ -46,6 +50,33 @@ const ENDS_PASS: readonly CoverageGapReason[] = [
   "breaker-open",
   "cancelled",
 ];
+
+/** Refresh the pulls opened by this Hub through the same intake as a delivery. */
+export function createPullLister(options: {
+  readonly targets: (repositoryId: string) => readonly SourceTarget[];
+  readonly refresher: Pick<SourceRefresher, "refresh">;
+  readonly onDefect: OnDefect;
+}): IssueLister {
+  return {
+    async list(repositoryId, signal) {
+      let read = 0;
+      for (const target of options.targets(repositoryId)) {
+        if (signal.aborted) break;
+        const result = await options.refresher.refresh(target, signal);
+        if (result.kind === "refused")
+          options.onDefect({
+            stage: "refresh",
+            partition: target.partition,
+            cause: result.code,
+          });
+        if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+          return { read, holdUntilAtMs: result.holdUntilAtMs };
+        read += 1;
+      }
+      return { read, holdUntilAtMs: null };
+    },
+  };
+}
 
 type Listing = Omit<
   Parameters<HubStorage["issuesToRead"]>[0],

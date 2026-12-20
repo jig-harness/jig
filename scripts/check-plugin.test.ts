@@ -196,6 +196,7 @@ test("a version that is not major.minor.patch is a finding", () => {
 function runGate(
   stubExit: number | null,
   env: Record<string, string> = {},
+  repository = root,
 ): { status: number | null; stdout: string; stderr: string } {
   const bin = mkdtempSync(join(tmpdir(), "jig-check-plugin-"));
   try {
@@ -208,7 +209,7 @@ function runGate(
     const git = requireUnshimmedGit();
     const result = spawnSync(
       process.execPath,
-      [join(root, "scripts/check-plugin.ts"), root],
+      [join(root, "scripts/check-plugin.ts"), repository],
       {
         env: {
           ...withoutLeakyGitEnv(),
@@ -254,6 +255,68 @@ test.skipIf(process.platform === "win32")(
     const passed = runGate(0);
     expectSpawnExit({ ...passed, exitCode: passed.status }, 0);
     expect(passed.stdout).toContain("passes on the artifact");
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "the plugin gate refuses moved commands and executable skill files in the artifact",
+  () => {
+    const repo = mkdtempSync(join(tmpdir(), "jig-plugin-layout-"));
+    const skill = "plugin/skills/future";
+    const forbidden = {
+      "plugin/budget/main.ts": "",
+      "plugin/jig.ts": "",
+      "plugin/runtime/harness.ts": "",
+      "plugin/shared/conflicts/replay.ts": "",
+      [`${skill}/scripts/entry`]: "",
+      [`${skill}/lib/task.md`]: "",
+      [`${skill}/run.mjs`]: "",
+      [`${skill}/references/task.php`]: "<?php echo 1;",
+      [`${skill}/references/task.pm`]: "package Task; 1;",
+      [`${skill}/templates/task`]: "print(1)\n",
+      [`${skill}/references/task.md`]: "#!/bin/sh\nexit 0\n",
+      [`${skill}/references/executable.txt`]: "exit 0\n",
+    };
+    const write = (file: string, text: string, mode = 0o644) => {
+      const path = join(repo, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text, { mode });
+    };
+    try {
+      expectSpawnExit(
+        Bun.spawnSync([requireUnshimmedGit(), "init", "-q", repo], {
+          env: withoutLeakyGitEnv(),
+        }),
+        0,
+      );
+      for (const file of FILES)
+        write(file, readFileSync(join(root, file), "utf8"));
+      write(`${skill}/SKILL.md`, "# Future");
+      write(`${skill}/references/lib/example.md`, "# An ordinary reference");
+      write(`${skill}/templates/notes.txt`, "An ordinary template");
+      write(`${skill}/templates/Containerfile`, "FROM scratch");
+      write(`${skill}/templates/settings.toml`, 'mode = "example"');
+      write(`${skill}/references/example.csv`, "name,value\nexample,1\n");
+      write(
+        `${skill}/references/example.svg`,
+        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      );
+      write(`${skill}/__tests__/run.ts`, "throw 1;");
+      const clean = runGate(0, {}, repo);
+      expectSpawnExit({ ...clean, exitCode: clean.status }, 0);
+
+      for (const [file, text] of Object.entries(forbidden)) {
+        const mode = file.endsWith("/executable.txt") ? 0o755 : 0o644;
+        write(file, text, mode);
+      }
+      const result = runGate(0, {}, repo);
+      expectSpawnExit({ ...result, exitCode: result.status }, 1);
+      const paths = result.stderr.match(/^plugin\/[^:]+(?=:)/gm) ?? [];
+      expect([...paths].sort()).toEqual(Object.keys(forbidden).sort());
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   },
   60_000,
 );

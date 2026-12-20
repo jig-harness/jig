@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { fail } from "../cli.ts";
+import { fail } from "../../../../../plugin/shared/cli.ts";
 import type { PathClass, Regenerate } from "./classify.ts";
 import { gitPath } from "./git.ts";
 import type { Hunk } from "./markers.ts";
@@ -28,7 +28,7 @@ import {
   type Side,
   type SideName,
 } from "./operation.ts";
-import { isRecord } from "../guards.ts";
+import { isRecord } from "../../../../../plugin/shared/guards.ts";
 
 export const DECISIONS = [
   "combined",

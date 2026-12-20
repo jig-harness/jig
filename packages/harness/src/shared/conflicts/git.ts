@@ -6,7 +6,7 @@
  * substitute another commit for the one it names (`boundGitEnv`).
  */
 import { spawnSync } from "node:child_process";
-import { gitIdentityEnv } from "../git-env.ts";
+import { gitIdentityEnv } from "../../../../../plugin/shared/git-env.ts";
 
 export interface GitResult {
   code: number;

@@ -1,0 +1,499 @@
+import { expect, test } from "bun:test";
+import {
+  createHarness,
+  TRACKER,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import {
+  createGithubReader,
+  createPullLister,
+  createSourceRefresher,
+} from "../../packages/hub/src/intake/index.ts";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../packages/hub/src/recovery-log/postgres.ts";
+import {
+  attemptOnHub,
+  opened,
+  pullRequest,
+  push,
+  pushed,
+} from "./hub-effects-fixture.ts";
+import { BASE, FORGE, HEAD, openBindings } from "./hub-intake-fixture.ts";
+import { list, PULL, pullData, REPOSITORY } from "./hub-read-fixture.ts";
+import {
+  postgresAddress,
+  recoveryDatabase,
+} from "./recovery-log/postgres-fixture.ts";
+
+const slug = "sample/widgets";
+const repository = { ...REPOSITORY, owner: "sample", name: "widgets" };
+const repositories = [{ repositoryId: repository.repositoryId, repoId: slug }];
+const workId = `pull:${FORGE}:${repository.repositoryId}:7`;
+const NEXT_HEAD = "9".repeat(40);
+const policy = "ci:\n  required_checks: [gates]\n";
+type Reply = (
+  variables: Record<string, unknown>,
+) => Response | Promise<Response>;
+
+const threads = (resolved: readonly boolean[] = [], next?: string) => ({
+  ...list(
+    resolved.map((isResolved, index) => ({
+      isResolved,
+      id: `thread-${index}`,
+    })),
+    next,
+  ),
+  totalCount: resolved.length + (next ? 1 : 0),
+});
+
+const pull = (more: Record<string, unknown> = {}) =>
+  pullData({
+    reviewDecision: null,
+    reviewThreads: threads(),
+    mergeable: "MERGEABLE",
+    headRef: {
+      target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
+    },
+    baseRef: { target: { oid: BASE } },
+    ...more,
+  });
+
+function check(conclusion = "SUCCESS", databaseId = 12) {
+  return {
+    __typename: "CheckRun",
+    databaseId,
+    name: "gates",
+    isRequired: true,
+    startedAt:
+      conclusion === "PENDING"
+        ? null
+        : databaseId === 12
+          ? "2026-12-16T11:00:00Z"
+          : "2026-12-16T12:00:00Z",
+    status: conclusion === "PENDING" ? "IN_PROGRESS" : "COMPLETED",
+    conclusion,
+    checkSuite: { app: { slug: "github-actions" } },
+  };
+}
+
+function answer(pullRequest: unknown, configuredPolicy = policy): Response {
+  return Response.json({
+    data: {
+      repository: {
+        databaseId: Number(repository.repositoryId),
+        owner: { databaseId: Number(repository.ownerId) },
+        nameWithOwner: slug,
+        policy: {
+          __typename: "Blob",
+          oid: "c".repeat(40),
+          text: configuredPolicy,
+          isTruncated: false,
+        },
+        pullRequest,
+      },
+    },
+  });
+}
+
+async function setup() {
+  const database = await recoveryDatabase("hub", ["directory", "work"]);
+  const recovery = {
+    log: database.use(openPostgresRecoveryLog(database.login("writer"))),
+    coordinator: database.use(
+      openPostgresRecoveryCoordinator(database.login("operator")),
+    ),
+  };
+  const on = await attemptOnHub({ recovery, repositories });
+  const { hub, scratch, lease } = on;
+  using ledger = on.open();
+  expect(
+    await ledger.perform(lease, push, async () => ({ applied: pushed })),
+  ).toMatchObject({ state: "applied" });
+  expect(
+    await ledger.perform(lease, pullRequest, async () => ({ applied: opened })),
+  ).toMatchObject({ state: "applied" });
+  expect((await hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  const { scope } = await openBindings();
+  const governed = createHarness();
+  const clock = { ...governed.clock, wallMs: scratch.clock.now };
+  let reply: Reply = () => answer(pull());
+  let requests = 0;
+  const transport = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "fake-read-only",
+    requestId: () => uniqueRequestId("readiness-http"),
+    clock,
+    budget: governed.budget,
+    async fetch(_url, init) {
+      expect(new Headers(init.headers).get("authorization")).toBe(
+        "Bearer fake-read-only",
+      );
+      const { variables, query } = JSON.parse(String(init.body));
+      expect(query).toContain("query JigPullReadiness");
+      for (const required of [
+        "statusCheckRollup",
+        "reviewThreads",
+        "isResolved",
+        "reviewDecision",
+        "headRefOid",
+        "baseRefOid",
+        "HEAD:.config/jig.yaml",
+      ])
+        expect(query).toContain(required);
+      requests += 1;
+      return reply(variables);
+    },
+  });
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: [repository],
+    scope,
+    governed: { ...governed, clock },
+    transport: transport.send,
+    key: TRACKER,
+    requestId: () => uniqueRequestId("readiness"),
+    tracksReadiness: (repo, number) =>
+      hub.hub.tracksPullReadiness(repo, number),
+  });
+  const read = () => {
+    scratch.advance(1_000);
+    const refresher = createSourceRefresher({
+      storage: hub.hub,
+      readers: [reader],
+      nowMs: scratch.clock.now,
+      maxReads: 1,
+    });
+    const lister = createPullLister({
+      targets: () =>
+        hub.hub.pullsToRead(PULL.partition, slug, scratch.clock.now()),
+      refresher,
+      onDefect: (defect) => {
+        throw new Error(JSON.stringify(defect));
+      },
+    });
+    return lister.list(repository.repositoryId, new AbortController().signal);
+  };
+  const row = () => {
+    const result = createRecoveredWorkProjection({
+      storage: hub.hub,
+      repositories,
+      now: scratch.clock.now,
+    })["work.show"](
+      { workId },
+      {
+        access: {
+          instanceId: "hub",
+          principalId: "viewer",
+          principalKind: "human",
+          audience: "browser",
+          grantRevision: 1,
+          grantExpiresAtMs: Number.MAX_SAFE_INTEGER,
+          scopeDigest: "fixture",
+          repositories: [slug],
+          capabilities: ["work.read"],
+          fleetScope: "none",
+          teamIds: [],
+          visibleHostIds: [],
+        },
+        signal: new AbortController().signal,
+      },
+    );
+    return result instanceof Promise || !result.ok
+      ? undefined
+      : result.value.row;
+  };
+  return {
+    hub,
+    read,
+    row,
+    get requests() {
+      return requests;
+    },
+    setReply: (next: Reply) => {
+      reply = next;
+    },
+    async [Symbol.asyncDispose]() {
+      await on[Symbol.asyncDispose]();
+      await database[Symbol.asyncDispose]();
+    },
+  };
+}
+
+async function establishReady(run: Awaited<ReturnType<typeof setup>>) {
+  await run.read();
+  expect(run.row()).toMatchObject({
+    mergeReadiness: "ready",
+    mergeTarget: { headSha: HEAD, baseSha: BASE },
+  });
+}
+
+test.skipIf(!postgresAddress)(
+  "a head moving between pages retires the earlier readiness",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    run.setReply(({ threads: cursor }) =>
+      answer(
+        cursor
+          ? pull({
+              headRefOid: NEXT_HEAD,
+              headRef: {
+                target: {
+                  oid: NEXT_HEAD,
+                  statusCheckRollup: { contexts: list([check()]) },
+                },
+              },
+            })
+          : pull({ reviewThreads: threads([], "next") }),
+      ),
+    );
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+    run.setReply(({ threads: cursor }) =>
+      answer(
+        pull({
+          reviewThreads: cursor ? threads([true]) : threads([true], "next"),
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+    run.setReply(() =>
+      answer(
+        pull({
+          headRefOid: NEXT_HEAD,
+          headRef: { target: { oid: NEXT_HEAD, statusCheckRollup: null } },
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      mergeTarget: { headSha: NEXT_HEAD },
+      ciStatus: "queued",
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a rerun turning red changes readiness at the same head",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    const rerun = (status: string) =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([check(), check(status, 13)]),
+              },
+            },
+          },
+        }),
+      );
+    run.setReply(() => rerun("PENDING"));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      ciStatus: "queued",
+    });
+    run.setReply(() => rerun("FAILURE"));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      ciStatus: "failed",
+      mergeTarget: { headSha: HEAD },
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "readiness follows the tip of the base branch",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    // GitHub keeps naming the base the head was last pushed against.
+    run.setReply(() =>
+      answer(pull({ baseRef: { target: { oid: NEXT_HEAD } } })),
+    );
+    const before = run.requests;
+    await run.read();
+    expect(run.requests - before).toBe(1);
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "ready",
+      mergeTarget: { headSha: HEAD, baseSha: NEXT_HEAD },
+    });
+    run.setReply(() => answer(pull({ baseRef: null })));
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a check that is not required withholds nothing",
+  async () => {
+    await using run = await setup();
+    const optional = (state: string) =>
+      answer(
+        pull({
+          mergeStateStatus: state,
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([
+                  check(),
+                  { ...check("FAILURE", 13), name: "lint", isRequired: false },
+                ]),
+              },
+            },
+          },
+        }),
+      );
+    run.setReply(() => optional("UNSTABLE"));
+    await establishReady(run);
+    run.setReply(() => optional("BLOCKED"));
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a newly unresolved thread blocks readiness",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    run.setReply(() => answer(pull({ reviewThreads: threads([false]) })));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      unresolvedThreadCount: 1,
+      reason: expect.stringContaining("review threads to be resolved"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a cut-short check page cannot keep a ready verdict",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    run.setReply(() =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: { contexts: list([check()], "cut-short") },
+            },
+          },
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "checking",
+      reason: expect.stringContaining("fresh facts from GitHub"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a Hub restart keeps the comparison and original readiness expiry",
+  async () => {
+    await using run = await setup();
+    await run.read();
+    const original = run.row();
+    expect(original).toMatchObject({
+      mergeReadiness: "ready",
+      mergeTarget: { headSha: HEAD, baseSha: BASE },
+    });
+    await run.hub.restart();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "ready",
+      readinessExpiresAtMs: original?.readinessExpiresAtMs,
+    });
+    const before = run.requests;
+    await run.read();
+    expect(run.requests - before).toBe(1);
+  },
+);
+
+for (const missing of ["403", "null"] as const) {
+  test.skipIf(!postgresAddress)(
+    `GitHub returning ${missing} retires readiness`,
+    async () => {
+      await using run = await setup();
+      await establishReady(run);
+      run.setReply(() =>
+        missing === "403" ? new Response("", { status: 403 }) : answer(null),
+      );
+      await run.read();
+      expect(run.row()).toMatchObject({
+        mergeReadiness: "checking",
+        reason: expect.stringContaining("fresh facts from GitHub"),
+      });
+    },
+  );
+}
+
+test.skipIf(!postgresAddress)(
+  "a green reviewer check needs a witness for this head",
+  async () => {
+    await using run = await setup();
+    const configured =
+      policy +
+      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    prefix: 'ops:'\n";
+    const config = (head: string, hold = false) =>
+      answer(
+        pull({
+          labels: list(hold ? [{ name: "ops:hold" }] : []),
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([
+                  check(),
+                  {
+                    ...check("SUCCESS", 14),
+                    name: "AI review",
+                    isRequired: false,
+                    checkSuite: { app: { slug: "reviewer" } },
+                  },
+                ]),
+              },
+            },
+          },
+          witnessComments: list([
+            {
+              body: `<!-- ai-code-review -->\n<!-- ai-reviewed-sha: ${head} -->`,
+              author: { __typename: "Bot", login: "reviewer" },
+              updatedAt: "2026-12-16T12:00:00Z",
+            },
+          ]),
+        }),
+        configured,
+      );
+    run.setReply(() => config(NEXT_HEAD));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      blockerKinds: ["review-needed"],
+    });
+    run.setReply(() => config(HEAD));
+    await establishReady(run);
+    run.setReply(() => config(HEAD, true));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      blockerKinds: ["hold"],
+    });
+  },
+);

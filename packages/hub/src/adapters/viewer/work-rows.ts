@@ -61,7 +61,7 @@ function reasonOf(
     ...(idle && order?.remaining === 0 && !(hostVisible && isPublished(work))
       ? ["No attempts remain."]
       : []),
-    ...mergeSentences(item, readinessOf(work, nowMs)),
+    ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
       ? []
       : ["No offer to a host is open."]),
@@ -132,7 +132,11 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
           mergeReadiness: readiness,
           checking: readiness === "checking",
           readinessExpiresAtMs:
-            readiness === "ready" ? item.readinessExpiresAtMs : null,
+            readiness === "ready" ||
+            (work.pullJudgment?.checkedAtMs !== undefined &&
+              !work.controls.length)
+              ? item.readinessExpiresAtMs
+              : null,
         }
       : {}),
   };
@@ -178,7 +182,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...(hostVisible && awaitsApproval(work, nowMs)
         ? (["human-decision"] as const)
         : []),
-      ...blockersOf(work),
+      ...blockersOf(work, nowMs),
     ];
     const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
     // A request to the Hub about this work names the revision it was judged at.
@@ -187,6 +191,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
+      ...(work.pullJudgment
+        ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
+        : {}),
       ...linkTo(work.workId, repoId),
       ...linkFacts(
         item,
@@ -197,7 +204,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,
-      updatedAtMs: work.changedAtMs,
+      updatedAtMs: Math.max(
+        work.changedAtMs,
+        work.pullJudgment?.checkedAtMs ?? 0,
+      ),
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),

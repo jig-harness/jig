@@ -8,11 +8,11 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
 - [setup.ts](setup.ts) installs the `jig` plugin for Claude Code and
   Codex (whichever is on `PATH`) from a checkout of this repository, updates
   it when already installed, and with `--check` reports what is installed:
-  the first install, before the standalone harness is installed. The work
-  is the plugin's own code
-  ([plugin/runtime/harness.ts](../../plugin/runtime/harness.ts)); this
-  script only reads its arguments. It prints each command it runs and changes only
-  the tools' user-level plugin settings and caches. Each tool command is
+  the first install, before the standalone harness is installed. The harness's [marketplace
+  tooling](../../packages/harness/src/plugin-tools/harness.ts) runs the setup.
+  It logs commands that change state. Upgrading Claude Code's plugin can also
+  refresh project- and local-scope installs and remove entries for directories
+  that are gone. Each tool command is
   limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300), so a stalled fetch
   fails instead of hanging an image build. A tool that fails is reported
   and the next one still runs. It exits 1 when the plugin is missing or

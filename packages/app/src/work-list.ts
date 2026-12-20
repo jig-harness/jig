@@ -35,7 +35,7 @@ import { relayHref } from "./routes.ts";
 import { isDispatchable } from "./work-actions.ts";
 
 type ListPage = WorkListReply["payload"];
-const queueReadiness = ["ready", "checking"] as const;
+const queueReadiness = ["ready", "checking", "blocked"] as const;
 type Roster = ReadonlyMap<string, ViewerRowUpdate>;
 type ListedRow = {
   row: ViewerRowUpdate;
@@ -297,11 +297,7 @@ export class WorkList {
       return undefined;
     const row = current ?? result;
     const status = mergeStatus(row, this.#state.now);
-    if (
-      this.#section === "merge" &&
-      status !== "ready" &&
-      status !== "checking"
-    ) {
+    if (this.#section === "merge" && status === undefined) {
       return undefined;
     }
     return { row, committed: current !== undefined, status };
@@ -359,7 +355,7 @@ export class WorkList {
     if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
-        ? "No ready or checking pull requests match."
+        ? "No pull requests match."
         : "No matching work.";
     }
     return this.#state.view
@@ -396,6 +392,7 @@ export class WorkList {
     for (const [status, title] of [
       ["ready", "Ready to merge"],
       ["checking", "Checking"],
+      ["blocked", "Waiting"],
     ] as const) {
       const matching = rows.filter((entry) => entry.status === status);
       if (matching.length) {
