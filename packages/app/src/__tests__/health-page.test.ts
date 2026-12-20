@@ -106,6 +106,52 @@ test("more slots than a person can count become one meter", async () => {
   }
 });
 
+test("many small hosts become one meter too, for the gaps between them", async () => {
+  const small = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...shared,
+      hostId: `small-${index}`,
+      usedSlots: 0,
+      totalSlots: 1,
+    }));
+  for (const [count, marked] of [
+    [20, true],
+    [21, false],
+  ] as const) {
+    const view = setup({
+      fleetScope: "all",
+      reply: () => ({ items: small(count) }),
+    });
+    try {
+      await view.settled();
+      expect(said(view, ".capacity-sum")).toEqual([
+        `0 / ${count} slots in use`,
+      ]);
+      expect(one(view, ".slot-marks") !== null).toBe(marked);
+    } finally {
+      view.fleet.dispose();
+    }
+  }
+});
+
+test("a fleet that is all offline says how many hosts are left out", async () => {
+  const view = setup({
+    fleetScope: "all",
+    reply: () => ({ items: fleet.slice(2) }),
+  });
+  try {
+    await view.settled();
+    expect(said(view, ".health-capacity .health-figure")).toEqual([
+      "Unknown load",
+    ]);
+    expect(view.text()).toContain(
+      "1 offline, quarantined or revoked left out.",
+    );
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a viewer of part of the fleet gets no sum, and no host's share as its load", async () => {
   const view = setup({ reply: () => ({ items: fleet.slice(0, 2) }) });
   try {

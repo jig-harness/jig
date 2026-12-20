@@ -202,11 +202,13 @@ export function healthFacts(
 /** One mark for each slot, host by host, while they are few enough to count. */
 function slots(hosts: readonly HostCapacityEntry[]): HTMLElement {
   const { usedSlots, totalSlots } = fleetTotals(hosts);
-  if (totalSlots > 40) return slotMeter(usedSlots, totalSlots);
+  const counted = hosts.filter(takesWork);
+  // The gap between two hosts takes room on a phone as a slot does.
+  if (totalSlots + counted.length > 40) return slotMeter(usedSlots, totalSlots);
   const marks = h(
     "div",
     "slot-marks",
-    ...hosts.filter(takesWork).map((host) => {
+    ...counted.map((host) => {
       const group = h(
         "span",
         "",
@@ -235,12 +237,16 @@ export function capacityNow(
     "Capacity now",
     hostId ? "One host" : wholeFleet ? "Whole fleet" : "",
   );
-  if (!wholeFleet || !counted)
-    return [title, h("p", "health-figure", "Unknown load")];
-  const old = !hosts.every((host) => current(host.hostId));
+  const unknown = h("p", "health-figure", "Unknown load");
+  if (!wholeFleet || !hosts.length) return [title, unknown];
   const left = excluded
     ? ` ${reported(excluded)} offline, quarantined or revoked left out.`
     : "";
+  const coverage = hostId
+    ? []
+    : [h("p", "muted", `${coverageOf(hosts.length, complete)}.${left}`)];
+  if (!counted) return [title, unknown, ...coverage];
+  const old = !hosts.every((host) => current(host.hostId));
   return [
     title,
     h(
@@ -255,9 +261,7 @@ export function capacityNow(
       ` slots in use${old ? ", partly from an older report" : ""}`,
     ),
     slots(hosts),
-    ...(hostId
-      ? []
-      : [h("p", "muted", `${coverageOf(hosts.length, complete)}.${left}`)]),
+    ...coverage,
   ];
 }
 
