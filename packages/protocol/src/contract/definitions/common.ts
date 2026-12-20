@@ -2,6 +2,7 @@
 // declaration of design/hub-protocol/schemas/common.schema.json.
 import { Type } from "typebox";
 import { type ContractDocument, OneOf, OpaqueMap } from "../portable.ts";
+import { commonMerge } from "./common-merge.ts";
 
 export const common: ContractDocument = {
   file: "common.schema.json",
@@ -650,5 +651,6 @@ export const common: ContractDocument = {
       },
       { additionalProperties: false },
     ),
+    ...commonMerge,
   },
 };

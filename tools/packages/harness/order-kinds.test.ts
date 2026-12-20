@@ -365,9 +365,9 @@ describe.skipIf(skipsIsolation("order kinds"))(
       ],
     ])("%s is not proposed", async (name, work, reason) => {
       const { answer, ran } = await roundTrip(name.replaceAll(" ", "-"), work);
-      expectSpawnExit(ran, 11, name);
+      expectSpawnExit(ran, 1, name);
       expect(answer?.kind).toBe("worker.refused");
-      expect(answer?.payload.code).toBe("internal-defect");
+      expect(answer?.payload.code).toBe("proposal-mismatch");
       expect(answer?.payload.reason).toContain(reason);
     });
 

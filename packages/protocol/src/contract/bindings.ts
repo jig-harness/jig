@@ -150,4 +150,12 @@ export const REQUIRED_CAPABILITIES: Readonly<
 export const UNBOUND: Readonly<Record<string, string>> = {
   "OP-VIEW-06":
     "`watchRecord` is the line `jig hub watch` prints to its own output, not a message on the wire; the command reads the feed through `viewer.snapshot` and `viewer.changes`.",
+  "OP-VIEW-16":
+    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
+  "OP-VIEW-17":
+    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
+  "OP-VIEW-18":
+    "Designed, not served: the build that adds its handler names its message kinds, which binds it for the browser.",
+  "OP-WORK-11":
+    "Designed, not served: the build that adds the merge check names its message kinds, which binds it for the worker.",
 };

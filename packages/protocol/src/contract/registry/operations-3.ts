@@ -1,6 +1,32 @@
 // Scope: operations of the hosted hub contract's registry, part 3 of 3.
 import type { OperationEntry } from "./entry.ts";
 
+/** A dashboard operation about merging: one route on both viewer listeners. */
+function mergeOperation(
+  opId: string,
+  verb: "wish" | "withdraw" | "show",
+  idempotencyClass: OperationEntry["idempotencyClass"],
+  reply: string,
+): OperationEntry {
+  const route = `POST /feed/merge/${verb}`;
+  const call = { direction: "client-to-hub", version: 1 } as const;
+  return {
+    opId,
+    kind: `merge.${verb}`,
+    route,
+    audience: "feed",
+    ...call,
+    scope: "later",
+    idempotencyClass,
+    requestSchemaRef: `viewer.schema.json#/$defs/merge${verb.charAt(0).toUpperCase()}${verb.slice(1)}Request`,
+    replySchemaRef: `viewer.schema.json#/$defs/${reply}`,
+    bindings: [
+      { route, audience: "feed", ...call },
+      { route, audience: "auth", ...call },
+    ],
+  };
+}
+
 export const operationsPart3: readonly OperationEntry[] = [
   {
     opId: "OP-EXT-18",
@@ -57,5 +83,25 @@ export const operationsPart3: readonly OperationEntry[] = [
         version: 1,
       },
     ],
+  },
+  mergeOperation("OP-VIEW-16", "wish", "keyed-replay", "requestRecordedReply"),
+  mergeOperation(
+    "OP-VIEW-17",
+    "withdraw",
+    "keyed-replay",
+    "requestRecordedReply",
+  ),
+  mergeOperation("OP-VIEW-18", "show", "read-idempotent", "mergeStatusReply"),
+  {
+    opId: "OP-WORK-11",
+    kind: "merge.check",
+    route: "stdio",
+    audience: "local",
+    direction: "dispatcher-to-worker",
+    version: 1,
+    scope: "later",
+    idempotencyClass: "local-one-use-handoff",
+    requestSchemaRef: "worker.schema.json#/$defs/mergeCheckOrder",
+    replySchemaRef: "worker.schema.json#/$defs/mergeCheckProposedReply",
   },
 ];
