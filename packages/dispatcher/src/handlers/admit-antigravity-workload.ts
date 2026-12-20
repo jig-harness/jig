@@ -139,7 +139,7 @@ function isValidScope(raw: unknown): boolean {
   if (!isObjectRecord(raw)) return false;
   return (
     isStr(raw.repo) &&
-    (raw.stage === "review.respond" || raw.stage === "analysis.readonly") &&
+    raw.stage === "review.respond" &&
     isStrList(raw.allowedModels)
   );
 }

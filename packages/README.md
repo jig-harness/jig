@@ -194,8 +194,17 @@ One session carries one order:
    inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
    file, isolated `0700` user profile and verified native login) is disabled by
    default and accepts only bounded read-only review orders on an isolated
-   Linux host, refusing any workspace mutation or patch artifact. An owner duty
-   is refused too: no duty has a complete typed output contract yet.
+   Linux host, refusing any workspace mutation or patch artifact. The host
+   passes the dispatcher's admission of that one attempt in
+   `JIG_ANTIGRAVITY_ADMISSION`. The harness compares it with the order's work
+   item, attempt, repository, kind, model and profile, and checks that the
+   user's grant still runs, before it touches the profile and again at the
+   launch; without a matching admission nothing starts. The harness verifies
+   the checkout and its Git metadata after the run. Writes elsewhere in the
+   file system and network access are denied by the native client's settings
+   and must also be closed by the host's isolation, since the harness cannot
+   see them. An owner duty is refused too: no duty has a complete typed output
+   contract yet.
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit

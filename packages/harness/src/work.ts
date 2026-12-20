@@ -11,6 +11,7 @@ import {
   createAntigravitySettingsFile,
   redactOAuthText,
 } from "./antigravity.ts";
+import { admissionProblem } from "./antigravity-admission.ts";
 import { verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
@@ -121,6 +122,12 @@ async function runWatchedAgent(
   }
 }
 
+/** Why the seat an order runs on is no longer granted to it; only a named-seat tool has one. */
+const grantProblem = (order: Order, prepared: Prepared): Refusal | undefined =>
+  prepared.tool.id === "antigravity"
+    ? admissionProblem(order, process.env, now())
+    : undefined;
+
 /** Ensures a read-only tool left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
   order: Order,
@@ -217,7 +224,8 @@ async function attemptOrder(
     return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
-  const drift = verified.value.confirm(checkpoint);
+  const drift =
+    verified.value.confirm(checkpoint) ?? grantProblem(order, prepared.value);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
   const end = await runWatchedAgent(order, prepared.value, session);

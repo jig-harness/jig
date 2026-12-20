@@ -53,11 +53,6 @@ function basePolicy(
         stage: "review.respond",
         allowedModels: ["gemini-4-neon-high", "gemini-4-carbon-high"],
       },
-      {
-        repo: "acme/app",
-        stage: "analysis.readonly",
-        allowedModels: ["gemini-4-neon-high"],
-      },
     ],
     eligibleHosts: ["host-linux-1"],
     seats: [
@@ -187,6 +182,13 @@ describe("dispatcher.admit-antigravity-workload", () => {
       [
         "write stage outside bounded read-only policy",
         { stage: "pickup.execute" },
+        {},
+        {},
+        "stage-not-permitted",
+      ],
+      [
+        "analysis, which no order kind carries to the harness yet",
+        { stage: "analysis.readonly" },
         {},
         {},
         "stage-not-permitted",

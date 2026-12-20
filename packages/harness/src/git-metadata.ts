@@ -3,7 +3,8 @@
 // is refused even when HEAD, the index and the working tree still match.
 // The scan yields between entries and checks the attempt's checkpoint, so a
 // cancel or the deadline reaches it; a large file is fingerprinted by its
-// size and time rather than read, and so is every file of the object store.
+// size and times rather than read, and so is every file of the object store.
+// The change time is one of them, since a writer cannot put it back.
 import { createHash } from "node:crypto";
 import {
   type Stats,
@@ -18,7 +19,7 @@ import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import { type Checkpoint, checkPoint, endingOf, yieldInput } from "./time.ts";
 import type { Ending } from "./watch.ts";
 
-/** A file this large is fingerprinted by its size and time, not read. */
+/** A file this large is fingerprinted by its size and times, not read. */
 const READ_LIMIT_BYTES = 1024 * 1024;
 
 type Digest = ReturnType<typeof createHash>;
@@ -64,7 +65,7 @@ async function addDirectory(
   return undefined;
 }
 
-/** Feeds a file's mode and content, or its size and time where it is large or in the object store. */
+/** Feeds a file's mode and content, or its size and times where it is large or in the object store. */
 function addFile(
   scan: Scan,
   label: string,
@@ -77,7 +78,9 @@ function addFile(
     path === scan.objectsRoot ||
     inside(scan.objectsRoot, path)
   ) {
-    scan.hash.update(`s\0${label}\0${mode}\0${stat.size}\0${stat.mtimeMs}\n`);
+    scan.hash.update(
+      `s\0${label}\0${mode}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\n`,
+    );
     return undefined;
   }
   try {
@@ -132,7 +135,7 @@ function addDotGit(hash: Digest, workspace: string): string | undefined {
 
 /**
  * The digest of a checkout's `.git`, Git directory and shared repository
- * metadata (the object store by size and time), or the ending that stopped
+ * metadata (the object store by size and times), or the ending that stopped
  * the scan.
  */
 export async function gitMetadataDigest(

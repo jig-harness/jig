@@ -43,7 +43,7 @@ const antigravityHostAdapter: HostHarnessAdapter = {
   supportedBillingRoutes: ["personal-seat"],
   eligiblePlatforms: ["linux"],
   minimumCliVersion: ANTIGRAVITY_MIN_CLI_VERSION,
-  allowedStages: ["review.respond", "analysis.readonly"],
+  allowedStages: ["review.respond"],
   evaluatePreClaim: evaluateAntigravityAdmission,
   interpretExecution: interpretAntigravityExecution,
   diagnose: diagnoseAntigravityAdmission,

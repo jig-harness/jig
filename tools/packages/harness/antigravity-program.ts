@@ -3,24 +3,32 @@
 // driven by `plan.json` in its fixture directory, logging every invocation to
 // `log.jsonl` (including the `--settings` JSON read at runtime) so tests verify
 // exact isolation, least-privilege settings, and zero PATH/shell fallback.
+import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { MERGE } from "./session.ts";
+
+/** `object-restored` changes a byte and puts the size, mode and times back. */
+type GitMetadataTouch = "config" | "gitfile" | "object" | "object-restored";
 
 export interface AgyFixturePlan {
   readonly version?: string;
   readonly versionExitCode?: number;
   readonly versionStays?: boolean;
+  /** The version probe answers only at this time. */
+  readonly versionUntilMs?: number;
   readonly signedIn?: boolean;
   readonly files?: Readonly<Record<string, string>>;
   readonly touchWorkspaceFile?: string;
-  readonly touchGitMetadata?: "config" | "gitfile" | "object";
+  readonly touchGitMetadata?: GitMetadataTouch;
   readonly stdout?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
@@ -44,6 +52,13 @@ function flagValue(flag: string): string | undefined {
 async function handleVersionProbe(plan: AgyFixturePlan): Promise<number> {
   log({ event: "version", args, env: { ...process.env } });
   if (plan.versionStays === true) await waitUntilSignalled("until signalled");
+  if (plan.versionUntilMs !== undefined)
+    await Bun.sleep(
+      Math.max(
+        0,
+        plan.versionUntilMs - Temporal.Now.instant().epochMilliseconds,
+      ),
+    );
   process.stdout.write(`${plan.version ?? "1.6.0"}\n`);
   return plan.versionExitCode ?? 0;
 }
@@ -97,7 +112,7 @@ function firstLooseObject(common: string): string | undefined {
   return undefined;
 }
 
-function touchGitMetadata(mode: "config" | "gitfile" | "object"): void {
+function touchGitMetadata(mode: GitMetadataTouch): void {
   if (mode === "gitfile") {
     appendFileSync(join(process.cwd(), ".git"), "\n");
     return;
@@ -114,9 +129,27 @@ function touchGitMetadata(mode: "config" | "gitfile" | "object"): void {
     appendFileSync(join(common, "config"), "\n# fixture metadata mutation\n");
     return;
   }
-  const object = firstLooseObject(common);
+  // The restored object belongs to another commit than the order's, so that no
+  // later read of the checkout meets it.
+  const object =
+    mode === "object-restored"
+      ? join(common, "objects", MERGE.slice(0, 2), MERGE.slice(2))
+      : firstLooseObject(common);
   if (object === undefined)
     throw new Error("the fixture repository has no loose object");
+  if (mode === "object-restored") {
+    const bits = statSync(object).mode;
+    const reference = join(here, "times");
+    // `touch` copies the times whole; utimes would round them.
+    execFileSync("/usr/bin/touch", ["-r", object, reference]);
+    const bytes = readFileSync(object);
+    bytes[bytes.length - 1] = (bytes.at(-1) ?? 0) ^ 1;
+    chmodSync(object, 0o644);
+    writeFileSync(object, bytes);
+    chmodSync(object, bits);
+    execFileSync("/usr/bin/touch", ["-r", reference, object]);
+    return;
+  }
   chmodSync(object, 0o644);
   appendFileSync(object, "x");
 }

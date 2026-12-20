@@ -12,7 +12,9 @@ release: minor
   and host dispatcher admission path (`packages/dispatcher/`). Admission
   requires explicit repository and stage opt-in, a supported CLI version, an
   eligible isolated Linux host, a named user, an authorized personal seat, and
-  an isolated per-user native profile (`JIG_ANTIGRAVITY_HOME`). API-key,
+  an isolated per-user native profile (`JIG_ANTIGRAVITY_HOME`). The harness
+  starts the client only for the attempt that admission names, while the user's
+  grant runs (`JIG_ANTIGRAVITY_ADMISSION`). API-key,
   gateway, shared-account, and personal-seat billing routes stay distinct with
   no silent fallback, Google sign-in stays inside the native client with no raw
   OAuth tokens kept in logs or receipts, and disabling the route restores the

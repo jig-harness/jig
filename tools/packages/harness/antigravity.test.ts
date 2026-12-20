@@ -17,8 +17,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,9 +33,18 @@ import {
   redactOAuthText,
   validateProfileDir,
 } from "../../../packages/harness/src/antigravity.ts";
+import { ANTIGRAVITY_ADMISSION_ENV } from "../../../packages/harness/src/antigravity-admission.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { toolFor } from "../../../packages/harness/src/tools.ts";
-import type { AgyFixturePlan } from "./antigravity-program.ts";
+import {
+  hostAdmission,
+  planAgy,
+  readAgyLog,
+  reviewFiles,
+  SUCCESS_STDOUT,
+  THREAD,
+  writeAgyWrapper,
+} from "./antigravity-fixture.ts";
 import {
   Dispatcher,
   handshake,
@@ -58,75 +65,7 @@ import {
 } from "./suite.ts";
 import { buildName, lockedTool } from "./release.ts";
 
-const AGY_FIXTURE = join(import.meta.dir, "antigravity-program.ts");
-const THREAD = { threadId: "t1", threadRevision: 2 };
 const SLOW = 60_000;
-
-function writeAgyWrapper(dir: string): string {
-  const program = join(dir, "agy");
-  writeFileSync(
-    program,
-    `#!/bin/sh\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGY_FIXTURE}' '${dir}' "$@"\n`,
-  );
-  chmodSync(program, 0o755);
-  return program;
-}
-
-function planAgy(dir: string, plan: AgyFixturePlan): void {
-  writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
-  rmSync(join(dir, "log.jsonl"), { force: true });
-}
-
-function readAgyLog(dir: string): Record<string, unknown>[] {
-  const path = join(dir, "log.jsonl");
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .trimEnd()
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
-
-function reviewFiles(withPatch = false): Record<string, string> {
-  const artifacts = [
-    {
-      artifactId: "replies",
-      kind: "review-reply",
-      relativePath: "replies.json",
-    },
-    ...(withPatch
-      ? [{ artifactId: "p", kind: "patch", relativePath: "p.patch" }]
-      : []),
-  ];
-  return {
-    "replies.json": JSON.stringify({
-      replies: [{ ...THREAD, body: "Verified read-only finding." }],
-    }),
-    ...(withPatch ? { "p.patch": "diff --git a/a b/a\n" } : {}),
-    "jig-result.json": JSON.stringify({
-      schema: "jig-worker-result/v1",
-      summary: "Bounded read-only review complete.",
-      artifacts,
-      threadOutcomes: [{ ...THREAD, disposition: "replied" }],
-      summaryOutcomes: [],
-    }),
-  };
-}
-
-const SUCCESS_STDOUT = JSON.stringify({
-  conversation_id: "c-agy-1",
-  status: "SUCCESS",
-  response: "Bounded read-only review complete.",
-  duration_seconds: 1.4,
-  num_turns: 1,
-  usage: {
-    input_tokens: 420,
-    output_tokens: 85,
-    thinking_tokens: 30,
-    cache_read_tokens: 120,
-    total_tokens: 505,
-  },
-});
 
 describe("Antigravity standalone harness unit checks", () => {
   test("selects antigravity for native Gemini model slugs and checks version range", () => {
@@ -283,6 +222,7 @@ describe.skipIf(
       [ANTIGRAVITY_ENABLE_ENV]: "1",
       [ANTIGRAVITY_PROFILE_ENV]: profileDir,
       [ANTIGRAVITY_BILLING_ROUTE_ENV]: "personal-seat",
+      [ANTIGRAVITY_ADMISSION_ENV]: hostAdmission(profileDir),
       GEMINI_API_KEY: "should-be-stripped",
       AGY_ADC_AUTH: "true",
     };
@@ -425,6 +365,7 @@ describe.skipIf(
     expect(printEntry.env.HOME).toBe(profileDir);
     expect(printEntry.env.GEMINI_API_KEY).toBeUndefined();
     expect(printEntry.env.AGY_ADC_AUTH).toBeUndefined();
+    expect(printEntry.env[ANTIGRAVITY_ADMISSION_ENV]).toBeUndefined();
     expect(printEntry.settings).toMatchObject({
       agentMode: "default",
       toolPermission: "request-review",
@@ -448,6 +389,59 @@ describe.skipIf(
     });
     expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
   });
+
+  test("starts nothing for an order the host did not admit, or under a grant that ended", async () => {
+    const ended = Temporal.Now.instant().epochMilliseconds - 1;
+    const cases: readonly (readonly [string, string | undefined, string])[] = [
+      ["missing", undefined, "no host admission"],
+      ["other-work", hostAdmission(profileDir, { workId: "w8" }), "workId"],
+      ["other-repo", hostAdmission(profileDir, { repo: "acme/b" }), "repo"],
+      [
+        "expired",
+        hostAdmission(profileDir, { grantExpiresAtMs: ended }),
+        "expired",
+      ],
+    ];
+    for (const [name, admission, reason] of cases) {
+      planAgy(agyDir, {
+        files: reviewFiles(false),
+        stdout: SUCCESS_STDOUT,
+      });
+      const { reply } = await runReviewOnce(`agy-admission-${name}`, {
+        [ANTIGRAVITY_ADMISSION_ENV]: admission,
+      });
+      expect(reply?.kind, name).toBe("worker.refused");
+      expect(reply?.payload, name).toMatchObject({
+        code: "authority-unverified",
+        reason: expect.stringContaining(reason),
+      });
+      // Not even a probe of the named user's profile.
+      expect(readAgyLog(agyDir), name).toEqual([]);
+    }
+  });
+
+  test("checks the grant again at the launch, after the probes", async () => {
+    // The fixture's version probe ends after the grant does.
+    const expiresAt = Temporal.Now.instant().epochMilliseconds + 3_000;
+    planAgy(agyDir, {
+      files: reviewFiles(false),
+      stdout: SUCCESS_STDOUT,
+      versionUntilMs: expiresAt + 50,
+    });
+    const { reply } = await runReviewOnce("agy-grant-ends", {
+      [ANTIGRAVITY_ADMISSION_ENV]: hostAdmission(profileDir, {
+        grantExpiresAtMs: expiresAt,
+      }),
+    });
+    expect(reply?.payload).toMatchObject({
+      code: "authority-unverified",
+      reason: expect.stringContaining("expired"),
+    });
+    expect(readAgyLog(agyDir).map((entry) => entry.event)).toEqual([
+      "version",
+      "login-status",
+    ]);
+  }, 30_000);
 
   test("explains why workload waits when disabled or on an unsupported CLI version", async () => {
     const disabled = await runReviewOnce("agy-disabled", {
@@ -639,7 +633,12 @@ describe.skipIf(
     });
 
     // 7b. Git metadata mutation in the shared repository or the worktree's .git file
-    for (const mode of ["config", "gitfile", "object"] as const) {
+    for (const mode of [
+      "config",
+      "gitfile",
+      "object",
+      "object-restored",
+    ] as const) {
       planAgy(agyDir, {
         version: "1.6.0",
         signedIn: true,

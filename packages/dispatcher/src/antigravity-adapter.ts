@@ -125,6 +125,25 @@ export interface AntigravityReadOnlySettings {
   };
 }
 
+/**
+ * What the host hands the harness process of one attempt, as the JSON value of
+ * `JIG_ANTIGRAVITY_ADMISSION`. The harness starts nothing on the seat for an
+ * order this record does not name, or once the grant has ended.
+ */
+interface AntigravityAdmissionRecord {
+  readonly schema: "jig-antigravity-admission/v1";
+  readonly workId: string;
+  readonly attempt: number;
+  readonly repo: string;
+  readonly stage: WorkloadStage;
+  readonly model: string;
+  readonly billingRoute: "personal-seat";
+  readonly opaqueSeatHandle: string;
+  readonly profileDir: string;
+  readonly seatGrantRevision: number;
+  readonly grantExpiresAtMs: number;
+}
+
 export interface AntigravityLaunchSpec {
   readonly program: "agy";
   readonly args: readonly string[];
@@ -134,6 +153,7 @@ export interface AntigravityLaunchSpec {
   readonly timeoutSeconds: number;
   readonly strippedEnvVars: readonly string[];
   readonly settings: AntigravityReadOnlySettings;
+  readonly admission: AntigravityAdmissionRecord;
 }
 
 export type HoldCode =
@@ -188,8 +208,8 @@ export interface RawExecutionResult {
   readonly stderr: string;
 }
 
-/** Stages admitted on the initial bounded read-only Antigravity route. */
-export type ReadOnlyAntigravityStage = "review.respond" | "analysis.readonly";
+/** The stage admitted on the initial bounded read-only Antigravity route. */
+export type ReadOnlyAntigravityStage = "review.respond";
 
 export interface InterpretedExecution {
   readonly outcome: ExecutionOutcomeClass;
@@ -332,13 +352,11 @@ function checkScopeAndStage(
   request: WorkloadAdmissionRequest,
   policy: AntigravityRoutePolicy,
 ): AdmissionDecision | null {
-  if (
-    request.stage !== "review.respond" &&
-    request.stage !== "analysis.readonly"
-  )
+  // `analysis.readonly` waits here: no order kind carries it to the harness.
+  if (request.stage !== "review.respond")
     return hold(
       "stage-not-permitted",
-      `stage "${request.stage}" is outside the bounded read-only Antigravity route (review.respond, analysis.readonly only)`,
+      `stage "${request.stage}" is outside the bounded read-only Antigravity route (review.respond only)`,
     );
   const scope = policy.approvedScopes.find(
     (rule) => rule.repo === request.repo && rule.stage === request.stage,
@@ -583,6 +601,19 @@ function buildLaunchSpec(
     timeoutSeconds,
     strippedEnvVars: STRIPPED_ANTIGRAVITY_ENV,
     settings,
+    admission: {
+      schema: "jig-antigravity-admission/v1",
+      workId: request.workId,
+      attempt: request.attempt,
+      repo: request.repo,
+      stage: request.stage,
+      model: request.model,
+      billingRoute: "personal-seat",
+      opaqueSeatHandle: seat.opaqueSeatHandle,
+      profileDir: seat.profileDir,
+      seatGrantRevision: seat.grantRevision,
+      grantExpiresAtMs: seat.grantExpiresAtMs,
+    },
   };
 }
 
