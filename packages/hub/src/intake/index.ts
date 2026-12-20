@@ -16,6 +16,16 @@ export {
 } from "./drain.ts";
 export type { IntakeDefect } from "./defect.ts";
 export {
+  createDeliveryRepair,
+  type DeliveryRepair,
+  type DeliveryRepairOptions,
+  type DeliveryRepairOutcome,
+  type DeliveryRepairStorage,
+  INITIAL_REPAIR_LOOKBACK_MS,
+  MAX_REPAIR_LIST_PAGES,
+  MAX_REPAIR_REDELIVERIES,
+} from "./delivery-repair.ts";
+export {
   type BoundScopeOptions,
   type ConfiguredSource,
   configuredSource,

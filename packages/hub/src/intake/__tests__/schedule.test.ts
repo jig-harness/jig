@@ -4,6 +4,7 @@ import {
   type ScriptedClock,
 } from "../../core/__tests__/scripted-clock.ts";
 import { type ConfiguredSource, configuredSource } from "../bound-scope.ts";
+import type { DeliveryRepairOutcome } from "../delivery-repair.ts";
 import type { ScanResult } from "../inventory-scan.ts";
 import { type ScheduleOptions, startSourceSchedule } from "../schedule.ts";
 
@@ -32,6 +33,7 @@ async function open(
     read?: (partition: string) => Promise<void>;
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
     check?: (repoId: string) => Promise<void>;
+    repair?: () => Promise<DeliveryRepairOutcome>;
     sources?: ConfiguredSource[];
   } = {},
 ) {
@@ -40,6 +42,7 @@ async function open(
   const asked: [what: string, atMs: number][] = [];
   const note = (what: string) =>
     asked.push([what, clock.monotonicMs() - startedAtMs]);
+  const { repair } = parts;
   const schedule = startSourceSchedule({
     clock,
     nowMs: clock.wallMs,
@@ -65,6 +68,16 @@ async function open(
       },
     },
     recover: () => Promise.resolve(),
+    ...(repair === undefined
+      ? {}
+      : {
+          repair: {
+            async repairOnce() {
+              note("repair");
+              return await repair();
+            },
+          },
+        }),
     onDefect: ({ cause }: { cause: string }) => note(`defect ${cause}`),
   } as unknown as ScheduleOptions);
   // Let it bind the sources and begin every loop.
@@ -187,4 +200,35 @@ test("a scan that stopped waits for the hold its source named", async () => {
   const stopped = schedule[Symbol.asyncDispose]();
   await clock.advance(4 * MINUTE_MS);
   await stopped;
+});
+
+test("delivery repair runs on startup, continues after a partial pass, wakes after a refusal, and runs every ten minutes", async () => {
+  const outcomes: DeliveryRepairOutcome[] = [
+    { kind: "partial", scanned: 60, redelivered: 50, remaining: true },
+    { kind: "complete", scanned: 10, redelivered: 10, remaining: false },
+    { kind: "complete", scanned: 1, redelivered: 1, remaining: false },
+    { kind: "complete", scanned: 0, redelivered: 0, remaining: false },
+  ];
+  const { clock, schedule, times } = await open({
+    repair: async () =>
+      outcomes.shift() ?? {
+        kind: "complete",
+        scanned: 0,
+        redelivered: 0,
+        remaining: false,
+      },
+  });
+  // Startup pass (partial) at t=0 -> continues after 10s -> complete at t=10s.
+  await clock.advance(10_000);
+  expect(times("repair")).toEqual([0, 10_000]);
+  // Wake from a transient GitHub refusal at t=15s -> settles 2s -> runs at t=17s.
+  await clock.advance(5_000);
+  schedule.wakeRepair();
+  await clock.advance(0);
+  await clock.advance(2_000);
+  expect(times("repair")).toEqual([0, 10_000, 17_000]);
+  // Steady-state periodic pass 10 minutes later (t=617s).
+  await clock.advance(10 * MINUTE_MS);
+  expect(times("repair")).toEqual([0, 10_000, 17_000, 17_000 + 10 * MINUTE_MS]);
+  await schedule[Symbol.asyncDispose]();
 });

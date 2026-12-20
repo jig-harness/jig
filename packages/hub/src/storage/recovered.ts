@@ -31,6 +31,7 @@ import {
 } from "./connection.ts";
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
+import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOperations } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
@@ -411,10 +412,13 @@ export async function recoverHubStorage(
     hostOperations(mutate, now),
   );
   const sources = Object.assign(
-    intake,
-    sourceReadOperations(read, mutate),
-    sourceItemOperations(read),
+    Object.assign(
+      intake,
+      sourceReadOperations(read, mutate),
+      sourceItemOperations(read),
+    ),
     inventoryOperations(read, mutate),
+    deliveryRepairOperations(read, mutate),
   );
   const decisions = Object.assign(
     work,

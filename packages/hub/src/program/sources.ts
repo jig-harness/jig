@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { createMemoryBreakerStore } from "../adapters/memory-breaker-store.ts";
 import { conventionalBindings } from "../adapters/source-bindings/conventional-registry.ts";
 import { GitHubRefStore } from "../adapters/source-bindings/github-ref-store.ts";
+import { createGithubDeliveryLog } from "../adapters/sources/delivery-log.ts";
 import {
   createGraphqlTransport,
   GRAPHQL_URL,
@@ -31,6 +32,7 @@ import {
   configuredSource,
   createBindingScope,
   createBoundScope,
+  createDeliveryRepair,
   createGithubReader,
   createInventoryScanner,
   createLinearReader,
@@ -65,6 +67,9 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** Notify the schedule that a GitHub delivery was transiently refused so the
+   * delivery-log repair runs soon. */
+  notifyGithubRefusal(): void;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -75,16 +80,23 @@ type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
 const KEYS = {
   registry: "source-registry",
   github: "github-reads",
+  githubDeliveries: "github-deliveries",
   linear: "linear-reads",
 } as const;
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
 const REGISTRY_CALLS_PER_HOUR = 4_500;
+/** Hourly outbound call budget for GitHub App delivery-log repair. */
+const DELIVERY_LOG_CALLS_PER_HOUR = 600;
 /** What one verification of a source may send. It takes 14 requests with one
  * ruleset, and two more with each other one. */
 const CALLS_PER_CHECK = 20;
 const BINDING_REUSE_MS = 60_000;
+/** How long an unbound (`outside`) verification is reused: short enough that a
+ * newly bound source is accepted within seconds and the five-minute background
+ * recheck always asks the registry again, even at 100 sources. */
+const UNBOUND_REUSE_MS = 5_000;
 
 /** How long a verified binding is reused: a minute, or longer when that many
  * sources would spend the registry's budget before the hour ends. A source that
@@ -114,6 +126,7 @@ function governance({
   const registry = createRegistry([
     entry(KEYS.registry, "https://api.github.com"),
     entry(KEYS.github, GRAPHQL_URL.github),
+    entry(KEYS.githubDeliveries, "https://api.github.com"),
     entry(KEYS.linear, GRAPHQL_URL.linear),
   ]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
@@ -131,6 +144,8 @@ function governance({
       perHour: {
         [KEYS.registry]: REGISTRY_CALLS_PER_HOUR,
         [KEYS.github]: config.github?.callsPerHour ?? 0,
+        [KEYS.githubDeliveries]:
+          config.github === undefined ? 0 : DELIVERY_LOG_CALLS_PER_HOUR,
         [KEYS.linear]: config.linear?.callsPerHour ?? 0,
       },
     }),
@@ -206,7 +221,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope: createBindingScope({
       registries: bindings(config, registry.api, nowMs),
       instanceId,
-      reuse: { forMs: reuseFor(sources.length), nowMs },
+      reuse: {
+        forMs: reuseFor(sources.length),
+        outsideForMs: UNBOUND_REUSE_MS,
+        nowMs,
+      },
     }),
     sources,
     storage,
@@ -261,6 +280,28 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ]),
   ];
   const notice = { storage, nowMs, onDefect };
+  const repair =
+    github === undefined
+      ? undefined
+      : (() => {
+          const deliveryLog = createGithubDeliveryLog({
+            ...http,
+            governed,
+            key: KEYS.githubDeliveries,
+            token: () => readToken(github.appTokenFile ?? github.tokenFile),
+          });
+          checks.push([KEYS.githubDeliveries, deliveryLog.probe]);
+          return createDeliveryRepair({
+            forgeId: GITHUB_FORGE,
+            log: deliveryLog,
+            storage,
+            repositoryIds: new Set(
+              github.repositories.map(({ repositoryId }) => repositoryId),
+            ),
+            nowMs,
+            onDefect,
+          });
+        })();
   const refresher = createSourceRefresher({ ...notice, readers });
   const scanner = createInventoryScanner({
     ...notice,
@@ -292,6 +333,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...notice,
     scope,
     forgeId: GITHUB_FORGE,
+    ...(linear === undefined
+      ? {}
+      : {
+          linear: {
+            organizationId: linear.organizationId,
+            teamIds: new Set(linear.teamIds),
+          },
+        }),
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
@@ -307,6 +356,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    notifyGithubRefusal() {
+      schedule?.wakeRepair();
+    },
     start() {
       schedule = startSourceSchedule({
         ...notice,
@@ -316,6 +368,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         refresher,
         scanner,
         recover,
+        ...(repair === undefined ? {} : { repair }),
       });
       const started = schedule;
       return {

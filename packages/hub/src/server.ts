@@ -9,7 +9,11 @@ import { takeOver } from "./server/takeover.ts";
 import { relayFrame } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
-import { requestFailure, RequestRefusal } from "./server/refusal.ts";
+import {
+  type RefusalCode,
+  requestFailure,
+  RequestRefusal,
+} from "./server/refusal.ts";
 import {
   frameRefusal,
   guardHostFrame,
@@ -71,6 +75,8 @@ export type {
   HubStopOutcome,
   RunningHub,
   ViewerPrincipal,
+  WebhookRefusal,
+  WebhookRefusalCounts,
   WebhookSource,
 } from "./server/types.ts";
 
@@ -380,9 +386,11 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
     refusals: { waiting: 0 },
+    webhookRefusals: { total: 0, byCode: new Map<RefusalCode, number>() },
     now,
     accepting,
     onDefect: options.onDefect,
+    onWebhookRefusal: options.onWebhookRefusal,
   };
   now();
   return { context, addresses };
@@ -446,8 +454,16 @@ export async function startHub(
     }
     return { ok: false, failure };
   }
+  let webhookRefusalsSnapshot = (): {
+    readonly total: number;
+    readonly byCode: Readonly<Partial<Record<RefusalCode, number>>>;
+  } => ({ total: 0, byCode: {} });
   try {
     const { context, addresses } = startupContext(options, () => accepting);
+    webhookRefusalsSnapshot = () => ({
+      total: context.webhookRefusals?.total ?? 0,
+      byCode: Object.fromEntries(context.webhookRefusals?.byCode ?? []),
+    });
     for (const [listener, address] of addresses) {
       const server = listenerServer(context, listener, options.relay);
       servers.set(listener, server);
@@ -474,6 +490,7 @@ export async function startHub(
     ok: true,
     value: {
       listeners: Object.freeze(listeners) as RunningHub["listeners"],
+      webhookRefusals: webhookRefusalsSnapshot,
       stop,
     },
   };

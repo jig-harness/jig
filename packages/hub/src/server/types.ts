@@ -4,6 +4,7 @@ import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { Failure, Outcome } from "./outcome.ts";
+import type { RefusalCode } from "./refusal.ts";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -30,6 +31,21 @@ export interface HubDefect {
   readonly listener?: HubListener;
   readonly traceId?: string;
   readonly cause: unknown;
+}
+
+/** One refused webhook delivery, with its closed code and running counts, never its body. */
+export interface WebhookRefusal {
+  readonly source?: WebhookSource;
+  readonly code: RefusalCode;
+  readonly status: number;
+  readonly count: number;
+  readonly codeCount: number;
+  readonly traceId: string;
+}
+
+export interface WebhookRefusalCounts {
+  readonly total: number;
+  readonly byCode: Readonly<Partial<Record<RefusalCode, number>>>;
 }
 
 export interface HubAddress {
@@ -260,12 +276,16 @@ export interface HubOptions {
   readonly now?: () => number;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
+  /** Receives each refused webhook delivery with its closed code and counts, never its body. */
+  readonly onWebhookRefusal?: (event: WebhookRefusal) => Awaitable<void>;
 }
 
 export interface RunningHub {
   readonly listeners: Readonly<Record<Exclude<HubListener, "auth">, URL>> & {
     readonly auth?: URL;
   };
+  /** Running counts of refused webhook deliveries on this Hub instance. */
+  webhookRefusals(): WebhookRefusalCounts;
   /** Stop accepting now, then force remaining connections closed after drainMs. */
   stop(drainMs?: number): Promise<HubStopOutcome>;
 }

@@ -48,6 +48,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-01", "OP-SRC-02"],
     readers: ["OP-SRC-01", "OP-SRC-02", "OP-SRC-03"],
   },
+  "delivery-repair": {
+    name: "delivery-repair",
+    entity: "Forge ID, in the work partition",
+    binding: "The forge ID",
+    body: "The last good GitHub delivery ID and timestamp repaired from the App's delivery log",
+    bodyFields: ["lastGoodId", "lastGoodAtMs"],
+    writers: ["OP-SRC-01"],
+    readers: ["OP-SRC-01"],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",

@@ -237,25 +237,58 @@ export async function openSources(instanceId: string) {
   await bind(registry, instanceId);
   const asked: string[] = [];
   const state = { down: false };
+  const deliveries: {
+    id: number;
+    guid: string;
+    delivered_at: string;
+    redelivery: boolean;
+    status: string;
+    status_code: number | null;
+    repository_id?: number;
+  }[] = [];
+  const redeliveredIds: number[] = [];
+  let onRedeliver: ((deliveryId: number) => Promise<void> | void) | undefined;
+
+  async function deliveryLogReply(
+    method: string,
+    route: string,
+  ): Promise<Response | undefined> {
+    if (route === "app/hook/deliveries") {
+      return state.down
+        ? new Response("unavailable", { status: 503 })
+        : Response.json(deliveries);
+    }
+    const redeliverMatch = /^app\/hook\/deliveries\/(\d+)\/attempts$/.exec(
+      route,
+    );
+    if (method !== "POST" || !redeliverMatch) return undefined;
+    if (state.down) return new Response("unavailable", { status: 503 });
+    const deliveryId = Number(redeliverMatch[1]);
+    redeliveredIds.push(deliveryId);
+    await onRedeliver?.(deliveryId);
+    return new Response(null, { status: 202 });
+  }
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
     const token = request.headers.get("authorization");
     const body = await request.text();
+    const route = path.join("/");
     const source = host === "api.linear.app" ? "linear" : "github";
-    if (path.join("/") === "rate_limit") return Response.json({});
+    if (route === "rate_limit") return Response.json({});
     if (token === `Bearer ${TOKENS.registry}` || token === "Bearer admin")
-      return await registry.fake.fetch(
-        `https://${host}/${path.join("/")}${search}`,
-        {
-          method: request.method,
-          headers: { authorization: token },
-          ...(body === "" ? {} : { body }),
-        },
-      );
+      return await registry.fake.fetch(`https://${host}/${route}${search}`, {
+        method: request.method,
+        headers: { authorization: token },
+        ...(body === "" ? {} : { body }),
+      });
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (source === "github") {
+      const logReply = await deliveryLogReply(request.method, route);
+      if (logReply !== undefined) return logReply;
+    }
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
@@ -269,6 +302,13 @@ export async function openSources(instanceId: string) {
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
+    deliveries,
+    redeliveredIds,
+    setOnRedeliver(
+      handler: ((deliveryId: number) => Promise<void> | void) | undefined,
+    ) {
+      onRedeliver = handler;
+    },
     state,
     start: {
       preload: PRELOAD,

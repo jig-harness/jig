@@ -6,6 +6,7 @@
 import type { HubClock } from "../core/clock.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
+import type { DeliveryRepair } from "./delivery-repair.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import type { ScanRequest, ScanResult } from "./inventory-scan.ts";
 import type { SourceRefresher } from "./refresh.ts";
@@ -20,12 +21,16 @@ export interface ScheduleOptions extends WorkNotice {
   readonly scanner: { scan(request: ScanRequest): Promise<ScanResult> };
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
+  /** Optional GitHub delivery-log repair run on start, on refusal wake, and periodically. */
+  readonly repair?: DeliveryRepair;
   readonly onDefect: OnDefect;
 }
 
 export interface SourceSchedule extends AsyncDisposable {
   /** A delivery was recorded: read what is stale soon. */
   wake(): void;
+  /** A GitHub delivery was transiently refused: repair from the delivery log soon. */
+  wakeRepair(): void;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -39,6 +44,14 @@ const RETRY_MS = 300_000;
 /** How many sources are asked about at one time. Each check takes a registry
  * several requests, which GitHub limits when many come together. */
 const CHECKS = 4;
+/** Steady-state cadence for GitHub delivery-log repair (10 minutes). */
+const REPAIR_IDLE_MS = 600_000;
+/** Short settle delay after a transient refusal wake before scanning the log. */
+const REPAIR_SETTLE_MS = 2_000;
+/** Continuation delay when a bounded repair pass left more failed deliveries. */
+const REPAIR_CONTINUE_MS = 10_000;
+/** Fallback retry delay when a delivery-log call failed without a named wait. */
+const REPAIR_RETRY_MS = 60_000;
 
 /** A wait that `wake` ends early. One that comes before the wait counts. */
 function wakeable(clock: HubClock) {
@@ -61,9 +74,12 @@ function wakeable(clock: HubClock) {
 type Alarm = ReturnType<typeof wakeable>;
 
 export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
-  const { clock, sources, scope, refresher, scanner, onDefect } = options;
+  const { clock, sources, scope, refresher, scanner, repair, onDefect } =
+    options;
   const stopping = new AbortController();
   const { signal } = stopping;
+  const repairAlarm = wakeable(clock);
+  let repairWoken = false;
   const alarms = new Map(
     sources.flatMap(({ scans }) =>
       scans.map(({ partition }) => [partition, wakeable(clock)]),
@@ -204,14 +220,50 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     );
   }
 
+  async function repairLoop(): Promise<void> {
+    if (!repair) return;
+    while (!signal.aborted) {
+      if (repairWoken) {
+        repairWoken = false;
+        await clock.sleep(REPAIR_SETTLE_MS, signal);
+        if (signal.aborted) break;
+      }
+      let waitMs = REPAIR_IDLE_MS;
+      await step("work", async () => {
+        const outcome = await repair.repairOnce(signal);
+        if (outcome.kind === "partial") waitMs = REPAIR_CONTINUE_MS;
+        else if (outcome.kind === "held") {
+          waitMs =
+            outcome.waitMs === null
+              ? REPAIR_RETRY_MS
+              : Math.min(
+                  REPAIR_IDLE_MS,
+                  Math.max(REPAIR_CONTINUE_MS, outcome.waitMs),
+                );
+        }
+      });
+      if (signal.aborted) break;
+      await repairAlarm.wait(waitMs, signal);
+    }
+  }
+
   async function run(): Promise<void> {
-    await Promise.all([bindLoop(), recoverLoop(), ...sources.map(sourceLoops)]);
+    await Promise.all([
+      bindLoop(),
+      recoverLoop(),
+      repairLoop(),
+      ...sources.map(sourceLoops),
+    ]);
   }
 
   const running = run();
   return {
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
+    },
+    wakeRepair() {
+      repairWoken = true;
+      repairAlarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();

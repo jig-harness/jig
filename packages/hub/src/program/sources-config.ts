@@ -45,6 +45,9 @@ export interface SourcesConfig {
   readonly checkpointKeys: readonly OwnerCheckpointKey[];
   readonly registryTokenFile: string;
   readonly github?: SourceAccess & {
+    /** Optional file holding the GitHub App token used to read and redeliver
+     * from `/app/hook/deliveries`. Defaults to `tokenFile` when omitted. */
+    readonly appTokenFile?: string;
     readonly repositories: readonly GithubRepository[];
   };
   readonly linear?: SourceAccess & {
@@ -121,15 +124,22 @@ function repository(value: unknown): GithubRepository {
 }
 
 function githubSource(value: unknown) {
-  exact(value, [...ACCESS, "repositories"]);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("Invalid github");
+  const { appTokenFile, ...rest } = value as Record<string, unknown>;
+  exact(rest, [...ACCESS, "repositories"]);
   const repositories = list(
-    value.repositories,
+    rest.repositories,
     "repositories",
     MAX_SUBJECTS,
     repository,
     ({ repositoryId }) => repositoryId,
   );
-  return { ...access(value), repositories };
+  return {
+    ...access(rest),
+    ...(appTokenFile === undefined ? {} : { appTokenFile: path(appTokenFile) }),
+    repositories,
+  };
 }
 
 function linearSource(value: unknown) {
@@ -270,6 +280,7 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile } = config;
   for (const file of [
     registryTokenFile,
+    ...(github?.appTokenFile === undefined ? [] : [github.appTokenFile]),
     ...[github, linear].flatMap((source) => source?.tokenFile ?? []),
   ])
     readToken(file);

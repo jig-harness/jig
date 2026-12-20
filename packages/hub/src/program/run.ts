@@ -6,7 +6,7 @@ import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
-import { startHub } from "../server.ts";
+import { startHub, type WebhookRefusal } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
@@ -18,7 +18,7 @@ import { FAILURE_EVENT } from "./failure-fields.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
-import { connectSources } from "./sources.ts";
+import { connectSources, type SourceIntake } from "./sources.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -80,6 +80,36 @@ function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
       fault,
       ...(detail === "" ? {} : { detail }),
     },
+  };
+}
+
+function handleWebhookRefusal(
+  logger: BoundedLogger,
+  intake: SourceIntake | undefined,
+) {
+  return ({
+    source,
+    code,
+    status,
+    count,
+    codeCount,
+    traceId,
+  }: WebhookRefusal) => {
+    logger.log({
+      level: status >= 500 ? "error" : "warn",
+      event: "hub.webhook.refused",
+      traceId,
+      fields: {
+        source: source ?? "unknown",
+        code,
+        status,
+        count,
+        codeCount,
+      },
+    });
+    if (source === "github" && (status >= 500 || code === "rate-limited")) {
+      intake?.notifyGithubRefusal();
+    }
   };
 }
 
@@ -147,6 +177,7 @@ async function serve(
         ...(traceId ? { traceId } : {}),
         fields: { phase, ...(listener ? { listener } : {}) },
       }),
+    onWebhookRefusal: handleWebhookRefusal(logger, intake),
     authority,
     auth: {
       ...identity.auth,
@@ -240,10 +271,19 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
-          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          stage: {
+            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
+          },
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
+        },
+        "hub.webhook.refused": {
+          source: { labels: ["github", "linear", "unknown"] },
+          code: "identifier",
+          status: "finite",
+          count: "finite",
+          codeCount: "finite",
         },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
         "hub.recovery-failure": FAILURE_EVENT,

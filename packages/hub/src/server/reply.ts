@@ -13,7 +13,13 @@ import {
 } from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
-import type { HubListener, HubOptions, HubReply } from "./types.ts";
+import type {
+  HubListener,
+  HubOptions,
+  HubReply,
+  WebhookRefusal,
+  WebhookSource,
+} from "./types.ts";
 import { object } from "./wire.ts";
 
 type ReplySigner = ReturnType<typeof createHubReplySigner>;
@@ -26,8 +32,14 @@ export interface ReplyContext {
   readonly authority: HubOptions["authority"];
   /** Refusals waiting to be signed under the authority's fence. */
   readonly refusals: { waiting: number };
+  /** Running counts of refused deliveries on the webhooks listener. */
+  readonly webhookRefusals?: {
+    total: number;
+    readonly byCode: Map<RefusalCode, number>;
+  };
   readonly now: () => number;
   readonly onDefect: HubOptions["onDefect"];
+  readonly onWebhookRefusal?: HubOptions["onWebhookRefusal"];
 }
 
 export interface ReplyCorrelation {
@@ -36,6 +48,7 @@ export interface ReplyCorrelation {
   traceId?: string;
   method?: string;
   deadlineAtMs?: number;
+  webhookSource?: WebhookSource;
 }
 
 export interface ReplyFrame {
@@ -133,6 +146,36 @@ function signFrame(
   return frame;
 }
 
+function recordWebhookRefusal(
+  context: ReplyContext,
+  correlation: ReplyCorrelation,
+  refused: RequestFailure,
+  traceId: string,
+): void {
+  const counts = context.webhookRefusals;
+  if (!counts) return;
+  counts.total += 1;
+  const codeCount = (counts.byCode.get(refused.code) ?? 0) + 1;
+  counts.byCode.set(refused.code, codeCount);
+  const hook = context.onWebhookRefusal;
+  if (!hook) return;
+  const event: WebhookRefusal = {
+    ...(correlation.webhookSource === undefined
+      ? {}
+      : { source: correlation.webhookSource }),
+    code: refused.code,
+    status: refused.status,
+    count: counts.total,
+    codeCount,
+    traceId,
+  };
+  try {
+    void Promise.resolve(hook(event)).catch(() => undefined);
+  } catch {
+    // Refusal observation never interrupts the refusal reply.
+  }
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -141,6 +184,9 @@ export function frameRefusal(
   permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
+  if (listener === "webhooks") {
+    recordWebhookRefusal(context, correlation, refused, traceId);
+  }
   if (refused.cause !== undefined) {
     reportDefect(context.onDefect, {
       phase: "request",

@@ -504,6 +504,16 @@ async function runRequest(
   );
 }
 
+function webhookSourceFromUrl(
+  url: string | undefined,
+): WebhookSource | undefined {
+  if (!url) return undefined;
+  const path = url.split("?")[0];
+  if (path === "/webhooks/github") return "github";
+  if (path === "/webhooks/linear") return "linear";
+  return undefined;
+}
+
 export async function dispatch(
   context: DispatchContext,
   listener: HubListener,
@@ -511,6 +521,10 @@ export async function dispatch(
   correlation: ReplyCorrelation,
 ): Promise<Outcome<HubReply, RequestFailure>> {
   if (raw.method) correlation.method = raw.method;
+  if (listener === "webhooks") {
+    const source = webhookSourceFromUrl(raw.url);
+    if (source !== undefined) correlation.webhookSource = source;
+  }
   let headers: Headers | undefined;
   let route: RoutedRequest | undefined;
   try {

@@ -19,7 +19,11 @@ import {
   type WebhookStorage,
 } from "../../packages/hub/src/intake/index.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import type { HubHandlers } from "../../packages/hub/src/server/types.ts";
+import type {
+  HubHandlers,
+  HubLanes,
+  WebhookRefusal,
+} from "../../packages/hub/src/server/types.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   type HubStorage,
@@ -163,18 +167,26 @@ export async function openIntake(
   options: {
     storage?: (storage: HubStorage) => WebhookStorage;
     secrets?: { github?: readonly string[]; linear?: readonly string[] };
+    lanes?: HubLanes;
+    onWebhookRefusal?: (event: WebhookRefusal) => void;
+    linear?: {
+      readonly organizationId: string;
+      readonly teamIds: ReadonlySet<string>;
+    };
   } = {},
 ) {
   const opened = openIntakeStorage();
   const { registry, bindings, scope } = await openBindings();
   const defects: IntakeDefect[] = [];
   const serverDefects: unknown[] = [];
+  const webhookRefusalsLog: WebhookRefusal[] = [];
   const handled: string[] = [];
   const nowMs = () => CLOCK_MS;
   const intake = createWebhookHandlers({
     storage: options.storage?.(opened.storage) ?? opened.storage,
     scope,
     forgeId: FORGE,
+    ...(options.linear === undefined ? {} : { linear: options.linear }),
     nowMs,
     onDefect: (defect) => defects.push(defect),
   });
@@ -213,6 +225,7 @@ export async function openIntake(
     signingKey: generateKeyPairSync("ed25519").privateKey,
     now: nowMs,
     handlers: { webhooks },
+    ...(options.lanes === undefined ? {} : { lanes: options.lanes }),
     auth: {
       webhook: createWebhookVerifier({
         secrets: options.secrets ?? SECRETS,
@@ -222,12 +235,16 @@ export async function openIntake(
     onDefect: ({ cause }) => {
       serverDefects.push(cause);
     },
+    onWebhookRefusal: (event) => {
+      webhookRefusalsLog.push(event);
+      options.onWebhookRefusal?.(event);
+    },
   });
   if (!started.ok) {
     opened[Symbol.dispose]();
     throw new HubFixtureError(started.failure.reason);
   }
-  const { listeners, stop } = started.value;
+  const { listeners, webhookRefusals, stop } = started.value;
   return {
     ...opened,
     registry,
@@ -235,6 +252,8 @@ export async function openIntake(
     scope,
     defects,
     serverDefects,
+    webhookRefusals,
+    webhookRefusalsLog,
     handled,
     /** Send exact bytes and raw header lines to one webhook route. */
     send: (source: "github" | "linear", request: Delivery) =>

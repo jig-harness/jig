@@ -33,6 +33,13 @@ export interface WebhookHandlerOptions extends WorkNotice {
   readonly scope: SourceScope;
   /** The stable ID of the forge whose webhook secret the listener checks. */
   readonly forgeId: string;
+  /** The Linear organization and teams this Hub is configured to read.
+   * A signed event for another team of that organization is acknowledged as
+   * `200 ignored` instead of `401`, so a workspace-wide webhook stays enabled. */
+  readonly linear?: {
+    readonly organizationId: string;
+    readonly teamIds: ReadonlySet<string>;
+  };
 }
 
 const RETRY_MS = 2_000;
@@ -43,14 +50,35 @@ const REPLY = {
   ignored: { status: 200, message: { result: "ignored" } },
 } as const satisfies Record<string, HubReply>;
 
-/** Keep what this Hub serves of the sources an event concerns. An event of
- * none of them is refused, so a replay elsewhere writes nothing. */
+function isUnconfiguredLinearTeam(
+  { linear }: WebhookHandlerOptions,
+  subject: SourceSubject,
+): boolean {
+  return (
+    linear !== undefined &&
+    subject.kind === "tracker" &&
+    subject.trackerInstanceId === linear.organizationId &&
+    !linear.teamIds.has(subject.trackerNamespace)
+  );
+}
+
+/** Keep what this Hub serves of the sources an event concerns. An event for an
+ * unconfigured team of the configured Linear organization is ignored with 200
+ * so Linear does not disable a workspace-wide webhook; any other unserved
+ * source is refused, so a replay elsewhere writes nothing. */
 async function served<Concern extends { readonly subject: SourceSubject }>(
-  { scope, onDefect }: WebhookHandlerOptions,
+  options: WebhookHandlerOptions,
   concerns: readonly Concern[],
 ): Promise<readonly Concern[]> {
+  const { scope, onDefect } = options;
   const kept: Concern[] = [];
+  let ignoredUnconfigured = false;
+  let rejected = false;
   for (const concern of concerns) {
+    if (isUnconfiguredLinearTeam(options, concern.subject)) {
+      ignoredUnconfigured = true;
+      continue;
+    }
     const answer = await scope.check(concern.subject);
     // Nothing was proved, so the source must send the delivery again.
     if (answer.kind === "unavailable") {
@@ -59,9 +87,11 @@ async function served<Concern extends { readonly subject: SourceSubject }>(
       throw new RequestRefusal("recovery-paused", RETRY_MS);
     }
     if (answer.kind === "served") kept.push(concern);
+    else rejected = true;
   }
-  if (kept.length === 0) throw new RequestRefusal("unauthorized");
-  return kept;
+  if (kept.length > 0) return kept;
+  if (ignoredUnconfigured && !rejected) return [];
+  throw new RequestRefusal("unauthorized");
 }
 
 function storageRefusal(code: StorageRefusal): RequestRefusal {
@@ -185,8 +215,10 @@ async function intake(
   }
   const items = await itemsOf(options, mapped);
   if (items.length === 0) return REPLY.ignored;
+  const active = await served(options, items);
+  if (active.length === 0) return REPLY.ignored;
   const kept = new Set<Kept>();
-  for (const item of await served(options, items))
+  for (const item of active)
     kept.add(await record(options, item, bodyDigest, request));
   if (kept.has("recorded")) return recordedFor(source);
   return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;

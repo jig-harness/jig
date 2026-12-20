@@ -21,8 +21,10 @@ export interface HttpRequest {
   readonly key: string;
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
+  /** HTTP method when sending a non-GraphQL request. Defaults to `GET`. */
+  readonly method?: "GET" | "POST";
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
-   * request is a GET. */
+   * request uses `method` (default `GET`). */
   readonly graphql?: Fields;
   readonly deadline: Deadline;
 }
@@ -118,10 +120,30 @@ async function textOf({ body }: Response): Promise<string | undefined> {
   return text + decoder.decode();
 }
 
+function parseAnswerBody(
+  status: number,
+  text: string,
+  graphql: Fields | undefined,
+): { readonly ok: true; readonly body: unknown } | { readonly ok: false } {
+  if (
+    graphql === undefined &&
+    (status === 202 || status === 204) &&
+    text.trim() === ""
+  ) {
+    return { ok: true, body: null };
+  }
+  try {
+    return { ok: true, body: JSON.parse(text) };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ok: false };
+    throw error;
+  }
+}
+
 /** Send a request one time. */
 export async function sendOnce(
   { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
-  { url, headers, graphql, deadline }: HttpRequest,
+  { url, headers, method, graphql, deadline }: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
@@ -130,7 +152,7 @@ export async function sendOnce(
   let text: string | undefined;
   try {
     response = await fetch(url, {
-      method: graphql === undefined ? "GET" : "POST",
+      method: graphql === undefined ? (method ?? "GET") : "POST",
       headers: {
         "User-Agent": "jig-hub",
         ...headers,
@@ -158,14 +180,9 @@ export async function sendOnce(
     return deadline.expired() ? refused("cancelled") : outage("unreachable");
   }
   if (text === undefined) return refused("invalid-reply");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return refused("invalid-reply");
-    throw error;
-  }
-  const answer = { headers: response.headers, body: parsed };
+  const decoded = parseAnswerBody(response.status, text, graphql);
+  if (!decoded.ok) return refused("invalid-reply");
+  const answer = { headers: response.headers, body: decoded.body };
   // Linear refuses a query with 400 and a GraphQL body that says why.
   const failed =
     graphql === undefined ? undefined : graphqlFailure(answer, clock.wallMs());

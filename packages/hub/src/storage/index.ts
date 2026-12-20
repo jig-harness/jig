@@ -6,6 +6,7 @@ import {
   readHead,
 } from "./connection.ts";
 import { directoryOperations } from "./directory.ts";
+import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -21,6 +22,10 @@ export {
   type ListenerStorageConfig,
   type StorageRefusal,
 } from "./connection.ts";
+export type {
+  DeliveryRepairPosition,
+  DeliveryRepairUpdate,
+} from "./delivery-repair.ts";
 export type { DirectoryGrant, GrantPropagation } from "./directory.ts";
 export {
   type CheckedHost,
@@ -49,6 +54,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
   const mutate = gatedWriter(db);
   return {
     ...directoryOperations(db, mutate),
+    ...deliveryRepairOperations(db, mutate),
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),

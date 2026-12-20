@@ -461,24 +461,33 @@ the Hub reads only the other.
   of a GitHub App) and a Linear API key or access token. The Hub reads the file
   again for every request, so the host can replace a token that expires. Read
   access to the repositories and teams is enough, and for the registry token
-  read access to its metadata and contents, given an attestation.
+  read access to its metadata and contents, given an attestation. Under
+  `github`, optional `appTokenFile` holds the separate GitHub App token used to
+  read and redeliver from GitHub's App delivery log; when omitted, `tokenFile`
+  is used.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
-  hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted.
+  hour of its clock. Verifying the bindings has its own budget of 4,500, and
+  GitHub delivery-log repair has its own budget of 600. A restart starts the
+  hour again. After a jump of the clock the next hour starts only when its time
+  can be trusted.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
 When a registry has bound a source to this Hub, the Hub
 [adds its partitions](#adding-a-partition) before it writes anything about it.
 A source that is not bound, or whose registry does not answer, is asked again
-every five minutes.
+by the background bind loop every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
 serves. One verification sends 14 requests to a binding registry, and more when
-it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
-configured source, and for at least a minute. A source that moves to another Hub
-can be served that much longer. An outage is never kept as an answer.
+it has several rulesets. So the Hub reuses a verified **served** answer for
+16 seconds per configured source, and for at least a minute (up to 26 minutes
+40 seconds at the 100-source limit). A source that moves to another Hub can be
+served that much longer. A verified **unbound** (`outside`) answer is reused
+for at most five seconds, so a newly bound source is accepted on a delivery
+within five seconds and the five-minute background recheck always asks the
+registry again regardless of how many sources are configured. An outage is
+never kept as an answer.
 
 ### Receiving webhooks
 
@@ -502,10 +511,14 @@ up among the issues the Hub already keeps. The reply says what happened:
 | --- | --- |
 | `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
 | `200 duplicate` | The same event was recorded before. |
-| `200 ignored` | The event names no item whose facts the Hub keeps, or its source has no partition. The log names a missing partition, and sending the event again would not add it. |
+| `200 ignored` | The event names no item whose facts the Hub keeps, its source has no partition, or it is a signed Linear event for an unconfigured team of the configured Linear organization (so Linear keeps a workspace-wide webhook enabled). The log names a missing partition, and sending the event again would not add it. |
 | `400` | The bytes are signed but do not have the shape the source sends. |
-| `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
-| `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
+| `401` | The signature or its time is wrong, or this Hub does not serve the repository, foreign organization or configured team. |
+| `503` | The source binding or the storage gave no answer, or the webhook lane is full. The delivery must be sent again. |
+
+The `webhooks` lane accepts up to 64 deliveries at once by default. Every
+refused webhook delivery is counted (total and per refusal code) and logged as
+`hub.webhook.refused` with its source, code, status and counts, never its body.
 
 ### Reading the sources
 
@@ -568,6 +581,18 @@ and every scan has its own turn, so a busy source holds up no other.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
   query is answered.
+- **Delivery repair.** Linear retries refused deliveries itself; GitHub does
+  not. `createDeliveryRepair` runs at startup, within two seconds after a
+  transient GitHub webhook refusal, and every ten minutes in steady state. It
+  lists GitHub's App delivery log (`GET /app/hook/deliveries`) newest-first
+  back to its durable last-good position (`delivery-repair` in the work
+  partition, defaulting to a one-hour lookback on first start), asks GitHub to
+  redeliver only transient failures (`5xx`, `408`, `429`, or `0`/unreachable)
+  for configured repositories whose delivery has not already succeeded, and
+  advances the stored position monotonically across restarts and multi-hour
+  stops. Each pass reads at most 20 list pages and requests at most 50
+  redeliveries, continuing after ten seconds when more remain, all governed
+  under the `github-deliveries` breaker and 600-call hourly budget.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
@@ -584,9 +609,9 @@ too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
 The log's `hub.source` event says which step failed: a delivery, a binding
-check, a read, a refresh or a drain. An error message could quote a credential,
-so the event holds only the kind of the error and the leading codes of a
-refusal.
+check, a read, a refresh, a delivery repair or a drain. An error message could
+quote a credential, so the event holds only the kind of the error and the
+leading codes of a refusal.
 
 ### Limits
 
@@ -597,9 +622,8 @@ refusal.
   has expired. Each waits for its next delivery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
-  failed delivery again, nothing compares the Hub with its sources every hour,
-  and a scan does not queue the items it lists for a read.
+- Nothing compares the Hub with its sources every hour, and a scan does not
+  queue the items it lists for a read.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.
@@ -613,7 +637,12 @@ The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
 sends signed, forged and repeated deliveries to the installed Hub, ends it
 without warning, spends its budget and opens its breaker. The
 [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
-HTTP to a running Hub over real storage. The
+HTTP to a running Hub over real storage, the
+[delivery repair suite](../../tools/packages/hub-delivery-repair.test.ts)
+covers bursts and GitHub delivery-log redrive across multi-hour stops, and the
+[intake controls suite](../../tools/packages/hub-intake-controls.test.ts)
+covers refusal counting and logging, newly bound sources and unconfigured
+Linear teams. The
 [read](../../tools/packages/hub-source-read.test.ts),
 [fact](../../tools/packages/hub-source-facts.test.ts) and
 [scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the

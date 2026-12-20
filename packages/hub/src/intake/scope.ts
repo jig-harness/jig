@@ -29,8 +29,14 @@ export interface BindingScopeOptions {
   readonly registries: readonly Pick<SourceBindings, "covers" | "verify">[];
   readonly instanceId: string;
   /** Keep a verified answer for `forMs` instead of asking the registry at every
-   * check. A source that moved away can be served that much longer. */
-  readonly reuse?: { readonly forMs: number; readonly nowMs: () => number };
+   * check. A source that moved away can be served that much longer. When
+   * `outsideForMs` is set, an unbound answer expires sooner so a newly bound
+   * source is accepted promptly. */
+  readonly reuse?: {
+    readonly forMs: number;
+    readonly outsideForMs?: number;
+    readonly nowMs: () => number;
+  };
 }
 
 /** Only a managed binding pinned to this instance serves a source. A source
@@ -58,6 +64,9 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   const { reuse } = options;
   if (!reuse) return { check: (subject) => verify(options, subject) };
   const { forMs, nowMs } = reuse;
+  const outsideForMs = Math.min(forMs, reuse.outsideForMs ?? forMs);
+  const ttlOf = (answer: ScopeAnswer) =>
+    answer.kind === "outside" ? outsideForMs : forMs;
   const kept = new Map<
     string,
     { readonly answer: ScopeAnswer; readonly askedAtMs: number }
@@ -79,11 +88,12 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       const askedAtMs = nowMs();
       const last = kept.get(key);
       const age = last ? askedAtMs - last.askedAtMs : -1;
-      if (last && age >= 0 && age < forMs) return last.answer;
+      if (last && age >= 0 && age < ttlOf(last.answer)) return last.answer;
       const answer = await ask(key, subject);
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)
-        if (askedAtMs - entry.askedAtMs >= forMs) kept.delete(old);
+        if (askedAtMs - entry.askedAtMs >= ttlOf(entry.answer))
+          kept.delete(old);
       // An outage proves nothing, so the next check asks again.
       if (answer.kind === "unavailable") kept.delete(key);
       else kept.set(key, { answer, askedAtMs });

@@ -85,6 +85,7 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
         },
       },
       { ...sources, github: { ...github, callsPerHour: 0 } },
+      { ...sources, github: { ...github, appTokenFile: "relative" } },
     ]) {
       run("provision", { sources: refused }, "invalid-configuration");
       run("start", { sources: refused }, "invalid-configuration");
@@ -272,6 +273,21 @@ test.skipIf(!postgres)(
             expect(await send(source, delivery)).toEqual(reply);
           // Nor is a signed delivery of a repository this Hub does not read.
           expect(await send("github", foreignDelivery())).toEqual(unauthorized);
+          // A Linear event for an unconfigured team in the configured org is
+          // ignored with 200 so Linear keeps a workspace-wide webhook enabled.
+          expect(
+            await send(
+              "linear",
+              teamDelivery({
+                data: {
+                  id: "issue-other",
+                  teamId: "unconfigured-team",
+                  identifier: "OTH-1",
+                  updatedAt: "2026-12-16T10:00:00.000Z",
+                },
+              }),
+            ),
+          ).toEqual({ status: 200, result: "ignored" });
           expect(read(written).deliveries).toEqual([]);
 
           // Every other path and method on the listener stays closed.
@@ -401,6 +417,7 @@ test.skipIf(!postgres)(
       }, start);
 
       const logs = JSON.stringify([first, second, third, fourth]);
+      expect(logs).toContain('"event":"hub.webhook.refused"');
       for (const credential of CREDENTIALS)
         expect(logs).not.toContain(credential);
       expect(apis.registry.fake.defects).toEqual([]);

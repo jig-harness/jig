@@ -11,7 +11,7 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
   effect: 8,
   result: 8,
   challenge: 4,
-  webhooks: 4,
+  webhooks: 64,
 };
 
 export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
