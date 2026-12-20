@@ -28,6 +28,7 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   fleet hosts
   token list | token revoke <tokenId> --key <key>
 
+A hold or stop blocks new work. It does not interrupt work that is already running.
 Commands accept --json or --jsonl. Paged commands accept --limit and --page-cursor.
 Use --payload '<object>' in place of a command's arguments to send a typed protocol payload.
 Set JIG_HUB_URL and JIG_HUB_TOKEN in the process environment.

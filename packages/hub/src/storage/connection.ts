@@ -38,7 +38,8 @@ export type StorageRefusal =
   | "stale-evidence"
   | "grant-unavailable"
   | "work-unavailable"
-  | "lease-unavailable";
+  | "lease-unavailable"
+  | "person-required";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.
@@ -63,6 +64,12 @@ export class HubStorageError extends Error {
     super(message, options);
     this.name = "HubStorageError";
     this.code = code;
+  }
+}
+
+export class ForeignInstance extends HubStorageError {
+  constructor() {
+    super("invalid-database", "Hub instance identity mismatch");
   }
 }
 
@@ -222,10 +229,7 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )
-    throw new HubStorageError(
-      "invalid-database",
-      "Hub instance identity mismatch",
-    );
+    throw new ForeignInstance();
   const heads = db
     .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
     .all();

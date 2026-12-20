@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import { runWatch } from "../../packages/harness/src/hub/watch.ts";
 import { sha256 } from "../../packages/hub/src/core/viewer/authority.ts";
@@ -17,9 +14,8 @@ import {
 } from "./hub-viewer-fixture.ts";
 
 test("feed and MCP share one durable keyed request across concurrent calls and reopen", async () => {
-  const { path, database, listen, entries } = await openFixture();
-  const server = listen(database);
-  let reopened: Database | undefined;
+  const { close, listen, entries, reopen } = await openFixture();
+  const server = listen();
   let restarted: ReturnType<typeof listen> | undefined;
   try {
     const [feed, mcp] = await Promise.all([
@@ -54,9 +50,8 @@ test("feed and MCP share one durable keyed request across concurrent calls and r
     expect(first.payload.state).toBe("recorded");
     expect(entries).toHaveLength(1);
     await server.stop(true);
-    database.close();
-    reopened = new Database(join(path, "hub.sqlite"));
-    restarted = listen(reopened);
+    await reopen();
+    restarted = listen();
     const replay = await post(
       restarted.url,
       "/feed/requests/retry",
@@ -103,18 +98,15 @@ test("feed and MCP share one durable keyed request across concurrent calls and r
   } finally {
     if (restarted) await restarted.stop(true);
     await server.stop(true);
-    reopened?.close();
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("a narrowed grant resets a held watch before a scoped snapshot", async () => {
-  const { path, database, listen, poll, replaceRepositories } =
-    await openFixture({
-      cliRepositories: ["sample/widgets", "sample/other"],
-    });
-  const server = listen(database);
+  const { close, listen, poll, replaceRepositories } = await openFixture({
+    cliRepositories: ["sample/widgets", "sample/other"],
+  });
+  const server = listen();
   const controller = new AbortController();
   try {
     const connection = connectHub(
@@ -154,18 +146,16 @@ test("a narrowed grant resets a held watch before a scoped snapshot", async () =
   } finally {
     controller.abort();
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("a wider grant cannot restart a held watch with more visibility", async () => {
-  const { path, database, listen, poll, replaceRepositories } =
-    await openFixture({
-      cliRepositories: ["sample/widgets", "sample/other"],
-      initialRepositories: ["sample/widgets"],
-    });
-  const server = listen(database);
+  const { close, listen, poll, replaceRepositories } = await openFixture({
+    cliRepositories: ["sample/widgets", "sample/other"],
+    initialRepositories: ["sample/widgets"],
+  });
+  const server = listen();
   try {
     const pending = post(
       server.url,
@@ -182,8 +172,7 @@ test("a wider grant cannot restart a held watch with more visibility", async () 
     });
   } finally {
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
@@ -213,9 +202,8 @@ test.each([
 ])(
   "an expired $verb request cannot write tokens after entering the directory transaction",
   async ({ verb, payload, proof }) => {
-    const { path, database, handler, holdNextWrite, records } =
-      await openFixture();
-    const fetch = handler(database);
+    const { close, handler, holdNextWrite, records } = await openFixture();
+    const fetch = handler();
     const before = [...records.values()];
     const pending = holdNextWrite();
     try {
@@ -237,15 +225,14 @@ test.each([
       expect([...records.values()]).toEqual(before);
     } finally {
       pending.proceed.resolve();
-      database.close();
-      rmSync(path, { recursive: true, force: true });
+      close();
     }
   },
 );
 
 test("private MCP permits only generated tools and rejects personal writes by service credentials", async () => {
-  const { path, database, listen, entries } = await openFixture();
-  const server = listen(database);
+  const { close, listen, entries } = await openFixture();
+  const server = listen();
   try {
     const noBearer = await post(server.url, "/mcp", rpc("tools/list"));
     expect(noBearer.status).toBe(401);
@@ -264,8 +251,15 @@ test("private MCP permits only generated tools and rejects personal writes by se
       tokens.mcp,
     );
     const body = (await listed.json()) as {
-      result: { tools: { name: string; inputSchema: unknown }[] };
+      result: {
+        tools: { name: string; description: string; inputSchema: unknown }[];
+      };
     };
+    // No host is told to stop yet, so neither tool may read as if it were.
+    for (const name of ["hub_work_hold", "hub_work_stop"])
+      expect(
+        body.result.tools.find((item) => item.name === name)?.description,
+      ).toContain("does not interrupt work that is already running");
     expect(
       body.result.tools.find((item) => item.name === "hub_work_retry")
         ?.inputSchema,
@@ -297,14 +291,13 @@ test("private MCP permits only generated tools and rejects personal writes by se
     expect(entries).toHaveLength(0);
   } finally {
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("revoking a bearer aborts an in-flight poll before it can release rows", async () => {
-  const { path, database, listen, poll, cancelled } = await openFixture();
-  const server = listen(database);
+  const { close, listen, poll, cancelled } = await openFixture();
+  const server = listen();
   try {
     const pending = post(
       server.url,
@@ -331,14 +324,13 @@ test("revoking a bearer aborts an in-flight poll before it can release rows", as
     expect(body).not.toContain("hidden-work");
   } finally {
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("human tokens are secret-once and the rotation grace can revoke an orphaned replacement", async () => {
-  const { path, database, listen, records } = await openFixture();
-  const server = listen(database);
+  const { close, listen, records } = await openFixture();
+  const server = listen();
   const browser = {
     origin: "https://viewer.invalid",
     "x-jig-csrf": "fixture-csrf",
@@ -438,7 +430,6 @@ test("human tokens are secret-once and the rotation grace can revoke an orphaned
     }
   } finally {
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
