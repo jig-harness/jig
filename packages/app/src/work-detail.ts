@@ -207,6 +207,14 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
 const STEADY_MS = 150;
 const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
 
+/** Whether two reads describe one version of an item. */
+function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
+  return (
+    row.repoId === other.repoId &&
+    row.evidenceRevision === other.evidenceRevision
+  );
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
@@ -276,9 +284,13 @@ export class WorkDetail {
     const moved =
       id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
     const changed = moved || state.dataVersion !== this.#state.dataVersion;
-    // What the item showed stays until it is read again, or its place moves
-    // under the reader's pointer with every change to the feed.
-    if (moved) this.#show = undefined;
+    // What the item showed stays through changes to other lines, or its
+    // place moves under the reader's pointer with each one. A change to the
+    // item itself leaves nothing of its last version.
+    const row = id ? state.view?.rows.get(id) : undefined;
+    const shown = this.#show?.row;
+    if (moved || (row && shown && !sameVersion(row, shown)))
+      this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
       this.#message = undefined;
@@ -315,12 +327,7 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         const row = this.#state.view?.rows.get(id);
-        this.#show =
-          !row ||
-          (row.repoId === show.row.repoId &&
-            row.evidenceRevision === show.row.evidenceRevision)
-            ? show
-            : undefined;
+        if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
       })
       .catch((error: unknown) => {

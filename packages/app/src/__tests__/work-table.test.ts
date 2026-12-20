@@ -431,11 +431,12 @@ test("the details keep what they showed while a change is read again", async () 
   expect(said()).toContain("Active attempt 2");
   reads[1]?.(3);
   await until(() => said()?.includes("Active attempt 3") ?? false);
-  // An answer about another version of the item replaces what was shown.
-  show(fixture.set({ dataVersion: 10 }));
+  // A change to the item itself leaves nothing of its last version shown.
+  show(fixture.rows({ ...issue, evidenceRevision: 5 }));
   await until(() => reads.length === 3);
-  reads[2]?.(4, { ...issue, evidenceRevision: 4 });
-  await until(() => !said()?.includes("Active attempt"));
+  expect(said()).not.toContain("Active attempt");
+  reads[2]?.(4, { ...issue, evidenceRevision: 5 });
+  await until(() => said()?.includes("Active attempt 4") ?? false);
   // Another item never shows the one before it.
   const other = { ...issue, workId: "issue:2", issueKey: "13" };
   view.update(fixture.rows(issue, other), {
