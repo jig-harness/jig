@@ -263,6 +263,88 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Run work on a host
+
+An enrolled host's dispatcher follows the Hub's feed and carries out one offer
+at a time. It claims the offer, makes a worktree of the repository at the
+offered commit, freezes the issue in a snapshot, starts the installed
+[harness](../README.md#the-standalone-harness) on one order, and renews the
+lease each minute while the order runs. When the Hub says stop, when the lease
+cannot be renewed in time, or when the dispatcher is asked to end, it cancels
+the order, waits until nothing of it runs, and gives the lease back.
+
+**This build claims nothing yet.** The installed Hub still needs its host feed,
+and the installed dispatcher still needs its launch ledger and publisher
+connected. Enable managed runs only with a harness that isolates the agent's
+filesystem and network. Give the agent a credential-free home and allow
+network access only to its model endpoint. Keep the service user's forge and
+tracker credentials outside the agent's filesystem. The rest of this section
+describes the joined installation.
+
+This runs on Linux. Describe the host in a file, with every program by its
+absolute path:
+
+```json
+{
+  "instance": "hub",
+  "harness": {
+    "program": "<harness.path of the installation record>",
+    "manifestDigest": "sha256:<the installed release's manifest>",
+    "packageDigest": "sha256:<the installed harness program>"
+  },
+  "repositories": { "acme/app": "/srv/jig/clones/app" },
+  "execution": {
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120
+  },
+  "git": "/usr/bin/git",
+  "gh": "/usr/bin/gh"
+}
+```
+
+The program path and the two digests are in the harness's installation record,
+`~/.jig/harness/installation.json`. Each repository
+names a clone that nobody else works in, whose `origin` is the repository on
+its forge. `state` names another directory than `~/.jig/dispatcher`, and must
+be the one the host was enrolled with. The dispatcher reads the issue using
+the service user's `gh` sign-in, which only needs read access.
+
+The dispatcher and everything it starts run in one systemd user unit:
+
+```sh
+bun --no-env-file --no-install main.js unit --config host.json \
+  > ~/.config/systemd/user/jig-dispatcher.service
+systemctl --user daemon-reload
+systemctl --user enable --now jig-dispatcher
+```
+
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+
+The unit is the last guard against an agent that cannot be stopped. `systemctl
+--user stop` asks the dispatcher to end its attempt in order, and after that,
+or after a minute, systemd kills every process that is left in the unit,
+whatever group or session it moved to. The same happens when the dispatcher is
+killed or stops because it could not account for a process, and only then does
+systemd start it again. Without that guard `run` refuses to start.
+
+Each step is on disk before it is taken, so a new dispatcher knows what the
+last one may have done. It never continues an attempt: it ends what is left,
+gives the lease back, and the Hub decides on a new attempt. A dispatcher that
+the Hub fenced, because `restart` was run or another machine took its identity,
+ends with exit code 3 and is not started again by itself.
+
+A host refuses an offer, and logs why, when the installed harness is not the
+one the file names or does not verify for managed work, when the repository has
+no clone here, or when the work is not a pickup or needs context bundles or
+connectors.
+
 ## Publish what an attempt made
 
 An agent must not be able to push, or to choose where its work goes. So an

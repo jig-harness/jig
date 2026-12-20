@@ -1,20 +1,10 @@
 // Scope: what a host keeps of its enrollment: one private file per hub
 // instance, replaced whole. It holds the signing key, so only this account may
 // read it, and nothing of it is ever printed.
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import { EnrollmentFailure } from "./failure.ts";
 import type { HubPin } from "./hub-client.ts";
 
@@ -77,13 +67,8 @@ export function openEnrollmentState(directory: string, instanceId: string) {
   const path = join(directory, `${instanceId}.json`);
 
   function read(): Enrollment | undefined {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
+    const text = readPrivate(path);
+    if (text === undefined) return undefined;
     const value: unknown = JSON.parse(text);
     if (!isStored(value) || value.instanceId !== instanceId)
       throw new EnrollmentFailure(
@@ -94,29 +79,8 @@ export function openEnrollmentState(directory: string, instanceId: string) {
   }
 
   function write(enrollment: Enrollment): Enrollment {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    chmodSync(directory, 0o700);
-    const next = `${path}.next`;
-    rmSync(next, { force: true });
-    const file = openSync(next, "wx", 0o600);
-    try {
-      writeFileSync(file, JSON.stringify(enrollment));
-      fsyncSync(file);
-    } finally {
-      closeSync(file);
-    }
-    renameSync(next, path);
-    syncDirectory();
+    writePrivate(path, JSON.stringify(enrollment));
     return enrollment;
-  }
-
-  function syncDirectory() {
-    const folder = openSync(directory, "r");
-    try {
-      fsyncSync(folder);
-    } finally {
-      closeSync(folder);
-    }
   }
 
   return {
@@ -137,10 +101,7 @@ export function openEnrollmentState(directory: string, instanceId: string) {
         );
       return enrollment;
     },
-    remove() {
-      rmSync(path, { force: true });
-      syncDirectory();
-    },
+    remove: () => removePrivate(path),
   };
 }
 
