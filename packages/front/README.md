@@ -71,7 +71,7 @@ socket at `/run/tailscale/tailscaled.sock`.
    authority keeps.
 2. Get the certificate. The front reads two files and does not care who writes
    them. [lego](https://go-acme.github.io/lego/) is one way: a single program
-   that proves the name is yours through a temporary DNS record, so it opens no
+   (version 5 or newer, since version 4 takes other commands) that proves the name is yours through a temporary DNS record, so it opens no
    port and needs no root. Give it a DNS token that can only change this one
    zone, in a file only your account can read. With
    [Cloudflare](https://go-acme.github.io/lego/dns/cloudflare/) that is an API
