@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
+import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -15,7 +16,10 @@ import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 
-type Effects = Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+type Effects = Pick<
+  HostPorts,
+  "ledger" | "finish" | "refuses" | "over" | "mergeTick"
+>;
 
 /** What the publisher needs to know of a claim. */
 function claimOf({ offer, grant }: Finished) {
@@ -45,7 +49,7 @@ const whyNothing = (
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
-  config: Pick<HostConfig, "instance" | "state" | "publisherFile">,
+  config: HostConfig,
   hostId: string,
   hub: HostHub,
   { now }: HostPorts["clock"],
@@ -107,7 +111,9 @@ export function hostEffects(
       log("waiting", { workId, attempt, ...cause }),
   });
 
+  const mergeTick = publisherMergeCycle(config, settings, hub, now);
   return {
+    ...(mergeTick ? { mergeTick } : {}),
     ledger: { ...ledger, recover },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)

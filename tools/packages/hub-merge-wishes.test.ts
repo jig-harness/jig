@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { browser as binding } from "../../packages/protocol/src/bindings/browser.ts";
 import { cli } from "../../packages/protocol/src/bindings/cli.ts";
 import { mcp } from "../../packages/protocol/src/bindings/mcp.ts";
+import { sendMergeTick } from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import type {
+  PublisherMergeRequest,
+  PublisherMergeReply,
   MergeStatusReply,
   MergeWishRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
@@ -17,6 +20,8 @@ import {
   enrollmentScratch,
   openHost,
   ORIGIN,
+  signedBy,
+  type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import {
@@ -39,6 +44,7 @@ import {
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
+const EVIDENCE = `sha256:${"f".repeat(64)}`;
 const PROTECTED = ".github/workflows/build.yml";
 const DESKTOP = {
   "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
@@ -65,6 +71,7 @@ async function keep(
     ref?: string;
     hold?: boolean;
     draft?: boolean;
+    behind?: boolean;
   } = {},
 ) {
   const {
@@ -75,6 +82,7 @@ async function keep(
     ref = "main",
     hold,
     draft,
+    behind,
   } = options;
   const readiness: PullReadinessFacts = {
     policy: {
@@ -89,9 +97,10 @@ async function keep(
         protectedGlobs: ["sensitive/**"],
       },
     },
+    fingerprint: EVIDENCE,
     checks: [],
     mergeable: "MERGEABLE",
-    mergeState: "CLEAN",
+    mergeState: behind ? "BEHIND" : "CLEAN",
     threadsComplete: true,
     reviewedHead: true,
     ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
@@ -514,4 +523,275 @@ test("auth requires a browser session and a failed check or hold removes the but
   expect(
     await ask(hub, "auth", "/feed/merge/wish", session.write, body),
   ).toMatchObject({ status: 200 });
+});
+
+const publisherPoll: Extract<
+  PublisherMergeRequest["payload"],
+  { step: "poll" }
+> = {
+  step: "poll",
+  repositories: ["sample/widgets"],
+  identity: "publisher",
+  isolated: true,
+};
+
+async function configuredPublisher(scratch: Scratch, hub: TestHub) {
+  const enrollment = await openHost(scratch, hub).join();
+  let next = 0;
+  const signed = (payload: PublisherMergeRequest["payload"]) =>
+    signedBy(enrollment, hub.pin, scratch.clock, "/v1/merge/send", {
+      kind: "merge.send",
+      v: 1,
+      id: `publisher-${++next}`,
+      payload,
+    })();
+  await hub.admin.allowViewer(mergeTerms);
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  expect(await signed({ ...publisherPoll, isolated: false })).toMatchObject({
+    status: 200,
+  });
+  const headers = { ...(await browser(hub)), ...DESKTOP };
+  expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
+  expect(await signed(publisherPoll)).toMatchObject({
+    status: 200,
+    payload: { step: "idle" },
+  });
+  expect(await firstControl(hub, headers)).toMatchObject({ button: "merge" });
+  return { headers, signed };
+}
+
+async function newWish(
+  hub: TestHub,
+  headers: Record<string, string>,
+  key: string,
+  mode: MergeWishRequest["payload"]["mode"] = "merge",
+) {
+  const control = await firstControl(hub, headers);
+  const added = await browserPost(
+    hub,
+    headers,
+    "wish",
+    wish(control.evidenceRevision, { idempotencyKey: key, mode }),
+  );
+  expect(added.status).toBe(200);
+  const recorded = (await firstControl(hub, headers)).wish;
+  assert(recorded);
+  return recorded.requestId;
+}
+
+test("withdrawal and signed consumption serialize, and admission cannot replay", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  for (let turn = 0; turn < 12; turn++) {
+    const requestId = await newWish(hub, headers, `race-${turn}`);
+    const value = await signed({
+      step: "reserve",
+      requestId,
+      evidence: EVIDENCE,
+    });
+    expect(value).toMatchObject({ status: 200, payload: { step: "reserved" } });
+    const { reservation } = value.payload as { reservation: string };
+    const consume = () =>
+      signed({ step: "consume", requestId, evidence: EVIDENCE, reservation });
+    const withdraw = () =>
+      browserPost(hub, headers, "withdraw", {
+        workId: PULL,
+        requestId,
+        idempotencyKey: `withdraw-${turn}`,
+      });
+    const order = turn % 2 === 0;
+    const [first, second] = await Promise.all(
+      order ? [consume(), withdraw()] : [withdraw(), consume()],
+    );
+    const [sent, pulled] = order ? [first, second] : [second, first];
+    expect(
+      [sent.status, pulled.status].filter((status) => status === 200),
+    ).toHaveLength(1);
+    expect((await consume()).status).not.toBe(200);
+    if (sent.status === 200) {
+      expect(await signed(publisherPoll)).toMatchObject({
+        payload: { step: "verify", reservation },
+      });
+      expect(
+        await signed({
+          step: "settle",
+          requestId,
+          reservation,
+          outcome: { kind: "refused" },
+        }),
+      ).toMatchObject({ status: 200 });
+    }
+  }
+});
+
+for (const lose of ["consume", "send"] as const) {
+  test(`an unanswered ${lose} only enters read-back`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const { headers, signed } = await configuredPublisher(scratch, hub);
+    const signal = new AbortController().signal;
+    const requestId = await newWish(hub, headers, `lost-${lose}`);
+    let loseAnswer = true;
+    const ask = async (payload: PublisherMergeRequest["payload"]) => {
+      const result = await signed(payload);
+      if (lose === "consume" && loseAnswer && payload.step === "consume")
+        throw new Error("signed reply lost");
+      expect(result.status).toBe(200);
+      return result.payload as PublisherMergeReply["payload"];
+    };
+    let sends = 0;
+    const forge = {
+      inspect: async () => ({ kind: "ready", evidence: EVIDENCE }) as const,
+      send: async (target: {
+        headSha: string;
+        requestId: string;
+        forgeLogin: string;
+      }) => {
+        expect(target).toMatchObject({
+          headSha: HEAD,
+          requestId,
+          forgeLogin: "alice-github",
+        });
+        sends++;
+        return undefined;
+      },
+      observe: async () =>
+        loseAnswer
+          ? undefined
+          : lose === "consume"
+            ? ({ kind: "contradicted" } as const)
+            : ({ kind: "merged", mergeCommitSha: "c".repeat(40) } as const),
+    };
+    const tick = () => sendMergeTick(forge, ask, publisherPoll, signal);
+    if (lose === "consume")
+      await expect(tick()).rejects.toThrow("signed reply lost");
+    else await tick();
+    expect((await firstControl(hub, headers)).wish?.stage).toBe("verifying");
+    await hub.restart();
+    await tick();
+    expect(sends).toBe(lose === "send" ? 1 : 0);
+    loseAnswer = false;
+    await tick();
+    expect((await firstControl(hub, headers)).wish?.stage).toBe(
+      lose === "send" ? "merged" : "needs-person",
+    );
+  });
+}
+
+test("consumption rechecks authority and fresh comparison evidence", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "changed");
+  const ready = await signed({
+    step: "reserve",
+    requestId,
+    evidence: EVIDENCE,
+  });
+  expect(ready.status).toBe(200);
+  const { reservation } = ready.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      reservation,
+      evidence: `sha256:${"c".repeat(64)}`,
+    }),
+  ).toMatchObject({ status: 409, payload: { code: "stale-revision" } });
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    hold: true,
+  });
+  const consume = () =>
+    signed({ step: "consume", requestId, reservation, evidence: EVIDENCE });
+  expect(await consume()).toMatchObject({
+    status: 409,
+    payload: { code: "stale-revision" },
+  });
+  await openHost(scratch, hub, "second-host").join();
+  expect(await consume()).toMatchObject({
+    payload: { code: "effect-forbidden" },
+  });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+});
+
+test("definite refusing sends retry a switch three times, then end it", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    behind: true,
+  });
+  const requestId = await newWish(hub, headers, "run-refused", "when-ready");
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  for (const stage of ["waiting", "waiting", "ended"] as const) {
+    const ready = await signed({
+      step: "reserve",
+      requestId,
+      evidence: EVIDENCE,
+    });
+    expect(ready.status).toBe(200);
+    const { reservation } = ready.payload as { reservation: string };
+    expect(
+      await signed({
+        step: "consume",
+        requestId,
+        reservation,
+        evidence: EVIDENCE,
+      }),
+    ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+    expect(
+      await signed({
+        step: "settle",
+        requestId,
+        reservation,
+        outcome: { kind: "refused" },
+      }),
+    ).toMatchObject({ status: 200 });
+    expect((await firstControl(hub, headers)).wish?.stage).toBe(stage);
+  }
+  expect((await firstControl(hub, headers)).wish?.endReason).toBe(
+    "forge-refused",
+  );
+});
+
+test("the publisher does not consume after the requester loses their grant", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "revoked-grant");
+  const ready = await signed({
+    step: "reserve",
+    requestId,
+    evidence: EVIDENCE,
+  });
+  expect(ready.status).toBe(200);
+  const { reservation } = ready.payload as { reservation: string };
+  const consume = () =>
+    signed({ step: "consume", requestId, reservation, evidence: EVIDENCE });
+  const bob = "front:bob@example.com";
+  await hub.admin.allowViewer({
+    ...mergeTerms,
+    viewer: bob,
+    forgeLogin: "bob-github",
+  });
+  expect(await consume()).toMatchObject({
+    payload: { code: "effect-forbidden" },
+  });
+  await hub.admin.revokeViewer({ actor: "operator", viewer: bob });
+  await hub.admin.revokeViewer({ actor: "operator", viewer: terms.viewer });
+  expect(await consume()).toMatchObject({
+    status: 200,
+    payload: { step: "settled" },
+  });
+  expect(await consume()).toMatchObject({
+    payload: { code: "effect-forbidden" },
+  });
 });

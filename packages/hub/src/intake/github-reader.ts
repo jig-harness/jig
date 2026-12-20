@@ -245,7 +245,11 @@ class PullRead {
   #compareReadiness(pull: Json, policy: unknown): boolean {
     if (comparisonMoved(pull)) return false;
     const readiness = readReadiness(pull, policy);
-    const { threadsComplete: _threadsComplete, ...sameAcrossPages } = readiness;
+    const {
+      threadsComplete: _threadsComplete,
+      fingerprint: _fingerprint,
+      ...sameAcrossPages
+    } = readiness;
     const snapshot = JSON.stringify([
       sameAcrossPages,
       pull.isDraft,

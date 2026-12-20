@@ -59,6 +59,7 @@ export interface PullCheck {
 }
 
 export interface PullReadinessFacts {
+  readonly fingerprint?: string;
   /** Null when the governed comparison could not be read in full. */
   readonly changedFiles?: {
     readonly headSha: string;
@@ -80,6 +81,7 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly fingerprint?: string;
   readonly changedFiles?: NonNullable<PullReadinessFacts["changedFiles"]>;
   readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];

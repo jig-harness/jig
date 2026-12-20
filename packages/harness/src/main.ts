@@ -40,6 +40,10 @@ import {
 } from "./refusal.ts";
 import type { HostCommand } from "./host-commands.ts";
 import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
+import {
+  MERGE_ISOLATION_INSIDE,
+  mergeReachable,
+} from "./merge-isolation-inside.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
@@ -169,6 +173,22 @@ function stepsCommand(args: readonly string[]): number {
   return EXIT.done;
 }
 
+async function mergeProbeInside(args: readonly string[]) {
+  return (await mergeReachable(args)) ? EXIT.refused : EXIT.done;
+}
+
+async function mergeProbe(args: readonly string[]) {
+  const [origin, ...paths] = args;
+  if (!origin || process.env[MANAGED_MARK] !== undefined) return EXIT.malformed;
+  const address = URL.parse(origin);
+  if (address?.protocol !== "https:" || address.origin !== origin)
+    return EXIT.malformed;
+  const { mergeIsolationProbe } = await import("./isolation.ts");
+  if (!(await mergeIsolationProbe(origin, paths))) return EXIT.refused;
+  print("merge isolation verified");
+  return EXIT.done;
+}
+
 function identity(): number {
   print(
     JSON.stringify({
@@ -239,6 +259,8 @@ const COMMANDS: Readonly<
     return EXIT.done;
   },
   "protocol-steps": stepsCommand,
+  "merge-isolation-probe": mergeProbe,
+  [MERGE_ISOLATION_INSIDE]: mergeProbeInside,
 };
 
 async function main(args: readonly string[]): Promise<number> {

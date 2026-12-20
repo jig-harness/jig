@@ -2121,6 +2121,319 @@
           ]
         }
       }
+    },
+    "publisherMergeRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.send"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["step", "identity", "repositories", "isolated"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "poll"
+                },
+                "identity": {
+                  "enum": ["app", "publisher"],
+                  "type": "string"
+                },
+                "repositories": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/repoSlug"
+                  },
+                  "minItems": 1,
+                  "maxItems": 500,
+                  "uniqueItems": true
+                },
+                "isolated": {
+                  "type": "boolean"
+                },
+                "skipRepository": {
+                  "$ref": "common.schema.json#/$defs/repoSlug"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "evidence"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "reserve"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "evidence": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "reservation", "evidence"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "consume"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "evidence": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "access-ended"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "reservation", "outcome"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "settle"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "outcome": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["kind", "mergeCommitSha"],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "merged"
+                        },
+                        "mergeCommitSha": {
+                          "$ref": "common.schema.json#/$defs/gitSha40"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": ["kind"],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "refused",
+                            "contradicted",
+                            "access-ended",
+                            "not-sent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "publisherMergeReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.send.reply"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["step"],
+              "properties": {
+                "step": {
+                  "enum": ["idle", "settled"],
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "target"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "prepare"
+                },
+                "target": {
+                  "type": "object",
+                  "required": [
+                    "actionKind",
+                    "requestId",
+                    "repo",
+                    "repositoryId",
+                    "prNumber",
+                    "headSha",
+                    "baseSha",
+                    "baseRef",
+                    "forgeLogin"
+                  ],
+                  "properties": {
+                    "actionKind": {
+                      "type": "string",
+                      "const": "merge.send"
+                    },
+                    "requestId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "repo": {
+                      "$ref": "common.schema.json#/$defs/repoSlug"
+                    },
+                    "repositoryId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "prNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99999999
+                    },
+                    "headSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseRef": {
+                      "$ref": "common.schema.json#/$defs/branchName"
+                    },
+                    "forgeLogin": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$",
+                      "maxLength": 39
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "reservation", "target"],
+              "properties": {
+                "step": {
+                  "enum": ["reserved", "admitted", "verify"],
+                  "type": "string"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "target": {
+                  "type": "object",
+                  "required": [
+                    "actionKind",
+                    "requestId",
+                    "repo",
+                    "repositoryId",
+                    "prNumber",
+                    "headSha",
+                    "baseSha",
+                    "baseRef",
+                    "forgeLogin"
+                  ],
+                  "properties": {
+                    "actionKind": {
+                      "type": "string",
+                      "const": "merge.send"
+                    },
+                    "requestId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "repo": {
+                      "$ref": "common.schema.json#/$defs/repoSlug"
+                    },
+                    "repositoryId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "prNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99999999
+                    },
+                    "headSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseRef": {
+                      "$ref": "common.schema.json#/$defs/branchName"
+                    },
+                    "forgeLogin": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$",
+                      "maxLength": 39
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

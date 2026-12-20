@@ -210,6 +210,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EFF-07` `grant.propagate` | A | Catalog contract | Quint concurrency model required. Directory closure gates new requests; work-partition commit orders consume vs disable; already-admitted effect preserves exclusivity until settled |
 | `OP-EFF-08` `effect.abandon` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
 | `OP-EFF-09` `effect.escalate` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits a later `confirmed-applied` proof of the exact write, a `runtime-fence` of the launch, or Admin CLI `admin.effect.resolve` (`operator-resolved`) |
+| `OP-EFF-10` `merge.send` | D | Schema + integration tests | One repository flight, durable one-use consumption against the pinned comparison; read-back only after unknown handoff |
 
 ### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-19`)
 

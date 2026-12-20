@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 31,
-  "aggregateDigest": "b6d6711b296c019386702806823b7eb14818980cb80d7637066140418a6696b2",
+  "version": 32,
+  "aggregateDigest": "e3e6263e673672dab0fd7d35eb6bcb104393590a1b14109d7ba7d72871aa9059",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -26,7 +26,7 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "49210c071fd644184a92d8ee1d0a7cd183f7b94956ed71336c78e6ef3efd9149"
+      "sha256": "4720022b50b18a81170ae26ed0d722daa24fb2ab4873201f1ffd2bec88ff4c10"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
@@ -41,7 +41,7 @@
     {
       "path": "design/hub-protocol/catalog.md",
       "role": "catalog",
-      "sha256": "8e18c45cc47b6136094bab284419c46d8dbfdfe1c904e2f776dc2c6477995502"
+      "sha256": "cf5229f395478c711a1118aa266e3a0e724db6a2f3bcb3b1acbf16a3928789ff"
     },
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "bdd0a108d913048b05f99e51177f10095efa5e8ffdc0d5907b75789a609b14f1"
+      "sha256": "e1c013ad11a9957e15d35eac3186c113d582d4f44f11da7b5f937910e68e1acb"
     },
     {
       "path": "design/hub-protocol/traces.md",
@@ -81,7 +81,7 @@
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "d8eb0e42b8d6798ae98b41258c4c57b5c0fd102bb9f3cc6a6dcffe9fc092afd4"
+      "sha256": "4209b757538ecab56fef2fc23cb52d8a7b8cb5541ba2691ce997068b73ba1a35"
     },
     {
       "path": "design/hub-storage/README.md",
@@ -116,7 +116,7 @@
     {
       "path": "design/hub-storage/operations.md",
       "role": "storage decisions by operation",
-      "sha256": "d66d536caf8f74c4102d85d794b8491a25b34e837f4d8b2a0adfd0e1f363d4b4"
+      "sha256": "98f6934f9e4e4c567994649d3795db9cde3c75f3bb6c088050c9ca3512fdc25a"
     },
     {
       "path": "tools/design/hub-page-admission.ts",

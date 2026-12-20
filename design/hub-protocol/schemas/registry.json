@@ -1610,6 +1610,20 @@
       "replySchemaRef": "effects.schema.json#/$defs/effectEscalateReply"
     },
     {
+      "opId": "OP-EFF-10",
+      "kind": "merge.send",
+      "route": "POST /v1/merge/send",
+      "audience": "host",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "at-most-once-no-retry",
+      "requestKind": "merge.send",
+      "requestSchemaRef": "effects.schema.json#/$defs/publisherMergeRequest",
+      "replyKind": "merge.send.reply",
+      "replySchemaRef": "effects.schema.json#/$defs/publisherMergeReply"
+    },
+    {
       "opId": "OP-EXT-01",
       "kind": "chat.slack.notify",
       "route": "outbound",

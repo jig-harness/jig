@@ -14,10 +14,19 @@ export interface StoredMergeWish {
   readonly baseSha: string;
   readonly evidenceRevision: number;
   readonly protectedPathsDigest?: string;
+  readonly send?: {
+    readonly reservation: string;
+    readonly hostId: string;
+    readonly evidence: string;
+    readonly revision: number;
+    readonly tries: number;
+    readonly until: number;
+    readonly identity: "app" | "publisher";
+  };
   readonly wish: MergeWish;
 }
 
-function readRow(
+export function readMergeWishRow(
   row: { body: string } | undefined,
 ): StoredMergeWish | undefined {
   if (!row) return undefined;
@@ -28,7 +37,7 @@ function readRow(
 }
 
 export function readMergeWish(db: Queries, pullId: string) {
-  return readRow(
+  return readMergeWishRow(
     first<{ body: string }>(
       db,
       sql`SELECT body FROM merge_wish WHERE p='work' AND pull_id=${pullId}`,
@@ -37,7 +46,7 @@ export function readMergeWish(db: Queries, pullId: string) {
 }
 
 export function wishByRequest(db: Queries, requestId: string) {
-  return readRow(
+  return readMergeWishRow(
     first<{ body: string }>(
       db,
       sql`SELECT body FROM merge_wish WHERE p='work' AND request_id=${requestId}`,

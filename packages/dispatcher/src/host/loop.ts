@@ -105,10 +105,23 @@ export async function runHost(
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
-  async function recoverIfIdle() {
-    if (current || clock.now() < nextRecovery) return;
-    await ports.ledger?.recover();
-    nextRecovery = clock.now() + RECOVER_MS;
+  async function serviceIdle(isFree: boolean) {
+    if (current !== undefined) return;
+    if (clock.now() >= nextRecovery) {
+      await ports.ledger?.recover();
+      nextRecovery = clock.now() + RECOVER_MS;
+    }
+    if (isFree) await mergeWhileIdle();
+  }
+
+  async function mergeWhileIdle() {
+    try {
+      await ports.mergeTick?.(ending);
+    } catch (error) {
+      log("merge-publisher-waiting", {
+        reason: error instanceof HubRefusal ? error.code : "unanswered",
+      });
+    }
   }
 
   async function follow() {
@@ -118,7 +131,7 @@ export async function runHost(
       const isFree = !current && !config.isPaused();
       // Offers that passed while the host took none may still be open.
       if (isFree && !wasFree) cursor = null;
-      await recoverIfIdle();
+      await serviceIdle(isFree);
       wasFree = isFree;
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);

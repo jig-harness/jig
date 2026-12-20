@@ -106,6 +106,7 @@ export interface Finished {
 }
 
 export interface HostPorts {
+  readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly config: HostConfig;
   readonly hub: HostHub;
   readonly slot: Slot;

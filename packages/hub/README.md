@@ -550,6 +550,39 @@ access to the contents and pull requests of these repositories and nothing
 else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
 
+### Send dashboard merges from this host
+
+Dashboard merges are disabled by default. Give the dashboard owner the
+`work.merge` capability with their GitHub login. Enable merge commits on the
+target repository, and set its default-branch `.config/jig.yaml` to
+`pull_requests.merge.check: none` for installations without a Jig merge-check
+runner. GitHub's required checks and Jig's existing readiness checks still
+apply.
+
+Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+to the dashboard's HTTPS origin, `browserState` to the absolute path holding
+its browser authentication state, and `frontSecretFile` to the absolute path
+of the front's shared secret. Keep these paths and the merge token outside
+agent workspaces, checkouts, and system mounts. The installed harness tests
+that the files and origin are unreachable from the agent namespace. A missing
+or stale report keeps new sends off.
+
+Use the default `"identity": "app"` with a separate private `merge.tokenFile`
+holding a refreshed GitHub App installation token. Give the App permission to
+read branch protection and write merges. Configure a protected base branch
+with administrator enforcement and no bypass allowances. The publisher
+requires the branch protection and ruleset reads to prove that guard.
+
+For one dispatcher and one person with `work.merge`, the owner may set
+`"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
+publisher token. This setting gives up GitHub's branch rules as an independent
+guard when the account can bypass them. The publisher requires GitHub to
+report the exact comparison as `CLEAN` before a send.
+
+An unanswered send stays in Verifying. The publisher reads the pull request
+and its merge commit to settle it. A contradictory result keeps the repository
+paused for a person.
+
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
 the new code, so look at the changed files first:

@@ -170,6 +170,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EFF-07` | `grant.propagate` | `new` | `cutover` | `state-idempotent` | Hub Directory → Partitions & Feeds | Internal ordered transaction + `grant.changed` / `scopeInvalidation` |
 | `OP-EFF-08` | `effect.abandon` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/abandon` (`host`) |
 | `OP-EFF-09` | `effect.escalate` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/escalate` (`host`) |
+| `OP-EFF-10` | `merge.send` | `new` | `later` | `at-most-once-no-retry` | Trusted Publisher → Hub | `POST /v1/merge/send` (`host`) |
 
 ### Boundary 7: Extensions
 

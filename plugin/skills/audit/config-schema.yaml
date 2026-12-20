@@ -917,6 +917,13 @@ fields:
     repository_only: true
     read_by: [dispatch]
     since: 0.382.0
+  pull_requests.merge.check:
+    type: enum
+    values: [none, always]
+    default: always
+    repository_only: true
+    read_by: [dispatch]
+    since: next
   pull_requests.merge.identity.app_id:
     type: integer
     min: 1

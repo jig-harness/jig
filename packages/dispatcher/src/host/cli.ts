@@ -40,7 +40,7 @@ type Effects = (
   hub: ReturnType<typeof hostHub>,
   clock: HostClock,
   hostId: string,
-) => Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+) => Pick<HostPorts, "ledger" | "finish" | "refuses" | "over" | "mergeTick">;
 
 /** The name of the agent's sign-in in the unit's environment. */
 const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";

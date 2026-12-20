@@ -188,6 +188,35 @@ function controlsFor(
   );
 }
 
+/** Sending uses the same controls as the browser and rechecks the digest. */
+export function canSendWish(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+  record: NonNullable<ReturnType<typeof readMergeWish>>,
+) {
+  const { item } = target.pull;
+  const readiness = scope.readiness?.(
+    {
+      repoId: target.repoId,
+      prNumber: target.number,
+      ...(item.headSha ? { headSha: item.headSha } : {}),
+    },
+    scope.nowMs,
+    scope.epoch,
+    db,
+  );
+  const check = readiness?.check && projectCheck(readiness.check, item, false);
+  const controls = controlsFor(db, target, scope, readiness, check, false);
+  return (
+    item.headSha === record.wish.headSha &&
+    item.baseSha === record.baseSha &&
+    item.approval?.baseRef === record.baseRef &&
+    controls.button === "merge" &&
+    controls.protectedPaths?.digest === record.protectedPathsDigest
+  );
+}
+
 export function describeMergePull(
   db: Queries,
   target: Pull,

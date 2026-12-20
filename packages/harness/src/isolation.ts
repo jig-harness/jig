@@ -22,6 +22,7 @@ import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import type { CheckedOut } from "./checkout.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
+import { MERGE_ISOLATION_INSIDE } from "./merge-isolation-inside.ts";
 import {
   type Expected,
   GATEWAY,
@@ -221,6 +222,52 @@ const bubblewrapArgs = (
   ...["--remount-ro", "/"],
   ...["--chdir", cwd],
 ];
+
+/** Check the same namespace and system mounts used to start a managed agent. */
+export async function mergeIsolationProbe(
+  origin: string,
+  paths: readonly string[],
+) {
+  if (
+    bubblewrapProblem() ||
+    paths.length !== 3 ||
+    paths.some((path) => !path.startsWith("/") || !existsSync(path))
+  )
+    return false;
+  const { links, shown } = systemTops();
+  const mounts: Shown[] = [
+    ...shown,
+    ...SYSTEM_FILES.filter(existsSync).map(
+      (at): Shown => ({ at, from: at, access: "read-only" }),
+    ),
+    { at: "/proc", access: "processes" },
+    { at: "/dev", access: "devices" },
+    { at: "/tmp", access: "scratch" },
+    { at: AGENT_HOME, access: "scratch" },
+    { at: HARNESS, from: process.execPath, access: "read-only" },
+  ];
+  const processNamespace = readlinkSync("/proc/self/ns/net");
+  const probe = Bun.spawn(
+    [
+      BUBBLEWRAP,
+      ...bubblewrapArgs(links, mounts, "/"),
+      "--clearenv",
+      "--",
+      HARNESS,
+      MERGE_ISOLATION_INSIDE,
+      processNamespace,
+      origin,
+      ...paths,
+    ],
+    {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      signal: AbortSignal.timeout(5_000),
+    },
+  );
+  return (await probe.exited) === 0;
+}
 
 /** Every address of the installed forges, as the way out is asked for it. */
 const forgeAddresses = (record: InstallationRecord): string[] => [

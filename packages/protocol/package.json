@@ -9,6 +9,7 @@
     "./worker-files": "./src/worker-files.ts",
     "./host-proof": "./src/host-proof.ts",
     "./effect-journal": "./src/effect-journal.ts",
+    "./merge-readiness": "./src/merge-readiness.ts",
     "./package-digest": "./src/package-digest.ts",
     "./attempt-branch": "./src/attempt-branch.ts",
     "./bindings/browser": "./src/bindings/browser.ts",

@@ -120,7 +120,7 @@ function recordedVerdict(
 function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "changedFiles" | "files"> {
+): Pick<PullJudgment, "changedFiles" | "files" | "fingerprint"> {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
   const changed = facts?.changedFiles;
@@ -134,6 +134,7 @@ function fileFacts(
   const dashboard = policy?.dashboardMerge;
   return {
     changedFiles: changed,
+    ...(facts?.fingerprint ? { fingerprint: facts.fingerprint } : {}),
     ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
   };
 }

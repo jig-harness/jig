@@ -1,0 +1,105 @@
+// Scope: the GitHub evidence compared by the governed Hub reader and host
+// publisher. The host may send only against the same authoritative snapshot.
+import { canonicalDigest } from "./effect-journal.ts";
+
+export const ACTOR = `__typename login
+  ... on User { databaseId }
+  ... on Bot { databaseId }
+  ... on Mannequin { databaseId }
+  ... on Organization { databaseId }`;
+
+const REVIEWER = `__typename
+  ... on User { login databaseId }
+  ... on Bot { login databaseId }
+  ... on Mannequin { login databaseId }
+  ... on Team { combinedSlug }`;
+
+/** One page of a pull request. Each page repeats the compared commits. */
+export const pullQuery = (
+  operation: string,
+  extraRepository = "",
+  extraPull = "",
+) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
+  repository(owner: $owner, name: $name) {
+    databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
+    ${extraRepository}
+    pullRequest(number: $number) {
+      ${extraPull}
+      number title url state isDraft updatedAt additions deletions changedFiles
+      headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
+      author { ${ACTOR} }
+      comments { totalCount }
+      labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
+      reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
+      closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
+      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved } pageInfo { hasNextPage endCursor } }
+      timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
+        nodes {
+          __typename
+          ... on PullRequestReview { id fullDatabaseId state submittedAt commit { oid } author { ${ACTOR} } }
+          ... on ReviewRequestedEvent { id createdAt actor { ${ACTOR} } requestedReviewer { ${REVIEWER} } }
+          ... on ReviewRequestRemovedEvent { id createdAt actor { ${ACTOR} } requestedReviewer { ${REVIEWER} } }
+          ... on ReviewDismissedEvent { id createdAt previousReviewState actor { ${ACTOR} } review { fullDatabaseId commit { oid } author { ${ACTOR} } } }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
+
+export const PULL_READINESS_QUERY = pullQuery(
+  "JigPullReadiness",
+  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
+  `mergeable mergeCommit { oid }
+    witnessComments: comments(first: 100) {
+      nodes { body updatedAt author { __typename login } }
+      pageInfo { hasNextPage }
+    }
+    baseRef { target { oid } }
+    headRef { target { oid ... on Commit {
+      statusCheckRollup {
+        contexts(first: 100) {
+          nodes {
+            __typename
+            ... on CheckRun {
+              databaseId name title status conclusion startedAt completedAt
+              isRequired(pullRequestNumber: $number) checkSuite { app { slug } }
+            }
+            ... on StatusContext {
+              context state createdAt isRequired(pullRequestNumber: $number)
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    } } }`,
+);
+
+const FIELDS = [
+  "number",
+  "state",
+  "isDraft",
+  "headRefOid",
+  "baseRefName",
+  "baseRef",
+  "mergeable",
+  "mergeStateStatus",
+  "reviewDecision",
+  "labels",
+  "reviewRequests",
+  "reviewThreads",
+  "timelineItems",
+  "witnessComments",
+  "headRef",
+] as const;
+
+export function mergeReadFingerprint(
+  pull: Readonly<Record<string, unknown>>,
+  policy: unknown,
+) {
+  return canonicalDigest([
+    policy ?? null,
+    FIELDS.map((field) => pull[field] ?? null),
+  ]);
+}

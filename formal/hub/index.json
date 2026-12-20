@@ -1387,10 +1387,21 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "03d2439e3f119bcfb93a4055d7b523327380c84f4271a249b726c4b378567cda",
+      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The bounded models have no escalated state. The escalation that a revocation makes is in the Lean revocation model, which the joined replay runs against the Hub."
+      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+    },
+    {
+      "id": "OP-EFF-10",
+      "kind": "merge.send",
+      "version": 1,
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "eb49c2dc9a6d11b5e208f42417822d2f0e78d65e06dff60d6f065c55aa5e9cc0",
+      "risk": "D",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests."
     },
     {
       "id": "OP-EXT-01",
