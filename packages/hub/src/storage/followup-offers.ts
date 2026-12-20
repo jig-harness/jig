@@ -17,7 +17,11 @@ import {
   nextEvaluation,
   type PendingOffer,
 } from "./offers.ts";
-import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import {
+  openedPullEffect,
+  openedPullNumber,
+  openingBase,
+} from "./publication.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -96,6 +100,7 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
     canonicalJson(offerBody({ targets: [target], inputs, followup })),
   );
   if (!stored.ok) return stored;
+  const baseBranch = openingBase(tx, ref);
   // An earlier follow-up spent the slot. How many there are is decided above.
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
@@ -109,6 +114,7 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
       targetKind: "followup",
       prNumber,
       mergeSha,
+      ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
     },
     evidenceRevision,

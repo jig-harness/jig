@@ -29,7 +29,9 @@ interface Places {
     "prepare" | "isReverted"
   >;
   readonly tracker: Tracker;
-  readonly defaultBranch: string;
+  /** Where a change counts as delivered: the base the Hub recorded, or else
+   * the default branch. */
+  readonly managedBase: string;
   /** The publisher's own. */
   readonly directory: string;
 }
@@ -109,10 +111,10 @@ async function filingsOf(
 /** Why this merge does not finish its issue, whatever the agent found. */
 function unfinished(
   { issue, baseBranch, text }: Awaited<ReturnType<Tracker["merge"]>>,
-  defaultBranch: string,
+  managedBase: string,
 ): string | undefined {
-  if (baseBranch !== defaultBranch)
-    return `The merge went into ${baseBranch} and not into ${defaultBranch}, so the issue is not closed`;
+  if (baseBranch !== managedBase)
+    return `The merge went into ${baseBranch} and not into ${managedBase}, so the issue is not closed`;
   const says = (words: string) =>
     new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${issue}\\b`, "i").test(
       text,
@@ -189,7 +191,7 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, defaultBranch, directory }: Places,
+  { git, tracker, managedBase, directory }: Places,
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
@@ -216,7 +218,7 @@ export async function prepareFollowup(
     found.arms,
     isClosed,
     isReverted,
-    unfinished(shown, defaultBranch),
+    unfinished(shown, managedBase),
   );
   return {
     title: `Follow up on the merge of #${prNumber}`,
