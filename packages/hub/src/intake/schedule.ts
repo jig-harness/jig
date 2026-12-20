@@ -178,7 +178,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     const startedAtMs = clock.monotonicMs();
     let dueAtMs = startedAtMs + RETRY_MS;
     await step(partition, async () => {
-      const result = await scanner.scan({ partition, scope, signal });
+      const result = await scanner.scan({
+        partition,
+        scope,
+        signal,
+        // The listing finds new issues. Only this finds a pull no delivery named.
+        ...(scope.kind === "pulls" ? { readOpen: true } : {}),
+      });
       if (result.kind === "completed") dueAtMs = startedAtMs + SCAN_MS;
       else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });

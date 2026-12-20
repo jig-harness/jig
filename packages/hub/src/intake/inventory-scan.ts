@@ -41,6 +41,8 @@ export interface ScanRequest {
   readonly signal?: AbortSignal;
   /** Reconcile an open GitHub inventory and read its current facts. */
   readonly refreshOpen?: Set<string>;
+  /** After a whole scan, read every open item too. */
+  readonly readOpen?: boolean;
 }
 
 export type ScanResult =
@@ -178,9 +180,9 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return undefined;
   }
 
-  /** Read every open pull. One whose delivery was lost has no row yet, so no
+  /** Read every open item. One whose delivery was lost has no row yet, so no
    * other read would ask about it. */
-  async function readOpenPulls(
+  async function readOpenItems(
     request: ScanRequest,
     reader: SourceReader,
   ): Promise<Stopped | undefined> {
@@ -369,10 +371,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       const enumerated = { scanBoundaryId, pages };
       const result = await removeConfirmed(request, reader, enumerated);
       const stopped =
-        result.kind === "completed" &&
-        scope.kind === "pulls" &&
-        !request.refreshOpen
-          ? await readOpenPulls(request, reader)
+        result.kind === "completed" && request.readOpen
+          ? await readOpenItems(request, reader)
           : undefined;
       await notifyWork(options, partition);
       return stopped ?? result;

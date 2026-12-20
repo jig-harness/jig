@@ -107,13 +107,14 @@ function appendPage(
   page: readonly DeliveryEntry[],
   since: number,
 ): boolean {
+  let reached = false;
   for (const entry of page) {
-    if (entry.at < since - ORDER_SLACK_MS) return true;
+    reached ||= entry.at < since - ORDER_SLACK_MS;
     if (entry.at < since || seen.has(entry.id)) continue;
     seen.add(entry.id);
     entries.push(entry);
   }
-  return false;
+  return reached;
 }
 
 type LogScan =
