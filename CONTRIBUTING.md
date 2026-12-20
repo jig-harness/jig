@@ -225,7 +225,7 @@ sub-issues, and a pull request that builds one says `Part of #<epic>` or
 
 A maintainer files with `/jig:file-issue`, which checks the labels against
 the taxonomy before it writes, or from a script with
-`bun "$plugin_dir/skills/do-item/scripts/tracker.ts" create` (`plugin_dir`
+`bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" skill do-item tracker create` (`plugin_dir`
 as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming
@@ -252,8 +252,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks

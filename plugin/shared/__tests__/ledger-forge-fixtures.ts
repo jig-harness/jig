@@ -75,11 +75,25 @@ if (args[0] === "api" && args[1] === "user") {
   process.exit(0);
 }
 if (args[0] === "repo" && args[1] === "view") {
+  if (has("label-config") && args.includes("nameWithOwner,defaultBranchRef")) {
+    console.log(JSON.stringify({ nameWithOwner: args[2], defaultBranchRef: { name: "main" } }));
+    process.exit(0);
+  }
   process.stdout.write("example-org/example-repo\\n");
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "view" && args.includes("author")) {
   console.log(JSON.stringify({ author: { login: "pr-author" } }));
+  process.exit(0);
+}
+if (has("label-config") && args[0] === "pr" && args[1] === "view" && args.includes("labels,headRefOid")) {
+  const labels = has("label") ? [{ name: text("label") }] : [];
+  console.log(JSON.stringify({ labels }));
+  process.exit(0);
+}
+if (has("label-config") && args[0] === "pr" && args[1] === "edit" && args.includes("--add-label")) {
+  if (has("reject-label")) { process.stderr.write("label unavailable\\n"); process.exit(1); }
+  fs.writeFileSync(F + "/label", args[args.indexOf("--add-label") + 1]);
   process.exit(0);
 }
 if (args[0] !== "api") { process.stderr.write("fake gh: unhandled " + args.join(" ") + "\\n"); process.exit(1); }
@@ -97,6 +111,10 @@ for (let i = 1; i < args.length; i++) {
   if (a === "--jq" || a === "--input" || a === "-H") { i++; continue; }
   if (a.startsWith("-")) continue;
   if (endpoint === "") endpoint = a;
+}
+if (has("label-config") && endpoint.includes("/contents/.config/jig.yaml?ref=")) {
+  console.log(JSON.stringify({ encoding: "base64", content: Buffer.from(text("label-config")).toString("base64") }));
+  process.exit(0);
 }
 const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : (formBody ?? null);
 if (input !== null && method === "GET") method = "POST";

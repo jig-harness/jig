@@ -22,14 +22,15 @@ import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { now } from "../time.ts";
 import {
   type Admission,
+  identityOf,
   LAUNCH_PROOF,
   launchProof,
+  type LaunchRepository,
   type Proof,
-  proofEntries,
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
-import { GITHUB } from "./github.ts";
+import { GITHUB, GITHUB_API } from "./github.ts";
 import { pushRemotes, type Remote } from "./remotes.ts";
 import { checkoutTargets, type RunTargets } from "./run-targets.ts";
 
@@ -41,8 +42,13 @@ const unverified = (problem: string): Refusal =>
 
 /** The variables a moved script's own caller sets to say which tree and pull request a drive works on; what they name is proven, not refused. */
 const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
-/** The repository a script names for one gh run, which is proven as the act's own. */
+/** The repository a script names for one gh run, or the caller for every one, which is proven as the act's own. */
 const NAMES_REPOSITORY = "GH_REPO";
+const PUBLIC: Environment = {
+  GH_HOST: GITHUB,
+  JIG_GITHUB_API_URL: GITHUB_API,
+  JIG_GITHUB_GRAPHQL_URL: `${GITHUB_API}/graphql`,
+};
 
 /** A repository an act names, as `owner/name` or `host/owner/name`. */
 function remoteIn(named: string): Outcome<Remote> {
@@ -80,7 +86,7 @@ function redirectionProblem(env: Environment): Refusal | undefined {
     Object.entries(env).filter(
       ([name, value]) =>
         ![...DRIVES, NAMES_REPOSITORY].includes(name) &&
-        !(name === "GH_HOST" && value === GITHUB),
+        (value === undefined || PUBLIC[name] !== value),
     ),
   );
   const name = redirectingName(others);
@@ -100,6 +106,7 @@ export interface GuardPlace {
     installed: Installed,
     cwd: string,
     env: Environment,
+    signal: AbortSignal,
   ) => Outcome<Admission>;
 }
 
@@ -107,13 +114,24 @@ export interface GuardPlace {
 class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();
-  readonly #known: Map<string, string> | undefined;
+  readonly #launch: Outcome<readonly LaunchRepository[]>;
+  readonly #known = new Map<number, string>();
+  readonly #idsBySlug = new Map<string, number>();
+  readonly #launchPulls: readonly Remote[];
+
   #installed: Outcome<Installed> | undefined;
 
   constructor(at: GuardPlace) {
     this.#at = at;
-    const launched = launchProof(at.env[LAUNCH_PROOF]);
-    this.#known = launched === undefined ? undefined : new Map(launched);
+    this.#launch = launchProof(at.env[LAUNCH_PROOF]);
+    const repositories = this.#launch.ok ? this.#launch.value : [];
+    this.#launchPulls = repositories.flatMap(({ owner, name, heads }) =>
+      heads.map(({ pull }) => ({ host: GITHUB, owner, name, pull })),
+    );
+    for (const repo of repositories) {
+      this.#known.set(repo.id, repo.identity);
+      this.#idsBySlug.set(slug(repo), repo.id);
+    }
   }
 
   /** Why the act may not be published, or nothing when it may. */
@@ -123,6 +141,8 @@ class Publisher {
         "effect-forbidden",
         "a managed worker proposes and publishes nothing",
       );
+    if (act.signal?.aborted) return unverified("publication was cancelled");
+    if (!this.#launch.ok) return this.#launch;
     if (act.unreadable !== undefined) return unverified(act.unreadable);
     if (act.system === "linear" || act.system === "jira")
       return unverified(
@@ -145,14 +165,15 @@ class Publisher {
     const redirected = redirectionProblem(env);
     if (redirected !== undefined) return redirected;
     const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
-    const admission = this.#at.admission(installed, cwd, env);
+    const signal = act.signal ?? AbortSignal.timeout(30_000);
+    const admission = this.#at.admission(installed, cwd, env, signal);
     if (!admission.ok) return admission;
-    // gh takes its repository from GH_REPO wherever a command names none.
-    const told = env[NAMES_REPOSITORY];
+    // gh writes there when the act itself names no repository.
+    const inherited = env[NAMES_REPOSITORY];
     const named = await this.#namedBy(
-      told === undefined || told === ""
+      inherited === undefined || inherited === ""
         ? act
-        : { ...act, repositories: [...act.repositories, told] },
+        : { ...act, repositories: [...act.repositories, inherited] },
       admission.value,
     );
     if (!named.ok) return named;
@@ -161,10 +182,11 @@ class Publisher {
     const before = seen();
     if (!before.ok) return before;
     const proof = await provenTargets(
-      before.value.targets,
+      [...before.value.targets, ...this.#launchPulls],
       () => admission,
       this.#memory,
     );
+    if (signal.aborted) return unverified("publication was cancelled");
     if (!proof.ok) return proof;
     const after = seen();
     if (!after.ok) return after;
@@ -188,31 +210,50 @@ class Publisher {
     return found.ok ? ok([...named.value, ...found.value]) : found;
   }
 
-  /** Local runs can only write to destinations pinned in the proof every child inherits. */
+  /** Compares fresh evidence with the launch and earlier writes. A local run writes only where its launch proof, which every child inherits, says; otherwise a newly proven repository is remembered. */
   #changed(proofs: readonly Proof[]): Refusal | undefined {
-    const known = this.#known;
-    if (known === undefined)
-      return unverified(`${LAUNCH_PROOF} cannot be read`);
+    if (!this.#launch.ok) return this.#launch;
     const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
-    for (const proof of proofs) {
-      const entries = proofEntries(proof);
-      const changed = entries.some(
-        ([key, value]) => known.has(key) && known.get(key) !== value,
-      );
-      if (changed)
+    const byId = new Map(proofs.map((proof) => [proof.id, proof]));
+    for (const { id, owner, name, heads } of this.#launch.value) {
+      const fresh = byId.get(id)?.heads ?? [];
+      if (
+        heads.some(
+          ({ pull, repository }) =>
+            !fresh.some(
+              (head) => head.pull === pull && head.repository === repository,
+            ),
+        )
+      )
         return unverified(
-          `${proof.owner}/${proof.name} is not what it was when the run started (its identity or registry changed); start the run again`,
+          `${owner}/${name}: a pull request head changed since launch; start the run again`,
         );
-      if (fromLaunch && entries.some(([key]) => !known.has(key)))
+    }
+    for (const proof of proofs) {
+      const expectedId = this.#idsBySlug.get(slug(proof));
+      const expected = this.#known.get(proof.id);
+      if (
+        (expectedId !== undefined && expectedId !== proof.id) ||
+        (expected !== undefined && expected !== identityOf(proof))
+      )
+        return unverified(
+          `${proof.owner}/${proof.name} is not what it was when first proven; start the run again`,
+        );
+      if (fromLaunch && expected === undefined)
         return unverified(
           `${proof.owner}/${proof.name} was not proven at launch; name the destination when starting the local run`,
         );
     }
-    for (const [key, value] of proofs.flatMap(proofEntries))
-      known.set(key, value);
+    for (const proof of proofs) {
+      this.#known.set(proof.id, identityOf(proof));
+      this.#idsBySlug.set(slug(proof), proof.id);
+    }
     return undefined;
   }
 }
+
+const slug = ({ owner, name }: Pick<Proof, "owner" | "name">): string =>
+  `${owner}/${name}`.toLowerCase();
 
 /** Everything the act writes to, with the checkout it runs in and a drive's own tree. */
 function targetsOf(
@@ -262,6 +303,7 @@ export function installedGuard(
     installed: Installed,
     place: Place,
     env: Environment,
+    signal: AbortSignal,
   ) => Outcome<Admission>,
 ): PublicationGuard {
   return unmanagedGuard(
@@ -269,11 +311,12 @@ export function installedGuard(
       place,
       env: process.env,
       installed: () => readInstalled(place),
-      admission: (installed, cwd, env) =>
+      admission: (installed, cwd, env, signal) =>
         admission(
           installed,
           { ...place, caller: { ...place.caller, cwd } },
           env,
+          signal,
         ),
     },
     (line) => process.stderr.write(line),

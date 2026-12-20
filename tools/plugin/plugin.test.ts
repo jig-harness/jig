@@ -23,6 +23,7 @@ import {
   spawnSync,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { scriptArgs } from "../packages/harness/skill-script.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 import { checkArtifactStateIsolation } from "./artifact-state-check.ts";
 
@@ -580,22 +581,14 @@ else process.exitCode = 1;
   expect(rejected.anomaly).toContain("duplicated mapping key");
 });
 
-test("the procedure skills read the consumer's values from a plugin copy", () => {
+test("fix-ci reads the consumer's values from a plugin copy", () => {
   const consumer = consumerRepo(
     "procedure",
-    `adr:
-  directory: records/decisions
-fix_ci:
+    `fix_ci:
   regenerate_commands: ["bun run generate"]
 `,
   );
-  mkdirSync(join(consumer, "records", "decisions"), { recursive: true });
-  writeFileSync(
-    join(consumer, "records", "decisions", "ADR-0007-cache.md"),
-    "# ADR-0007\n",
-  );
   writeFileSync(join(consumer, "bun.lock"), "");
-  const cache = join(scratch, "plugin", "skills");
   const run = (script: string) =>
     spawnSync(process.execPath, [script], {
       cwd: consumer,
@@ -603,89 +596,10 @@ fix_ci:
       encoding: "utf8",
     });
 
-  const adr = run(join(cache, "adr/scripts/locate.ts"));
-  expectSpawnExit({ ...adr, exitCode: adr.status }, 0);
-  expect(JSON.parse(adr.stdout)).toMatchObject({
-    directory: "records/decisions",
-    next: "0008",
-  });
-
   const fixCi = run(join(harnessSkills, "fix-ci/consumer-config.ts"));
   expectSpawnExit({ ...fixCi, exitCode: fixCi.status }, 0);
   expect(fixCi.stdout).toContain("package_manager: bun (from bun.lock)\n");
   expect(fixCi.stdout).toContain("  - bun run generate\n");
-});
-
-test("code-stats runs from the plugin copy and reads the consumer's code_stats", () => {
-  const consumer = consumerRepo(
-    "code-stats",
-    `code_stats:
-  areas:
-    - name: product
-      paths: ["app/**"]
-  default_area: leftover
-`,
-  );
-  writeFileSync(join(consumer, "README.md"), "# Shop\n");
-  mkdirSync(join(consumer, "app"));
-  writeFileSync(join(consumer, "app", "main.ts"), "export const x = 1;\n");
-  const add = spawnSync("git", ["-C", consumer, "add", "-A"], { env });
-  expectSpawnExit({ ...add, exitCode: add.status }, 0);
-  const run = spawnSync(
-    process.execPath,
-    [
-      join(
-        scratch,
-        "plugin",
-        "skills",
-        "code-stats",
-        "scripts",
-        "code-stats.ts",
-      ),
-      "--json",
-    ],
-    { cwd: consumer, env, encoding: "utf8" },
-  );
-  expectSpawnExit({ ...run, exitCode: run.status }, 0);
-  const report = JSON.parse(run.stdout) as {
-    byArea: Record<string, { files: number }>;
-  };
-  expect(Object.keys(report.byArea)).toEqual(["product", "leftover"]);
-  expect(report.byArea.product?.files).toBe(1);
-});
-
-test("file-issue lints and validates against the consumer's configured taxonomy from the plugin copy", () => {
-  const consumer = consumerRepo(
-    "file-issue",
-    "issue_tracker:\n  team: TASK\n  taxonomy: docs/labels.yaml\n",
-  );
-  mkdirSync(join(consumer, "docs"));
-  writeFileSync(
-    join(consumer, "docs", "labels.yaml"),
-    `version: 1
-types: [{id: feature}, {id: bug}]
-statuses: [{id: todo}, {id: done}]
-groups:
-  - {id: size, required: true, labels: [{id: small}, {id: large}]}
-categories:
-  - {id: area, prefix: "area:", labels: [{id: api}]}
-`,
-  );
-  const scripts = join(scratch, "plugin", "skills", "file-issue", "scripts");
-  const run = (script: string, args: string[]) =>
-    spawnSync(process.execPath, [join(scripts, script), ...args], {
-      cwd: join(consumer, "docs"),
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  const lint = run("check-label-taxonomy.ts", []);
-  expectSpawnExit({ ...lint, exitCode: lint.status }, 0);
-  expect(lint.stdout).toContain("groups=1, categories=1");
-  const valid = run("validate-labels.ts", ["feature", "small", "area:api"]);
-  expectSpawnExit({ ...valid, exitCode: valid.status }, 0);
-  const invalid = run("validate-labels.ts", ["feature", "small", "large"]);
-  expectSpawnExit({ ...invalid, exitCode: invalid.status }, 3);
 });
 
 test("change-areas resolves and checks the consumer's catalog from the plugin copy", () => {
@@ -754,7 +668,7 @@ areas:
   expectSpawnExit({ ...checked, exitCode: checked.status }, 0);
 });
 
-test("one change-area catalog reader serves the skills from the plugin copy", () => {
+test("one change-area catalog reader serves the harness scripts and the plugin copy", () => {
   const consumer = consumerRepo(
     "catalog",
     `issue_tracker:
@@ -778,23 +692,20 @@ drive:
       flags: [security]
 `,
   );
-  const cache = join(scratch, "plugin", "skills");
   const inConsumer = { cwd: consumer, env, encoding: "utf8" } as const;
   const doItem = (script: string, input: string): unknown => {
     const run = spawnSync(
       process.execPath,
-      [join(cache, "do-item", "scripts", script), "-"],
+      [...scriptArgs(`do-item/${script}`), "-"],
       { ...inConsumer, input },
     );
     expectSpawnExit({ ...run, exitCode: run.status }, 0);
     return JSON.parse(run.stdout);
   };
   expect(
-    doItem("determine_agent.ts", '{"labels":["codearea:api"],"title":"x"}'),
+    doItem("determine_agent", '{"labels":["codearea:api"],"title":"x"}'),
   ).toMatchObject({ primary_agent: "Backend Agent" });
-  expect(
-    doItem("determine_type.ts", '{"type":"bug","labels":[]}'),
-  ).toMatchObject({
+  expect(doItem("determine_type", '{"type":"bug","labels":[]}')).toMatchObject({
     type: "bug",
   });
 
@@ -822,212 +733,6 @@ console.log(JSON.stringify({ areas: areasOf("src/rpc/x.ts", c), flags: c.get("ap
   expect(definitions.stdout.trim().split("\n")).toEqual([
     "plugin/shared/glob.ts",
   ]);
-});
-
-test("work-batch's eligibility mode reads the consumer's labels and catalog from the plugin copy", () => {
-  const consumer = consumerRepo(
-    "work-batch",
-    `issue_tracker:
-  labels:
-    hitl: needs-human
-do_item:
-  agents:
-    codearea_areas: { "area:api": api, "area:web": web }
-drive:
-  change_areas_catalog: .config/change-areas.yaml
-work_batch:
-  solo_flags: [privacy-review]
-`,
-  );
-  writeFileSync(
-    join(consumer, ".config", "change-areas.yaml"),
-    `areas:
-  api:
-    paths: ["src/api/**"]
-    tracker:
-      labels: [area:api]
-      flags: [contract-review]
-  web:
-    paths: ["src/web/**"]
-    tracker:
-      labels: [area:web]
-`,
-  );
-  const issue = (identifier: string, labels: string[]) => ({
-    identifier,
-    title: identifier,
-    url: null,
-    priority: 3,
-    createdAt: "2026-01-01T00:00:00Z",
-    state: { id: "s", name: "Backlog", type: "backlog" },
-    assignee: null,
-    labels,
-    hasOpenChildren: false,
-    truncated: [],
-  });
-  const run = spawnSync(
-    process.execPath,
-    [
-      join(
-        scratch,
-        "plugin",
-        "skills",
-        "work-batch",
-        "scripts",
-        "candidates.ts",
-      ),
-      "--eligibility",
-    ],
-    {
-      cwd: consumer,
-      env,
-      encoding: "utf8",
-      input: JSON.stringify([
-        issue("TASK-1", ["small", "area:web"]),
-        issue("TASK-2", ["small", "area:api", "contract-review"]),
-        issue("TASK-3", ["small", "area:web", "needs-human:legal"]),
-        issue("TASK-4", ["small", "area:api"]),
-      ]),
-    },
-  );
-  expectSpawnExit({ ...run, exitCode: run.status }, 0);
-  const report = JSON.parse(run.stdout);
-  expect(report.policy.soloFlags).toEqual([
-    "contract-review",
-    "manual-ops",
-    "needs-human",
-    "privacy-review",
-  ]);
-  expect(report.verdicts.map((v: { eligible: boolean }) => v.eligible)).toEqual(
-    [true, false, false, false],
-  );
-  expect(report.verdicts[3].reason.kind).toBe("solo-area");
-});
-
-test("the audit reads its schema, criteria and version from the plugin copy", () => {
-  const consumer = consumerRepo("audit", "gates:\n  comand: make check\n");
-  const commit = spawnSync(
-    "git",
-    [
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@example.com",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "start",
-    ],
-    { cwd: consumer, env, encoding: "utf8" },
-  );
-  expectSpawnExit({ ...commit, exitCode: commit.status }, 0);
-  const scripts = join(scratch, "plugin", "skills", "audit", "scripts");
-  const run = (script: string, ...args: string[]) =>
-    spawnSync(process.execPath, [join(scripts, script), ...args], {
-      cwd: consumer,
-      env,
-      encoding: "utf8",
-    });
-
-  const fit = run("config-fit.ts", "--offline", "--json");
-  expect(
-    (JSON.parse(fit.stdout) as { findings: { id: string }[] }).findings.map(
-      (f) => f.id,
-    ),
-  ).toContain("unknown:gates.comand");
-
-  const check = run("score.ts", "--check");
-  expectSpawnExit({ ...check, exitCode: check.status }, 0);
-
-  const draft = join(scratch, "audit-draft.yaml");
-  const write = run("score.ts", "--draft", draft);
-  expectSpawnExit({ ...write, exitCode: write.status }, 0);
-  const version = json("plugin/.claude-plugin/plugin.json").version;
-  expect(readFileSync(draft, "utf8")).toContain(`plugin_version: ${version}\n`);
-});
-
-test("the sheet skills run from the plugin copy and share one sheet kit", () => {
-  const cache = join(scratch, "plugin", "skills");
-  // One kit, in the decide skill; explain reaches it through its sibling.
-  expect(
-    existsSync(join(cache, "decide", "scripts", "sheet-kit", "html.ts")),
-  ).toBe(true);
-  expect(existsSync(join(cache, "explain", "scripts", "sheet-kit"))).toBe(
-    false,
-  );
-  const consumer = consumerRepo(
-    "sheets",
-    "adr:\n  directory: docs/decisions\ndecide:\n  policy_files: [CLAUDE.md]\n",
-  );
-  mkdirSync(join(consumer, "docs", "decisions"), { recursive: true });
-  writeFileSync(
-    join(consumer, "docs", "decisions", "ADR-0001-cache-eviction.md"),
-    "# ADR-0001: Cache eviction\nThe catalogue cache evicts by age.\n",
-  );
-  writeFileSync(join(consumer, "CLAUDE.md"), "## Caching\nCache reads only.\n");
-  const run = (args: string[]) =>
-    spawnSync(process.execPath, args, {
-      cwd: consumer,
-      env,
-      encoding: "utf8",
-    });
-
-  const precedent = run([
-    join(cache, "decide", "scripts", "resolve-precedent.ts"),
-    "cache eviction by age",
-    "--json",
-  ]);
-  expectSpawnExit({ ...precedent, exitCode: precedent.status }, 0);
-  const report = JSON.parse(precedent.stdout);
-  expect(report.sources.adrDirectory).toBe("docs/decisions");
-  expect(report.sources.policyFiles).toEqual(["CLAUDE.md"]);
-  expect(report.candidates[0].file).toBe(
-    "docs/decisions/ADR-0001-cache-eviction.md",
-  );
-
-  const trigger = run([
-    join(cache, "decide", "scripts", "decision-sheet", "decision-sheet.ts"),
-    "trigger",
-    "--facets",
-    "technical,product",
-    "--options",
-    "2",
-  ]);
-  expectSpawnExit({ ...trigger, exitCode: trigger.status }, 0);
-  expect(JSON.parse(trigger.stdout).sheet).toBe(true);
-
-  const source = join(consumer, "explainer.json");
-  writeFileSync(
-    source,
-    JSON.stringify({
-      schema: "explainer-sheet/v1",
-      id: "cache-reads",
-      title: "How the catalogue cache is read",
-      verifiedAt: { date: "2026-10-04", commit: "abcdef1" },
-      summary: "Reads go through the cache.",
-      scope: { covers: ["Cache reads"] },
-      sections: [
-        {
-          id: "reads",
-          title: "Reads",
-          claims: [{ text: "The cache evicts by age.", source: "CLAUDE.md" }],
-        },
-      ],
-    }),
-  );
-  const out = join(consumer, "out");
-  const render = run([
-    join(cache, "explain", "scripts", "explainer-sheet", "explainer-sheet.ts"),
-    "render",
-    source,
-    "--out",
-    out,
-  ]);
-  expectSpawnExit({ ...render, exitCode: render.status }, 0);
-  const sheet = readFileSync(join(out, "cache-reads-explainer.html"), "utf8");
-  expect(sheet.startsWith("<!doctype html>")).toBe(true);
-  expect(sheet).toContain("The cache evicts by age.");
 });
 
 test("the plugin carries no dependency outside its own directory", () => {

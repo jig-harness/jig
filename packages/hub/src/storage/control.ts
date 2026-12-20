@@ -17,9 +17,10 @@ import {
 } from "./connection.ts";
 import type { RecoveryEvidence } from "../recovery-log/port.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
+import { grantRetrySlot } from "./retry.ts";
 import { blockingControls, controlInForce } from "./work.ts";
 
 export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
@@ -37,7 +38,6 @@ const dispositions = new Set(["applied", "superseded", "rejected", "expired"]);
 /** What a decision may read of the work a request names. */
 export interface ViewerWorkState {
   readonly evidenceRevision: number;
-  readonly remaining: number;
   /** The attempt that has no terminal state yet. */
   readonly activeAttempt: number | null;
   readonly held: boolean;
@@ -120,10 +120,9 @@ function readState(
   const order = first<{
     target: string;
     evidence_rev: bigint;
-    remaining: bigint;
   }>(
     tx,
-    sql`SELECT target,evidence_rev,remaining FROM work_order WHERE p='work' AND work_id=${workId}`,
+    sql`SELECT target,evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
   if (!order) return undefined;
   const attempt = first<{ attempt_no: bigint }>(
@@ -137,7 +136,6 @@ function readState(
       "work_order.evidence_rev",
       1,
     ),
-    remaining: storedInteger(order.remaining, "work_order.remaining"),
     activeAttempt: attempt
       ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1)
       : null,
@@ -214,9 +212,15 @@ function recordRequest(
       arguments=CASE arguments WHEN '{}' THEN '{}'
         ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
       WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
+  let attempt = request.attempt;
+  if (action === "retry") {
+    const granted = grantRetrySlot(tx, workId);
+    if (!granted.ok) return granted;
+    attempt = granted.attempt;
+  }
   const body = canonicalJson({
     args: request.arguments,
-    attempt: request.attempt,
+    attempt,
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
@@ -224,10 +228,6 @@ function recordRequest(
   });
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
-  if (action === "retry")
-    tx.run(
-      sql`UPDATE work_order SET remaining=remaining-1 WHERE p='work' AND work_id=${workId}`,
-    );
   tx.run(
     sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'`,
   );
@@ -372,7 +372,7 @@ export function controlOperations(
         "work",
         ["directory"],
         (tx, opId) => {
-          const nowMs = safeInteger(now(), "Hub clock");
+          const { nowMs } = decidedNow({ nowMs: 0 }, now);
           let recorded = false;
           const decided = run({
             nowMs,

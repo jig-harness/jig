@@ -34,23 +34,23 @@ the skill directory. Use a full clone, not a shallow one: several questions
 need history. The method in detail is in
 `${CLAUDE_SKILL_DIR}/references/methodology.md`; read it before the first step.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ### The scratch folder
 
 The draft record, the fit report and the report source are written to a
 folder outside the repository's tracked files, made for this audit alone:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/scratch.ts"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit scratch
 ```
 
-In an agent workspace that keeps a gitignored `.context/` folder, make it
-there instead, so the files outlive the session, still one per run:
-
-```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/scratch.ts" --directory .context/jig-audit
-```
-
-Use the printed path for `<scratch>` below. Never a fixed path, shared (`/tmp/jigaudit`) or per checkout
+In an agent workspace that keeps a gitignored `.context/` folder, add
+`--directory .context/jig-audit`, so the files outlive the session, still one
+per run. Use the printed path for `<scratch>` below. Never a fixed path, shared (`/tmp/jigaudit`) or per checkout
 (`.context/jig-audit/` itself): two audits would overwrite each other's
 files. The tools refuse a record whose commit the repository does not hold,
 and a report for another repository, but not two audits of one repository.
@@ -94,7 +94,7 @@ unattended tiers say.
 ## 1. Configuration fit
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/config-fit.ts"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit config-fit
 ```
 
 It checks the repository's `.config/jig.yaml` against the plugin's
@@ -155,7 +155,7 @@ compliance regime; and the `suggested_profile` they support, with an
 another, regulated-strict when compliance documents sit beside
 team-standard; also as `profile_facts` in the `--json` output) are what step 3 suggests a
 profile from. Save its `--json` output to
-the scratch folder as well (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun "${CLAUDE_SKILL_DIR}/scripts/config-fit.ts" --json`): the
+the scratch folder as well (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit config-fit --json`): the
 audit sheet shows it. `--stdout-exit-code 1` also saves the complete report
 when configuration findings produce exit 1; the command still returns that
 status. When the repository has no configuration file, or the
@@ -183,7 +183,7 @@ For M12's merge-conflict evidence where work runs in parallel, run the
 sibling skill's read-only replay once from the target repository:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --days 30 --json
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --days 30 --json
 ```
 
 Give survey 3 this report with the draft. Keep the window, recurrence
@@ -211,7 +211,7 @@ credential you find.
 ## 3. Score the criteria
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/score.ts" --draft <scratch>/jig-audit.next.yaml
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit score --draft <scratch>/jig-audit.next.yaml
 ```
 
 Add `--profile <id>` (with `--conditions M12,…` and `--heading-to <id>` as
@@ -253,8 +253,8 @@ the host query, for settings outside the checkout). Write the surveys'
 answers into the draft rather than editing it by hand:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" fill <scratch>/jig-audit.next.yaml <scratch>/answers-<n>.txt
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" merge <scratch>/jig-audit.next.yaml <scratch>/part-<n>.yaml …
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record fill <scratch>/jig-audit.next.yaml <scratch>/answers-<n>.txt
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record merge <scratch>/jig-audit.next.yaml <scratch>/part-<n>.yaml …
 ```
 
 `fill` reads answers, one per line (`M1/ci-runs-gates-on-pr: mechanical | .github/workflows/ci.yml`);
@@ -303,13 +303,13 @@ evidence (step 5): the sheet shows them beside the profile as reasons to
 revisit the dial, never as findings.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" check <scratch>/jig-audit.next.yaml
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record check <scratch>/jig-audit.next.yaml
 ```
 
 Repeat until it reports the record complete. It also warns of evidence
 naming a path or line the audited commit does not have. Code identifiers,
 the audit's scratch files, files the evidence proposes or says are missing,
-and the plugin's own scripts named as the plugin's are not read as paths. `bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" summary <record> --profile <id>` shows the targets and gaps under a profile without
+and the plugin's own scripts named as the plugin's are not read as paths. `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record summary <record> --profile <id>` shows the targets and gaps under a profile without
 changing the record, to explore a suggestion.
 
 ## 4. Compare with the last audit
@@ -322,7 +322,7 @@ at the audited commit, `<commit>` below (`HEAD`, or the `--at` revision):
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/jig-audit.prior.yaml -- git show <commit>:.config/jig-audit.yaml
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" compare <scratch>/jig-audit.prior.yaml <scratch>/jig-audit.next.yaml
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record compare <scratch>/jig-audit.prior.yaml <scratch>/jig-audit.next.yaml
 ```
 
 It lists criteria fixed, regressed, still open, new, and added by Jig since the
@@ -332,7 +332,7 @@ declined recommendation as **held** (do not recommend it again; check its
 `revisit_after` to today in the draft record and say why in the summary: that
 makes it due, and the sheet accepts the recommendation; when the entry
 names a `config/` finding, also save the fit report again against the draft,
-`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun "${CLAUDE_SKILL_DIR}/scripts/config-fit.ts" --json --record <scratch>/jig-audit.next.yaml`
+`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit config-fit --json --record <scratch>/jig-audit.next.yaml`
 (with `--offline` if step 1 used it), since step 1's report still holds that finding back), **due** (its revisit date has passed: recommend it again), **resolved**
 (every criterion it names now passes, and it names no configuration finding:
 drop the entry) or **stale** (a criterion it names no longer exists: ask the
@@ -351,7 +351,7 @@ was examined and what could not be checked, the stack, the recommendations
 (each with an id, the refs the record would use to decline it, the finding,
 the action in the repository's own tools, evidence, leverage and effort), the
 drift findings and the terms a newcomer needs. Rank recommendations by
-leverage × effort; `bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" summary <scratch>/jig-audit.next.yaml` gives
+leverage × effort; `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record summary <scratch>/jig-audit.next.yaml` gives
 each module's level and, with a profile, its target and gap. Recommend toward
 the target: the sheet groups what lies beyond it as *as you grow* (needed for
 `heading_to`) or *optional*, so write those only where they are worth knowing
@@ -359,7 +359,7 @@ about. Give a recommendation a `lighter` option wherever a lighter way gets
 most of the benefit, usually writing the rule down before building a gate.
 Every gap within the target (a criterion there that does not meet its bar)
 should be moved by some recommendation's refs or left on purpose:
-`bun "${CLAUDE_SKILL_DIR}/scripts/report.ts" validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json`
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit report validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json`
 warns of each gap neither covers, and the sheet lists them. Add a
 recommendation for each, or list it under the source's `left_on_purpose`
 with the reason and when to revisit it. Mark a recommendation only a
@@ -380,7 +380,7 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/jig-au
 Then:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/report.ts" render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--prior <scratch>/jig-audit.prior.yaml [--history <scratch>/jig-audit.<sha>.yaml]…] --out <folder>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit report render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--prior <scratch>/jig-audit.prior.yaml [--history <scratch>/jig-audit.<sha>.yaml]…] --out <folder>
 ```
 
 It refuses a recommendation whose refs the record does not know or the team
@@ -407,7 +407,7 @@ When the user pastes an `audit_feedback:` block, save it to the scratch
 folder and run:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" apply-feedback <scratch>/decisions.yaml --report <scratch>/jig-audit.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record apply-feedback <scratch>/decisions.yaml --report <scratch>/jig-audit.json
 ```
 
 (`--dry-run` shows the plan without writing.) It refuses a block written for
@@ -439,7 +439,7 @@ Applying is a separate step, never part of an audit. For `apply <ref> …`,
 or a request that asks for the changes in the same session as the audit:
 
 1. Read each recommendation from this session's report source, or from a
-   saved sheet the user names (`bun "${CLAUDE_SKILL_DIR}/scripts/report.ts" extract <sheet.html>`). The record
+   saved sheet the user names (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit report extract <sheet.html>`). The record
    holds scores and declined recommendations, not the recommendations
    themselves, so without a report run the audit first (steps 1–5).
 2. Group them into as few pull requests as possible: one, unless part of
@@ -461,7 +461,7 @@ or a request that asks for the changes in the same session as the audit:
    render the sheet again, with the prior step 4 saved. A change that adds, renames or removes a criterion updates those
    criteria's entries in the record too, scored against the audited commit.
 4. Create a branch and plan each pull request with `do-item`'s policy:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" open` (and
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan open` (and
    `branch` first when the change belongs to a tracker item). Follow what it
    prints: base, draft or Ready, labels, title convention, template. Its
    size leaves the audit record out, and says so.
@@ -495,7 +495,7 @@ repository again only when its record is missing or older than the commit
 being compared. Then:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" portfolio <name>=<path> <name>=<path> …
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill audit record portfolio <name>=<path> <name>=<path> …
 ```
 
 and follow `${CLAUDE_SKILL_DIR}/references/portfolio-methodology.md` with

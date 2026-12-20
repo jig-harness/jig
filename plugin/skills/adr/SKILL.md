@@ -24,10 +24,15 @@ would expand the unset variable to an empty string.
 Run every command from the root of the repository whose decisions you are
 recording. Never `cd` into the skill directory.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ### Find the records and the rules file
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/locate.ts"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill adr locate
 ```
 
 It prints, as JSON, the records directory, the file naming in use
@@ -190,7 +195,7 @@ and its interpreter, and create one only if the user agrees.
 6. **Validate after every change to the rules file:**
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/validate-rules.ts" <rules-file>
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill adr validate-rules <rules-file>
    ```
 
    It checks that the file parses (a duplicated key is an error), that every

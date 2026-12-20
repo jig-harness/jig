@@ -11,11 +11,11 @@ import type {
   PublishEffect,
   PublisherEffects,
 } from "./effects.ts";
+import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
-  branchFor,
   digestOf,
   type Proposal,
   type PublicationClaim,
@@ -185,7 +185,7 @@ export function createPublisher(options: PublisherOptions) {
     const { patch, title, body } = readProposal(claim, proposal, files);
     const { git, forge } = places(repo);
     const baseBranch = await forge.defaultBranch();
-    const branch = branchFor(claim);
+    const branch = attemptBranch(claim.workId, claim.attempt);
     if (branch === baseBranch)
       throw person("The attempt's branch is the default branch");
     await git.prepare(baseBranch, baseSha);
@@ -348,7 +348,9 @@ export function createPublisher(options: PublisherOptions) {
   async function propose(request: PublishRequest, prepared: Prepared) {
     const { claim, proposal } = request;
     const result: WorkResult = {
-      idempotencyKey: `proposal:${prepared.id}`,
+      // The owner may turn the approval off while a proposal waits for it. That
+      // is another report, and a key stands for one report.
+      idempotencyKey: `proposal:${prepared.id}${settings.approval ? "" : ":unasked"}`,
       workId: claim.workId,
       attempt: claim.attempt,
       leaseId: claim.leaseId,
@@ -356,6 +358,7 @@ export function createPublisher(options: PublisherOptions) {
       outcome: "proposed",
       evidenceRevision: claim.evidenceRevision,
       patchDigest: prepared.patchDigest,
+      ...(settings.approval ? { approvalId: prepared.id } : {}),
       artifactDigests: proposal.artifacts.map(
         ({ artifactId, kind, digest, sizeBytes }) => ({
           artifactId,

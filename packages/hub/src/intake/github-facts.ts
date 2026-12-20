@@ -237,6 +237,10 @@ function parentOf(issue: Json, context: GithubContext) {
     : { complete: false };
 }
 
+/** The labels of an issue, if the answer holds them all. */
+export const issueLabels = (issue: Json) =>
+  wholeList(members(issue.labels, labelName, MAX_MEMBERS));
+
 export function issueFacts(
   issue: Json,
   context: GithubContext,

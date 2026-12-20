@@ -144,14 +144,16 @@ run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
-list of repository folders (the harness lists `plugin/shared`, the plugin's
-manifest and the scripts of three skills) whose code the package bundles from its single
-source, where the skills load it too. A listed folder must exist, lie outside
+list of repository folders (the harness lists `plugin/shared` and
+`plugin/skills/drive-pr/scripts`, whose code the skills load too, and the
+folders of the plugin's manifest, the audit's criteria and the review personas)
+that the package bundles from their single source. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the
 replay hold those folders, and a change under one selects the package's
 evidence. A package that does not list a folder may not read it. Nothing in
-`plugin/` may name or import `packages/`.
+`plugin/` may import `packages/` or name it as a path; a link to a file on
+GitHub is no path.
 
 ## What the check does not cover
 
@@ -189,7 +191,7 @@ release.
 ## The install test
 
 `artifact-check.ts` holds a built artifact to an explicit file list of regular files
-and no directories. The app adds `relay.html`, `relay.js` and `styles.css` to
+and no directories. The app adds `favicon.svg`, `relay.html`, `relay.js` and `styles.css` to
 the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short
@@ -296,11 +298,12 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 `hub-sources-program.test.ts` sends it signed and forged deliveries, then reads
 the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
-and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
-both tests need a primary and a standby (a second server that confirms each
+and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
+it one issue with the command and one by its label. The Hub's adapter refuses to start without a connected synchronous standby, so
+the tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
-and runs both, and fails if the URL is empty.
+and runs them, and fails if the URL is empty.
 
 `start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
 prints the owner URL on stdout. It exits 1, with the container logs on stderr,
@@ -311,7 +314,8 @@ for no password and is reachable from this machine only. Locally:
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
-    ./tools/packages/hub-sources-program.test.ts
+    ./tools/packages/hub-sources-program.test.ts \
+    ./tools/packages/hub-dispatch-program.test.ts
 ```
 
 Each test clears and provisions the one database, so they cannot run side by

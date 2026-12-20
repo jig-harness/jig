@@ -5,6 +5,7 @@
  * (a moved `.current`, an overwritten alias).
  */
 
+import { scriptArgs } from "../../../../tools/packages/harness/skill-script.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -706,7 +707,7 @@ describe("late capture retains the original pickup", () => {
 });
 
 describe("actual writer pickup identity survives late capture", () => {
-  const writer = join(import.meta.dir, "../../do-item/scripts/intent-chain.ts");
+  const writer = scriptArgs("do-item/intent-chain");
   const scope = (text: string) => `## Scope\n\n${text}\n`;
 
   for (const mode of ["batch", "sub-issue"] as const) {
@@ -717,7 +718,7 @@ describe("actual writer pickup identity survives late capture", () => {
         const inputFile = join(ctx, "input.json");
         writeFileSync(inputFile, JSON.stringify(input));
         const result = Bun.spawnSync(
-          [process.execPath, writer, "--input", inputFile],
+          [process.execPath, ...writer, "--input", inputFile],
           {
             cwd: ctx,
             env,

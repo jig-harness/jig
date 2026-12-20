@@ -3,7 +3,10 @@ import type { Failure } from "./outcome.ts";
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "cursor-invalid": [400, "The page cursor does not match this request"],
-  "invalid-cursor": [400, "The feed cursor is not one of this viewer"],
+  "invalid-cursor": [
+    400,
+    "The feed cursor is not one this Hub gave the caller",
+  ],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
   "token-revoked": [401, "The viewer token has expired or been revoked"],
@@ -28,6 +31,8 @@ const REFUSALS = {
   "lease-lost": [409, "The caller does not hold this lease"],
   "lease-expired": [409, "The lease has lapsed"],
   "offer-expired": [409, "The offer has expired, was claimed or was withdrawn"],
+  "budget-exhausted": [409, "The work has no remaining retry budget"],
+  "work-stopped": [409, "The work is held or stopped"],
   "attempt-closed": [409, "The attempt is closed"],
   "exclusivity-held": [409, "Another attempt holds a target of this work"],
   "host-conflict": [409, "The host or its key is already enrolled"],
@@ -80,8 +85,16 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
-    const failure = requestFailure(code, retryMs, cause);
+  constructor(
+    code: RefusalCode,
+    retryMs?: number,
+    cause?: unknown,
+    reason?: string,
+  ) {
+    const failure = {
+      ...requestFailure(code, retryMs, cause),
+      ...(reason === undefined ? {} : { reason }),
+    };
     super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }

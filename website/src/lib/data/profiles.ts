@@ -112,7 +112,7 @@ function orderOf(raw: unknown, known: Set<string>): string[] {
 
 /**
  * The profiles file, held to the audit's own contract for it (its loader,
- * plugin/skills/audit/scripts/lib/profiles.ts, is the test oracle);
+ * packages/harness/src/skills/audit/lib/profiles.ts, is the test oracle);
  * `modules` are the modules the criteria declare.
  */
 export function parseProfiles(

@@ -5,6 +5,7 @@ import {
 } from "../../core/__tests__/scripted-clock.ts";
 import { type ConfiguredSource, configuredSource } from "../bound-scope.ts";
 import type { ScanResult } from "../inventory-scan.ts";
+import type { ListingResult } from "../issue-listing.ts";
 import { type ScheduleOptions, startSourceSchedule } from "../schedule.ts";
 
 const MINUTE_MS = 60_000;
@@ -32,6 +33,7 @@ async function open(
     read?: (partition: string) => Promise<void>;
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
     check?: (repoId: string) => Promise<void>;
+    list?: (clock: ScriptedClock) => ListingResult;
     sources?: ConfiguredSource[];
   } = {},
 ) {
@@ -62,6 +64,12 @@ async function open(
       async scan({ partition }: { partition: string }) {
         note(`scan ${partition}`);
         return (await parts.scan?.(partition, clock)) ?? COMPLETED;
+      },
+    },
+    lister: {
+      async list(repositoryId: string) {
+        note(`list ${repositoryId}`);
+        return parts.list?.(clock) ?? { read: 0, holdUntilAtMs: null };
       },
     },
     recover: () => Promise.resolve(),
@@ -187,4 +195,31 @@ test("a scan that stopped waits for the hold its source named", async () => {
   const stopped = schedule[Symbol.asyncDispose]();
   await clock.advance(4 * MINUTE_MS);
   await stopped;
+});
+
+test("the open issues of each repository are listed every five minutes", async () => {
+  const { clock, schedule, times } = await open();
+  await clock.advance(10 * MINUTE_MS);
+  const at = [0, 5 * MINUTE_MS, 10 * MINUTE_MS];
+  expect(times("list busy")).toEqual(at);
+  expect(times("list quiet")).toEqual(at);
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a listing that stopped waits for the hold its source named, for an hour at most", async () => {
+  for (const [held, next] of [
+    [1, 5],
+    [20, 20],
+    [600, 60],
+  ] as const) {
+    const { clock, schedule, times } = await open({
+      list: ({ wallMs }) => ({
+        read: 0,
+        holdUntilAtMs: wallMs() + held * MINUTE_MS,
+      }),
+    });
+    await clock.advance(next * MINUTE_MS);
+    expect(times("list busy")).toEqual([0, next * MINUTE_MS]);
+    await schedule[Symbol.asyncDispose]();
+  }
 });

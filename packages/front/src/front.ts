@@ -36,7 +36,13 @@ const PASSED = [
   "x-jig-instance-id",
 ];
 const SINGLE = new Set([...PASSED, OPENED, PERSON]);
-const PAGE = new Set(["/", "/relay.html", "/relay.js", "/styles.css"]);
+const PAGE = new Set([
+  "/",
+  "/favicon.svg",
+  "/relay.html",
+  "/relay.js",
+  "/styles.css",
+]);
 /** They describe one connection, and the front has its own with the browser. */
 const CONNECTION = new Set(["connection", "keep-alive", "transfer-encoding"]);
 

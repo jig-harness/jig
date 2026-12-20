@@ -44,7 +44,7 @@ jobs:
         # incomplete one is read again for two minutes before it is judged.
         run: |
           status=0
-          bun plugin/skills/file-issue/scripts/check-fields.ts check --issue "#$ISSUE_NUMBER" --settle 120 --yes > "$RUNNER_TEMP/check.txt" || status=$?
+          bun packages/harness/src/skills/file-issue/check-fields.ts check --issue "#$ISSUE_NUMBER" --settle 120 --yes > "$RUNNER_TEMP/check.txt" || status=$?
           cat "$RUNNER_TEMP/check.txt"
           { echo '```text'; cat "$RUNNER_TEMP/check.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

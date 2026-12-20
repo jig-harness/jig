@@ -56,7 +56,7 @@ export const FORGE: RecordKind[] = [
   {
     name: "dispatch-followup",
     medium: "forge",
-    owner: "skills/followup/scripts/marker.ts",
+    owner: "harness:skills/followup/marker.ts",
     at: "a claim comment on the merged pull request (`forge-claims.ts`), a shared record (`shared.ts`)",
     markers: ["jig-dispatch-followup", "jig-dispatch-followup-data"],
     version: 2,
@@ -230,7 +230,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "plan-epic-move-record",
     medium: "tracker",
-    owner: "skills/plan-epic/scripts/lib/move.ts",
+    owner: "harness:skills/plan-epic/lib/move.ts",
     at: "marked comments on an epic, naming the child that is leaving it",
     markers: ["plan-epic:move"],
     version: 0,
@@ -276,7 +276,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "followup-reference-comment",
     medium: "tracker",
-    owner: "skills/followup/scripts/lib/item-status.ts",
+    owner: "harness:skills/followup/lib/item-status.ts",
     foreign: "the session following the followup skill",
     at: "a comment on an item a merged pull request names without closing it",
     markers: ["jig:followup-reference"],
@@ -328,7 +328,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "issue-fields-sweep",
     medium: "tracker",
-    owner: "skills/file-issue/scripts/lib/sweep.ts",
+    owner: "harness:skills/file-issue/lib/sweep.ts",
     at: "a comment on an issue the weekly sweep found incomplete, naming what it lacks",
     markers: ["jig:issue-fields"],
     version: 0,

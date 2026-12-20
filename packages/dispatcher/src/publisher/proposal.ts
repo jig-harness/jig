@@ -34,17 +34,6 @@ export const digestOf = (bytes: string | Uint8Array) =>
 
 const unusable = (what: string) => new PublicationProblem("failed", what);
 
-/** The branch of an attempt. The host names it, so an agent cannot choose
- * where its work goes, and no two attempts share one. */
-export function branchFor({
-  workId,
-  attempt,
-}: Pick<PublicationClaim, "workId" | "attempt">): string {
-  const item = /:([A-Za-z0-9-]{1,64})$/.exec(workId)?.[1];
-  const name = item ?? digestOf(workId).slice(-16);
-  return `jig/issue-${name}-${attempt}`;
-}
-
 function readMeasured(
   directory: string,
   artifact: Proposal["artifacts"][number],

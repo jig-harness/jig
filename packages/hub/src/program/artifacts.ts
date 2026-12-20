@@ -12,7 +12,14 @@ export function loadRelay(
   const assets = new Map<string, Uint8Array>();
   const digest = measureFiles(
     directory,
-    ["main.js", "package.json", "relay.html", "relay.js", "styles.css"],
+    [
+      "favicon.svg",
+      "main.js",
+      "package.json",
+      "relay.html",
+      "relay.js",
+      "styles.css",
+    ],
     (name, bytes) => {
       if (name !== "main.js" && name !== "package.json")
         assets.set(`/${name}`, bytes);
