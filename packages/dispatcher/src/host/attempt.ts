@@ -287,11 +287,19 @@ export function hostAttempts(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
     baseSha: string,
+    signal: AbortSignal,
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
     let session: HarnessSession | undefined;
     let mismatch: string | undefined;
+    const notLaunched = (why: string) => ({
+      refused: {
+        kind: "launch-spawn-failed" as const,
+        refusedAtMs: clock.now(),
+        reason: why.slice(0, 256),
+      },
+    });
     const outcome = await ledger
       .perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
@@ -305,6 +313,8 @@ export function hostAttempts(
           },
         },
         async () => {
+          // The ledger may have been busy with another attempt meanwhile.
+          if (signal.aborted) return notLaunched("The attempt ended first");
           slot.write({ phase: "launched", offer, grant });
           let group: Group | undefined;
           try {
@@ -318,11 +328,7 @@ export function hostAttempts(
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
             await group?.clear(clock);
-            const refusedAtMs = clock.now();
-            const reason = error.message.slice(0, 256);
-            return {
-              refused: { kind: "launch-spawn-failed", refusedAtMs, reason },
-            };
+            return notLaunched(error.message);
           }
           const { name } = session;
           if (name)
@@ -402,7 +408,7 @@ export function hostAttempts(
     await workspace.create({ sha: baseSha, base: baseSha }, signal);
     const snapshot = await evidence("1", READ_MS);
     if (signal.aborted) return "refused-before-launch";
-    const started = await launch(claimed, ledger, target.baseSha);
+    const started = await launch(claimed, ledger, target.baseSha, signal);
     if (!started) return "refused-before-launch";
     // The launch may have waited for another attempt's, so the time starts now.
     const order = orderFor(offer, grant, target, snapshot, seat.runner);

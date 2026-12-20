@@ -529,9 +529,11 @@ agent, with a number of slots:
 | `slots` | How many agents of this runner may run at once. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot. Offers
-beyond the slots stay open at the Hub, and the host looks at them again as soon
-as a slot is free.
+A new attempt takes the first runner in the list that has a free slot. The host
+looks again at the offers beyond the slots as soon as a slot is free. An offer
+ends after ten minutes. The Hub then replaces the offer of an issue with the
+[pickup label](#offers-without-the-command), so that issue keeps waiting. An
+issue that you offered with `dispatch` needs the command again.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
 proposal [waits for your approval](#publish-what-an-attempt-made) therefore

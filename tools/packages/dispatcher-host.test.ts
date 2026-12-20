@@ -184,6 +184,30 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test(
+    "an attempt that ends while the ledger is busy starts no agent",
+    async () => {
+      await using world = await openExecutionHost(suite, "busy");
+      writeFileSync(world.path("ledger-busy"), "");
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer();
+      await eventually("the asked launch", () =>
+        world.calls().find(({ call }) => call === "perform"),
+      );
+      loop.child.kill("SIGTERM");
+      await loop.event("stopping");
+      rmSync(world.path("ledger-busy"));
+      await loop.ended(0);
+      expect(await loop.event("launch-refused")).toMatchObject({
+        state: "refused",
+      });
+      expect(agentLog(suite)).toEqual([]);
+      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+    },
+    SLOW,
+  );
+
+  test(
     "after kill -9 the attempt is given back and never started again",
     async () => {
       planAgent(suite, STAYS);

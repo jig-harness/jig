@@ -6,10 +6,12 @@ export function takeTurns() {
   const last = new Map<string, Promise<unknown>>();
   return <T>(key: string, run: () => Promise<T>): Promise<T> => {
     const next = (last.get(key) ?? Promise.resolve()).then(run);
-    last.set(
-      key,
-      next.catch(() => undefined),
-    );
+    const ended: Promise<unknown> = next
+      .catch(() => undefined)
+      .finally(() => {
+        if (last.get(key) === ended) last.delete(key);
+      });
+    last.set(key, ended);
     return next;
   };
 }

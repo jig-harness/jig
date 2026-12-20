@@ -72,6 +72,9 @@ await follow(config, (hub, { now }) => {
     async perform(lease, effect, handOver) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;
+      // While this file exists, the ledger is busy with another attempt.
+      while (existsSync(join(dirname(file), "ledger-busy")))
+        await Bun.sleep(20);
       const outcome = await effects.perform(lease, effect, async () => {
         note("handed-over", { workId, attempt });
         const handed = await handOver();
