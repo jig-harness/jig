@@ -17,7 +17,7 @@ The full text of syncing the base and validating, verification fit, committing a
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json
 ```
 
 **Before the plan is resolved, not after** — the plan describes a tree, and a
@@ -80,10 +80,10 @@ loop cannot see, such as converging and wanting the local gates and the
 |---|---|---|
 | `0` | No merge, or merged cleanly — as Step 1 makes it, its pre-merge changelog conversion committed first where the repository opted in | Read `--json`'s `action`. On `merged`, run the dependency install step below before validation. On `none` in a conflict round, stop and report the unresolved repair and its reason (§ 0) |
 | `9` | The base **conflicts** with this branch. The worktree was *restored* — nothing is half-merged | Resolve it deliberately with [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md), from its Step 1 so its pre-merge changelog conversion runs first and its `start-merge.ts` merges against the right merge base (a base the pull request was stacked on that has since been squash-merged included), then map, resolve (intent-traced; derived files regenerated, never hand-merged), record, check, validate with this section's plan and conclude the merge; then push |
-| `3` | Refused before touching anything: an unconcluded git operation was already open, local changes stood in the merge's way, or an abort could not be verified. Also covers a merge git resolved cleanly (no file left unmerged) but never committed — a `pre-merge-commit` hook rejecting it, most plausibly — which `MERGE_HEAD`'s mere presence cannot distinguish from `9`'s real conflict on its own | The message names which. For an open merge the round inherited, finish it as **A tree the round inherits** above says; in a `conflict-resolve` round, § 0 says what to do. For the middle one: this is not the ordering rule above contradicting itself — it is a distinct, preliminary validation of the round's *own* diff, separate from (and earlier than) the plan that rule gates on `base-sync.ts` succeeding. Run `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan` and run what it prints against the current (dirty) tree — it already covers the uncommitted diff, so there is nothing to skip — commit, then re-run `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync`. Once that succeeds, the section's normal order resumes: resolve the plan again below, now against the tree the merge just changed. Never commit merely to unblock the merge without having validated first. For the hook case: the worktree was restored; fix or bypass the hook and re-run |
+| `3` | Refused before touching anything: an unconcluded git operation was already open, local changes stood in the merge's way, or an abort could not be verified. Also covers a merge git resolved cleanly (no file left unmerged) but never committed — a `pre-merge-commit` hook rejecting it, most plausibly — which `MERGE_HEAD`'s mere presence cannot distinguish from `9`'s real conflict on its own | The message names which. For an open merge the round inherited, finish it as **A tree the round inherits** above says; in a `conflict-resolve` round, § 0 says what to do. For the middle one: this is not the ordering rule above contradicting itself — it is a distinct, preliminary validation of the round's *own* diff, separate from (and earlier than) the plan that rule gates on `base-sync.ts` succeeding. Run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan` and run what it prints against the current (dirty) tree — it already covers the uncommitted diff, so there is nothing to skip — commit, then re-run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync`. Once that succeeds, the section's normal order resumes: resolve the plan again below, now against the tree the merge just changed. Never commit merely to unblock the merge without having validated first. For the hook case: the worktree was restored; fix or bypass the hook and re-run |
 | `5` | The PR is not `OPEN` | Stop — the same liveness posture `finish-round.ts` takes before its push |
 | `11` | Another live session holds this working tree's tree lease (never under `--check`) | Stop, as for `finish-round.ts`'s `11` below |
-| `2` / `1` | Usage error, including a worktree that drives a branch other than the PR's head branch (a detached tree drives the branch its attach recorded) / a step failed | Fix the invocation, or read the step's diagnostic. For the branch mismatch in a driver pass (`$DRIVE_PR_TARGET` set), attach the PR (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`): run by this pass, under the environment its driver handed it, the attach takes its driver's locks as its own and repairs the tree as the driver's attach does; if it refuses, stop the round and report it. With no live driver, attach the PR (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`), which checks out its head branch or, when another tree holds it, its head commit detached; if the attach refuses, stop and report it for a human. Never rename the workspace's branch, create a branch with another name, or move another worktree to make the check pass |
+| `2` / `1` | Usage error, including a worktree that drives a branch other than the PR's head branch (a detached tree drives the branch its attach recorded) / a step failed | Fix the invocation, or read the step's diagnostic. For the branch mismatch in a driver pass (`$DRIVE_PR_TARGET` set), attach the PR (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`): run by this pass, under the environment its driver handed it, the attach takes its driver's locks as its own and repairs the tree as the driver's attach does; if it refuses, stop the round and report it. With no live driver, attach the PR (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`), which checks out its head branch or, when another tree holds it, its head commit detached; if the attach refuses, stop and report it for a human. Never rename the workspace's branch, create a branch with another name, or move another worktree to make the check pass |
 
 You do not have to remember to ask: § 1's gate already measured the drift and
 printed it (`base.drift` in its JSON, a `BASE:` line on stderr) whenever there
@@ -113,7 +113,7 @@ was measured: `shared/drive/base-drift.ts`.
 `action: "merged"`, run this before resolving or running the validation plan:
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr dependency-install --before "HEAD^1"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr dependency-install --before "HEAD^1"
 ```
 
 For an open merge with every conflict staged, use the same command without
@@ -135,7 +135,7 @@ Then resolve the plan over the tree you just settled:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
 ```
 
 It resolves the validation plan for the PR's **whole** diff against the PR's
@@ -255,8 +255,8 @@ Record it with the plan that provoked it piped in as provenance, and name the
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/round-plan.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR] --json
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/round-plan.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr verification-fit [PR] --verdict over-strict --area docs --evidence "box re-ran the whole suite for a 3-line docs edit; requiredBy is package.json, untouched since round 1" --suggest "split docs/**/*.md out of the full-profile area" --testbox-outcome pass --testbox-minutes 18
+bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/round-plan.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR] --json
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/round-plan.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr verification-fit [PR] --verdict over-strict --area docs --evidence "box re-ran the whole suite for a 3-line docs edit; requiredBy is package.json, untouched since round 1" --suggest "split docs/**/*.md out of the full-profile area" --testbox-outcome pass --testbox-minutes 18
 ```
 
 `--area` is **required**. When the repository configures its change-area
@@ -301,7 +301,7 @@ Two hard edges keep this an instrument rather than a licence to under-validate:
 
 **exact** — Commit the validated tree and use the single scripted finish; retain the prescribed ordering and recovery guards.
 
-Commit the validated tree. If the held batch (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state held [PR]`)
+Commit the validated tree. If the held batch (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state held [PR]`)
 carries an item this pass did not hold — a thread's posted reply or a
 finding's stored reason — re-read it against its own finding first, as
 "Re-running after an interruption" below describes: the finish drains every
@@ -310,7 +310,7 @@ hold and posts each finding's stored reason as it stands. Then:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round [PR]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round [PR]
 ```
 
 Either command can outlive the Bash tool's ceiling: a commit can trip a
@@ -344,7 +344,7 @@ That is the whole of step 6. It performs, in this exact order:
 
 1. **refuses** on a dirty worktree or an unconcluded git operation — before
    the one irreversible act, not after it; then, where the repository sets
-   `pull_requests.commit_prefix`, runs `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix` on the pull
+   `pull_requests.commit_prefix`, runs `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix` on the pull
    request's head branch, which rewords each unpushed commit lacking the
    prefix (the base-sync merge and a conflict merge included) and moves
    HEAD, so every later step holds, pushes, stamps and syncs the reworded
@@ -361,12 +361,12 @@ That is the whole of step 6. It performs, in this exact order:
    thread is not *parked* — the mechanized catch for "fixed every finding in
    code, never called `triage-thread.ts`, went straight to step 6".
    A thread a trusted
-   author replied to but deliberately left open (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread
+   author replied to but deliberately left open (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread
    --leave-open`) is NOT untriaged — it has a qualifying reply, so this
    refusal does not fire for it — and neither is a thread a human already
-   *parked* (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park`), including one `triage-thread.ts` itself
+   *parked* (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park`), including one `triage-thread.ts` itself
    refused to reply to (e.g. `commentsTruncated` — [§ 4](round-triage.md#4-park-what-needs-a-human));
-2. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr ci-hold ensure` — in a repository with a hold label, after observing
+2. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr ci-hold ensure` — in a repository with a hold label, after observing
    all required PR-open checks, adds or confirms this drive's durable
    ownership of the label, adopting a live label it holds no record of
    (`adopted`), which a failed push does not roll back (without one, prints `disabled`; with the label
@@ -382,12 +382,12 @@ That is the whole of step 6. It performs, in this exact order:
    cancelled-run recovery and the missing-run park still come first. A newer
    queued or running run of the failed check still waits. Final CI and
    verification still require success;
-3. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr guarded-push` — the push, with the PR's liveness re-checked at the
+3. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr guarded-push` — the push, with the PR's liveness re-checked at the
    instant of the push and an explicit refspec at its own head branch;
-4. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state stamp-held` — stamps the pushed SHA onto the holds *this*
+4. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state stamp-held` — stamps the pushed SHA onto the holds *this*
    working tree owns, as their push provenance, without advancing
    the PR-global green-verification pointer;
-5. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status --json --no-count` — waits for the reported PR head to
+5. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status --json --no-count` — waits for the reported PR head to
    equal local HEAD **without counting a round** (that flag is
    load-bearing, and omitting it stales every hold before the drain reads it
    back). The head is still counted exactly once — by § 1's gate at the top of
@@ -418,14 +418,14 @@ returned, which is the case this rule covers.
 |---|---|---|
 | `0` | Pushed, stamped, head-synced, batch drained | Continue to step 7 |
 | `3` | Refused *before* pushing: dirty tree, unconcluded git operation, unreadable tree | Commit or discard the leftovers, resolve or abort the reported Git operation, then re-run |
-| `4` | Refused *before* pushing, in a repository with a CI hold (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr ci-hold ensure`): the required checks the hold waits for have not completed on a PR not read as conflicting with its base (an unreadable mergeability included), the head moved, an interrupted hold release is still waiting for its full CI, the timeline does not yet show a label change, or a read of the cancelled-run recovery kept failing | Read the `ci-hold:` or `cancelled CI recovery:` line, wait for what it names, then re-run |
+| `4` | Refused *before* pushing, in a repository with a CI hold (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr ci-hold ensure`): the required checks the hold waits for have not completed on a PR not read as conflicting with its base (an unreadable mergeability included), the head moved, an interrupted hold release is still waiting for its full CI, the timeline does not yet show a label change, or a read of the cancelled-run recovery kept failing | Read the `ci-hold:` or `cancelled CI recovery:` line, wait for what it names, then re-run |
 | `8` | Refused *before* pushing (`HITL_PARKED`): a decision is parked for a person, `missing-required-run` (a required check has no run on the head past the grace; the reason names it and its workflow) or `cancelled-ci` (the cancelled-run recovery) | Stop: the drive stops parked, and the park's decision says what the person decides |
 | `5` | The PR is no longer open | Two cases, both terminal: `guarded-push.ts` itself refused because the PR was already closed/merged (nothing was pushed), or the push succeeded and the PR closed/merged during the head-sync wait that follows it (`report.pushed` is `true`). Either way, stop — do not resolve anything against it. See [terminal-states.md](terminal-states.md) |
 | `2` | Usage error: an unknown flag, an extra argument, or no PR could be resolved | Fix the invocation and re-run; nothing ran |
 | `6` | Pushed and stamped, but at least one held item was **refused** | Each refusal is named with the refusing script's own exit code and diagnostic. Reconcile it via § 3 — re-hold if the reply still stands, resolve under whatever outcome actually applies if it does not — then re-run |
-| `11` | Another live **session in your tree** holds the drive lease | Almost always stop. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state clear-lease [PR]` only if you know that session is gone |
+| `11` | Another live **session in your tree** holds the drive lease | Almost always stop. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state clear-lease [PR]` only if you know that session is gone |
 | `13` | Another live **working tree** is driving this PR | Stop. It names the tree, and its session pid when it has one |
-| `7` | Refused *before* pushing: an unresolved, unparked thread anchors a file this round's own non-merge commits touch, and its triage state isn't complete and current — never triaged at all, a current accepted/fix-dependent-moot reply with no hold recorded (a crash between `reply-to-thread.ts` and the hold), an unmarked merit reply on a thread that was never actually resolved (the identical crash, on the resolve side), or an existing hold that's gone stale (a newer comment superseded it, or the *same* comment was edited in place to a different outcome) | Each offending thread is named (id, path, url) in the reason **with its own remedy** — the cases above are not interchangeable, and the command names which one applies to each thread rather than leaving that for you to work out. Follow the printed remedy (re-run `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` with no new post for a stale/crash-recovered hold or resolve, post a fresh reply first for a genuinely superseded one), or park it (§ 4) if `triage-thread.ts` itself refuses, then re-run |
+| `7` | Refused *before* pushing: an unresolved, unparked thread anchors a file this round's own non-merge commits touch, and its triage state isn't complete and current — never triaged at all, a current accepted/fix-dependent-moot reply with no hold recorded (a crash between `reply-to-thread.ts` and the hold), an unmarked merit reply on a thread that was never actually resolved (the identical crash, on the resolve side), or an existing hold that's gone stale (a newer comment superseded it, or the *same* comment was edited in place to a different outcome) | Each offending thread is named (id, path, url) in the reason **with its own remedy** — the cases above are not interchangeable, and the command names which one applies to each thread rather than leaving that for you to work out. Follow the printed remedy (re-run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` with no new post for a stale/crash-recovered hold or resolve, post a fresh reply first for a genuinely superseded one), or park it (§ 4) if `triage-thread.ts` itself refuses, then re-run |
 | `9` | Refused *before* pushing (`REFUSED_COMMIT_PREFIX`): `pull_requests.commit_prefix` is set and the commit-prefix check could not put it on the unpushed commits: the head branch carries no key, a git operation is open, or the configuration, the repository or the pull request could not be read. Nothing was pushed, but a reword may already have landed locally when the refusal came from the check after the rewrite, so read `git log` before relying on unchanged history | Fix what the reason names (conclude or abort the git operation, correct the configuration), then re-run. A head branch that carries no key needs a person: the prefix cannot be rendered for it |
 | `25` | Refused *before* pushing (`CHECK_RUNS_UNREADABLE`): the head's check-runs listing, read for the CI hold, ran into a deadline or its page bound, so nothing was judged and nothing was pushed. The report's `listingPagesRead` is the number of pages read before it stopped (`null` when none was reported) | Re-run once. A second such stop on the same head is a systematic read failure: stop and report it for a person |
 | `1` | A step failed: the push, the stamp, the head-sync wait, an unreadable batch, or the untriaged-thread check's own infra reads (`TRIAGE_CHECK_FAILED` — an unusable round base, an unreadable `held` batch, an unreadable `parked-keys` set, or a failed `list-unresolved-threads.ts` call) | If the failure is the push, the stamp, or the head-sync wait, nothing downstream ran. An unreadable batch can instead be a **re-read** after a stale item mid-drain — in that case earlier items in the same drain may already be dispatched; the report's `items` list is the record of what actually happened, not the summary line. A `TRIAGE_CHECK_FAILED` means nothing was pushed either — the check fails closed rather than guessing at whether a thread is triaged. Read the step's own diagnostic and re-run once it is addressed |
@@ -465,15 +465,15 @@ reconciliation trusts whichever qualifying reply is already posted and never
 checks that it answers its own thread, so before treating an inherited held
 reply as settled, re-read the thread's finding against the reply body. On a mismatch, take § 3's
 deliberate-supersession path rather than draining the hold: post a fresh
-reply with `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"`, then invoke `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` on the thread,
+reply with `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"`, then invoke `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` on the thread,
 which finds that reply as the qualifying one, dispatches its outcome and
 replaces the stale hold; confirm a reconciled `accepted`/`moot` hold as § 3
 describes. `--cleanup-only` is only for a human thread deliberately left open.
 A `finding` hold has no reply on GitHub yet: its reason lives only in the
-state (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state held`), and `finish-round.ts` posts it through the
+state (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state held`), and `finish-round.ts` posts it through the
 claim → `answer-summary-finding.ts` → release path (§ Guardrails). Re-read
 that reason against the finding before re-running. On a mismatch, drop the
-stale hold with `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state release-held [PR] --key K --if-present` — a
+stale hold with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state release-held [PR] --key K --if-present` — a
 park alone leaves it in `held`, and the drain posts it anyway — then re-hold
 the finding with the correct reason (§ 3), or park it (§ 4) when the right
 answer needs a human. The same holds for code: a
@@ -495,7 +495,7 @@ something you must act on, not to run a clean round.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
 ```
 
 `--round N` applies `pull_requests.mark_ready`: before the configured round,
@@ -520,7 +520,7 @@ bun "<skill-dir>/../../shared/orca-board.ts" in-review --pr <PR>
 but the transition may still be owed: under `pull_requests.mark_ready:
 converged`, or a round number the drive converged before reaching. Unless the
 repository marks Ready `never` or the round runs with `--keep-draft`, run
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --reason "converged"` without `--round`, which is the
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --reason "converged"` without `--round`, which is the
 transition `drive.ts` makes at convergence, then stop. The reviewers it
 summons are the next gate's to wait for.
 
@@ -570,7 +570,7 @@ reverse it, in one line each. A provisional reply is recorded by
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-decision [PR]
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-decision [PR]
 ```
 
 If the base policy is unreadable, `record-decision` returns exit 3 with
@@ -589,7 +589,7 @@ it in this report, as the handoff does. Then refresh the handoff:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]
 ```
 
 **A round that ends without pushing names what stopped it.** When a step
@@ -619,7 +619,7 @@ lines the drive ledger posts on the pull request. Write it to
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
 ```
 
 It checks the report as `main`'s release `jig dispatch report` does and keeps it in the

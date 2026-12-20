@@ -16,7 +16,7 @@ How the drive's scripts run, how a draft is driven and marked Ready, what each e
 The scripts are TypeScript in the source of the standalone harness
 (`harness:skills/drive-pr/`), which holds them compiled with the Bun runtime
 they run on. Start each one through the plugin's launcher,
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
 including in nested commands; `--cwd <directory>` before `drive-pr` runs it
 in another tree. Lead every command with `bun`. Forge and repository operations
 use `gh` and `git`; process snapshots use the runtime's platform helpers.
@@ -252,7 +252,7 @@ died left, or anyone else added) is adopted: `ensure` records its newest
 `labeled` event as the drive's own and prints `adopted` on retries too.
 Adoption needs no check runs; release captures its own watermark. The push goes
 ahead under it. A person stops a running drive with
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`.
 The dispatcher's `jig:hold` label prevents new launches and re-arms;
 the CI hold label only saves CI.
 The repository's synchronize workflows are expected to honour the label: they

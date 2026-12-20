@@ -108,6 +108,7 @@ class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();
   readonly #known: Map<string, string> | undefined;
+  readonly #addresses = new Map<string, string>();
   #installed: Outcome<Installed> | undefined;
 
   constructor(at: GuardPlace) {
@@ -188,13 +189,20 @@ class Publisher {
       return unverified(`${LAUNCH_PROOF} cannot be read`);
     for (const proof of proofs) {
       const id = String(proof.id);
+      const address = `${GITHUB}/${proof.owner}/${proof.name}`.toLowerCase();
       const before = this.#known.get(id);
+      const knownAddress = this.#addresses.get(address);
       const current = identityOf(proof);
+      if (knownAddress !== undefined && knownAddress !== id)
+        return unverified(
+          `${proof.owner}/${proof.name} no longer identifies the repository proven earlier; start the run again`,
+        );
       if (before !== undefined && before !== current)
         return unverified(
           `${proof.owner}/${proof.name} is not what it was when the run started (its owner, its name or its registry changed); start the run again`,
         );
       this.#known.set(id, current);
+      this.#addresses.set(address, id);
     }
     return undefined;
   }

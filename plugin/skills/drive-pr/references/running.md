@@ -31,14 +31,14 @@ pass the normal convergence checks run again; leftover state still produces that
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- claude -p "/jig:drive-pr --bots-only 123"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- claude -p "/jig:drive-pr --bots-only 123"
 ```
 
 That is Claude Code's pass command. Codex's is the other documented one: it
 names the skill in its prompt, since Codex runs a skill the prompt names:
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- codex exec "Use the jig:drive-pr skill: /jig:drive-pr --bots-only 123"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive 123 --bots-only -- codex exec "Use the jig:drive-pr skill: /jig:drive-pr --bots-only 123"
 ```
 
 An arm writes each prompt with the pass role after the invocation
@@ -144,7 +144,7 @@ before. A write it cannot make is reported and the drive goes on.
 **The attach.** Once it holds the tree's driver lock and the PR's,
 `drive.ts` attaches the PR to the tree it runs in
 (`harness:skills/drive-pr/attach-pr.ts`, which you can also run alone:
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`). It checks that
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR>`). It checks that
 the drive's remote (`repository.remote`, else `origin`) is the repository
 the PR was read from, fetches the PR's head
 branch from it and checks the branch out when no working tree of the clone
@@ -276,7 +276,7 @@ outlives the session that spawned it, so its console is not where you look:
   not captured — routing it through a pipe would change `run()`'s close
   semantics, and a detached descendant of the pass holding the pipe open
   would wedge the round.
-- **Fleet listing** — `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists
+- **Fleet listing** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists
   every drive lock in this clone's state universe with repository, owner, liveness (by
   exactly the rule recovery uses — `lib/claim.ts`), worktree, start time,
   log path, pass model, permission mode and billing account (the billing identity the pass is
@@ -323,9 +323,8 @@ outlives the session that spawned it, so its console is not where you look:
   advancing, a push landing, a held batch draining, a pass being spawned, or
   a global CI verification landing (`set-verified`'s own `'ci-verified'`
   stamp) — never by the heartbeat timer; see `withProgress` in
-  `lib/state/schema.ts`) and `quotaPark` (recorded by `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state
-  quota-park`, cleared by the next progress event). `bun
-  "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --doctor` sweeps every drive in
+  `lib/state/schema.ts`) and `quotaPark` (recorded by `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state
+  quota-park`, cleared by the next progress event). `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --doctor` sweeps every drive in
   the clone — every *lock* `drives.ts` already enumerates, plus every
   lock-less PR state that is either *unreadable* or *actionable* (a recorded
   `quotaPark`, or a non-empty `parked` list) — never every state there is: a
@@ -340,7 +339,7 @@ outlives the session that spawned it, so its console is not where you look:
   `lib/doctor.ts`'s own precedence-order header) — with a recovery command
   where one exists; combines with `--json` (a genuinely different payload
   from plain `--json`, precisely because of the extra rows). Plain
-  `drives.ts`/`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --json` (no `--doctor` needed) stay *lock-rows-only*,
+  `drives.ts`/`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --json` (no `--doctor` needed) stay *lock-rows-only*,
   unchanged in kind, but already annotate a stalled *live* row and carry the
   verdict per PR row respectively. The stall threshold defaults to 240
   minutes (`STALL_THRESHOLD_MIN_DEFAULT`, derived from `passTimeoutSeconds()`'s
@@ -352,18 +351,18 @@ outlives the session that spawned it, so its console is not where you look:
   overridable via `DRIVE_PR_STALL_MIN` (floored at the default, ceilinged at
   one week, same clamping shape as `heartbeatStaleMs()`). `--doctor` is
   runnable ad hoc from an interactive session (the same way an operator runs
-  the plain listing or `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here`), or on a periodic cadence from the
+  the plain listing or `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here`), or on a periodic cadence from the
   machine's own scheduler (cron, launchd, a scheduled task) — a per-machine
   install the skill does not ship.
 
   **A state missing these fields is refused, not migrated** — `DriveState`
   has no optional-and-defaulted tier (see that interface's own header), so an
   older one stops at its next state read with the ordinary "not usable drive
-  state" refusal, naming the PR. `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state reset <PR>` is the recovery;
+  state" refusal, naming the PR. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state reset <PR>` is the recovery;
   re-arming afterwards restarts the round budget. Defaulting the silence would
   make "never progressed" indistinguishable from "predates the field" — the
   false reading `--doctor` exists to prevent.
-- **State reaping** — `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reap-state`
+- **State reaping** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reap-state`
   (dry-run by default, `--delete` to act) removes files from the clone's
   directory beside the database: a PR's logs, kept answers, notices and arm
   output only when the PR is merged (or gone from GitHub — a genuinely
@@ -515,7 +514,7 @@ outlives the session that spawned it, so its console is not where you look:
   driver and any scheduled reaper, move the root whole, then export
   everywhere at once): [README.md § Relocating the state
   dir](../README.md#relocating-the-state-dir).
-- **Session banner** — `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here` reports whether a live driver is
+- **Session banner** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --here` reports whether a live driver is
   working the worktree it runs in. Its silence means "checked, and clear"; a
   read failure prints a warning rather than nothing. A repository can run it
   from its agent tool's session-start hook so that a session opening in a
@@ -712,7 +711,7 @@ Replacing a driver that still holds its locks is a **takeover**:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
 ```
 
 It reads the `drives.ts` doctor verdict for this pull request and limits

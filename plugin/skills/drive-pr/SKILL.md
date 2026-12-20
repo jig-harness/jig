@@ -158,7 +158,7 @@ The full procedure, with every exit, is in
 
 1. **Resolve the PR** from the argument (number, `owner/name#N` or URL), else
    the current branch's; refuse rather than guess.
-2. **Place the drive**: `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR> --place`.
+2. **Place the drive**: `bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR> --place`.
    Exit `0` prints the `tree` to arm in; any other exit is reported and stops
    the arm (`4`: you are a pass, go to § Driver pass).
 3. **Refuse an uncleared human checkpoint**: for every issue the PR closes or
@@ -168,7 +168,7 @@ The full procedure, with every exit, is in
 4. **Arm the driver**:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
+   bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
    ```
 
    It prints `command`, the driver's one-line start command,
@@ -201,8 +201,8 @@ wait as often as the ceiling requires, inside this turn. Forward the round's
 own flags (`--bots-only` when the round is driven `--bots-only`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round --bots-only
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round --bots-only
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait
 ```
 
 `wait` exits `0` (done), `30` (failed; `command-exit: N` keeps its status),
@@ -248,7 +248,7 @@ Set, it names a repair round (`ci-repair`, `ci-diagnose`,
 **exact** — Run the gate first and obey its result; the script owns liveness and convergence.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
 ```
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
@@ -264,8 +264,8 @@ advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
 **exact** — Run both enumerations and preserve enumeration failures and measurement semantics.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
 ```
 
 A failed enumeration stops the round. Never act on a human thread in a
@@ -282,7 +282,7 @@ the agent's decisions are the outcome, the fix and the reason. Fix what is
 accepted, then reply and record in one call:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
 A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding. When
@@ -314,7 +314,7 @@ Park only under the registry's classes
 decision as a record:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park [PR] --key <key> --kind <thread|finding> --class <class>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park [PR] --key <key> --kind <thread|finding> --class <class>
 ```
 
 Answer forms, unparking and rulings: [§ 4 in full](references/round-triage.md#4-park-what-needs-a-human).
@@ -330,8 +330,8 @@ Step 1 makes that merge: its pre-merge changelog conversion first where the
 repository opted in, then its merge base.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
 ```
 
 The agent's decision is the verification fit: judge the plan against the
@@ -346,7 +346,7 @@ Commit the validated tree, the message read from a file. Re-read any held
 item this pass did not hold against its own finding first. Then:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round [PR]
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round [PR]
 ```
 
 **In a driver pass, never background either one.** Run the commit and the
@@ -368,7 +368,7 @@ From the round `pull_requests.mark_ready` declares, except in a repair round
 or under `--keep-draft`:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
 ```
 
 Merge-readiness and Orca's board: [§ 7 in full](references/round-validate.md#7-mark-the-pr-ready-for-review).
@@ -383,14 +383,14 @@ Record each decision taken without a person (`drive-state.ts`'s
 its narrative with the step that refused, its exit and what would unblock it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]
 ```
 
 Under a driver, the last act is the round report, a `closing-report/v1`
 record written to `.context/scratch/round-report.json`:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
+bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
 ```
 
 Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand-off).
@@ -407,7 +407,7 @@ Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand
 
 **exact** — With no dispatcher and no hub, a person drives an unmanaged pull
 request with the local loop instead of the driver:
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
+`bun --no-env-file --config="/../../runtime/bunfig.toml" "/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
 Each round it reads the pull request and runs one
 [round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
 in this order: conflict repair, CI repair, review comments. It publishes the

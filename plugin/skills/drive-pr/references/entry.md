@@ -52,10 +52,10 @@ could forge or forget.
    request URL, which may name another repository — else
    `bun "<skill-dir>/../../shared/command.ts" -- gh pr view --json number --jq .number` for the current branch. On a
    detached head `gh` names none; the PR the tree was attached to is the `pr`
-   that `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get` prints. Refuse
+   that `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get` prints. Refuse
    with the error if none yields one; do not guess.
 2. **Place the drive.** Run
-   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR> --place` with the PR
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR> --place` with the PR
    as step 1 resolved it. It chooses the working tree that drives the PR and
    attaches the PR there: this session's own tree; from the clone's primary
    checkout, the tree that already holds the PR, else a new one it creates
@@ -110,7 +110,7 @@ could forge or forget.
    stance `/jig:do-item` takes on an unreadable gate). If any of them carries an
    uncleared checkpoint and this run has no human clearance to proceed
    end-to-end, run step 4's command with `--mode print` added
-   (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR> --mode print`),
+   (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR> --mode print`),
    print its `command` and stop — review rounds pre-empt a judgment the
    issue exists to collect (the same rule `/jig:do-item`'s § Arm the drive
    applies). Without `--mode print` the script would arm the drive.
@@ -120,7 +120,7 @@ could forge or forget.
    **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
    ```bash
-   bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
    ```
 
    It reads `do_item.arm_drive` (default `auto`: a terminal tab of the
@@ -192,7 +192,7 @@ could forge or forget.
    this; elsewhere, a terminal or terminal-multiplexer pane of its own. Run
    `command` there (`--mode print` prints it) and redirect output to a file
    if needed. Stop it with
-   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`, which verifies the
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`, which verifies the
    driver's identity and cancels its pass before releasing locks.
 
    `--bots-only` is always on: an unattended sweep never acts on human threads
@@ -228,14 +228,14 @@ could forge or forget.
      lease in its own round-counting `bump-attempt` call and flattens any
      failure there other than a PR-wide hold (`13`) to driver exit `1`. Clear
      only after these positive checks:
-     `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state lease <PR>` names a pid,
+     `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state lease <PR>` names a pid,
      the process-check command printed in the refusal (from `pidCheckCommand`
      in `shared/drive/proc.ts`) confirms *your* session on the recorded host,
-     and `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists no live drive on
+     and `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists no live drive on
      this PR. Use the printed command rather than choosing a host's process
      probe yourself. If the check cannot be completed, report the holder and
      stop. Otherwise run
-     `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state clear-lease <PR>` and
+     `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state clear-lease <PR>` and
      re-arm once. Any other holder: stop (§ 6's exit table).
    - any other non-zero exit → a failed arm; report the exit code and the
      captured output.
@@ -252,7 +252,7 @@ could forge or forget.
    driver-log path (`drive.log` when the script found the drive listed, else
    `drive.ts: driver log → …` in its output, or `drive.ts: driver log
    unavailable: <reason>` when it keeps none; confirm it is a regular file
-   and can be opened for append with `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable check-log <path>` before
+   and can be opened for append with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable check-log <path>` before
    quoting it — `drive.ts` prints the path before taking its locks and its log
    writes are best effort — never a `<state dir>` template), and the handles
    `handles.list` (list) and `handles.stop` (stop). End the turn only when doing
@@ -349,7 +349,7 @@ per § 6), or a human thread on a touched file refuses the push:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round --bots-only
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round --bots-only
 ```
 
 Wait — its own call, repeated until it prints a final status. It blocks up to
@@ -360,7 +360,7 @@ An invalid or missing value after `--max-sec` exits `2`.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait
 ```
 
 `wait` never returns the command's own exit status as its own — that would
@@ -478,7 +478,7 @@ Write the reply as § 3 does, then post, record and resolve it in one call:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/reply.md -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr provisional-reply <THREAD_NODE_ID> [PR] --class escalated --what "<what was decided, one line>"
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/reply.md -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr provisional-reply <THREAD_NODE_ID> [PR] --class escalated --what "<what was decided, one line>"
 ```
 
 It refuses (exit `3`) below `wide`, and unless the arbiter's ruling you

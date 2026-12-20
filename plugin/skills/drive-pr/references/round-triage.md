@@ -25,7 +25,7 @@ issue's scope and acceptance criteria, which
 [Refocus](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) puts
 back in front of an agent — re-read each round from the snapshot `/jig:do-item`
 wrote at pickup and pinned to this PR.
-Use `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>` with the token retained
+Use `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>` with the token retained
 from that pickup before arming the drive. The immutable archive survives later
 item-alias and session-copy rewrites. Capture refuses a worktree on a different
 head branch or a pickup whose owned identifiers do not match the PR; without
@@ -145,7 +145,7 @@ Write `.context/scratch/thread-reply.md` with the file editor:
 ```
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
 Reply files contain only the text to post. Write each body with the file
@@ -154,7 +154,7 @@ contents become the reply body, so keep commands and other instructions out
 of the file.
 
 `triage-thread.ts` posts the reply via `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"` and records
-its disposition — `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold` for accepted/moot, `resolve-thread.ts` for
+its disposition — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold` for accepted/moot, `resolve-thread.ts` for
 rejected/wont-fix/deferred — in one **self-reconciling**
 invocation: a pass killed between the reply and its durable record still
 leaves that same brief gap (this is not transactionally atomic — GitHub's
@@ -175,7 +175,7 @@ one — comparing against intent there would put a second outcome token on one
 triage decision, exactly what this script exists to prevent. A **deliberate**
 supersession (a trusted author overriding their own earlier verdict with new
 information) works: post the new reply with
-`bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"` directly, then invoke `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` to dispatch it
+`bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"` directly, then invoke `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` to dispatch it
 — it will find that *as* the qualifying reply and act on it. For a human thread
 deliberately left open, that dispatch call is `--cleanup-only`, not ordinary
 reconciliation — see § "Leaving a human thread open" below; invoking
@@ -194,7 +194,7 @@ resolve the thread in the same call (merit claims, nothing to wait on), then
 best-effort release any *stale* `accepted`/`moot` hold left on the same key by
 an earlier round — the deliberate-supersession case above, where
 `resolve-thread.ts` itself has no notion of `held` at all. `accepted` is
-always held (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold ... --comment-url <the posted or
+always held (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold ... --comment-url <the posted or
 reconciled comment's url>`) for `resolve-held-thread.ts` to release in
 step 6, which verifies that the push resolving a held thread is the one its
 reply promised.
@@ -234,7 +234,7 @@ Write `.context/scratch/thread-reply.md` with the file editor:
 ```
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR] --moot-pending-push
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR] --moot-pending-push
 ```
 
 Omitting the flag is the default (resolve now) — the same behavior as every
@@ -277,7 +277,7 @@ above — a trusted author posts the superseding reply straight through
 `reply-to-thread.ts`, not through this script — and for it the answer is to
 stop after that post and never
 invoke `triage-thread.ts`'s resolve step at all — but that fallback still
-owes *one* follow-up call: `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR] --cleanup-only`,
+owes *one* follow-up call: `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR] --cleanup-only`,
 which releases a stale `accepted`/`moot` hold this direct post superseded
 without posting or resolving anything. Stopping after the post means this
 script's own reconciliation branch — the only caller of the stale-hold
@@ -311,13 +311,13 @@ not posted, above) is recorded `--unconfirmed`, because this script never
 reads the tree — it only read GitHub's comment text, with no way to confirm
 the promised fix is actually there. If you — a live pass, with the tree in
 front of you — read the anchored code and confirm the fix genuinely landed,
-upgrade it to confirmed round-currency by calling `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold`
+upgrade it to confirmed round-currency by calling `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold`
 directly:
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold [PR] --key <threadId> --kind thread --outcome <accepted|moot> --comment-url <comment-url>
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold [PR] --key <threadId> --kind thread --outcome <accepted|moot> --comment-url <comment-url>
 ```
 
 `<comment-url>` is the qualifying comment's own url, from
@@ -335,7 +335,7 @@ extra check. For a summary-only finding the same split is mechanical rather
 than remembered — see below.
 
 **If step 1's report says `reflectDue: true` (the summary shows `[REFLECT DUE]`), reflect before triaging — and
-record it with `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state set-reflected [PR]` once it completes.**
+record it with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state set-reflected [PR]` once it completes.**
 Reflecting means stepping back from the findings to ask what their repetition
 says about the repository's scaffolding or the reviewer's configuration, and
 recording it with [`/jig:reflect`](../../reflect/SKILL.md) (unattended: it
@@ -422,7 +422,7 @@ Record the acknowledgment when you have acted on it:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state set-escalated [PR] --invariant "<one sentence: what THIS round believes it closed>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state set-escalated [PR] --invariant "<one sentence: what THIS round believes it closed>"
 ```
 
 Like `set-reflected`, this stamps a *position* rather than a boolean, so the duty
@@ -493,7 +493,7 @@ fixed the missing lock; will post the answer once pushed.
 ```
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/finding-reason.md -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold [PR]  --key b9a7a18089043564 --kind finding --outcome accepted
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/finding-reason.md -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state hold [PR]  --key b9a7a18089043564 --kind finding --outcome accepted
 ```
 
 Their marker attests that the finding is answered. Both require
@@ -502,7 +502,7 @@ clean HEAD. Use step 6 after pushing a fix made in this round. For a
 carried-forward finding verified against the clean PR head, § 2 can post
 the answer directly. `finish-round.ts` claims each finding before posting the batch; when you
 post a held finding by hand instead (settling one of its refusals), do the same
-— `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state claim-held --kind finding` before `answer-summary-finding.ts`,
+— `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state claim-held --kind finding` before `answer-summary-finding.ts`,
 `release-held --key K --token T` after (§ Guardrails).
 
 That SHA is also stamped into the marker, and it is what keeps the answer honest
@@ -651,7 +651,7 @@ arbiter ruling on a thread as it arrives, its verdict, its `class:` and its
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/ruling.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state rule [PR]
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/ruling.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state rule [PR]
 ```
 
 An `escalate` ruling needs its class; one whose `human-decision:` is yes is
@@ -704,7 +704,7 @@ falls in.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park [PR] --key <key> --kind <thread|finding> --class <class>
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park [PR] --key <key> --kind <thread|finding> --class <class>
 ```
 
 `<key>` is the thread id (`PRRT_kwDO...`) for `--kind thread`. For
@@ -733,7 +733,7 @@ answers on the item's thread, or in a pull-request comment that names its
 key, and once every parked item is answered the next re-arm unparks them all
 and hands the answers to its passes ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)).
 Unpark by hand with
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state unpark [PR] --key K` (repeat
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state unpark [PR] --key K` (repeat
 `--key` for several; a key that is not parked unparks none) only for an item a
 person answered some other way. A hand unpark leaves no resolution receipt,
 so the dispatcher's outcome log counts that park as removed, not answered.

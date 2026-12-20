@@ -176,8 +176,12 @@ function nodesIn(value: unknown, name = ""): string[] {
 
 /** The string values written inside a document in place of a variable: `threadId: "PRRT_1"`. */
 const inlineNodes = (document: string): string[] =>
-  [...document.matchAll(/\b(\w*ids?)\s*:\s*\[?\s*"([^"\\\n]+)"/gi)].flatMap(
-    ([, name = "", id = ""]) => (namesNode(name) ? [id] : []),
+  [
+    ...document.matchAll(/\b(\w*ids?)\s*:\s*(\[[^\]]*\]|"[^"\\\n]+")/gi),
+  ].flatMap(([, name = "", value = ""]) =>
+    namesNode(name)
+      ? [...value.matchAll(/"([^"\\\n]+)"/g)].map(([, id = ""]) => id)
+      : [],
   );
 
 /** What a GraphQL request publishes: nothing for a query. */

@@ -380,6 +380,21 @@ describe("what the publication writes to is proven, not only the checkout", () =
     install();
     expect(await runs(["gh", "issue", "create"])).toMatch(REFUSED);
   });
+
+  test("a literal push address git rewrites with pushInsteadOf", async () => {
+    // `git push <address>` does not push to the address it was given when a
+    // pushInsteadOf rewrite matches: proving the literal address would vouch
+    // for one repository while git pushes to another.
+    git(dir, [
+      "config",
+      "url.https://github.com/acme/rewritten.git.pushInsteadOf",
+      "https://github.com/acme/other.git",
+    ]);
+    install();
+    expect(
+      await runs(["git", "push", "https://github.com/acme/other.git", "HEAD"]),
+    ).toMatch(/^authority-unverified: .*pushInsteadOf is set/);
+  });
 });
 
 describe("what cannot be told is refused", () => {
@@ -460,6 +475,71 @@ describe("a run that jig run started", () => {
     install({ [LAUNCH_PROOF]: "{" });
     expect(await runs(["git", "push"])).toContain("cannot be read");
   });
+
+  test("refuses a launch proof that is present but empty, malformed, duplicate or incomplete", async () => {
+    const valid = JSON.parse(await launched()) as [string, string][];
+    const first = valid[0] ?? ["9001", "identity"];
+    for (const written of [
+      "",
+      "[]",
+      JSON.stringify([[first[0], ""]]),
+      JSON.stringify([["", first[1]]]),
+      JSON.stringify([first, first]),
+    ]) {
+      install({ [LAUNCH_PROOF]: written });
+      expect(await runs(["git", "push"])).toContain("cannot be read");
+      expect(await runs(["git", "push"])).toMatch(/^authority-unverified: /);
+    }
+  });
+});
+
+describe("a repository replaced at an address already proven", () => {
+  test("is refused when it no longer identifies the repository proven earlier", async () => {
+    // One guard process proves acme/app at its ID, then the repository at
+    // that same address is replaced by another ID (still unmanaged). The
+    // ID it first proved is what a replacement at its address must match.
+    const replacement = new Estate();
+    const trees = await records(UNMANAGED, { authorityGeneration: 2 });
+    const unmanaged = trees[2]?.["repos/1001.json"] ?? "";
+    replacement.registry([
+      { "README.md": "Records.\n" },
+      { "README.md": "Records.\n", "repos/9002.json": unmanaged },
+    ]);
+    // The registry proves by the ID the repository answers with: replace the
+    // first repository's ID so acme/app now has another one, still unmanaged.
+    (replacement.repositories[0] as { id: number }).id = 9002;
+    let current = estate;
+    guardPublications(
+      unmanagedGuard(
+        {
+          place: {
+            recordPath: join(dir, "none"),
+            caller: { cwd: dir, uid: undefined },
+            running: { platform: "none", executable: "none" },
+          },
+          env: {
+            HOME: join(dir, "home"),
+            JIG_HOME: join(dir, "person"),
+            PATH: process.env.PATH,
+          },
+          installed: () => ({
+            ok: true,
+            value: { record: { programs: { git: GIT } } } as never,
+          }),
+          admission: () => ({
+            ok: true,
+            value: { github: current.github(), registries: [] },
+          }),
+        },
+        (line) => said.push(line),
+      ),
+    );
+    expect(await runs(["git", "push"])).toBe("sent");
+    current = replacement;
+    expect(await runs(["git", "push"])).toContain(
+      "no longer identifies the repository proven earlier",
+    );
+  });
 });
 
 describe("which commands publish", () => {
@@ -506,5 +586,16 @@ describe("which commands publish", () => {
         }),
       })?.nodes,
     ).toEqual(["I_1", "LA_2", "LA_1"]);
+  });
+
+  test("an inline list names every quoted ID in it, not only the first", () => {
+    const document =
+      'mutation { set(input: {labelIds: ["LA_1", "LA_2", "LA_3"], clientMutationId: "c"}) { x } }';
+    expect(
+      commandPublication(
+        ["gh", "api", "graphql", "-f", `query=${document}`],
+        {},
+      )?.nodes,
+    ).toEqual(["LA_1", "LA_2", "LA_3"]);
   });
 });

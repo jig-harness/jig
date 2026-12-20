@@ -61,6 +61,12 @@
  *      starts, and — when the pre-push hook chain aborted it because a hold
  *      landed DURING validation (`push-hold-recheck.ts`, the chain's last
  *      step) — afterwards, mapped from the failed push
+ *
+ * The publication proof (`OP-ID-11`) runs before `git push` starts; the
+ * pre-push chain can then run for tens of minutes. The chain's last step,
+ * `push-hold-recheck.ts`, repeats it for the destination this push names
+ * when the hook runs through the harness, so a repository that becomes
+ * managed during the chain aborts the push before git transfers anything.
  */
 
 import { driveScript, scriptCommand } from "./lib/scripts.ts";
@@ -150,6 +156,7 @@ function withoutHoldRecheckEnv(
     DRIVE_PR_MAILBOX_DIR: _dir,
     DRIVE_PR_HOLD_RECHECK_ABORT_FILE: _abort,
     DRIVE_PR_HOLD_RECHECK_NONCE: _nonce,
+    DRIVE_PR_HOLD_RECHECK_DESTINATION: _destination,
     ...rest
   } = env;
   return rest;
@@ -617,7 +624,9 @@ export async function main(): Promise<number> {
   // transferring anything, and a hold sent DURING it would otherwise never
   // reach the push already underway. The LATE half is
   // `push-hold-recheck.ts`, the pre-push chain's last step, which this script
-  // arms by exporting the PR and mailbox directory to the push below. The
+  // arms by exporting the PR, the mailbox directory and the destination to
+  // the push below; it repeats both this hold read and the publication
+  // authority proof `OP-ID-11` made before the chain started. The
   // mailbox lock is therefore held for the read only: holding it across the
   // push made a concurrent `send` block for the hook's
   // whole duration instead of landing, which delayed the hold rather than
@@ -697,6 +706,10 @@ export async function main(): Promise<number> {
                   ? {}
                   : { DRIVE_PR_HOLD_RECHECK_ABORT_FILE: holdAbortFile }),
                 DRIVE_PR_HOLD_RECHECK_NONCE: holdNonce,
+                // The destination this push names, so the chain's last
+                // step re-proves publication authority for the same one
+                // right before git transfers anything.
+                DRIVE_PR_HOLD_RECHECK_DESTINATION: remote,
               },
       },
     );

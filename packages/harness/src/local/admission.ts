@@ -114,7 +114,7 @@ export const writtenProof = (proof: readonly Proof[]): string =>
 export function launchProof(
   written: string | undefined,
 ): ReadonlyMap<string, string> | undefined {
-  if (!written) return new Map();
+  if (written === undefined) return new Map();
   const read = parseJson(
     written,
     listOf((value, at) => {
@@ -123,9 +123,13 @@ export function launchProof(
     }),
     LAUNCH_PROOF,
   );
-  return read.ok
-    ? new Map(read.value.map(([id = "", identity = ""]) => [id, identity]))
-    : undefined;
+  if (!read.ok || read.value.length === 0) return undefined;
+  const found = new Map<string, string>();
+  for (const [id = "", identity = ""] of read.value) {
+    if (id === "" || identity === "" || found.has(id)) return undefined;
+    found.set(id, identity);
+  }
+  return found;
 }
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */

@@ -413,7 +413,8 @@ its own records (ledger, lease, mailbox), described below.
   `hold-push` makes `harness:skills/drive-pr/guarded-push.ts` refuse the push (exit 17, which a
   later round recovers from), and `harness:skills/drive-pr/push-hold-recheck.ts`,
   where the repository runs it last in its pre-push hook, catches a hold
-  sent while that hook runs; `pause` holds the driver at its next check,
+  sent while that hook runs and re-proves the destination still unmanaged;
+  `pause` holds the driver at its next check,
   and ends it with exit 19 after `DRIVE_PR_PAUSE_MAX_SEC` (30 minutes by
   default); `stop` ends it at the next round boundary with exit 18. A `stop`
   may name a driver generation, the number each driver draws at its start,

@@ -257,9 +257,19 @@ export function pushRemotes(
 ): Outcome<readonly Remote[]> {
   const named = git(program, cwd, ["remote"]);
   if (!named.ok) return named;
-  const used = lines(named.value).includes(destination)
-    ? addressesOf(program, cwd, destination)
-    : ok([destination]);
+  const direct = !lines(named.value).includes(destination);
+  if (direct) {
+    const forPush = settings(program, cwd, "^url[.].*[.]pushinsteadof$");
+    if (!forPush.ok) return forPush;
+    if (forPush.value.length > 0)
+      return refuse(
+        "authority-unverified",
+        "a push names an address while url.<base>.pushInsteadOf is set, so where it publishes cannot be read",
+      );
+  }
+  const used = direct
+    ? ok([destination])
+    : addressesOf(program, cwd, destination);
   if (!used.ok) return used;
   const found = used.value.map(remoteOf);
   return found.length > 0 && found.every((remote) => remote !== undefined)

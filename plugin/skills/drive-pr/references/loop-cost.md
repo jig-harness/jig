@@ -42,7 +42,7 @@ PR, driven or not, at any time:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json]
 ```
 
 ```
@@ -149,7 +149,7 @@ there was never anything to escape.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since YYYY-MM-DD --until YYYY-MM-DD [--limit N] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since YYYY-MM-DD --until YYYY-MM-DD [--limit N] [--json]
 ```
 
 **Pass `--until` whenever you are reproducing a recorded window.** A one-sided
@@ -196,7 +196,7 @@ ledger:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fractal-metrics [--pr-days N] [--days N] [--until YYYY-MM-DD] [--json] [--out FILE]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fractal-metrics [--pr-days N] [--days N] [--until YYYY-MM-DD] [--json] [--out FILE]
 ```
 
 It prints a verdict per metric (improved / flat / worse) against the recorded
@@ -241,7 +241,7 @@ accepted)?
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fleet-health [--days N] [--until YYYY-MM-DD] [--limit N] [--json] [--out FILE] [--post]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fleet-health [--days N] [--until YYYY-MM-DD] [--limit N] [--json] [--out FILE] [--post]
 ```
 
 One command produces every signal — ceremony ratio per epic, follow-up
