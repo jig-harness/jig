@@ -214,11 +214,11 @@ decisions written through `openHubStorage`. It refuses a database that holds
 any, and a schema migration does not convert them.
 
 Use the `reconcile` reason after a crash, a lost append reply or a failed
-commit. Such a database misses at most one decision and carries the anchor's
-current recovery epoch. An older copy that misses more, or that carries an
-earlier epoch, returns `restore-required`. So does a database whose restore
-stopped before its local commit. Open each of them with the `restore` reason,
-which advances the epoch and starts a new quarantine.
+commit. Such a database misses at most one decision or one added partition,
+and carries the anchor's current recovery epoch. An older copy that misses
+more, or that carries an earlier epoch, returns `restore-required`. So does a
+database whose restore stopped before its local commit. Open each of them with
+the `restore` reason, which advances the epoch and starts a new quarantine.
 
 Always use `restore` for a database that came from a backup. Recovery cannot
 tell a copy from the current epoch that misses at most one decision from a
@@ -266,11 +266,28 @@ covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
 through the lifetime of every recoverable copy.
 
+### Adding a partition
+
+Each host, repository and tracker needs its own
+[partition](../../GLOSSARY.md#hub-partition) before the Hub can record a
+decision for it. Until then the decision returns `missing-partition`. Call
+`addPartition` on the recovered storage with the key from `hostPartition`,
+`repoPartition` or `trackerPartition`. It returns `changed: true` once and
+`changed: false` for a partition that exists, so a caller can repeat it.
+
+The independent log creates the partition first, then SQLite commits its own
+row. If the Hub stops between the two writes, the next start copies the
+partition from the log. A restore does the same for a backup that predates any
+number of partitions, then replays their decisions. Recovery refuses a
+partition that only the database has.
+
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
 [admission suite](../../tools/design/hub-storage-admission.test.ts) covers
 concurrent decisions, host restarts and burn escalation. The
+[partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
+Hub at each write of an addition and restores older backups. The
 [joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
 replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
@@ -319,7 +336,8 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text),
   public.recovery_hold_fence(text, bigint, bigint),
   public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
-  public.recovery_purge_evidence(text, bigint, bigint, text, bigint)
+  public.recovery_purge_evidence(text, bigint, bigint, text, bigint),
+  public.recovery_add_partition(text, bigint, bigint, text)
   TO hub_writer;
 
 GRANT SELECT ON public.coordinator TO recovery_operator;
@@ -328,11 +346,12 @@ GRANT EXECUTE ON FUNCTION
   TO recovery_operator;
 ```
 
-Provision each instance and its partition heads as the database owner.
-Start the coordinator at fence `1` and epoch `0`. Set each new head's
+Provision each instance and its `directory` and `work` heads as the database
+owner. Start the coordinator at fence `1` and epoch `0`. Set each new head's
 sequence to `0` and its digest to
 `EMPTY_RECOVERY_CHECKPOINT.digest` from the recovery log port.
-A missing head pauses recovery.
+A missing head pauses recovery. The running Hub
+[adds every other head](#adding-a-partition) itself.
 
 [The verification suite](../../tools/packages/recovery-log.test.ts) uses
 separate writer and local anchor processes with a disposable anchor

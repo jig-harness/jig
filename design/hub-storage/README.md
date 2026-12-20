@@ -33,7 +33,8 @@ Provision a database per [instance](../../GLOSSARY.md#hub-instance).
 Resolve it from authenticated listener configuration and verify
 `instance_root` against the pinned identity on every connection.
 Bootstrap exactly one directory and one work row in `partition_head`.
-Reject missing rows on startup. Only provisioning may insert partitions.
+Reject missing rows on startup. [Add](#adding-a-partition) a row for each
+repository, tracker and host while the hub runs.
 Column `p` names a [partition](../../GLOSSARY.md#hub-partition).
 Use typed, collision-free encodings of stable repository, tracker and
 host identities. Instance identity is implicit only inside this database.
@@ -134,6 +135,27 @@ replay a send. Include all keys, closed generations and unresolved
 reservations in [restore and transfer](#restore-and-transfer). A missing
 or contradictory record blocks admission for that key. The bounded
 registration set permits a latest revision lookup per key by primary key.
+
+### Adding a partition
+
+Only the active fenced coordinator adds a repository, tracker or host
+partition, as one step under the writer lock. On a row-locking store hold the
+directory lock, so two callers cannot add the same key.
+
+1. Create the empty head in the recovery log. The hub's writer role may not
+   insert into `anchor_head`. It calls a routine owned by the database
+   administrator, which verifies the fence and epoch, accepts only these
+   three kinds and refuses an existing head. This commit is the decision.
+2. Insert the same key in `partition_head` at sequence zero and commit. Only
+   the coordinator and recovery insert there after provisioning.
+
+After an uncertain reply or a failed local commit, pause as for an append.
+The partition list of the log is the authority. Recovery reads it under the
+new fence and inserts each partition the database misses before replaying
+its entries. Repeating the step then changes nothing. A crash can leave one
+partition or one decision missing, never both, so anything more needs a
+restore. Refuse a partition that only the database has, and a key in the log
+that names no known kind.
 
 ## Decision order
 
