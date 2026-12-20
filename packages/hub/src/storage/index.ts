@@ -9,6 +9,7 @@ import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
@@ -52,6 +53,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
+    ...sourceListingOperations(db),
     ...inventoryOperations(db, mutate),
     ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
@@ -66,6 +68,7 @@ export type HubStorage = ReturnType<typeof openHubStorage>;
 
 export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
+export type { OfferedWork, OfferPosition, OfferTerms } from "./offers.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,
