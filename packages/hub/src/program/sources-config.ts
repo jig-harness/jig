@@ -13,6 +13,12 @@ import {
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
+import {
+  endsWithin,
+  LAST_USE_MS,
+  parseToken,
+  type StoredToken,
+} from "@jig/protocol/token-file";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
@@ -29,7 +35,6 @@ const MAX_CALLS_PER_HOUR = 100_000;
 /** The old and the new one, while a source changes over. */
 const MAX_WEBHOOK_SECRETS = 2;
 const MIN_SECRET_LENGTH = 16;
-const PRINTABLE = /^[\x21-\x7e]{1,4096}$/;
 
 interface SourceAccess {
   readonly webhookSecretFiles: readonly string[];
@@ -326,14 +331,18 @@ export interface SourceSecrets {
   readonly githubAppToken?: (nowMs: number) => string;
 }
 
-/** A credential as its file holds it now. */
-export function readToken(file: string): string {
-  const token = readSecretFile(file).trim();
-  return PRINTABLE.test(token) ? token : fail("Invalid source token");
+/** A credential as its file holds it now, also when it has ended. */
+const storedToken = (file: string): StoredToken =>
+  parseToken(readSecretFile(file)) ?? fail("Invalid source token");
+
+/** The token of a file, or undefined while it waits to be renewed. */
+export function readToken(file: string): string | undefined {
+  const stored = storedToken(file);
+  return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
 }
 
 function webhookSecret(file: string): string {
-  const secret = readToken(file);
+  const { token: secret } = storedToken(file);
   return secret.length >= MIN_SECRET_LENGTH
     ? secret
     : fail("Invalid webhook secret");
@@ -364,7 +373,7 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
     registryTokenFile,
     ...[github, linear].flatMap((source) => source?.tokenFile ?? []),
   ])
-    readToken(file);
+    storedToken(file);
   return {
     ...(github?.app === undefined
       ? {}
