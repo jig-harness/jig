@@ -131,6 +131,8 @@ export async function openHub(
     readonly forge?: HubIdentityOptions["forge"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
+    /** The page's files, as the Hub loads them from the built app. */
+    readonly relay?: ReadonlyMap<string, Uint8Array>;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -228,6 +230,7 @@ export async function openHub(
       authMode: "both",
       dashboardOrigin,
       signingKey,
+      ...(options.relay ? { relay: options.relay } : {}),
       authority: hub,
       auth: identity.auth,
       handlers: {

@@ -58,6 +58,8 @@ const PASSED = [
 const PAGE = new Set([
   "/",
   "/favicon.svg",
+  "/license.third-party.txt",
+  "/manrope.ttf",
   "/relay.html",
   "/relay.js",
   "/styles.css",
