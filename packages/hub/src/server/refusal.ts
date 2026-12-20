@@ -31,6 +31,8 @@ const REFUSALS = {
   "lease-lost": [409, "The caller does not hold this lease"],
   "lease-expired": [409, "The lease has lapsed"],
   "offer-expired": [409, "The offer has expired, was claimed or was withdrawn"],
+  "budget-exhausted": [409, "The work has no remaining retry budget"],
+  "work-stopped": [409, "The work is held or stopped"],
   "attempt-closed": [409, "The attempt is closed"],
   "exclusivity-held": [409, "Another attempt holds a target of this work"],
   "host-conflict": [409, "The host or its key is already enrolled"],
@@ -83,8 +85,16 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
-    const failure = requestFailure(code, retryMs, cause);
+  constructor(
+    code: RefusalCode,
+    retryMs?: number,
+    cause?: unknown,
+    reason?: string,
+  ) {
+    const failure = {
+      ...requestFailure(code, retryMs, cause),
+      ...(reason === undefined ? {} : { reason }),
+    };
     super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }

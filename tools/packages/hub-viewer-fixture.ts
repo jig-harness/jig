@@ -255,7 +255,10 @@ export async function openFixture(
 ) {
   const f = recoveryFixture();
   f.db.run(
-    "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,next_due,remaining,eligibility) VALUES ('work','work-7','sample/widgets',42,1,NULL,3,'{}')",
+    "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,next_due,remaining,eligibility) VALUES ('work','work-7','sample/widgets',42,1,NULL,0,'{}')",
+  );
+  f.db.run(
+    "INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms) VALUES ('work','work-7',1,'runner','boot',1,'viewer-lease',2,'failed',1)",
   );
   const {
     directory,

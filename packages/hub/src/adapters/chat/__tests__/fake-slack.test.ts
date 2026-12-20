@@ -235,7 +235,6 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
           activeAttempt: 1,
           held: false,
           humanStopped: false,
-          remainingRetries: 2,
         },
       ],
     ]);
@@ -469,7 +468,6 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
             activeAttempt: null,
             held: false,
             humanStopped: false,
-            remainingRetries: 3,
           },
         ],
       ]),
