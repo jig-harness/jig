@@ -525,6 +525,17 @@ test("a dashboard round reads protection from its own comparison base", async ()
       round: { baseBranch: "managed", baseSha: comparison },
     },
   });
+  const sharedCopy = gitRepository(
+    join(host.root, "policy.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  await sharedCopy.prepare("managed", comparison, true);
+  await sharedCopy.prepare("main", host.remote.show("rev-parse", "main"), true);
+  expect(await sharedCopy.publicationPolicy(comparison)).toContain(
+    "[README.md]",
+  );
 });
 
 test("a dashboard round reports that its base moved before it prepared a preview", async () => {

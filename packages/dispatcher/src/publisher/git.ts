@@ -205,9 +205,9 @@ export function gitRepository(
       }
     },
 
-    /** Read protection from the fetched default branch. */
-    async publicationPolicy() {
-      const config = await git(["show", `${BASE}:.config/jig.yaml`]);
+    /** Read policy from the fetched base or a round's verified comparison. */
+    async publicationPolicy(at = BASE) {
+      const config = await git(["show", `${at}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
     },
 

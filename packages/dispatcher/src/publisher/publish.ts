@@ -372,7 +372,7 @@ export function createPublisher(options: PublisherOptions) {
     }
     const preview = previewOf(
       content,
-      await git.publicationPolicy(),
+      await git.publicationPolicy(comparisonBaseSha),
       await git.publicationDiff(baseSha, made.sha),
       {
         prNumber,
