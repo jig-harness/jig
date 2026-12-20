@@ -8,7 +8,7 @@ import { type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { boundaryReader } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
-import { MEASUREMENT_PURGE, PURGED_OBJECT } from "./erased.ts";
+import { MEASUREMENT_PURGE, purgeNames } from "./erased.ts";
 import {
   countedAt,
   countedSql,
@@ -33,8 +33,8 @@ const START: Position = [0, "", "", 0];
 interface Purge {
   readonly partition: string;
   readonly objectId: string;
-  /** The repository that the purge names. */
-  readonly name: string;
+  /** The stable and display aliases that the purge names. */
+  readonly names: readonly string[];
   readonly throughMs: number;
   /** Where the rows are read from, `totals` while those come first, or
    * undefined before the first step. */
@@ -58,7 +58,7 @@ function pendingPurge(tx: Queries, partition: string): Purge | undefined {
     row && {
       partition,
       objectId: row.object_id,
-      name: row.object_id.slice(PURGED_OBJECT.length),
+      names: purgeNames(row.object_id),
       throughMs: storedInteger(row.through_rev, "purge time", 1),
       position:
         row.position === null
@@ -103,10 +103,10 @@ function withdrawOpenDays(
 }
 
 /** The rows of a table that name the repository in a list of them. */
-const naming = (table: string, column: string, { partition, name }: Purge) =>
+const naming = (table: string, column: string, { partition, names }: Purge) =>
   sql`p=${partition} AND ${sql.raw(column)} IN (
     SELECT names FROM (SELECT DISTINCT ${sql.raw(column)} AS names FROM ${sql.raw(table)} WHERE p=${partition})
-    WHERE EXISTS (SELECT 1 FROM json_each(names) WHERE value=${name}))`;
+    WHERE EXISTS (SELECT 1 FROM json_each(names) WHERE value IN (SELECT value FROM json_each(${canonicalJson(names)}))))`;
 
 const batchOf = (table: string, where: SQL) =>
   sql`rowid IN (SELECT rowid FROM ${sql.raw(table)} WHERE ${where} LIMIT ${BATCH})`;
@@ -128,17 +128,17 @@ function forgetTrimmed(tx: Queries, purge: Purge) {
   );
 }
 
-function removeCharges(tx: Queries, { partition, name, throughMs }: Purge) {
+function removeCharges(tx: Queries, { partition, names, throughMs }: Purge) {
   if (partition !== "work") return;
   const before = sql`occurred_ms<=${throughMs}`;
   const boundaries = boundaryReader(tx);
   const covered = [
     ...readCharges(
       tx,
-      sql`${before} AND EXISTS (SELECT 1 FROM json_each(boundary) WHERE value=${name}) LIMIT ${BATCH}`,
+      sql`${before} AND EXISTS (SELECT 1 FROM json_each(boundary) WHERE value IN (SELECT value FROM json_each(${canonicalJson(names)}))) LIMIT ${BATCH}`,
     ),
     ...readCharges(tx, sql`${before} AND boundary IS NULL`).filter((charge) =>
-      boundaries.ofWork(charge).includes(name),
+      boundaries.ofWork(charge).some((name) => names.includes(name)),
     ),
   ];
   for (const charge of covered) removeCharge(tx, charge);
@@ -156,7 +156,7 @@ const positionOf = (row: Evidence): Position => [
 /** Remove the next rows that the purge covers. The current report of an item
  * belongs to the source intake, and the checks of a current head decide it. */
 function removeRows(tx: Queries, purge: Purge, from: Position) {
-  const { partition, name, throughMs } = purge;
+  const { partition, names, throughMs } = purge;
   const [atMs, source, eventId, revision] = from;
   const page = readEvidence(
     tx,
@@ -168,7 +168,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
   );
   const boundaries = boundaryReader(tx);
   const covered = page
-    .filter((fact) => boundaries.of(fact).includes(name))
+    .filter((fact) => boundaries.of(fact).some((name) => names.includes(name)))
     .slice(0, BATCH);
   for (const fact of covered) removeFact(tx, fact);
   const last = covered.length === BATCH ? covered.at(-1) : page.at(-1);

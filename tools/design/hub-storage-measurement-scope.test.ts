@@ -690,12 +690,12 @@ test("a host's last day is complete or it is empty", async () => {
   ).toEqual(accepted);
   expect((await hub.propagateGrant(runner.hostId)).ok).toBe(true);
   const sender = { ...runner, grantRevision: 2 };
-  for (const [seq, free] of [
-    [1, 4],
-    [2, 1],
+  for (const [seq, sampledAtMs, free] of [
+    [1, NOON - HOUR, 4],
+    [2, NOON - HOUR / 2, 1],
   ] as const)
     expect(
-      await hub.recordHostStatus(sender, status(seq, NOON - HOUR + seq, free)),
+      await hub.recordHostStatus(sender, status(seq, sampledAtMs, free)),
     ).toEqual(accepted);
   expect(metrics(wide)).toEqual({
     ok: true,

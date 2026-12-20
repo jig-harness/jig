@@ -99,6 +99,8 @@ export interface Evidence {
   readonly coverage: string;
   readonly workId: string | null;
   readonly attempt: number | null;
+  /** The lease generation that produced this evidence, when it has one. */
+  readonly generation: number | null;
   readonly hostId: string | null;
   readonly runId: string | null;
   readonly parentRunId: string | null;
@@ -137,6 +139,7 @@ interface StoredRow {
   readonly coverage: string;
   readonly work_id: string | null;
   readonly attempt_no: bigint | null;
+  readonly generation: bigint | null;
   readonly host_id: string | null;
   readonly run_id: string | null;
   readonly parent_id: string | null;
@@ -186,6 +189,7 @@ function decode(row: StoredRow): Evidence[] {
       coverage: row.coverage,
       workId: row.work_id,
       attempt: optionalInteger(row.attempt_no, "observation.attempt_no"),
+      generation: optionalInteger(row.generation, "observation.generation"),
       hostId: row.host_id,
       runId: row.run_id,
       parentRunId: row.parent_id,
@@ -202,7 +206,7 @@ export function readEvidence(tx: Queries, where: SQL): Evidence[] {
   return tx
     .all<StoredRow>(
       sql`SELECT o.p,o.source,o.event_id,o.revision,o.binding,o.occurred_ms,o.observed_ms,o.coverage,
-        o.work_id,o.attempt_no,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.boundary,o.details
+        o.work_id,o.attempt_no,o.generation,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.boundary,o.details
       FROM observation AS o WHERE ${where}`,
     )
     .flatMap(decode);

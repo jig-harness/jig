@@ -33,6 +33,9 @@ import {
 import { evidenceChanged } from "./publish.ts";
 import { isDisputed } from "./samples.ts";
 
+/** Keep each upkeep decision bounded even when open charges accumulate. */
+const TRANSFER_BATCH = 100;
+
 /** A charge with its account and its work verified by the caller. */
 export interface ConfirmedCharge {
   readonly provider: string;
@@ -266,7 +269,8 @@ function mergedAt(tx: Queries, workId: string): number | undefined {
 export function transferMerged(tx: Queries, nowMs: number, only?: string) {
   const open = tx.all<{ work_id: string }>(
     sql`SELECT DISTINCT work_id FROM charge WHERE p='work' AND merge_ms IS NULL
-      AND work_id IS NOT NULL AND (${only ?? null} IS NULL OR work_id=${only ?? null})`,
+      AND work_id IS NOT NULL AND (${only ?? null} IS NULL OR work_id=${only ?? null})
+      ORDER BY work_id LIMIT ${only ? 1 : TRANSFER_BATCH}`,
   );
   for (const { work_id: workId } of open) {
     const at = mergedAt(tx, workId);

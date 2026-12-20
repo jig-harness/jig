@@ -406,9 +406,6 @@ function projectItem(
   if (trusted) row.unverified = false;
   if (trusted || decided.length > 0 || judgmentRetired(before, row.columns)) {
     writeRow(tx, row, decidingRevision(tx, partition));
-    // An issue that returns without a binding leaves the repository it had.
-    if (input.kind === "tracker" && !stored && !binding)
-      itemMoved(tx, row, undefined, input.observation.observedAtMs);
   }
   writeMembers(tx, row, decided, recorded);
 }

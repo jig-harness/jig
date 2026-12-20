@@ -50,27 +50,46 @@ function medianDuration(attempts: readonly Evidence[]): number | undefined {
     : Math.round((low + high) / 2);
 }
 
-/** The share of the host's slots in use, over all its status samples. */
+/** The share of the host's slots in use, weighted by the time each status held. */
 function slotUse(
   tx: Queries,
   hostId: string,
   nowMs: number,
 ): number | undefined {
+  const since = nowMs - DAY_MS;
   const samples = tx
-    .all<{ details: string }>(
-      sql`SELECT o.details FROM observation AS o WHERE o.p=${hostPartition(hostId)} AND o.source='host-status'
-        AND ${countedSql}>${nowMs - DAY_MS} AND ${countedSql}<=${nowMs}`,
+    .all<{ details: string; at_ms: bigint }>(
+      sql`SELECT o.details,${countedSql} AS at_ms FROM observation AS o
+        WHERE o.p=${hostPartition(hostId)} AND o.source='host-status' AND ${countedSql}<=${nowMs}
+          AND (${countedSql}>${since} OR ${countedSql}=(
+            SELECT MAX(COALESCE(occurred_ms,observed_ms)) FROM observation
+            WHERE p=${hostPartition(hostId)} AND source='host-status'
+              AND COALESCE(occurred_ms,observed_ms)<=${since}
+          ))
+        ORDER BY ${countedSql}`,
     )
-    .map(({ details }) => {
+    .map(({ details, at_ms }) => {
       const payload = fields(fields(parseStoredJson(details))?.payload);
       const { availableSlots: free, totalSlots: all } = payload ?? {};
       return typeof free === "number" && typeof all === "number"
-        ? { used: Math.max(0, all - free), all }
+        ? { atMs: Number(at_ms), used: Math.max(0, all - free), all }
         : undefined;
     });
   if (!samples.every((sample) => sample !== undefined)) return undefined;
-  const all = samples.reduce((sum, sample) => sum + sample.all, 0);
-  const used = samples.reduce((sum, sample) => sum + sample.used, 0);
+  const weighted = samples.flatMap((sample, index) => {
+    const next = samples[index + 1];
+    const until = next?.atMs ?? nowMs;
+    const duration = Math.max(0, until - Math.max(since, sample.atMs));
+    return duration > 0 ? [{ ...sample, duration }] : [];
+  });
+  const all = weighted.reduce(
+    (sum, sample) => sum + sample.all * sample.duration,
+    0,
+  );
+  const used = weighted.reduce(
+    (sum, sample) => sum + sample.used * sample.duration,
+    0,
+  );
   return all > 0 ? (100 * used) / all : undefined;
 }
 

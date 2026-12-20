@@ -32,6 +32,7 @@ export type Fact = Omit<
   | "runId"
   | "parentRunId"
   | "externalActorId"
+  | "generation"
 > &
   Partial<
     Pick<

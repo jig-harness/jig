@@ -27,5 +27,5 @@ CREATE INDEX observation_counted ON observation(p,COALESCE(occurred_ms,observed_
 CREATE INDEX observation_event ON observation(p,event_id);
 CREATE INDEX observation_run ON observation(p,run_id) WHERE run_id IS NOT NULL;
 CREATE INDEX observation_parent ON observation(p,parent_id) WHERE parent_id IS NOT NULL;
-CREATE INDEX charge_work ON charge(p,work_id);
+CREATE INDEX charge_pending_work ON charge(p,work_id) WHERE merge_ms IS NULL;
 CREATE INDEX summary_period ON period_summary(p,resolution,start_ms);

@@ -2,10 +2,23 @@
 // a time, and stands in the independent log, so a restored copy knows it too.
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
-import { purgedThrough } from "../purged.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { Boundary } from "./boundary.ts";
 
 export const PURGED_OBJECT = "measurement:";
+
+/** One marker covers every stable and display name of a repository together. */
+export const purgeObject = (names: readonly string[]) =>
+  `${PURGED_OBJECT}${canonicalJson([...new Set(names)].sort())}`;
+
+export function purgeNames(objectId: string): readonly string[] {
+  const encoded = objectId.slice(PURGED_OBJECT.length);
+  if (!encoded.startsWith("[")) return [encoded];
+  const names = parseStoredJson(encoded);
+  return Array.isArray(names) && names.every((name) => typeof name === "string")
+    ? names
+    : [];
+}
 
 /** The purge that covers a fact, or the start of a period, at this time: the
  * last time whose measurements it ended. Undefined when none does. */
@@ -16,7 +29,14 @@ export function purgeOf(
 ): number | undefined {
   const through = Math.max(
     0,
-    ...boundary.map((name) => purgedThrough(tx, `${PURGED_OBJECT}${name}`)),
+    ...tx
+      .all<{ object_id: string; through_rev: bigint }>(
+        sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
+      )
+      .filter(({ object_id }) =>
+        purgeNames(object_id).some((name) => boundary.includes(name)),
+      )
+      .map(({ through_rev }) => Number(through_rev)),
   );
   return through > 0 && atMs <= through ? through : undefined;
 }

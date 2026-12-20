@@ -23,7 +23,7 @@ import {
   foldCharge,
   transferMerged,
 } from "./charges.ts";
-import { PURGED_OBJECT } from "./erased.ts";
+import { purgeObject } from "./erased.ts";
 import { readHostMetrics } from "./host-metrics.ts";
 import { wrote } from "./model.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
@@ -156,16 +156,17 @@ function upkeep(
       repoId,
     }: BoundRepository): Promise<Decision> {
       const throughRevision = Math.max(1, clock());
-      let outcome: Decision = unchanged;
-      // Scope events name the repository of a pull the way people do.
-      for (const name of [identifier(repositoryId), repoId.toLowerCase()]) {
-        outcome = await purge(
-          { objectId: `${PURGED_OBJECT}${name}`, throughRevision },
-          () => undefined,
-        );
-        if (!outcome.ok) return outcome;
-      }
-      return outcome;
+      // A single durable marker keeps aliases from being visible between writes.
+      return purge(
+        {
+          objectId: purgeObject([
+            identifier(repositoryId),
+            repoId.toLowerCase(),
+          ]),
+          throughRevision,
+        },
+        () => undefined,
+      );
     },
   };
 }
