@@ -56,17 +56,9 @@
           "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
           "verdict": "block",
           "summary": "The retry sends the export twice.",
-          "findings": [
-            {
-              "severity": "must-fix",
-              "title": "A second export after a slow reply",
-              "detail": "The retry starts before the first call's outcome is known.",
-              "path": "src/export.ts",
-              "line": 42
-            }
-          ],
           "checkedAtMs": 1765900400000,
-          "current": false
+          "current": false,
+          "findingCount": 1
         }
       },
       {
@@ -83,10 +75,7 @@
         "waitsFor": [],
         "protectedPaths": {
           "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "total": 1,
-          "paths": [
-            ".github/workflows/build.yml"
-          ]
+          "total": 1
         }
       }
     ],

@@ -2975,7 +2975,7 @@
         "baseSha",
         "verdict",
         "summary",
-        "findings",
+        "findingCount",
         "checkedAtMs",
         "current"
       ],
@@ -2993,6 +2993,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "findingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
         },
         "findings": {
           "type": "array",
@@ -3060,6 +3065,7 @@
             "not-permitted",
             "no-merge-identity",
             "protected-paths",
+            "too-many-protected-paths",
             "pull-closed"
           ],
           "type": "string"
@@ -3074,7 +3080,7 @@
         },
         "protectedPaths": {
           "type": "object",
-          "required": ["digest", "total", "paths"],
+          "required": ["digest", "total"],
           "properties": {
             "digest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"

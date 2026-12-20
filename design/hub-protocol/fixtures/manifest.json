@@ -1760,7 +1760,13 @@
   "path": "accepted/merge-status.json",
   "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
   "expect": "accept",
-  "description": "A switch that waits, beside one that ended and one protected change"
+  "description": "A batch: a switch that waits, one that ended and one protected change, with counts in place of lists"
+},
+{
+  "path": "accepted/merge-status-single.json",
+  "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+  "expect": "accept",
+  "description": "One pull request, with its findings and protected paths in full"
 },
 {
   "path": "accepted/merge-check-order.json",

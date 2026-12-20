@@ -91,9 +91,11 @@ export const viewerPart3 = {
       baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
       verdict: Type.Ref("common.schema.json#/$defs/mergeCheckVerdict"),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
-      findings: Type.Array(
-        Type.Ref("common.schema.json#/$defs/mergeCheckFinding"),
-        { maxItems: 20 },
+      findingCount: Type.Integer({ minimum: 0, maximum: 20 }),
+      findings: Type.Optional(
+        Type.Array(Type.Ref("common.schema.json#/$defs/mergeCheckFinding"), {
+          maxItems: 20,
+        }),
       ),
       checkedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
       current: Type.Boolean(),
@@ -119,6 +121,7 @@ export const viewerPart3 = {
             "not-permitted",
             "no-merge-identity",
             "protected-paths",
+            "too-many-protected-paths",
             "pull-closed",
           ],
           { type: "string" },
@@ -133,10 +136,12 @@ export const viewerPart3 = {
           {
             digest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
             total: Type.Integer({ minimum: 1, maximum: 100000 }),
-            paths: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-              minItems: 1,
-              maxItems: 50,
-            }),
+            paths: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+                minItems: 1,
+                maxItems: 50,
+              }),
+            ),
           },
           { additionalProperties: false },
         ),

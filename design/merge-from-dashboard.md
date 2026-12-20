@@ -1,11 +1,10 @@
 # Merging from the dashboard
 
 A person presses **Merge** in the hosted Hub's dashboard, and a trusted host
-merges that pull request at exactly the commit the person saw. This page
-designs the feature. Nothing here is built: the messages are in the protocol
+merges that pull request at exactly the commit the person saw. Nothing
+here is built: the protocol has the messages
 ([`OP-VIEW-16` to `OP-VIEW-18`](hub-protocol/catalog-identity-and-sources.md),
-[`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md)) and no route serves
-them yet.
+[`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md)) and no route serves them.
 
 ## What problem it solves
 
@@ -29,49 +28,46 @@ approvals given, no conflict, not a draft, no [hold](../GLOSSARY.md), stop or
 human gate. The three controls record the same thing, a
 [merge wish](../GLOSSARY.md#merge-wish), with a different `mode`.
 
-At 1280 px, a ready row, its confirmation, and a row that waits:
+The [Relay prototype](prototypes/relay-dashboard/README.md#try-a-merge) shows
+the layout and behaviour; its words and these agree. At 1280 px, a ready pull
+request, its confirmation, and one that waits:
 
 ```text
- #412  Cache the price lookup                      Ready       [ Merge ]
-       a1b2c3d into main · checked 4 min ago       Merge when ready ( off )
-
- ┌ Merge #412 into main? ───────────────────────────────┐
- │ Cache the price lookup · commit a1b2c3d · 6 files    │
- │ Merge check passed          [ Cancel ]  [ Merge ]    │
+ #201  Migrate permissions                       Ready
+       b3af109 into main · Merge check passed.                  [ Merge ]
+ ┌ Merge? ──────────────────────────────────────────────┐
+ │ Migrate permissions · b3af109 into main · 4 files    │
+ │                             [ Cancel ]  [ Merge ]    │
  └──────────────────────────────────────────────────────┘
-
- #415  Retry the export                            Waiting
-       d4e5f6a into main                           Merge when ready ( on )
-       Waits for: checks to finish · #412 to merge first
-       Switched on by octocat, 14:05 · until 27 Dec    [ Switch off ]
+ #203  Retry the export                          Auto-merge on
+       d4e5f6a into main             Merge when ready ( on )
+       Switched on by octocat, 14:05, until 27 Dec.
+       Waiting for checks to finish and #201 to merge first.
 ```
 
 At 390 px, buttons that merge are replaced (see [§ What only the owner can
 decide](#what-only-the-owner-can-decide)); stopping a merge always works:
 
 ```text
- #415 Retry the export
- Waiting · d4e5f6a into main
- Merges when ready: on
- octocat, 14:05 · until 27 Dec
- Waits for
- · checks to finish
- · #412 to merge first
- [ Switch off ]   [ Stop ]
- Merge from a computer
+ #203 Retry the export
+ Auto-merge on · d4e5f6a into main
+ Switched on by octocat, 14:05, until 27 Dec.
+ Waiting for checks to finish and #201 …
+ Merge when ready ( on )   [ Stop ]
+ Use a computer to merge.
 ```
 
 **Words for each stage:**
 
 | Stage | What the row says |
 | --- | --- |
-| `waiting` | "Merges when ready. Waits for: …" |
-| `checking` | "Checking a1b2c3d before the merge" · **Cancel** |
-| `sending` | "About to merge a1b2c3d" · **Cancel** |
+| `waiting` | "Auto-merge on. Waiting for …"; for a single press "In line. Waiting for …" · **Cancel merge** |
+| `checking` | "An agent is checking b3af109. If it passes, it merges automatically." · **Cancel check** |
+| `sending` | "About to merge b3af109." · **Cancel merge** |
 | `verifying` | "The merge may have been sent. Checking GitHub." No button |
 | `needs-person` | "GitHub's answer does not match what Jig sent. Merging is paused for this repository." · link to the pull request |
-| `merged` | "Merged as 9f8e7d6, asked by octocat" |
-| `ended` | "Not merged: …" with the reason below, and the buttons on offer now |
+| `merged` | "Merged. GitHub confirmed 9f8e7d6. Requested by octocat." |
+| `ended` | "Nothing merged." with the reason below, and the controls on offer now |
 
 **Waiting reasons**, in the order shown:
 
@@ -91,20 +87,21 @@ decide](#what-only-the-owner-can-decide)); stopping a merge always works:
 
 | Code | Words |
 | --- | --- |
-| `stale-revision` | "This pull request changed. Look again." The page reads again first and, when title, commit, base and button are unchanged, resends without asking |
+| `stale-revision` | "This pull request changed. Look again." The page reads again first and, when title, commit, base and button are unchanged, sends a new request with a new key without asking |
 | `effect-forbidden` | "This repository does not allow that merge from here." |
 | `exclusivity-held` | "octocat already asked to merge this." |
 | `already-consumed` (on Cancel) | "Too late to cancel: the merge was sent." |
 | `work-stopped` | "This work is stopped. Lift the stop first." |
 | `outside-scope`, `grant-stale` | "You can no longer merge here." |
-| any other | "The Hub could not take this. Nothing was merged." · **Try again** (same key) |
+| any other | "The Hub could not take this. Nothing was merged." · **Try again**. With no answer at all: "Checking whether the Hub got this", and the same request again with the same key |
 
 ## When "Merge when ready" ends
 
-It keeps going when the new head is Jig's own. The proof is the Hub's record:
-the head equals the one a reserved `git.push` for this pull request said it
-would create. The commit's author proves nothing, so "Update branch" pressed
-by a person counts as someone else's push.
+It keeps going when the new head is Jig's own. The proof is the Hub's record: a
+`git.push` for this pull request that was consumed, named this head and is
+settled as applied. A push only reserved or abandoned proves nothing, nor does
+the commit's author, so "Update branch" pressed by a person is someone else's
+push. While Jig's push is unsettled the switch waits (`jig-working`).
 
 It ends, with the reason shown and nothing merged, when:
 
@@ -130,8 +127,10 @@ together, so no merge can slip between them.
 exclusions: the repository's `protected_paths`, and always `.github/**`,
 `.config/**` and `CODEOWNERS`. There the switch is unavailable. The button
 stays, with a second look: the confirmation lists the paths and asks "I have
-read these changes", and the request repeats the list's digest. An incomplete
-file list is missing evidence, so nothing merges.
+read these files", and the request repeats the list's digest. With more than 50
+such paths the page cannot show them all: no button, and "Too many protected
+files to show here. Merge at GitHub." An incomplete file list is missing
+evidence, so nothing merges.
 
 ## The request, and where the wish lives
 
@@ -139,7 +138,11 @@ file list is missing evidence, so nothing merges.
 | --- | --- | --- |
 | `merge.wish` | pull request, mode, the head, base and evidence revision shown, an idempotency key | `request.recorded` |
 | `merge.withdraw` | the wish, an idempotency key; no revision, so it never goes stale | `request.recorded` |
-| `merge.show` | up to 50 items | button, switch, reasons, wish and last check for each |
+| `merge.show` | up to 50 items | button, switch, reasons, wish and last check for each; findings and protected paths in full for a single item |
+
+The page asks `merge.show` again after each feed answer, at most 30 seconds
+apart, for rows on screen with a live wish, and after its own commands. A stage
+can change while the pull request does not.
 
 The wish is one row per pull request in the Hub's work partition, at most one
 live. It is an instruction, not a permission: every merge still needs its own effect.
@@ -226,11 +229,15 @@ the forge login too, never the sign-in name, which is often an email address.
 
 ## That a person is there
 
-The first version asks for three things: the person's own dashboard session,
-the `Origin` and cross-site request checks every command has, and a
-confirmation with the title and short commit. This stops other sites, stale
-pages and tokens. It does not stop a program on the same account that can read
-the session, so a worker must not be able to; the build proves that.
+The first version asks for the person's own dashboard session, the `Origin` and
+cross-site request checks every command has, and a confirmation with the title
+and short commit. That stops other sites, stale pages and tokens. It does not
+prove a person is at the device, so a program that can use the session could
+merge. Hence one condition: the Hub takes no wish until every host that runs
+agents has shown that an agent can neither read the session nor reach the
+dashboard as that person. What remains is a program the person runs outside
+Jig, which can already use their forge login
+([ADR-0023 v1.1](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
 
 A device unlock ([#3574](https://github.com/jig-harness/jig/issues/3574)) plugs
 in at the confirmation, as a new optional field of `merge.wish`: a passkey
@@ -248,13 +255,12 @@ Unlocking the browser's stored key alone proves nothing to the Hub.
 
 ## Build order
 
-`work.merge` and the forge login; the wish and its three commands; sending and
-the re-read, one at a time per base branch; **Merge** in the dashboard; the
-merge check and **Check and merge**; **Merge when ready** and its endings.
-
-Three steps widen closed lists that running hosts and pages check strictly, so
-each ships to its reader first: `work.merge` in `viewerCapability`,
-`merge.check` and `merge.send` as offered work, the verdict on `work.result`.
+`work.merge` and the forge login; the wish and its three commands; sending, the
+re-read and the isolation proof; **Merge** in the dashboard; the merge check
+and **Check and merge**; **Merge when ready** and its endings; one at a time per
+base branch (until then, one per repository).
+The new capability, offered work and verdict widen closed lists that running
+hosts and pages check strictly, so each ships to its reader first.
 
 ## Left out
 

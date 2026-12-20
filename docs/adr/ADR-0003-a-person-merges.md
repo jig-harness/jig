@@ -142,5 +142,5 @@ person asks for the merge in the hosted Hub's dashboard
 ADR-0030's classes and its exclusions from delegated merging are unchanged. A
 pull request that touches an excluded path can be merged this way only by a
 single press after the person has been shown those paths.
-[ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)'s rule against
-merging on a phone still applies.
+[ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md) is amended for the
+write route this needs; its rule against merging on a phone still applies.

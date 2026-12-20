@@ -1,11 +1,11 @@
 ---
 title: "ADR-0023: Browser actions use the person's credential and a local unlock"
 type: adr
-status: approved
+status: amended
 description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge on a phone, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-17
+version: "1.1"
+last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -247,3 +247,28 @@ that no plaintext token is stored while the unlock is on. Review checks
 that the page writes only through the existing request writers and its one
 module per system, and that the host receives no act. The nested dashboard
 instructions link this record when those parts are introduced.
+
+## Amendments
+
+### 2026-12-20 — the hosted Hub's dashboard may ask the Hub to merge (v1.1)
+
+Touches the Decision and Alternatives sections. This record keeps every act on
+the path from the person's browser to the forge, because a host that accepted
+the page's acts would let any process running as the person press them. For one
+act, a merge from the hosted Hub's dashboard, the Hub now takes the request and
+a trusted host carries it out
+([ADR-0003 v1.4](ADR-0003-a-person-merges.md),
+[design](../../design/merge-from-dashboard.md)).
+
+- **What protects the route.** The person's dashboard session, the origin and
+  cross-site request checks, a confirmation of the exact commit, and a
+  capability granted for merging. None of them proves that a person is at the
+  device.
+- **The risk above, and its condition.** The route stays off until every host
+  that runs agents has shown that an agent there can neither read the person's
+  session nor reach the dashboard as that person. What remains is a program the
+  person runs under their own account outside Jig. Such a program can already
+  use that person's forge login, so the route gives it no new power.
+- **What is unchanged.** No merge on a phone. Every other act keeps its path
+  and the exception to ADR-0021, since no attested proof enables this route. A
+  passkey answer the Hub itself verifies may be added later.

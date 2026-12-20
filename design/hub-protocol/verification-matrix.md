@@ -98,7 +98,7 @@ and model-check the following cross-operation invariants before cutover:
 
 ---
 
-## 3. Operation-by-operation verification matrix (100 operations)
+## 3. Operation-by-operation verification matrix
 
 ### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-14`)
 
