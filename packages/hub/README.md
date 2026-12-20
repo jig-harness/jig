@@ -599,7 +599,9 @@ Use the default `"identity": "app"` with a separate private `merge.tokenFile`
 holding a refreshed GitHub App installation token. Give the App permission to
 read branch protection and write merges. Configure a protected base branch
 with administrator enforcement and no bypass allowances. The publisher
-requires the branch protection and ruleset reads to prove that guard.
+requires readable branch protection and an empty list of repository and
+inherited rulesets to prove that guard. An unreadable or unsupported branch
+policy leaves the wish waiting.
 
 For one dispatcher and one person with `work.merge`, the owner may set
 `"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
@@ -607,9 +609,16 @@ publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to
 report the exact comparison as `CLEAN` before a send.
 
+GitHub's write pins the head. The publisher checks the base just before the
+write and checks both parents on read-back. If the base moves between the read
+and the write, read-back can detect it after the merge.
+
 An unanswered send stays in Verifying. The publisher reads the pull request
 and its merge commit to settle it. A contradictory result keeps the repository
-paused for a person.
+paused for a person. After checking the result on GitHub, a Hub administrator
+can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+--merge-contradiction --checked "what GitHub showed"`. This records the
+acknowledgment and never authorizes another send for that wish.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with

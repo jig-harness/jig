@@ -44,18 +44,19 @@ export async function createHubIdentity({
     viewers,
     repositoryOf,
   );
+  const mergeOptions: MergeOptions = {
+    repositories: merge?.repositories ?? [],
+    readiness: ({ repoId }, nowMs, epoch, db) => ({
+      identityReady: availablePublisher(repoId, nowMs, epoch, db),
+    }),
+    isolatedHost: (host, nowMs, epoch, db) =>
+      proofOf(db, host, nowMs, epoch) !== undefined,
+    ...merge,
+  };
   const merges: Readonly<Record<string, HubHandler>> = mergeHandlers(
     context,
     viewers,
-    {
-      repositories: merge?.repositories ?? [],
-      readiness: ({ repoId }, nowMs, epoch, db) => ({
-        identityReady: availablePublisher(repoId, nowMs, epoch, db),
-      }),
-      isolatedHost: (host, nowMs, epoch, db) =>
-        proofOf(db, host, nowMs, epoch) !== undefined,
-      ...merge,
-    },
+    mergeOptions,
   );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
@@ -65,7 +66,7 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
-        "merge.send": mergePublisherHandler(context, merge?.repositories ?? []),
+        "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
       },
       auth: { ...auth, ...controls, ...merges },

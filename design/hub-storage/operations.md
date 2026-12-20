@@ -110,7 +110,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-EFF-07` | `grant.propagate` | S | Grant revision and destination progress | Directory closure or approval → local revision and leases → directory confirmation |
 | `OP-EFF-08` | `effect.abandon` | K | Still reserved | Work abandon and free provisional locks only |
 | `OP-EFF-09` | `effect.escalate` | K | Unresolved invocation and cause | Work escalation and operator event, preserve locks |
-| `OP-EFF-10` | `merge.send` | K | Work wish, readiness and host/viewer grants | Reserve, consume once, and settle the wish with repository exclusivity |
+| `OP-EFF-10` | `merge.send` | A | Work wish, readiness and host/viewer grants | Reserve, consume once, and settle the wish with repository exclusivity |
 | `OP-EXT-01` | `chat.slack.notify` | K | Occurrence and destination | Work pending delivery and deduplicated outcome |
 | `OP-EXT-02` | `chat.slack.action` | K | Verified interaction and authority | Work trigger event and checked request or pending comment |
 | `OP-EXT-03` | `outbound.webhook.deliver` | K | Source revision and receiver horizon | Source event with pending delivery, preserve first send and receipt |

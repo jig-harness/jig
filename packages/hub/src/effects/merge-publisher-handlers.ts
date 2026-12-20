@@ -1,13 +1,13 @@
 import { isPublisherMergeRequest } from "@jig/protocol/contract";
-import type { IdentityContext } from "../identity/context.ts";
+import { type IdentityContext, secretHash } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
 import { isRefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
-import type { MergeRepository } from "../storage/merge-pulls.ts";
+import type { MergeOptions } from "../work/merge-handlers.ts";
 
 export function mergePublisherHandler(
   context: IdentityContext,
-  repositories: readonly MergeRepository[],
+  options: MergeOptions,
 ): HubHandler {
   return async ({ principal, message }) => {
     if (principal.kind !== "host" || principal.audience !== "host")
@@ -15,11 +15,25 @@ export function mergePublisherHandler(
     if (!isPublisherMergeRequest(message))
       throw new RequestRefusal("invalid-request");
     const { hub, now, random } = context;
+
     const owner = hub.findCredential(principal.credentialId);
     if (!owner?.live || owner.enrollment.role !== "dispatcher")
       throw new RequestRefusal("outside-scope");
     const { enrollment } = owner;
-    const result = await hub.publisherMerge(message.payload, {
+    const requested = message.payload;
+    const payload =
+      requested.step === "poll"
+        ? {
+            ...requested,
+            isolated:
+              requested.isolated &&
+              requested.dashboardOrigin === context.dashboardOrigin &&
+              !!context.frontSecret &&
+              requested.frontSecretDigest ===
+                `sha256:${secretHash(context.frontSecret)}`,
+          }
+        : requested;
+    const result = await hub.publisherMerge(payload, {
       caller: {
         hostId: enrollment.hostId,
         generation: enrollment.generation,
@@ -29,7 +43,7 @@ export function mergePublisherHandler(
         nowMs: now(),
         repositories: enrollment.scope.repositories,
       },
-      repositories,
+      ...options,
       random: () => random(16).toString("hex"),
     });
     if (!result.ok)

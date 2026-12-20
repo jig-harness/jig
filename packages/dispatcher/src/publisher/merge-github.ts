@@ -67,13 +67,16 @@ function githubRequest(options: Github) {
     url: string,
     method = "GET",
     data?: object,
+    cancellation?: AbortSignal,
   ): Promise<Answer> => {
     try {
       const response = await (options.fetch ?? fetch)(url, {
         method,
         redirect: "error",
         keepalive: false,
-        signal: AbortSignal.timeout(10_000),
+        signal: cancellation
+          ? AbortSignal.any([cancellation, AbortSignal.timeout(10_000)])
+          : AbortSignal.timeout(10_000),
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${options.token()}`,
@@ -102,7 +105,15 @@ function nodes(value: unknown): readonly unknown[] | undefined {
     : undefined;
 }
 
-function cleanPull(body: unknown, target: Target) {
+const mergeStateAllowed = (state: unknown, identity: Github["identity"]) =>
+  state === "CLEAN" ||
+  (identity === "app" && (state === "UNSTABLE" || state === "HAS_HOOKS"));
+
+function cleanPull(
+  body: unknown,
+  target: Target,
+  identity: Github["identity"],
+) {
   const envelope = record(body);
   if (envelope.errors !== undefined) return undefined;
   const repo = record(record(envelope.data).repository);
@@ -118,7 +129,7 @@ function cleanPull(body: unknown, target: Target) {
     pull.state !== "OPEN" ||
     pull.isDraft !== false ||
     pull.mergeable !== "MERGEABLE" ||
-    pull.mergeStateStatus !== "CLEAN" ||
+    !mergeStateAllowed(pull.mergeStateStatus, identity) ||
     pull.headRefOid !== target.headSha ||
     pull.baseRefName !== target.baseRef ||
     record(base.target).oid !== target.baseSha
@@ -127,8 +138,12 @@ function cleanPull(body: unknown, target: Target) {
   return { pull, policy: repo.policy };
 }
 
-function readyEvidence(value: unknown, target: Target): string | undefined {
-  const response = cleanPull(value, target);
+function readyEvidence(
+  value: unknown,
+  target: Target,
+  identity: Github["identity"],
+): string | undefined {
+  const response = cleanPull(value, target, identity);
   if (!response) return undefined;
   const { pull, policy } = response;
   const head = record(record(pull.headRef).target);
@@ -164,16 +179,23 @@ async function branchGuard(
   request: ReturnType<typeof githubRequest>,
   repo: string,
   branch: string,
+  signal?: AbortSignal,
 ) {
   // A missing rule or an unreadable bypass list does not establish a guard.
   const protection = await request(
     `${repo}/branches/${branchPath(branch)}/protection`,
+    "GET",
+    undefined,
+    signal,
   );
   if (protection.status !== 200) return false;
   const policy = record(protection.body);
   const reviews = record(policy.required_pull_request_reviews);
   const rulesets = await request(
     `${repo}/rulesets?includes_parents=true&per_page=100`,
+    "GET",
+    undefined,
+    signal,
   );
   return (
     record(policy.enforce_admins).enabled === true &&
@@ -188,9 +210,13 @@ async function appGuards(
   options: Github,
   request: ReturnType<typeof githubRequest>,
   target: Target,
+  signal?: AbortSignal,
 ) {
   const installation = await request(
     `${options.api}/installation/repositories?per_page=100`,
+    "GET",
+    undefined,
+    signal,
   );
   if (installation.status !== 200) return false;
   const { repositories, total_count: total } = record(installation.body);
@@ -204,6 +230,7 @@ async function appGuards(
       request,
       `${options.api}/repos/${target.repo}`,
       target.baseRef,
+      signal,
     ))
   );
 }
@@ -217,49 +244,75 @@ export function mergeGithub(options: Github) {
   const pullOf = (target: Target) =>
     `${repoOf(target)}/pulls/${target.prNumber}`;
   return {
-    async inspect(target: Target): Promise<Inspection> {
+    async inspect(target: Target, signal?: AbortSignal): Promise<Inspection> {
       const repo = repoOf(target);
       const access = await request(
         `${repo}/collaborators/${encodeURIComponent(target.forgeLogin)}/permission`,
+        "GET",
+        undefined,
+        signal,
       );
       if (access.status !== 200) return { kind: "waiting" };
+      const permission = record(access.body).permission;
       if (
-        !["write", "maintain", "admin"].includes(
-          String(record(access.body).permission),
-        )
+        permission === "read" ||
+        permission === "triage" ||
+        permission === "none"
       )
         return { kind: "access-ended" };
+      if (!["write", "maintain", "admin"].includes(String(permission)))
+        return { kind: "waiting" };
       if (
         options.identity === "app" &&
-        !(await appGuards(options, request, target))
+        !(await appGuards(options, request, target, signal))
       )
         return { kind: "waiting" };
       const [owner, name] = target.repo.split("/");
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
         : `${options.api}/graphql`;
-      const answer = await request(graphql, "POST", {
-        query: PULL_READINESS_QUERY,
-        variables: { owner, name, number: target.prNumber },
-      });
+      const answer = await request(
+        graphql,
+        "POST",
+        {
+          query: PULL_READINESS_QUERY,
+          variables: { owner, name, number: target.prNumber },
+        },
+        signal,
+      );
       const evidence =
-        answer.status === 200 ? readyEvidence(answer.body, target) : undefined;
+        answer.status === 200
+          ? readyEvidence(answer.body, target, options.identity)
+          : undefined;
       return evidence ? { kind: "ready", evidence } : { kind: "waiting" };
     },
 
-    async send(target: Target): Promise<Settlement | undefined> {
-      const sent = await request(`${pullOf(target)}/merge`, "PUT", {
-        sha: target.headSha,
-        merge_method: "merge",
-        commit_title: `Merge pull request #${target.prNumber}`,
-        commit_message: trailer(target),
-      });
+    async send(
+      target: Target,
+      signal?: AbortSignal,
+    ): Promise<Settlement | undefined> {
+      const sent = await request(
+        `${pullOf(target)}/merge`,
+        "PUT",
+        {
+          sha: target.headSha,
+          merge_method: "merge",
+          commit_title: `Merge pull request #${target.prNumber}`,
+          commit_message: trailer(target),
+        },
+        signal,
+      );
       // These explicit merge rejections mean GitHub did not apply this send.
-      return [405, 409].includes(sent.status) ? { kind: "refused" } : undefined;
+      return [403, 404, 405, 409, 422].includes(sent.status)
+        ? { kind: "refused" }
+        : undefined;
     },
 
-    async observe(target: Target): Promise<Settlement | undefined> {
-      const read = await request(pullOf(target));
+    async observe(
+      target: Target,
+      signal?: AbortSignal,
+    ): Promise<Settlement | undefined> {
+      const read = await request(pullOf(target), "GET", undefined, signal);
       if (read.status !== 200) return undefined;
       const pull = record(read.body);
       if (pull.merged !== true) return undefined;
@@ -280,7 +333,8 @@ export function mergeGithub(options: Github) {
       const message = record(body.commit).message;
       const parents = body.parents;
       return typeof message === "string" &&
-        message.trimEnd().endsWith(trailer(target)) &&
+        message.trimEnd().split(/\r?\n/).slice(-2).join("\n") ===
+          trailer(target) &&
         Array.isArray(parents) &&
         parents.length === 2 &&
         record(parents[0]).sha === target.baseSha &&

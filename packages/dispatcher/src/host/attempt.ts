@@ -120,6 +120,7 @@ export interface HostPorts {
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** The agent's sign-in, for the harness alone. */
+  readonly mergePrivatePaths?: readonly string[];
   readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;

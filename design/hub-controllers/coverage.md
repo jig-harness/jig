@@ -142,6 +142,7 @@ How to read the columns:
 | `OP-EFF-07` | `grant.propagate` | 1 | internal | cutover | `internal hub-internal internal` | hub | A6 | S | n/a | lean: hub-admission | owed |
 | `OP-EFF-08` | `effect.abandon` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/abandon` | hub | M3 | K | `effect-abandon-cannot-clear-consumed` | lean: hub-admission | owed |
 | `OP-EFF-09` | `effect.escalate` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/escalate` | hub | M3 | K | `effect-escalate-keeps-uncertain-lock` | lean: hub-admission | owed |
+| `OP-EFF-10` | `merge.send` | 1 | hub | deferred | `host client-to-hub POST /v1/merge/send` | hub | E8 | A | n/a | deferred | deferred |
 | `OP-EXT-01` | `chat.slack.notify` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub / dispatcher | M6 | K | n/a | owed | owed |
 | `OP-EXT-02` | `chat.slack.action` | 1 | outbound | cutover | `outbound source-to-hub outbound` | hub | M6 | K | n/a | owed | owed |
 | `OP-EXT-03` | `outbound.webhook.deliver` | 1 | outbound | deferred | `outbound hub-to-source outbound` | hub | E1 | K | n/a | deferred | deferred |

@@ -2553,6 +2553,7 @@ pull_requests:
     - dependabot[bot]
   merge:                                 # opt in on the default branch after provisioning the merge App
     mode: merge                          # or shadow: record what it would merge, merge nothing
+    check: always                        # require a Jig check before a dashboard send
     identity:
       app_id: 12345
       installation_id: 67890

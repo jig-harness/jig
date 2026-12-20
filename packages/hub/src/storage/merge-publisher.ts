@@ -55,6 +55,7 @@ interface MergePublisherHost extends CheckedHost {
 interface Context {
   readonly caller: MergePublisherHost;
   readonly repositories: readonly MergeRepository[];
+  readonly readiness?: MergeDecisionScope["readiness"];
   readonly epoch: number;
   readonly random: () => string;
 }
@@ -133,8 +134,9 @@ function liveEvidence(
     epoch,
     nowMs: caller.nowMs,
     computer: true,
-    readiness: ({ repoId }, nowMs, activeEpoch, tx) => ({
-      identityReady: availablePublisher(repoId, nowMs, activeEpoch, tx),
+    readiness: (target, nowMs, activeEpoch, tx) => ({
+      ...context.readiness?.(target, nowMs, activeEpoch, tx),
+      identityReady: availablePublisher(target.repoId, nowMs, activeEpoch, tx),
     }),
     isolatedHost: (host, nowMs, activeEpoch, tx) =>
       proofOf(tx, host, nowMs, activeEpoch) !== undefined,
@@ -171,13 +173,23 @@ function endAccess(
   return { ...changed, payload: { step: "settled" } };
 }
 
-function candidates(db: Queries, repositories: readonly string[]) {
+function candidates(
+  db: Queries,
+  repositories: readonly string[],
+  nowMs: number,
+  epoch: number,
+) {
   return db.all<{ body: string }>(sql`SELECT body FROM merge_wish WHERE p='work'
     AND json_extract(body,'$.repoId') IN (SELECT value FROM json_each(${canonicalJson(repositories)}))
-    AND json_extract(body,'$.wish.stage') IN ('waiting','sending','verifying','needs-person')
+    AND ((json_extract(body,'$.wish.stage')='verifying' OR
+      (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
+      OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
+        AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
+        AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
+        AND COALESCE(CAST(json_extract(body,'$.send.retryAfter') AS INTEGER),0)<=${nowMs}))
     ORDER BY CASE json_extract(body,'$.wish.stage') WHEN 'verifying' THEN 0 ELSE 1 END,
       CASE json_extract(body,'$.wish.mode') WHEN 'when-ready' THEN 1 ELSE 0 END,
-      json_extract(body,'$.wish.askedAtMs'), pull_id`);
+      json_extract(body,'$.wish.askedAtMs'), pull_id LIMIT 50`);
 }
 
 function flightIn(
@@ -186,16 +198,17 @@ function flightIn(
   nowMs: number,
   epoch: number,
 ) {
-  return candidates(db, [record.repoId]).some((row) => {
-    const other = readMergeWishRow(row);
-    if (!other || other.pullId === record.pullId) return false;
-    const { stage } = currentMergeWish(other, epoch, nowMs);
-    return (
-      stage === "verifying" ||
-      stage === "needs-person" ||
-      (stage === "sending" && (other.send?.until ?? 0) > nowMs)
-    );
-  });
+  return (
+    db.all(sql`SELECT 1 FROM merge_wish WHERE p='work' AND pull_id<>${record.pullId}
+    AND json_extract(body,'$.repoId')=${record.repoId}
+    AND ((json_extract(body,'$.wish.stage')='verifying' OR
+      (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
+      OR (json_extract(body,'$.wish.stage')='sending'
+        AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
+        AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
+        AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs})) LIMIT 1`)
+      .length > 0
+  );
 }
 
 function poll(
@@ -217,10 +230,13 @@ function poll(
   );
   const proof = proofOf(db, caller, nowMs, epoch);
   const enabled = !!proof && publisherReady(db, proof, nowMs);
-  const available = allowed.filter((repo) => repo !== request.skipRepository);
-  for (const row of candidates(db, available)) {
+  const available = request.forRepository
+    ? allowed.filter((repo) => repo === request.forRepository)
+    : allowed;
+  const flights = new Map<string, boolean>();
+  for (const row of candidates(db, available, nowMs, epoch)) {
     const record = readMergeWishRow(row);
-    const offer = record && offerWish(db, record, context, enabled);
+    const offer = record && offerWish(db, record, context, enabled, flights);
     if (offer) return recorded ? { ...offer, changed: true } : offer;
   }
   return recorded ? { ...idle, changed: true } : idle;
@@ -231,13 +247,18 @@ function offerWish(
   record: StoredMergeWish,
   context: Context,
   enabled: boolean,
+  flights: Map<string, boolean>,
 ): Offered | undefined {
   const { caller, epoch, repositories } = context;
   const { hostId, nowMs } = caller;
   const target = wireTarget(record, repositories);
   if (!target) return undefined;
   const { stage } = currentMergeWish(record, epoch, nowMs);
-  if (stage === "verifying" && record.send?.hostId === hostId)
+  if (
+    (stage === "verifying" || stage === "needs-person") &&
+    record.send &&
+    (record.send.hostId === hostId || enabled)
+  )
     return {
       ...unchanged,
       payload: { step: "verify", reservation: record.send.reservation, target },
@@ -245,11 +266,12 @@ function offerWish(
   if (stage !== "waiting" && stage !== "sending") return undefined;
   const access = requester(db, record, nowMs);
   if (!access) return endAccess(db, record, nowMs);
-  if (
-    enabled &&
-    !flightIn(db, record, nowMs, epoch) &&
-    liveEvidence(db, record, context, access)
-  )
+  if (!enabled || (stage === "sending" && (record.send?.until ?? 0) > nowMs))
+    return undefined;
+  const blocked =
+    flights.get(record.repoId) ?? flightIn(db, record, nowMs, epoch);
+  flights.set(record.repoId, blocked);
+  if (!blocked && liveEvidence(db, record, context, access))
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;
 }
@@ -274,6 +296,13 @@ function decideSend(
   const access = requester(db, stored, nowMs);
   if (!access) return endAccess(db, stored, nowMs);
   if (!publisherReady(db, proof, nowMs)) return refuse("effect-forbidden");
+  if ((stored.send?.retryAfter ?? 0) > nowMs) return refuse("effect-forbidden");
+  if (
+    request.step === "reserve" &&
+    stage === "sending" &&
+    (stored.send?.until ?? 0) > nowMs
+  )
+    return refuse("exclusive-target-conflict");
   const evidence = liveEvidence(db, stored, context, access);
   if (
     !evidence ||
@@ -293,11 +322,13 @@ function decideSend(
     );
   const send = {
     hostId,
+    boot: caller.boot,
     revision: evidence.revision,
     reservation: context.random(),
     evidence: request.evidence,
     until: nowMs + 30_000,
     tries: stored.send?.tries ?? 0,
+    preHandoffMisses: stored.send?.preHandoffMisses ?? 0,
     identity: proof.identity,
   };
   writeMergeWish(db, {
@@ -325,6 +356,7 @@ function consume(
     wish.stage !== "sending" ||
     !send ||
     send.hostId !== caller.hostId ||
+    send.boot !== caller.boot ||
     send.until <= caller.nowMs ||
     request.reservation !== send.reservation ||
     revision !== send.revision ||
@@ -351,16 +383,23 @@ function settle(
   epoch: number,
 ): Result {
   const { wish, send } = stored;
-  if (
-    !send ||
-    send.hostId !== caller.hostId ||
-    send.reservation !== request.reservation
-  )
+  if (!send || send.reservation !== request.reservation)
     return refuse("not-found");
-  if (wish.stage !== "verifying")
+  const { outcome } = request;
+  const original = send.hostId === caller.hostId && send.boot === caller.boot;
+  const proof = proofOf(db, caller, caller.nowMs, epoch);
+  if (
+    !original &&
+    (!proof?.repositories.includes(stored.repoId) ||
+      (outcome.kind !== "merged" && outcome.kind !== "contradicted"))
+  )
+    return refuse("effect-forbidden");
+  if (
+    wish.stage !== "verifying" &&
+    !(wish.stage === "needs-person" && outcome.kind === "merged")
+  )
     return { ...unchanged, payload: { step: "settled" } };
   const time = { settledAtMs: caller.nowMs };
-  const { outcome } = request;
   switch (outcome.kind) {
     case "merged":
       writeMergeWish(db, {
@@ -384,14 +423,24 @@ function settle(
     case "not-sent":
     case "refused": {
       const tries = outcome.kind === "not-sent" ? send.tries - 1 : send.tries;
+      const misses =
+        (send.preHandoffMisses ?? 0) + Number(outcome.kind === "not-sent");
       const retry =
+        misses < 3 &&
         wish.mode === "when-ready" &&
         tries < 3 &&
         stored.epoch === epoch &&
         wish.endsAtMs > caller.nowMs;
       writeMergeWish(db, {
         ...stored,
-        send: { ...send, tries },
+        send: {
+          ...send,
+          tries,
+          preHandoffMisses: misses,
+          ...(outcome.kind === "not-sent"
+            ? { retryAfter: caller.nowMs + 30_000 }
+            : {}),
+        },
         wish: retry
           ? { ...wish, stage: "waiting" }
           : {
@@ -414,6 +463,27 @@ export function mergePublisherOperations(
   now: () => number,
 ) {
   return {
+    acknowledgeMergeContradiction(
+      requestId: string,
+      actor: string,
+      checked: string,
+    ) {
+      return mutate("work", [], (db): Result => {
+        const stored = wishByRequest(db, requestId);
+        if (!stored?.send) return refuse("not-found");
+        if (stored.wish.stage !== "needs-person")
+          return refuse("effect-forbidden");
+        if (stored.send.acknowledged) return unchanged;
+        writeMergeWish(db, {
+          ...stored,
+          send: {
+            ...stored.send,
+            acknowledged: { actor, checked, atMs: now() },
+          },
+        });
+        return changed;
+      });
+    },
     publisherMerge(request: Request, context: Omit<Context, "epoch">) {
       return mutate("work", ["directory"], (db): Result => {
         const caller = decidedNow(context.caller, now);

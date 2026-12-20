@@ -18,7 +18,7 @@ import { pause } from "./lease.ts";
 
 type Effects = Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "mergeTick"
+  "ledger" | "finish" | "refuses" | "over" | "mergeTick" | "mergePrivatePaths"
 >;
 
 /** What the publisher needs to know of a claim. */
@@ -113,7 +113,16 @@ export function hostEffects(
 
   const mergeTick = publisherMergeCycle(config, settings, hub, now);
   return {
-    ...(mergeTick ? { mergeTick } : {}),
+    ...(mergeTick && settings.merge
+      ? {
+          mergeTick,
+          mergePrivatePaths: [
+            settings.merge.browserState,
+            settings.merge.frontSecretFile,
+            settings.merge.tokenFile ?? settings.tokenFile,
+          ],
+        }
+      : {}),
     ledger: { ...ledger, recover },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)

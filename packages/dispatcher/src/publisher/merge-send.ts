@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   isPublisherMergeReply,
   type PublisherMergeReply,
@@ -16,6 +17,7 @@ import {
 
 type Ask = (
   payload: PublisherMergeRequest["payload"],
+  requestSignal?: AbortSignal,
 ) => Promise<PublisherMergeReply["payload"]>;
 type Forge = ReturnType<typeof mergeGithub>;
 
@@ -30,26 +32,12 @@ export function publisherMergeCycle(
   const merge = settings.merge;
   if (!merge) return undefined;
   const tokenFile = merge.tokenFile ?? settings.tokenFile;
-  const forge = mergeGithub({
-    api: settings.forge.api,
-    identity: merge.identity,
-    token: () => {
-      const token = readToken(tokenFile);
-      if (merge.identity === "app" && token === readToken(settings.tokenFile))
-        throw new SettingsProblem(
-          "The merge App must use a separate credential",
-        );
-      return token;
-    },
-  });
   let proofAt = -Infinity;
   let isolated = false;
+  let nextRepository = 0;
+  const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
-    if (now() - proofAt >= 60_000) {
-      isolated = await proveMergeIsolation(config, merge, tokenFile);
-      proofAt = now();
-    }
-    const ask: Ask = async (payload) => {
+    const ask: Ask = async (payload, requestSignal = signal) => {
       const result = await hub.client.signed(
         "/v1/merge/send",
         {
@@ -60,19 +48,45 @@ export function publisherMergeCycle(
         } as PublisherMergeRequest,
         hub.self(),
         isPublisherMergeReply,
-        { signal },
+        { signal: requestSignal },
       );
       return result.payload;
     };
+    const forRepository = repositories[nextRepository];
+    const poll = {
+      step: "poll",
+      identity: merge.identity,
+      dashboardOrigin: merge.dashboardOrigin,
+      repositories,
+      ...(forRepository ? { forRepository } : {}),
+    } as const;
+    nextRepository = (nextRepository + 1) % repositories.length;
+    let token: string;
+    let frontSecretDigest: string;
+    try {
+      token = readToken(tokenFile);
+      frontSecretDigest = `sha256:${createHash("sha256").update(readToken(merge.frontSecretFile)).digest("hex")}`;
+      if (merge.identity === "app" && token === readToken(settings.tokenFile))
+        throw new SettingsProblem(
+          "The merge App must use a separate credential",
+        );
+    } catch (error) {
+      await ask({ ...poll, isolated: false });
+      throw error;
+    }
+    if (now() - proofAt >= 60_000) {
+      isolated = await proveMergeIsolation(config, merge, tokenFile, signal);
+      proofAt = now();
+    }
+    const forge = mergeGithub({
+      api: settings.forge.api,
+      identity: merge.identity,
+      token: () => token,
+    });
     await sendMergeTick(
       forge,
       ask,
-      {
-        step: "poll",
-        identity: merge.identity,
-        repositories: [...new Set(settings.repositories)],
-        isolated,
-      },
+      { ...poll, isolated, frontSecretDigest },
       signal,
     );
   };
@@ -83,8 +97,9 @@ async function observe(
   ask: Ask,
   target: Target,
   reservation: string,
+  signal: AbortSignal,
 ) {
-  const outcome = await forge.observe(target);
+  const outcome = await forge.observe(target, signal);
   if (outcome)
     await ask({
       step: "settle",
@@ -100,16 +115,16 @@ export async function sendMergeTick(
   poll: Extract<PublisherMergeRequest["payload"], { step: "poll" }>,
   signal: AbortSignal,
 ) {
-  let offer = await ask(poll);
+  const attempt = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+  const offer = await ask(poll);
   if (offer.step === "verify") {
-    await observe(forge, ask, offer.target, offer.reservation);
-    if (poll.repositories.length === 1 || signal.aborted) return;
-    offer = await ask({ ...poll, skipRepository: offer.target.repo });
+    await observe(forge, ask, offer.target, offer.reservation, attempt);
+    return;
   }
   if (offer.step !== "prepare" || !poll.isolated || signal.aborted) return;
   const { target } = offer;
   const { requestId } = target;
-  const read = await forge.inspect(target);
+  const read = await forge.inspect(target, attempt);
   if (read.kind === "access-ended") {
     await ask({ step: "access-ended", requestId });
     return;
@@ -130,11 +145,7 @@ export async function sendMergeTick(
     reservation,
     evidence: read.evidence,
   });
-  if (
-    admitted.step !== "admitted" ||
-    admitted.reservation !== reservation ||
-    signal.aborted
-  )
+  if (admitted.step !== "admitted" || admitted.reservation !== reservation)
     return;
   await handoff(
     forge,
@@ -143,7 +154,7 @@ export async function sendMergeTick(
     reservation,
     read.evidence,
     started,
-    signal,
+    attempt,
   );
 }
 
@@ -158,14 +169,19 @@ async function handoff(
 ) {
   const { requestId } = target;
   // This is the last read before the single, head-pinned HTTP handoff.
-  const final = await forge.inspect(target);
+  const final = signal.aborted
+    ? ({ kind: "waiting" } as const)
+    : await forge.inspect(target, signal);
   if (final.kind === "access-ended") {
-    await ask({
-      step: "settle",
-      requestId,
-      reservation,
-      outcome: { kind: "access-ended" },
-    });
+    await ask(
+      {
+        step: "settle",
+        requestId,
+        reservation,
+        outcome: { kind: "access-ended" },
+      },
+      AbortSignal.timeout(2_000),
+    );
     return;
   }
   if (
@@ -174,18 +190,21 @@ async function handoff(
     performance.now() - started > 25_000 ||
     signal.aborted
   ) {
-    await ask({
-      step: "settle",
-      requestId,
-      reservation,
-      outcome: { kind: "not-sent" },
-    });
+    await ask(
+      {
+        step: "settle",
+        requestId,
+        reservation,
+        outcome: { kind: "not-sent" },
+      },
+      AbortSignal.timeout(2_000),
+    );
     return;
   }
-  const outcome = await forge.send(target);
+  const outcome = await forge.send(target, signal);
   if (outcome) {
     await ask({ step: "settle", requestId, reservation, outcome });
     return;
   }
-  await observe(forge, ask, target, reservation);
+  await observe(forge, ask, target, reservation, signal);
 }

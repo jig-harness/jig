@@ -20,6 +20,16 @@ export function effectAdministration({ hub, forge, now }: IdentityContext) {
   }
   return {
     effect,
+    async acknowledgeMergeContradiction(
+      requestId: string,
+      actor: string,
+      checked: string,
+    ) {
+      accepted(
+        await hub.acknowledgeMergeContradiction(requestId, actor, checked),
+      );
+      return { requestId, acknowledged: true };
+    },
     escalatedEffects: () => Promise.all(hub.escalatedEffects().map(effect)),
     async resolveAbsent(decision: AbsentDecision) {
       accepted(

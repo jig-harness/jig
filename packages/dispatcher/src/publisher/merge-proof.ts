@@ -13,6 +13,7 @@ export async function proveMergeIsolation(
   config: HostConfig,
   merge: MergeSettings,
   tokenFile: string,
+  signal: AbortSignal,
 ) {
   try {
     const paths = [merge.browserState, merge.frontSecretFile, tokenFile].map(
@@ -44,7 +45,7 @@ export async function proveMergeIsolation(
         stdin: "ignore",
         stdout: "pipe",
         stderr: "ignore",
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       },
     );
     const output = await new Response(proc.stdout).text();

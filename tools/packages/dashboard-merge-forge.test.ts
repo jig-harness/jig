@@ -123,20 +123,21 @@ test("the dedicated App requires evidence of installation and enforceable branch
 
 test("the HTTP write pins the head and read-back proves the attributed merge commit", async () => {
   let sent: object | undefined;
+  const writes: RequestInit[] = [];
+  let message =
+    "subject\n\nMerge-requested-by: alice-github\nMerge-request-id: wish-1";
   let parents = [{ sha: target.baseSha }, { sha: target.headSha }];
   let status = 200;
   const request = async (url: string, init?: RequestInit) => {
     if (url.endsWith("/merge")) {
-      expect(init?.method).toBe("PUT");
-      expect(init?.redirect).toBe("error");
+      writes.push(init ?? {});
       sent = JSON.parse(String(init?.body));
       return Response.json({ merged: true }, { status });
     }
     if (url.includes("/commits/"))
       return Response.json({
         commit: {
-          message:
-            "subject\n\nMerge-requested-by: alice-github\nMerge-request-id: wish-1",
+          message,
         },
         parents,
       });
@@ -154,6 +155,7 @@ test("the HTTP write pins the head and read-back proves the attributed merge com
     fetch: request as typeof fetch,
   });
   expect(await forge.send(target)).toBeUndefined();
+  expect(writes).toMatchObject([{ method: "PUT", redirect: "error" }]);
   expect(sent).toMatchObject({
     sha: target.headSha,
     merge_method: "merge",
@@ -164,6 +166,8 @@ test("the HTTP write pins the head and read-back proves the attributed merge com
     kind: "merged",
     mergeCommitSha: appCommit,
   });
+  message = `prefix-${message.replace("subject\n\n", "")}`;
+  expect(await forge.observe(target)).toEqual({ kind: "contradicted" });
   parents = [{ sha: appCommit }, { sha: target.headSha }];
   expect(await forge.observe(target)).toEqual({ kind: "contradicted" });
   status = 405;

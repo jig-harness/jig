@@ -237,7 +237,14 @@ export function liveMergeWish(
     ...stored,
     headSha: wish.headSha,
   });
-  return endReason ? { ...wish, stage: "ended" as const, endReason } : wish;
+  const reason =
+    endReason ??
+    (item.baseSha && item.baseSha !== stored.baseSha
+      ? "base-changed"
+      : undefined);
+  return reason
+    ? { ...wish, stage: "ended" as const, endReason: reason }
+    : wish;
 }
 
 export function describeMergePull(

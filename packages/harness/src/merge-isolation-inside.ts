@@ -1,24 +1,10 @@
 // The compiled harness enters the same namespace as a managed agent. The
 // parent supplies its actual namespace so a probe must establish the boundary.
-import { existsSync, readlinkSync } from "node:fs";
-import { connect } from "node:net";
+import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { reachSocket } from "./model-gateway.ts";
+import { isAbsolute, sep } from "node:path";
 
 export const MERGE_ISOLATION_INSIDE = "merge-isolation-inside";
-
-function reachable(address: URL): Promise<boolean> {
-  const host = address.hostname.replace(/^\[|\]$/g, "");
-  const port = Number(address.port || 443);
-  return new Promise((resolve) => {
-    const socket = connect({ host, port, timeout: 1_500 });
-    const finish = (connected: boolean) => {
-      socket.destroy();
-      resolve(connected);
-    };
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
-  });
-}
 
 export function mergeReachable(args: readonly string[]) {
   const [outside, origin, ...paths] = args;
@@ -31,5 +17,35 @@ export function mergeReachable(args: readonly string[]) {
     paths.some(existsSync)
   )
     return true;
-  return reachable(address);
+  return reachSocket(
+    address.hostname.replace(/^\[|\]$/g, ""),
+    Number(address.port || 443),
+  );
+}
+
+// Check the very mount sources the managed harness is about to pass to bwrap.
+function contains(root: string, entry: string) {
+  return (
+    entry === root || entry.startsWith(root.endsWith(sep) ? root : root + sep)
+  );
+}
+
+export function mergeMountExposes(
+  declared: string | undefined,
+  sources: readonly string[],
+): boolean {
+  if (declared === undefined) return false;
+  const paths: unknown = JSON.parse(declared);
+  if (
+    !Array.isArray(paths) ||
+    paths.length !== 3 ||
+    paths.some((path) => typeof path !== "string" || !isAbsolute(path))
+  )
+    return true;
+  const hidden = paths.map((path) => realpathSync(path));
+  return sources
+    .map((source) => realpathSync(source))
+    .some((source) =>
+      hidden.some((path) => contains(source, path) || contains(path, source)),
+    );
 }

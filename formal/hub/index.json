@@ -2235,11 +2235,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "07144d5747fe7cc9210cd8e77e7721b48bb482e626b2b1cff8fcfa4472ebc195",
+      "specSha256": "27772a6afb0e54b328ebb6f270cb38f9d8af1a84d5724b8cf43ab804db9791b9",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The browser grant, protected paths and exact comparison are exercised by the listener tests. The publisher effect model belongs with reserve and consume."
+      "unchangedReason": "This records the route used by the hosted publisher; the wish decision has the same modeled inputs."
     },
     {
       "id": "OP-VIEW-17",
@@ -2247,11 +2247,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "17f5b39c64d9e62e24d9ebd02d3ebd1f78abcc95f18bbe8b92b70c0e458f505b",
+      "specSha256": "72c0cf8a85f876e49ebf4eb851c06738b3f2d21c689f66331b344b54cbfdd7e6",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Withdrawal and recording use the recovered work writer. The publisher effect will add the competing consume transition."
+      "unchangedReason": "This names the new hosted consume route; serialization of the wish and the consume is unchanged."
     },
     {
       "id": "OP-VIEW-18",

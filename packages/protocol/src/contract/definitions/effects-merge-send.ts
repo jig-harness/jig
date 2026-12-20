@@ -39,7 +39,12 @@ export const effectsMergeSend = {
               uniqueItems: true,
             }),
             isolated: Type.Boolean(),
-            skipRepository: Type.Optional(common("repoSlug")),
+            forRepository: Type.Optional(common("repoSlug")),
+            dashboardOrigin: Type.String({
+              pattern: "^https://[^/]+$",
+              maxLength: 255,
+            }),
+            frontSecretDigest: Type.Optional(evidence),
           },
           closed,
         ),

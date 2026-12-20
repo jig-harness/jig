@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { renameSync, rmSync } from "node:fs";
@@ -5,6 +6,8 @@ import { join } from "node:path";
 import { browser as binding } from "../../packages/protocol/src/bindings/browser.ts";
 import { cli } from "../../packages/protocol/src/bindings/cli.ts";
 import { mcp } from "../../packages/protocol/src/bindings/mcp.ts";
+import { mergeGithub } from "../../packages/dispatcher/src/publisher/merge-github.ts";
+import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import { sendMergeTick } from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import type {
   PublisherMergeRequest,
@@ -18,6 +21,7 @@ import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { protectedPathsDigest } from "../../packages/hub/src/work/merge-controls.ts";
 import {
   enrollmentScratch,
+  FRONT_SECRET,
   openHost,
   ORIGIN,
   signedBy,
@@ -73,6 +77,7 @@ async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    wire?: Parameters<typeof readReadiness>;
   } = {},
 ) {
   const {
@@ -84,6 +89,7 @@ async function keep(
     hold,
     draft,
     behind,
+    wire,
   } = options;
   const readiness: PullReadinessFacts = {
     policy: {
@@ -104,6 +110,7 @@ async function keep(
     mergeState: behind ? "BEHIND" : "CLEAN",
     threadsComplete: true,
     reviewedHead: true,
+    ...(wire ? readReadiness(...wire) : {}),
     ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
   };
   await keepPull(
@@ -532,11 +539,17 @@ const publisherPoll: Extract<
 > = {
   step: "poll",
   repositories: ["sample/widgets"],
+  dashboardOrigin: ORIGIN,
+  frontSecretDigest: `sha256:${createHash("sha256").update(FRONT_SECRET).digest("hex")}`,
   identity: "publisher",
   isolated: true,
 };
 
-async function configuredPublisher(scratch: Scratch, hub: TestHub) {
+async function configuredPublisher(
+  scratch: Scratch,
+  hub: TestHub,
+  wire?: Parameters<typeof readReadiness>,
+) {
   const enrollment = await openHost(scratch, hub).join();
   let next = 0;
   const signed = (payload: PublisherMergeRequest["payload"]) =>
@@ -547,7 +560,10 @@ async function configuredPublisher(scratch: Scratch, hub: TestHub) {
       payload,
     })();
   await hub.admin.allowViewer(mergeTerms);
-  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    ...(wire ? { wire } : {}),
+  });
   expect(await signed({ ...publisherPoll, isolated: false })).toMatchObject({
     status: 200,
   });
@@ -677,6 +693,18 @@ for (const lose of ["consume", "send"] as const) {
     expect((await firstControl(hub, headers)).wish?.stage).toBe(
       lose === "send" ? "merged" : "needs-person",
     );
+    if (lose === "consume") {
+      expect(
+        await hub.admin.acknowledgeMergeContradiction(
+          requestId,
+          "operator",
+          "checked the GitHub merge",
+        ),
+      ).toEqual({ requestId, acknowledged: true });
+      expect(await signed(publisherPoll)).toMatchObject({
+        payload: { step: "idle" },
+      });
+    }
   });
 }
 
@@ -940,5 +968,81 @@ test("of two wishes at once one is recorded, and a withdrawal ends it once", asy
   expect((await show(hub, await browser(hub))).items[0]?.wish).toMatchObject({
     stage: "ended",
     endReason: next.status === 200 ? "time-limit" : "withdrawn",
+  });
+});
+
+test("the governed parser and real publisher bind the same forge snapshot", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const connection = {
+    nodes: [],
+    pageInfo: { hasNextPage: false, endCursor: null },
+  };
+  const clean = {
+    number: 7,
+    state: "OPEN",
+    headRefOid: HEAD,
+    baseRefName: "main",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    labels: connection,
+    reviewThreads: { ...connection, totalCount: 0 },
+    baseRef: { target: { oid: BASE } },
+    headRef: { target: { oid: HEAD, statusCheckRollup: null } },
+  };
+  const policy = {
+    oid: BASE,
+    __typename: "Blob",
+    isTruncated: false,
+    text: "pull_requests:\n  merge:\n    check: none\n",
+  };
+  const { headers, signed } = await configuredPublisher(scratch, hub, [
+    clean,
+    policy,
+  ]);
+  const requestId = await newWish(hub, headers, "forge-comparison");
+  let labels = clean.labels as {
+    readonly pageInfo: object;
+    readonly nodes: readonly object[];
+  };
+  let put = 0;
+  const forge = mergeGithub({
+    api: "https://forge.example.test",
+    token: () => "fake",
+    identity: "publisher",
+    fetch: (async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        put++;
+        return Response.json({}, { status: 405 });
+      }
+      if (url.endsWith("/permission"))
+        return Response.json({ permission: "write" });
+      return Response.json({
+        data: {
+          repository: {
+            databaseId: 1001,
+            nameWithOwner: "sample/widgets",
+            policy,
+            pullRequest: { ...clean, labels },
+          },
+        },
+      });
+    }) as typeof fetch,
+  });
+  const ask = async (payload: PublisherMergeRequest["payload"]) =>
+    (await signed(payload)).payload as PublisherMergeReply["payload"];
+  const tick = () =>
+    sendMergeTick(forge, ask, publisherPoll, new AbortController().signal);
+  labels = { ...connection, nodes: [{ name: "requires-attention" }] };
+  await tick();
+  expect(put).toBe(0);
+  expect((await firstControl(hub, headers)).wish?.stage).toBe("waiting");
+  labels = clean.labels;
+  await tick();
+  expect(put).toBe(1);
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    requestId,
+    endReason: "forge-refused",
   });
 });

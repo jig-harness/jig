@@ -19,6 +19,14 @@ export interface StoredMergeWish {
   readonly send?: {
     readonly reservation: string;
     readonly hostId: string;
+    readonly boot?: string;
+    readonly retryAfter?: number;
+    readonly preHandoffMisses?: number;
+    readonly acknowledged?: {
+      readonly actor: string;
+      readonly checked: string;
+      readonly atMs: number;
+    };
     readonly evidence: string;
     readonly revision: number;
     readonly tries: number;

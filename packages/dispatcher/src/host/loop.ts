@@ -1,3 +1,4 @@
+import { SettingsProblem } from "../publisher/settings.ts";
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and carries out one offer at a time. The feed is followed
 // while an attempt runs, because that is how a stop arrives at once.
@@ -119,7 +120,12 @@ export async function runHost(
       await ports.mergeTick?.(ending);
     } catch (error) {
       log("merge-publisher-waiting", {
-        reason: error instanceof HubRefusal ? error.code : "unanswered",
+        reason:
+          error instanceof HubRefusal
+            ? error.code
+            : error instanceof SettingsProblem
+              ? error.message
+              : "unanswered",
       });
     }
   }

@@ -16,6 +16,17 @@ function words(input: Input, field: string, what: string): string {
 }
 
 async function resolve(operations: Administration, input: Input) {
+  if (input.mergeContradiction === true) {
+    if (input.applied !== undefined || input.notApplied === true)
+      throw new InvalidCommand(
+        "A merge contradiction has its own acknowledgment",
+      );
+    return await operations.acknowledgeMergeContradiction(
+      text(input, "reservationId"),
+      text(input, "actor"),
+      words(input, "checked", "the result you verified on GitHub"),
+    );
+  }
   if (input.reservationId === undefined)
     return await operations.escalatedEffects();
   const reservationId = text(input, "reservationId");

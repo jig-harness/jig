@@ -40,7 +40,10 @@ type Effects = (
   hub: ReturnType<typeof hostHub>,
   clock: HostClock,
   hostId: string,
-) => Pick<HostPorts, "ledger" | "finish" | "refuses" | "over" | "mergeTick">;
+) => Pick<
+  HostPorts,
+  "ledger" | "finish" | "refuses" | "over" | "mergeTick" | "mergePrivatePaths"
+>;
 
 /** The name of the agent's sign-in in the unit's environment. */
 const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -66,10 +69,20 @@ export async function follow(
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
+  const hostEffects = effects(hub, clock, state.current().hostId);
   const isOver = await runHost(
     {
-      ...effects(hub, clock, state.current().hostId),
-      signIn,
+      ...hostEffects,
+      signIn: {
+        ...signIn,
+        ...(hostEffects.mergePrivatePaths
+          ? {
+              JIG_MERGE_PRIVATE_PATHS: JSON.stringify(
+                hostEffects.mergePrivatePaths,
+              ),
+            }
+          : {}),
+      },
       config,
       hub,
       slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),

@@ -22,7 +22,10 @@ import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import type { CheckedOut } from "./checkout.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
-import { MERGE_ISOLATION_INSIDE } from "./merge-isolation-inside.ts";
+import {
+  mergeMountExposes,
+  MERGE_ISOLATION_INSIDE,
+} from "./merge-isolation-inside.ts";
 import {
   type Expected,
   GATEWAY,
@@ -312,6 +315,13 @@ function entered(
     ...tops,
     ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
   ];
+  if (
+    mergeMountExposes(
+      env.JIG_MERGE_PRIVATE_PATHS,
+      shown.flatMap(({ from }) => (from ? [from] : [])),
+    )
+  )
+    throw new Error("A managed mount exposes dashboard merge state");
   const expected: Expected = {
     tool: tool.id,
     places: [
