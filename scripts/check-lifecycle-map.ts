@@ -19,16 +19,14 @@ const MAP = "docs/LIFECYCLE.md";
 const HISTORY = ["CHANGELOG.md", "changes", "calibration"];
 const PLANS = ["design/", "ROADMAP.md"];
 
-/** The command lines `jig` registers (`plugin/jig.ts`, `plugin/runtime/verbs.ts`). */
+/** The command lines `jig` registers (`plugin/runtime/verbs.ts`, `packages/harness/src/host-commands.ts`). */
 const JIG_COMMANDS = [
   "jig gc",
+  "jig budget",
   "jig install",
   "jig uninstall",
   "jig upgrade",
   "jig doctor",
-  "jig status",
-  "jig receipts",
-  "jig run",
 ];
 
 export function checkLifecycleMap(root = "."): number {

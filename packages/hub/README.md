@@ -173,7 +173,7 @@ signing key, authentication adapters and operation handlers. Before calling
 it, the supervisor must measure the installed package independently of the
 approved package digest, supply the digest of the verified release manifest,
 read the database schema version and verify the local and external recovery
-checkpoints and quarantine status. Startup compares that evidence before
+checkpoints. Startup compares that evidence before
 binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
 with a running server in `value` on success or a `failure` with `code` and
 `reason`. A bind failure closes every listener opened during that startup.
@@ -186,8 +186,9 @@ See the [adapter trial](../../design/hub-stack/application/README.md#can-the-ser
 and [wire protocol](../../design/hub-protocol/README.md). The host credential
 adapter must use the active enrollment records. Its nonce store must claim
 each nonce atomically and retain it across restarts through the end of the
-accepted time window. Use a separate webhook verifier for source signatures
-over the original bytes.
+accepted time window. Use the separate
+[webhook verifier](#signed-source-intake) for source signatures over the
+original bytes.
 
 The feed listener accepts browser traffic through a trusted front in
 `front` and `both` modes. In `hub` and `both` modes the auth listener
@@ -218,6 +219,144 @@ their service boundaries convert to failure values. The HTTP adapter turns a
 dispatch failure into a coded reply and signs it on the host listener. Supply
 `onDefect` to receive original exceptions for private operator diagnostics.
 Request diagnostics carry the same trace ID as the coded reply.
+
+## Signed source intake
+
+A webhook can arrive twice, late, out of order or forged, and the pull
+request it names may have changed again by then. So the Hub takes no fact
+from a webhook. A verified delivery records only that its item must be read
+again, and work that depends on the item waits until a read of the source
+has confirmed its state.
+
+`@jig/hub/intake` exports the parts. The supervisor connects them to the
+Hub's storage, the [source bindings](src/core/source-bindings/README.md), the
+webhook secrets and a transport that adds the source credentials.
+
+`createBindingScope` tells the parts which repositories and teams this Hub
+serves. Every verification sends several requests to the binding registry. Set
+`reuse` to keep a verified answer for a short time, such as 30 seconds. A
+source that moves to another Hub can then be served that much longer. An
+outage is never kept as an answer.
+
+### Receiving webhooks
+
+`createWebhookVerifier` returns the `webhook` adapter for `startHub`'s `auth`.
+It checks the signature over the exact bytes received, before anything parses
+them. A Linear delivery must also carry a signed `webhookTimestamp` within
+five minutes of the Hub's clock, and no header can stand in for it. To rotate
+a secret without losing a delivery, list the new one beside the old one until
+the source has switched.
+
+`createWebhookHandlers` returns the `github` and `linear` handlers for
+`startHub`'s `handlers.webhooks`. A handler derives the item and the event's
+identity from the signed bytes alone. The delivery ID in the headers is
+unsigned, so it is kept only as a hint for diagnosis. Linear signs a new send
+time when it sends an event again, so the identity leaves that time out. When
+an issue changes teams, the Hub reads it again in the team it left as well. An
+event that names an issue and no team, such as a Linear attachment, is looked
+up among the issues the Hub already keeps. The reply says what happened:
+
+| Reply | Meaning |
+| --- | --- |
+| `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
+| `200 duplicate` | The same event was recorded before. |
+| `200 ignored` | The event names no item whose facts the Hub keeps. |
+| `400` | The bytes are signed but do not have the shape the source sends. |
+| `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
+| `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
+
+### Reading the sources
+
+`createGithubReader` reads pull requests, issues and the checks of a commit.
+`createLinearReader` reads issues. Every page is a call of its own: the
+[circuit breaker](../../GLOSSARY.md#circuit-breaker), the budget and the
+deadline decide before anything is sent, and the source binding is verified
+again before each page. All pages of one pull request must show the same
+head, base, base branch and update time, or the whole read starts over.
+
+`createSourceRefresher` commits what a reader found. Storage refuses an answer
+when a delivery arrived after the read began, and the refresher then reads
+again. When three reads were overtaken, or a read was refused or failed, the
+known facts stay and a [coverage gap](../../GLOSSARY.md#coverage-gap) records
+the reason and, when it is known, the earliest time to try again.
+
+An answer is kept as the source gave it. A value the source left out or
+failed to give stays absent, which differs from an empty list and from a
+confirmed "none". A list that was cut short or partly hidden makes the read
+partial. It never takes back a known label, reviewer, blocker or link: such a
+list is left out. The last known value then stays, and its coverage becomes
+`unknown` until a read sees the whole list again. The forge's review decision
+is recorded beside the reviews, never computed from them, and it holds for ten
+minutes after the read.
+Linear links a pull request by its web address, so give `createLinearReader`
+the forge and the stable IDs of its repositories. If it cannot name every pull
+request an issue links to, it records none of these links.
+
+### Finding deleted items
+
+`createInventoryScanner` runs one
+[inventory scan](../../GLOSSARY.md#inventory-scan): it lists every pull
+request of a repository, or every issue of a repository or team. Once all
+pages have arrived it reads each missing item directly, and removes the row
+only if the answer shows the repository or team without the item. A refused,
+hidden, moved or failed read keeps the row and marks it unverified. A scan
+that stops before its last page changes no row. One that stops later reports
+why, with the rows it had removed.
+
+### What the supervisor schedules
+
+Nothing in the intake starts by itself. For each source partition:
+
+- Call `drainSourceInvalidations` when the Hub starts. It finishes the
+  notices that a crash left between the source and the work that depends on it.
+- Call the refresher's `refreshPending` after deliveries and at an interval.
+  It leaves out an item until its hold ends. A failure that names no time holds
+  its item for an hour, or for five minutes when the source's quota is spent,
+  when another read would only meet the same answer, such as a hidden item, a
+  broken reply or missing access. A failure that names no time and may pass on
+  its own, such as an unreachable service, a spent budget or a comparison that
+  kept moving, comes back on the next pass. A new delivery for the item ends
+  the hold. A spent quota also ends the pass.
+- Call its `refresh` for an item the Hub has never read, such as the open
+  pull requests of a newly bound repository. Call it as well for a pull request
+  whose approval has expired and is still needed, because an expired approval
+  alone does not ask for a new read.
+- Call the scanner's `scan` for each repository and team at an interval.
+
+A reader never repeats a failed request. Give the transport one retry for a
+transient failure, and have it report whether its attempts are exhausted. A
+source may send a spent rate limit or an unavailable service as an error in an
+HTTP success. The transport must report those as failures, so that the budget
+and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
+binding check, a read or a drain failed. An error message could quote a
+credential, so only the kind of a thrown error is reported. A binding check
+adds the registry's own reason, with anything that looks like a credential
+removed.
+
+### Limits
+
+- The started Hub program does not use the intake. A supervisor has to connect
+  it first.
+- The queries have run against scripted answers only, never against GitHub or
+  Linear themselves.
+- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
+  failed delivery again, nothing compares the Hub with its sources every hour,
+  and a scan does not queue the items it lists for a read.
+- More than 100 checks on a commit, or one check of an unknown state, hide the
+  commit's whole CI state. The Hub records no part of such a set and reads it
+  again every hour.
+- An issue that moves to another visible team leaves a `stale-unverified` row
+  in the old team. The Hub reads it again every hour, and only a scan that finds
+  the issue in no visible team removes it.
+- The last page of a scan marks every row it missed in one transaction, however
+  many there are.
+
+The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
+HTTP to a running Hub over real storage. The
+[read](../../tools/packages/hub-source-read.test.ts),
+[fact](../../tools/packages/hub-source-facts.test.ts) and
+[scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the
+sources answer.
 
 ## Independent Hub recovery log
 
@@ -272,6 +411,38 @@ then replays missing decisions in their original order under one SQLite writer
 lock. A restore also advances the epoch and records the quarantine deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
+
+Storage and the server answer from one quarantine rule, evaluated on each
+request. With the recovered storage as `startHub`'s `authority`, admissions
+stay closed until the deadline has passed and every restored effect has a
+disposition. A restored effect is one consumed before the deadline. It holds
+admissions while it is possibly started, possibly sent or running, and
+settling or escalating it releases them without a restart. An unconsumed
+reservation expires within the quarantine, and an effect consumed after
+reopening never closes admissions again. A backup written under a faster clock
+moves the deadline past its latest outstanding effect or reservation, so
+admissions wait for that time.
+
+Only the host that consumed an effect can settle or escalate it, and only
+while its grant is enabled and unexpired. A restored effect of a host whose
+grant was revoked or has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. A restored
+effect of a host that never returns holds them until an administrator can
+resolve it, which this package does not yet offer. Until admissions reopen,
+the Hub also refuses every other host operation that does not settle, release
+or report, including credential refresh and a leave. Do not edit the
+database to release an effect.
+
+`epoch.current` reports the same state. It gives no end time once only a
+restored effect holds admissions. During the quarantine the Hub answers
+`lease.renew` itself, with `quarantine-active` for every lease, and extends
+none. Without an `authority`, the server applies only the deadline in the
+startup evidence.
+
+The Hub does not check the last condition of the restore sequence, verified
+source authority. Before opening any listener, the supervisor must advance the
+[authority generation](../../GLOSSARY.md#authority-generation) and verify it
+for every bound repository and tracker.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify

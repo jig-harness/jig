@@ -622,7 +622,7 @@ test("a list of test paths a leg cannot carry, or could not pass on, runs the wh
 test("a test path is a directory or a test file inside the repository", () => {
   for (const good of [
     "./scripts/",
-    "./plugin/budget/__tests__/a.test.ts",
+    "./packages/harness/src/budget/__tests__/a.test.ts",
     "./website/src/b.test.tsx",
     "./root.test.ts",
   ])

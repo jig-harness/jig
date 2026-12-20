@@ -79,6 +79,12 @@ export interface PackageInfo {
   tasks: EvidenceTask[];
   /** Every script name it defines. */
   scripts: string[];
+  /**
+   * Repository folders outside `packages/` whose files its build bundles from
+   * one shared source (`bundledSources` in its manifest). Its inputs, digest
+   * and selection hold them.
+   */
+  bundledSources?: string[];
 }
 
 /** The change-area catalog's facts about one area. */
@@ -245,6 +251,10 @@ export function parsePackage(source: string, dir: string): PackageInfo {
     deps,
     npmDeps,
     scripts,
+    bundledSources: strings(
+      doc.bundledSources ?? [],
+      `${dir}/package.json bundledSources`,
+    ),
     tasks: EVIDENCE_TASKS.filter((task) => scripts.includes(task)),
   };
 }

@@ -62,18 +62,28 @@ export const forgeEntry = closed({
   host: text(/^[a-z0-9.-]{1,253}(?::\d{1,5})?$/),
   apiBase: that(isApiBase),
 });
+/** A directory name an installation accepts as installed dependencies: plain, and never `.`, `..` or `.git`. */
+export const dependencyDirName = that(
+  (value): value is string =>
+    typeof value === "string" &&
+    /^[A-Za-z0-9._-]{1,64}$/.test(value) &&
+    ![".", "..", ".git"].includes(value.toLowerCase()),
+);
 export const programEntries = closed({ git: path }, { gh: path });
 
-const RECORD = closed({
-  schema: literal(RECORD_SCHEMA),
-  sequence: whole(1),
-  harness: closed({ path, digest, version: text(/^.{1,64}$/) }),
-  manifest: closed({ path, digest }),
-  trustedKey: text(/^[A-Za-z0-9+/=]{1,512}$/),
-  tools: listOf(toolEntry),
-  programs: programEntries,
-  forges: listOf(forgeEntry),
-});
+const RECORD = closed(
+  {
+    schema: literal(RECORD_SCHEMA),
+    sequence: whole(1),
+    harness: closed({ path, digest, version: text(/^.{1,64}$/) }),
+    manifest: closed({ path, digest }),
+    trustedKey: text(/^[A-Za-z0-9+/=]{1,512}$/),
+    tools: listOf(toolEntry),
+    programs: programEntries,
+    forges: listOf(forgeEntry),
+  },
+  { dependencyDirs: listOf(dependencyDirName) },
+);
 
 export type InstallationRecord = Read<typeof RECORD>;
 export type RequestedTool = Read<typeof requestedTool>;
@@ -98,10 +108,14 @@ export function parseRecord(body: string): Outcome<InstallationRecord> {
   const parsed = parseJson(body, RECORD, "installation");
   if (!parsed.ok)
     return incompatible(`the installation record is not valid at ${parsed.at}`);
-  const { tools, forges } = parsed.value;
-  return isUnique(tools.map((t) => t.id)) && isUnique(forges.map((f) => f.host))
+  const { tools, forges, dependencyDirs } = parsed.value;
+  return isUnique(tools.map((t) => t.id)) &&
+    isUnique(forges.map((f) => f.host)) &&
+    isUnique(dependencyDirs ?? [])
     ? ok(parsed.value)
-    : incompatible("the installation record names a tool or forge twice");
+    : incompatible(
+        "the installation record names a tool, forge or dependency directory twice",
+      );
 }
 
 export const recordText = (record: InstallationRecord): string =>

@@ -505,8 +505,34 @@ describe("the arguments of an install", () => {
     ]);
   });
 
+  test("name the dependency directories a worktree may hold, and none by default", () => {
+    const named = installRequest([
+      ...GOOD,
+      "--dependencies",
+      "node_modules",
+      "--dependencies",
+      ".venv",
+    ]);
+    expect(named.ok && named.value.dependencyDirs).toEqual([
+      "node_modules",
+      ".venv",
+    ]);
+    const plain = installRequest(GOOD);
+    expect(plain.ok && "dependencyDirs" in plain.value).toBe(false);
+  });
+
+  test("a dependency directory that is not a plain name is named with its option", () => {
+    expect(
+      reasonOf(installRequest([...GOOD, "--dependencies", "a/b"])),
+    ).toContain('--dependencies "a/b" is not a plain directory name');
+  });
+
   test.each([
     [["--trust-key", "/k", "--git", "/g"]],
+    [[...GOOD, "--dependencies", "a/b"]],
+    [[...GOOD, "--dependencies", ".git"]],
+    [[...GOOD, "--dependencies", ".."]],
+    [[...GOOD, "--dependencies"]],
     [["--release", "/r", "--git", "/g"]],
     [["--release", "/r", "--trust-key", "/k"]],
     [["--release", "/r", "--trust-key", "/k", "--git", "git"]],

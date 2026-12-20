@@ -1519,17 +1519,18 @@ test("a suite the catalog marks separate without a CI job of its own fails the w
   if (gc?.validation === undefined) throw new Error("no gc validation");
   gc.validation.separateSuite = true;
   const suites = separateSuites(doc);
-  expect(suites).toContain("plugin/gc/**");
+  const tests = "tools/packages/harness/gc/";
+  expect(suites).toContain(`${tests}**`);
   const workflow = load(
     readFileSync(join(root, ".github/workflows/gates.yml"), "utf8"),
   ) as SuiteWorkflow;
   const [job, contract] = suiteRunner(
     "gates.yml",
     "gate-set",
-    "plugin/gc/**",
+    `${tests}**`,
     PR_TRIGGERS,
   );
-  expect(workflowRunsSuite(workflow, job, "plugin/gc/", contract)).toBe(false);
+  expect(workflowRunsSuite(workflow, job, tests, contract)).toBe(false);
 });
 
 test("every suite the gate job leaves out runs in a CI job of its own or a selected step", async () => {

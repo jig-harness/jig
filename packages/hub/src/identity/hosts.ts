@@ -59,8 +59,7 @@ export function hostHandlers(
       );
       const { hostId } = enrollment;
       accepted(await hub.propagateGrant(hostId));
-      const { quarantineActive, quarantineEndsAtMs = null } =
-        context.quarantine;
+      const { active, endsAtMs } = hub.quarantine();
       return reply(context, message, "host.hello", {
         instanceId: instance.instanceId,
         hostId,
@@ -72,8 +71,8 @@ export function hostHandlers(
         grantExpiresAtMs: enrollment.grantExpiresAtMs,
         authorityGeneration: instance.generation,
         recoveryEpoch: hub.fence.recoveryEpoch,
-        quarantineActive,
-        quarantineEndsAtMs: quarantineActive ? quarantineEndsAtMs : null,
+        quarantineActive: active,
+        quarantineEndsAtMs: endsAtMs,
         scope: enrollment.scope,
         manifestDigest: `sha256:${instance.manifestDigest}`,
         serverTimeMs: now(),

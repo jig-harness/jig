@@ -4,12 +4,19 @@
 // in the output directory, prints the named output, and ends, waits for a
 // signal, or ignores one.
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
   readonly files?: Readonly<Record<string, string>>;
+  /** Files below the working directory to read and write down, by relative path. */
+  readonly reads?: readonly string[];
   readonly stdout?: string;
   readonly exitCode?: number;
   /** Stay until a signal ends the program, or until it is killed. */
@@ -70,6 +77,13 @@ function leave(env: NodeJS.ProcessEnv): void {
 }
 
 const plan: Plan = await Bun.file(join(here, "plan.json")).json();
+for (const name of plan.reads ?? []) {
+  try {
+    log({ event: "read", file: name, text: readFileSync(name, "utf8") });
+  } catch (error) {
+    log({ event: "unreadable", file: name, error: String(error) });
+  }
+}
 for (const [name, body] of Object.entries(plan.files ?? {})) {
   mkdirSync(dirname(join(outputDir, name)), { recursive: true });
   writeFileSync(join(outputDir, name), body);

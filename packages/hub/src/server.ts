@@ -4,6 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
+import { quarantineSource } from "./server/quarantine.ts";
 import { takeOver } from "./server/takeover.ts";
 import { relayFrame } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
@@ -375,8 +376,7 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     expectedManifestDigest,
     lanes: createLanes(options.lanes),
     challengeQuota: createChallengeQuota(),
-    quarantineActive: options.startup.recovery.quarantineActive,
-    quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,
+    quarantine: quarantineSource(options, now),
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
     refusals: { waiting: 0 },

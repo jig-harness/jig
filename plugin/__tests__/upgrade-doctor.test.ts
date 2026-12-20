@@ -1,85 +1,22 @@
 /**
  * `jig upgrade` and `jig doctor` end to end, each run as the installed plugin
- * copy runs, in a child with a scratch home and fake schedulers and agent
- * tools (`lifecycle-fixtures.ts`, `agent-fakes.ts`): the plugin moved to the
+ * copy runs, in a child with a scratch home and fake agent tools (`lifecycle-fixtures.ts`, `agent-fakes.ts`): the plugin moved to the
  * channel's newest release in both harnesses, a launcher change in that
- * release reaching the installed jobs, and the checks that pass on a healthy
+ * release reaching the `jig` command, and the checks that pass on a healthy
  * machine and name the fix on a broken one.
  */
 import { expect, test } from "bun:test";
-import {
-  cpSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
-import { receiptPaths } from "../gc/receipts.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { isoOf } from "../shared/time.ts";
-import {
-  jigTestTimeout,
-  type Machine,
-  machine,
-  SCHEDULERS,
-} from "./lifecycle-fixtures.ts";
+import { jigTestTimeout, type Machine, machine } from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
-  "the platform schedulers the jobs are written for are launchd, systemd and cron",
+  "the fixture machine writes POSIX launcher scripts",
 );
-
-test.skipIf(onWindows)(
-  "jig doctor asks for action when the fixture registry is over its limit",
-  () => {
-    const m = machine(SCHEDULERS[0]);
-    const store = join(m.home, ".local", "state", "jig", "test-fixtures-v1");
-    for (const name of ["first", "second"])
-      mkdirSync(join(store, name), { recursive: true });
-    const result = m.jig(["doctor", "gc", "--json"], {
-      JIG_TEST_FIXTURE_REGISTRY_LIMIT: "1",
-    });
-    expectSpawnExit(result, 1);
-    expect(JSON.parse(result.stdout.toString()).checks).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: "gc:fixture-registry",
-          status: "fail",
-          detail: expect.stringMatching(/2 of 1.*scratch kind/),
-          fix: expect.stringContaining("jig gc --kind scratch"),
-        }),
-        expect.objectContaining({
-          id: "gc:state-inodes",
-          detail: expect.stringContaining("free inodes"),
-        }),
-      ]),
-    );
-  },
-);
-
-/**
- * A finished collection run's receipt with the exit status given, written as
- * a copy of the newest receipt (`<state>/gc/receipts` layout) under a new run id.
- */
-function gcReceipt(m: Machine, exitStatus: number): void {
-  const root = join(m.home, ".local", "state", "jig", "gc");
-  const [path] = receiptPaths(root).slice(-1);
-  if (path === undefined) throw new Error("no collection receipt to copy");
-  const startedAt = isoOf(Temporal.Now.instant());
-  const runId = `${startedAt.replaceAll(":", "-")}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
-  const copy = {
-    ...(JSON.parse(readFileSync(path, "utf8")) as object),
-    runId,
-    startedAt,
-    exitStatus,
-  };
-  const dir = join(root, startedAt.slice(0, 10));
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, `${runId}.json`), `${JSON.stringify(copy)}\n`);
-}
 
 /**
  * A development shim for claude inside a checkout, ahead of the real one on
@@ -99,7 +36,7 @@ function shimFirst(m: Machine): string {
 test.skipIf(onWindows)(
   "jig doctor names the failing check and the command that fixes it when claude on PATH resolves inside a git checkout",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const checkout = join(m.root, "checkout");
     const real = join(m.root, "bin");
     const result = m.jig(["doctor"], { PATH: shimFirst(m) });
@@ -116,11 +53,10 @@ test.skipIf(onWindows)(
 );
 
 test.skipIf(onWindows)(
-  "jig doctor passes when the job is installed and last ran green",
+  "jig doctor passes on a healthy machine",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
-    expectSpawnExit(m.jig(["run", "gc"]), 0);
 
     const result = m.jig(["doctor", "--json"]);
     expectSpawnExit(result, 0);
@@ -139,20 +75,8 @@ test.skipIf(onWindows)(
       "plugin:claude": "pass",
       "plugin:codex": "pass",
       "command:launcher": "pass",
-      "gc:machine-file": "pass",
-      "gc:launcher": "pass",
-      "gc:programs": "pass",
-      "gc:last-run": "pass",
       "config-fit": "pass",
     });
-
-    // A failed run is named, with where to read why.
-    gcReceipt(m, 1);
-    const failed = m.jig(["doctor", "gc"]);
-    expectSpawnExit(failed, 1);
-    expect(failed.stdout.toString()).toMatch(
-      /FAIL {2}gc:last-run: \S+ exited 1(: [^\n]+)?\n {6}fix: jig receipts gc \S+/,
-    );
   },
   jigTestTimeout(4),
 );
@@ -160,7 +84,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade registers the turn-budget guard in an existing Codex home, once, beside the hooks already there",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     m.release("0.3.0", m.plugin);
     const codexHome = join(m.home, ".codex");
     mkdirSync(codexHome, { recursive: true });
@@ -192,7 +116,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade moves both harnesses to the channel's newest version, printing each command before it runs",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     m.release("0.3.0", m.plugin);
     const result = m.jig(["upgrade", "--json"]);
     expectSpawnExit(result, 0);
@@ -264,7 +188,7 @@ function scopedRecord(m: Machine): {
 test.skipIf(onWindows)(
   "jig doctor names each stale project-scope install with its directory and version",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { kept, deleted } = scopedRecord(m);
     const result = m.jig(["doctor"]);
     expectSpawnExit(result, 1);
@@ -285,7 +209,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade refreshes a project-scope install from its directory and removes one whose directory is gone",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { record, kept, deleted } = scopedRecord(m);
     m.release("0.3.0", m.plugin);
     const result = m.jig(["upgrade", "--json"]);
@@ -343,8 +267,8 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade reports a successful scoped command that leaves the old record and exits nonzero",
   () => {
-    const m = machine(SCHEDULERS[0]);
-    expectSpawnExit(m.jig(["install", "gc", "--yes"]), 0);
+    const m = machine();
+    expectSpawnExit(m.jig(["install", "--yes"]), 0);
     const { kept } = scopedRecord(m);
     const launcher = nextRelease(m);
     m.agentState((state) => {
@@ -375,11 +299,11 @@ test.skipIf(onWindows)(
       `for ${kept} (project scope): left`,
     );
     expect(report.jobs).toContainEqual(
-      expect.objectContaining({ target: "jig-gc", outcome: "refreshed" }),
+      expect.objectContaining({ target: "jig command", outcome: "refreshed" }),
     );
     expect(
       readFileSync(
-        join(m.home, ".local", "state", "jig", "gc", "launcher", "launcher.ts"),
+        join(m.home, ".local", "state", "jig", "launcher", "launcher.ts"),
         "utf8",
       ),
     ).toBe(readFileSync(launcher, "utf8"));
@@ -410,17 +334,17 @@ function nextRelease(m: Machine): string {
 }
 
 test.skipIf(onWindows)(
-  "with a shim inside a checkout first on PATH, jig upgrade finds the new release through the agent tools the installed command and jobs record",
+  "with a shim inside a checkout first on PATH, jig upgrade finds the new release through the agent tools the installed command records",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
     const launcher = nextRelease(m);
     const result = m.jig(["upgrade"], { PATH: shimFirst(m) });
     expectSpawnExit(result, 0);
-    expect(result.stdout.toString()).toContain("jig-gc: refreshed");
+    expect(result.stdout.toString()).toContain("jig command: refreshed");
     expect(
       readFileSync(
-        join(m.home, ".local", "state", "jig", "gc", "launcher", "launcher.ts"),
+        join(m.home, ".local", "state", "jig", "launcher", "launcher.ts"),
         "utf8",
       ),
     ).toBe(readFileSync(launcher, "utf8"));
@@ -428,119 +352,38 @@ test.skipIf(onWindows)(
   jigTestTimeout(2),
 );
 
-/** How each scheduler's text spells the launcher option the next release adds. */
-const ADDED = {
-  systemd: ['"--no-env-file"', '"--no-env-file" "--smol"'],
-  cron: ["'--no-env-file'", "'--no-env-file' '--smol'"],
-  launchd: [
-    "<string>--no-env-file</string>",
-    "<string>--no-env-file</string><string>--smol</string>",
-  ],
-} as const;
-
-test.skipIf(onWindows).each(SCHEDULERS)(
-  "a launcher change in a new plugin version reaches the installed jobs through jig upgrade: each launcher copy is refreshed and each job rewritten, keeping what its install recorded (%s)",
-  (variant) => {
-    const m = machine(variant);
+test.skipIf(onWindows)(
+  "a launcher change in a new plugin version reaches the jig command through jig upgrade: its launcher copy is refreshed, keeping what its install recorded",
+  () => {
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
-    const jobs = ["jig-gc"];
-    const before = Object.fromEntries(jobs.map((job) => [job, m.jobText(job)]));
     const command = join(m.home, ".local", "bin", "jig");
     const commandBefore = readFileSync(command, "utf8");
-
-    // The next release: its launcher differs, and it runs it with one more option.
     const launcher = nextRelease(m);
-    const scheduler = join(m.root, "next-release", "runtime", "scheduler.ts");
-    const source = readFileSync(scheduler, "utf8");
-    const changed = source.replace(
-      '    "--no-env-file",\n    `--config=',
-      '    "--no-env-file",\n    "--smol",\n    `--config=',
-    );
-    expect(changed).not.toBe(source);
-    writeFileSync(scheduler, changed);
 
     const result = m.jig(["upgrade"]);
     expectSpawnExit(result, 0);
-    const out = result.stdout.toString();
-    const nextLauncher = readFileSync(launcher, "utf8");
-    const state = join(m.home, ".local", "state", "jig");
-    for (const directory of [
-      join(state, "gc", "launcher"),
-      join(state, "launcher"),
-    ])
-      expect(readFileSync(join(directory, "launcher.ts"), "utf8")).toBe(
-        nextLauncher,
-      );
-    const [from, to] = ADDED[variant];
-    for (const job of jobs) {
-      expect(out).toContain(`${job}: refreshed`);
-      // Only the new option changed: environment, programs and schedule stay.
-      expect(m.jobText(job)).toBe((before[job] as string).replaceAll(from, to));
-    }
-    expect(readFileSync(command, "utf8")).toBe(
-      commandBefore.replaceAll(ADDED.cron[0], ADDED.cron[1]),
-    );
-    if (variant === "systemd")
-      for (const flag of ["enabled", "active"])
-        for (const job of jobs)
-          expect(
-            readFileSync(join(m.state, `${flag}-${job}.timer`), "utf8"),
-          ).toBe("");
+    expect(result.stdout.toString()).toContain("jig command: refreshed");
+    expect(
+      readFileSync(
+        join(m.home, ".local", "state", "jig", "launcher", "launcher.ts"),
+        "utf8",
+      ),
+    ).toBe(readFileSync(launcher, "utf8"));
+    expect(readFileSync(command, "utf8")).toBe(commandBefore);
 
     // Nothing differs any more, so nothing is written.
     const again = m.jig(["upgrade"]);
     expectSpawnExit(again, 0);
-    for (const target of [...jobs, "jig command"])
-      expect(again.stdout.toString()).toContain(`${target}: unchanged`);
+    expect(again.stdout.toString()).toContain("jig command: unchanged");
   },
   jigTestTimeout(3),
-);
-
-for (const variant of SCHEDULERS)
-  test.skipIf(onWindows)(
-    `jig upgrade fails an installed job it cannot read instead of skipping it as absent (${variant})`,
-    () => {
-      const m = machine(variant);
-      expectSpawnExit(m.jig(["install", "gc", "--yes"]), 0);
-      const job =
-        m.variant === "launchd"
-          ? join(m.home, "Library", "LaunchAgents", "dev.jig.gc.plist")
-          : m.variant === "cron"
-            ? join(m.state, "crontab")
-            : join(m.home, ".config", "systemd", "user", "jig-gc.service");
-      writeFileSync(
-        job,
-        readFileSync(job, "utf8")
-          .replace("ProgramArguments", "InvalidArguments")
-          .replace("ExecStart=", "InvalidStart=")
-          .replace("'env'", "'nv'"),
-      );
-      const result = m.jig(["upgrade"]);
-      expectSpawnExit(result, 1);
-      expect(result.stdout.toString()).toContain("jig-gc: failed");
-    },
-    jigTestTimeout(2),
-  );
-
-test.skipIf(onWindows || !SCHEDULERS.some((name) => name === "systemd"))(
-  "jig doctor fails a job whose timer is missing while its service remains, instead of skipping it as absent",
-  () => {
-    const m = machine("systemd");
-    expectSpawnExit(m.jig(["install", "gc", "--yes"]), 0);
-    rmSync(join(m.home, ".config", "systemd", "user", "jig-gc.timer"));
-    const result = m.jig(["doctor", "gc"]);
-    expectSpawnExit(result, 1);
-    expect(result.stdout.toString()).toMatch(
-      /FAIL {2}gc:launcher: the job is only partly installed/,
-    );
-  },
-  jigTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
   "jig doctor fails the jig command when the Bun it records no longer exists",
   () => {
-    const m = machine("systemd");
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
     const command = join(m.home, ".local", "bin", "jig");
     const text = readFileSync(command, "utf8");
@@ -558,7 +401,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig doctor reports a configuration error the check found as the finding, not as an incomplete check",
   () => {
-    const m = machine("systemd");
+    const m = machine();
     writeFileSync(
       join(m.repo, ".config", "jig.yaml"),
       "autonomy:\n  level: nonsense\n",
@@ -577,7 +420,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig doctor fails the jig command whose script names no agent tool, with the confirmed repair",
   () => {
-    const m = machine("systemd");
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
     const command = join(m.home, ".local", "bin", "jig");
     const text = readFileSync(command, "utf8");

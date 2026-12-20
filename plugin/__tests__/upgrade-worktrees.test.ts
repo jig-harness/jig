@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { type Machine, machine, SCHEDULERS } from "./lifecycle-fixtures.ts";
+import { type Machine, machine } from "./lifecycle-fixtures.ts";
 import { agreeingWithListing } from "../runtime/scoped-installs.ts";
 
 const onWindows = skipsOnWindows(
@@ -133,7 +133,7 @@ function scopedUpdates(m: Machine): string[] {
 test.skipIf(onWindows)(
   "jig upgrade refreshes the worktree Claude Code's update cannot reach in the install record, and exits 0",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(
       join(m.home, ".claude"),
@@ -198,7 +198,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade refreshes a worktree behind the repository's current first record, which Claude Code reports already up to date",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.2.0" },
@@ -220,7 +220,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade says when Claude Code's update refreshed another directory than the one it ran in, naming both",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const ran = join(m.root, "ran-here");
     const reached = join(m.root, "reached-instead");
     for (const dir of [ran, reached]) mkdirSync(dir);
@@ -255,7 +255,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "two Claude Code configuration directories sharing one plugins directory refresh its project-scope installs once",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const one = join(m.root, "config-one");
     const two = join(m.root, "config-two");
@@ -281,7 +281,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "a user-scope install left disabled still fails the upgrade beside refreshed worktrees",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.1.0" },
@@ -302,7 +302,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "jig upgrade drops the stale commit of a rewritten record when the user-scope install names none",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.1.0" },
@@ -319,7 +319,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "a worktree whose recorded commit changed during the update is left, though the listing names no commit",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.1.0" },
@@ -339,7 +339,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "an update that says it refreshed this worktree and did not is left and fails the run, whatever its siblings are at",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.3.0" },
@@ -366,7 +366,7 @@ test.skipIf(onWindows)(
 test.skipIf(onWindows)(
   "a Claude Code without the update's --json option is asked again without it",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const { first, second } = worktrees(m);
     const record = writeRecord(join(m.home, ".claude"), [
       { project: first, version: "0.1.0" },
