@@ -373,9 +373,8 @@ export function createPublisher(options: PublisherOptions) {
       preparedAtMs,
     };
     if (!settings.approval) return publication.prepare(content);
-    // The policy of the base branch that the pull request goes into.
-    const config = await git.publicationPolicy();
-    const paths = made.files.map(({ path }) => path).sort();
+    const config = await git.publicationPolicy(); // of the fetched base
+    const paths = made.files.map(({ path }) => path);
     const protectedFiles = protectedPaths(paths, config);
     const guarded = { ...content, protectedFiles };
     if (!settings.dashboardApproval || protectedFiles.length === 0)
@@ -384,11 +383,9 @@ export function createPublisher(options: PublisherOptions) {
     return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
   }
 
-  /** Whether the owner approves this publication first: a pull request that
-   * an attempt opens only when it changes a protected file. */
-  const asks = ({ protectedFiles }: Prepared) =>
-    settings.approval &&
-    (protectedFiles === undefined || protectedFiles.length > 0);
+  /** Whether the owner approves it first: a pickup only for a protected file. */
+  const asks = ({ protectedFiles: some }: Prepared) =>
+    settings.approval && (some === undefined || some.length > 0);
 
   /** What the remote shows of the push, if it shows that it happened. Somebody
    * may have pushed on top of it since. */

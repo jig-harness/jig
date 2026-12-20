@@ -1681,10 +1681,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "454b90365a116583c0072c28c49c0c61bd9ce658210537db5de7bbb4e4efeebb",
+      "specSha256": "fde6683f2aa263a21c363e09fefba3a99f68196b748b5e63156a609af74cd3e6",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The preview is kept with the proposal. Dashboard approval adds a guard before the existing publication effect without changing the report and recovery transitions."
+      "unchangedReason": "Wording only: a pickup waits for approval only when it changes a protected path, and its preview carries no diff. The proposal fields and the decision and consumption checks the model covers are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -2285,12 +2285,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "919e8d3344e177782c29af13e72a375ff02c6a4ef8ba41833fd528e767b811d4",
+      "specSha256": "efcd97f5507e54f880b8895b90256a78699336603102b834bd6b544d681dfbfb",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
       "issue": "#4017",
-      "unchangedReason": "The new scoped read is recorded as a deferred formal obligation in this issue."
+      "unchangedReason": "Wording only: the preview's displayed content narrows to protected paths and a pickup carries no diff. The read stays display-only and its fields are unchanged."
     },
     {
       "id": "OP-WORK-01",
