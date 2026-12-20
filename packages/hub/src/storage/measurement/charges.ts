@@ -283,14 +283,15 @@ function transferMerged(tx: Queries, nowMs: number, workId: string) {
 export function chargeUpkeep() {
   let after: string | null = null;
   return (tx: Queries, partition: string, nowMs: number) => {
-    if (partition !== "work") return;
+    if (partition !== "work") return false;
     const later =
       after === null ? sql`work_id IS NOT NULL` : sql`work_id>${after}`;
     const open = tx.all<{ work_id: string }>(sql`
       SELECT DISTINCT work_id FROM charge WHERE p='work' AND merge_ms IS NULL
         AND ${later} ORDER BY work_id LIMIT ${TRANSFER_BATCH}`);
     for (const { work_id } of open) transferMerged(tx, nowMs, work_id);
-    after =
-      open.length === TRANSFER_BATCH ? (open.at(-1)?.work_id ?? null) : null;
+    const more = open.length === TRANSFER_BATCH;
+    after = more ? (open.at(-1)?.work_id ?? null) : null;
+    return more;
   };
 }

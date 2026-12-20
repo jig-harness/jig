@@ -114,15 +114,9 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
 ) {
-  // Store finished periods before erasing their evidence.
-  const steps = [
-    publishNextDay,
-    publishNextMonth,
-    erasePurged,
-    chargeUpkeep(),
-    trimEvidence,
-    expireTotals,
-  ];
+  const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
+  const scanCharges = chargeUpkeep();
+  const expire = [trimEvidence, expireTotals];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
@@ -134,13 +128,24 @@ function upkeep(
           .map(({ p }) => storedIdentifier(p)),
       ),
 
-    /** Take the next step of upkeep. `changed` says that there may be more. */
+    /** Advance upkeep. A full scan batch may leave more to check even if it
+     * had nothing to write. */
     maintainMeasurements: (partition: string) =>
-      mutate(partition, [], (tx): Decision => {
+      mutate(partition, [], (tx) => {
         const nowMs = clock();
-        return steps.some((step) => wrote(tx, () => step(tx, partition, nowMs)))
-          ? changed
-          : unchanged;
+        const changedRows = (
+          step: (tx: Queries, partition: string, nowMs: number) => void,
+        ) => wrote(tx, () => step(tx, partition, nowMs));
+        if (publishAndPurge.some(changedRows)) return changed;
+        let more = false;
+        if (
+          changedRows(() => {
+            more = scanCharges(tx, partition, nowMs);
+          })
+        )
+          return changed;
+        if (more) return { ...unchanged, more: true } as const;
+        return expire.some(changedRows) ? changed : unchanged;
       }),
 
     /** End every measurement of a repository up to now. From this answer on

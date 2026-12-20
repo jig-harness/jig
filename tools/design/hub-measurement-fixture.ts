@@ -271,7 +271,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
         for (;;) {
           const step = await hub.maintainMeasurements(partition);
           assert(step.ok, "expected upkeep to go on");
-          if (!step.changed) break;
+          if (!step.changed && !("more" in step)) break;
         }
     },
 

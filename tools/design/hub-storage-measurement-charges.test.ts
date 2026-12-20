@@ -434,7 +434,6 @@ test("upkeep reaches merged charges beyond a full batch of still-open work", asy
   );
   await land(m, BETA, m.clock.ms);
   await m.settle();
-  await m.settle();
   expect(figures(m, reader, "merged-spend")).toEqual(dollars(1, 1));
 });
 

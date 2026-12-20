@@ -45,7 +45,7 @@ export function startMeasurementUpkeep({
     for (let step = 0; step < PASS_STEPS && !signal.aborted; step += 1) {
       const outcome = await storage.maintainMeasurements(partition);
       if (!outcome.ok) onDefect({ partition, cause: outcome.code });
-      if (!outcome.ok || !outcome.changed) return;
+      if (!outcome.ok || (!outcome.changed && !("more" in outcome))) return;
     }
   }
 

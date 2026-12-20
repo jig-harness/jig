@@ -142,3 +142,25 @@ test("a step that fails is reported with its partition", async () => {
     { partition: "work", cause: "recovery-paused" },
   ]);
 });
+
+test("upkeep continues through a full scan batch that wrote nothing", async () => {
+  const clock = createScriptedClock({ wallMs: NOON });
+  let steps = 0;
+  await using _upkeep = startMeasurementUpkeep({
+    clock,
+    storage: {
+      measuredPartitions: () => ["work"],
+      async maintainMeasurements() {
+        steps += 1;
+        return steps === 1
+          ? { ok: true, changed: false, more: true }
+          : { ok: true, changed: false };
+      },
+    },
+    onDefect: (fault) => assert.fail(fault.cause),
+  });
+  await rested(clock);
+  await clock.advance(PASS);
+  await rested(clock);
+  expect(steps).toBe(2);
+});
