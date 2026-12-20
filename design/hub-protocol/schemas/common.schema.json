@@ -949,6 +949,41 @@
           }
         }
       }
+    },
+    "mergeCheckVerdict": {
+      "enum": ["pass", "block", "unsure"],
+      "type": "string"
+    },
+    "mergeCheckFinding": {
+      "type": "object",
+      "required": ["severity", "title", "detail"],
+      "properties": {
+        "severity": {
+          "enum": ["must-fix", "note"],
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

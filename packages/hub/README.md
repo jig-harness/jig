@@ -371,14 +371,13 @@ This runs on Linux with systemd. Set a host up in this order:
 1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
    [harness](../README.md#the-standalone-harness) with its tools. The harness
    runs the agent in an isolation without your files, your sign-ins and the
-   network, and refuses managed work without it.
+   network, and refuses managed work without it. For a repository that uses
+   Bun, also do what [its dependencies](#dependencies-of-an-attempt) need.
 2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
    needs no write access. The agent never sees this sign-in.
 3. [Enroll the host](#enroll-a-host).
 4. Clone each repository for the dispatcher alone, with its `origin` on the
-   forge the harness was installed with. The agent has no network, so install
-   the dependencies there first, as files of their own: a tracked file that is
-   hard-linked elsewhere is refused.
+   forge the harness was installed with.
 5. Write the three files below, then start the unit.
 
 | File | What it holds |
@@ -452,6 +451,36 @@ A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
+
+### Dependencies of an attempt
+
+Each attempt works in a new worktree, and its agent has no network. When the
+commit has a `bun.lock` or `bun.lockb` at its top, the dispatcher therefore
+installs exactly what that file names before it starts the agent. Two things
+on the host are yours to set up, once:
+
+- **Bun in `/usr/local/bin` or `/usr/bin`**, as a file and not as a link into
+  your home. The agent sees the system's programs and nothing of a runtime
+  manager in your home, so the dispatcher installs with the same Bun that the
+  agent will run: `sudo install -m 755 "$(bun -p process.execPath)"
+  /usr/local/bin/bun`. Use the version the repository asks for.
+- **`--dependencies node_modules` when you install the harness.** Without it
+  the harness refuses a worktree with
+  [installed dependencies](../README.md#installed-dependencies).
+
+The install may take five minutes. It runs in an isolation that holds the
+worktree and reaches `registry.npmjs.org` alone, without your files, your
+variables, your sign-ins and the rest of your network, and it runs no script of
+the repository or of a package. So a package from another registry, from Git or
+from a web address refuses the attempt, and a package that only works after its
+own install script is there without it. Nothing is kept for the next attempt,
+because another repository's lockfile could have put it there; the files go with
+the worktree when the attempt ends.
+
+When the install fails, the agent is not started: the journal says
+`not-started` with the reason, and the attempt is spent. The usual causes are a
+missing Bun, a lockfile that does not fit `package.json`, and a registry that
+does not answer. For another package manager nothing is installed yet.
 
 ## Publish what an attempt made
 

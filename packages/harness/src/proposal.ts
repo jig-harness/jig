@@ -78,7 +78,7 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
     );
   if (end.code !== 0)
     return refuse(
-      "internal-defect",
+      "dependency-unavailable",
       `${toolId} ended with ${end.signal ?? `exit code ${end.code}`}`,
     );
   return undefined;
@@ -128,7 +128,7 @@ export function proposalOf(
       most: RESULT_BYTES,
     },
   );
-  if (!body.ok) return refuse("internal-defect", body.reason);
+  if (!body.ok) return refuse("proposal-mismatch", body.reason);
   const secrets = signInsOf(prepared.tool.id, process.env);
   if (isDiscarded(prepared.outputDir, body.value, secrets))
     return refuse("internal-defect", "the agent's result held its sign-in");

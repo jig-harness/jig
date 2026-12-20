@@ -2057,10 +2057,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "a982bdc3e80ce381f6651c8f0b29e9edef971d46965ad71a5cf30cbc120f3257",
+      "specSha256": "7ef2c2d74511c9aba167cfede52b9425dedcb531b3381e99ca81d88189a81c7f",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "The section now says in which form the page digests of a signed snapshot are joined, and links to the relocated drive readiness implementation. The model takes a verified snapshot as given and has no digests."
+      "unchangedReason": "The section now says in which form the page digests of a signed snapshot are joined, links to the relocated drive readiness implementation, and words merging from a phone's browser differently. The model takes a verified snapshot as given and has no digests."
     },
     {
       "id": "OP-VIEW-01",
@@ -2218,6 +2218,42 @@
       "issue": "#3690"
     },
     {
+      "id": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "113c258afd54d07c5a6ab25f74127d96377785c09590659e85d56d37f2169684",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "This deferred operation remains unbound. The build will define an effect contract for dashboard authority."
+    },
+    {
+      "id": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "945f8c768979916be96ece3a936bc7b31bb18d638a9398bf96af3377d9f92fa2",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
+      "id": "OP-VIEW-18",
+      "kind": "merge.show",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4a35c00bf6c5f85a970a238ebceb69587a1f255d8ccb259d88925ec5ed097bba",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
       "id": "OP-WORK-01",
       "kind": "harness.handshake",
       "version": 1,
@@ -2319,6 +2355,18 @@
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-11",
+      "kind": "merge.check",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "6076228dfc7aaccc97104aae9834eee949fd7cfb869d6fd37c656dc6a9b7c58d",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "The deferred operation remains unbound. Binding it requires a host action kind and an optional work.result verdict."
     }
   ]
 }

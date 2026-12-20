@@ -2015,6 +2015,164 @@
           }
         }
       }
+    },
+    "mergeCheckOrder": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.check"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "attempt",
+            "authorityGeneration",
+            "repo",
+            "prNumber",
+            "headSha",
+            "baseSha",
+            "snapshot",
+            "execution",
+            "publicationMode"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "authorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "repo": {
+              "$ref": "common.schema.json#/$defs/repoSlug"
+            },
+            "prNumber": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99999999
+            },
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/snapshotDelivery"
+            },
+            "execution": {
+              "$ref": "#/$defs/executionSpec"
+            },
+            "publicationMode": {
+              "type": "string",
+              "const": "proposal-only"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeCheckProposedReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.check.proposed"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "attempt",
+            "evidenceRevision",
+            "headSha",
+            "baseSha",
+            "verdict",
+            "summary",
+            "findings",
+            "reliedOn",
+            "reliedOnComplete",
+            "usage"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "evidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "verdict": {
+              "$ref": "common.schema.json#/$defs/mergeCheckVerdict"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/mergeCheckFinding"
+              },
+              "maxItems": 20
+            },
+            "reliedOn": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "reliedOnComplete": {
+              "type": "boolean"
+            },
+            "usage": {
+              "$ref": "#/$defs/workerUsage"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

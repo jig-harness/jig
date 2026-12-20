@@ -1887,6 +1887,96 @@
           "version": 1
         }
       ]
+    },
+    {
+      "opId": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "route": "POST /feed/merge/wish",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "keyed-replay",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/wish",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/wish",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "route": "POST /feed/merge/withdraw",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "keyed-replay",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeWithdrawRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/withdraw",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/withdraw",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-VIEW-18",
+      "kind": "merge.show",
+      "route": "POST /feed/merge/show",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "read-idempotent",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeShowRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/show",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/show",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-WORK-11",
+      "kind": "merge.check",
+      "route": "stdio",
+      "audience": "local",
+      "direction": "dispatcher-to-worker",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "local-one-use-handoff",
+      "requestSchemaRef": "worker.schema.json#/$defs/mergeCheckOrder",
+      "replySchemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply"
     }
   ]
 }
