@@ -30,6 +30,7 @@ export type TokenClass = ViewerTokenIssuedReply["payload"]["tokenClass"];
 
 /** Current Directory grant. The digest covers scoped membership beyond repository IDs. */
 export interface LiveViewerGrant {
+  forgeLogin?: string;
   principalId: string;
   principalKind: "human" | "service";
   grantRevision: number;
