@@ -18,7 +18,7 @@ import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { installRequest, REFRESH_COMMAND } from "./install-args.ts";
-import { type InstallPlace, install } from "./install.ts";
+import type { InstallPlace } from "./install.ts";
 import { bunProblem, checkCommandPath } from "./path-command.ts";
 import {
   driftedTools,
@@ -89,13 +89,14 @@ async function installCommand(args: readonly string[]): Promise<number> {
     const free = checkCommandPath(at.home);
     if (!free.ok) return refused(free);
   }
-  const record = install(request.value, at);
+  const { publishInstallation, printResults, refreshThroughInstalled } =
+    await machineFiles();
+  const record = await publishInstallation(request.value, at);
   if (!record.ok) return refused(record);
   const { harness, sequence } = record.value;
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
   // The machine files name this release's program, which a later install prunes.
-  const { printResults, refreshThroughInstalled } = await machineFiles();
   printResults(await refreshThroughInstalled(record.value, request.value.bun));
   return EXIT.done;
 }

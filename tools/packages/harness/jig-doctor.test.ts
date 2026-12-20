@@ -45,7 +45,7 @@ describe.skipIf(
 )("the doctor's checks beside the installed set", () => {
   let suite: Suite;
   beforeAll(async () => {
-    suite = await startSuite(["plugin"]);
+    suite = await startSuite();
   }, 600_000);
   afterAll(() => suite?.stop());
 
@@ -127,7 +127,7 @@ describe.skipIf(
   test("doctor diagnoses a changed wrapper without probing its interpreter", async () => {
     const m = makeMachine(suite, "wrapper-changed");
     await installMachine(suite, m);
-    writeFileSync(m.command, readFileSync(m.command, "utf8") + "\n# changed\n");
+    writeFileSync(m.command, `${readFileSync(m.command, "utf8")}\n# changed\n`);
     const { ran, of } = await checksOf(m);
     expectSpawnExit(ran, 1);
     expect(of("command")).toMatchObject({ status: "fail" });

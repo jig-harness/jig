@@ -198,7 +198,7 @@ describe.skipIf(
     const m = makeMachine(suite, "changed-program");
     await installMachine(suite, m);
     const before = readFileSync(m.recordFile, "utf8");
-    writeFileSync(m.agent, readFileSync(m.agent, "utf8") + "\n# changed\n");
+    writeFileSync(m.agent, `${readFileSync(m.agent, "utf8")}\n# changed\n`);
     const release = successor("changed-program-4", 4);
     const ran = await runAs(suite, m, programOf(m), [
       "upgrade",

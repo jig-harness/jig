@@ -13,7 +13,8 @@ import { run } from "../../../plugin/shared/proc.ts";
 import { personEnv } from "./agent-env.ts";
 import { HOOK_TARGET, refreshCodexHook } from "./codex-hook.ts";
 import { GC_JOB_TARGET, refreshGcJob } from "./gc/refresh-job.ts";
-import { REFRESH_COMMAND } from "./install-args.ts";
+import { type InstallRequest, REFRESH_COMMAND } from "./install-args.ts";
+import { install, type InstallPlace } from "./install.ts";
 import { installationRevision, toolDrift } from "./installed.ts";
 import type { ReleaseManifest } from "./manifest.ts";
 import {
@@ -22,7 +23,7 @@ import {
   refreshCommand,
 } from "./path-command.ts";
 import type { InstallationRecord } from "./record.ts";
-import type { Outcome } from "./refusal.ts";
+import { errorName, type Outcome, refuse } from "./refusal.ts";
 
 /** How long the installed program may take. A lock another install holds is not waited for: it fails that file. */
 const REFRESH_TIMEOUT_SEC = 600;
@@ -37,6 +38,21 @@ export interface MachineRefresh {
   readonly bun?: string | undefined;
   /** Whether this install is still the one the record names, checked under the lock. */
   readonly stillCurrent: () => Outcome<boolean>;
+}
+
+/** Installs a record under the lock used by machine-file refreshes. */
+export async function publishInstallation(
+  request: InstallRequest,
+  at: InstallPlace,
+): Promise<Outcome<InstallationRecord>> {
+  try {
+    return await exclusiveInstallLock(async () => install(request, at));
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot lock the machine files (${errorName(error)})`,
+    );
+  }
 }
 
 const failure = (target: string, error: unknown): MachineResult => ({

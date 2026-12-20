@@ -4,11 +4,14 @@
 // and tools come from the record; the successor goes through the same
 // verified, atomic path an install does, and has its own program refresh the
 // machine files once the record is in force.
-import { install } from "./install.ts";
 import type { InstallationRecord } from "./record.ts";
 import { driftedTools, type Place, readInstalled } from "./installed.ts";
 import type { InstallPlace } from "./install.ts";
-import { printResults, refreshThroughInstalled } from "./machine-files.ts";
+import {
+  printResults,
+  publishInstallation,
+  refreshThroughInstalled,
+} from "./machine-files.ts";
 import {
   bunProblem,
   checkCommandPath,
@@ -92,7 +95,7 @@ export async function upgradeMain(
   process.stderr.write(
     `jig: upgrading harness ${was.harness.version}, release ${was.sequence}\n`,
   );
-  const record = install(upgradeRequest(was, args), place);
+  const record = await publishInstallation(upgradeRequest(was, args), place);
   if (!record.ok) return refused(record);
   const now = record.value;
   const jobs = await refreshThroughInstalled(now, args.bun);

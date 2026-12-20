@@ -20,7 +20,8 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   runningHere,
-  stillRecorded,
+  installationRevision,
+  stillRecordedRevision,
 } from "../../../packages/harness/src/installed.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
 import { git } from "../../plugin/artifact.ts";
@@ -312,20 +313,31 @@ describe.skipIf(
     });
   });
 
-  test("a program that is not the recorded one is told from a record that cannot be read", () => {
+  test("refresh distinguishes a changed installation from an unreadable record", () => {
     const at = {
       recordPath: recordPath(join(installed.home, ".jig")),
       caller: { cwd: ROOT, uid: process.getuid?.() },
       running: runningHere(),
     };
-    expect(stillRecorded(at, program)).toEqual({ ok: true, value: true });
-    expect(stillRecorded(at, `${program}-other`)).toEqual({
+    const record = installed.record();
+    const revision = installationRevision(record);
+    expect(stillRecordedRevision(at, revision)).toEqual({
+      ok: true,
+      value: true,
+    });
+    const earlier = installationRevision({
+      ...record,
+      dependencyDirs: ["node_modules"],
+    });
+    expect(stillRecordedRevision(at, earlier)).toEqual({
       ok: true,
       value: false,
     });
-    // A record that cannot be read is a refusal, never a newer install.
     expect(
-      stillRecorded({ ...at, recordPath: `${at.recordPath}.none` }, program).ok,
+      stillRecordedRevision(
+        { ...at, recordPath: `${at.recordPath}.none` },
+        revision,
+      ).ok,
     ).toBe(false);
   });
 

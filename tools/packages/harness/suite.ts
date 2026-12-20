@@ -159,18 +159,9 @@ function writeDecoys(dir: string): void {
   }
 }
 
-const PLUGIN_PARTS = [
-  "plugin/.claude-plugin",
-  "plugin/hooks",
-  "plugin/runtime",
-  "plugin/skills/do-item",
-  "plugin/skills/drive-pr",
-  "plugin/skills/followup",
-];
-
-/** This repository's shipped plugin files under `parts`, copied out of it. */
-function copyPlugin(to: string, parts: readonly string[]): void {
-  const files = git(ROOT, ["ls-files", "-z", "--", ...parts])
+/** Copy the release artifact, including scripts the doctor runs from it. */
+function copyPlugin(to: string): void {
+  const files = git(ROOT, ["ls-files", "-z", "--", "plugin"])
     .split("\0")
     .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
   for (const path of files)
@@ -196,10 +187,8 @@ export interface Suite {
   stop(): void;
 }
 
-/** Builds everything once; the release pins a plugin made of `parts` of this repository's. */
-export async function startSuite(
-  parts: readonly string[] = PLUGIN_PARTS,
-): Promise<Suite> {
+/** Builds everything once. */
+export async function startSuite(): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
   );
@@ -209,7 +198,7 @@ export async function startSuite(
     return dir;
   };
   const pluginRoot = at("plugin");
-  copyPlugin(pluginRoot, parts);
+  copyPlugin(pluginRoot);
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
