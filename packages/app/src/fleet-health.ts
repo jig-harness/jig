@@ -2,7 +2,7 @@ import type {
   HostCapacityEntry,
   HostCapacityReply,
 } from "@jig/protocol/contract";
-import { button, choice, h, notice, paint } from "./dom.ts";
+import { button, choice, h, notice, paint, setChoices } from "./dom.ts";
 import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
 import {
   capacityNow,
@@ -624,7 +624,7 @@ export class FleetHealth {
           shown.textContent !== option.textContent
         );
       });
-    if (changed) this.#picker.replaceChildren(...next);
+    if (changed) setChoices(this.#picker, next);
     if (this.#picker.value !== selected) this.#picker.value = selected;
   }
 

@@ -4,7 +4,7 @@ import type {
   WorkListFilter,
   WorkListSortSpec,
 } from "@jig/protocol/contract";
-import { button, choice, h, words } from "./dom.ts";
+import { button, choice, h, nameMenu, setChoices, words } from "./dom.ts";
 import { icon } from "./icons.ts";
 import {
   blockerKinds,
@@ -123,8 +123,8 @@ function sortTerms() {
       choice("asc", "Ascending"),
       choice("desc", "Descending"),
     );
-    property.setAttribute("aria-label", `Sort field ${index + 1}`);
-    direction.setAttribute("aria-label", `Sort direction ${index + 1}`);
+    nameMenu(property, `Sort field ${index + 1}`);
+    nameMenu(direction, `Sort direction ${index + 1}`);
     const term = defaultSort[index];
     const field = term?.field ?? "";
     const order = term?.direction ?? "asc";
@@ -166,7 +166,7 @@ function orderControl(terms: SortTerms, first: string) {
     ),
     own,
   );
-  control.setAttribute("aria-label", "Sort order");
+  nameMenu(control, "Sort order");
   control.addEventListener("change", () => {
     const order: readonly WorkListSortSpec[] | undefined =
       namedOrders[Number(control.value)]?.[1];
@@ -210,7 +210,7 @@ export function makeFacets(
   query.placeholder = "Find a change or ID";
   const everywhere = choice("", "All repositories");
   const repository = h("select", "", everywhere);
-  repository.setAttribute("aria-label", "Repository");
+  nameMenu(repository, "Repository");
   const title = input("search", 128);
   const repos = h("textarea");
   repos.rows = 2;
@@ -473,10 +473,7 @@ export function makeFacets(
       chosen && !visible.includes(chosen) ? [...visible, chosen] : visible;
     const offered = [...repository.options].slice(1).map(({ value }) => value);
     if (JSON.stringify(names) === JSON.stringify(offered)) return;
-    repository.replaceChildren(
-      everywhere,
-      ...names.map((name) => choice(name)),
-    );
+    setChoices(repository, [everywhere, ...names.map((name) => choice(name))]);
     repository.value = chosen;
   };
   let hostOptions = "";
