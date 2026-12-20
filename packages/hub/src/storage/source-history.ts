@@ -124,8 +124,10 @@ function confirmWhole(
   tx: Queries,
   { partition, target }: SourceTarget,
   source: string,
+  coverage: string,
   { eventId, revision }: HistoryEvent,
 ) {
+  if (coverage !== "complete") return;
   tx.run(sql`UPDATE observation SET coverage='complete' WHERE p=${partition} AND source=${source}
     AND event_id=${canonicalJson([target, eventId])} AND revision=${revision}
     AND coverage<>'complete' AND json_extract(details,'$.disputedBy') IS NULL`);
@@ -179,8 +181,7 @@ export function foldHistory(
       continue;
     }
     if (prior?.revision === event.revision) {
-      if (history.coverage === "complete")
-        confirmWhole(tx, { partition, target }, source, event);
+      confirmWhole(tx, { partition, target }, source, history.coverage, event);
       continue;
     }
     const outcome = keepEvent(
