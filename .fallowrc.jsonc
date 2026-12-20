@@ -10,8 +10,6 @@
     "dashboard/serve-fixture.ts",
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
-    // Loaded by path: only the app's own type check knows a browser.
-    "packages/app/src/__tests__/relay-queries.ts",
     "plugin/skills/*/scripts/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],

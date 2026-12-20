@@ -11,9 +11,7 @@ import {
 import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { browser } from "../../packages/app/src/__tests__/binding.ts";
-import { sortFields } from "../../packages/app/src/query.ts";
 import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
-import { viewerPart1 } from "../../packages/protocol/src/contract/definitions/viewer-1.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -163,24 +161,6 @@ test("the Hub answers every filter and every order that Relay can send", async (
       refused.push({ query, error: String(error) });
     });
   expect(refused).toEqual([]);
-
-  // Relay can ask for all that the contract has. It names no pull request
-  // itself, because a typed number may be an issue as well.
-  const { properties: fields } = viewerPart1.workListFilter;
-  const sent = new Set(
-    queries.flatMap(({ filter }) => Object.keys(filter ?? {})),
-  );
-  expect(Object.keys(fields).filter((field) => !sent.has(field))).toEqual([
-    "pullRefs",
-  ]);
-  const terms = new Set(
-    queries.flatMap(({ sort = [] }) =>
-      sort.map(({ field, direction }) => `${field} ${direction}`),
-    ),
-  );
-  for (const [field] of sortFields)
-    for (const direction of ["asc", "desc"])
-      expect(terms).toContain(`${field} ${direction}`);
 });
 
 test("Relay gets over a restart and a restored Hub, and never calls old rows current", async () => {

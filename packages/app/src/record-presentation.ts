@@ -249,7 +249,7 @@ export function approvalSummary(
     facts.push("Only approval remains");
   else if (approval.approvalWait === "concurrent")
     facts.push("Other checks pending");
-  if (approval.coverage !== "complete") facts.push("Partial evidence");
+  if (approval.coverage !== "complete") facts.push("Partial approval evidence");
   return facts.length ? h("p", "approval", facts.join(" · ")) : undefined;
 }
 

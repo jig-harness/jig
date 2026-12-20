@@ -141,12 +141,14 @@ test("a row says once that a review is needed", async () => {
       true,
     )?.textContent;
   // With the blocker, the badge "Review needed" stands beside it.
-  expect(text("review-required", ["review-needed"])).toBe("Partial evidence");
+  expect(text("review-required", ["review-needed"])).toBe(
+    "Partial approval evidence",
+  );
   expect(text("review-required", [])).toBe(
-    "Forge review required · Partial evidence",
+    "Forge review required · Partial approval evidence",
   );
   expect(text("changes-requested", ["review-needed"])).toBe(
-    "Forge review changes requested · Partial evidence",
+    "Forge review changes requested · Partial approval evidence",
   );
 });
 
