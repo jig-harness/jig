@@ -278,9 +278,9 @@ then stand by:
 
 The parent-death signal needs `/usr/bin/setpriv` from util-linux 2.33 or later.
 Without that file the harness says so on standard error and the guard alone
-ends the agent. Managed work starts on Linux alone, so on other systems there is nothing
-left to end. What none of the three finds is one more reason for the boundary
-above.
+ends the agent. Managed work starts on Linux alone, so on other systems there is
+nothing left to end. What none of the three finds is one more reason for the
+boundary above.
 
 The records are in `attempts/` beside the installation record
 (`~/.jig/harness/attempts/`), one file per attempt under way. An attempt that
