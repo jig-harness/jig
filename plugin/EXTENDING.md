@@ -126,8 +126,8 @@ comment, file an issue, change its fields and labels, search this team's
 issues, read and add relations between issues and remove a `blocks` one,
 list the labels an issue can
 carry, attach a file to an issue and list, read or remove its attachments
-(`tracker.ts attach`, `attachments` and `fetch-attachment`, in the form each
-adapter below says), read whether an item is open (`tracker.ts issue-states`, which M4's
+(`do-item tracker attach`, `attachments` and `fetch-attachment`, in the form each
+adapter below says), read whether an item is open (`do-item tracker issue-states`, which M4's
 scheduled [deferral check](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/deferral-references/README.md)
 uses), and the reads that delivery metrics and batch proposals need. Every
 issue it reads and writes carries its
@@ -139,7 +139,7 @@ by facet, one read lists the open issues not yet started that lack one
 (`incompleteIssues`, which lists the started ones instead when asked),
 another reads every open issue with its facets (`openPopulation`, which
 the move between stores reads through a tracker of each store), and
-another reports where each is kept (`facetStores`, `tracker.ts
+another reports where each is kept (`facetStores`, `do-item tracker
 facet-stores`); they take their caller's cancellation signal and deadline,
 and start no further request or page once either stops them. Every filing
 through `openTracker` is checked inside `createIssue`: one without a type,
@@ -149,7 +149,7 @@ interface refuses it among the labels a filing or a change adds. Labels
 and projects are given by name and a parent by its key; the adapter resolves
 each to exactly one tracker resource or refuses before writing. A skill's
 procedure runs the issue operations as commands of
-[`do-item/scripts/tracker.ts`](skills/do-item/scripts/tracker.ts). States
+`do-item tracker`. States
 are named by canonical keys (`in_progress`, `in_review`, …) that
 `issue_tracker.states` maps to the tracker's own names.
 
@@ -185,7 +185,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     `relatesTo`), so no relationship is kept as text. Earlier versions wrote
     a marked comment for `related`; the adapter still reads those, from
     comments by people who can write to the repository (the same rule makes a
-    comment trusted), until `tracker.ts migrate-relations` has converted
+    comment trusted), until `do-item tracker migrate-relations` has converted
     them;
   - the reports read the repository's issue list rather than GitHub's
     search, which returns at most 1,000 matches; text search for duplicates

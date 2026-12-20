@@ -35,7 +35,7 @@ async function baseRuleFindings(
         ? {
             id: `derivation:pull_requests.base_rules:${base}`,
             severity: "warning",
-            message: `pull_requests.base_rules[${i}] names ${base}, which does not exist in ${slug}: pr-plan.ts refuses to open an item that rule chooses until it does`,
+            message: `pull_requests.base_rules[${i}] names ${base}, which does not exist in ${slug}: do-item pr-plan refuses to open an item that rule chooses until it does`,
           }
         : {
             id: `unchecked:pull_requests.base_rules:${base}`,

@@ -210,6 +210,48 @@ describe("time trust", () => {
     expect(createTimeTrust(fractional, options).check().ok).toBe(false);
   });
 
+  test("a NaN wall reading fails closed and never becomes the trust baseline", () => {
+    const time = { wall: 1_000, mono: 1_000 };
+    const clock = {
+      wallMs: () => time.wall,
+      monotonicMs: () => time.mono,
+      sleep: () => new Promise<"elapsed">(() => undefined),
+      sample: () => 0,
+    };
+    const trust = createTimeTrust(clock, options);
+    // An invalid wall reading fails trust and must not overwrite lastWall with NaN.
+    time.wall = Number.NaN;
+    time.mono = 2_000;
+    expect(trust.check().ok).toBe(false);
+    // Even after settleMs has elapsed, a stepped valid wall reading must still fail closed.
+    time.wall = 68_000;
+    time.mono = 2_000 + options.settleMs + 1_000;
+    expect(trust.check().ok).toBe(false);
+    // Only after settling from the new valid baseline does trust return.
+    time.wall += options.settleMs;
+    time.mono += options.settleMs;
+    expect(trust.check().ok).toBe(true);
+  });
+
+  test("an initial NaN wall reading never establishes a trust baseline", () => {
+    const time = { wall: Number.NaN, mono: 1_000 };
+    const clock = {
+      wallMs: () => time.wall,
+      monotonicMs: () => time.mono,
+      sleep: () => new Promise<"elapsed">(() => undefined),
+      sample: () => 0,
+    };
+    const trust = createTimeTrust(clock, options);
+    time.mono = 2_000;
+    expect(trust.check().ok).toBe(false);
+    time.wall = 50_000;
+    time.mono = 2_000 + options.settleMs + 1_000;
+    expect(trust.check().ok).toBe(false);
+    time.wall += options.settleMs;
+    time.mono += options.settleMs;
+    expect(trust.check().ok).toBe(true);
+  });
+
   test("an invalid elapsed reading fails closed and settles before trust returns", () => {
     const time = { wall: 1_000, mono: 1_000 };
     const clock = {

@@ -354,7 +354,7 @@ groups:
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"
       tools/packages/harness/changelog/lint.test.ts:
         - "the command's refusals > refuses a root that is not a git repository's top level"
-      plugin/skills/do-item/__tests__/release-implementer-worktree.test.ts:
+      tools/packages/harness/do-item/release-implementer-worktree.test.ts:
         - "does not inherit git location overrides while inspecting a delegate"
         - "holds the delegate when the submodule index matcher fails"
         - "includes the failed git read's exit and stderr in a held report"
@@ -366,9 +366,9 @@ groups:
         - "refuses a different branch, primary tree and another clone"
         - "releases a delegate behind its remote and keeps one with hidden index changes"
         - "releases the clean pushed delegate branch so another worktree can take it"
-      plugin/skills/do-item/__tests__/tracker-facets-default.test.ts:
+      plugin/shared/__tests__/tracker/tracker-facets-default.test.ts:
         - "detection's cache > is off when asked, and under a test run unless a folder is named"
-      plugin/skills/do-item/__tests__/tracker-github-setup.test.ts:
+      plugin/shared/__tests__/tracker/tracker-github-setup.test.ts:
         - "GitHub transport > through gh > reports the errors of a failed run whose output parses"
       tools/packages/harness/docs/gates.test.ts:
         - "a gate killed by a signal > is failed, not a scan with findings"

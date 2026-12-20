@@ -344,9 +344,16 @@ describe.skipIf(
       join(ROOT, "plugin/skills/file-issue/SKILL.md"),
       "utf8",
     );
-    expect(text).toContain("-- skill file-issue tracker create --input");
+    expect(text).toContain("-- skill do-item tracker create --input");
     expect(text).not.toContain("../do-item/scripts/tracker.ts");
-    const ran = await launchedRun(m, ["file-issue", "tracker", "labels"]);
+    const ran = await runProgram(
+      process.execPath,
+      launchedArgs("do-item", "tracker", ["labels"]),
+      {
+        cwd: m.repo,
+        env: m.env,
+      },
+    );
     expectSpawnExit(ran, 0, "the filing tracker");
   });
 
@@ -798,8 +805,8 @@ ci: {repair_skill: "jig:nope"}
       "--json",
     ]);
     expect(direct.finding).toMatchObject({
-      id: "unchecked:ci.repair_skill:jig:nope",
-      severity: "info",
+      id: "derivation:ci.repair_skill:jig:nope",
+      severity: "error",
     });
   });
 

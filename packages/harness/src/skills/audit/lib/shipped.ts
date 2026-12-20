@@ -3,10 +3,10 @@
 // named by its path in the plugin, which is the one place it is edited.
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { INVOKING_PLUGIN } from "../../../../../../plugin/shared/invoking-plugin.ts";
+import { SKILL_PLUGIN_ROOT } from "../../../../../../plugin/shared/skill-plugin-root.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { incompatible, type Refusal } from "../../../refusal.ts";
-import { installedPlugin } from "../../plugin-root.ts";
+import { installedPlugin } from "../../plugin-skills.ts";
 import m0 from "../../../../../../plugin/skills/audit/criteria/M0-instruction-architecture.yaml" with {
   type: "text",
 };
@@ -103,7 +103,7 @@ export const PROFILES = shipped("profiles.yaml", profiles);
 
 /** A launcher invocation must use the audit data packaged with its plugin. */
 export function auditDataProblem(): Refusal | undefined {
-  if (!process.env[INVOKING_PLUGIN]) return undefined;
+  if (!process.env[SKILL_PLUGIN_ROOT]) return undefined;
   const plugin = installedPlugin();
   if (!plugin.ok) return plugin;
   const criteria = attempt("missing", "criteria", () =>

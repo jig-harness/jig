@@ -75,10 +75,12 @@ export const SKILL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   retiring: ["steward", "capacity"],
 };
 
-/** Directories outside `plugin/skills/` that form one group of their own. */
+/** Directories outside `plugin/skills/` and the group each belongs to. */
 const DIRECTORY_GROUPS: ReadonlyArray<readonly [string, string]> = [
   ["packages/harness/src/gc/", "gc"],
   ["packages/harness/src/budget/", "gc"],
+  ["packages/harness/src/skills/do-item/", "do-item"],
+  ["packages/harness/src/skills/followup/", "do-item"],
 ];
 
 const SKILL_SCRIPTS =

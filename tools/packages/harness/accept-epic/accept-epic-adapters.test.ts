@@ -10,11 +10,11 @@ import {
   newestEpicAcceptance,
   newestEpicVerdict,
 } from "../../../../plugin/shared/epic-closure.ts";
-import { world } from "../../../../plugin/skills/do-item/__tests__/epic-acceptance-world.ts";
+import { world } from "../../../../plugin/shared/__tests__/tracker/epic-acceptance-world.ts";
 import {
   conn,
   gitHub,
-} from "../../../../plugin/skills/do-item/__tests__/github-fixtures.ts";
+} from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import {
   assignable,
   comment as jiraComment,
@@ -23,7 +23,7 @@ import {
   jira,
   MEMBER,
   routes,
-} from "../../../../plugin/skills/do-item/__tests__/jira-fixtures.ts";
+} from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
 import {
   formatVerdictComment,
   readAcceptance,

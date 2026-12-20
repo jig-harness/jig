@@ -89,8 +89,8 @@ here reaches every repository at once.
   reuse per-tick results before sending, and states its measured single-request cost in the pull request.
 - **Skills call each other by sibling path** (`../<skill>/scripts/…`), or
   through `runtime/standalone-harness.ts -- skill <skill> <script>` where the
-  standalone harness holds the scripts, never through a path in the consumer
-  repository.
+  standalone harness holds the scripts (in code, `skillArgv` of
+  `shared/skill-program.ts`), never through a path in the consumer repository.
 - **A runtime-specific capability names its fallback**
   ([M0](../modules/M0-instruction-architecture/README.md#invariant)).
   Host-injected tools are always optional; sibling slash commands

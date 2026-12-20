@@ -85,7 +85,7 @@ a script writes the record.** A pass chooses a thread's outcome;
 refuses a reply that does not open with one of the outcome words unless
 the caller passes `--no-outcome`, which is for a reply that is not an
 outcome, such as a clarifying question. `do-item` decides to take an item;
-`skills/do-item/scripts/tracker.ts claim` writes the claim, and refuses an
+`do-item tracker claim` writes the claim, and refuses an
 item that someone else holds. So a model's decision reaches a shared record
 through a script that checks it.
 
@@ -144,7 +144,7 @@ development and shipped as a version.
 | [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
 | [Review threads](#review-threads-and-the-arbiter) | `harness:skills/resolve-review-comments/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
 | [Review and lenses](#review-and-lenses) | `harness:skills/review/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
-| [Tracker and forge](#the-tracker-and-the-forge) | `skills/do-item/scripts/tracker.ts` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
+| [Tracker and forge](#the-tracker-and-the-forge) | `do-item tracker` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
 | [Pickup](#pickup-claim-routing-pull-request-plan-intent-chain) | `do-item`'s claim, routing, pull-request plan and intent chain scripts | the `do-item` session; its implementer | the `do-item` session | the session stops and says why; a person |
 | [Conflicts and CI repair](#conflicts-and-ci-repair) | `harness:skills/resolve-conflicts/`, `harness:skills/fix-ci/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
 | [Changelog and release](#the-changelog-and-the-release) | `harness:skills/changelog/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
@@ -246,7 +246,8 @@ development and shipped as a version.
   checks that program against its installation record before every start and
   refuses a mismatch with exit 4
   ([how](README.md#the-standalone-harness)). The planning, audit and authoring
-  skills and `jig doctor`'s configuration check start their scripts through it.
+  skills, `do-item`, `followup` and `jig doctor`'s configuration check start
+  their scripts through it.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
 - **If it fails.** A command that cannot find the installed copy stops with a
@@ -490,15 +491,15 @@ its own records (ledger, lease, mailbox), described below.
 ### The tracker and the forge
 
 - **Deterministic.** Almost every skill reaches the issue tracker through
-  `skills/do-item/scripts/tracker.ts` and the
+  `do-item tracker` and the
   [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   behind it (`shared/tracker/`, with adapters for GitHub
-  Issues, Linear and Jira); `skills/do-item/scripts/get_issue.ts` and
-  `skills/do-item/scripts/list_comments.ts` read through the same interface.
+  Issues, Linear and Jira); `do-item get_issue` and
+  `do-item list_comments` read through the same interface.
   The forge is GitHub, reached through the signed-in `gh` client: each drive
   call goes through `ghCall` with a deadline
-  (`shared/drive/proc.ts`). Refuses: `get_issue.ts` exits 2 when the
-  tracker cannot be reached; `list_comments.ts` never prints a partial list.
+  (`shared/drive/proc.ts`). Refuses: `do-item get_issue` exits 2 when the
+  tracker cannot be reached; `do-item list_comments` never prints a partial list.
 - **Reasoned.** `file-issue`, `do-item`, `work-batch`, the deferral step and
   `reflect` decide what to file, label or comment; the scripts write it.
   `file-issue` checks labels against the repository's taxonomy
@@ -517,14 +518,14 @@ its own records (ledger, lease, mailbox), described below.
   call fails as `unauthorized` with "no Linear key configured" before it
   leaves, and the cost ledger keeps such calls under no credential, with no
   requests (`shared/outbound/missing-credential.ts`).
-- **If it fails.** The calling session sees exit 1 or 2, or `tracker.ts`'s
+- **If it fails.** The calling session sees exit 1 or 2, or `do-item tracker`'s
   exit for the failure class (5 to 11), and stops. `jig budget` and `jig doctor`
   name a missing key with its callers. A person fixes
   credentials or configuration; a missing adapter is a Jig change.
 
 ### Pickup: claim, routing, pull-request plan, intent chain
 
-- **Deterministic.** `skills/do-item/scripts/tracker.ts claim` starts an
+- **Deterministic.** `do-item tracker claim` starts an
   issue for the tracker identity: it refuses an item already in progress or
   assigned to someone else (exit 3) and, after writing, stands down when a
   re-read finds another assignee, no longer finds this identity assigned,
@@ -543,13 +544,13 @@ its own records (ledger, lease, mailbox), described below.
   the item. Two read-backs that each lag past the other's post can still
   both win.
   `work-batch` claims each issue of its
-  batch with the same command. `skills/do-item/scripts/determine_route.ts`
+  batch with the same command. `do-item determine_route`
   derives the implementer's agent, complexity tier, model and effort from
   the item's type, size and labels and the repository's `routing` rules,
   with the rule behind each
-  part. `skills/do-item/scripts/pr-plan.ts` applies the repository's
+  part. `do-item pr-plan` applies the repository's
   pull-request policy: the branch name, the base, the draft or ready state,
-  the size budget. `skills/do-item/scripts/intent-chain.ts` writes the item's
+  the size budget. `do-item intent-chain` writes the item's
   [intent chain](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   under `.context/intent-chain/`, and
   `skills/drive-pr/scripts/capture-intent-chain.ts` pins it to the pull
@@ -687,8 +688,8 @@ and fixes its call. What the script settles, and what the model decides:
 | [explain](skills/explain/SKILL.md) | the sheet's rendering (`harness:skills/explain/explainer-sheet/`) | what the explanation says and which sources it cites |
 | [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`harness:skills/red-team/red-team.ts`) | each persona's reading and findings |
 | [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`harness:skills/plan-epic/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
-| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`harness:skills/accept-epic/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`skills/do-item/scripts/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
-| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`harness:skills/work-batch/candidates.ts`); each issue's claim (`skills/do-item/scripts/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
+| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`harness:skills/accept-epic/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`harness:skills/do-item/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
+| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`harness:skills/work-batch/candidates.ts`); each issue's claim (`harness:skills/do-item/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
 | [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`harness:skills/design-brief-builder/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
 | [github-actions](skills/github-actions/SKILL.md), [programmatic-execution](skills/programmatic-execution/SKILL.md), [promote-memory](skills/promote-memory/SKILL.md) | none: they have no scripts of their own | all of it: the workflow review, the analysis script it writes, the lesson promoted |
 
@@ -726,7 +727,7 @@ stops a model. A team that runs passes unattended should know which:
   answers, and a pickup's reuse of Scout Findings comments
   (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,
   `skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/do-item/scripts/select_scout_finding.ts`). Linear and Jira keep
+  `do-item select_scout_finding`). Linear and Jira keep
   their workspace membership rule for Scout Findings. A pass using the same
   credential as a person, or holding the person's tracker credential, can still
   post a comment those scripts would trust. Only the instructions prohibit those actions.
@@ -744,7 +745,7 @@ stops a model. A team that runs passes unattended should know which:
 - **Closing an epic on its verdict.** `/jig:accept-epic` posts a verdict
   and never closes the epic, moves a tail or files an issue; a person
   confirms closure with a reply whose last line binds the scope input, the
-  verdict comment and what the closure moves, and `epic-sweep.ts
+  verdict comment and what the closure moves, and `do-item epic-sweep
   --close-accepted` closes only a clean `ACCEPT` re-read from the tracker and
   the integration branch (`--settle-followups` settles an
   `ACCEPT-WITH-FOLLOWUPS` and never closes). Where an unattended pass shares

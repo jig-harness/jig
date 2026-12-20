@@ -61,7 +61,7 @@
  * Exit codes: 0 no errors; 1 at least one error; 2 usage or an unreadable
  * configuration file.
  */
-import { installedPlugin } from "../plugin-root.ts";
+import { installedPlugin } from "../plugin-skills.ts";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import {
   sizePointsFindings,

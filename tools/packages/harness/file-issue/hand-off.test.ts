@@ -18,7 +18,7 @@ import {
   fakeLinear,
   iso,
   T0,
-} from "../../../../plugin/skills/do-item/__tests__/linear-window-fake.ts";
+} from "../../../../plugin/shared/__tests__/tracker/linear-window-fake.ts";
 import type {
   PoolIssue,
   TrackerUser,

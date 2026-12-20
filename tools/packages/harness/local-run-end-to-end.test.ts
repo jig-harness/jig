@@ -183,8 +183,10 @@ describe.skipIf(
       const proof = launchProof(
         (started?.env as Env | undefined)?.[LAUNCH_PROOF],
       );
-      expect(proof?.get(SLUG)).toBe(String(APP.id));
-      expect(proof?.has(String(APP.id))).toBe(true);
+      expect(proof).toMatchObject({
+        ok: true,
+        value: [{ id: APP.id, owner: APP.owner, name: APP.name }],
+      });
       expect(estate.fake.requests.length).toBeGreaterThan(0);
       expectOnlyReads();
       expect(new Set(github.asked)).toEqual(new Set(["api.github.com:443"]));

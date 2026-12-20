@@ -117,13 +117,19 @@ areas:
   do-item:
     title: "do-item skill"
     category: skill
-    paths: ["plugin/skills/do-item/**", "plugin/shared/pickup/**"]
+    paths:
+      [
+        "plugin/skills/do-item/**",
+        "packages/harness/src/skills/do-item/**",
+        "tools/packages/harness/do-item/**",
+        "plugin/shared/pickup/**",
+      ]
     workspace: []
     impliedBy: [resolve-review-comments, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/do-item/ ./plugin/shared/__tests__/"
 
   # The plugin areas below add no CI job of their own: `website` and
   # `drive-pr` select one, as do `packages` and `formal` further down. No
@@ -164,7 +170,7 @@ areas:
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/do-item/ ./plugin/shared/__tests__/"
 
   audit:
     title: "audit skill"
@@ -365,13 +371,19 @@ areas:
   followup:
     title: "followup skill"
     category: skill
-    paths: ["plugin/skills/followup/**", "plugin/shared/followup/**"]
+    paths:
+      [
+        "plugin/skills/followup/**",
+        "packages/harness/src/skills/followup/**",
+        "tools/packages/harness/followup/**",
+        "plugin/shared/followup/**",
+      ]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/followup/"
+      ownTests: "bun run test ./tools/packages/harness/followup/"
 
   change-areas:
     title: "change-areas skill"

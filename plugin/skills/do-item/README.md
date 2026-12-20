@@ -288,7 +288,8 @@ tracker in the repository's `.config/jig.yaml`: `issue_tracker.adapter`, and
 on Linear `issue_tracker.team`. The complete
 procedure and configuration fields are in [SKILL.md](SKILL.md).
 
-The instructions run in Bash on macOS and Linux, and PowerShell on Windows.
+The instructions run in Bash on macOS and Linux. On Windows the launcher
+refuses to start the standalone harness, and so this skill's scripts, for now.
 Make Bun, Git and GitHub CLI available to the command tool. Codex substitutes
 the installed skill's absolute path for `${CLAUDE_SKILL_DIR}` before running a command. Generated
 JSON and comment bodies are read from files, so no Git Bash utilities are needed.
@@ -302,16 +303,15 @@ Run every TypeScript script through `bun`, from the consumer repository's
 root. For example, using the installed do-item skill directory:
 
 ```bash
-bun "<skill-dir>/scripts/get_issue.ts" "<issue-key>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "<issue-key>"
 ```
 
-`get_issue.ts` keeps exit `2` and `found: false` for both an absent issue
+`do-item get_issue` keeps exit `2` and `found: false` for both an absent issue
 and an unreadable tracker answer. Its JSON `reason` distinguishes `not-found`
 (with key and team suggestions) from `read-failed` (the tracker failure,
 without those suggestions).
 
-Native Windows tests cover the pickup scripts and the drive's process
-helpers. The complete interactive Windows smoke test — pick an item,
+Native Windows tests cover the drive's process helpers. The complete interactive Windows smoke test — pick an item,
 open its draft pull request, arm a drive, finish a pass and stop the drive —
 is still pending. Automated component coverage does not establish that
 interactive flow.
@@ -358,7 +358,7 @@ reads `pr_open` as work still in progress, not as merged: `in_review` keeps
 that meaning. A tracker with one review status, used while the pull request
 is open and after the merge, gives `pr_open` and `in_review` the same name.
 The tracker cannot say which wait an item under that name is in, so the
-roll-up asks the code host (`scripts/linked-pr.ts`): an item whose linked
+roll-up asks the code host (`do-item linked-pr`): an item whose linked
 pull request merged reads as `in_review`, and one whose pull request is
 open, that has none, or whose pull request cannot be read reads as
 `pr_open`. Under distinct names nothing is read from the code host. Without
@@ -398,7 +398,7 @@ The paths an item is expected to touch, its
 [footprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), are
 recorded as input for planned dispatcher admission, which will compare them
 with the work already in flight before it starts more. These writers record
-one, each through `scripts/write-footprint.ts`: a pickup, once it has claimed the
+one, each through `do-item write-footprint`: a pickup, once it has claimed the
 item and read the code and before it delegates (`pickup`, naming its
 session); the scout form's footprint scout (`scout`); and `file-issue`, when
 it files from a diff or from paths the person named (`filing`). The script
@@ -407,8 +407,8 @@ change-area catalog's areas their files match directly and the commit of the
 base branch the prediction read, and writes nothing when no path was named.
 A failed write is reported and never stops the pickup or the filing.
 
-You can inspect an item's predicted paths with `bun "<plugin-root>/skills/do-item/scripts/tracker.ts" footprint "<KEY>"`
-or append a prediction with `bun "<plugin-root>/skills/do-item/scripts/tracker.ts" footprint "<KEY>" --input "<file>"`.
+You can inspect an item's predicted paths with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>"`
+or append a prediction with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>" --input "<file>"`.
 Run the script from the consumer repository through Bun, using its path
 under the installed plugin directory (`<plugin-root>` above). The input
 is JSON with `source` (`pickup`, `scout`, `planner` or `filing`), `base`

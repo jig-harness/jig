@@ -22,7 +22,7 @@ for free text. Handle these forms here and stop after reporting findings;
 do not enter the pickup steps, claim an issue, write an intent chain,
 implement, open a pull request or arm a drive.
 
-1. For an issue key, fetch the issue with `scripts/get_issue.ts` as in
+1. For an issue key, fetch the issue with `do-item get_issue` as in
    [Step 1](../SKILL.md#step-1-fetch-the-issue), and write the returned JSON to
    `.context/scratch/scout-input.json`. Stop if the fetch fails. For `--text`, write
    JSON with the task verbatim as `title` and `description`, and `labels: []`,
@@ -31,7 +31,7 @@ implement, open a pull request or arm a drive.
 2. Run the same routing used by a pickup:
 
    ```bash
-   bun "<skill-dir>/scripts/determine_agent.ts" .context/scratch/scout-input.json
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item determine_agent .context/scratch/scout-input.json
    ```
 
    Report the recommended agent and scouts. Stop on a non-zero exit. If the
@@ -74,7 +74,7 @@ implement, open a pull request or arm a drive.
    record them beside the findings without claiming the item:
 
    ```bash
-   bun "<skill-dir>/scripts/write-footprint.ts" "<KEY>" --source scout --paths .context/scratch/footprint-paths.txt
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item write-footprint "<KEY>" --source scout --paths .context/scratch/footprint-paths.txt
    ```
 
    It records the paths, the catalog areas their files match and the base
@@ -91,7 +91,7 @@ Before launching a scout, routine review, high-risk review or a delegated
 mechanical CI or gate repair, resolve its role for the delegated runtime:
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item resolve-role "<role>" "<runtime>" pickup
 ```
 
 Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`. The
@@ -151,8 +151,8 @@ issues: JSON `reason: "not-found"` carries key and team suggestions;
 with the file-writing tool (from the native transport: its `title`, its label
 names as `labels`, its own issue type's name as `nativeType`, or `null` when it
 reports none; and `type` as the `type` that
-`bun "<skill-dir>/scripts/get_issue.ts" "<KEY>"` prints, since
-`determine_type.ts` reads no store and the tracker reader alone supplies
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` prints, since
+`do-item determine_type` reads no store and the tracker reader alone supplies
 the repository's type facet, a label-store type included. On the native
 transport run that script for `type` alone; when it cannot run here, leave
 `type` out and say in the run's notes that the type facet was not read: a
@@ -160,7 +160,7 @@ type kept in labels is then unseen, so the work type comes from `nativeType`
 or the title prefix alone and a bug marked only by the label facet reads as
 another type).
 
-`determine_type.ts` prints `{ type, evidence, depth }`: the work type, from
+`do-item determine_type` prints `{ type, evidence, depth }`: the work type, from
 the first of the issue's type (its type facet, mapped through
 `issue_tracker.types`), the tracker's own issue type and the title's
 Conventional Commits prefix that names one, else `unknown`; which step decided
@@ -192,7 +192,7 @@ implementer.
 ## Step 2: Prior scout findings details
 
 Branch on Step 1's `trackerTransport`. On `"script"`, fetch the comments with
-`scripts/list_comments.ts`, whatever launcher context carried: the launcher's
+`do-item list_comments`, whatever launcher context carried: the launcher's
 cached comments name no author association, so the selector would treat every
 findings comment in them as untrusted.
 
@@ -216,7 +216,7 @@ trusted author's comment as a person's input and follow the repository's
 instructions when interpreting it.
 
 Write the comment array verbatim to `comments.json` with the file-writing tool.
-`--git-head` reads the current short hash internally. `select_scout_finding.ts`
+`--git-head` reads the current short hash internally. `do-item select_scout_finding`
 uses the reader's `trustedAuthor` and `self` fields and accepts either
 `created_at` or `createdAt` for the timestamp. It keeps comments whose body
 opens with `## Scout Findings` and whose author is trusted, lists the indexes
@@ -266,14 +266,14 @@ original token even after another pickup; existing valid pins stay
 first-write-wins unless explicitly refreshed. If `pickupId` is null or capture
 refuses, report the missing chain and triage against the PR and the linked
 issue. Never substitute another pickup's token. The budget and truncation
-rules live only in `scripts/intent-chain.ts`; the hook and the drive re-apply
+rules live only in `do-item intent-chain`; the hook and the drive re-apply
 its 4,000-character ceiling as a backstop and nothing more.
 
 Build the input from what Step 1 fetched, plus the issue's parent (a second
 get-issue call) when it has one:
 
 - **No sub-issues (Step 4a):** `epic` = the parent, `issue` = this issue.
-- **Has sub-issues and is an epic** (`isEpic` as `get_issue.ts` prints it;
+- **Has sub-issues and is an epic** (`isEpic` as `do-item get_issue` prints it;
   on the native transport, the `epic` label): skip the write here. Step 4b
   writes it once a sub-issue is selected, with this issue as `epic` and the selected
   sub-issue as `issue`, so the calibration arm is bucketed by the sub-issue:
@@ -283,7 +283,7 @@ get-issue call) when it has one:
 
 Each entry is `{ identifier, title, updatedAt, description }`, copied verbatim
 from the tracker. Serialize the object to `intent-chain-input.json` and pass
-its path to `scripts/intent-chain.ts`. It prints
+its path to `do-item intent-chain`. It prints
 `{ path, sessionPath, pickupId, chars, arm, truncated, pointerErrors }`. `arm`
 is the Refocus calibration bucket: odd issue numbers are on and even ones off,
 unless `JIG_REFOCUS=1|0` overrides it. When the arm is off, the snapshot is
@@ -298,7 +298,7 @@ was released, for one) removes its copy, so Refocus stops putting that work
 in front of it; item snapshots and pickup archives stay:
 
 ```bash
-bun "<skill-dir>/scripts/intent-chain.ts" --clear-session
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item intent-chain --clear-session
 ```
 
 It prints `{ sessionPath, removed }`; a missing copy, or no session id, is
@@ -309,7 +309,7 @@ so, since Refocus will keep injecting it.
 yet trusted): if the arm is `on`, re-read the writer's `sessionPath` after
 every compaction and before each review round, and answer its questions
 before your next step. Alongside each read, refresh the copy's retention
-clock with `bun "<skill-dir>/scripts/read-session.ts" <sessionPath>`
+clock with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item read-session <sessionPath>`
 (the retention refresh is best effort): the writer
 prunes session copies untouched for 14 days, and a plain read does not update
 that time. If the copy is missing, or `sessionPath` is null or its write

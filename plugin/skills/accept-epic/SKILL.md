@@ -27,7 +27,9 @@ settles an `ACCEPT-WITH-FOLLOWUPS` through its `--settle-followups` mode
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way, e.g. `${CLAUDE_SKILL_DIR}/../do-item/scripts/epic-sweep.ts`.
+same way. `do-item epic-sweep` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the epic belongs to; the
 script finds the repository, its tracker and its configuration from the
@@ -173,7 +175,7 @@ Report the verdict, its link and the next step:
   `--reply "<the reply's URL>"`:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/epic-sweep.ts" --close-accepted --epic "<KEY>" --input "<scope.json>"
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item epic-sweep --close-accepted --epic "<KEY>" --input "<scope.json>"
   ```
 
 - **`ACCEPT-WITH-FOLLOWUPS`**: a pull request removes the status-page

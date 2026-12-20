@@ -138,7 +138,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
             join(runtime, "standalone-harness.ts"),
             "--",
             "skill",
-            "file-issue",
+            "do-item",
             "tracker",
             "create",
             "--input",

@@ -298,7 +298,7 @@ test("asserts with the value", () => {
 describe("the drive-pr and do-item suites branch on Windows only through the helpers", () => {
   const dirs = [
     "plugin/skills/drive-pr/__tests__",
-    "plugin/skills/do-item/__tests__",
+    "tools/packages/harness/do-item",
   ];
   const files = dirs.flatMap((dir) =>
     readdirSync(join(root, dir))

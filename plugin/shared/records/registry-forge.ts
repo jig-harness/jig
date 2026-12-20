@@ -56,7 +56,7 @@ export const FORGE: RecordKind[] = [
   {
     name: "dispatch-followup",
     medium: "forge",
-    owner: "skills/followup/scripts/marker.ts",
+    owner: "harness:skills/followup/marker.ts",
     at: "a claim comment on the merged pull request (`forge-claims.ts`), a shared record (`shared.ts`)",
     markers: ["jig-dispatch-followup", "jig-dispatch-followup-data"],
     version: 2,
@@ -276,7 +276,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "followup-reference-comment",
     medium: "tracker",
-    owner: "skills/followup/scripts/lib/item-status.ts",
+    owner: "harness:skills/followup/lib/item-status.ts",
     foreign: "the session following the followup skill",
     at: "a comment on an item a merged pull request names without closing it",
     markers: ["jig:followup-reference"],

@@ -3,7 +3,7 @@ import {
   newestEpicAcceptance,
   newestEpicVerdict,
 } from "../../../../plugin/shared/epic-closure.ts";
-import { world } from "../../../../plugin/skills/do-item/__tests__/epic-acceptance-world.ts";
+import { world } from "../../../../plugin/shared/__tests__/tracker/epic-acceptance-world.ts";
 import {
   deriveStatusItem,
   epicKeyOf,

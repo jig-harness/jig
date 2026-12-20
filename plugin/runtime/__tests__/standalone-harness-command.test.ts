@@ -263,9 +263,9 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
         "runtime/standalone-harness-release.ts",
         "runtime/standalone-harness-session.ts",
         "shared/agent-harness/port.ts",
-        "shared/invoking-plugin.ts",
         "shared/jig-home.ts",
         "shared/outcome.ts",
+        "shared/skill-plugin-root.ts",
         "shared/shapes.ts",
       ];
       for (const file of files) {

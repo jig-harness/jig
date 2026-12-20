@@ -58,7 +58,7 @@ import {
   checkLensConfig,
   seedLensDir,
 } from "../../../../../../plugin/shared/review-lenses/lens-config-check.ts";
-import { installedPlugin } from "../../plugin-root.ts";
+import { installedPlugin } from "../../plugin-skills.ts";
 import { parseReflection } from "../../../../../../plugin/shared/reflection/settings.ts";
 import { parseObligations } from "../../../../../../plugin/shared/conflicts/obligations.ts";
 import { readMigrationGroups } from "../../../../../../plugin/shared/conflicts/migration-config.ts";

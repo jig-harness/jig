@@ -154,7 +154,7 @@ render with the summary saved
 then pass it whole:
 
 ```bash
-bun "<skill-dir>/../do-item/scripts/tracker.ts" attach "<KEY>" --input .context/explain/<id>/summary.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attach "<KEY>" --input .context/explain/<id>/summary.json
 ```
 
 It attaches the new sheet first and only then removes an older explainer of
@@ -168,7 +168,7 @@ stays a local file, and the comment then carries the explanation alone.
 
 Post the markdown as the comment, or a shorter comment that points to the
 sheet, through the same scripts
-(`bun "<skill-dir>/../do-item/scripts/tracker.ts" comment "<KEY>" --body-file <comment-file>`).
+(`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file <comment-file>`).
 When the sheet was not attached, post the markdown itself, with a first line
 saying the sheet is not attached, why, and the file's path in this session's
 workspace. Never commit a rendered sheet to the repository.

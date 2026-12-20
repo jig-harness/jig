@@ -208,7 +208,7 @@ const PLUGIN_PARTS = [
   "plugin/runtime",
   "plugin/shared/agent-harness/port.ts",
   "plugin/shared/agent-harness/token-anatomy.ts",
-  "plugin/shared/invoking-plugin.ts",
+  "plugin/shared/skill-plugin-root.ts",
   "plugin/shared/jig-home.ts",
   "plugin/shared/outcome.ts",
   "plugin/shared/review-lenses/lenses",
@@ -220,8 +220,8 @@ const PLUGIN_PARTS = [
 ];
 
 /** The parts of this repository's plugin the suite's workflows name, copied out of it. */
-function copyPlugin(to: string): void {
-  const files = git(ROOT, ["ls-files", "-z", "--", ...PLUGIN_PARTS])
+function copyPlugin(to: string, parts: readonly string[] = PLUGIN_PARTS): void {
+  const files = git(ROOT, ["ls-files", "-z", "--", ...parts])
     .split("\0")
     .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
   for (const path of files)
@@ -236,6 +236,7 @@ export interface Suite {
   readonly manifest: ReleaseManifest;
   readonly key: KeyObject;
   readonly pluginRoot: string;
+  readonly claudePluginRoot?: string;
   /** Where the agent's program, plan and log are. */
   readonly agentDir: string;
   readonly agent: string;
@@ -250,8 +251,11 @@ export interface Suite {
   stop(): void;
 }
 
-/** Builds everything once; `managed` adds what isolated agents need. */
-export async function startSuite({ managed = false } = {}): Promise<Suite> {
+/** Builds everything once; `managed` adds what isolated agents need, `withClaudePlugin` gives Claude Code a whole plugin of its own. */
+export async function startSuite({
+  managed = false,
+  withClaudePlugin = false,
+} = {}): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
   );
@@ -262,6 +266,8 @@ export async function startSuite({ managed = false } = {}): Promise<Suite> {
   };
   const pluginRoot = at("plugin");
   copyPlugin(pluginRoot);
+  const claudePluginRoot = withClaudePlugin ? at("claude-plugin") : undefined;
+  if (claudePluginRoot !== undefined) copyPlugin(claudePluginRoot, ["plugin"]);
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
@@ -271,7 +277,7 @@ export async function startSuite({ managed = false } = {}): Promise<Suite> {
     key,
     sequence: 3,
     tools: [
-      lockedTool("claude-code", pluginRoot),
+      lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
       lockedTool("codex", pluginRoot),
     ],
   });
@@ -299,6 +305,7 @@ export async function startSuite({ managed = false } = {}): Promise<Suite> {
     manifest,
     key,
     pluginRoot,
+    ...(claudePluginRoot === undefined ? {} : { claudePluginRoot }),
     agentDir,
     agent,
     checkout,

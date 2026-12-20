@@ -26,7 +26,7 @@ import movedReviewDeliveryPaths from "./moved-review-delivery-paths.json";
  * may be `not-examined`; once the record declares a profile, every criterion
  * within its target (and the heading-to profile's) must be scored.
  */
-import { installedPlugin } from "../../plugin-root.ts";
+import { installedPlugin } from "../../plugin-skills.ts";
 import { isMapping as isRecord } from "../../../../../../plugin/shared/config-layers.ts";
 import { beyondTarget, examinedTargets, type Profiles } from "./profiles.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";

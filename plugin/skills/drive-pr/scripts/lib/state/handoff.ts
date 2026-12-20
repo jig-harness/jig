@@ -175,7 +175,7 @@ function cell(text: string): string {
  * That lookup is for pickup/source callers, not drive rounds. The interactive
  * hook (the consumer's refocus hook) uses a session-scoped copy to keep its
  * own chain after a later pickup; an unbound session reports missing scope.
- * See the doc comment atop `<skill-dir>/../do-item/scripts/intent-chain.ts`
+ * See the doc comment atop the harness's `do-item intent-chain`
  * for the full design.
  *
  * The chain is tracker data any collaborator can edit, so it goes inside an
@@ -435,8 +435,8 @@ export async function intentChainSection(
     return [
       ...head,
       isPin
-        ? `_The PR capture pin \`.context/${INTENT_CHAIN_SUBDIR}/${basename(file)}\` has no arm line on its first line, so it was not written by \`intent-chain.ts\`. Verify that the pickup source belongs to this PR, then run \`bun <skill-dir>/scripts/capture-intent-chain.ts ${/^[0-9]+$/.test(pr) ? pr : "<PR>"} --pickup <pickupId>\` using the token retained from that pickup to replace it. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`
-        : `_\`.context/${INTENT_CHAIN_SUBDIR}/\` has no arm line on its first line, so it was not written by \`intent-chain.ts\` — rewrite it via \`/do-item\` Step 3.5. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`,
+        ? `_The PR capture pin \`.context/${INTENT_CHAIN_SUBDIR}/${basename(file)}\` has no arm line on its first line, so it was not written by \`do-item intent-chain\`. Verify that the pickup source belongs to this PR, then run \`bun <skill-dir>/scripts/capture-intent-chain.ts ${/^[0-9]+$/.test(pr) ? pr : "<PR>"} --pickup <pickupId>\` using the token retained from that pickup to replace it. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`
+        : `_\`.context/${INTENT_CHAIN_SUBDIR}/\` has no arm line on its first line, so it was not written by \`do-item intent-chain\` — rewrite it via \`/do-item\` Step 3.5. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`,
     ];
   }
   if ((forced ?? armLine?.[1]) === "off") {

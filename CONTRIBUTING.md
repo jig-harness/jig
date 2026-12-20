@@ -225,7 +225,7 @@ sub-issues, and a pull request that builds one says `Part of #<epic>` or
 
 A maintainer files with `/jig:file-issue`, which checks the labels against
 the taxonomy before it writes, or from a script with
-`bun "$plugin_dir/skills/do-item/scripts/tracker.ts" create` (`plugin_dir`
+`bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" skill do-item tracker create` (`plugin_dir`
 as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming

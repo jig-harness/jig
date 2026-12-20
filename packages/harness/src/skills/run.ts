@@ -2,7 +2,7 @@
 // guards nothing: `command.ts` installs the publication guard first.
 import { mainExit } from "../../../../plugin/shared/cli.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
-import { given, type Script, type Scripts } from "./script.ts";
+import type { Script, Scripts } from "./script.ts";
 import "./self.ts";
 
 /** Each skill's table, loaded when one of its scripts is asked for. */
@@ -10,8 +10,10 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
   "change-areas": async () =>
     (await import("./change-areas/scripts.ts")).SCRIPTS,
   changelog: async () => (await import("./changelog/scripts.ts")).SCRIPTS,
+  "do-item": async () => (await import("./do-item/lib/table.ts")).DO_ITEM,
   "drive-pr": async () => (await import("./drive-pr/scripts.ts")).SCRIPTS,
   "fix-ci": async () => (await import("./fix-ci/scripts.ts")).SCRIPTS,
+  followup: async () => (await import("./followup/lib/table.ts")).FOLLOWUP,
   reflect: async () => (await import("./reflect/scripts.ts")).SCRIPTS,
   "resolve-conflicts": async () =>
     (await import("./resolve-conflicts/scripts.ts")).SCRIPTS,
@@ -33,14 +35,7 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
     (await import("./design-brief-builder/scripts.ts")).SCRIPTS,
   docs: async () => (await import("./docs/scripts.ts")).SCRIPTS,
   explain: async () => (await import("./explain/scripts.ts")).SCRIPTS,
-  "file-issue": async () => ({
-    ...(await import("./file-issue/scripts.ts")).SCRIPTS,
-    tracker: async () =>
-      given(
-        (await import("../../../../plugin/skills/do-item/scripts/tracker.ts"))
-          .main,
-      ),
-  }),
+  "file-issue": async () => (await import("./file-issue/scripts.ts")).SCRIPTS,
   jig: async () => (await import("./jig/scripts.ts")).SCRIPTS,
   orchestrate: async () => (await import("./orchestrate/scripts.ts")).SCRIPTS,
   "plan-epic": async () => (await import("./plan-epic/scripts.ts")).SCRIPTS,
@@ -48,6 +43,9 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
   "red-team": async () => (await import("./red-team/scripts.ts")).SCRIPTS,
   "work-batch": async () => (await import("./work-batch/scripts.ts")).SCRIPTS,
 };
+
+export const USAGE =
+  "usage: jig skill [--cwd <directory>] <skill> <script> [arguments...]";
 
 /** The names `table` holds, for the message that refuses another. */
 const names = (table: object): string => Object.keys(table).sort().join(", ");
@@ -69,7 +67,7 @@ export async function scriptCall(
   if (table === undefined)
     return refuse(
       "invalid-request",
-      `usage: jig skill <skill> <script> [arguments...]; the skills are ${names(SKILLS)}`,
+      `${USAGE}; the skills are ${names(SKILLS)}`,
     );
   const scripts = await table();
   const load = Object.hasOwn(scripts, script) ? scripts[script] : undefined;

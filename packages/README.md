@@ -108,7 +108,7 @@ of it is published yet.
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
-| `jig skill <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
+| `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -552,8 +552,9 @@ plugin make
 no such check, and neither does a command the agent runs by itself.
 
 The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
-so a repository that changed owner, name or registry since then refuses even
-if it is unmanaged again.
+so a repository whose owner, name, registry, default branch or parent changed
+since then refuses even if it is unmanaged again, and so does one whose pull
+request now comes from another repository.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -961,8 +962,7 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-the plugin’s shared code and manifest, callable `drive-pr` and `do-item`
-scripts, audit data and review personas; a bundled source must exist, lie outside `packages/`
+the plugin’s shared code and manifest, callable `drive-pr` scripts, audit data and review personas; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

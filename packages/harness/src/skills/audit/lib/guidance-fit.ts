@@ -12,7 +12,7 @@
  * change-areas check's to report, so it is not repeated.
  */
 import { join } from "node:path";
-import { installedPlugin } from "../../plugin-root.ts";
+import { installedPlugin } from "../../plugin-skills.ts";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {

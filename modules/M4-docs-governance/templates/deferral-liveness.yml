@@ -105,7 +105,7 @@ jobs:
             echo "::error::The tracker credential is not configured; nothing can be verified without it."
             exit 1
           fi
-          bun jig/plugin/skills/do-item/scripts/tracker.ts issue-states \
+          bun jig/packages/harness/src/skills/do-item/issue-states.ts \
             < "$RUNNER_TEMP/keys.txt" > deferral-states.json
       - name: Fail a deferral with no open item left
         # No credential, no network. Exit 0 clean, 1 findings, 2 nothing

@@ -98,7 +98,7 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
-- **File issues through `/jig:file-issue`** (or `tracker.ts create` after
+- **File issues through `/jig:file-issue`** (or `do-item tracker create` after
   `validate-labels.ts --check-tracker`), never `gh issue create`
   ([CONTRIBUTING.md § Filing issues](CONTRIBUTING.md#filing-issues-from-this-repository-maintainers)).
 - **Never edit a derived file by hand**; regenerate it.

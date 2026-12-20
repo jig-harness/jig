@@ -10,12 +10,12 @@
  * with a closed status, a priority as a name.
  */
 
-import { JIG_TAXONOMY } from "../../../../plugin/skills/do-item/__tests__/github-fixtures.ts";
+import { JIG_TAXONOMY } from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import {
   PRIORITIES,
   SITE as FACET_SITE,
   STORES,
-} from "../../../../plugin/skills/do-item/__tests__/jira-facet-fixtures.ts";
+} from "../../../../plugin/shared/__tests__/tracker/jira-facet-fixtures.ts";
 import {
   type Call,
   comments as commentsPage,
@@ -23,7 +23,7 @@ import {
   type Overlay,
   page,
   SITE,
-} from "../../../../plugin/skills/do-item/__tests__/jira-fixtures.ts";
+} from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
 import { markdownToAdf } from "../../../../plugin/shared/tracker/jira/adf.ts";
 import type { Tracker } from "../../../../plugin/shared/tracker/port.ts";
 import type { PlanTracker } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";

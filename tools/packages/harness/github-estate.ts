@@ -33,6 +33,10 @@ const json = (status: number, body: unknown, headers = {}): Response =>
   Response.json(body, { status, headers });
 const NOT_FOUND = { message: "Not Found", status: "404" };
 
+/** Whether a writer asks which repositories the nodes it writes to are in. */
+const asksHomes = ({ route, body }: FakeRequest): boolean =>
+  route === "graphql" && JSON.stringify(body).includes("JigNodeHomes");
+
 /** A change of the record of `APP`: its new fields, or null for a deletion of the file. */
 export type Edit = Partial<ModeRecord> | null;
 
@@ -99,21 +103,6 @@ export class Estate {
     return made;
   }
 
-  /** The answer to a read of one pull request or issue of the repository. */
-  #numbered(route: string): Response | undefined {
-    const [, kind, of] =
-      /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route) ?? [];
-    if (kind === undefined) return undefined;
-    const number = Number(of);
-    if (this.absent.has(number)) return json(404, NOT_FOUND);
-    if (kind === "issues") return json(200, { number });
-    const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
-    const [login = "", name = ""] = (head ?? "").split("/");
-    return json(200, {
-      head: { repo: head === null ? null : { name, owner: { login } } },
-    });
-  }
-
   #nodeHomes(request: FakeRequest): Response {
     const { variables } = request.body as { variables: { ids: string[] } };
     const { nodes } = this;
@@ -129,11 +118,7 @@ export class Estate {
     serve: () => Response,
   ): Response | Promise<Response> {
     const { route, method } = request;
-    if (
-      route === "graphql" &&
-      /Jig(?:Node|Item)Homes/.test(JSON.stringify(request.body))
-    )
-      return this.#nodeHomes(request);
+    if (asksHomes(request)) return this.#nodeHomes(request);
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);
     if (
@@ -144,13 +129,25 @@ export class Estate {
         value_type: "string",
         values_editable_by: this.editableBy,
       });
-    const numbered = this.#numbered(route);
-    if (numbered !== undefined) return numbered;
+    const numbered = /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route);
+    if (numbered !== null)
+      return this.#numbered(numbered[1] === "issues", Number(numbered[2]));
     if (route === "user")
       return json(200, this.account, { "x-oauth-scopes": this.scopes });
     const parent = this.parents.get(route.replace(/^repos\//, ""));
     const answer = serve();
     return parent === undefined ? answer : withParent(answer, parent);
+  }
+
+  /** An issue or a pull request of `APP`. */
+  #numbered(isIssue: boolean, number: number): Response {
+    if (this.absent.has(number)) return json(404, NOT_FOUND);
+    if (isIssue) return json(200, { number });
+    const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
+    const [login = "", name = ""] = (head ?? "").split("/");
+    return json(200, {
+      head: { repo: head === null ? null : { name, owner: { login } } },
+    });
   }
 
   /** Makes GitHub say "not found" of a repository, as it does of one the caller may not see. */

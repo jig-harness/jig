@@ -283,7 +283,7 @@ media type, size, title and subtitle, and `replace: true`.
    `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/summary.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh`
    (with `--template` as above).
 2. Attach it:
-   `bun "<skill-dir>/../do-item/scripts/tracker.ts" attach "<KEY>" --input .context/decide/<stem>/summary.json`.
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attach "<KEY>" --input .context/decide/<stem>/summary.json`.
    It attaches the new sheet first and only then removes the older sheet of
    the same file name or title, once the issue lists the new one, so a
    failed upload never leaves the issue with no sheet. It prints the new
@@ -291,7 +291,7 @@ media type, size, title and subtitle, and `replace: true`.
    with the reason: report a kept one, and never attach again to clear it.
    An exit of `1` after the request left may still have attached the sheet:
    list the issue's attachments with
-   `bun "<skill-dir>/../do-item/scripts/tracker.ts" attachments "<KEY>"`
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attachments "<KEY>"`
    before you try again.
 3. Post `<stem>-comment.md` as a comment on the issue (`SKILL.md` § Tracker
    operations).
@@ -328,10 +328,10 @@ When a human rules on a call, post the `human-decided` record first. It is
 the canonical outcome. Then make the sheet show the ruling:
 
 1. List the issue's attachments with
-   `bun "<skill-dir>/../do-item/scripts/tracker.ts" attachments "<KEY>"` and
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attachments "<KEY>"` and
    take the one whose title starts with `Decision sheet: ` (on Jira, whose
    file name ends with `-decision-sheet.html`). Save it as `current.html`:
-   `bun "<skill-dir>/../do-item/scripts/tracker.ts" fetch-attachment "<KEY>" <id> --out current.html`.
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker fetch-attachment "<KEY>" <id> --out current.html`.
    A sheet the issue only links (exit `3`) is at the address the listing
    gives: download it from there. With no sheet to read, use the local
    source `.context/decide/<stem>/decision.json` if this workspace still

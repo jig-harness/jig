@@ -1,6 +1,6 @@
 // The plugin reaches the issue tracker only through the tracker interface:
 // the adapters in `plugin/shared/tracker/`, called
-// through the `Tracker` port or `do-item/scripts/tracker.ts`. Anything else
+// through the `Tracker` port or `jig skill do-item tracker`. Anything else
 // that calls Linear directly is code a second tracker's adapter cannot reach.
 //
 // "Directly" means a token only a direct call uses: Linear's API host, its
@@ -399,7 +399,7 @@ export function violations(
           file: path,
           line,
           problem: `names ${token.what}, reaching Linear outside the tracker interface`,
-          remedy: `go through the Tracker port or do-item/scripts/tracker.ts (add the operation to ${ADAPTERS}port.ts and its adapters if it is missing); a procedure names the interface's command, not a tracker's tool`,
+          remedy: `go through the Tracker port or jig skill do-item tracker (add the operation to ${ADAPTERS}port.ts and its adapters if it is missing); a procedure names the interface's command, not a tracker's tool`,
         },
       });
     }

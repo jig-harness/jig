@@ -75,7 +75,7 @@ the repository configured.
    uses. Commit it as `label-taxonomy.yaml` at the root, or anywhere with
    `issue_tracker.taxonomy` pointing at it.
 2. Make sure every label in it exists in the tracker, once and under exactly
-   that name: compare the taxonomy with what the `available-labels` operation of `tracker.ts`
+   that name: compare the taxonomy with what the `available-labels` operation of `do-item tracker`
    (in the `do-item` skill) lists. the `--check-tracker` mode of `validate-labels.ts`
    checks only the labels of the set it is given, so it finds a missing
    label when an issue first uses it, not before. A value of an open
@@ -412,7 +412,7 @@ The body is written for a reader who arrives after the code has moved
 | `skill file-issue check-label-taxonomy` | The taxonomy lint |
 | `skill file-issue validate-labels` | The label validator |
 | `skill file-issue check-fields` | The weekly sweep and the move between stores |
-| `skill file-issue tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
+| `skill do-item tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
 | [`sweep.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/sweep.ts) | The sweep's reads, moves and bounds |
 | [`move.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move.ts), [`move-record.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move-record.ts) | The move's phases and its record |
 | [`pace.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/pace.ts) | How the sweep and the move pace their writes and report a failure |
