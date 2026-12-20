@@ -12,6 +12,7 @@ import JigFormal.DelegatedMerge.Policy
 import JigFormal.DelegatedMerge.Journal
 import JigFormal.DrivePr.Vectors
 import JigFormal.HubAdmission.Vectors
+import JigFormal.HubAdmission.Revocation
 
 open JigFormal.Json
 open JigFormal.DelegatedMerge.Policy
@@ -322,6 +323,8 @@ def main (args : List String) : IO Unit := do
     IO.println JigFormal.DrivePr.Vectors.emitJson
   | ["hub-admission"] =>
     IO.println JigFormal.HubAdmission.Vectors.emitJson
+  | ["hub-revocation"] =>
+    IO.println JigFormal.HubAdmission.Revocation.emitJson
   | _ =>
     IO.eprintln s!"unknown vector suite: {String.intercalate " " args}"
     IO.Process.exit 2

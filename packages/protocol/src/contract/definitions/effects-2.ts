@@ -45,7 +45,10 @@ export const effectsPart2 = {
           {
             idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
             reservationId: Type.Ref("common.schema.json#/$defs/hex128"),
-            invocationId: Type.Ref("common.schema.json#/$defs/hex128"),
+            // An unconsumed reservation has no invocation to name.
+            invocationId: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/hex128"),
+            ),
             resolution: Type.Literal("operator-resolved"),
             operatorId: Type.Ref("common.schema.json#/$defs/subjectId"),
             decision: Type.Literal("absent"),

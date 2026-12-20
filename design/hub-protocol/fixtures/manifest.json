@@ -1302,6 +1302,12 @@
       "description": "admin.effect.resolve decision applied carrying authoritative appliedEvidence without absence proofs"
     },
     {
+      "path": "accepted/admin-effect-resolve-absent-reservation.json",
+      "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
+      "expect": "accept",
+      "description": "admin.effect.resolve decision absent for an unconsumed reservation naming no invocation with both exclusion proofs"
+    },
+    {
       "path": "accepted/viewer-token-refresh.json",
       "schemaRef": "identity.schema.json#/$defs/viewerTokenRefreshRequest",
       "expect": "accept",

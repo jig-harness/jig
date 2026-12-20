@@ -31,6 +31,7 @@ import {
   type StoredEnrollment,
   writeEnrollment,
 } from "./enrollment-records.ts";
+import { OPEN_EFFECT, revokedEvidence } from "./records.ts";
 import { CREDENTIAL_LIFETIME, withdrawApprovals } from "./joins.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -341,6 +342,22 @@ function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
   return { credential, enrollment, generation, live };
 }
 
+/** Give every open effect of a host to the owner. Its targets stay held. */
+function escalateOpenEffects(tx: Queries, hostId: string): boolean {
+  const open = tx.all<{ reservation: string; evidence: string }>(
+    sql`SELECT e.reservation,e.evidence FROM effect AS e JOIN attempt AS a
+      ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+      WHERE e.p='work' AND a.host_id=${hostId}
+      AND e.status IN (SELECT value FROM json_each(${JSON.stringify(OPEN_EFFECT)}))`,
+  );
+  for (const { reservation, evidence } of open)
+    tx.run(
+      sql`UPDATE effect SET status='escalated',evidence=${revokedEvidence(evidence)}
+        WHERE p='work' AND reservation=${reservation}`,
+    );
+  return open.length > 0;
+}
+
 const revocationOf = (
   revokedAtMs: number,
   releasedLeases: number,
@@ -384,6 +401,8 @@ function grantOperations(
     /**
      * End one enrollment: its credentials and its grant. The caller may report
      * the revocation only after every partition applied the new revision.
+     * An administrator's revocation also escalates the open effects of the
+     * host, each time, because a host that is gone can settle none of them.
      * `credentialId` names the enrollment by a credential it once held, so a
      * late leave cannot reach the enrollment that followed.
      */
@@ -392,7 +411,7 @@ function grantOperations(
       reason: RevocationReason,
       actor?: string,
     ) {
-      return mutate("directory", [], (tx) => {
+      return mutate("directory", ["work"], (tx) => {
         const nowMs = clock();
         const found = enrollmentToRevoke(tx, target);
         // A host that leaves keeps the approval to join again. An
@@ -410,6 +429,7 @@ function grantOperations(
           return withdrawn
             ? {
                 ...changed,
+                alreadyRevoked: false,
                 hostId: target.hostId,
                 revocation: revocationOf(nowMs, 0, reason),
               }
@@ -417,12 +437,16 @@ function grantOperations(
         const { credential, enrollment, generation } = found;
         const { hostId } = enrollment;
         const prior = readRevocation(tx, hostId, generation);
-        if (prior)
+        if (prior) {
+          const escalated =
+            "hostId" in target && escalateOpenEffects(tx, hostId);
           return {
-            ...(withdrawn ? changed : unchanged),
+            ...(withdrawn || escalated ? changed : unchanged),
+            alreadyRevoked: !withdrawn,
             hostId,
             revocation: prior,
           };
+        }
         if (!found.live)
           throw new HubStorageError(
             "invalid-database",
@@ -451,7 +475,9 @@ function grantOperations(
           nowMs,
           revocation,
         );
-        return { ...changed, hostId, revocation };
+        // A replay takes these rows only after those that end the grant.
+        if ("hostId" in target) escalateOpenEffects(tx, hostId);
+        return { ...changed, alreadyRevoked: false, hostId, revocation };
       });
     },
   };

@@ -376,7 +376,7 @@ test("the text report names each owed issue, fault, stage and failure", () => {
     "not compared contract durable targetHeldBy: the stand-in holds",
   );
   expect(text).toEndWith(
-    "OK: test readiness only; no Hub handler was exercised",
+    "OK: test readiness only; effect operations were checked at the storage layer",
   );
   const failed = formatReport({
     ...report,

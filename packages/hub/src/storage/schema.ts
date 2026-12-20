@@ -13,11 +13,26 @@ import measurement from "./migrations/0005_measurement.sql" with {
   type: "text",
 };
 
-import { HUB_APPLICATION_ID, HUB_SCHEMA_VERSION } from "./version.ts";
+import revokedEffects from "./migrations/0006_revoked_effects.sql" with {
+  type: "text",
+};
+
+import {
+  BACKUP_APPLICATION_ID,
+  HUB_APPLICATION_ID,
+  HUB_SCHEMA_VERSION,
+} from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [authority, inventory, recovery, origin, measurement];
+const migrations = [
+  authority,
+  inventory,
+  recovery,
+  origin,
+  measurement,
+  revokedEffects,
+];
 
 function schema(db: Database) {
   return JSON.stringify(
@@ -48,16 +63,24 @@ export function requireHubSchema(
   applicationId = HUB_APPLICATION_ID,
 ) {
   const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
-  const version = db.query("PRAGMA main.user_version").values()[0]?.[0];
+  const version = Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
   assert(Number(id) === applicationId, "foreign SQLite database");
+  // A backup may be older than this program. Its restore upgrades it.
   assert(
-    Number(version) === HUB_SCHEMA_VERSION,
+    version === HUB_SCHEMA_VERSION ||
+      (applicationId === BACKUP_APPLICATION_ID &&
+        version >= 1 &&
+        version < HUB_SCHEMA_VERSION),
     "unsupported Hub schema version",
   );
-  assert(schema(db) === expectedSchemas().at(-1), "Hub schema mismatch");
+  assert(schema(db) === expectedSchemas()[version - 1], "Hub schema mismatch");
 }
 
-export function migrateHub(db: Database, beforeCommit?: () => void) {
+export function migrateHub(
+  db: Database,
+  beforeCommit?: () => void,
+  applicationId = HUB_APPLICATION_ID,
+) {
   const expected = expectedSchemas();
   db.exec("PRAGMA foreign_keys = ON");
   db.transaction(() => {
@@ -74,7 +97,7 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
     ) {
       db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
     } else {
-      assert(id === HUB_APPLICATION_ID, "foreign SQLite database");
+      assert(id === applicationId, "foreign SQLite database");
       assert(
         version && version >= 1 && version <= migrations.length,
         `unsupported Hub version ${version}`,
