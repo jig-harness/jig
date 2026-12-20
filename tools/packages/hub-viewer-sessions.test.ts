@@ -2,7 +2,7 @@
 // trusted front, a browser session, and scoped CLI, MCP and service tokens.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
@@ -17,132 +17,31 @@ import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
 import {
-  enrollmentScratch,
   FRONT_SECRET,
-  openHub,
   ORIGIN,
+  enrollmentScratch,
+  openHub,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-const ALICE = "front:alice@example.com";
-const asAlice = {
-  "x-jig-front-secret": FRONT_SECRET,
-  "x-jig-viewer": "Alice@Example.com",
-};
-const terms = {
-  viewer: ALICE,
-  capabilities: ["work.read", "work.operate"],
-  repositories: ["sample/widgets"],
-  fleetScope: "none",
-  lifetimeMs: 90 * DAY,
-  actor: "operator",
-} as const;
-
-/** Every field an assertion reads by name. Each reply has some of them. */
-interface Payload {
-  readonly csrfToken: string;
-  readonly scopeDigest: string;
-  readonly token: string;
-  readonly tokenId: string;
-  readonly page: { readonly nextCursor: string };
-}
-
-interface Answer {
-  readonly status: number;
-  readonly cookie: string | null;
-  readonly payload: Payload;
-}
-
-async function ask(
-  hub: TestHub,
-  listener: "feed" | "auth",
-  path: string,
-  headers: Record<string, string>,
-  message?: object,
-): Promise<Answer> {
-  const origin = hub.listeners[listener]?.origin;
-  const response = await fetch(`${origin}${path}`, {
-    method: path === "/auth/me" ? "GET" : "POST",
-    headers: {
-      ...(message ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    ...(message ? { body: JSON.stringify(message) } : {}),
-  });
-  const reply = (await response.json()) as Payload & { payload?: Payload };
-  return {
-    status: response.status,
-    cookie: response.headers.get("set-cookie"),
-    payload: reply.payload ?? reply,
-  };
-}
-
-const frame = (kind: string, payload: object) => ({
-  kind,
-  v: 1,
-  id: "request",
-  payload,
-});
-
-const hello = (
-  hub: TestHub,
-  headers: Record<string, string>,
-  clientKind = "browser",
-  listener: "feed" | "auth" = "feed",
-) =>
-  ask(
-    hub,
-    listener,
-    "/feed/hello",
-    headers,
-    frame("viewer.hello", { clientKind, protocolVersions: [1] }),
-  );
-
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
-
-const issue = (key: string, changed: object = {}) =>
-  frame("viewer.token.issue", {
-    idempotencyKey: key,
-    label: "laptop",
-    tokenClass: "human-cli",
-    capabilities: ["work.read"],
-    ttlMs: HOUR,
-    ...changed,
-  });
-
-const tokens = (
-  hub: TestHub,
-  headers: Record<string, string>,
-  operation: "issue" | "refresh" | "list" | "revoke",
-  message: object,
-) => ask(hub, "feed", `/feed/tokens/${operation}`, headers, message);
-
-/** Alice in her browser, with what a write needs besides the front's proof. */
-async function browser(hub: TestHub, proof: Record<string, string> = asAlice) {
-  const { payload } = await hello(hub, proof);
-  return { ...proof, Origin: ORIGIN, "X-Jig-Csrf": payload.csrfToken };
-}
-
-const principalOfAlice = "front:alice:40example.com";
-
-/** Alice's browser after signing in, with what its page read from `/auth/me`. */
-async function signIn(hub: TestHub) {
-  const { token } = await hub.viewers.openSession(principalOfAlice);
-  const cookie = { Cookie: `__Host-jig_session=${token}` };
-  const { payload } = await ask(hub, "auth", "/auth/me", cookie);
-  return {
-    cookie,
-    write: { ...cookie, Origin: ORIGIN, "X-Jig-Csrf": payload.csrfToken },
-  };
-}
-
-const refused = (status: number, code: string) =>
-  expect.objectContaining({
-    status,
-    payload: expect.objectContaining({ code }),
-  });
+import {
+  ALICE,
+  DAY,
+  HOUR,
+  asAlice,
+  ask,
+  bearer,
+  browser,
+  frame,
+  hello,
+  issue,
+  principalOfAlice,
+  refreshOf,
+  refused,
+  revokeOf,
+  signIn,
+  terms,
+  tokens,
+} from "./hub-viewer-requests.ts";
 
 test("the front's proof and the viewer's grant open a scoped browser session", async () => {
   using scratch = enrollmentScratch();
@@ -421,119 +320,6 @@ test("a session cookie opens the auth listener until the person signs out", asyn
   expect(await me(last.cookie)).toEqual(refused(401, "unauthorized"));
 });
 
-test.each(["/auth/logout", "/auth/logout-all"])(
-  "%s signs out after a grant change and after the grant ran out, and never for another site",
-  async (path) => {
-    using scratch = enrollmentScratch();
-    await using hub = await openHub(scratch, "hub");
-    await hub.admin.allowViewer(terms);
-    const me = (cookie: Record<string, string>) =>
-      ask(hub, "auth", "/auth/me", cookie);
-    // The browser adds the cookie to another site's request. That site can set
-    // no other `Origin`, and can read no token of this session.
-    const refuseOtherSites = async (
-      { cookie, write }: Awaited<ReturnType<typeof signIn>>,
-      other: Awaited<ReturnType<typeof signIn>>,
-    ) => {
-      const { Origin: _origin, ...withoutOrigin } = write;
-      for (const headers of [
-        { ...write, Origin: "https://other.example.test" },
-        { ...write, Origin: "null" },
-        withoutOrigin,
-        { ...cookie, Origin: ORIGIN },
-        { ...write, "X-Jig-Csrf": other.write["X-Jig-Csrf"] },
-      ])
-        expect(await ask(hub, "auth", path, headers)).toEqual(
-          refused(403, "csrf-failed"),
-        );
-    };
-    const changed = await signIn(hub);
-    const other = await signIn(hub);
-    await hub.admin.allowViewer({
-      ...terms,
-      capabilities: ["work.read"],
-      lifetimeMs: HOUR,
-    });
-    await refuseOtherSites(changed, other);
-    expect(await me(changed.cookie)).toMatchObject({ status: 200 });
-    const left = await ask(hub, "auth", path, changed.write);
-    expect(left).toMatchObject({ status: 200 });
-    expect(left.cookie).toStartWith("__Host-jig_session=; Max-Age=0;");
-    expect(await me(changed.cookie)).toEqual(refused(401, "unauthorized"));
-
-    const expired = await signIn(hub);
-    const another = await signIn(hub);
-    scratch.advance(HOUR);
-    // The session is still open, and good for nothing but signing out.
-    expect(await me(expired.cookie)).toEqual(refused(403, "grant-stale"));
-    const write = frame("viewer.token.list", {});
-    expect(
-      await ask(hub, "auth", "/feed/tokens/list", expired.write, write),
-    ).toEqual(refused(403, "grant-stale"));
-    await refuseOtherSites(expired, another);
-    expect(await ask(hub, "auth", path, expired.write)).toMatchObject({
-      status: 200,
-    });
-    expect(await me(expired.cookie)).toEqual(refused(401, "unauthorized"));
-    expect(await me(another.cookie)).toEqual(
-      path === "/auth/logout"
-        ? refused(403, "grant-stale")
-        : refused(401, "unauthorized"),
-    );
-  },
-);
-
-test("a token with no capability left is refused by name and logs no defect", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub");
-  await hub.admin.allowViewer(terms);
-  const before = await browser(hub);
-  const { payload } = await tokens(hub, before, "issue", issue("one"));
-  const cli = bearer(payload.token);
-  await hub.admin.allowViewer({ ...terms, capabilities: ["health.read"] });
-  using defects = spyOn(console, "error");
-  expect(await hello(hub, cli, "cli")).toEqual(refused(403, "outside-scope"));
-  // Nor is it replaced by a token that could do nothing either.
-  const alice = await browser(hub);
-  expect(
-    await tokens(hub, alice, "refresh", refreshOf(payload.tokenId, "two")),
-  ).toEqual(refused(403, "outside-scope"));
-  expect(defects).not.toHaveBeenCalled();
-  // Whoever holds it can still end it.
-  expect(
-    await tokens(hub, cli, "revoke", revokeOf(payload.tokenId)),
-  ).toMatchObject({ status: 200 });
-});
-
-test.each(["viewer", "administrator"])(
-  "a %s who revokes a token ends the grace of every token it replaced",
-  async (by) => {
-    using scratch = enrollmentScratch();
-    await using hub = await openHub(scratch, "hub");
-    await hub.admin.allowViewer(terms);
-    const alice = await browser(hub);
-    const { payload } = await tokens(hub, alice, "issue", issue("0"));
-    const chain = [payload];
-    for (const key of ["1", "2", "3"]) {
-      const { tokenId } = chain.at(-1) ?? payload;
-      const next = await tokens(hub, alice, "refresh", refreshOf(tokenId, key));
-      chain.push(next.payload);
-    }
-    const { payload: apart } = await tokens(hub, alice, "issue", issue("4"));
-    const statuses = () =>
-      Promise.all(
-        [...chain, apart].map(
-          async ({ token }) => (await hello(hub, bearer(token), "cli")).status,
-        ),
-      );
-    expect(await statuses()).toEqual([200, 200, 200, 200, 200]);
-    const { tokenId } = chain.at(-1) ?? payload;
-    if (by === "viewer") await tokens(hub, alice, "revoke", revokeOf(tokenId));
-    else await hub.admin.revokeToken({ tokenId });
-    expect(await statuses()).toEqual([401, 401, 401, 401, 200]);
-  },
-);
-
 /** The work a viewer's request changes, with the Hub's own grant check. */
 function workRequests(hub: TestHub) {
   using db = new Database(hub.config.databasePath);
@@ -660,11 +446,6 @@ async function admitted(
     },
   };
 }
-
-const refreshOf = (tokenId: string, key: string) =>
-  frame("viewer.token.refresh", { idempotencyKey: key, tokenId });
-const revokeOf = (tokenId: string) =>
-  frame("viewer.token.revoke", { idempotencyKey: "revoke", tokenId });
 
 test("a token request that a new grant overtook changes no token", async () => {
   using scratch = enrollmentScratch();

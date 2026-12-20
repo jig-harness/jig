@@ -24,7 +24,7 @@ Object.assign = (...parts) => {
   Bun.serve({
     unix: ${JSON.stringify(socket)},
     async fetch(request) {
-      const now = Date.now();
+      const now = Temporal.Now.instant().epochMilliseconds;
       const session = {
         principalId: await request.text(),
         sessionHash: ${JSON.stringify(createHash("sha256").update(token).digest("hex"))},
