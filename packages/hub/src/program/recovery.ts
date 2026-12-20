@@ -18,6 +18,7 @@ import type { HubClock } from "../core/clock.ts";
 import type { BoundedLogger } from "../core/logger.ts";
 import { Refusal, checked, primary } from "./failure.ts";
 import { failureFields } from "./failure-fields.ts";
+import type { FailureContext } from "../storage/recover.ts";
 function verified<T>(
   result: RecoveryResult<T> | { ok: false; code: string },
 ): T {
@@ -26,6 +27,47 @@ function verified<T>(
     result.code === "unavailable" ? "recovery-unavailable" : "recovery-unsafe",
     result,
   );
+}
+
+type Partitions = ReturnType<
+  ReturnType<typeof openHubStorage>["startupSnapshot"]
+>["partitions"];
+
+/** Every partition must agree with the independent head that replay verified.
+ * The listener contract carries one checkpoint, so directory's is pinned only
+ * after all of them agree. */
+function pinEvidence(
+  recovered: RecoveredHubStorage,
+  partitions: Partitions,
+  quarantineEndsAtMs: number,
+  nowMs: number,
+): HubStartupEvidence["recovery"] {
+  let evidence: HubStartupEvidence["recovery"] | undefined;
+  for (const { p, applied_seq, entry_digest } of partitions) {
+    const local = {
+      seq: Number(applied_seq),
+      digest: entry_digest ?? EMPTY_RECOVERY_CHECKPOINT.digest,
+    };
+    if (
+      (local.seq === 0) !==
+      (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
+    )
+      throw new Refusal("recovery-unsafe");
+    const head = recovered.anchorHeads.get(p);
+    if (!head || head.seq !== local.seq || head.digest !== local.digest)
+      throw new Refusal("recovery-unsafe");
+    if (p === "directory")
+      evidence = {
+        local,
+        anchor: head,
+        recoveryEpoch: recovered.fence.recoveryEpoch,
+        quarantineEndsAtMs,
+        quarantineActive: quarantineEndsAtMs > nowMs,
+      };
+  }
+  if (!evidence || !partitions.some(({ p }) => p === "work"))
+    throw new Refusal("recovery-unsafe");
+  return evidence;
 }
 
 /** Fence the independent log, replay what this database missed, and only then
@@ -46,6 +88,12 @@ export async function connectRecovery(
   const log = checked("recovery-unavailable", () =>
     openPostgresRecoveryLog(url, options),
   );
+  const report = (error: unknown, context?: FailureContext) =>
+    logger.log({
+      level: "error",
+      event: "hub.recovery-failure",
+      fields: failureFields(error, context),
+    });
   let recovered: RecoveredHubStorage | undefined;
   try {
     const coordinator = checked("recovery-unavailable", () =>
@@ -56,12 +104,7 @@ export async function connectRecovery(
     };
     const current = await coordinator.readCoordinator(instanceId);
     // Recovery has not started, so no recovery callback reports this one.
-    if (!current.ok)
-      logger.log({
-        level: "error",
-        event: "hub.recovery-failure",
-        fields: failureFields(current.code),
-      });
+    if (!current.ok) report(current.code);
     const expectedFence = verified(current);
     recovered = verified(
       await recoverHubStorage(storage, {
@@ -70,15 +113,9 @@ export async function connectRecovery(
         expectedFence,
         reason: "reconcile",
         now: clock.wallMs,
-        onFailure: (error, context) =>
-          logger.log({
-            level: "error",
-            event: "hub.recovery-failure",
-            fields: failureFields(error, context),
-          }),
+        onFailure: report,
       }),
     );
-    const { fence } = recovered;
     const { schemaVersion, quarantineEndsAtMs, partitions } = checked(
       "storage-unavailable",
       () => {
@@ -86,35 +123,12 @@ export async function connectRecovery(
         return reader.startupSnapshot();
       },
     );
-    let evidence: HubStartupEvidence["recovery"] | undefined;
-    for (const { p, applied_seq, entry_digest } of partitions) {
-      const local = {
-        seq: Number(applied_seq),
-        digest: entry_digest ?? EMPTY_RECOVERY_CHECKPOINT.digest,
-      };
-      if (
-        (local.seq === 0) !==
-        (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
-      )
-        throw new Refusal("recovery-unsafe");
-      // Replay already read and verified each partition's independent head.
-      const head = recovered.anchorHeads.get(p);
-      if (!head) throw new Refusal("recovery-unsafe");
-      if (head.seq !== local.seq || head.digest !== local.digest)
-        throw new Refusal("recovery-unsafe");
-      // The listener contract carries one checkpoint. Pin directory only
-      // after requiring that every partition agrees with its independent head.
-      if (p === "directory")
-        evidence = {
-          local,
-          anchor: head,
-          recoveryEpoch: fence.recoveryEpoch,
-          quarantineEndsAtMs,
-          quarantineActive: quarantineEndsAtMs > clock.wallMs(),
-        };
-    }
-    if (!evidence || !partitions.some(({ p }) => p === "work"))
-      throw new Refusal("recovery-unsafe");
+    const evidence = pinEvidence(
+      recovered,
+      partitions,
+      quarantineEndsAtMs,
+      clock.wallMs(),
+    );
     const authority = recovered;
     return {
       schemaVersion,
