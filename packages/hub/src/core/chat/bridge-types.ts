@@ -188,6 +188,9 @@ export interface ChatActorDirectory {
  * Buttons carry no authority: implementations MUST verify whether the target
  * decision class is attested or guarded against authoritative Hub state rather
  * than trusting `action.attested` or `action.guarded` flags carried in button JSON.
+ * They MUST also resolve the repository of `action.workId` from Hub state and
+ * refuse with `not-found` unless `grant.repositories` holds it. The bridge narrows
+ * that list to the one repository the action names, as it does for work requests.
  */
 export interface BridgeDecisionPort {
   submitAnswer(

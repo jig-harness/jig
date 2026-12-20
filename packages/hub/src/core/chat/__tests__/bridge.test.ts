@@ -476,6 +476,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       const decisions: BridgeDecisionPort = {
         submitAnswer(input) {
           decisionSubmissions.push(input.idempotencyKey);
+          expect(input.grant.repositories).toEqual(["sample/widgets"]);
           return succeed({
             requestId: "dec-req-1",
             workId: input.action.workId,
@@ -490,7 +491,9 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         config: baseConfig(),
         clock,
         linkStore,
-        directory: createMemoryActorDirectory([sampleGrant()]),
+        directory: createMemoryActorDirectory([
+          sampleGrant({ repositories: ["sample/widgets", "sample/other"] }),
+        ]),
         workRequests: hub.workRequests,
         journal: createMemoryInteractionJournal(),
         decisions,

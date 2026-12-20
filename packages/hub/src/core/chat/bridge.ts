@@ -301,7 +301,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
           idempotencyKey,
           action: envelope.action as SlackDecisionAction,
           attribution,
-          grant,
+          grant: { ...grant, repositories: [envelope.action.repoId] },
         },
         signal,
       );
