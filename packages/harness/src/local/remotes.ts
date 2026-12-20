@@ -17,6 +17,12 @@ export interface Remote {
   readonly item?: number;
 }
 
+/** The recorded git and the environment it is run with, which is that of the work it speaks for. */
+export interface Git {
+  readonly program: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
 const GIT_MS = 5_000;
 
 /** Why a git run gave no answer: the system's error, the signal or the exit status. */
@@ -29,14 +35,14 @@ const failureOf = (run: childProcess.SpawnSyncReturns<string>): string =>
 
 /** Runs the recorded git in `cwd`; an exit code in `accepted` is an answer. What git says of a failure goes to standard error. */
 function git(
-  program: string,
+  { program, env }: Git,
   cwd: string,
   args: readonly string[],
   accepted: readonly number[] = [0],
 ): Outcome<string> {
   const run = childProcess.spawnSync(program, [...args], {
     cwd,
-    env: personEnv(process.env),
+    env: personEnv(env),
     encoding: "utf8",
     timeout: GIT_MS,
     maxBuffer: 1 << 20,
@@ -54,7 +60,7 @@ function git(
 
 /** The settings whose names match, as names and values. */
 function settings(
-  program: string,
+  program: Git,
   cwd: string,
   names: string,
 ): Outcome<readonly { readonly name: string; readonly value: string }[]> {
@@ -87,7 +93,7 @@ const SCP_LIKE = new RegExp(
 );
 
 /** The repository an address names, or undefined when it names none on a forge. */
-function remoteOf(address: string): Remote | undefined {
+export function remoteOf(address: string): Remote | undefined {
   const [, host, owner, name] =
     WITH_SCHEME.exec(address) ?? SCP_LIKE.exec(address) ?? [];
   if (!host || !owner || !name || /^\.+$/.test(owner) || /^\.+$/.test(name))
@@ -103,7 +109,7 @@ const BRANCH_SETTINGS =
 
 /** The addresses git uses for one remote, in both directions. */
 function addressesOf(
-  program: string,
+  program: Git,
   cwd: string,
   remote: string,
 ): Outcome<readonly string[]> {
@@ -122,7 +128,7 @@ function addressesOf(
 
 /** The addresses branch settings give in place of a remote's name, after git's rewriting of them. */
 function directAddresses(
-  program: string,
+  program: Git,
   cwd: string,
   remotes: readonly string[],
 ): Outcome<readonly string[]> {
@@ -152,7 +158,7 @@ function directAddresses(
 }
 
 /** Every address the checkout in `cwd` uses, each once. */
-function addresses(program: string, cwd: string): Outcome<readonly string[]> {
+function addresses(program: Git, cwd: string): Outcome<readonly string[]> {
   // Git reads such a file only on its branches, where the skill will be later.
   const later = settings(program, cwd, "^includeif[.]onbranch:");
   if (!later.ok) return later;
@@ -176,7 +182,7 @@ function addresses(program: string, cwd: string): Outcome<readonly string[]> {
 
 /** The repositories `gh repo set-default` wrote down, as gh reads them; `base` is the remote itself. */
 function resolvedByGh(
-  program: string,
+  program: Git,
   cwd: string,
   hosts: readonly string[],
 ): Outcome<readonly Remote[]> {
@@ -219,7 +225,7 @@ export const distinct = (remotes: readonly Remote[]): Remote[] => [
 
 /** The top of the working tree `cwd` is in, and of the main one it is linked to. */
 export function workingTrees(
-  program: string,
+  program: Git,
   cwd: string,
 ): Outcome<readonly string[]> {
   const found = git(program, cwd, [
@@ -243,9 +249,30 @@ export function workingTrees(
       );
 }
 
+/** The repositories a push to `destination`, a remote's name or an address, reaches. */
+export function pushRemotes(
+  program: Git,
+  cwd: string,
+  destination: string,
+): Outcome<readonly Remote[]> {
+  const named = git(program, cwd, ["remote"]);
+  if (!named.ok) return named;
+  const used = lines(named.value).includes(destination)
+    ? addressesOf(program, cwd, destination)
+    : ok([destination]);
+  if (!used.ok) return used;
+  const found = used.value.map(remoteOf);
+  return found.length > 0 && found.every((remote) => remote !== undefined)
+    ? ok(found)
+    : refuse(
+        "authority-unverified",
+        "the push names no repository on a forge, so nothing can say whether it is managed",
+      );
+}
+
 /** Every repository the checkout reads from or publishes to; one that is on no forge refuses. */
 export function forgeRemotes(
-  program: string,
+  program: Git,
   cwd: string,
 ): Outcome<readonly Remote[]> {
   const used = addresses(program, cwd);

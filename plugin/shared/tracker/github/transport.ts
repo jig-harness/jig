@@ -44,6 +44,10 @@ import {
   graphQLErrorsClass,
 } from "../../outbound/github.ts";
 import { guarded } from "../../outbound/hold.ts";
+import {
+  graphqlPublication,
+  publicationRefusal,
+} from "../../outbound/publication.ts";
 import { retryRead } from "../../outbound/retry.ts";
 import { credentialKey } from "../../outbound/budget.ts";
 import { admitPaced } from "../../outbound/forge-pacing.ts";
@@ -556,6 +560,19 @@ async function postOnce(
   bound: AbortSignal,
   observation: Attempt,
 ): Promise<Posted> {
+  const publishes = graphqlPublication(payload.query, payload.variables, {
+    system: "github",
+    act: "GitHub GraphQL",
+    repositories: [],
+  });
+  const refusal =
+    publishes === null ? null : await publicationRefusal(publishes);
+  if (refusal !== null)
+    return {
+      answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+      headers: null,
+      text: "",
+    };
   observation.requests = 1;
   const began = currentMs();
   const lost = (answer: Answer): Posted => ({

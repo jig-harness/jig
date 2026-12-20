@@ -36,6 +36,7 @@ import {
   statusClass,
 } from "../../outbound/failure.ts";
 import { guarded } from "../../outbound/hold.ts";
+import { publicationRefusal } from "../../outbound/publication.ts";
 import { restOperation } from "../../outbound/gh-ledger.ts";
 import { recordAttempt, type Attempt } from "../../outbound/record-attempt.ts";
 import { discardBody, retryRead } from "../../outbound/retry.ts";
@@ -574,6 +575,16 @@ export function httpTransport(
   return async (request, signal) => {
     if (cancelled(signal)) throw abortedError(signal);
     const what = `${request.method} ${request.path}`;
+    if (request.method !== "GET" && request.idempotent !== true) {
+      const refusal = await publicationRefusal({
+        system: "jira",
+        act: `Jira ${request.method}`,
+        repositories: [],
+        nodes: [],
+      });
+      if (refusal !== null)
+        throw new JiraApiError(refusal.reason, { code: "unauthorized" });
+    }
     // One deadline for the whole call: the token command, the request, a
     // renewal and the request sent again all spend the same budget.
     const deadlineAt = currentMs() + JIRA_TIMEOUT_MS;

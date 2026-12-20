@@ -53,6 +53,8 @@ export class Estate {
   readonly absent = new Set<number>();
   /** The head repository of each pull request of `APP`, `APP` itself unless set: its slug, or null for a deleted fork. */
   readonly heads = new Map<number, string | null>();
+  /** The nodes GitHub shows a writer who asks where what it names is. */
+  nodes: unknown[] = [];
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
   readonly #ownerType: "Organization" | "User";
@@ -102,6 +104,11 @@ export class Estate {
     serve: () => Response,
   ): Response | Promise<Response> {
     const { route, method } = request;
+    if (
+      route === "graphql" &&
+      JSON.stringify(request.body).includes("JigNodeHomes")
+    )
+      return json(200, { data: { nodes: this.nodes } });
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);
     if (
