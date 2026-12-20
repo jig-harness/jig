@@ -12,6 +12,7 @@ import {
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
 import { HubStorageError } from "./connection.ts";
+import { migrateHub } from "./schema.ts";
 import { BACKUP_APPLICATION_ID, HUB_APPLICATION_ID } from "./version.ts";
 
 // A copy can hold exactly the decisions of a crashed database, so the recovery
@@ -155,10 +156,15 @@ export function sameDatabase(
 }
 
 /** Make the main file of a copy a database of its own. The caller holds a new
- * recovery epoch, so a stop after this still leaves a copy to restore. */
-export function admitAlone(databasePath: string) {
+ * recovery epoch, so a stop after this still leaves a copy to restore. A
+ * backup of an earlier schema is upgraded while it is still marked as one. */
+export function admitAlone(databasePath: string, backup: boolean) {
   for (const suffix of ["-wal", "-shm"])
     rmSync(databasePath + suffix, { force: true });
+  if (backup) {
+    using db = new Database(databasePath, { readwrite: true, strict: true });
+    migrateHub(db, undefined, BACKUP_APPLICATION_ID);
+  }
   writeApplicationId(databasePath, HUB_APPLICATION_ID);
 }
 

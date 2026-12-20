@@ -1,7 +1,7 @@
 // The joined gate: the same recorded cases replayed through the contract
 // subject and the real storage, four facets compared at each step, every
 // seeded fault proved caught, and the archive of failing traces kept fresh.
-// A pass means test readiness only: no Hub request handler exists yet.
+// A pass means test readiness only.
 
 import { resolve } from "node:path";
 import * as storageModule from "../../../packages/hub/src/storage/index.ts";
@@ -20,6 +20,7 @@ import {
   storageFaults,
 } from "./faults.ts";
 import { MODEL_ONLY } from "./model-only.ts";
+import { replayRevocation } from "./revocation.ts";
 import { storageSubject } from "./storage-subject.ts";
 import type { StorageModule } from "./storage-world.ts";
 import {
@@ -30,7 +31,7 @@ import {
 } from "./subject.ts";
 
 export const READINESS_NOTICE =
-  "test readiness only; no Hub handler was exercised";
+  "test readiness only; effect operations were checked at the storage layer";
 
 export interface GateOptions {
   root?: string;
@@ -270,6 +271,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
       return replayFailures(subject, runs, cases);
     });
   }
+  await stage("host-revocation", () => replayRevocation(root));
   await stage("faults", async () => {
     faults = [
       ...modelFaults(all),

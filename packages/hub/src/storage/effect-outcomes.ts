@@ -16,7 +16,12 @@ import {
   type Queries,
   unchanged,
 } from "./connection.ts";
-import { opensPullRequest, pushedHead, storedEffect } from "./effects.ts";
+import {
+  enrollmentEnded,
+  opensPullRequest,
+  pushedHead,
+  storedEffect,
+} from "./effects.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import {
@@ -230,8 +235,12 @@ export function effectOutcomeOperations(
           if (replay.kind === "prior")
             return { ...unchanged, state: replayedState(replay.outcome) };
           // An escalated effect takes the proof that it was made, or that its
-          // worker is gone. Anything weaker leaves it to the owner.
-          const state = provenState(tx, effect, input.boot, reported);
+          // worker is gone. Anything weaker leaves it to the owner, and so does
+          // the end of the enrollment that made it.
+          const state =
+            effect.status === "escalated" && enrollmentEnded(tx, effect)
+              ? undefined
+              : provenState(tx, effect, input.boot, reported);
           if (!state) return conflict("reconciliation-proof-invalid");
           const { resolution: _, ...evidence } = reported;
           if (state === "running")

@@ -24,14 +24,20 @@ async function resolve(operations: Administration, input: Input) {
   if (!applied && input.notApplied !== true) return effect;
   if (applied && input.notApplied === true)
     throw new InvalidCommand("an effect is either applied or not applied");
-  const { state, effectKind, invocationId } = effect;
-  if (state !== "escalated" || invocationId === null)
+  const { state, effectKind, invocationId, hostRevoked } = effect;
+  if (state !== "escalated")
     throw new InvalidCommand(
       `this effect is ${state}, and only an escalated one waits for a decision`,
     );
-  if (effectKind === "launch")
+  if (effectKind === "launch" && !hostRevoked)
     throw new InvalidCommand(
-      "only its host can prove that a launch ended: restart the dispatcher's service there, or the host's machine if the launch stays held, and the dispatcher settles it",
+      "only its host can prove that a launch ended: restart the dispatcher's service there, or the host's machine if the launch stays held, and the dispatcher settles it. If the host never returns, revoke it first",
+    );
+  if (applied && (effectKind === "launch" || invocationId === null))
+    throw new InvalidCommand(
+      invocationId === null
+        ? "the Hub never let the host begin this effect, so it can only be not applied"
+        : "a launch is no write: once nothing of it runs any more, record it as not applied",
     );
   const decided = {
     reservationId,
