@@ -6,7 +6,7 @@ import {
   createProposal,
   readScopes,
   verifyApprovedScope,
-} from "../../pickup/epic-sweep-plan.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import type { Issue, IssueSummary } from "../../tracker/port.ts";
 
 const epic: Issue = {

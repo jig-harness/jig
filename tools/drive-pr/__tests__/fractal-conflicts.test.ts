@@ -9,7 +9,7 @@ import {
   type ConflictDeps,
   type ConflictObservation,
 } from "../../../packages/harness/src/skills/drive-pr/lib/fractal-conflicts.ts";
-import type { ConflictEvidence } from "../../../plugin/shared/drive/conflict-evidence.ts";
+import type { ConflictEvidence } from "../../../packages/harness/src/shared/drive/conflict-evidence.ts";
 import {
   METRICS,
   withBaselines,

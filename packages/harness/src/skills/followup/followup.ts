@@ -102,7 +102,7 @@ import {
   inOrca,
   planArms,
   repoArmOf,
-} from "../../../../../plugin/shared/followup/arms.ts";
+} from "../../shared/followup/arms.ts";
 import {
   type CheckAnswer,
   checkInstructionFiles,
@@ -111,12 +111,12 @@ import {
   runCheck,
   withRepoArms,
 } from "./lib/repo-arms.ts";
-import type { RepoArm } from "../../../../../plugin/shared/followup/repo-arm-parse.ts";
+import type { RepoArm } from "../../shared/followup/repo-arm-parse.ts";
 import {
   authorityTable,
   LEVEL_WORDS,
   renderAuthority,
-} from "../../../../../plugin/shared/followup/authority.ts";
+} from "../../shared/followup/authority.ts";
 import {
   areasFromPlan,
   type ChangeAreas,
@@ -142,7 +142,7 @@ import {
   parseFollowupSettings,
   runConfig,
   type ShowFile,
-} from "../../../../../plugin/shared/followup/settings.ts";
+} from "../../shared/followup/settings.ts";
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
@@ -157,10 +157,10 @@ import {
   clearArchiveReferenceEvidence,
   readArchiveReferences,
 } from "./lib/archive-reference-read.ts";
-import { parsePostMerge } from "../../../../../plugin/shared/pickup/post-merge.ts";
+import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { runSibling } from "../self.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
-import { failureExit } from "../../../../../plugin/shared/pickup/failure-exit.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
+import { failureExit } from "../../shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
 
 import {

@@ -4,7 +4,7 @@ import type {
   Outcome as Result,
 } from "../../../../plugin/shared/outcome.ts";
 
-import type { KindName } from "../../../../plugin/shared/gc-declaration.ts";
+import type { KindName } from "../shared/gc-declaration.ts";
 
 export type { KindName };
 export type Outcome =

@@ -31,6 +31,14 @@ equivalents; keep the shape.
 bun check-schema-drift.ts <migrations-dir> <committed-schema.sql>
 ```
 
+For a copy in another repository, preserve the relative imports to the
+checkout libraries. The entry point imports
+[`lib/retry/retry.ts`](../../../../lib/retry/retry.ts) for bounded polling,
+`lib/cli.ts`, `lib/files.ts`, and `plugin/shared/cleanup.ts`. Bring those
+files and the relative imports they use. The polling library uses Jig's
+shared clock, errors and tracing. The replay runs without a harness package
+or an installed plugin.
+
 It replays the `*.sql` files directly inside `<migrations-dir>` (not
 subdirectories) in byte order of their names. Exit codes: 0 when the committed
 schema matches a clean replay, 1 on drift, 2 on a setup error (missing input,

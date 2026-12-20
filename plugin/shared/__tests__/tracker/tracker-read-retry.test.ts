@@ -6,15 +6,15 @@
  */
 import { describe, expect, it } from "bun:test";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { gitHubClient } from "../../tracker/github/client.ts";
+import { gitHubClient } from "../../../../packages/harness/src/shared/tracker/github/client.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { gitHubTracker } from "../../tracker/github/tracker.ts";
+import { gitHubTracker } from "../../../../packages/harness/src/shared/tracker/github/tracker.ts";
 import {
   httpTransport as jiraHttp,
   searchPages,
-} from "../../tracker/jira/transport.ts";
-import { jiraAuthorization } from "../../tracker/jira/credential.ts";
-import { httpTransport as linearHttp } from "../../tracker/linear-transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import { httpTransport as linearHttp } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 import {
   TrackerRateLimited,
   type BudgetGovernor,
@@ -24,7 +24,7 @@ import {
 import {
   ghTransport,
   httpTransport as githubHttp,
-} from "../../tracker/github/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 
 const auth = () => jiraAuthorization({ kind: "bearer", token: "test" });
 

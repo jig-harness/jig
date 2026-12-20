@@ -16,9 +16,9 @@ twice ends in the same place as opening it once.
 It is machine tooling: it runs from a checkout of this repository, not from
 the plugin. (The workspace launcher that once used it as its `orca` provider
 left with the `hub-1.0` cutover and lives on `main`.) The rules it opens a branch's worktree by, and runs the
-create hook once by, live in the plugin
-([plugin/shared/orca-workspace/](../../plugin/shared/orca-workspace/open.ts)),
-so plugin code that opens an Orca workspace follows the same ones. Herdr remains the [workspace runtime](../../GLOSSARY.md)
+create hook once by, live in the harness
+([packages/harness/src/shared/orca-workspace/](../../packages/harness/src/shared/orca-workspace/open.ts)),
+so both callers use the same opener and create-hook handling. Herdr remains the [workspace runtime](../../GLOSSARY.md)
 Jig's tooling targets first
 ([ADR-0005](../../docs/adr/ADR-0005-herdr-is-the-primary-workspace-runtime.md));
 Orca is supported through the same interfaces, as Conductor is.
@@ -50,7 +50,7 @@ When Orca has no repository by that name and `--clone-url` and
    non-Orca worktrees) is refused rather than duplicated; the message says
    how to show it. The dispatcher's open, which can read what drives a
    tree, detaches such a checkout instead when it is idle
-   (`plugin/shared/orca-workspace/holder.ts`).
+   (`packages/harness/src/shared/orca-workspace/holder.ts`).
 2. With none, it decides where the branch comes from, as the
    [Herdr workspace tool](../herdr/README.md) does: origin's copy, a local
    branch origin does not have, or a new branch cut from `--base` (the

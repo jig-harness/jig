@@ -11,8 +11,8 @@
  * an agent tool made, which no runtime keeps records of, goes the same way
  * with `git worktree remove` as the last step.
  */
-import { main as journalMain } from "../../../../plugin/shared/reflection/journal-command.ts";
-import { withGitDeadline } from "../../../../plugin/shared/reflection/context.ts";
+import { main as journalMain } from "../shared/reflection/journal-command.ts";
+import { withGitDeadline } from "../shared/reflection/context.ts";
 import { withoutLeakyGitEnv } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import {
   orcaEnvelope,
@@ -26,7 +26,7 @@ import {
   hookFailure,
   hookPath,
   superviseHook,
-} from "../../../../plugin/shared/worktree-hooks.ts";
+} from "../shared/worktree-hooks.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 
 /** The longest parking a worktree's reflection findings may take: a few git calls. */

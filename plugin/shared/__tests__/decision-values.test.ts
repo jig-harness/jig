@@ -15,8 +15,8 @@ import {
   choiceInLine,
   noteLine,
   structuredAnswerText,
-} from "../decision-card.ts";
-import { decisionDigest } from "../decisions/digest.ts";
+} from "../../../packages/harness/src/shared/decision-card.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import {
   ANSWER_FORMS,
   ANSWER_LINES,

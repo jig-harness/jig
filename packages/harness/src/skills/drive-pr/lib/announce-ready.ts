@@ -42,7 +42,7 @@ import {
   type TrustedList,
   trustedAutomationOf,
   trustedEntryFor,
-} from "../../../../../../plugin/shared/drive/trusted-automation.ts";
+} from "../../../shared/drive/trusted-automation.ts";
 import {
   type AutomationCache,
   automationFor,

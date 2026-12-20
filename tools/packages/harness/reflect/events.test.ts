@@ -8,7 +8,7 @@ import {
   issueFromBranch,
   normalizeRemote,
   pendingDir,
-} from "../../../../plugin/shared/reflection/context.ts";
+} from "../../../../packages/harness/src/shared/reflection/context.ts";
 import {
   computeState,
   type DecisionEvent,
@@ -24,12 +24,12 @@ import {
   ownerOf,
   parseEvent,
   recurrence,
-} from "../../../../plugin/shared/reflection/events.ts";
+} from "../../../../packages/harness/src/shared/reflection/events.ts";
 import {
   expandPathWith,
   parseReflection,
   splitWords,
-} from "../../../../plugin/shared/reflection/settings.ts";
+} from "../../../../packages/harness/src/shared/reflection/settings.ts";
 import {
   numberKeys,
   teamKeys,

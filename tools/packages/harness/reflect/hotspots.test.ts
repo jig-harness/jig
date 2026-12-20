@@ -14,7 +14,7 @@ import {
   type PathRecord,
   type Report,
 } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/report.ts";
-import type { FindingEvent } from "../../../../plugin/shared/reflection/events.ts";
+import type { FindingEvent } from "../../../../packages/harness/src/shared/reflection/events.ts";
 import { Machine, type Repo, type Run } from "./scratch.ts";
 
 let m: Machine;

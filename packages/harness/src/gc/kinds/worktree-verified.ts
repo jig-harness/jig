@@ -21,7 +21,7 @@ import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   relatedPath,
   type VerifiedFiles,
-} from "../../../../../plugin/shared/gc-verified-files.ts";
+} from "../../shared/gc-verified-files.ts";
 
 const VERIFY_LIMIT_MS = 30_000;
 const MAX_SNAPSHOT_BYTES = 256n * 1024n * 1024n;

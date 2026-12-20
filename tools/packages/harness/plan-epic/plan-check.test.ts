@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   readExecutionPlan,
   renderExecutionPlan,
-} from "../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { executionPlan } from "../../../../packages/harness/src/skills/plan-epic/lib/execution-plan.ts";
 import type {
   Child,

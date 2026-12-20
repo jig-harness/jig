@@ -70,7 +70,7 @@ import {
 import {
   PROVIDER_IDENTITY_VARIABLE,
   PROVIDER_MODEL_VARIABLE,
-} from "../../../../../../plugin/shared/machine-file/provider-variables.ts";
+} from "../../../shared/machine-file/provider-variables.ts";
 
 /** The harness an account bills through, by its registered name (`shared/agent-harness`). */
 export type AccountVendor = HarnessName;

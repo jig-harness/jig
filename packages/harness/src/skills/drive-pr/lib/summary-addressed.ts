@@ -10,7 +10,7 @@ import {
   ADDRESSED_MARKER,
   summaryAnswerBlocks,
 } from "../../../../../../plugin/shared/summary-answer-blocks.ts";
-import type { VerifiedAuthor } from "../../../../../../plugin/shared/trusted-authors.ts";
+import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import type { ReviewerPosition } from "./reviewer-position.ts";
 
 /**

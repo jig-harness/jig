@@ -1,7 +1,7 @@
 /** A cancelled credential resolution never yields a value, whatever the command prints or exits with. */
 import { expect, it } from "bun:test";
 import { openSecretScope, redactExact } from "../credentials.ts";
-import { resolveCredential } from "../machine-file/provider-credential.ts";
+import { resolveCredential } from "../../../packages/harness/src/shared/machine-file/provider-credential.ts";
 
 const settings = (script: string) => ({
   credentialCommand: [process.execPath, "-e", script],

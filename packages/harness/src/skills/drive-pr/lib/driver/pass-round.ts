@@ -28,7 +28,7 @@ import {
 import {
   type InstalledPassGuardShims,
   installPassGuardShims,
-} from "../../../../../../../plugin/shared/drive-pass-shim.ts";
+} from "../../../../shared/drive-pass-shim.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
@@ -42,7 +42,7 @@ import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
-import type { ProviderTransportReset } from "../../../../../../../plugin/shared/outbound/provider-transport.ts";
+import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
 import type { QuotaBlock } from "../quota/types.ts";
 
 /** The variable a pass reads its round from. */

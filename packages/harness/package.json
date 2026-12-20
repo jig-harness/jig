@@ -12,6 +12,7 @@
     "@optique/core": "1.3.6"
   },
   "bundledSources": [
+    "lib/retry",
     "plugin/.claude-plugin",
     "plugin/runtime",
     "plugin/shared",

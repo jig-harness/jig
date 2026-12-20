@@ -210,6 +210,8 @@ test.skipIf(!postgres)(
             ["/", "<title>Relay"],
             ["/styles.css", "{"],
             ["/favicon.svg", "<svg"],
+            ["/license.third-party.txt", "SIL Open Font License"],
+            ["/manrope.ttf", "glyf"],
             ["/relay.js", "function"],
           ] as const) {
             const asset = await sendRequest(new URL(auth), {

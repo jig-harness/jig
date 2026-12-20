@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectPackageManager } from "../detect.ts";
+import { detectPackageManager } from "../../../packages/harness/src/shared/detect.ts";
 
 let repo: string;
 beforeEach(() => {

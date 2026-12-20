@@ -14,7 +14,7 @@ import { currentMs, parseMs } from "../../../../plugin/shared/time.ts";
 import {
   eventText,
   type ReflectionEvent,
-} from "../../../../plugin/shared/reflection/events.ts";
+} from "../../../../packages/harness/src/shared/reflection/events.ts";
 import {
   EXIT,
   runStore,

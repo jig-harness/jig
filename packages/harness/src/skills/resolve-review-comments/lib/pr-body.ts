@@ -21,8 +21,8 @@ import { ghRunFailure } from "../../../../../../plugin/shared/outbound/github.ts
 import {
   readGitHubRepositoryLogin,
   repositoryAuthorTrust,
-} from "../../../../../../plugin/shared/trusted-authors.ts";
-import { SECTION_ANCHOR } from "../../../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../../shared/trusted-authors.ts";
+import { SECTION_ANCHOR } from "../../../shared/review-threads/deferred-section.ts";
 
 const WRITE_ATTEMPTS = 3;
 

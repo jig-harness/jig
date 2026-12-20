@@ -1,5 +1,5 @@
 import { readConfig } from "../../../../../../plugin/shared/consumer.ts";
-import { linkLineKey } from "../../../../../../plugin/shared/pickup/linked-pr.ts";
+import { linkLineKey } from "../../../shared/pickup/linked-pr.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
   homeRepo,

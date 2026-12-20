@@ -14,10 +14,7 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { spawnSync } from "../../../../../plugin/shared/guarded-git-spawn.ts";
-import {
-  HOOKS_DIR,
-  hookPath,
-} from "../../../../../plugin/shared/worktree-hooks.ts";
+import { HOOKS_DIR, hookPath } from "../../shared/worktree-hooks.ts";
 import { gcGit as git, gitEnvironment } from "../git.ts";
 /**
  * The base-branch commit's hooks directory, extracted to a directory of its

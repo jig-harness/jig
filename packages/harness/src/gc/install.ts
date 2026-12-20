@@ -11,7 +11,7 @@ import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 import { dump, load } from "../../../../plugin/shared/yaml.ts";
 import { isMapping } from "../../../../plugin/shared/config-layers.ts";
 import { remoteHeadBranch, worktreeRemote } from "./kinds/worktree-proof.ts";
-import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
+import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import {
   detectScheduler,
   jobPreviewOutcome,

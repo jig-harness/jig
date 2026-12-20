@@ -22,7 +22,7 @@ import {
   GitHubApiError,
   type GitHubTransport,
   pageAll,
-} from "../../../../../../../plugin/shared/tracker/github/transport.ts";
+} from "../../../../shared/tracker/github/transport.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 
 export { GitHubApiError };

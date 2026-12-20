@@ -20,7 +20,7 @@
  * credentials hidden.
  */
 import { posix } from "node:path";
-import { CLONE_TIMEOUT_MS } from "../../plugin/shared/orca-workspace/limits.ts";
+import { CLONE_TIMEOUT_MS } from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { budget, output, withLimit } from "../herdr/runner.ts";
 import { onServer, orcaCall, orcaErrorText } from "./cli.ts";

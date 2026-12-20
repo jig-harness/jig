@@ -10,7 +10,7 @@ import {
   readWorktreeOwner,
   worktreeOwnerWrittenMs,
   type ProcessWorktreeOwner,
-} from "../../../../plugin/shared/process-worktree-owner.ts";
+} from "../shared/process-worktree-owner.ts";
 import type { WorktreeIdentity } from "./kinds/worktree-proof.ts";
 
 async function deadProcesses(

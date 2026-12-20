@@ -41,17 +41,17 @@
  */
 import { parseArgs } from "node:util";
 import { isSafeDigits } from "../../../../../plugin/shared/cli.ts";
-import { failureText } from "../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import { localWriter } from "../../../../../plugin/shared/records/writer.ts";
 import type {
   CheckAnswer,
   PullSharedTarget,
   SharedRecords,
-} from "../../../../../plugin/shared/records/shared.ts";
-import { forgeShared } from "../../../../../plugin/shared/records/shared-forge.ts";
-import { repoTarget } from "../../../../../plugin/shared/drive/default-branch.ts";
-import { resolveLogin } from "../../../../../plugin/shared/drive/forge-login.ts";
+} from "../../shared/records/shared.ts";
+import { forgeShared } from "../../shared/records/shared-forge.ts";
+import { repoTarget } from "../../shared/drive/default-branch.ts";
+import { resolveLogin } from "../../shared/drive/forge-login.ts";
 import {
   type FollowupLabel,
   labelFailed,

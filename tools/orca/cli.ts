@@ -2,7 +2,7 @@
  * Orca's command-line tool, as the workspace tool calls it: where the command
  * is, how a paired server is named, and how one call is made. Every command
  * is run with `--json`, and its answer is read as the envelope the shared
- * reader (plugin/shared/orca-workspace/envelope.ts) describes.
+ * reader (packages/harness/src/shared/orca-workspace/envelope.ts) describes.
  */
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -10,13 +10,13 @@ import {
   type OrcaEnvelope,
   OrcaError,
   orcaErrorText,
-} from "../../plugin/shared/orca-workspace/envelope.ts";
+} from "../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import { orcaInstalledName } from "../../plugin/shared/orca.ts";
 import {
   type OpenPort,
   type OrcaAnswer,
   orcaAnswer,
-} from "../../plugin/shared/orca-workspace/port.ts";
+} from "../../packages/harness/src/shared/orca-workspace/port.ts";
 import type { Context } from "../herdr/runner.ts";
 import type { OrcaTarget, Workspace } from "./runner.ts";
 
@@ -26,7 +26,7 @@ export {
   parseOrcaEnvelope,
   recordOf,
   textOf,
-} from "../../plugin/shared/orca-workspace/envelope.ts";
+} from "../../packages/harness/src/shared/orca-workspace/envelope.ts";
 
 /** Where the macOS app keeps its command when nothing on `PATH` names it. */
 export const MACOS_APP_COMMAND =
@@ -133,7 +133,7 @@ export function onServer(target: OrcaTarget): string {
 }
 
 /**
- * The port the shared open rules (plugin/shared/orca-workspace/) run through:
+ * The port the shared open rules (packages/harness/src/shared/orca-workspace/) run through:
  * git and the hooks on the workspace's host, Orca's calls through its
  * command on this machine.
  */

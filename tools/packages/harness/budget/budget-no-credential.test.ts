@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { cliTransport } from "../../../../plugin/shared/tracker/linear-transport.ts";
+import { cliTransport } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 import { credentialKey } from "../../../../plugin/shared/outbound/budget.ts";
 import {
   ledgerReport,
@@ -21,7 +21,7 @@ import {
 import {
   forgetMissingCredentials,
   NO_CREDENTIAL,
-} from "../../../../plugin/shared/outbound/missing-credential.ts";
+} from "../../../../packages/harness/src/shared/outbound/missing-credential.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -150,7 +150,7 @@ test("a logged-in client's calls are labelled as the client's own login, never a
 test("a caller that waited for the first call leaves no abort listener on its signal", async () => {
   const { getEventListeners } = await import("node:events");
   const { throughCredential } = await import(
-    "../../../../plugin/shared/outbound/missing-credential.ts"
+    "../../../../packages/harness/src/shared/outbound/missing-credential.ts"
   );
   const controller = new AbortController();
   const gate = Promise.withResolvers<void>();

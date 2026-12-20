@@ -2,15 +2,15 @@ import {
   alertNumberOf,
   isCodeScanningLogin,
   readAlert,
-} from "../../../../../../plugin/shared/review-threads/code-scanning.ts";
+} from "../../../shared/review-threads/code-scanning.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { isTransparentFollowUp } from "../../../../../../plugin/shared/drive/bot-confirmation.ts";
+import { isTransparentFollowUp } from "../../../shared/drive/bot-confirmation.ts";
 import { writeCliStdout } from "../../../../../../plugin/shared/drive/cli.ts";
 import { runResolveThread } from "./rrc-scripts.ts";
 import {
   hasLeaveOpenMarker,
   qualifyingOutcome,
-} from "../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 
 /** The alert states that let a code-scanning thread close, per outcome. */

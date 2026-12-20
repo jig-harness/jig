@@ -9,7 +9,7 @@ import {
   checkClosingReport,
   type ClosingReport,
   STEP_MAX,
-} from "../../../plugin/shared/closing-report.ts";
+} from "../../../packages/harness/src/shared/closing-report.ts";
 import {
   openSecretScope,
   rememberSecret,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../skill-argv.ts";
-import { readArguments } from "../../../../plugin/shared/pickup/start-command.ts";
+import { readArguments } from "../../../../packages/harness/src/shared/pickup/start-command.ts";
 import { STATE_SECTIONS } from "../../../../packages/harness/src/skills/orchestrate/notebook.ts";
 
 const directory = resolve(

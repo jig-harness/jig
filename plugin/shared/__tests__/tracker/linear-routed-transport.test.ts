@@ -24,23 +24,23 @@ import {
   FAILURE_HOLD_MS,
   LINEAR_TOKEN_URL,
   TOKEN_OPERATION,
-} from "../../tracker/linear-app-token.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-app-token.ts";
 import {
   documentOperation,
   TEAM_VISIBLE_OPERATION,
-} from "../../tracker/linear-credential-routes.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-credential-routes.ts";
 import {
   applicationTransport,
   configuredTransport,
   routedTransport,
-} from "../../tracker/linear-routed-transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-routed-transport.ts";
 import type { LinearAppSettings } from "../../tracker/linear-settings.ts";
 import {
   defaultTransport,
   dispatchCredential,
   httpTransport,
   type LinearTransport,
-} from "../../tracker/linear-transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 
 const PERSONAL = "lin_api_personal_0123456789";
 const CLIENT_ID = "client-id-0123456789";

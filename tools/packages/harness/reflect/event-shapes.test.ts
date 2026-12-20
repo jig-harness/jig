@@ -6,7 +6,7 @@ import {
   eventText,
   newId,
   parseEvent,
-} from "../../../../plugin/shared/reflection/events.ts";
+} from "../../../../packages/harness/src/shared/reflection/events.ts";
 import { sampleFinding } from "../../../../packages/harness/src/skills/reflect/store-contract.ts";
 
 describe("reflection event output shape", () => {

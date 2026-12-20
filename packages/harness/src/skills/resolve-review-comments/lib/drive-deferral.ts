@@ -1,4 +1,4 @@
-import { filedByLine } from "../../../../../../plugin/shared/issue-provenance.ts";
+import { filedByLine } from "../../../shared/issue-provenance.ts";
 import { JigError } from "../../../../../../plugin/shared/outcome.ts";
 import { TrackerRequestError } from "../../../../../../plugin/shared/tracker/port.ts";
 import { TrackerConfigError } from "../../../../../../plugin/shared/tracker/config-error.ts";

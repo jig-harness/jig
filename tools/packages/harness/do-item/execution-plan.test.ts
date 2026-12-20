@@ -16,9 +16,9 @@ import {
   humanGates,
   readExecutionPlan,
   renderExecutionPlan,
-} from "../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { selectExecutionIssue } from "../../../../packages/harness/src/skills/do-item/select_execution_issue.ts";
-import { executionPlanBlock } from "../../../../plugin/shared/pickup/execution-plan-block.ts";
+import { executionPlanBlock } from "../../../../packages/harness/src/shared/pickup/execution-plan-block.ts";
 
 const fixture = (producer: string) =>
   readFileSync(

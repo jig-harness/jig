@@ -310,10 +310,27 @@ test.skipIf(process.platform === "win32")(
         const mode = file.endsWith("/executable.txt") ? 0o755 : 0o644;
         write(file, text, mode);
       }
+      const external = "plugin/runtime/future.ts";
+      const aliased = "plugin/runtime/aliased.ts";
+      const meta = "plugin/runtime/meta.ts";
+      const malformed = "plugin/runtime/malformed.ts";
+      write(
+        meta,
+        'const root = import.meta; root.require("../../packages/harness/src/main.ts");',
+      );
+      write(malformed, "import {");
+      write(
+        aliased,
+        'const load = require; load("../../packages/harness/src/main.ts");',
+      );
+      write(external, 'export * from "../../packages/harness/src/main.ts";');
+      write("packages/harness/src/main.ts", "export const entry = 1;");
       const result = runGate(0, {}, repo);
       expectSpawnExit({ ...result, exitCode: result.status }, 1);
       const paths = result.stderr.match(/^plugin\/[^:]+(?=:)/gm) ?? [];
-      expect([...paths].sort()).toEqual(Object.keys(forbidden).sort());
+      expect([...paths].sort()).toEqual(
+        [...Object.keys(forbidden), external, aliased, meta, malformed].sort(),
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

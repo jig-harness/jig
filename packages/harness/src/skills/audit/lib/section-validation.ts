@@ -1,10 +1,10 @@
-import { parseFollowupSettings } from "../../../../../../plugin/shared/followup/settings.ts";
-import { parseDeclaration } from "../../../../../../plugin/shared/gc-declaration.ts";
-import { manualOpsLabel } from "../../../../../../plugin/shared/owed-steps.ts";
+import { parseFollowupSettings } from "../../../shared/followup/settings.ts";
+import { parseDeclaration } from "../../../shared/gc-declaration.ts";
+import { manualOpsLabel } from "../../../shared/owed-steps.ts";
 import {
   LOCAL_SECTION_KEYS,
   localSection,
-} from "../../../../../../plugin/shared/pickup/dispatch-section.ts";
+} from "../../../shared/pickup/dispatch-section.ts";
 import {
   parkClasses,
   resolveAutonomy,
@@ -31,13 +31,13 @@ import {
   validSettings,
 } from "../../design-brief-builder/contracts.ts";
 import { parseDocsSettings } from "../../docs/lib/settings.ts";
-import { checkGitHubFacets } from "../../../../../../plugin/shared/tracker/github/facets.ts";
-import { checkJiraFacets } from "../../../../../../plugin/shared/tracker/jira/facets.ts";
-import { checkLinearFacets } from "../../../../../../plugin/shared/tracker/linear-facets.ts";
+import { checkGitHubFacets } from "../../../shared/tracker/github/facets.ts";
+import { checkJiraFacets } from "../../../shared/tracker/jira/facets.ts";
+import { checkLinearFacets } from "../../../shared/tracker/linear-facets.ts";
 import { parseRouting } from "../../../../../../plugin/shared/pickup/routing.ts";
-import { parseGates } from "../../../../../../plugin/shared/pickup/gates.ts";
-import { claimSettingsOf } from "../../../../../../plugin/shared/pickup/claim-settings.ts";
-import { preflightCommandOf } from "../../../../../../plugin/shared/pickup/preflight-command.ts";
+import { parseGates } from "../../../shared/pickup/gates.ts";
+import { claimSettingsOf } from "../../../shared/pickup/claim-settings.ts";
+import { preflightCommandOf } from "../../../shared/pickup/preflight-command.ts";
 import {
   claimFromFindings,
   poolClaimFindings,
@@ -47,19 +47,19 @@ import {
   facetsOf,
   parseTrackerConfig,
 } from "../../../../../../plugin/shared/tracker/config.ts";
-import { checkFacetValue } from "../../../../../../plugin/shared/tracker/facets/tracker.ts";
-import { parsePostMerge } from "../../../../../../plugin/shared/pickup/post-merge.ts";
+import { checkFacetValue } from "../../../shared/tracker/facets/tracker.ts";
+import { parsePostMerge } from "../../../shared/pickup/post-merge.ts";
 import { parseWorkTypes } from "../../../../../../plugin/shared/pickup/work-types.ts";
 import { parsePrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
-import { parseCodeScanningSeverities } from "../../../../../../plugin/shared/review-threads/code-scanning-severity.ts";
+import { parseCodeScanningSeverities } from "../../../shared/review-threads/code-scanning-severity.ts";
 import { parseSeverityFormats } from "../../../../../../plugin/shared/drive/severity-formats.ts";
-import { journalPath } from "../../../../../../plugin/shared/reflection/context.ts";
+import { journalPath } from "../../../shared/reflection/context.ts";
 import {
   checkLensConfig,
   seedLensDir,
-} from "../../../../../../plugin/shared/review-lenses/lens-config-check.ts";
+} from "../../../shared/review-lenses/lens-config-check.ts";
 import { installedPlugin } from "../../plugin-skills.ts";
-import { parseReflection } from "../../../../../../plugin/shared/reflection/settings.ts";
+import { parseReflection } from "../../../shared/reflection/settings.ts";
 import { parseObligations } from "../../../shared/conflicts/obligations.ts";
 import { readMigrationGroups } from "../../../shared/conflicts/migration-config.ts";
 import {

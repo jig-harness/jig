@@ -12,9 +12,9 @@ import {
   facetsOf,
   type TrackerConfig,
 } from "../../../../../../plugin/shared/tracker/config.ts";
-import { readTaxonomy } from "../../../../../../plugin/shared/tracker/facets/complete.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
-import { validateLabels } from "../../../../../../plugin/shared/taxonomy/validate.ts";
+import { readTaxonomy } from "../../../shared/tracker/facets/complete.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
+import { validateLabels } from "../../../shared/taxonomy/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
 import { recordedError, recordedShapeError } from "../defer-in-pr.ts";
 import {
@@ -26,7 +26,7 @@ import {
 import {
   deferredEntries,
   withDeferredEntry,
-} from "../../../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../../shared/review-threads/deferred-section.ts";
 import { fileDriveDeferral } from "./drive-deferral.ts";
 import { ghPrBodyForge } from "./pr-body.ts";
 import { deferToTracker } from "./tracker-defer-batch.ts";

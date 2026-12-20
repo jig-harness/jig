@@ -12,8 +12,8 @@
 import {
   manifestVersion,
   pluginVersion,
-} from "../../../../../../plugin/shared/plugin-version.ts";
-import { run } from "../../../../../../plugin/shared/detect.ts";
+} from "../../../shared/plugin-version.ts";
+import { run } from "../../../shared/detect.ts";
 import {
   lstatSync,
   readdirSync,

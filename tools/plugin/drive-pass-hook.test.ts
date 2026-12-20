@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -31,6 +32,19 @@ beforeAll(() => {
   const artifact = join(scratch, "artifact");
   writeWorkingArtifact(resolve(import.meta.dirname, "../.."), artifact);
   cache = join(artifact, "plugin");
+  const shared = "packages/harness/src/shared";
+  cpSync(
+    resolve(import.meta.dirname, "../..", shared),
+    join(artifact, shared),
+    {
+      recursive: true,
+    },
+  );
+  cpSync(
+    join(resolve(import.meta.dirname, "../.."), "lib/retry"),
+    join(artifact, "lib/retry"),
+    { recursive: true },
+  );
 });
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -100,9 +114,12 @@ test.skipIf(
     "process-boundary PATH shims use POSIX shell wrappers",
   ),
 )(
-  "the copied plugin runs process-boundary PATH shims outside the repository",
+  "the copied harness sources run process-boundary PATH shims outside the repository",
   () => {
-    const shimModule = join(cache, "shared", "drive-pass-shim.ts");
+    const shimModule = join(
+      scratch,
+      "artifact/packages/harness/src/shared/drive-pass-shim.ts",
+    );
     const repo = mkdtempSync(join(scratch, "copied-shim-repo-"));
     const fakeBin = join(repo, "bin");
     mkdirSync(fakeBin, { recursive: true });

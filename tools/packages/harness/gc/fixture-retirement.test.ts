@@ -17,13 +17,13 @@ import {
   encodeIdentity,
   ownIdentity,
 } from "../../../../plugin/shared/liveness.ts";
-import { writeScratchOwner } from "../../../../plugin/shared/scratch-owner.ts";
+import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
 import {
   cachedFixtureEnclosure,
   withoutRetired,
   nextFixtureRegistryPage,
   registerFixtureScope,
-} from "../../../../plugin/shared/test-fixture-registry.ts";
+} from "../../../../packages/harness/src/shared/test-fixture-registry.ts";
 import { fixtureRetirement } from "../../../../packages/harness/src/gc/kinds/fixture-retirement.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
@@ -31,7 +31,7 @@ import type { ReceiptLine } from "../../../../packages/harness/src/gc/types.ts";
 
 const registration = resolve(
   import.meta.dir,
-  "../../../../plugin/shared/test-fixture-registry.ts",
+  "../../../../packages/harness/src/shared/test-fixture-registry.ts",
 );
 const bases: string[] = [];
 afterEach(() => {

@@ -30,7 +30,7 @@
  * two labels of one group: the conflict is reported as the filing check
  * reports it, never filed or left for a batch to fail on.
  */
-import { listed } from "../../../../../../plugin/shared/tracker/facets/complete.ts";
+import { listed } from "../../../shared/tracker/facets/complete.ts";
 import {
   areasOf,
   type ChangeAreaCatalog,
@@ -47,7 +47,7 @@ import {
   missingRequired,
   SIZE_GROUP,
   labelPrerequisiteErrors,
-} from "../../../../../../plugin/shared/taxonomy/validate.ts";
+} from "../../../shared/taxonomy/validate.ts";
 
 /** What a group's label is derived from: the catalog, or why there is none. */
 export type CatalogSource =

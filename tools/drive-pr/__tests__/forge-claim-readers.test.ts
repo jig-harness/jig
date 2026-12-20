@@ -12,7 +12,7 @@ import { describe, expect, it } from "bun:test";
 import {
   claimBody,
   readClaim,
-} from "../../../plugin/shared/records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   CLAIM_MARKER,
   renderClaim,

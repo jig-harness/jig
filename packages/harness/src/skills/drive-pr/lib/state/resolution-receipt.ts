@@ -19,7 +19,7 @@ import {
   isRecord,
   isString as isText,
 } from "../../../../../../../plugin/shared/guards.ts";
-import { isDecisionDigest } from "../../../../../../../plugin/shared/decisions/digest.ts";
+import { isDecisionDigest } from "../../../../shared/decisions/digest.ts";
 import { redact } from "../../../../../../../plugin/shared/redact.ts";
 import type { PendingAnswer } from "./pass-handoff.ts";
 import type { ParkedItem } from "./park-frame.ts";

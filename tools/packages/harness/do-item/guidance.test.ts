@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
-import type { SkillSearch } from "../../../../plugin/shared/skill-resolve.ts";
+import type { SkillSearch } from "../../../../packages/harness/src/shared/skill-resolve.ts";
 import { guidanceFor } from "../../../../packages/harness/src/skills/do-item/determine_agent.ts";
-import { parseAgentRouting } from "../../../../plugin/shared/pickup/agent-routing.ts";
-import { parseGuidance } from "../../../../plugin/shared/pickup/guidance.ts";
+import { parseAgentRouting } from "../../../../packages/harness/src/shared/pickup/agent-routing.ts";
+import { parseGuidance } from "../../../../packages/harness/src/shared/pickup/guidance.ts";
 
 const SCRIPT = scriptArgs("do-item/determine_agent");
 

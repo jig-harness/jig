@@ -18,7 +18,7 @@
  *   deadline, or one writing too much output is a failure to read.
  */
 
-import type { FailingStatus } from "../../../../../plugin/shared/ci-status.ts";
+import type { FailingStatus } from "../../shared/ci-status.ts";
 import {
   failed,
   type Outcome,

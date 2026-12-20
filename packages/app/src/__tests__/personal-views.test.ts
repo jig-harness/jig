@@ -5,7 +5,6 @@ import { HubActions } from "../hub-actions.ts";
 import { InboxView } from "../inbox-view.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
-import { WorkList } from "../work-list.ts";
 import { NOW, scope, snapshot } from "./fixtures.ts";
 import {
   done,
@@ -245,7 +244,7 @@ test("focus stays in the panel when its button is replaced by a disabled one", a
   expect(view.detail.contains(document.activeElement)).toBe(true);
 });
 
-test("Work offers dispatch on a ready issue and names what blocks another", async () => {
+test("Work offers dispatch beside a ready issue and names what blocks another", async () => {
   const fixture = await writesFixture();
   const blocked = {
     ...issue,
@@ -254,25 +253,10 @@ test("Work offers dispatch on a ready issue and names what blocks another", asyn
     blockedBy: [{ ...issue.issueRef, issueId: "I_7", issueKey: "7" }],
   } as typeof issue;
   fixture.rows(done, issue, blocked);
-  fixture.viewer.list = async () => ({
-    ...scope,
-    items: [issue, blocked],
-    page: snapshot.page,
-  });
-  const list = new WorkList(fixture.viewer, "work", () => undefined);
-  try {
-    await until(() => !!list.root.textContent?.includes("Blocked by 7."));
-    const open = [...list.root.querySelectorAll("a")].filter(
-      ({ textContent }) => textContent === "Dispatch",
-    );
-    expect(open.map((item) => item.getAttribute("href"))).toEqual(["#work/w5"]);
-    expect(find(list.root, "Dispatch")?.disabled).toBe(true);
-  } finally {
-    list.dispose();
-  }
   const actions = new WorkActions(fixture.viewer, fixture.writes);
   actions.update(fixture.state, blocked);
   expect(find(actions.root, "Dispatch")?.disabled).toBe(true);
+  expect(actions.root.textContent).toContain("Blocked by 7.");
   actions.update(fixture.state, issue);
   press(actions.root, "Dispatch");
   await until(() => !!find(actions.root, "Send as Person"));

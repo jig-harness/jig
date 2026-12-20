@@ -23,6 +23,7 @@ import {
 } from "./merge-evidence.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic } from "./protocol.ts";
+import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
   approvalTimeline,
@@ -31,6 +32,7 @@ import {
   pullFacts,
   reasonText,
   recordId,
+  recordLinks,
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref, type Route } from "./routes.ts";
@@ -78,47 +80,75 @@ function inMergeQueue(status: MergeStatus): boolean {
   return status !== undefined;
 }
 
+/** Where the work runs, in the words of the bar above its title. */
+function hostText(row: ViewerRowUpdate, state: LiveState): string | undefined {
+  if (!row.hostId) return undefined;
+  const host = visibleHosts(state).find(({ hostId }) => hostId === row.hostId);
+  return host?.displayName ?? "On a host";
+}
+
+/** The pages of this record that hold more of it than its details do. */
+function elsewhere(
+  row: ViewerRowUpdate,
+  route: Route,
+  status: MergeStatus,
+  state: LiveState,
+): HTMLElement {
+  const links = h("p", "detail-links");
+  const add = (text: string, href: string) =>
+    links.append(link(text, href, "inline-link"));
+  const question = [...(state.view?.inbox.values() ?? [])].find(
+    (item) => item.workId === row.workId && item.category === "needs-decision",
+  );
+  if (question) add("View decision →", relayHref("inbox", question.inboxId));
+  if (route.section === "merge")
+    add("View in Work →", relayHref("work", row.workId));
+  else if (state.view?.listed === undefined && inMergeQueue(status))
+    add("View in Merge →", relayHref("merge", row.workId));
+  if (row.epicId && route.section !== "epic")
+    add("Epic progress →", relayHref("epic", undefined, row.epicId));
+  links.hidden = links.childElementCount === 0;
+  return links;
+}
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
   status: MergeStatus,
-  now: number,
-  listed: boolean,
+  state: LiveState,
 ): HTMLElement {
-  const main = h(
+  return h(
     "div",
     "detail-intro",
-    h("p", "mono", row.repoId, " · ", recordId(row)),
+    h(
+      "div",
+      "detail-identity",
+      h(
+        "span",
+        "eyebrow",
+        [row.repoId, hostText(row, state)].filter(Boolean).join(" · "),
+      ),
+      h(
+        "span",
+        "record-identity",
+        ...recordLinks(row).map(({ text, url }) => sourceLink(text, url)),
+      ),
+    ),
     h("h2", "", row.title ?? recordId(row)),
-    statusBadges(row, now, listed),
+    statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
     row.reason && reasonText(row.reason),
-    row.url &&
-      sourceLink(
-        row.prNumber === undefined ? "Open the issue" : "Open the pull request",
-        row.url,
-      ),
-    h("p", "muted", "Updated ", timestamp(row.updatedAtMs)),
+    h(
+      "p",
+      "muted",
+      "Updated ",
+      timestamp(row.updatedAtMs),
+      row.hostId === null &&
+        row.issueKey !== undefined &&
+        ` · ${displayHost(row, new Map())}`,
+    ),
+    elsewhere(row, route, status, state),
   );
-  if (row.epicId && route.section !== "epic") {
-    main.append(
-      link(
-        "Epic progress",
-        relayHref("epic", undefined, row.epicId),
-        "inline-link",
-      ),
-    );
-  }
-  if (route.section === "merge") {
-    main.append(
-      link("View in Work", relayHref("work", row.workId), "inline-link"),
-    );
-  } else if (!listed && inMergeQueue(status)) {
-    main.append(
-      link("View in Merge", relayHref("merge", row.workId), "inline-link"),
-    );
-  }
-  return main;
 }
 
 function recordFacts(
@@ -142,11 +172,17 @@ function recordFacts(
     row.pullLabels?.length
       ? h("p", "labels", "Pull request labels · ", row.pullLabels.join(" · "))
       : undefined,
-    pullFacts(row),
+    pullFacts(row, false),
     approvalSummary(row, state, committed),
     detail?.activeAttempt != null &&
       h("p", "", `Active attempt ${detail.activeAttempt}`),
   );
+}
+
+function sizeOf({ additions, deletions }: ViewerRowUpdate) {
+  return additions === undefined && deletions === undefined
+    ? undefined
+    : h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`);
 }
 
 export class WorkDetail {
@@ -161,6 +197,8 @@ export class WorkDetail {
   #extraSignal: AbortController | undefined;
   #message: string | undefined;
   #copyStatus = "";
+  /** Which of the closed facts a person has opened, kept as records change. */
+  readonly #opened = new Set<string>();
   #state: LiveState;
   #route: Route = { section: "work" };
   #id: string | undefined;
@@ -391,18 +429,57 @@ export class WorkDetail {
   }
 
   #heading(): HTMLElement {
-    const heading = h(
-      "div",
-      "detail-top",
-      this.#route.workId &&
-        link(
-          "Close",
-          relayHref(this.#route.section, undefined, this.#route.epicId),
-          "button subtle",
-        ),
-    );
-    heading.firstElementChild?.setAttribute("data-focus", "close-detail");
-    return heading;
+    const { section, workId, epicId } = this.#route;
+    // Work always has an item open beside its list, and nothing to close.
+    const back =
+      section === "work"
+        ? link("← All work", relayHref("work"), "detail-back")
+        : link("Close", relayHref(section, undefined, epicId), "button subtle");
+    back.dataset.focus = "close-detail";
+    return h("div", "detail-top", workId && back);
+  }
+
+  /** A fact under its name, open once a person asks for it. */
+  #fold(
+    name: string,
+    value: string,
+    note: string,
+    beside?: HTMLElement,
+  ): HTMLElement {
+    const summary = h("summary", "", `${name} · ${value}`, beside);
+    summary.dataset.focus = `fold-${name}`;
+    const fold = h("details", "detail-fold", summary, h("p", "muted", note));
+    fold.open = this.#opened.has(name);
+    fold.addEventListener("toggle", () => {
+      if (fold.open) this.#opened.add(name);
+      else if (fold.isConnected) this.#opened.delete(name);
+    });
+    return fold;
+  }
+
+  /** What the design has a place for and no Hub reports yet. */
+  #unreported(row: ViewerRowUpdate): HTMLElement[] {
+    return [
+      ...(row.prNumber === undefined
+        ? []
+        : [
+            this.#fold(
+              "Change areas",
+              "Unknown",
+              "The Hub does not report change areas or their risk yet.",
+              sizeOf(row),
+            ),
+          ]),
+      ...(row.hostId
+        ? [
+            this.#fold(
+              "Time since pickup",
+              "Unknown",
+              "The Hub does not report when work was picked up, or how long it was active, stalled or waiting.",
+            ),
+          ]
+        : []),
+    ];
   }
 
   #renderRecord(
@@ -424,14 +501,9 @@ export class WorkDetail {
     const detail = this.#show;
     const content = [
       heading,
-      recordIntroduction(
-        row,
-        this.#route,
-        status,
-        this.#state.now,
-        this.#state.view?.listed !== undefined,
-      ),
+      recordIntroduction(row, this.#route, status, this.#state),
       recordFacts(row, this.#state, committed, detail),
+      ...this.#unreported(row),
       linkedRecords(row),
     ];
     if (command) content.push(this.#mergeCommand(row, command));

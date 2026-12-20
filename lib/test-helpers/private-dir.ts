@@ -1,6 +1,6 @@
 /**
  * A temporary directory the host-local file reader trusts
- * (`plugin/shared/host-local-file.ts`): every directory from it up to the
+ * (`packages/harness/src/shared/host-local-file.ts`): every directory from it up to the
  * filesystem root is owned by the test's user or `root` and writable by no
  * one else. The system temporary directory on Linux is `/tmp`, which everyone
  * may write, so the directory is made under the first candidate whose chain

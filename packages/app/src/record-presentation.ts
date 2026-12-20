@@ -23,6 +23,39 @@ export function recordId(row: ViewerRowUpdate): string {
   );
 }
 
+/** The record's pull request and issue, each with its own page when known. An
+ * item that has both shows both, so neither has to be looked up. */
+export function recordLinks(
+  row: ViewerRowUpdate,
+): readonly { text: string; url: string | undefined }[] {
+  const { prNumber, issueKey, url } = row;
+  const pull =
+    prNumber === undefined ? row.linkedPulls?.[0] : { prNumber, url };
+  const issue =
+    issueKey === undefined
+      ? row.linkedIssues?.[0]
+      : {
+          issueKey,
+          url:
+            prNumber === undefined
+              ? url
+              : row.linkedIssues?.find((link) => link.issueKey === issueKey)
+                  ?.url,
+        };
+  const links = [
+    ...(pull ? [{ text: `PR #${pull.prNumber}`, url: pull.url }] : []),
+    ...(issue
+      ? [
+          {
+            text: issue.issueKey.replace(/^(?=\d+$)/, "Issue #"),
+            url: issue.url,
+          },
+        ]
+      : []),
+  ];
+  return links.length ? links : [{ text: row.workId, url }];
+}
+
 type Blocker = NonNullable<ViewerRowUpdate["blockerKinds"]>[number];
 
 /** The record's own state, and the blocker it already names. An attempt asked
@@ -183,7 +216,8 @@ type PullFacts = Pick<
   | "changedFiles"
 >;
 
-export function pullFacts(row: PullFacts): HTMLElement {
+/** `size` is left out where the size of the change already stands beside it. */
+export function pullFacts(row: PullFacts, size = true): HTMLElement {
   const list = h("ul", "inline-facts");
   function fact(text: string, style = "") {
     list.append(h("li", style, text));
@@ -198,8 +232,10 @@ export function pullFacts(row: PullFacts): HTMLElement {
   if (row.commentCount !== undefined) fact(`${row.commentCount} comments`);
   if (row.unresolvedThreadCount !== undefined)
     fact(`${row.unresolvedThreadCount} unresolved`);
-  if (row.additions !== undefined) fact(`+${row.additions}`, "good mono");
-  if (row.deletions !== undefined) fact(`−${row.deletions}`, "bad mono");
+  if (size && row.additions !== undefined)
+    fact(`+${row.additions}`, "good mono");
+  if (size && row.deletions !== undefined)
+    fact(`−${row.deletions}`, "bad mono");
   if (row.changedFiles !== undefined) fact(`${row.changedFiles} files`);
   list.hidden = list.childElementCount === 0;
   return list;
