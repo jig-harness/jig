@@ -1,5 +1,5 @@
 // The dependencies of an attempt's worktree, installed by the real package
-// manager from a registry on a loopback address: private copies of what the
+// manager from a registry on a loopback address, the one place it may reach: private copies of what the
 // lockfile names, with no script run, nothing of the host's user in reach and
 // nothing left for another attempt. Anything else refuses the attempt.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -24,7 +24,7 @@ import { runProgram } from "./harness/suite.ts";
 
 const SLOW = 60_000;
 const SECRET = "secret-of-the-person";
-const PROGRAMS = [dirname(realpathSync(process.execPath))];
+const programs = [dirname(realpathSync(process.execPath))];
 const RAN = "require('node:fs').writeFileSync('ran', '')";
 const script = `bun -e "${RAN}"`;
 
@@ -33,9 +33,22 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
   let registry: ReturnType<typeof Bun.serve>;
   const asked: { path: string; authorization: string | null }[] = [];
   const never = new AbortController().signal;
+  const allowed = () => ({
+    programs,
+    registries: [`127.0.0.1:${registry.port}`],
+  });
 
   beforeAll(async () => {
     scratch = mkdtempSync(join(tmpdir(), "jig-installs-"));
+    const certificate = Bun.spawnSync(
+      [
+        ..."openssl req -x509 -newkey rsa:2048 -nodes -days 2".split(" "),
+        ..."-subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1".split(" "),
+        ..."-keyout key.pem -out ca.pem".split(" "),
+      ],
+      { cwd: scratch },
+    );
+    expect(certificate.exitCode).toBe(0);
     const manifest = {
       name: "left",
       version: "1.0.0",
@@ -52,6 +65,10 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
     registry = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      tls: {
+        key: Bun.file(join(scratch, "key.pem")),
+        cert: Bun.file(join(scratch, "ca.pem")),
+      },
       fetch(request) {
         const { pathname, origin } = new URL(request.url);
         const authorization = request.headers.get("authorization");
@@ -92,8 +109,10 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
     const { port } = registry;
     put(
       ".npmrc",
-      `registry=http://127.0.0.1:${port}/\n//127.0.0.1:${port}/:_authToken=\${JIG_TEST_SECRET}\n`,
+      `registry=https://127.0.0.1:${port}/\n//127.0.0.1:${port}/:_authToken=\${JIG_TEST_SECRET}\n`,
     );
+    put("ca.pem", readFileSync(join(scratch, "ca.pem"), "utf8"));
+    put("bunfig.toml", '[install]\ncafile = "ca.pem"\n');
     // This process is the registry, so it must not wait for the program.
     const locked = await runProgram(
       process.execPath,
@@ -118,7 +137,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         for (const name of ["first", "second"]) {
           const { root, workspace } = await worktree(name, { left: "1.0.0" });
           const before = readFileSync(join(workspace, "bun.lock"), "utf8");
-          await installDependencies(root, workspace, never, PROGRAMS);
+          await installDependencies(root, workspace, never, allowed());
           const file = join(workspace, "node_modules", "left", "index.js");
           expect(readFileSync(file, "utf8")).toContain("left");
           expect(lstatSync(file).nlink).toBe(1);
@@ -128,6 +147,8 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
           expect(readdirSync(workspace).sort()).toEqual([
             ".npmrc",
             "bun.lock",
+            "bunfig.toml",
+            "ca.pem",
             "node_modules",
             "package.json",
           ]);
@@ -159,9 +180,23 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         home: `file:${outside}`,
       });
       await expect(
-        installDependencies(root, workspace, never, PROGRAMS),
+        installDependencies(root, workspace, never, allowed()),
       ).rejects.toThrow("Could not find folder");
       expect(existsSync(join(workspace, "node_modules/home"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "reaches no other address, whatever its lockfile names",
+    async () => {
+      const { root, workspace } = await worktree("elsewhere", {
+        left: "1.0.0",
+      });
+      await expect(
+        installDependencies(root, workspace, never, { programs }),
+      ).rejects.toThrow("The dependencies were not installed");
+      expect(asked).toEqual([]);
     },
     SLOW,
   );
@@ -175,7 +210,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         { dependencies: {} },
       );
       await expect(
-        installDependencies(root, workspace, never, PROGRAMS),
+        installDependencies(root, workspace, never, allowed()),
       ).rejects.toThrow(/lockfile/);
       expect(readdirSync(root)).not.toContain("dependency-cache");
     },
@@ -185,10 +220,13 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
   test("is refused without the package manager, and when it is stopped", async () => {
     const { root, workspace } = await worktree("stopped", { left: "1.0.0" });
     await expect(
-      installDependencies(root, workspace, never, ["/nowhere"]),
+      installDependencies(root, workspace, never, {
+        ...allowed(),
+        programs: ["/nowhere"],
+      }),
     ).rejects.toThrow("with the Bun in /nowhere: ");
     await expect(
-      installDependencies(root, workspace, AbortSignal.abort(), PROGRAMS),
+      installDependencies(root, workspace, AbortSignal.abort(), allowed()),
     ).rejects.toThrow("The dependencies were not installed");
     expect(existsSync(join(workspace, "node_modules"))).toBe(false);
   });
@@ -197,7 +235,10 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
     const root = join(scratch, "plain");
     mkdirSync(root);
     writeFileSync(join(root, "package.json"), "{}");
-    await installDependencies(root, root, never, ["/nowhere"]);
+    await installDependencies(root, root, never, {
+      ...allowed(),
+      programs: ["/nowhere"],
+    });
     expect(readdirSync(root)).toEqual(["package.json"]);
   });
 });

@@ -1,28 +1,23 @@
 // Scope: the dependencies of an attempt's worktree. The agent has no network,
 // so they are installed before it starts, from the lockfile alone. The files
 // that decide what is fetched belong to the repository, and an agent may have
-// written them. So the package manager runs in an isolation of its own: it has
-// the network, the worktree and an empty cache, and nothing of this host's
-// user. No script of the repository or of a package runs.
+// written them. So the package manager runs in an isolation of its own: it
+// reaches its registry, the worktree and an empty cache, and nothing else of
+// this host or its network. No script of the repository or of a package runs.
 import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ProgramFailed, runTool } from "./process.ts";
+import { openRegistryGateway, RELAY } from "./registry-gateway.ts";
 
 const INSTALL_MS = 300_000;
 const CACHE = "dependency-cache";
 /** Where an isolated agent finds programs too, so both use the same ones. */
 const PROGRAMS = ["/usr/local/bin", "/usr/bin"];
-/** What a system program needs to start, find a server and check it. */
-const SYSTEM = [
-  "/usr",
-  "/bin",
-  "/lib",
-  "/lib64",
-  "/etc/hosts",
-  "/etc/nsswitch.conf",
-  "/etc/resolv.conf",
-  "/etc/ssl",
-];
+/** What a system program needs to start. The agent sees all of it too. */
+const SYSTEM = ["/usr", "/bin", "/lib", "/lib64"];
+/** Inside: this program's runtime, and the way to the registries. */
+const RUNTIME = "/run/jig/runtime";
+const WAY = "/run/jig/registries";
 
 interface PackageManager {
   readonly name: string;
@@ -32,6 +27,15 @@ interface PackageManager {
   readonly install: readonly string[];
   /** The variable that names its cache. */
   readonly cache: string;
+  /** The public registry it fetches from, as `host:port`. */
+  readonly registry: string;
+}
+
+/** What of this host an install may use. */
+interface Allowed {
+  readonly programs: readonly string[];
+  /** Registries instead of the package manager's public one. */
+  readonly registries?: readonly string[];
 }
 
 const PACKAGE_MANAGERS: readonly PackageManager[] = [
@@ -47,6 +51,7 @@ const PACKAGE_MANAGERS: readonly PackageManager[] = [
       "--no-progress",
     ],
     cache: "BUN_INSTALL_CACHE_DIR",
+    registry: "registry.npmjs.org:443",
   },
 ];
 
@@ -58,17 +63,21 @@ const isolated = (
   { install, cache: variable }: PackageManager,
   workspace: string,
   cache: string,
+  way: string,
   programs: readonly string[],
 ): string[] => [
   ...["-i", "/usr/bin/bwrap"],
-  ...["--unshare-all", "--unshare-user", "--disable-userns", "--share-net"],
+  ...["--unshare-all", "--unshare-user", "--disable-userns"],
   ...["--die-with-parent", "--new-session", "--cap-drop", "ALL"],
   ...[...SYSTEM, ...programs].flatMap((path) => ["--ro-bind-try", path, path]),
   ...["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],
+  ...["--ro-bind", process.execPath, RUNTIME, "--ro-bind", way, WAY],
   ...["--bind", workspace, workspace, "--bind", cache, "/cache"],
   ...["--setenv", "HOME", "/tmp", "--setenv", "PATH", programs.join(":")],
   ...["--setenv", variable, "/cache"],
-  ...["--chdir", workspace, "--", ...install],
+  // Away from the worktree, whose settings could load code into the runtime.
+  ...["--chdir", "/", "--", RUNTIME, "--config=/dev/null", "--no-env-file"],
+  ...["--no-install", "-e", RELAY, WAY, workspace, ...install],
 ];
 
 /** Install what the lockfile of `workspace` names, if it has one that this
@@ -77,7 +86,7 @@ export async function installDependencies(
   root: string,
   workspace: string,
   signal: AbortSignal,
-  programs: readonly string[] = PROGRAMS,
+  { programs, registries }: Allowed = { programs: PROGRAMS },
 ): Promise<void> {
   const manager = PACKAGE_MANAGERS.find(({ lockfiles }) =>
     lockfiles.some((name) => isFile(join(workspace, name))),
@@ -87,7 +96,8 @@ export async function installDependencies(
   const cache = join(root, CACHE);
   mkdirSync(cache, { mode: 0o700 });
   try {
-    const command = isolated(manager, workspace, cache, programs);
+    using gateway = await openRegistryGateway(registries ?? [manager.registry]);
+    const command = isolated(manager, workspace, cache, gateway.path, programs);
     await runTool("/usr/bin/env", command, { signal, timeoutMs: INSTALL_MS });
   } catch (error) {
     if (!(error instanceof ProgramFailed)) throw error;

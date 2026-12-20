@@ -463,13 +463,14 @@ on the host are yours to set up, once:
   the harness refuses a worktree with
   [installed dependencies](../README.md#installed-dependencies).
 
-The install may take five minutes. It runs in an isolation with the network and
-the worktree, without your files, your variables and your sign-ins, and it runs
-no script of the repository or of a package. A registry that needs a sign-in is
-therefore not supported, and a package that only works after its own install
-script is there without it. Nothing is kept for the next attempt, because
-another repository's lockfile could have put it there; the files go with the
-worktree when the attempt ends.
+The install may take five minutes. It runs in an isolation that holds the
+worktree and reaches `registry.npmjs.org` alone, without your files, your
+variables, your sign-ins and the rest of your network, and it runs no script of
+the repository or of a package. So a package from another registry, from Git or
+from a web address refuses the attempt, and a package that only works after its
+own install script is there without it. Nothing is kept for the next attempt,
+because another repository's lockfile could have put it there; the files go with
+the worktree when the attempt ends.
 
 When the install fails, the agent is not started: the journal says
 `not-started` with the reason, and the attempt is spent. The usual causes are a
