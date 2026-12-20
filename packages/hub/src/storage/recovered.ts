@@ -455,9 +455,11 @@ export async function recoverHubStorage(
     Object.assign(
       claimOperations(writer.mutate, now),
       offerOperations(writer.mutate, read, now),
-      pickupOperations(writer.mutate, read, now),
       resultOperations(writer.mutate, now),
-      leaseOperations(writer.mutate, now),
+      Object.assign(
+        pickupOperations(writer.mutate, read, now),
+        leaseOperations(writer.mutate, now),
+      ),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
