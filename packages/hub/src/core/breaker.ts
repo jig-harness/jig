@@ -358,3 +358,26 @@ export function recoverRecord(
     floors,
   });
 }
+
+/**
+ * Check a key again that an earlier process stopped checking, since a person who
+ * corrected the cause starts the hub again. It waits as after a first failure and
+ * keeps its hold age. Null for every other record, and when no check can follow.
+ */
+export function resumeStopped(
+  record: BreakerRecord,
+  registration: KeyRegistration,
+  moment: Moment,
+): BreakerRecord | null {
+  if (
+    record.state !== "operator" ||
+    record.probeGeneration >= Number.MAX_SAFE_INTEGER
+  )
+    return null;
+  const next = hold(record, registration, moment, {
+    cause: record.cause ?? "unreachable",
+    failures: 1,
+    floors: [],
+  });
+  return next.state === "open" ? next : null;
+}

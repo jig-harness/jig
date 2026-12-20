@@ -144,6 +144,40 @@ test("an open hold survives a restart with its cause, age and due time", async (
   expect(sends()).toBe(0);
 });
 
+test("a source whose check could not be made is checked again after a restart", async () => {
+  using f = recoveryFixture();
+  const clock = createScriptedClock();
+  const first = await startOutbound(f, clock);
+  await openHold(first);
+  const { nextProbeAtMs, heldSinceAtMs } = await record(first);
+  await clock.advance((nextProbeAtMs ?? 0) - clock.wallMs());
+  const broken = probeRequest({
+    send: async () => {
+      throw new Error("the token file is missing");
+    },
+  });
+  expect(await runProbe(first, broken)).toMatchObject({
+    value: { applied: true, state: "operator" },
+  });
+  // The process that met the defect checks no more by itself.
+  await clock.advance(HOUR_MS);
+  expect(await runProbe(first, broken)).toMatchObject({
+    failure: { code: "probe-not-open" },
+  });
+  first[Symbol.dispose]();
+
+  // A person put the file back and started the Hub again.
+  using second = await startOutbound(f, clock);
+  const due = await record(second);
+  expect(due).toMatchObject({ state: "open", failures: 1, heldSinceAtMs });
+  expect(await call(second)).toMatchObject({ failure: { held: true } });
+  await clock.advance((due.nextProbeAtMs ?? 0) - clock.wallMs());
+  expect(
+    await runProbe(second, probeRequest({ send: probeOk, owner: "owner-b" })),
+  ).toMatchObject({ value: { applied: true, state: "closed" } });
+  expect(await call(second)).toMatchObject({ ok: true });
+});
+
 test("the registered body holds one state and nothing of the registration", async () => {
   using f = recoveryFixture();
   const clock = createScriptedClock();

@@ -18,6 +18,7 @@ import {
   openOnExhaustedFailure,
   raiseProbeFloor,
   recoverRecord,
+  resumeStopped,
   settleProbe,
 } from "./breaker.ts";
 import type { BreakerRegistry, KeyRegistration } from "./breaker-registry.ts";
@@ -1029,5 +1030,17 @@ export async function recoverKey(
       recoveryEpoch,
     );
     return { next, answer: { advanced: next !== null } };
+  });
+}
+
+/** Let a new process check a key that an earlier one stopped checking. */
+export async function resumeStoppedKey(
+  deps: KeyDependencies,
+  key: string,
+  deadline?: Deadline,
+): Promise<Outcome<{ resumed: boolean }, SchedulerFailureCode>> {
+  return transactKey(deps, key, deadline, (current, registration) => {
+    const next = resumeStopped(current, registration, momentOf(deps.clock));
+    return { next, answer: { resumed: next !== null } };
   });
 }

@@ -10,7 +10,7 @@ import type {
 } from "../core/breaker-registry.ts";
 import type { BreakerStore, StoreFailureCode } from "../core/breaker-store.ts";
 import type { HubClock } from "../core/clock.ts";
-import { recoverKey } from "../core/governed-call.ts";
+import { recoverKey, resumeStoppedKey } from "../core/governed-call.ts";
 import { failed, ok, type Outcome } from "../core/outcome.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GrantBlock } from "./window-budget.ts";
@@ -107,7 +107,8 @@ function storedRecords(options: RecoveredOutboundOptions): BreakerStore {
 /**
  * The breaker's records on recovered storage. A restore raises the recovery
  * epoch, so each key is moved to the epoch of this process before its first
- * answer: nothing is sent on a record from before the restore. A key that
+ * answer: nothing is sent on a record from before the restore. A key that an
+ * earlier process stopped checking becomes due for a check again. A key that
  * could not be moved stays unavailable, and the next caller tries again.
  */
 export function createRecoveredBreakerStore(
@@ -118,11 +119,11 @@ export function createRecoveredBreakerStore(
   const moved = new Map<string, Promise<boolean>>();
 
   async function move(key: string): Promise<boolean> {
-    const { ok: done } = await recoverKey(
-      { clock, registry, store },
-      key,
-      storage.fence.recoveryEpoch,
-    );
+    const deps = { clock, registry, store };
+    const { recoveryEpoch } = storage.fence;
+    const done =
+      (await recoverKey(deps, key, recoveryEpoch)).ok &&
+      (await resumeStoppedKey(deps, key)).ok;
     if (!done) moved.delete(key);
     return done;
   }

@@ -1210,6 +1210,9 @@ and every scan has its own turn, so a busy source holds up no other.
   one small query, and never repeats it. Reads start again only when that
   query is answered. The hold is stored, so it and its end survive a restart
   and a restore. A Hub that died during the check waits until its time is over.
+  When the query cannot even be made, for example because the token's file is
+  missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
+  again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
