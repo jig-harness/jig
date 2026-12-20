@@ -1065,7 +1065,7 @@ goes through the drive ledger on the pull request. When no driver of this
 clone holds the drive and the ledger names a running driver elsewhere,
 `--take-over` is admitted when that ledger's heartbeat (its last write or
 [beat](#how-a-dead-driver-is-noticed)) is older than its
-[lease window](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), or at
+[lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window), or at
 once when that driver ran on this host and this host shows its run ended. A
 plain arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md) unless this host
 shows that driver gone; the refusal says the driver may have died and when a takeover becomes possible, and prints the
