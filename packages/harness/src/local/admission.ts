@@ -94,7 +94,11 @@ async function recordProblem(
 }
 
 /** A repository proven unmanaged, with the registry that proved it: a second proof must find the same one. */
-export type Proof = Repository & { readonly registry: string };
+export type Proof = Repository & {
+  readonly registry: string;
+  /** For each pull request of it the run is about, the repository its head was in. */
+  readonly heads?: readonly string[];
+};
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
 async function proven(
@@ -243,9 +247,20 @@ export async function provenTargets(
         ? await proven(target, where, admission.value, verifiers)
         : ok(known);
     if (!read.ok) return read;
-    evidence.set(where.toLowerCase(), read.value);
     const more = await alsoReached(target, read.value, admission.value);
     if (!more.ok) return more;
+    const [head] = target.pull === undefined ? [] : more.value;
+    evidence.set(where.toLowerCase(), {
+      ...read.value,
+      ...(head === undefined
+        ? {}
+        : {
+            heads: [
+              ...(read.value.heads ?? []),
+              `${target.pull}>${nameOf(head)}`,
+            ],
+          }),
+    });
     for (const next of more.value) {
       const key = `${nameOf(next)}#/`.toLowerCase();
       if (!left.has(key)) left.set(key, next);

@@ -319,6 +319,25 @@ describe("the proof names the registry that made it", () => {
 });
 
 describe("a pull request named by its address", () => {
+  test("is proven with the repository of its head, so a head that moved is seen", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.repository("fork", 1002);
+    const prove = () =>
+      provenTargets([{ ...TARGET, pull: 3 }], () => ({
+        ok: true,
+        value: { github: estate.github(), registries: [] },
+      }));
+    estate.heads.set(3, "acme/app");
+    const first = await prove();
+    estate.heads.set(3, "acme/fork");
+    const second = await prove();
+    expect(first.ok && second.ok).toBe(true);
+    expect(Bun.deepEquals(first, second)).toBe(false);
+    expect(first.ok && first.value[0]?.heads).toEqual([
+      "3>github.com/acme/app",
+    ]);
+  });
+
   const PULL = { ...TARGET, pull: 3 };
   const prove = () =>
     unmanagedProblem([PULL], () => ({
