@@ -1,3 +1,4 @@
+import { startupSnapshot } from "./program.ts";
 import {
   connect,
   gatedWriter,
@@ -45,6 +46,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
+    startupSnapshot: () => startupSnapshot(sqlite),
     partitionHead: (partition: string) => readHead(db, partition),
     [Symbol.dispose]: () => sqlite.close(),
   };
@@ -69,3 +71,12 @@ export {
 } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  StoredViewerRequest,
+  ViewerReplayRecord,
+  ViewerWorkAction,
+  ViewerWorkDecision,
+  ViewerWorkRecord,
+  ViewerWorkRows,
+  ViewerWorkState,
+} from "./control.ts";

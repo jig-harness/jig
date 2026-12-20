@@ -408,6 +408,37 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
   expect(sent[3]).toEqual(sent[2]);
 });
 
+test.each(["hold", "stop"])(
+  "a %s says that it leaves running work alone, before and after it is recorded",
+  async (verb) => {
+    const fixture = await writesFixture();
+    Object.defineProperty(fixture.viewer, "change", {
+      value: async () => ({
+        ...scope,
+        requestId: "req-1",
+        requestRevision: 1,
+        state: "recorded",
+        recordedAtMs: NOW,
+      }),
+    });
+    const actions = new HubActions(fixture.viewer);
+    actions.update(fixture.state, issue);
+    const select = actions.root.querySelector("select");
+    const reason = actions.root.querySelector("input");
+    if (!select || !reason) throw new Error("Request form unavailable");
+    select.value = verb;
+    select.dispatchEvent(new window.Event("change") as unknown as Event);
+    const running = "does not interrupt work that is already running";
+    expect(actions.root.querySelector("form")?.textContent).toContain(running);
+    reason.value = "Wrong approach";
+    submit(actions.root);
+    await until(() => !!find(actions.root, "Check outcome"));
+    const status = actions.root.querySelector(".hub-status")?.textContent;
+    expect(status).toContain("recorded. It blocks new work");
+    expect(status).toContain(running);
+  },
+);
+
 test("a Hub that is recovering is named as the reason a request fails", async () => {
   const fixture = await writesFixture();
   Object.defineProperty(fixture.viewer, "change", {
@@ -422,6 +453,7 @@ test("a Hub that is recovering is named as the reason a request fails", async ()
   await until(() => !!find(actions.root, "Repeat the same request"));
   const text = actions.root.textContent;
   expect(text).toContain("the Hub takes no changes while it recovers");
+  expect(text).toContain("It is never recorded twice.");
   expect(text).not.toContain("did not arrive");
 });
 

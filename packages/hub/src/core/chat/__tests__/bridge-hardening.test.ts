@@ -9,21 +9,15 @@ import {
   createSqliteChatLinkStore,
   createSqliteInteractionJournal,
 } from "../../../adapters/chat/sqlite-chat-links.ts";
-import { createSqliteViewerWorkStore } from "../../../adapters/viewer/sqlite-work-store.ts";
-import { digestBytes } from "../../../recovery-log/integrity.ts";
-import {
-  EMPTY_RECOVERY_CHECKPOINT,
-  type RecoveryFence,
-  type RecoveryLogPort,
-} from "../../../recovery-log/port.ts";
 import { migrateHub } from "../../../storage/schema.ts";
 import { createScriptedClock } from "../../__tests__/scripted-clock.ts";
 import { ok } from "../../outcome.ts";
-import { type LiveViewerGrant, refuse, succeed } from "../../viewer/ports.ts";
+import { type LiveViewerGrant, refuse } from "../../viewer/ports.ts";
 import {
   createWorkRequests,
   type ScopedWork,
 } from "../../viewer/work-requests.ts";
+import { createScriptedWorkStore } from "./scripted-work-store.ts";
 import { createSlackActionBridge } from "../bridge.ts";
 import type {
   SlackBridgeConfig,
@@ -49,31 +43,6 @@ function setupHarness() {
     "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
   );
   const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
-  const fence: RecoveryFence = {
-    instanceId: CONFIG.instanceId,
-    coordinatorFenceToken: 1,
-    recoveryEpoch: 1,
-  };
-  let seq = 0;
-  let lastDigest = EMPTY_RECOVERY_CHECKPOINT.digest;
-  const recovery: RecoveryLogPort = {
-    async append(input) {
-      seq += 1;
-      const digest = digestBytes(
-        new TextEncoder().encode(
-          `${lastDigest}:${seq}:${input.opId}:${input.payloadDigest}`,
-        ),
-      );
-      lastDigest = digest;
-      return { ok: true, value: { seq, digest } };
-    },
-    async readTail() {
-      return {
-        ok: true,
-        value: { entries: [], head: { seq, digest: lastDigest } },
-      };
-    },
-  };
   const works = new Map<string, ScopedWork>([
     [
       "work-1",
@@ -116,23 +85,8 @@ function setupHarness() {
     fleetScope: "none",
   };
   const directory = createMemoryActorDirectory([grant]);
-  const workStore = createSqliteViewerWorkStore({
-    database: db,
-    recovery,
-    fence: () => fence,
-    nowMs: () => clock.wallMs(),
-    withWriters: async (_s, task) => task(),
-    verifyAccess: () => succeed(undefined),
-    readWork: (workId) => {
-      const found = works.get(workId);
-      return found === undefined
-        ? refuse("not-found", "No such work.")
-        : succeed(found);
-    },
-    applyControl: () => undefined,
-    pause: () => undefined,
-  });
-  const workRequests = createWorkRequests(workStore, () => clock.wallMs());
+  const { store } = createScriptedWorkStore(works, () => clock.wallMs());
+  const workRequests = createWorkRequests(store);
   return {
     db,
     clock,

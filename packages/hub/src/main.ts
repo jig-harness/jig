@@ -1,3 +1,4 @@
+import { run } from "./program/run.ts";
 // Import the installed bundle to start the Hub with a verified configuration,
 // export its composable viewer feed, and replay its protocol bindings for
 // package checks.
@@ -11,10 +12,9 @@ import { integration } from "@jig/protocol/bindings/integration";
 import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
 export * from "./server.ts";
 export {
-  applyRecoveredViewerRequest,
-  createSqliteViewerWorkStore,
-  type SqliteViewerWorkOptions,
-} from "./adapters/viewer/sqlite-work-store.ts";
+  createRecoveredViewerWorkStore,
+  type RecoveredViewerWorkOptions,
+} from "./adapters/viewer/recovered-work-store.ts";
 export { createViewerOperations } from "./viewer/operations.ts";
 export type {
   ViewerAccess,
@@ -132,7 +132,9 @@ export {
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
   const steps = process.argv[2];
-  if (steps === undefined)
+  if (steps === "start" || steps === "provision")
+    await run(steps, process.argv.slice(3));
+  else if (steps === undefined)
     console.log(
       JSON.stringify({
         package: "@jig/hub",

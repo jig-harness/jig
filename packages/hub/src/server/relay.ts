@@ -1,0 +1,91 @@
+import type { IncomingMessage } from "node:http";
+import type { DispatchContext } from "./dispatch.ts";
+import { RequestRefusal } from "./refusal.ts";
+import type { ReplyFrame } from "./reply.ts";
+import type { HubListener, HubOptions } from "./types.ts";
+import { readHeaders, readTarget } from "./wire.ts";
+
+const assets = new Map([
+  ["/relay.html", "text/html"],
+  ["/relay.js", "text/javascript"],
+  ["/styles.css", "text/css"],
+]);
+
+function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
+  return {
+    status,
+    bytes,
+    headers: new Headers({
+      "Content-Type": `${type}; charset=utf-8`,
+      "Content-Length": String(bytes.length),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy":
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+    }),
+  };
+}
+
+function readiness(context: DispatchContext, peer: string | undefined) {
+  if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
+    return;
+  const ready = context.accepting();
+  return frame(
+    ready ? 200 : 503,
+    "text/plain",
+    Buffer.from(ready ? "ready" : "not ready"),
+  );
+}
+
+function viewerAsset(
+  context: DispatchContext,
+  listener: HubListener,
+  relay: NonNullable<HubOptions["relay"]>,
+  { authority, path }: ReturnType<typeof readTarget>,
+) {
+  const viewer = context.authMode === "front" ? "feed" : "auth";
+  if (
+    listener !== viewer ||
+    !context.accepting() ||
+    !context.dashboardOrigin ||
+    authority.toLowerCase() !== new URL(context.dashboardOrigin).host
+  )
+    return;
+  const asset = path === "/" ? "/relay.html" : path;
+  const type = assets.get(asset);
+  const data = relay.get(asset);
+  if (type && data)
+    return frame(
+      200,
+      type,
+      Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+    );
+  return undefined;
+}
+
+/** Only installed browser files and a local probe bypass protocol dispatch. */
+export function relayFrame(
+  context: DispatchContext,
+  listener: HubListener,
+  request: IncomingMessage,
+  relay: NonNullable<HubOptions["relay"]>,
+): ReplyFrame | undefined {
+  if (request.method !== "GET" || (listener !== "feed" && listener !== "auth"))
+    return;
+  try {
+    const headers = readHeaders(request);
+    const target = readTarget(request, headers);
+    if (
+      headers.has("transfer-encoding") ||
+      (headers.get("content-length") ?? "0") !== "0"
+    )
+      return;
+    if (listener === "feed" && target.path === "/ready" && !target.query)
+      return readiness(context, request.socket.remoteAddress);
+    return viewerAsset(context, listener, relay, target);
+  } catch (error) {
+    // Let normal dispatch frame the protocol refusal.
+    if (!(error instanceof RequestRefusal)) throw error;
+  }
+  return undefined;
+}

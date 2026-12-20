@@ -25,6 +25,10 @@ export interface GitRefStore {
   readCommit(oid: string): Promise<{ parents: string[] }>;
   /** The file's text in that commit, or null when it is confirmed absent there. */
   readFile(commitOid: string, path: string): Promise<string | null>;
+  /** The regular files of that commit, sorted: each one at the root and in a record directory. Anything else at a path the registry uses is an error. */
+  listFiles(commitOid: string): Promise<string[]>;
+  /** Whether `descendantOid` descends from `ancestorOid` along single-parent commits (true when equal once readable). */
+  isAncestor(ancestorOid: string, descendantOid: string): Promise<boolean>;
   /** Writes an unreferenced commit whose tree is the parent's with `files` replaced or added. */
   writeCommit(input: CommitInput): Promise<string>;
   /** Points the branch at `newOid` only while it still points at `expectedOldOid` (null: it must not exist). */

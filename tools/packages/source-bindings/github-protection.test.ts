@@ -37,6 +37,8 @@ const operations = (store: GitRefStore, oid: string) => ({
   readRef: () => store.readRef(LOCATION.branch),
   readCommit: () => store.readCommit(oid),
   readFile: () => store.readFile(oid, "README.md"),
+  listFiles: () => store.listFiles(oid),
+  isAncestor: () => store.isAncestor(oid, oid),
   writeCommit: () =>
     store.writeCommit({
       parent: oid,

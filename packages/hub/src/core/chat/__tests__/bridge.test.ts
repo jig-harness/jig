@@ -10,21 +10,14 @@ import {
   createSqliteChatLinkStore,
   createSqliteInteractionJournal,
 } from "../../../adapters/chat/sqlite-chat-links.ts";
-import { createSqliteViewerWorkStore } from "../../../adapters/viewer/sqlite-work-store.ts";
-import {
-  EMPTY_RECOVERY_CHECKPOINT,
-  type RecoveryEntry,
-  type RecoveryFence,
-  type RecoveryLogPort,
-} from "../../../recovery-log/port.ts";
-import { digestBytes } from "../../../recovery-log/integrity.ts";
 import { migrateHub } from "../../../storage/schema.ts";
 import { createScriptedClock } from "../../__tests__/scripted-clock.ts";
-import { refuse, succeed, type LiveViewerGrant } from "../../viewer/ports.ts";
+import { succeed, type LiveViewerGrant } from "../../viewer/ports.ts";
 import {
   createWorkRequests,
   type ScopedWork,
 } from "../../viewer/work-requests.ts";
+import { createScriptedWorkStore } from "./scripted-work-store.ts";
 import { createSlackActionBridge } from "../bridge.ts";
 import type {
   BridgeDecisionPort,
@@ -48,40 +41,6 @@ function createTestHubWork(nowMs: () => number) {
   db.run(
     "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
   );
-  const fence: RecoveryFence = {
-    instanceId: INSTANCE_ID,
-    coordinatorFenceToken: 1,
-    recoveryEpoch: 1,
-  };
-  const entries: RecoveryEntry[] = [];
-  let seq = 0;
-  let lastDigest = EMPTY_RECOVERY_CHECKPOINT.digest;
-  const recovery: RecoveryLogPort = {
-    async append(input) {
-      if (
-        input.expectedPrevSeq !== seq ||
-        input.expectedPrevDigest !== lastDigest
-      ) {
-        return { ok: false, code: "checkpoint-mismatch" };
-      }
-      seq += 1;
-      const digest = digestBytes(
-        new TextEncoder().encode(
-          `${lastDigest}:${seq}:${input.opId}:${input.payloadDigest}`,
-        ),
-      );
-      lastDigest = digest;
-      entries.push({ ...input, seq, digest });
-      return { ok: true, value: { seq, digest } };
-    },
-    async readTail() {
-      return {
-        ok: true,
-        value: { entries: [], head: { seq, digest: lastDigest } },
-      };
-    },
-  };
-
   const works = new Map<string, ScopedWork>([
     [
       "work-42",
@@ -107,26 +66,8 @@ function createTestHubWork(nowMs: () => number) {
     ],
   ]);
 
-  const applied: string[] = [];
-  const workStore = createSqliteViewerWorkStore({
-    database: db,
-    recovery,
-    fence: () => fence,
-    nowMs,
-    withWriters: async (_signal, task) => task(),
-    verifyAccess: () => succeed(undefined),
-    readWork(workId) {
-      const found = works.get(workId);
-      return found ? succeed(found) : refuse("not-found", "Unknown work.");
-    },
-    applyControl(decision) {
-      applied.push(decision.receipt.requestId);
-    },
-    pause: () => undefined,
-  });
-
-  const workRequests = createWorkRequests(workStore, nowMs);
-  return { db, entries, works, applied, workRequests };
+  const { store, entries } = createScriptedWorkStore(works, nowMs);
+  return { db, entries, workRequests: createWorkRequests(store) };
 }
 
 function baseConfig(
@@ -253,7 +194,6 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         interactionId: "trig-100",
       });
       expect(hub.entries).toHaveLength(1);
-      expect(hub.applied).toHaveLength(1);
 
       // Redelivery with a new Socket Mode envelopeId but same interactionId yields the EXACT same receipt
       const redelivery = await bridge.handleInteraction(
@@ -264,7 +204,6 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       if (!redelivery.ok) return;
       expect(redelivery.value.result).toEqual(first.value.result);
       expect(hub.entries).toHaveLength(1);
-      expect(hub.applied).toHaveLength(1);
       expect(acks).toEqual(["env-1", "env-2"]);
       expect(replies).toHaveLength(2);
       expect(replies.every((r) => r.ok)).toBe(true);

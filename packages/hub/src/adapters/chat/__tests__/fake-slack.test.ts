@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { FULL_MEMBER } from "../../../core/chat/__tests__/full-member.ts";
+import { createScriptedWorkStore } from "../../../core/chat/__tests__/scripted-work-store.ts";
 import { describe, expect, test } from "bun:test";
 import { createMemoryBreakerStore } from "../../memory-breaker-store.ts";
 import { createMemoryBudget } from "../../memory-budget.ts";
-import { createSqliteViewerWorkStore } from "../../viewer/sqlite-work-store.ts";
 import { createMemoryActorDirectory } from "../memory-chat-links.ts";
 import {
   createSqliteChatLinkStore,
@@ -21,18 +21,10 @@ import type { GovernedDependencies } from "../../../core/governed-call.ts";
 import { createScriptedClock } from "../../../core/__tests__/scripted-clock.ts";
 import { createSlackActionBridge } from "../../../core/chat/bridge.ts";
 import { createSlackNotifier } from "../../../core/chat/notify.ts";
-import { refuse, succeed } from "../../../core/viewer/ports.ts";
 import {
   createWorkRequests,
   type ScopedWork,
 } from "../../../core/viewer/work-requests.ts";
-import { digestBytes } from "../../../recovery-log/integrity.ts";
-import {
-  EMPTY_RECOVERY_CHECKPOINT,
-  type RecoveryEntry,
-  type RecoveryFence,
-  type RecoveryLogPort,
-} from "../../../recovery-log/port.ts";
 import { migrateHub } from "../../../storage/schema.ts";
 
 async function waitUntil(
@@ -234,31 +226,6 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     );
 
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
-    const entries: RecoveryEntry[] = [];
-    let seq = 0;
-    let lastDigest = EMPTY_RECOVERY_CHECKPOINT.digest;
-    const fence: RecoveryFence = {
-      instanceId: "hub-socket-1",
-      coordinatorFenceToken: 1,
-      recoveryEpoch: 1,
-    };
-    const recovery: RecoveryLogPort = {
-      async append(input) {
-        seq += 1;
-        const digest = digestBytes(
-          new TextEncoder().encode(`${lastDigest}:${seq}:${input.opId}`),
-        );
-        lastDigest = digest;
-        entries.push({ ...input, seq, digest });
-        return { ok: true, value: { seq, digest } };
-      },
-      async readTail() {
-        return {
-          ok: true,
-          value: { entries: [], head: { seq, digest: lastDigest } },
-        };
-      },
-    };
     const works = new Map<string, ScopedWork>([
       [
         "work-9",
@@ -272,20 +239,9 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         },
       ],
     ]);
-    const workStore = createSqliteViewerWorkStore({
-      database: db,
-      recovery,
-      fence: () => fence,
-      nowMs: () => clock.wallMs(),
-      withWriters: async (_signal, task) => task(),
-      verifyAccess: () => succeed(undefined),
-      readWork: (id) => {
-        const found = works.get(id);
-        return found ? succeed(found) : refuse("not-found", "Unknown work.");
-      },
-      applyControl: () => undefined,
-      pause: () => undefined,
-    });
+    const { store, entries } = createScriptedWorkStore(works, () =>
+      clock.wallMs(),
+    );
     const linkStore = createSqliteChatLinkStore(db);
     await linkStore.upsertLink(
       {
@@ -322,7 +278,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       clock,
       linkStore,
       directory,
-      workRequests: createWorkRequests(workStore, () => clock.wallMs()),
+      workRequests: createWorkRequests(store),
       journal: createSqliteInteractionJournal(db),
     });
 
@@ -568,7 +524,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
           fleetScope: "none",
         },
       ]),
-      workRequests: createWorkRequests(workStore, () => clock.wallMs()),
+      workRequests: createWorkRequests(store),
       journal: createSqliteInteractionJournal(db),
     });
 
