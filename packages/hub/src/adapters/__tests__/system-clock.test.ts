@@ -65,4 +65,19 @@ describe("system clock", () => {
     controller.abort();
     expect(await clock.sleep(3_600_000, controller.signal)).toBe("aborted");
   });
+
+  test("a sleep above the 32-bit timer maximum does not fire at once and stays abortable", async () => {
+    const clock = createSystemClock();
+    const { controller, signal, attached } = countingSignal();
+    let settled = false;
+    const sleeping = clock.sleep(2_147_483_647 + 1_000, signal).then((end) => {
+      settled = true;
+      return end;
+    });
+    await clock.sleep(25);
+    expect(settled).toBe(false);
+    expect(attached()).toBe(1);
+    controller.abort();
+    expect(await sleeping).toBe("aborted");
+  });
 });
