@@ -29,7 +29,7 @@ import {
 } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { PublicationReview } from "./publication-review.ts";
-import { diagnostic } from "./protocol.ts";
+import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
@@ -211,7 +211,10 @@ const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
 function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
   return (
     row.repoId === other.repoId &&
-    row.evidenceRevision === other.evidenceRevision
+    row.evidenceRevision === other.evidenceRevision &&
+    row.state === other.state &&
+    row.updatedAtMs === other.updatedAtMs &&
+    row.closedAtMs === other.closedAtMs
   );
 }
 
@@ -233,6 +236,7 @@ export class WorkDetail {
   #route: Route = { section: "work" };
   #pick = "";
   #id: string | undefined;
+  #leftFeed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
   #key = "";
@@ -271,7 +275,12 @@ export class WorkDetail {
       this.#extraSignal = undefined;
       if (this.#extra && !this.#extra.item) this.#extra = undefined;
     }
-    if (id && state.phase === "live" && (changed || connected))
+    if (
+      id &&
+      !this.#leftFeed &&
+      state.phase === "live" &&
+      (changed || connected)
+    )
       this.#request(id);
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
@@ -284,13 +293,19 @@ export class WorkDetail {
     const moved =
       id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
     const changed = moved || state.dataVersion !== this.#state.dataVersion;
-    // What the item showed stays through changes to other lines, or its
-    // place moves under the reader's pointer with each one. A change to the
-    // item itself, or its leaving the feed, leaves nothing of what it was.
     const row = id ? state.view?.rows.get(id) : undefined;
-    const listed = !!id && !!this.#state.view?.rows.has(id);
+    const previous = id ? this.#state.view?.rows.get(id) : undefined;
+    // Keep an item opened by a direct link readable. Once its feed row
+    // disappears, wait for that row to return before asking again.
+    this.#leftFeed =
+      !moved && !row && (this.#leftFeed || previous !== undefined);
     const shown = this.#show?.row;
-    if (moved || (shown && (row ? !sameVersion(row, shown) : listed)))
+    if (
+      moved ||
+      this.#leftFeed ||
+      (row && shown && !sameVersion(row, shown)) ||
+      (row && previous && row.reason !== previous.reason)
+    )
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
@@ -334,6 +349,8 @@ export class WorkDetail {
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        if (error instanceof ViewerError && error.code === "not-found")
+          this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
         this.#render();
       });
