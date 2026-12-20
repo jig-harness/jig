@@ -14,23 +14,41 @@ export interface Candidate {
   readonly lines: number | undefined;
 }
 
+/** Whether `issue` is one that `pull` answers. Two trackers may use one key, so
+ * the tracker counts wherever the Hub names it. */
+function answers(pull: ViewerRowUpdate, issue: ViewerRowUpdate): boolean {
+  const { issueKey, issueRef, repoId } = issue;
+  if (issue.prNumber !== undefined || issueKey === undefined) return false;
+  const linked = pull.linkedIssues?.filter(
+    (link) => link.issueKey === issueKey,
+  );
+  if (issueRef && linked?.length)
+    return linked.some(
+      (link) =>
+        link.trackerInstanceId === issueRef.trackerInstanceId &&
+        link.namespace === issueRef.namespace,
+    );
+  return (
+    repoId === pull.repoId && (!!linked?.length || pull.issueKey === issueKey)
+  );
+}
+
+/** As the tracker ranks it: unset counts as the least urgent rank. */
+const rank = (priority: number): number => priority || 5;
+
 /** A pull request rarely has a priority of its own, so it takes that of the
- * issue it answers. */
+ * most urgent issue it answers. */
 function priorityOf(row: ViewerRowUpdate, rows: Rows) {
   if (row.priority != null) return row.priority;
-  const issues = new Set(row.linkedIssues?.map(({ issueKey }) => issueKey));
-  if (row.issueKey !== undefined) issues.add(row.issueKey);
-  if (!issues.size) return row.priority;
-  for (const { repoId, prNumber, issueKey, priority } of rows.values())
+  let found: Candidate["priority"] = row.priority;
+  for (const issue of rows.values())
     if (
-      prNumber === undefined &&
-      priority != null &&
-      repoId === row.repoId &&
-      issueKey !== undefined &&
-      issues.has(issueKey)
+      issue.priority != null &&
+      answers(row, issue) &&
+      (found == null || rank(issue.priority) < rank(found))
     )
-      return priority;
-  return row.priority;
+      found = issue.priority;
+  return found;
 }
 
 export function candidate(
@@ -52,7 +70,7 @@ export function candidate(
 
 /** Urgent first, then what is unset, then what is unknown. */
 const place = ({ priority }: Candidate): number =>
-  priority === undefined ? 6 : priority || 5;
+  priority === undefined ? 6 : rank(priority ?? 0);
 
 /** Which of the two goes first, and by what. Equals keep the Hub's order. */
 export function compare(
@@ -68,10 +86,10 @@ export function compare(
 /** The suggestions of one visit. A pull request that stops being ready says so
  * where it stands, so nothing moves away under a hand that reaches for it. */
 export class Suggestions {
-  readonly #kept = new Set<string>();
+  #kept: readonly string[] = [];
 
   forget(): void {
-    this.#kept.clear();
+    this.#kept = [];
   }
 
   /** `ranked` is off where a person chose an order of their own. */
@@ -79,17 +97,23 @@ export class Suggestions {
     candidates: readonly Candidate[],
     ranked: boolean,
   ): { suggested: Candidate[]; tracking: Candidate[] } {
-    for (const { row, status } of candidates)
-      if (status === "ready") this.#kept.add(row.workId);
-    const suggested = candidates.filter(({ row }) =>
-      this.#kept.has(row.workId),
+    const suggested = candidates.filter(({ status }) => status === "ready");
+    if (ranked) suggested.sort((a, b) => compare(a, b).order);
+    const others = new Map(
+      candidates
+        .filter(({ status }) => status !== "ready")
+        .map((entry) => [entry.row.workId, entry]),
     );
-    return {
-      suggested: ranked
-        ? suggested.sort((a, b) => compare(a, b).order)
-        : suggested,
-      tracking: candidates.filter(({ row }) => !this.#kept.has(row.workId)),
-    };
+    const present = new Set(candidates.map(({ row }) => row.workId));
+    const places = this.#kept.filter((workId) => present.has(workId));
+    for (const [index, workId] of places.entries()) {
+      const stopped = others.get(workId);
+      if (!stopped) continue;
+      suggested.splice(index, 0, stopped);
+      others.delete(workId);
+    }
+    this.#kept = suggested.map(({ row }) => row.workId);
+    return { suggested, tracking: [...others.values()] };
   }
 }
 

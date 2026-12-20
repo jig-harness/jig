@@ -2,7 +2,9 @@
 // says of each, and what it says where the Hub says nothing.
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { h } from "../dom.ts";
 import type { LiveState } from "../live-viewer.ts";
+import { mergeImpact } from "../merge-detail.ts";
 import { candidate, othersReady, Suggestions } from "../merge-order.ts";
 import { mergeStatus } from "../merge-evidence.ts";
 import { WorkActions } from "../work-actions.ts";
@@ -117,6 +119,45 @@ test("the order goes by priority, then size, and puts what is unknown last", () 
   expect(order(false)).toEqual([1, 2, 3, 4, 5, 6]);
 });
 
+test("an issue ranks only the pull requests that answer it", () => {
+  const issue = (trackerInstanceId: string, priority: number) =>
+    ({
+      workId: `issue:${trackerInstanceId}`,
+      repoId: ready.repoId,
+      issueKey: "12",
+      issueRef: {
+        trackerInstanceId,
+        namespace: ready.repoId,
+        issueId: "I_12",
+        issueKey: "12",
+      },
+      state: "waiting",
+      priority,
+      evidenceRevision: 1,
+      updatedAtMs: NOW,
+    }) satisfies ViewerRowUpdate;
+  const link = (trackerInstanceId: string) => ({
+    trackerInstanceId,
+    namespace: ready.repoId,
+    issueId: "I_12",
+    issueKey: "12",
+    linkSource: "pr-body" as const,
+  });
+  const all = new Map(
+    [issue("first", 1), issue("second", 3), issue("third", 2)].map((row) => [
+      row.workId,
+      row,
+    ]),
+  );
+  const rankOf = (...trackers: string[]) =>
+    candidate(pull(1, { linkedIssues: trackers.map(link) }), "ready", all)
+      .priority;
+  expect(rankOf("second")).toBe(3);
+  // The most urgent one counts, whichever comes first.
+  expect(rankOf("second", "third")).toBe(2);
+  expect(rankOf("elsewhere")).toBeUndefined();
+});
+
 test("what is ready is suggested in order, and the rest is tracked below", async () => {
   const { list, picks, titles } = await openMerge(
     pull(1, { ...waiting, blockerKinds: ["ci-failing"] }),
@@ -179,6 +220,58 @@ test("one that stops being ready keeps its place and is no longer first pick", a
   list.root.querySelector("form")?.requestSubmit();
   await until(() => titles("Also tracking").length === 1);
   expect(titles("Suggested order")).toEqual(["Change 2"]);
+  list.dispose();
+});
+
+test("one that stops being ready stays put while the others are ranked again", () => {
+  const suggestions = new Suggestions();
+  const split = (...rows: ViewerRowUpdate[]) =>
+    suggestions
+      .split(
+        rows.map((row) =>
+          candidate(row, mergeStatus(row, NOW) ?? "blocked", new Map()),
+        ),
+        true,
+      )
+      .suggested.map(({ row }) => row.prNumber);
+  expect(
+    split(pull(1, size(30)), pull(2, size(20)), pull(3, size(10))),
+  ).toEqual([1, 2, 3]);
+  // Its own size would put it last now, and the others change places.
+  expect(
+    split(
+      pull(1, size(5)),
+      pull(2, { ...size(1), ...waiting }),
+      pull(3, size(90)),
+    ),
+  ).toEqual([3, 2, 1]);
+  // One that left makes room, and the stopped one moves up with the rest.
+  expect(split(pull(1, size(5)), pull(2, waiting))).toEqual([2, 1]);
+});
+
+test("the order reads the whole queue, and says so when it cannot", async () => {
+  const { list, fixture, picks } = await openMerge(
+    pull(1, size(30)),
+    pull(2, size(10)),
+  );
+  expect(
+    list.root.querySelector("[aria-label='Sort order']")?.textContent,
+  ).toContain("Suggested order");
+  const asked: (number | undefined)[] = [];
+  fixture.viewer.list = async ({ limit }) => {
+    asked.push(limit);
+    return {
+      ...scope,
+      items: [pull(1, size(30)), pull(2, size(10))],
+      page: { ...snapshot.page, hasMore: true, nextCursor: "next" },
+    };
+  };
+  list.root.querySelector("form")?.requestSubmit();
+  await until(() => picks.at(-1)?.[1] === "First on this page");
+  expect(asked).toEqual([200]);
+  expect(list.root.querySelector(".merge-reason p")?.textContent).toBe(
+    "PR #1 ranks first on this page on change size (30 lines before 10 for PR #2).",
+  );
   list.dispose();
 });
 
@@ -289,7 +382,7 @@ test("the details of one that cannot merge say what it waits for", async () => {
   ]);
   expect(
     await state({ readinessExpiresAtMs: NOW, reason: "A check failed." }),
-  ).toEqual(["Checking again", "Waiting for fresh facts from GitHub."]);
+  ).toEqual(["Checking again", "Waiting for fresh facts."]);
   expect(mergeStatus(pull(1, waiting), NOW)).toBe("blocked");
 });
 
@@ -329,4 +422,31 @@ test("the details say how many lines change, and nothing when that is unknown", 
     expect(view.root.textContent).not.toContain("High-risk");
     view.dispose();
   }
+});
+
+test("the link names the forge it goes to", async () => {
+  const gitHub = await details(pull(1));
+  expect(gitHub.said(".merge-standing a")).toEqual(["Merge on GitHub"]);
+  gitHub.view.dispose();
+  const other = await details(
+    pull(1, { url: "https://forge.example.com/example/app/pull/1" }),
+  );
+  expect(other.said(".merge-standing a")).toEqual(["Merge on its own page"]);
+  other.view.dispose();
+});
+
+test("what stands beside one the live view does not follow is unknown", () => {
+  const impact = h(
+    "div",
+    "",
+    ...mergeImpact(pull(1), new Map([["w2", pull(2, {}, "release")]]), NOW),
+  );
+  expect(
+    [...impact.querySelectorAll(".merge-map b")].map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(["?", "?", "?"]);
+  expect(impact.querySelector(".merge-after")?.textContent).toContain(
+    "The live view does not follow this pull request.",
+  );
 });

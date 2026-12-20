@@ -4,7 +4,12 @@ import type {
   WorkListReply,
 } from "@jig/protocol/contract";
 import { button, h, notice, replaceWithFocus } from "./dom.ts";
-import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
+import {
+  initialQuery,
+  type ListQuery,
+  makeFacets,
+  mergeQuery,
+} from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
@@ -35,7 +40,8 @@ export class WorkList {
   readonly #section: "work" | "merge";
   readonly #onPick: OnPick;
   readonly #suggestions = new Suggestions();
-  #query: ListQuery = initialQuery;
+  readonly #start: ListQuery;
+  #query: ListQuery;
   #page: ListPage | undefined;
   #state: LiveState;
   #signal: AbortController | undefined;
@@ -53,18 +59,17 @@ export class WorkList {
   constructor(viewer: LiveViewer, section: "work" | "merge", onPick: OnPick) {
     this.#viewer = viewer;
     this.#section = section;
+    this.#start = section === "merge" ? mergeQuery : initialQuery;
+    this.#query = this.#start;
     this.#state = viewer.state;
     this.#onPick = onPick;
-    this.#facets = makeFacets(
-      (query) => {
-        this.#query = query;
-        this.#outdated = true;
-        this.#needsRefresh = true;
-        this.#pages.reset();
-        this.#request(true);
-      },
-      section === "merge" ? queueReadiness : undefined,
-    );
+    this.#facets = makeFacets((query) => {
+      this.#query = query;
+      this.#outdated = true;
+      this.#needsRefresh = true;
+      this.#pages.reset();
+      this.#request(true);
+    }, section);
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
@@ -200,7 +205,7 @@ export class WorkList {
   }
 
   #defaultPage(): boolean {
-    return this.#query === initialQuery && this.#pages.index === 1;
+    return this.#query === this.#start && this.#pages.index === 1;
   }
 
   #listedRow(result: ViewerRowUpdate, roster: Roster): ListedRow | undefined {
@@ -302,7 +307,7 @@ export class WorkList {
     if (!this.#page) this.#suggestions.forget();
     const roster = this.#state.view?.rows ?? new Map();
     const ranked =
-      JSON.stringify(this.#query.sort) === JSON.stringify(initialQuery.sort);
+      JSON.stringify(this.#query.sort) === JSON.stringify(this.#start.sort);
     const { suggested, tracking } = this.#suggestions.split(
       rows.map(({ row, status }) => candidate(row, status, roster)),
       ranked,
@@ -325,7 +330,7 @@ export class WorkList {
     this.#list.setAttribute("aria-busy", String(!!this.#signal));
     if (rows.length === 0) {
       const empty = notice(this.#emptyMessage());
-      if (this.#page && this.#query !== initialQuery) {
+      if (this.#page && this.#query !== this.#start) {
         const reset = button("Reset filters");
         reset.dataset.focus = "reset-filters";
         reset.addEventListener("click", this.#facets.clear);

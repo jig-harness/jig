@@ -138,11 +138,13 @@ export function pickLabel({
   suggested,
   selected,
   ranked,
+  paged,
 }: MergeListState): string {
   const pick = suggested.find(({ row }) => row.workId === selected);
   if (pick?.status !== "ready") return "Pull request";
   if (pick !== firstReady(suggested)) return "Alternative pick";
-  return ranked ? "Recommended first" : "Your first pick";
+  if (!ranked) return "Your first pick";
+  return paged ? "First on this page" : "Recommended first";
 }
 
 function pageOf({ row }: Candidate): HTMLElement {
@@ -153,13 +155,19 @@ function pageOf({ row }: Candidate): HTMLElement {
 function reason({
   suggested,
   selected,
+  paged,
 }: MergeListState): HTMLElement | undefined {
   const ready = suggested.filter(({ status }) => status === "ready");
   const first = ready[0];
   const pick = ready.find(({ row }) => row.workId === selected);
   if (!first || !pick) return undefined;
   const other = pick === first ? ready[1] : pick;
-  const said = h("p", "", pageOf(first), " ranks first ");
+  const said = h(
+    "p",
+    "",
+    pageOf(first),
+    ` ranks first ${paged ? "on this page " : ""}`,
+  );
   const by = other && compare(first, other).by;
   const ranks = [first, other].map((entry) => priorityLabel(entry?.priority));
   if (other && by === "priority" && ranks.every(Boolean)) {
@@ -175,7 +183,7 @@ function reason({
       pageOf(other),
       ").",
     );
-  } else said.append("in this view.");
+  } else said.append(paged ? "now." : "in this view.");
   const how = h(
     "details",
     "",
@@ -185,6 +193,12 @@ function reason({
       "",
       "Compare issue priority first, then total additions and deletions. Unknown values sort last in each comparison. The Hub does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count.",
     ),
+    paged &&
+      h(
+        "p",
+        "",
+        "The Hub sends this list in pages, and the order covers one page at a time. Look at the next page before you settle on the first.",
+      ),
     h(
       "p",
       "",

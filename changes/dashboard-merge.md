@@ -8,7 +8,7 @@ release: patch
   ready stand in a suggested order, by issue priority and then by size, with a
   reason for the first one. The others follow under **Also tracking** with what
   they wait for. A pull request that stops being ready says so and keeps its
-  place until you leave the page.
+  place until you leave the page or ask for another list.
 - The details beside the list say what merging a pull request would mean: which
   ready ones the Hub must check again because they go into the same branch. A
   figure the Hub does not report yet is left out, or shows as "?" beside the

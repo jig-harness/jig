@@ -35,6 +35,10 @@ export function mergeIdentity(row: ViewerRowUpdate): HTMLElement {
   );
 }
 
+/** Where the forge's own page is, by name where the address tells it. */
+const forgeName = (url: string): string =>
+  url.startsWith("https://github.com/") ? "GitHub" : "its own page";
+
 function readyText(row: ViewerRowUpdate, approved: boolean): HTMLElement {
   const passed = [
     row.ciStatus === "passed" && "Checks",
@@ -47,7 +51,8 @@ function readyText(row: ViewerRowUpdate, approved: boolean): HTMLElement {
       ? `${passed.join(" and ").replace(/^r/, "R")} passed. `
       : "Nothing is in the way. ",
   );
-  if (row.url) text.append(sourceLink("Merge on GitHub", row.url), ".");
+  if (row.url)
+    text.append(sourceLink(`Merge on ${forgeName(row.url)}`, row.url), ".");
   return text;
 }
 
@@ -66,8 +71,7 @@ function stateText(
       blockers && ` Also in the way: ${blockers}.`,
     );
   // What the Hub said was in the way is as old as its other facts.
-  if (status === "checking")
-    return h("p", "", "Waiting for fresh facts from GitHub.");
+  if (status === "checking") return h("p", "", "Waiting for fresh facts.");
   return row.reason
     ? reasonText(row.reason)
     : h("p", "", blockers ? `In the way: ${blockers}.` : "Waiting.");
@@ -153,6 +157,9 @@ export function mergeImpact(
   now: number,
 ): HTMLElement[] {
   const { recheck, elsewhere } = othersReady(row, rows, now);
+  // A list can name a pull request that the live view does not follow. What
+  // stands beside that one is then not known either.
+  const known = rows.has(row.workId);
   const branch = row.mergeTarget?.baseRef;
   const others = recheck.map((other) => {
     const [page] = recordLinks(other);
@@ -174,10 +181,10 @@ export function mergeImpact(
         "",
         figure("?", "Pickups waiting"),
         figure(
-          recheck.length,
-          recheck.length === 1 ? "PR to recheck" : "PRs to recheck",
+          known ? recheck.length : "?",
+          known && recheck.length === 1 ? "PR to recheck" : "PRs to recheck",
         ),
-        figure(elsewhere.length, "On other targets"),
+        figure(known ? elsewhere.length : "?", "On other targets"),
       ),
     ),
     h(
@@ -192,7 +199,13 @@ export function mergeImpact(
       h("h3", "", "Possible overlap"),
       others.length
         ? h("ul", "", ...others)
-        : h("p", "", `No other ready pull request merges into ${branch}.`),
+        : h(
+            "p",
+            "",
+            known
+              ? `No other ready pull request here merges into ${branch}.`
+              : "Unknown. The live view does not follow this pull request.",
+          ),
       others.length
         ? h(
             "p",
