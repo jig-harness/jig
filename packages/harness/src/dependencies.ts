@@ -6,10 +6,10 @@
 // stay inside the workspace: links lead to places inside it, and no file is
 // shared by a hard link with a place outside the accepted directories.
 // Contents are not checked against a lockfile; the dispatcher vouches for them.
+import { isUtf8 } from "node:buffer";
 import {
   type BigIntStats,
   lstatSync,
-  readdirSync,
   readlinkSync,
   realpathSync,
 } from "node:fs";
@@ -17,6 +17,7 @@ import { isAbsolute, join } from "node:path";
 import { digestOf } from "./digest.ts";
 import type { GitIgnore } from "./git-ignore.ts";
 import { type Identity, identityOf, identityText } from "./identity.ts";
+import { listDirectory } from "./listing.ts";
 import { errorName } from "./refusal.ts";
 import { type Checkpoint, checkPoint, yieldInput } from "./time.ts";
 
@@ -50,6 +51,12 @@ const MAX_HOPS = 40;
 
 type Leads = "inside" | "outside" | "loop" | "git" | "unreadable";
 
+/** Where a link leads, and for an unreadable one what stopped the walk. */
+interface Destination {
+  readonly leads: Leads;
+  readonly detail: string;
+}
+
 function isMissing(error: unknown): boolean {
   const name = errorName(error);
   return name === "ENOENT" || name === "ENOTDIR";
@@ -59,13 +66,11 @@ function isMissing(error: unknown): boolean {
 function startOf(
   target: string,
   from: readonly string[],
-  roots: readonly string[],
+  root: string,
 ): { readonly at: string[]; readonly rest: string } | undefined {
   if (!isAbsolute(target)) return { at: [...from], rest: target };
-  for (const root of roots) {
-    if (target === root || target.startsWith(`${root}/`))
-      return { at: [], rest: target.slice(root.length) };
-  }
+  if (target === root || target.startsWith(`${root}/`))
+    return { at: [], rest: target.slice(root.length) };
   return undefined;
 }
 
@@ -74,24 +79,27 @@ interface LinkWalk {
   at: string[];
   readonly pending: string[];
   hops: number;
+  /** A place that does not exist ends every later lookup: nothing can be followed through it. */
   missing: boolean;
+  /** What stopped an unreadable walk: the error code and the place. */
+  detail: string;
 }
 
 /** Follows the link `name` below `walk.at`; a verdict when the walk ends there. */
 function followLink(
   workspace: string,
-  roots: readonly string[],
+  root: string,
   walk: LinkWalk,
   name: string,
 ): Leads | undefined {
   if (++walk.hops > MAX_HOPS) return "loop";
-  let next: string;
-  try {
-    next = readlinkSync(join(workspace, ...walk.at, name));
-  } catch {
+  const read = linkText(join(workspace, ...walk.at, name));
+  if ("failure" in read) {
+    walk.detail = `${read.failure} reading ${[...walk.at, name].join("/")}`;
     return "unreadable";
   }
-  const again = startOf(next, walk.at, roots);
+  const next = read.text;
+  const again = startOf(next, walk.at, root);
   if (again === undefined) return "outside";
   walk.at = again.at;
   walk.pending.push(...again.rest.split("/").reverse());
@@ -101,7 +109,7 @@ function followLink(
 /** Takes one component of a link's text; a verdict when the walk ends there. */
 function takeComponent(
   workspace: string,
-  roots: readonly string[],
+  root: string,
   walk: LinkWalk,
   name: string,
 ): Leads | undefined {
@@ -119,7 +127,10 @@ function takeComponent(
   try {
     stat = lstatSync(join(workspace, ...walk.at, name), { bigint: true });
   } catch (error) {
-    if (!isMissing(error)) return "unreadable";
+    if (!isMissing(error)) {
+      walk.detail = `${errorName(error)} reading ${[...walk.at, name].join("/")}`;
+      return "unreadable";
+    }
     walk.missing = true;
     walk.at.push(name);
     return undefined;
@@ -128,7 +139,7 @@ function takeComponent(
     walk.at.push(name);
     return undefined;
   }
-  return followLink(workspace, roots, walk, name);
+  return followLink(workspace, root, walk, name);
 }
 
 /**
@@ -139,27 +150,45 @@ function takeComponent(
  */
 function whereLinkLeads(
   workspace: string,
-  roots: readonly string[],
+  root: string,
   from: readonly string[],
   target: string,
-): Leads {
-  const start = startOf(target, from, roots);
-  if (start === undefined) return "outside";
+): Destination {
+  const start = startOf(target, from, root);
+  if (start === undefined) return { leads: "outside", detail: "" };
   const walk: LinkWalk = {
     at: start.at,
     pending: start.rest.split("/").reverse(),
     hops: 0,
     missing: false,
+    detail: "",
   };
   for (
     let name = walk.pending.pop();
     name !== undefined;
     name = walk.pending.pop()
   ) {
-    const ended = takeComponent(workspace, roots, walk, name);
-    if (ended !== undefined) return ended;
+    const ended = takeComponent(workspace, root, walk, name);
+    if (ended !== undefined) return { leads: ended, detail: walk.detail };
   }
-  return walk.at[0] === ".git" ? "git" : "inside";
+  // Case-insensitive file systems spell the git directory any way they like.
+  const git = walk.at[0]?.toLowerCase() === ".git";
+  return { leads: git ? "git" : "inside", detail: "" };
+}
+
+/** The text of a link, which must be valid UTF-8 so that no spelling hides another; else why not. */
+function linkText(
+  path: string,
+): { readonly text: string } | { readonly failure: string } {
+  let raw: Buffer;
+  try {
+    raw = readlinkSync(path, { encoding: "buffer" });
+  } catch (error) {
+    return { failure: errorName(error) };
+  }
+  return isUtf8(raw)
+    ? { text: raw.toString("utf8") }
+    : { failure: "a target that is not valid UTF-8" };
 }
 
 interface SharedFile {
@@ -173,7 +202,7 @@ export class Dependencies {
   readonly #names: ReadonlySet<string>;
   readonly #shared = new Map<string, SharedFile>();
   readonly #lines: string[] = [];
-  #roots: readonly string[] | undefined;
+  #root: string | undefined;
   #indexDirs: Set<string> | undefined;
 
   constructor(options: DependencyOptions) {
@@ -218,23 +247,24 @@ export class Dependencies {
   }
 
   /** Records and checks the untracked directory `path` at `full`, when it is a dependency directory. */
-  async accept(path: string, full: string): Promise<Placement> {
+  async accept(
+    path: string,
+    full: string,
+    identity: Identity,
+  ): Promise<Placement> {
     if (this.#indexHolds(path)) return WALK_ON;
     const ignored = this.#options.ignore.check(path, true);
     if (!ignored.ok) return refused(ignored.problem);
     if (!ignored.ignored) return WALK_ON;
+    this.#lines.push(`${path}\0${identityText(identity)}`);
     const stack = [{ dir: full, prefix: path }];
     let visited = 0;
     while (stack.length > 0) {
       checkPoint(this.#options.checkpoint);
       const at = stack.pop() as { dir: string; prefix: string };
-      let names: string[];
-      try {
-        names = readdirSync(at.dir);
-      } catch (error) {
-        return refused(`cannot be read (${errorName(error)})`);
-      }
-      for (const name of names) {
+      const listed = listDirectory(at.dir, at.prefix);
+      if (!listed.ok) return refused(listed.problem);
+      for (const name of listed.names) {
         if (++visited % 32 === 0) await yieldInput();
         const found = this.#record(at, name, stack);
         if (found !== undefined) return refused(found);
@@ -281,17 +311,17 @@ export class Dependencies {
     path: string,
     identity: Identity,
   ): string | undefined {
-    let target: string;
-    try {
-      target = readlinkSync(join(at.dir, name));
-    } catch (error) {
-      return `cannot read ${path} (${errorName(error)})`;
-    }
+    const read = linkText(join(at.dir, name));
+    if ("failure" in read)
+      return `cannot read the link ${path} (${read.failure})`;
+    const target = read.text;
     this.#options.links.set(path, target);
     this.#lines.push(`${path}\0${identityText(identity)}\0${target}`);
-    const leads = whereLinkLeads(
+    const root = this.#realRoot();
+    if (typeof root !== "string") return root.problem;
+    const { leads, detail } = whereLinkLeads(
       this.#options.workspace,
-      this.#rootNames(),
+      root,
       at.prefix.split("/"),
       target,
     );
@@ -303,25 +333,22 @@ export class Dependencies {
       case "git":
         return `has the link ${path} to ${target}, which leads into .git`;
       case "unreadable":
-        return `cannot follow the link ${path} to ${target}`;
+        return `cannot follow the link ${path} to ${target} (${detail})`;
       default:
         return `has the link ${path} to ${target}, which leads outside the workspace`;
     }
   }
 
-  /** The workspace's name as given and as the file system spells it. */
-  #rootNames(): readonly string[] {
-    if (this.#roots === undefined) {
-      const { workspace } = this.#options;
-      let real = workspace;
+  /** The workspace as the file system spells it, which absolute links are held against. */
+  #realRoot(): string | { readonly problem: string } {
+    if (this.#root === undefined) {
       try {
-        real = realpathSync(workspace);
-      } catch {
-        // The workspace was just read; the name as given stands.
+        this.#root = realpathSync(this.#options.workspace);
+      } catch (error) {
+        return { problem: `cannot read the workspace (${errorName(error)})` };
       }
-      this.#roots = real === workspace ? [real] : [real, workspace];
     }
-    return this.#roots;
+    return this.#root;
   }
 
   #countHardLinks(path: string, stat: BigIntStats): void {

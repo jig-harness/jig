@@ -6,7 +6,11 @@ import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts"
 export const GIT = requireUnshimmedGit();
 
 /** Runs git in `cwd` and returns its standard output, trimmed; any other exit than 0 fails the test. */
-export function git(cwd: string, args: readonly string[]): string {
+export function git(
+  cwd: string,
+  args: readonly string[],
+  input?: string | Buffer,
+): string {
   const ran = Bun.spawnSync([GIT, ...args], {
     cwd,
     env: {
@@ -16,6 +20,7 @@ export function git(cwd: string, args: readonly string[]): string {
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_TERMINAL_PROMPT: "0",
     },
+    ...(input === undefined ? {} : { stdin: Buffer.from(input) }),
     stdout: "pipe",
     stderr: "pipe",
   });

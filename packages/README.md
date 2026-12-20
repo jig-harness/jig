@@ -271,7 +271,8 @@ hands the worktree over. This is the rule for that dispatcher:
 - **Git must ignore the directory.** The `.gitignore` files of the checked-out
   commit or the repository's `info/exclude` ignore it. The harness reads the
   `.gitignore` files from the commit, not from the disk. It does not read the
-  person's global ignore file or `core.excludesFile`.
+  person's global ignore file or `core.excludesFile`. An ignore file larger
+  than 256 KiB, or with a line longer than 4096 bytes, refuses the order.
 - **It is a real directory without tracked files.** It may sit at any depth
   (`packages/x/node_modules`). A link with a configured name is refused. A
   directory that git does not ignore, or that holds a tracked file, is checked
@@ -285,8 +286,10 @@ hands the worktree over. This is the rule for that dispatcher:
   lead to any place inside the worktree (the links Bun and pnpm make for
   `.bin` and for workspace packages do). A link that leads outside it, into
   `.git`, or in a loop is refused. A link whose target does not exist yet is
-  accepted when the place would be inside. A named pipe, socket or device file
-  is refused.
+  accepted when the place would be inside. A plain `python3 -m venv .venv`
+  links to the system interpreter and is refused; use
+  `python3 -m venv --copies .venv`. A named pipe, socket or device file is
+  refused, and so is a name or a link target that is not valid UTF-8.
 - **Finish before the handover.** The harness records every entry below the
   directory and checks them again right before the agent starts. A change,
   addition or removal after the scan refuses the order.

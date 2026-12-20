@@ -14,13 +14,20 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
 import {
   type GitIgnore,
   gitIgnore,
   type IgnoreEntry,
 } from "../../../packages/harness/src/git-ignore.ts";
-import { GIT, git } from "./git-fixture.ts";
+import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
+import { refuse } from "../../../packages/harness/src/refusal.ts";
+import { Stopped } from "../../../packages/harness/src/time.ts";
+import { git } from "./git-fixture.ts";
+import {
+  committedFiles,
+  compareWithGit,
+  gitIgnores,
+} from "./git-ignore-compare.ts";
 
 interface Case {
   readonly name: string;
@@ -192,6 +199,44 @@ const CASES: readonly Case[] = [
     paths: ["a", "b/", "!", " "],
   },
   {
+    name: "a class that holds a colon-led bracket re-includes as git reads it",
+    rules: { ".gitignore": "node_modules/\n![[:n]ode_module[[:lower:]]/\n" },
+    paths: ["node_modules/", "node_modules/x", "d/node_modules/"],
+  },
+  {
+    name: "a bracket expression holds a slash that does not split the pattern",
+    rules: { ".gitignore": "node_modules/\n![/n]ode_modules/\n" },
+    paths: ["node_modules/", "node_modules/x", "d/node_modules/"],
+  },
+  {
+    name: "a re-including rule reads a line up to a NUL byte",
+    rules: { ".gitignore": "node_modules/\n!node_modules/\0x\n*.nul\0.log\n" },
+    paths: ["node_modules/", "node_modules/x", "a.nul", "a.nul.log"],
+  },
+  {
+    name: "an escaped slash is a slash, but a double star before it takes a directory",
+    rules: {
+      ".gitignore": "a\\/b\n**\\/c\nd/**\\/e\n",
+      "sub/.gitignore": "**\\/f\n",
+    },
+    paths: [
+      "a/b",
+      "c",
+      "x/c",
+      "x/y/c",
+      "d/e",
+      "d/x/e",
+      "sub/f",
+      "sub/x/f",
+      "d/",
+    ],
+  },
+  {
+    name: "a class name git does not know ends the pattern, and a half-open one is a bracket",
+    rules: { ".gitignore": "[[:nope:]]x\n[[:]y\n[[:a]z\n[[::]]w\n" },
+    paths: ["ax", "[y", ":y", "az", "[z", "aw", ":w"],
+  },
+  {
     name: "a repeated slash never matches",
     rules: { ".gitignore": "a//b\n" },
     paths: ["a/b"],
@@ -212,21 +257,6 @@ const shape = (written: string): { path: string; directory: boolean } => ({
 
 const placed = (index: number, written: string): string =>
   `c${index}/${written}`;
-
-/** The files the commit holds with their mode and object, from the index. */
-function committedFiles(): Map<string, IgnoreEntry> {
-  const listed = git(repository, ["ls-files", "-s", "-z"]);
-  const out = new Map<string, IgnoreEntry>();
-  for (const line of listed.split("\0")) {
-    const match = /^(\d+) ([0-9a-f]{40}) \d\t(.+)$/s.exec(line);
-    if (match !== null)
-      out.set(match[3] as string, {
-        mode: Number.parseInt(match[1] as string, 8),
-        sha: match[2] as string,
-      });
-  }
-  return out;
-}
 
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-ignore-")));
@@ -252,7 +282,7 @@ beforeAll(() => {
     }
   }
   objects = new GitObjects(join(repository, ".git"));
-  files = committedFiles();
+  files = committedFiles(repository);
   ignore = gitIgnore({
     objects,
     files,
@@ -261,27 +291,6 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-/** The paths among `paths` that real git ignores. */
-function gitIgnores(paths: readonly string[]): Set<string> {
-  const ran = Bun.spawnSync(
-    [GIT, "check-ignore", "--no-index", "-z", "--stdin"],
-    {
-      cwd: repository,
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: repository,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-      stdin: Buffer.from(`${paths.join("\0")}\0`),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  expect([0, 1]).toContain(ran.exitCode ?? -1);
-  return new Set(ran.stdout.toString().split("\0").filter(Boolean));
-}
 
 describe.skipIf(
   skipsOnWindows("file-system", "the table makes names Windows refuses"),
@@ -294,7 +303,10 @@ describe.skipIf(
         const { path, directory } = shape(placed(index, written));
         return { path, directory };
       });
-      const real = gitIgnores(asked.map(({ path }) => path));
+      const real = gitIgnores(
+        repository,
+        asked.map(({ path }) => path),
+      );
       const ours = asked
         .filter(({ path, directory }) => {
           const answer = ignore.check(path, directory);
@@ -320,7 +332,7 @@ describe.skipIf(
       files,
       commonDir: join(repository, ".git"),
     });
-    const real = gitIgnores(paths);
+    const real = gitIgnores(repository, paths);
     const ours = paths.filter((path) => {
       const answer = fresh.check(path, false);
       return answer.ok && answer.ignored;
@@ -329,47 +341,157 @@ describe.skipIf(
     expect(new Set(ours)).toEqual(real);
   });
 
-  test("a rule file the commit holds that cannot be read refuses with its reason", () => {
+  test("a seeded random comparison with git finds no difference", () => {
+    const compared = compareWithGit(20_261_220, 30, 40);
+    expect(compared.checks).toBeGreaterThan(1000);
+    expect(compared.mismatches).toEqual([]);
+  });
+});
+
+/** An ignore matcher over one root `.gitignore` of `text`, stored in the repository. */
+function ignoreOf(
+  text: string | Buffer,
+  checkpoint?: () => ReturnType<typeof refuse> | undefined,
+): GitIgnore {
+  const sha = git(repository, ["hash-object", "-w", "--stdin"], text);
+  return gitIgnore({
+    objects,
+    files: new Map([[".gitignore", { mode: 0o100644, sha }]]),
+    commonDir: join(repository, ".git"),
+    checkpoint,
+  });
+}
+
+/** The reason a check is refused, or the failure of the test. */
+function problemOf(answer: ReturnType<GitIgnore["check"]>): string {
+  if (answer.ok) throw new Error("the check was answered");
+  return answer.problem;
+}
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the repository is built with POSIX names"),
+)("a rule file that cannot be trusted", () => {
+  const sha = (type: string): string =>
+    git(repository, ["rev-parse", type === "tree" ? "HEAD^{tree}" : "HEAD"]);
+
+  test("an object that is missing is named as missing", () => {
     const broken = gitIgnore({
       objects,
       files: new Map([[".gitignore", { mode: 0o100644, sha: "e".repeat(40) }]]),
       commonDir: join(repository, ".git"),
     });
-    const answer = broken.check("a", false);
-    expect(answer.ok).toBe(false);
-    expect(answer.ok ? "" : answer.problem).toContain(
-      "the ignore file .gitignore",
+    const reason = problemOf(broken.check("a", false));
+    expect(reason).toContain("the ignore file .gitignore");
+    expect(reason).toContain(`the object ${"e".repeat(40)} is missing`);
+  });
+
+  test("an object that is not a file says what it is", () => {
+    const wrong = gitIgnore({
+      objects,
+      files: new Map([[".gitignore", { mode: 0o100644, sha: sha("tree") }]]),
+      commonDir: join(repository, ".git"),
+    });
+    expect(problemOf(wrong.check("a", false))).toContain(
+      "it is a tree, not a file",
     );
   });
 
   test("a rule file that is a symbolic link in the commit is not read", () => {
-    const sha = [...files.values()][0]?.sha as string;
     const linked = gitIgnore({
       objects,
-      files: new Map([[".gitignore", { mode: 0o120000, sha }]]),
+      files: new Map([
+        [
+          ".gitignore",
+          { mode: 0o120000, sha: [...files.values()][0]?.sha as string },
+        ],
+      ]),
       commonDir: join(repository, ".git"),
     });
     expect(linked.check("a.log", false)).toEqual({ ok: true, ignored: false });
   });
 
-  test("a hostile pattern takes no longer than a plain one", () => {
+  test("a rule file over the size limit is refused with the file and the limit", () => {
+    const reason = problemOf(ignoreOf("x\n".repeat(140_000)).check("a", false));
+    expect(reason).toContain("the ignore file .gitignore");
+    expect(reason).toContain("larger than 262144 bytes");
+  });
+
+  test("a line over the line limit is refused with the file and the limit", () => {
+    const reason = problemOf(
+      ignoreOf(`ok\n${"a".repeat(4097)}\n`).check("a", false),
+    );
+    expect(reason).toContain("the ignore file .gitignore");
+    expect(reason).toContain("a line longer than 4096 bytes");
+    expect(ignoreOf(`${"a".repeat(4096)}\n`).check("a", false).ok).toBe(true);
+  });
+
+  test("the repository's info/exclude has the same limits", () => {
+    const common = join(scratch, "common");
+    mkdirSync(join(common, "info"), { recursive: true });
+    const asked = (text: string): string => {
+      writeFileSync(join(common, "info", "exclude"), text);
+      const found = gitIgnore({ objects, files: new Map(), commonDir: common });
+      return problemOf(found.check("a", false));
+    };
+    expect(asked("x\n".repeat(140_000))).toContain("info/exclude");
+    expect(asked(`${"a".repeat(4097)}\n`)).toContain(
+      "info/exclude (it has a line longer than 4096 bytes)",
+    );
+  });
+});
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the repository is built with POSIX names"),
+)("a rule file that is hostile", () => {
+  test("a pattern of stars and slashes takes no longer than a plain one", () => {
     const hostile = `${"a*".repeat(30)}b\n${"**/a".repeat(40)}/**/b\n`;
-    const sha = Bun.spawnSync([GIT, "hash-object", "-w", "--stdin"], {
-      cwd: repository,
-      stdin: Buffer.from(hostile),
-      stdout: "pipe",
-    })
-      .stdout.toString()
-      .trim();
-    const hostileRules = gitIgnore({
-      objects,
-      files: new Map([[".gitignore", { mode: 0o100644, sha }]]),
-      commonDir: join(repository, ".git"),
-    });
     const path = `${"a".repeat(200)}/${Array.from({ length: 80 }, () => "a").join("/")}/c`;
     const started = performance.now();
-    const answer = hostileRules.check(path, false);
+    const answer = ignoreOf(hostile).check(path, false);
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(answer).toEqual({ ok: true, ignored: false });
+  });
+
+  test("a file of half-open class names answers at once", () => {
+    const line = `[${":[".repeat(1_500)}]\n`;
+    const text = line.repeat(Math.floor((250 * 1024) / line.length));
+    const started = performance.now();
+    const answer = ignoreOf(text).check("a/b/c", false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(answer).toEqual({ ok: true, ignored: false });
+  });
+
+  /** A checkpoint that begins to refuse once `arm` is told how many looks to allow. */
+  function limited(): {
+    checkpoint: () => ReturnType<typeof refuse> | undefined;
+    arm: (looks: number) => void;
+  } {
+    const stop = refuse("deadline-passed", "the order's deadline passed");
+    let left = Number.POSITIVE_INFINITY;
+    return {
+      checkpoint: () => (left-- <= 0 ? stop : undefined),
+      arm: (looks) => {
+        left = looks;
+      },
+    };
+  }
+
+  const rules = (last: string): string =>
+    `${Array.from({ length: 4_000 }, (_, n) => `junk${n}`).join("\n")}\n${last}`;
+
+  test("a checkpoint that refuses stops the reading of a long rule file", () => {
+    // The last rule matches at once, so only the reading takes long.
+    const { checkpoint, arm } = limited();
+    const ignore = ignoreOf(rules("*\n"), checkpoint);
+    arm(20);
+    expect(() => ignore.check("x", false)).toThrow(Stopped);
+  });
+
+  test("a checkpoint that refuses stops the weighing of a long rule list", () => {
+    const { checkpoint, arm } = limited();
+    const ignore = ignoreOf(rules(""), checkpoint);
+    expect(ignore.check("warm", false)).toEqual({ ok: true, ignored: false });
+    arm(5);
+    expect(() => ignore.check("x", false)).toThrow(Stopped);
   });
 });

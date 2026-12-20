@@ -35,34 +35,52 @@ export interface IgnoreSource {
   readonly checkpoint?: Checkpoint | undefined;
 }
 
-const MAX_RULE_FILE_BYTES = 1 << 20;
+/** The largest rule file read; a path is never longer than a line is allowed to be. */
+const MAX_RULE_FILE_BYTES = 256 * 1024;
+const MAX_LINE_BYTES = 4096;
 const REGULAR_MODES = new Set([0o100644, 0o100755]);
+/** How many lines or rules are taken between two looks at the checkpoint. */
+const CHECK_EVERY = 16;
 
 const STAR = -1;
 const ANY = -2;
-/** A byte test: a bracket expression, or a pattern that can never match. */
-type ByteTest = (byte: number) => boolean;
-type Token = number | ByteTest;
+/** The bytes a bracket expression accepts: one entry per byte value. */
+type ByteTable = Uint8Array;
+type Token = number | ByteTable;
 type Segment =
-  | { readonly globstar: true }
+  | {
+      readonly globstar: true;
+      /** Whether it may take no directory: not so before an escaped slash, which git reads as a literal one. */
+      readonly zero: boolean;
+    }
   | { readonly globstar: false; readonly tokens: readonly Token[] };
 
 interface Rule {
   readonly negate: boolean;
   readonly dirOnly: boolean;
-  /** No slash: matched against the name alone, at any depth. */
+  /** No slash anywhere: matched against the name alone, at any depth. */
   readonly nameOnly: boolean;
   readonly segments: readonly Segment[];
 }
 
-const NEVER: ByteTest = () => false;
+/** A table that accepts nothing: a pattern that can never match. */
+const NEVER: ByteTable = new Uint8Array(256);
 const SLASH = 0x2f;
 const BACKSLASH = 0x5c;
 const OPEN = 0x5b;
 const CLOSE = 0x5d;
 const COLON = 0x3a;
+const DASH = 0x2d;
 
-const POSIX: Readonly<Record<string, ByteTest>> = {
+function isDigit(b: number): boolean {
+  return b >= 0x30 && b <= 0x39;
+}
+
+function isAlpha(b: number): boolean {
+  return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
+}
+
+const POSIX: Readonly<Record<string, (b: number) => boolean>> = {
   alnum: (b) => isAlpha(b) || isDigit(b),
   alpha: (b) => isAlpha(b),
   blank: (b) => b === 0x20 || b === 0x09,
@@ -78,148 +96,182 @@ const POSIX: Readonly<Record<string, ByteTest>> = {
     isDigit(b) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66),
 };
 
-function isDigit(b: number): boolean {
-  return b >= 0x30 && b <= 0x39;
+/** The first `]` at or after a place, remembered so a run of `[:` never rescans the same bytes. */
+interface CloseScan {
+  from: number;
+  found: number;
 }
 
-function isAlpha(b: number): boolean {
-  return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
+function closeAfter(text: Buffer, from: number, scan: CloseScan): number {
+  const known = scan.from <= from && (scan.found < 0 || scan.found >= from);
+  if (known) return scan.found;
+  scan.from = from;
+  scan.found = text.indexOf(CLOSE, from);
+  return scan.found;
 }
 
-interface ClassRead {
-  readonly test: ByteTest;
-  readonly next: number;
-}
-
-/** One member of a bracket expression, read at `at`. */
-interface Member {
-  readonly test?: ByteTest;
-  readonly byte: number;
-  readonly next: number;
-}
-
-/** The bracket expression's `[:name:]` class at `at`, when there is one. */
-function posixMember(
-  text: Uint8Array,
-  at: number,
-): Member | "unknown" | undefined {
-  if (text[at] !== OPEN || text[at + 1] !== COLON) return undefined;
-  for (let end = at + 2; end + 1 < text.length; end += 1) {
-    if (text[end] !== COLON || text[end + 1] !== CLOSE) continue;
-    const name = Buffer.from(text.subarray(at + 2, end)).toString("latin1");
-    const test = POSIX[name];
-    return test === undefined ? "unknown" : { test, byte: -1, next: end + 2 };
-  }
-  return undefined;
-}
-
-/** A member of a bracket expression read at `at`, what comes before a range, and where the next begins. */
+/** Where a member of a bracket expression ended, and the byte a range may start from. */
 interface Taken {
-  readonly test: ByteTest;
   readonly previous: number;
   readonly next: number;
 }
 
-/** The member of a bracket expression at `at`, or `undefined` when it never closes. */
-function takeMember(
-  text: Uint8Array,
-  at: number,
-  previous: number,
-): Taken | undefined {
-  const posix = posixMember(text, at);
-  if (posix === "unknown")
-    return { test: NEVER, previous: -1, next: text.length };
-  if (posix?.test !== undefined)
-    return { test: posix.test, previous: -1, next: posix.next };
-  let place = at;
-  let byte = text[place];
-  if (byte === BACKSLASH) {
-    place += 1;
-    byte = text[place];
-  }
-  if (byte === undefined) return undefined;
-  const after = text[place + 1];
-  if (
-    byte === 0x2d &&
-    previous >= 0 &&
-    after !== CLOSE &&
-    after !== undefined
-  ) {
-    place += 1;
-    let top = after;
-    if (top === BACKSLASH) {
-      place += 1;
-      top = text[place] ?? -1;
-      if (top < 0) return undefined;
-    }
-    const [low, high] = [previous, top];
-    return {
-      test: (b) => b >= low && b <= high,
-      previous: -1,
-      next: place + 1,
-    };
-  }
-  const literal = byte;
-  return { test: (b) => b === literal, previous: literal, next: place + 1 };
+/** Adds the bytes `test` accepts to `table`. */
+function fill(table: ByteTable, test: (b: number) => boolean): void {
+  for (let b = 0; b < 256; b += 1) if (test(b)) table[b] = 1;
 }
 
-/** A bracket expression starting at the `[` at `start`, or `undefined` when it never closes. */
-function readClass(text: Uint8Array, start: number): ClassRead | undefined {
+/**
+ * The `[:name:]` class at `at`, as git reads it: up to the first `]`. Without
+ * a closing `:]` the `[` is a plain member; an unknown name, or no `]` at all,
+ * ends the whole pattern.
+ */
+function takePosix(
+  text: Buffer,
+  at: number,
+  table: ByteTable,
+  scan: CloseScan,
+): Taken | "never" | undefined {
+  if (text[at] !== OPEN || text[at + 1] !== COLON) return undefined;
+  const close = closeAfter(text, at + 2, scan);
+  if (close < 0) return "never";
+  if (close === at + 2 || text[close - 1] !== COLON) return undefined;
+  const name = text.toString("latin1", at + 2, close - 1);
+  const test = Object.hasOwn(POSIX, name) ? POSIX[name] : undefined;
+  if (test === undefined) return "never";
+  fill(table, test);
+  return { previous: -1, next: close + 1 };
+}
+
+function invert(table: ByteTable): void {
+  for (let b = 0; b < 256; b += 1) table[b] = table[b] === 1 ? 0 : 1;
+}
+
+/** A range whose dash is at `dash`, from the byte before it; `"never"` when it is cut short. */
+function takeRange(
+  text: Buffer,
+  dash: number,
+  low: number,
+  table: ByteTable,
+): Taken | "never" {
+  let place = dash + 1;
+  let high = text[place] as number;
+  if (high === BACKSLASH) {
+    place += 1;
+    high = text[place] ?? -1;
+    if (high < 0) return "never";
+  }
+  fill(table, (b) => b >= low && b <= high);
+  return { previous: -1, next: place + 1 };
+}
+
+/** The member of a bracket expression at `at`, or `"never"` when it never closes. */
+function takeMember(
+  text: Buffer,
+  at: number,
+  previous: number,
+  table: ByteTable,
+  scan: CloseScan,
+): Taken | "never" {
+  const posix = takePosix(text, at, table, scan);
+  if (posix !== undefined) return posix;
+  const place = text[at] === BACKSLASH ? at + 1 : at;
+  const byte = text[place];
+  if (byte === undefined) return "never";
+  const after = text[place + 1];
+  if (byte === DASH && previous >= 0 && after !== CLOSE && after !== undefined)
+    return takeRange(text, place, previous, table);
+  table[byte] = 1;
+  return { previous: byte, next: place + 1 };
+}
+
+/** A bracket expression starting at the `[` at `start`, or `"never"` when it never closes. */
+function readClass(
+  text: Buffer,
+  start: number,
+  scan: CloseScan,
+): { readonly table: ByteTable; readonly next: number } | "never" {
   let at = start + 1;
   const negate = text[at] === 0x21 || text[at] === 0x5e;
   if (negate) at += 1;
-  const tests: ByteTest[] = [];
+  const table = new Uint8Array(256);
   let previous = -1;
-  for (let first = true; ; first = false) {
-    if (at >= text.length) return undefined;
-    if (text[at] === CLOSE && !first) break;
-    const taken = takeMember(text, at, previous);
-    if (taken === undefined) return undefined;
-    tests.push(taken.test);
+  for (let first = true; at < text.length; first = false) {
+    if (text[at] === CLOSE && !first) {
+      if (negate) invert(table);
+      return { table, next: at + 1 };
+    }
+    const taken = takeMember(text, at, previous, table, scan);
+    if (taken === "never") return "never";
     previous = taken.previous;
     at = taken.next;
   }
-  return {
-    test: (b) => tests.some((test) => test(b)) !== negate,
-    next: at + 1,
-  };
+  return "never";
 }
 
-/** The token at `at` and where the next begins, or `undefined` when nothing can match from there. */
+/** The token at `at` and where the next begins, or `"never"` when nothing can match from there. */
 function tokenAt(
-  text: Uint8Array,
+  text: Buffer,
   at: number,
-): { readonly token: Token; readonly next: number } | undefined {
+  scan: CloseScan,
+):
+  | {
+      readonly token: Token;
+      readonly next: number;
+      readonly escaped?: true;
+    }
+  | "never" {
   const byte = text[at] as number;
   if (byte === 0x2a) return { token: STAR, next: at + 1 };
   if (byte === 0x3f) return { token: ANY, next: at + 1 };
   if (byte === OPEN) {
-    const read = readClass(text, at);
-    return read === undefined
-      ? undefined
-      : { token: read.test, next: read.next };
+    const read = readClass(text, at, scan);
+    return read === "never" ? read : { token: read.table, next: read.next };
   }
   if (byte !== BACKSLASH) return { token: byte, next: at + 1 };
   const escaped = text[at + 1];
-  return escaped === undefined ? undefined : { token: escaped, next: at + 2 };
+  return escaped === undefined
+    ? "never"
+    : { token: escaped, next: at + 2, escaped: true };
 }
 
-/** The tokens of one pattern segment. */
-function tokensOf(text: Uint8Array): Token[] {
-  const tokens: Token[] = [];
+/** A segment: a run of two or more stars is a globstar, unless the pattern is a lone name; neighbouring stars are one. */
+function segmentOf(
+  raw: readonly Token[],
+  whole: boolean,
+  escapedAfter: boolean,
+): Segment {
+  if (!whole && raw.length >= 2 && raw.every((token) => token === STAR))
+    return { globstar: true, zero: !escapedAfter };
+  const tokens = raw.filter(
+    (token, at) => token !== STAR || raw[at - 1] !== STAR,
+  );
+  return { globstar: false, tokens };
+}
+
+const NO_MATCH: readonly Segment[] = [{ globstar: false, tokens: [NEVER] }];
+
+/** The segments of a pattern, split at each slash outside a bracket expression, an escaped slash included. */
+function segmentsOf(text: Buffer, nameOnly: boolean): readonly Segment[] {
+  const scan: CloseScan = { from: Number.MAX_SAFE_INTEGER, found: -1 };
+  const segments: Segment[] = [];
+  let current: Token[] = [];
   for (let at = 0; at < text.length; ) {
-    const read = tokenAt(text, at);
-    if (read === undefined) return [...tokens, NEVER];
-    if (read.token !== STAR || tokens[tokens.length - 1] !== STAR)
-      tokens.push(read.token);
+    const read = tokenAt(text, at, scan);
+    if (read === "never") return NO_MATCH;
+    if (read.token === SLASH) {
+      segments.push(segmentOf(current, nameOnly, read.escaped === true));
+      current = [];
+    } else current.push(read.token);
     at = read.next;
   }
-  return tokens;
+  segments.push(segmentOf(current, nameOnly, false));
+  return segments;
 }
 
 function matchesOne(token: Token, byte: number): boolean {
   if (token === ANY) return true;
-  return typeof token === "number" ? token === byte : token(byte);
+  return typeof token === "number" ? token === byte : token[byte] === 1;
 }
 
 /** Whether `tokens` match all of `text`, with the last star taking up the slack. */
@@ -263,7 +315,8 @@ function segmentsMatch(
       // zero or more segments.
       if (p === segments.length - 1) return true;
       starAt = p;
-      starText = t;
+      starText = segment.zero ? t : t + 1;
+      t = starText;
       p += 1;
     } else if (
       segment !== undefined &&
@@ -297,16 +350,13 @@ function trimmed(line: Buffer): Buffer {
   return line.subarray(0, end);
 }
 
-function segmentOf(text: Uint8Array): Segment {
-  const stars = text.length >= 2 && text.every((byte) => byte === 0x2a);
-  return stars
-    ? { globstar: true }
-    : { globstar: false, tokens: tokensOf(text) };
-}
-
 /** The rule a line of a rule file states, or `undefined` for a blank or comment line. */
 function ruleOf(raw: Buffer): Rule | undefined {
-  const crless = raw[raw.length - 1] === 0x0d ? raw.subarray(0, -1) : raw;
+  // Git reads a line as a C string: a NUL byte ends it.
+  const nul = raw.indexOf(0);
+  const whole = nul < 0 ? raw : raw.subarray(0, nul);
+  const crless =
+    whole[whole.length - 1] === 0x0d ? whole.subarray(0, -1) : whole;
   if (crless.length === 0 || crless[0] === 0x23) return undefined;
   let text = trimmed(crless);
   const negate = text[0] === 0x21;
@@ -316,31 +366,23 @@ function ruleOf(raw: Buffer): Rule | undefined {
   if (text.length === 0) return undefined;
   const nameOnly = !text.includes(SLASH);
   if (text[0] === SLASH) text = text.subarray(1);
-  const parts: Buffer[] = [];
-  for (let from = 0; ; ) {
-    const slash = text.indexOf(SLASH, from);
-    parts.push(text.subarray(from, slash < 0 ? text.length : slash));
-    if (slash < 0) break;
-    from = slash + 1;
-  }
-  return {
-    negate,
-    dirOnly,
-    nameOnly,
-    segments: nameOnly
-      ? [{ globstar: false, tokens: tokensOf(text) }]
-      : parts.map(segmentOf),
-  };
+  return { negate, dirOnly, nameOnly, segments: segmentsOf(text, nameOnly) };
 }
 
-/** The rules a rule file holds, in file order. */
-function rulesOf(bytes: Buffer): readonly Rule[] {
+/** The rules a rule file holds, in file order; `"long-line"` when a line is longer than a path can be. */
+function rulesOf(
+  bytes: Buffer,
+  checkpoint?: Checkpoint,
+): readonly Rule[] | "long-line" {
   const start =
     bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   const rules: Rule[] = [];
+  let lines = 0;
   for (let from = start; from < bytes.length; ) {
+    if (++lines % CHECK_EVERY === 0) checkPoint(checkpoint);
     const newline = bytes.indexOf(0x0a, from);
     const end = newline < 0 ? bytes.length : newline;
+    if (end - from > MAX_LINE_BYTES) return "long-line";
     const rule = ruleOf(bytes.subarray(from, end));
     if (rule !== undefined) rules.push(rule);
     from = end + 1;
@@ -373,8 +415,10 @@ function verdict(
   rules: readonly Rule[],
   below: readonly Uint8Array[],
   isDirectory: boolean,
+  checkpoint?: Checkpoint,
 ): boolean | undefined {
   for (let at = rules.length - 1; at >= 0; at -= 1) {
+    if (at % CHECK_EVERY === 0) checkPoint(checkpoint);
     const rule = rules[at] as Rule;
     if (ruleMatches(rule, below, isDirectory)) return !rule.negate;
   }
@@ -432,12 +476,22 @@ class Ignorer implements GitIgnore {
       const dir = names.slice(0, above).join("/");
       const rules = this.#rulesIn(dir);
       if (!rules.ok) return rules;
-      const said = verdict(rules.rules, bytes.slice(above, depth), isDirectory);
+      const said = verdict(
+        rules.rules,
+        bytes.slice(above, depth),
+        isDirectory,
+        checkpoint,
+      );
       if (said !== undefined) return { ok: true, ignored: said };
     }
     const exclude = this.#excludeRules();
     if (!exclude.ok) return exclude;
-    const said = verdict(exclude.rules, bytes.slice(0, depth), isDirectory);
+    const said = verdict(
+      exclude.rules,
+      bytes.slice(0, depth),
+      isDirectory,
+      checkpoint,
+    );
     return { ok: true, ignored: said ?? false };
   }
 
@@ -449,18 +503,44 @@ class Ignorer implements GitIgnore {
     const entry = this.#source.files.get(path);
     if (entry === undefined || !REGULAR_MODES.has(entry.mode))
       return this.#remember(dir, []);
-    const read = this.#source.objects.read(entry.sha, this.#source.checkpoint);
     const what = `the ignore file ${path}`;
-    if (!read.ok)
-      return { ok: false, problem: `cannot read ${what} (${read.problem})` };
-    if (read.object?.type !== "blob")
-      return { ok: false, problem: `cannot read ${what} (it is not a file)` };
+    const body = this.#blobOf(entry.sha, what);
+    if (!body.ok) return body;
+    const parsed = this.#parsed(what, body.bytes);
+    return parsed.ok ? this.#remember(dir, parsed.rules) : parsed;
+  }
+
+  /** The bytes of the blob `sha`, or why it cannot be read as a rule file. */
+  #blobOf(
+    sha: string,
+    what: string,
+  ):
+    | { readonly ok: true; readonly bytes: Buffer }
+    | { readonly ok: false; readonly problem: string } {
+    const read = this.#source.objects.read(sha, this.#source.checkpoint);
+    const refuse = (why: string) => ({
+      ok: false as const,
+      problem: `cannot read ${what} (${why})`,
+    });
+    if (!read.ok) return refuse(read.problem);
+    if (read.object === undefined)
+      return refuse(`the object ${sha} is missing`);
+    if (read.object.type !== "blob")
+      return refuse(`it is a ${read.object.type}, not a file`);
     if (read.object.body.length > MAX_RULE_FILE_BYTES)
-      return {
-        ok: false,
-        problem: `cannot read ${what} (it is larger than ${MAX_RULE_FILE_BYTES} bytes)`,
-      };
-    return this.#remember(dir, rulesOf(read.object.body));
+      return refuse(`it is larger than ${MAX_RULE_FILE_BYTES} bytes`);
+    return { ok: true, bytes: read.object.body };
+  }
+
+  /** The rules of a rule file's bytes, or the refusal for a line no path can match. */
+  #parsed(what: string, bytes: Buffer): Rules {
+    const rules = rulesOf(bytes, this.#source.checkpoint);
+    return rules === "long-line"
+      ? {
+          ok: false,
+          problem: `cannot read ${what} (it has a line longer than ${MAX_LINE_BYTES} bytes)`,
+        }
+      : { ok: true, rules };
   }
 
   #remember(dir: string, rules: readonly Rule[]): Rules {
@@ -480,8 +560,11 @@ class Ignorer implements GitIgnore {
     );
     if (!read.ok && read.missing !== true)
       return { ok: false, problem: read.problem };
-    this.#exclude = read.ok ? rulesOf(read.bytes) : [];
-    return { ok: true, rules: this.#exclude };
+    const parsed: Rules = read.ok
+      ? this.#parsed("the repository's info/exclude", read.bytes)
+      : { ok: true, rules: [] };
+    if (parsed.ok) this.#exclude = parsed.rules;
+    return parsed;
   }
 }
 

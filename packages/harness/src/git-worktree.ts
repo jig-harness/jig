@@ -11,7 +11,6 @@ import {
   fstatSync,
   lstatSync,
   readSync,
-  readdirSync,
   readlinkSync,
   type Stats,
 } from "node:fs";
@@ -22,6 +21,7 @@ import { digestOf } from "./digest.ts";
 import { gitIgnore } from "./git-ignore.ts";
 import type { GitObjects } from "./git-objects.ts";
 import { type Identity, identityOf, sameIdentity } from "./identity.ts";
+import { listDirectory } from "./listing.ts";
 import { Malformed } from "./malformed.ts";
 import { errorName } from "./refusal.ts";
 import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
@@ -393,14 +393,14 @@ function symlinkProblem(
   checkPoint(checkpoint);
   if (!stat.isSymbolicLink())
     return { problem: `has ${path} changed from its checked-out commit` };
-  let target: string;
+  let target: Buffer;
   try {
-    target = readlinkSync(full);
+    target = readlinkSync(full, { encoding: "buffer" });
   } catch (error) {
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
-  return blobSha1(Buffer.from(target, "utf8")) === entry.sha
-    ? { target }
+  return blobSha1(target) === entry.sha
+    ? { target: target.toString("utf8") }
     : { problem: `has ${path} changed from its checked-out commit` };
 }
 
@@ -457,7 +457,7 @@ async function visitDirectory(
   walk.identities.set(path, at.identity);
   if (entry === undefined) {
     const placed = walk.dependencies.isNamed(name)
-      ? await walk.dependencies.accept(path, full)
+      ? await walk.dependencies.accept(path, full, at.identity)
       : { accepted: false };
     if (placed.problem !== undefined) return placed.problem;
     if (!placed.accepted) walk.stack.push({ dir: full, prefix: path });
@@ -533,18 +533,14 @@ interface WalkPlace {
   readonly dependencyDirs: readonly string[];
 }
 
-/** Why the working tree files are not the index's, and what the walk saw. */
-async function workingTreeProblem(
-  place: WalkPlace,
-  checkpoint?: Checkpoint,
-): Promise<WalkResult> {
-  const { workspace, entries } = place;
+/** The state of a scan of the working tree, before it reads anything. */
+function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
   const identities = new Map<string, Identity>();
   const links = new Map<string, string>();
-  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  const byPath = new Map(place.entries.map((entry) => [entry.path, entry]));
   const dependencies = new Dependencies({
     names: place.dependencyDirs,
-    workspace,
+    workspace: place.workspace,
     ignore: gitIgnore({
       objects: place.objects,
       files: byPath,
@@ -556,25 +552,22 @@ async function workingTreeProblem(
     links,
     checkpoint,
   });
-  const walk: Walk = {
+  return {
     byPath,
     seen: new Set(),
     identities,
     links,
-    stack: [{ dir: workspace, prefix: "" }],
+    stack: [{ dir: place.workspace, prefix: "" }],
     dependencies,
   };
-  const stopped = (problem: string): WalkResult => ({
-    problem,
-    identities,
-    links,
-    dependencies: dependencies.digest(),
-  });
-  try {
-    identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
-  } catch (error) {
-    return stopped(`cannot be read (${errorName(error)})`);
-  }
+}
+
+/** Why the files below the workspace are not the index's, or `undefined`. */
+async function directoriesProblem(
+  walk: Walk,
+  entries: readonly IndexEntry[],
+  checkpoint?: Checkpoint,
+): Promise<string | undefined> {
   let visited = 0;
   while (walk.stack.length > 0) {
     checkPoint(checkpoint);
@@ -582,24 +575,43 @@ async function workingTreeProblem(
       readonly dir: string;
       readonly prefix: string;
     };
-    let names: string[];
-    try {
-      names = readdirSync(at.dir);
-    } catch (error) {
-      return stopped(`cannot be read (${errorName(error)})`);
-    }
-    for (const name of names) {
+    const listed = listDirectory(
+      at.dir,
+      at.prefix === "" ? "the workspace" : at.prefix,
+    );
+    if (!listed.ok) return listed.problem;
+    for (const name of listed.names) {
       if (++visited % 32 === 0) await yieldInput();
       const found = await visitEntry(walk, at.dir, at.prefix, name, checkpoint);
-      if (found !== undefined) return stopped(found);
+      if (found !== undefined) return found;
     }
   }
   const missing = entries.find((entry) => !walk.seen.has(entry.path));
   if (missing !== undefined)
-    return stopped(`is missing ${missing.path} from its working tree`);
-  const shared = dependencies.finish();
-  if (shared !== undefined) return stopped(shared);
-  return { identities, links, dependencies: dependencies.digest() };
+    return `is missing ${missing.path} from its working tree`;
+  return walk.dependencies.finish();
+}
+
+/** Why the working tree files are not the index's, and what the walk saw. */
+async function workingTreeProblem(
+  place: WalkPlace,
+  checkpoint?: Checkpoint,
+): Promise<WalkResult> {
+  const { workspace, entries } = place;
+  const walk = newWalk(place, checkpoint);
+  const { identities, links, dependencies } = walk;
+  const result = (problem?: string): WalkResult => ({
+    ...(problem === undefined ? {} : { problem }),
+    identities,
+    links,
+    dependencies: dependencies.digest(),
+  });
+  try {
+    identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
+  } catch (error) {
+    return result(`cannot be read (${errorName(error)})`);
+  }
+  return result(await directoriesProblem(walk, entries, checkpoint));
 }
 
 /** What the scan verified about the working tree and its index. */
@@ -687,13 +699,13 @@ function confirmEntry(
   if (read.isDirectory) return { descend: { dir: full, prefix: path } };
   const target = identity.links.get(path);
   if (target === undefined) return {};
-  let link: string;
+  let link: Buffer;
   try {
-    link = readlinkSync(full);
+    link = readlinkSync(full, { encoding: "buffer" });
   } catch (error) {
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
-  return link === target
+  return link.equals(Buffer.from(target))
     ? {}
     : { problem: `has ${path} changed since it was verified` };
 }
@@ -707,13 +719,12 @@ function confirmDir(
   checkpoint?: Checkpoint,
 ): string | undefined {
   checkPoint(checkpoint);
-  let names: string[];
-  try {
-    names = readdirSync(at.dir);
-  } catch (error) {
-    return `cannot be read (${errorName(error)})`;
-  }
-  for (const name of names) {
+  const listed = listDirectory(
+    at.dir,
+    at.prefix === "" ? "the workspace" : at.prefix,
+  );
+  if (!listed.ok) return listed.problem;
+  for (const name of listed.names) {
     const checked = confirmEntry(identity, seen, at, name, checkpoint);
     if (checked.problem !== undefined) return checked.problem;
     if (checked.descend !== undefined) stack.push(checked.descend);

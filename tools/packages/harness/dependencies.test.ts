@@ -12,7 +12,9 @@ import {
   test,
 } from "bun:test";
 import {
+  chmodSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -29,6 +31,8 @@ import {
   type CheckoutVerified,
   verifyCheckout,
 } from "../../../packages/harness/src/checkout.ts";
+import { Dependencies } from "../../../packages/harness/src/dependencies.ts";
+import { identityOf } from "../../../packages/harness/src/identity.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
 import { refuse } from "../../../packages/harness/src/refusal.ts";
 import type { Snapshot } from "../../../packages/harness/src/snapshot.ts";
@@ -58,6 +62,7 @@ beforeAll(() => {
   put("packages/x/package.json", "{}\n");
   put("packages/y/package.json", "{}\n");
   put("packages/x/node_modules/tracked.js", "tracked\n");
+  symlinkSync("/etc", join(repository, "to-etc"));
   git(repository, ["add", "-f", "."]);
   git(repository, ["commit", "-q", "-m", "base"]);
   head = git(repository, ["rev-parse", "HEAD"]);
@@ -80,6 +85,14 @@ function put(path: string, text = "x\n"): void {
   mkdirSync(dirname(at), { recursive: true });
   writeFileSync(at, text);
 }
+
+/** A name or path in raw bytes, for entries whose names are not valid UTF-8. */
+const bytes = (...parts: (string | number[])[]): Buffer =>
+  Buffer.concat(
+    parts.map((part) =>
+      typeof part === "string" ? Buffer.from(part) : Buffer.from(part),
+    ),
+  );
 
 /** Makes a symbolic link at `path` below the repository. */
 function link(target: string, path: string): void {
@@ -202,6 +215,31 @@ describe.skipIf(
       expect((await accepted()).dependencies).not.toBe(first.dependencies);
     });
 
+    test("with a link whose way runs through a place that does not exist", async () => {
+      // `gone/..` cannot be walked, so the link behind it is never reached.
+      put("node_modules/real/file.js");
+      link("gone/../../to-etc/hostname", "node_modules/dead-end");
+      expect(await reasonOf()).toBeUndefined();
+    });
+
+    test("with a digest that covers the directory itself", async () => {
+      mkdirSync(join(repository, "node_modules"));
+      const first = await accepted();
+      chmodSync(join(repository, "node_modules"), 0o700);
+      const moved = await accepted();
+      expect(moved.dependencies).not.toBe(first.dependencies);
+      chmodSync(join(repository, "node_modules"), 0o755);
+      rmSync(join(repository, "node_modules"), { recursive: true });
+      expect((await accepted()).dependencies).not.toBe(moved.dependencies);
+    });
+
+    test("with a digest that sees another empty directory of the name", async () => {
+      mkdirSync(join(repository, "node_modules"));
+      const first = await accepted();
+      mkdirSync(join(repository, "packages/y/node_modules"));
+      expect((await accepted()).dependencies).not.toBe(first.dependencies);
+    });
+
     test("with a different digest when a file is added", async () => {
       put("node_modules/left/index.js");
       const first = await accepted();
@@ -261,6 +299,7 @@ describe.skipIf(
       ["a relative link outside", "../../outside/secret.txt"],
       ["an absolute link outside", "/etc/hostname"],
       ["a link to the repository's git files", "../.git/config"],
+      ["a link to the git files spelled in capitals", "../.GIT/config"],
       ["a link that climbs out after another link", "lnk/../x"],
     ])("with %s", async (_name, target) => {
       put("node_modules/real/file.js");
@@ -277,6 +316,49 @@ describe.skipIf(
       link(outside, "node_modules/b");
       expect(await reasonOf()).toContain("leads outside the workspace");
     });
+
+    test("with a link that cannot be followed, naming the code and the place", async () => {
+      put("node_modules/real/file.js");
+      const long = "a".repeat(300);
+      link(long, "node_modules/long");
+      const reason = await reasonOf();
+      expect(reason).toContain("cannot follow the link node_modules/long");
+      expect(reason).toContain("(ENAMETOOLONG reading node_modules/aaaa");
+    });
+
+    test("with a link beside a name that is not valid UTF-8", async () => {
+      // The raw name would decode like its twin and hide beside it.
+      put("node_modules/\uFFFD/x.js");
+      symlinkSync("/etc", bytes(repository, "/node_modules/", [0xff]));
+      const reason = await reasonOf();
+      expect(reason).toContain(
+        "a name in node_modules that is not valid UTF-8",
+      );
+    });
+
+    test("with a link whose target is not valid UTF-8", async () => {
+      put("node_modules/real/file.js");
+      symlinkSync(bytes("real/", [0xff]), join(repository, "node_modules/odd"));
+      expect(await reasonOf()).toContain(
+        "cannot read the link node_modules/odd (a target that is not valid UTF-8)",
+      );
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "with a directory that cannot be listed, naming it and the code",
+      async () => {
+        put("node_modules/locked/x.js");
+        const locked = join(repository, "node_modules/locked");
+        chmodSync(locked, 0o000);
+        try {
+          expect(await reasonOf()).toContain(
+            "cannot read node_modules/locked (EACCES)",
+          );
+        } finally {
+          chmodSync(locked, 0o755);
+        }
+      },
+    );
 
     test("with links that loop", async () => {
       put("node_modules/real/file.js");
@@ -357,6 +439,13 @@ describe.skipIf(
       expect(confirmReason(checked)).toContain("since it was verified");
     });
 
+    test("a name that is not valid UTF-8 added beside its twin is seen", async () => {
+      put("node_modules/\uFFFD");
+      const checked = await accepted();
+      writeFileSync(bytes(repository, "/node_modules/", [0xff]), "hidden\n");
+      expect(confirmReason(checked)).toContain("since it was verified");
+    });
+
     test("a stop at the checkpoint ends the walk below a dependency directory", async () => {
       for (let n = 0; n < 40; n += 1) put(`node_modules/p${n}/index.js`);
       const stop = refuse("deadline-passed", "the order's deadline passed");
@@ -366,5 +455,63 @@ describe.skipIf(
       );
       expect(found).toBe(stop);
     });
+  });
+});
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the rules read POSIX links and hard links"),
+)("the dependency check on its own", () => {
+  const ignored = { check: () => ({ ok: true as const, ignored: true }) };
+
+  /** A directory `node_modules` below a scratch workspace that holds one link, and its checks. */
+  function dependenciesOver(
+    workspace: string,
+    ignore: ConstructorParameters<typeof Dependencies>[0]["ignore"],
+  ): { run: () => ReturnType<Dependencies["accept"]> } {
+    const base = join(scratch, "unit");
+    const dir = join(base, "node_modules");
+    rmSync(base, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    symlinkSync("../a.txt", join(dir, "ln"));
+    const dependencies = new Dependencies({
+      names: ["node_modules"],
+      workspace,
+      ignore,
+      indexPaths: () => [],
+      identities: new Map(),
+      links: new Map(),
+    });
+    return {
+      run: () =>
+        dependencies.accept(
+          "node_modules",
+          dir,
+          identityOf(lstatSync(dir, { bigint: true })),
+        ),
+    };
+  }
+
+  test("an ignore file that cannot be read refuses the directory with its reason", async () => {
+    const { run } = dependenciesOver(repository, {
+      check: () => ({ ok: false as const, problem: "cannot read the rules" }),
+    });
+    expect(await run()).toEqual({
+      accepted: false,
+      problem: "cannot read the rules",
+    });
+  });
+
+  test("a workspace that cannot be resolved refuses a link with the code", async () => {
+    const { run } = dependenciesOver(
+      join(scratch, "no-such-workspace"),
+      ignored,
+    );
+    const placed = await run();
+    expect(placed.problem).toBe("cannot read the workspace (ENOENT)");
+  });
+
+  test("the same link is accepted when the workspace resolves", async () => {
+    const { run } = dependenciesOver(join(scratch, "unit"), ignored);
+    expect((await run()).accepted).toBe(true);
   });
 });
