@@ -1336,10 +1336,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "a3d88742312f8fb2cac61759616bf8df87e70c0000aad8e3e05eba2090423f17",
+      "specSha256": "4ad4b057a25cde391796f4846b040e26a937bed0bebd5e2ff19b5d77282fa463",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares is below them. The Lean admission model, which has the state, also lets an administrator end a launch, so it proves more than the Hub now allows."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends a revoked host's launch, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
     },
     {
       "id": "OP-EFF-05",
@@ -1387,10 +1387,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "75a7f97695b431413df4ed4a197165231f8e5c30059826ab16887002fd6d1d7e",
+      "specSha256": "03d2439e3f119bcfb93a4055d7b523327380c84f4271a249b726c4b378567cda",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The bounded models have no escalated state: their settlement always rests on evidence of the exact outcome, which is what the section now also accepts after an escalation. The Lean admission model, which has the state, changes with it."
+      "unchangedReason": "The bounded models have no escalated state. The escalation that a revocation makes is in the Lean revocation model, which the joined replay runs against the Hub."
     },
     {
       "id": "OP-EXT-01",
@@ -1911,9 +1911,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e5ea5f3849683053ae8a3d8e180348ed3fae9315ec0539b9558cd5e0a6a8135b",
+      "specSha256": "21c3c170d3dc7cdc83bfa517be71d28f0929844f7ed6b010e4be465f52b36e50",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "access"]
+      "rules": ["instance-boundary", "access"],
+      "unchangedReason": "The models end a revoked host's grant as before. The escalation of its open effects is in the Lean revocation model, which the joined replay runs against the Hub."
     },
     {
       "id": "OP-ID-10",
