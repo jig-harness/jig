@@ -1,6 +1,6 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 31,
+  "version": 32,
   "aggregateDigest": "55f50180a3356a0489a04e41544d576dd9dff9fe80fbdb184a57e95f461ee87b",
   "inputs": [
     {
