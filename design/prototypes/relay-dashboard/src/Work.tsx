@@ -16,11 +16,23 @@ import { automatic, labels, canRequest, type Entry } from "./flow";
 import { ready } from "./mergeData";
 import { questionIssues } from "./Inbox";
 
-function workLabel(row: WorkItem, entry: Entry) {
+function workLabel(row: WorkItem, entry: Entry, status: Props["status"]) {
+  if (!row.pr)
+    return status(row.issue) === "Acted" && row.state === "Decision"
+      ? "Answered"
+      : row.state;
   if (automatic(entry)) return "Auto-merge on";
   if (entry.phase === "waiting" && row.state !== "Ready to merge")
     return row.state;
   return labels[entry.phase];
+}
+function WorkState({ row, label }: { row: WorkItem; label: string }) {
+  return (
+    <span className="wk-state" data-state={label}>
+      {label}
+      {row.wait > 0 && <small>{time(row.wait)}</small>}
+    </span>
+  );
 }
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const riskColor = (i: WorkItem) =>
@@ -416,19 +428,7 @@ export default function Work({
                   {i.repo} · <ID kind="pr" item={i} /> <ID item={i} />
                 </div>
               </div>
-              <span
-                className="wk-state"
-                data-state={i.pr ? workLabel(i, board[i.issue]) : i.state}
-              >
-                {i.pr
-                  ? workLabel(i, board[i.issue])
-                  : i.state === "Ready to merge"
-                    ? "Ready"
-                    : status(i.issue) === "Acted" && i.state === "Decision"
-                      ? "Answered"
-                      : i.state}
-                {i.wait > 0 && <small>{time(i.wait)}</small>}
-              </span>
+              <WorkState row={i} label={workLabel(i, board[i.issue], status)} />
               <div className="wk-diff">
                 {i.areas.length ? (
                   <>

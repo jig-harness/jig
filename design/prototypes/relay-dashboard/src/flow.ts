@@ -61,53 +61,44 @@ export const canRequest = (p: Phase) =>
   ["ready", "unchecked", "protected", "restricted"].includes(p);
 export const canEnable = (p: Phase) =>
   ["waiting", "pushed", "changed", "recheck"].includes(p);
-export const active = (p: Phase) =>
-  ["checking", "unknown", "queued"].includes(p);
-export const you = "River";
+const active = (p: Phase) => ["checking", "unknown", "queued"].includes(p);
+const you = "River";
 const peer = "Kit";
+function initialPhase(item: (typeof pulls)[number]): Phase {
+  if (item.host === "Pine") return "stale";
+  if (item.issue === 46) return "hold";
+  return proof.some((r) => r.issue === item.issue) ? "ready" : "waiting";
+}
 export function start(scene: Scene): Board {
   const board: Board = {};
-  for (const item of pulls) {
-    const phase =
-      item.host === "Pine"
-        ? "stale"
-        : item.issue === 46
-          ? "hold"
-          : proof.some((r) => r.issue === item.issue)
-            ? "ready"
-            : "waiting";
-    board[item.issue] = { phase };
-  }
+  for (const item of pulls) board[item.issue] = { phase: initialPhase(item) };
   if (scene !== "queue") board[90] = { phase: "enabled", by: peer, auto: true };
   board[87] = { phase: "unchecked" };
   board[88] = { phase: "protected", protected: true };
   if (scene === "queue") {
-    for (const [i, id] of [83, 88, 42].entries()) {
-      board[id] = {
-        phase: i ? "queued" : "checking",
-        auto: true,
-        by: i === 1 ? you : peer,
-        position: i + 1,
-      };
-    }
+    board[83] = { phase: "checking", auto: true, by: peer, position: 1 };
+    board[88] = { phase: "queued", auto: true, by: you, position: 2 };
+    board[42] = { phase: "queued", auto: true, by: peer, position: 3 };
   } else if (scene === "empty") {
     for (const row of pulls) board[row.issue] = { phase: "waiting" };
   } else if (scene !== "offline" && scene !== "overview") {
     // Each sample uses the same selected change so differences are easy to see.
-    const phase = scene;
-    board[83] = {
-      phase,
-      protected: phase === "protected" || phase === "restricted",
-      dependency: phase === "waiting" || phase === "enabled",
-      moved: phase === "changed" || phase === "pushed",
-      auto: phase === "enabled",
-      by: ["enabled", "checking", "unknown", "merged"].includes(phase)
-        ? peer
-        : undefined,
-    };
-    if (phase === "merged") recheck(board, 83);
+    board[83] = sampleEntry(scene);
+    if (scene === "merged") recheck(board, 83);
   }
   return board;
+}
+function sampleEntry(phase: Phase): Entry {
+  return {
+    phase,
+    protected: phase === "protected" || phase === "restricted",
+    dependency: phase === "waiting" || phase === "enabled",
+    moved: phase === "changed" || phase === "pushed",
+    auto: phase === "enabled",
+    by: ["enabled", "checking", "unknown", "merged"].includes(phase)
+      ? peer
+      : undefined,
+  };
 }
 function siblings(id: number) {
   const item = pulls.find((r) => r.issue === id);
@@ -147,71 +138,87 @@ export type Signal =
   | "move"
   | "lift"
   | "run";
-export function change(board: Board, id: number, event: Signal): Board {
-  const e = board[id],
-    p = e.phase;
-  const b = { ...board };
-  const next = (phase: Phase, extra: Partial<Entry> = {}) => {
-    b[id] = { ...e, phase, ...extra };
+function request(board: Board, id: number, acknowledged: boolean): Entry {
+  const e = board[id];
+  if (!canRequest(e.phase) || !!e.protected !== acknowledged) return e;
+  const busy = line(board, id).length > 0;
+  const phase = busy
+    ? "queued"
+    : e.phase === "unchecked"
+      ? "checking"
+      : "unknown";
+  return {
+    ...e,
+    phase,
+    by: you,
+    running: true,
+    position: lastPosition(board, id) + 1,
   };
+}
+function cancel(e: Entry, id: number): Entry {
+  if (!automatic(e)) return e;
+  const waiting =
+    e.phase === "enabled" || !proof.some((r) => r.issue === id) || e.moved;
+  const phase = waiting ? "waiting" : e.protected ? "protected" : "unchecked";
+  return { ...e, phase, auto: false, by: undefined, running: false };
+}
+function result(board: Board, id: number, event: Signal): Entry {
+  const e = board[id];
   switch (event) {
-    case "move":
-      if (canRequest(p)) next("changed", { moved: true });
-      break;
-    case "acknowledge":
-    case "request": {
-      if (!canRequest(p) || !!e.protected !== (event === "acknowledge")) break;
-      const busy = line(board, id).length > 0;
-      next(busy ? "queued" : p === "unchecked" ? "checking" : "unknown", {
-        by: you,
-        running: true,
-        position: lastPosition(board, id) + 1,
-      });
-      break;
-    }
-    case "enable":
-      if (canEnable(p) && !e.protected)
-        next("enabled", { auto: true, by: you, running: true });
-      break;
-    case "cancel":
-      if (["checking", "queued", "enabled"].includes(p))
-        next(
-          p === "enabled" || !proof.some((r) => r.issue === id) || e.moved
-            ? "waiting"
-            : e.protected
-              ? "protected"
-              : "unchecked",
-          { auto: false, by: undefined, running: false },
-        );
-      break;
     case "pass":
     case "fail":
-      if (p === "checking")
-        next(event === "pass" ? "unknown" : "findings", {
+      if (e.phase === "checking")
+        return {
+          ...e,
+          phase: event === "pass" ? "unknown" : "findings",
           running: event === "pass",
-        });
+        };
       break;
     case "github":
-      if (p === "unknown") {
-        next("merged", { running: false });
-        recheck(b, id);
-      }
+      if (e.phase === "unknown")
+        return { ...e, phase: "merged", running: false };
       break;
     case "clear":
-      if (p === "enabled" && !e.dependency && id !== 46)
-        next("queued", {
+      if (e.phase === "enabled" && !e.dependency && id !== 46)
+        return {
+          ...e,
+          phase: "queued",
           position: lastPosition(board, id) + 1,
           running: true,
-        });
-      break;
-    case "lift":
-      if (p === "hold") next("waiting");
+        };
       break;
     case "run":
-      if (active(p) || p === "enabled") next(p, { running: true });
+      if (active(e.phase) || e.phase === "enabled")
+        return { ...e, running: true };
       break;
   }
-  if (b[id] === e) return board;
+  return e;
+}
+function transition(board: Board, id: number, event: Signal): Entry {
+  const e = board[id];
+  switch (event) {
+    case "move":
+      return canRequest(e.phase) ? { ...e, phase: "changed", moved: true } : e;
+    case "acknowledge":
+    case "request":
+      return request(board, id, event === "acknowledge");
+    case "enable":
+      return canEnable(e.phase) && !e.protected
+        ? { ...e, phase: "enabled", auto: true, by: you, running: true }
+        : e;
+    case "cancel":
+      return cancel(e, id);
+    case "lift":
+      return e.phase === "hold" ? { ...e, phase: "waiting" } : e;
+    default:
+      return result(board, id, event);
+  }
+}
+export function change(board: Board, id: number, event: Signal): Board {
+  const next = transition(board, id, event);
+  if (next === board[id]) return board;
+  const b: Board = { ...board, [id]: next };
+  if (next.phase === "merged") recheck(b, id);
   const first = line(b, id)[0];
   if (first && b[first].phase === "queued")
     b[first] = { ...b[first], phase: "checking", running: true };

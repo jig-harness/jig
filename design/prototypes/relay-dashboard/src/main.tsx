@@ -13,7 +13,7 @@ import {
 import { Logo } from "./Logo";
 import { items, route, visible } from "./model";
 import { ready, holds } from "./mergeData";
-import { ID, type Scope } from "./shared";
+import { ID, type Scope, type WorkItem } from "./shared";
 import { Demo, useDemo } from "./Demo";
 import { canRequest, labels } from "./flow";
 import { head, MergeControl } from "./MergeControl";
@@ -22,12 +22,57 @@ import Merge from "./Merge";
 import Inbox, { useInbox } from "./Inbox";
 import Health from "./Health";
 
-function RecordView({ page, selected }: { page: string; selected?: number }) {
+function RecordDetails({ page, row }: { page: string; row: WorkItem }) {
   const { board, scene } = useDemo();
+  const entry = row.pr && board[row.issue];
+  return (
+    <>
+      <div>
+        {row.repo}
+        <ID item={row} />
+        <ID item={row} kind="pr" />
+      </div>
+      <p>
+        {row.priority} priority · {row.host} ·{" "}
+        {entry ? labels[entry.phase] : row.state}
+      </p>
+      {entry && page === "pr" && scene !== "empty" ? (
+        <MergeControl key={row.issue} r={row} />
+      ) : (
+        <p>
+          {entry && row.state === "Ready to merge"
+            ? labels[entry.phase]
+            : row.reason}
+        </p>
+      )}
+      <p>
+        {row.pr && row.revision !== "Unknown"
+          ? "Revision " +
+            (entry ? head(row, entry) : row.revision) +
+            " · +" +
+            row.plus +
+            " −" +
+            row.minus +
+            " lines"
+          : ""}
+      </p>
+      <div>
+        <a href={`#work/${row.issue}`}>View in Work →</a>
+        {entry && scene !== "empty" && (
+          <a href={`#merge/${row.issue}`}>View in Merge →</a>
+        )}
+        {row.state === "Decision" && (
+          <a href={`#inbox/${row.issue}`}>Read decision →</a>
+        )}
+      </div>
+    </>
+  );
+}
+function RecordView({ page, selected }: { page: string; selected?: number }) {
+  const { board } = useDemo();
   const row = items.find(
     (r) => selected && (page === "pr" ? r.pr : r.issue) === selected,
   );
-  const entry = row?.pr && board[row.issue];
   const pickup =
     page === "issue" ? holds.find((h) => h.issue === selected) : undefined;
   const dependency = items.find((r) => r.issue === pickup?.after);
@@ -38,48 +83,7 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
         connection
       </span>
       <h1>{row?.title || pickup?.title || "Record unavailable"}</h1>
-      {row && (
-        <>
-          <div>
-            {row.repo}
-            <ID item={row} />
-            <ID item={row} kind="pr" />
-          </div>
-          <p>
-            {row.priority} priority · {row.host} ·{" "}
-            {entry ? labels[entry.phase] : row.state}
-          </p>
-          {entry && page === "pr" && scene !== "empty" ? (
-            <MergeControl key={row.issue} r={row} />
-          ) : (
-            <p>
-              {entry && row.state === "Ready to merge"
-                ? labels[entry.phase]
-                : row.reason}
-            </p>
-          )}
-          <p>
-            {row.pr && row.revision !== "Unknown"
-              ? "Revision " +
-                (entry ? head(row, entry) : row.revision) +
-                " · +" +
-                row.plus +
-                " −" +
-                row.minus +
-                " lines"
-              : ""}
-          </p>
-          <div>
-            <a href={`#work/${row.issue}`}>View in Work →</a>
-            {entry && scene !== "empty" && (
-              <a href={`#merge/${row.issue}`}>View in Merge →</a>
-            )}
-            {row.state === "Decision" && (
-              <a href={`#inbox/${row.issue}`}>Read decision →</a>
-            )}
-          </div>
-        </>
-      )}
+      {row && <RecordDetails page={page} row={row} />}
       {pickup && dependency && (
         <>
           <p>
@@ -102,16 +106,40 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
     </article>
   );
 }
-function App() {
+function Navigation({
+  page,
+  count,
+  open,
+}: {
+  page: string;
+  count: number;
+  open: number;
+}) {
+  return (
+    <nav className="app-tabs" aria-label="Dashboard">
+      {(
+        [
+          ["Work", Layers, 0],
+          ["Merge", GitMerge, count],
+          ["Inbox", InboxIcon, open],
+          ["Health", Activity, 0],
+        ] as const
+      ).map(([label, Icon, n]) => (
+        <a
+          key={label}
+          href={`#${label.toLowerCase()}`}
+          aria-current={page === label.toLowerCase() ? "page" : undefined}
+        >
+          <Icon size={19} />
+          {label}
+          {n > 0 && <b>{n}</b>}
+        </a>
+      ))}
+    </nav>
+  );
+}
+function useRoute(setScope: React.Dispatch<React.SetStateAction<Scope>>) {
   const [view, setView] = useState(() => route(location.hash));
-  const [scope, setScope] = useState<Scope>("All");
-  const [order, setOrder] = useState(ready.map((x) => x.issue));
-  const { open, status } = useInbox(scope);
-  const { board, scene } = useDemo();
-  const count = visible(ready, scope).filter((r) =>
-    canRequest(board[r.issue].phase),
-  ).length;
-  const { page, selected } = view;
   useEffect(() => {
     function update() {
       const next = route(location.hash);
@@ -128,6 +156,18 @@ function App() {
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
+  return view;
+}
+function App() {
+  const [scope, setScope] = useState<Scope>("All");
+  const view = useRoute(setScope);
+  const [order, setOrder] = useState(ready.map((x) => x.issue));
+  const { open, status } = useInbox(scope);
+  const { board, scene } = useDemo();
+  const count = visible(ready, scope).filter((r) =>
+    canRequest(board[r.issue].phase),
+  ).length;
+  const { page, selected } = view;
   const props = { items, scope, setScope, selected, order, setOrder };
   return (
     <>
@@ -136,26 +176,7 @@ function App() {
           <a href="#work" className="app-logo" aria-label="Jig home">
             <Logo />
           </a>
-          <nav className="app-tabs" aria-label="Dashboard">
-            {(
-              [
-                ["Work", Layers, 0],
-                ["Merge", GitMerge, count],
-                ["Inbox", InboxIcon, open],
-                ["Health", Activity, 0],
-              ] as const
-            ).map(([label, Icon, n]) => (
-              <a
-                key={label}
-                href={`#${label.toLowerCase()}`}
-                aria-current={page === label.toLowerCase() ? "page" : undefined}
-              >
-                <Icon size={19} />
-                {label}
-                {n > 0 && <b>{n}</b>}
-              </a>
-            ))}
-          </nav>
+          <Navigation page={page} count={count} open={open} />
           <div className="app-controls">
             <span className="app-badge">
               <FlaskConical size={15} /> Sample data
