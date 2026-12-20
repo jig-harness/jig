@@ -78,6 +78,16 @@ export async function fenceAnchor(ownerUrl: string) {
   }
 }
 
+/** Takes the writer's routines away, so the running Hub's next append fails. */
+export async function refuseAppends(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  try {
+    await owner`REVOKE EXECUTE ON FUNCTION public.recovery_append FROM hub_writer`;
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   return (await readCoordinator(ownerUrl)).fence;
@@ -207,6 +217,7 @@ async function install(cwd: string) {
     ) => Promise<void>,
   ) {
     const before = clock.now();
+    let stopped: Record<string, unknown>[] = [];
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
@@ -250,6 +261,7 @@ async function install(cwd: string) {
         .split("\n")
         .map((line) => JSON.parse(line));
       expect(logs.at(-1)?.event).toBe("hub.stopped");
+      stopped = logs;
       for (const [listener, address] of Object.entries<string>(listeners)) {
         const log = logs.find(
           (row) =>
@@ -264,6 +276,7 @@ async function install(cwd: string) {
       await child.exited;
       await errors;
     }
+    return stopped;
   }
   /** The installed programs of one host that trusts this Hub's key. */
   const enrollment = (hubUrl: string) =>

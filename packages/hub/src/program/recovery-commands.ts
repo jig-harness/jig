@@ -1,14 +1,18 @@
 import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import type { LogInput } from "../core/log-record.ts";
 import { writeBackup } from "../storage/backup.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
 import { checked, diagnostic, primary, Refusal } from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
 
-const report = (kind: "deadline" | "database-error") =>
-  console.error(JSON.stringify({ event: "hub.recovery", kind }));
+// Only closed codes reach this log, so a command prints them as they are.
+const logger = {
+  log: ({ event, fields }: LogInput) =>
+    console.error(JSON.stringify({ event, ...fields })),
+};
 
 /** Write a backup that `restore` can open, as a rehearsal proves first. */
 async function backup(config: Config, target: string | undefined) {
@@ -25,7 +29,7 @@ async function backup(config: Config, target: string | undefined) {
         config.recoveryUrl,
         config.readOperatorUrl,
         copy,
-        report,
+        logger,
       ),
     );
   } catch (error) {
@@ -50,7 +54,7 @@ async function restore(config: Config) {
     config.readOperatorUrl,
     storage,
     createSystemClock(),
-    report,
+    logger,
     "restore",
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;

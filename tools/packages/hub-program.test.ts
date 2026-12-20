@@ -16,6 +16,7 @@ import {
   provisionAnchor,
   readCoordinator,
   readFenceToken,
+  refuseAppends,
   withProgram,
 } from "./hub-program-install.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
@@ -373,7 +374,7 @@ test.skipIf(!postgres)(
       expect(await readFenceToken(postgres ?? "")).toBe(4);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
-      await serve(async ({ feed }) => {
+      const fencedLogs = await serve(async ({ feed }) => {
         await ready(feed);
         await fenceAnchor(postgres ?? "");
         const reply = await sendRequest(new URL(feed), {
@@ -384,6 +385,32 @@ test.skipIf(!postgres)(
         expect(reply.bytes.toString()).toBe("not ready");
       });
       expect(await readFenceToken(postgres ?? "")).toBe(6);
+      // A pause reaches the Hub's log once, with its code and the partition and
+      // entry it concerns, and with nothing a person or a secret file supplied.
+      const pauses = (logs: typeof fencedLogs) => {
+        expect(JSON.stringify(logs)).not.toMatch(
+          /postgres:|hub_writer|private|runner|sample\/widgets/,
+        );
+        return logs
+          .filter((line) => line.event === "hub.recovery-failure")
+          .map((line) => line.fields);
+      };
+      const entry = {
+        partition: expect.stringMatching(/^(?:directory|work|host)$/),
+        seq: expect.any(Number),
+      };
+      expect(pauses(fencedLogs)).toEqual([{ code: "stale-fence", ...entry }]);
+      const appendLogs = await serve(async ({ feed, host }) => {
+        await ready(feed);
+        await refuseAppends(postgres ?? "");
+        expect(await enrollment(host).host("restart", [], 1)).not.toBe("");
+        const reply = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(reply.status).toBe(503);
+      });
+      expect(pauses(appendLogs)).toEqual([{ code: "unavailable", ...entry }]);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so every command has to refuse it.
       {
@@ -393,9 +420,10 @@ test.skipIf(!postgres)(
           ["b".repeat(64)],
         );
       }
+      const fence = await readFenceToken(postgres ?? "");
       run("start", {}, "recovery-unsafe");
       run("restore", {}, "recovery-unsafe");
-      expect(await readFenceToken(postgres ?? "")).toBe(6);
+      expect(await readFenceToken(postgres ?? "")).toBe(fence);
     });
   },
   90000,

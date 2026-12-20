@@ -288,6 +288,7 @@ test.skipIf(!address)(
         expect(await smallReader.readTail(activeTail)).toEqual({
           ok: false,
           code: "tail-limit-exceeded",
+          seq: expect.any(Number),
         });
         expect(
           await smallReader.readTail({ ...activeTail, localHead: head }),

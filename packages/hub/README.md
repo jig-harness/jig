@@ -76,15 +76,23 @@ and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. A new Hub's first start also records a six-minute
+replies under that fence. PostgreSQL itself [verifies every entry and
+payload](#independent-hub-recovery-log) up to the local checkpoint, and the
+start reads only the entries from there to the independent head. An entry or a
+payload that was lost or changed on either side of the checkpoint refuses the
+start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
+closed code, the kind of partition and the entry it concerns, and never a
+message or a connection string. A cause that concerns no single entry, such as
+a fence that another start moved, names the last decision this Hub recorded.
+The two are left out when recovery stops before it can tell, as when the
+coordinator cannot be read. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
 start keeps that end time. `/ready` answers 503 once another start has fenced
 the log. A database that disagrees with the log is refused as
 `recovery-unsafe`. No command repairs it: put back a backup and restore that.
 An accepted start first finishes any grant change that a stopped Hub left
-unconfirmed. It prints the
-bound addresses and the fingerprint of the Hub's key on standard output and
-writes structured logs to standard error. Probe `GET /ready` directly
+unconfirmed. It prints the bound addresses and the fingerprint of the Hub's key
+on standard output and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
@@ -524,7 +532,11 @@ for the operator, each with its own connection credentials.
   epoch when it is exchanged with enrolled clients.
 - `readTail` takes the active fence and a local checkpoint. It verifies the
   retained chain, its payloads and the latest head in one database snapshot,
-  returning the entries after the local checkpoint once all checks pass.
+  returning the entries after the local checkpoint once all checks pass. The
+  part up to the checkpoint is verified by queries inside PostgreSQL, which
+  recompute each entry digest and, because that covers only the payload's
+  digest, hash each payload as well. Only the rest crosses the network. A
+  refused chain names the missing or damaged entry.
   A newer [authority generation](../../GLOSSARY.md#authority-generation)
   cannot substitute for a verified chain.
 
@@ -540,8 +552,15 @@ login role.
 An optional `onDiagnostic` callback receives deadline and database error
 events with a driver or server code when available.
 
-Tail verification fetches history in pages. The returned tail and each
-individual entry are subject to the adapter's configurable `maxTailBytes`
+Both parts go through history in pages, and the client timeout starts again for
+each page, so a long log does not outlast it. A page of the part inside
+PostgreSQL covers at most 10,000 entries or 64 MiB of
+payloads and takes about 0.1 seconds. With entries of 1,200 bytes that part takes
+0.3 seconds for 40,000 entries and 3 seconds for 400,000, plus one round trip
+for each page. A query that fails or outlasts its limit returns `unavailable`,
+and the start refuses.
+
+The returned tail and each entry that crosses the network are subject to the adapter's configurable `maxTailBytes`
 budget, 64 MiB by default. A read that exceeds it returns
 `tail-limit-exceeded`. Increase the budget for larger recoveries.
 
@@ -609,8 +628,9 @@ coordinator and replays to the verified head, so no admission or purge is
 lost, but it starts no quarantine. The installed program
 [checks the origin](#back-up-and-restore) before it calls this function. Use
 `rehearseRecovery` with the same options to learn whether a recovery would
-succeed. It only reads the database and the log. Call `stop` on the recovered
-authority to record the end of its run before you dispose of it.
+succeed. It changes neither the database nor the log, and applies missing
+decisions only to a copy. Call `stop` on the recovered authority to record the
+end of its run before you dispose of it.
 
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits

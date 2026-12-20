@@ -174,9 +174,24 @@ test("a copy that cannot take a missing decision is refused before the fence mov
   const before = await hub.anchor.readCoordinator("hub");
   assert(before.ok);
   const copy = { ...hub.config, databasePath: backup };
+  const causes: unknown[] = [];
+  const onFailure = (cause: unknown, context?: object) =>
+    causes.push({ cause, context });
   await expect(
-    recoverAuthority(ports, copy, createSystemClock(), "restore"),
-  ).rejects.toThrow("recovery-unavailable");
+    recoverAuthority(
+      { ...ports, onFailure },
+      copy,
+      createSystemClock(),
+      "restore",
+    ),
+  ).rejects.toThrow("recovery-unsafe");
+  // The rehearsal names the decision once, and its caller adds nothing.
+  expect(causes).toMatchObject([
+    {
+      cause: { code: "invalid-database" },
+      context: { partition: "directory" },
+    },
+  ]);
   expect(await hub.anchor.readCoordinator("hub")).toEqual(before);
   expect(await hub.hub.ready()).toBe(true);
   expect(files().filter((file) => file.includes("rehearsal"))).toEqual([]);

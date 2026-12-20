@@ -28,6 +28,7 @@ import {
 import {
   connect,
   first,
+  HubStorageError,
   type ListenerStorageConfig,
   orderedPartitions,
   type Queries,
@@ -57,7 +58,8 @@ export interface HubRecoveryOptions {
   readonly expectedFence: RecoveryFence;
   readonly reason: "reconcile" | "restore";
   readonly now?: () => number;
-  readonly onFailure?: (error: unknown) => void;
+  /** The cause, and the partition and entry it concerns when one is known. */
+  readonly onFailure?: (error: unknown, context?: FailureContext) => void;
 }
 
 interface SerialPosition {
@@ -120,7 +122,7 @@ export function encodeDecision(position: SerialPosition) {
   return canonicalJson({ ...position, kind: "sqlite-redo-v1" });
 }
 
-function decodeDecision(transition: string) {
+function decodeDecision(transition: string, seq?: number) {
   const body = parseStoredJson(transition);
   if (
     typeof body !== "object" ||
@@ -128,28 +130,76 @@ function decodeDecision(transition: string) {
     !("serial" in body) ||
     !("opId" in body)
   )
-    throw new RecoveryStopped("invalid-anchor-evidence");
-  const serial = safeInteger(body.serial, "decision serial", 1);
-  const opId = body.opId;
-  if (
-    (opId !== null && typeof opId !== "string") ||
-    encodeDecision({ serial, opId }) !== transition
-  )
-    throw new RecoveryStopped("invalid-anchor-evidence");
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  const { serial, opId } = body;
+  if (typeof serial !== "number" || !Number.isSafeInteger(serial) || serial < 1)
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  if (opId !== null && typeof opId !== "string")
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  let encoded: string;
+  try {
+    encoded = encodeDecision({ serial, opId });
+  } catch {
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  }
+  if (encoded !== transition)
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
   return { serial, opId };
 }
 
 class RecoveryStopped extends Error {
   readonly code: Extract<RecoveryResult<never>, { ok: false }>["code"];
+  /** The entry that stopped recovery, when it is not the one being checked. */
+  readonly seq: number | undefined;
 
-  constructor(code: RecoveryStopped["code"]) {
+  constructor(code: RecoveryStopped["code"], seq?: number) {
     super(code);
     this.code = code;
+    this.seq = seq;
+  }
+}
+
+/** What recovery is checking, so whatever stops it can be reported with the
+ * partition and the entry it concerns. */
+class RecoveryPlace {
+  context: FailureContext | undefined;
+
+  at(partition: string, seq: number) {
+    this.context = { partition, seq };
+  }
+
+  of(error: unknown): FailureContext | undefined {
+    return this.context &&
+      error instanceof RecoveryStopped &&
+      error.seq !== undefined
+      ? { ...this.context, seq: error.seq }
+      : this.context;
+  }
+}
+
+/** Where a partition stands, or without one the last decision this database
+ * recorded: the entry to name when a failure concerns no other. */
+export function appliedEntry(
+  db: Queries,
+  partition?: string,
+): FailureContext | undefined {
+  try {
+    const row = first<{ p: string; seq: bigint }>(
+      db,
+      partition === undefined
+        ? sql`SELECT p,applied_seq AS seq FROM partition_head
+            WHERE op_id=(SELECT op_id FROM recovery_position WHERE singleton=1)`
+        : sql`SELECT p,applied_seq AS seq FROM partition_head WHERE p=${partition}`,
+    );
+    return row && { partition: row.p, seq: Number(row.seq) };
+  } catch {
+    // A closed or damaged database cannot say, and the report goes out anyway.
+    return partition === undefined ? undefined : { partition };
   }
 }
 
 function required<T>(result: RecoveryResult<T>): T {
-  if (!result.ok) throw new RecoveryStopped(result.code);
+  if (!result.ok) throw new RecoveryStopped(result.code, result.seq);
   return result.value;
 }
 
@@ -220,10 +270,11 @@ function verifyChain(
       entryDigest(entry) !== entry.digest ||
       digestBytes(entry.payload) !== entry.payloadDigest
     )
-      throw new RecoveryStopped("invalid-anchor-evidence");
+      throw new RecoveryStopped("invalid-anchor-evidence", entry.seq);
     previous = entry;
   }
-  if (!sameCheckpoint(previous, head)) throw new RecoveryStopped("history-gap");
+  if (!sameCheckpoint(previous, head))
+    throw new RecoveryStopped("history-gap", previous.seq);
 }
 
 /** What this database holds of each partition, and its place in the order. */
@@ -244,12 +295,20 @@ type LocalHead = LocalPositions["heads"][number] & {
 
 /** A partition is created in the independent log first. Add those this
  * database misses, and refuse one that only this database has. */
-function withAdopted(local: LocalPositions, anchored: readonly string[]) {
+function withAdopted(
+  local: LocalPositions,
+  anchored: readonly string[],
+  place: RecoveryPlace,
+) {
   const heads = new Map(local.heads.map((held) => [held.partition, held.head]));
-  for (const p of heads.keys())
-    if (!anchored.includes(p)) throw new RecoveryStopped("unknown-head");
+  for (const [p, { sequence }] of heads) {
+    if (anchored.includes(p)) continue;
+    place.at(p, sequence);
+    throw new RecoveryStopped("unknown-head");
+  }
   const adopted = anchored.filter((p) => !heads.has(p));
   for (const p of adopted) {
+    place.at(p, 0);
     if (!addedPartitionKind(p))
       throw new RecoveryStopped("invalid-anchor-evidence");
     heads.set(p, { sequence: 0, operationId: null, entryDigest: null });
@@ -268,7 +327,15 @@ function verifyPosition(
   position: LocalPositions["position"],
   heads: readonly LocalHead[],
   fence: RecoveryFence,
+  place: RecoveryPlace,
 ) {
+  // The last decision this database recorded is the entry to name.
+  const last =
+    position && heads.find(({ head }) => head.operationId === position.op_id);
+  place.context = last && {
+    partition: last.partition,
+    seq: last.head.sequence,
+  };
   const serial = position ? safeInteger(position.serial, "recovery serial") : 0;
   const opId = position?.op_id ?? null;
   if (
@@ -303,12 +370,15 @@ async function collectReplay(
   current: RecoveryFence,
   heads: readonly LocalHead[],
   localPosition: SerialPosition,
+  place: RecoveryPlace,
 ) {
+  const last = place.context;
   const missing = [];
   const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
   for (const position of heads) {
+    place.at(position.partition, position.checkpoint.seq);
     const tail = required(
       await log.readTail({
         ...current,
@@ -326,13 +396,14 @@ async function collectReplay(
     );
     anchorHeads.set(position.partition, tail.head);
     const verified = verifyLocalEntry(position, tail.localEntry, seenSerials);
-    if (verified && verified.serial > latest.serial) latest = verified;
     for (const entry of tail.entries)
       missing.push({
         entry,
-        position: decodeDecision(entry.decidedTransition),
+        position: decodeDecision(entry.decidedTransition, entry.seq),
       });
+    if (verified && verified.serial > latest.serial) latest = verified;
   }
+  place.context = last;
   if (
     latest.serial !== localPosition.serial ||
     latest.opId !== localPosition.opId
@@ -349,13 +420,15 @@ async function planReplay(
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
   local: LocalPositions,
-  current = fence,
+  current: RecoveryFence,
+  place: RecoveryPlace,
 ) {
   const { adopted, heads } = withAdopted(
     local,
     required(await log.readPartitions(current)),
+    place,
   );
-  const start = verifyPosition(local.position, heads, fence);
+  const start = verifyPosition(local.position, heads, fence, place);
   // A restore commits its new epoch and quarantine together. A database behind
   // the anchor's epoch is an older copy or a restore that never committed.
   if (
@@ -369,15 +442,20 @@ async function planReplay(
     current,
     heads,
     start,
+    place,
   );
+  missing.sort((left, right) => left.position.serial - right.position.serial);
   // A coordinator stops at its first unconfirmed commit, so its own database
   // misses at most one decision or one added partition. A longer gap is an
   // older copy, which needs the epoch advance and quarantine of a restore.
-  if (reason === "reconcile" && adopted.length + missing.length > 1)
+  if (reason === "reconcile" && adopted.length + missing.length > 1) {
+    const [oldest] = missing;
+    if (oldest) place.at(oldest.entry.partition, oldest.entry.seq);
     throw new RecoveryStopped("restore-required");
-  missing.sort((left, right) => left.position.serial - right.position.serial);
+  }
   let position: SerialPosition = start;
   for (const { entry, position: decided } of missing) {
+    place.at(entry.partition, entry.seq);
     if (
       decided.serial !== position.serial + 1 ||
       decided.opId !== position.opId
@@ -453,9 +531,10 @@ async function readReplay(
   { log, reason }: HubRecoveryOptions,
   fence: RecoveryFence,
   local: LocalPositions,
+  place: RecoveryPlace,
   current = fence,
 ) {
-  const plan = await planReplay(log, fence, reason, local, current);
+  const plan = await planReplay(log, fence, reason, local, current, place);
   const markers = required(await log.readPurgeMarkers(current));
   if (!markers.every(validPurgeMarker))
     throw new RecoveryStopped("invalid-anchor-evidence");
@@ -470,19 +549,31 @@ function applyReplay(
   db: Queries,
   { adopted, entries, markers, position }: Replay,
   fence: RecoveryFence,
+  place: RecoveryPlace,
 ) {
-  for (const partition of adopted) insertPartition(db, partition);
+  for (const partition of adopted) {
+    place.at(partition, 0);
+    insertPartition(db, partition);
+  }
   const rows = recoveryRows(sqlite);
   for (const entry of entries) {
+    place.at(entry.partition, entry.seq);
     rows.apply(entry.partition, entry.payload);
     advanceHead(db, entry.partition, entry, entry.opId);
   }
+  place.context = appliedEntry(db);
   if (holdsReason(db)) throw new RecoveryStopped("invalid-input");
   applyPurgeMarkers(db, markers);
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
+  place.context = appliedEntry(db);
   return rows;
+}
+
+export interface FailureContext {
+  readonly partition?: string;
+  readonly seq?: number;
 }
 
 /** Apply a replay to a copy that is then deleted. Only writing it proves that
@@ -492,6 +583,7 @@ function tryReplay(
   alone: boolean,
   replay: Replay,
   fence: RecoveryFence,
+  place: RecoveryPlace,
 ) {
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
@@ -501,7 +593,7 @@ function tryReplay(
     const { sqlite, db } = connect({ ...config, databasePath });
     try {
       sqlite.run("BEGIN IMMEDIATE");
-      applyReplay(sqlite, db, replay, fence);
+      applyReplay(sqlite, db, replay, fence, place);
     } finally {
       sqlite.close();
     }
@@ -513,16 +605,23 @@ function tryReplay(
 export function diagnose(
   report: HubRecoveryOptions["onFailure"],
   error: unknown,
+  context?: FailureContext,
 ) {
   try {
-    report?.(error);
+    report?.(error, context);
   } catch {
     /* Diagnostics cannot change the outcome. */
   }
 }
 
 function stopped(error: unknown) {
-  return failure(error instanceof RecoveryStopped ? error.code : "unavailable");
+  if (error instanceof RecoveryStopped) return failure(error.code);
+  // Trying again cannot help a database that its log does not fit.
+  return failure(
+    error instanceof HubStorageError && error.code === "invalid-database"
+      ? "checkpoint-mismatch"
+      : "unavailable",
+  );
 }
 
 /** Find out whether a recovery would succeed. It changes neither the database
@@ -531,6 +630,7 @@ export async function rehearseRecovery(
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
 ): Promise<RecoveryResult<void>> {
+  const place = new RecoveryPlace();
   try {
     const { previous, next } = fences(config, options);
     const files = inspectDatabase(config.databasePath);
@@ -542,12 +642,12 @@ export async function rehearseRecovery(
       files.foreignLog ? files : undefined,
     );
     if (local.outdated) throw new RecoveryStopped("invalid-input");
-    const replay = await readReplay(options, next, local, previous);
+    const replay = await readReplay(options, next, local, place, previous);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files.foreignLog, replay, next);
+      tryReplay(config, files.foreignLog, replay, next, place);
     return success(undefined);
   } catch (error) {
-    diagnose(options.onFailure, error);
+    diagnose(options.onFailure, error, place.of(error));
     return stopped(error);
   }
 }
@@ -560,6 +660,7 @@ export async function recoverDatabase(
   const { databasePath } = config;
   let sqlite: Database | undefined;
   let reader: Database | undefined;
+  const place = new RecoveryPlace();
   try {
     const fence = await fencePrevious(config, options);
     const files = inspectDatabase(databasePath);
@@ -581,8 +682,8 @@ export async function recoverDatabase(
       files.main,
     );
     sqlite.run("BEGIN IMMEDIATE");
-    const replay = await readReplay(options, fence, localPositions(db));
-    const rows = applyReplay(sqlite, db, replay, fence);
+    const replay = await readReplay(options, fence, localPositions(db), place);
+    const rows = applyReplay(sqlite, db, replay, fence, place);
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
     // Provisioning records no deadline, so zero marks a Hub's first start. It
@@ -622,7 +723,7 @@ export async function recoverDatabase(
       anchorHeads: replay.anchorHeads,
     });
   } catch (error) {
-    diagnose(options.onFailure, error);
+    diagnose(options.onFailure, error, place.of(error));
     reader?.close();
     if (sqlite?.inTransaction) {
       try {
