@@ -4,7 +4,7 @@
 // for and the dispatcher confirms the evidence still stands.
 import { join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
-import { type Agent, startAgent } from "./agent.ts";
+import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import {
   ANTIGRAVITY_PERMISSION_RE,
   ANTIGRAVITY_PROFILE_ENV,
@@ -22,8 +22,16 @@ import { lastWords } from "./last-words.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
-import { type Order, readIncoming, replyBody } from "./protocol.ts";
-import { EXIT, exitCodeOf, ok, type Refusal, refuse } from "./refusal.ts";
+import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
+import { resetText } from "./codex-sign-in.ts";
+import {
+  EXIT,
+  exitCodeOf,
+  limitReached,
+  ok,
+  type Refusal,
+  refuse,
+} from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
@@ -107,6 +115,22 @@ function launch(
   return agent;
 }
 
+/** The longest wait a reply can name; the reason names the time itself. */
+const LONGEST_RETRY_MS = 24 * 3_600_000;
+
+/** A reached limit, as a reply carries it: how long until it starts again, from when it was written. */
+function limitMeta({ resetsAtMs }: NonNullable<Refusal["limit"]>) {
+  const serverTimeMs = now();
+  return {
+    serverTimeMs,
+    traceId: newId().replaceAll("-", ""),
+    retryMs:
+      resetsAtMs === undefined
+        ? null
+        : Math.min(Math.max(0, resetsAtMs - serverTimeMs), LONGEST_RETRY_MS),
+  };
+}
+
 async function sendRefusal(
   order: Order,
   refusal: Refusal,
@@ -114,12 +138,13 @@ async function sendRefusal(
 ): Promise<number> {
   session.say(`${refusal.code}: ${refusal.reason}`);
   const { workId, attempt } = order.payload;
-  const body = replyBody(order.kind, "worker.refused", order.id, {
-    workId,
-    attempt,
-    code: refusal.code,
-    reason: refusal.reason,
-  });
+  const body = replyBody(
+    order.kind,
+    "worker.refused",
+    order.id,
+    { workId, attempt, code: refusal.code, reason: refusal.reason },
+    refusal.limit === undefined ? undefined : limitMeta(refusal.limit),
+  );
   const sent = body.ok
     ? await session.write("worker.refused", body.value)
     : body;
@@ -215,6 +240,34 @@ async function verifyReadOnlyWorkspace(
   return undefined;
 }
 
+/** What an agent without a usable result tells of its model's account, when that is why it has none. */
+function accountRefusal(
+  tool: ToolId,
+  { stdout }: AgentEnd,
+  isolation: Isolation | undefined,
+  { code }: Refusal,
+): Refusal | undefined {
+  if (code !== "dependency-unavailable" && code !== "proposal-mismatch")
+    return undefined;
+  const heard = isolation?.refusal();
+  if (heard !== undefined) return heard;
+  switch (TOOLS[tool].refusedWith?.(stdout)) {
+    case 401:
+      return refuse(
+        "unauthorized",
+        `the model's service refused the sign-in of ${tool} while the agent ran`,
+      );
+    case 429:
+      return limitReached(
+        "budget-exhausted",
+        `the usage limit of ${tool} was reached while the agent ran; ${resetText(undefined)}`,
+        undefined,
+      );
+    default:
+      return undefined;
+  }
+}
+
 /** The finished reply for what the agent left, once the dispatcher confirms the evidence still stands. */
 async function answerOf(
   order: Order,
@@ -222,9 +275,11 @@ async function answerOf(
   session: Session,
   end: Extract<Awaited<ReturnType<typeof watch>>, { stdout: unknown }>,
   startedAtMs: number,
+  isolation: Isolation | undefined,
 ): Promise<{ readonly reply: string } | Ending> {
   const payload = proposalOf(order, prepared, end, startedAtMs);
-  if (!payload.ok) return payload;
+  if (!payload.ok)
+    return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
   const body = replyBody(
     order.kind,
     ORDER_KINDS[order.kind].reply,
@@ -301,8 +356,10 @@ async function runGuarded(
           session.installed.record,
           process.env,
           attempt.directory,
+          order.payload.execution.deadlineAtMs,
         );
-  if (!isolation.ok) return isolation;
+  // A stop that came while the isolation was made is the reason that counts.
+  if (!isolation.ok) return checkpoint() ?? isolation;
   try {
     return await runVerified(
       order,
@@ -371,7 +428,7 @@ async function runVerified(
     },
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
-  return answerOf(order, prepared, session, end, startedAtMs);
+  return answerOf(order, prepared, session, end, startedAtMs, isolation);
 }
 
 /** Why this session takes no order at all. */

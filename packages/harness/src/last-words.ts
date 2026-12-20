@@ -21,6 +21,19 @@ function filesIn(outputDir: string): string {
   }
 }
 
+/** What Codex did, counted from the events it printed; it names neither a cost nor a time. */
+function codexFacts(stdout: string): string {
+  const done = stdout.split("\n").flatMap((text) => {
+    const line = parseJson(text, fields, "line");
+    if (!line.ok || line.value.type !== "item.completed") return [];
+    const item = fields(line.value.item, "item");
+    return item.ok ? [item.value.type] : [];
+  });
+  const count = (type: string): number =>
+    done.filter((one) => one === type).length;
+  return `(${count("command_execution")} commands, ${count("file_change")} file changes)`;
+}
+
 /** What the tool reports of the run, each part only when it is there. */
 function facts(line: Fields): string {
   const number = (name: string, show: (value: number) => string): string[] => {
@@ -55,7 +68,7 @@ export function lastWords(
   const line = resultLine(end.stdout);
   const words = typeof line.result === "string" ? line.result : end.stdout;
   return [
-    `${tool} ended with ${end.signal ?? `exit code ${end.code}`} ${facts(line)}`.trimEnd(),
+    `${tool} ended with ${end.signal ?? `exit code ${end.code}`} ${tool === "codex" ? codexFacts(end.stdout) : facts(line)}`.trimEnd(),
     filesIn(outputDir),
     finalOutput(words),
   ].join("; ");
