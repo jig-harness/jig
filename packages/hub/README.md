@@ -604,7 +604,7 @@ While an attempt waits, the host keeps its lease and takes no other offer:
 | --- | --- |
 | `approval` | You run `approve`, or stop the work. |
 | `release` | Someone releases the hold on the work. |
-| `hub`, `forge` | The Hub or GitHub answers again. The pauses between two tries grow to five minutes. A token that GitHub refuses, that has ended or that the host cannot read shows as `forge` too. With less than 30 seconds left a token starts no push and no pull request. |
+| `hub`, `forge` | The Hub or GitHub answers again. The pauses between two tries grow to five minutes. A token that GitHub refuses, that has ended or that the host cannot read shows as `forge` too. With less than a minute left a token starts no push and no pull request. |
 | `decision` | The owner settles a push or a pull request that may have happened. |
 | `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
@@ -993,7 +993,7 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
      "installationId": "<the number in the installation's address>",
      "tokens": [
        {
-         "file": "/home/builder/.jig/github-tokens/hub",
+         "file": "/var/lib/jig-tokens/hub/token",
          "repositories": ["app", ".jig-hub-authority"],
          "permissions": {
            "actions": "read",
@@ -1006,7 +1006,7 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
          }
        },
        {
-         "file": "/home/builder/.jig/github-tokens/publisher",
+         "file": "/var/lib/jig-tokens/publisher/token",
          "repositories": ["app"],
          "permissions": { "contents": "write", "pull_requests": "write" }
        }
@@ -1014,8 +1014,11 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    }
    ```
 
-   Make the directory of the files first, as the account that reads them, with
-   mode 700. Each file gets the owner of its directory.
+   Each file gets the owner of its directory, and only that account can read it.
+   So make one directory for each reader first, owned by the account that the
+   Hub or the dispatcher runs as, which may be the same one:
+   `install -d -m 700 -o <account> -g <its group> /var/lib/jig-tokens/hub`, and
+   the same for `publisher`.
 4. **The unit and its timer.** `LoadCredential` gives the key to this unit's
    process and to no other:
 
@@ -1035,7 +1038,7 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    NoNewPrivileges=yes
    PrivateTmp=yes
    ProtectSystem=strict
-   ReadWritePaths=/home/builder/.jig/github-tokens
+   ReadWritePaths=/var/lib/jig-tokens
    ```
 
    ```ini

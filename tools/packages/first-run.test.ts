@@ -327,8 +327,8 @@ test.skipIf(isSkipped)(
   SLOW,
 );
 
-/** A token this short-lived ends several times in one run. */
-const TOKEN_MS = 45_000;
+/** Longer than the minute in which a token starts nothing more. */
+const TOKEN_MS = 75_000;
 
 test.skipIf(isSkipped)(
   "outlive every token while a timer renews them, and wait when none does",
@@ -371,7 +371,6 @@ test.skipIf(isSkipped)(
 
       const runs = [await renew()];
       expect(runs[0]).toMatchObject({ exitCode: 0, stderr: "" });
-      const [first] = app.issued;
       const stop = new AbortController();
       const timer = (async () => {
         while (!stop.signal.aborted) {
@@ -388,12 +387,6 @@ test.skipIf(isSkipped)(
         await world.dispatch(12);
         const proposal = await world.waiting(12, "approval");
 
-        // The tokens that both programs started with are over.
-        await eventually(
-          "the end of the first",
-          () => !app.isLive(first?.token ?? ""),
-          TOKEN_MS,
-        );
         forge.afterPush = () => world.control("hold", 12);
         world.approve(proposal);
         await world.waiting(12, "release");

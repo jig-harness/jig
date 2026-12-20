@@ -151,7 +151,11 @@ async function ask(
     throw new RenewalProblem("GitHub did not answer");
   }
   if (status !== 201) throw new RenewalProblem(`GitHub answered ${status}`);
-  const stored = parseToken(`${body.token}\n${body.expires_at}`);
+  const { token, expires_at: end } = body;
+  const stored =
+    typeof token === "string" && typeof end === "string"
+      ? parseToken(`${token}\n${end}`)
+      : undefined;
   if (!stored?.endsAt)
     throw new RenewalProblem("GitHub's answer holds no token with an end");
   return { token: stored.token, endsAt: stored.endsAt };

@@ -9,8 +9,10 @@ export interface StoredToken {
 
 const TOKEN = /^[\x21-\x7e]{1,4096}$/;
 
-/** A token this close to its end starts nothing that could outlast it. */
-export const LAST_USE_MS = 30_000;
+/** A token this close to its end starts nothing. The hub's admission of an
+ * effect takes up to three calls of ten seconds, and the write then has as long
+ * again to begin. */
+export const LAST_USE_MS = 60_000;
 
 function instantOf(text: string): Temporal.Instant | undefined {
   try {

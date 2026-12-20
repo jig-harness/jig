@@ -363,9 +363,10 @@ export function createPublisher(options: PublisherOptions) {
     const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
       if (await unobstructed(work)) moved = 0;
-      await pause.answered(() => {
+      await pause.answered(async () => {
+        await look();
+        // Looking can take minutes, and nothing after this may wait.
         readToken(settings.tokenFile, LAST_USE_MS);
-        return look();
       });
       if (signal.aborted) throw new Interrupted();
       const outcome = await effects.perform(request.lease(), effect, () => {

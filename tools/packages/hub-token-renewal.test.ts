@@ -139,8 +139,15 @@ test("a failed renewal leaves the token in use, and says when it ends", async ()
     });
   }
 
-  // One file that cannot be replaced keeps no other from being renewed.
   issuer.refuses = undefined;
+  issuer.forgets = true;
+  const without = await renewer.renew();
+  expectSpawnExit(without, 1);
+  expect(without.stderr).toContain("holds no token with an end");
+  expect(readFileSync(hubFile, "utf8")).toBe(before);
+  issuer.forgets = false;
+
+  // One file that cannot be replaced keeps no other from being renewed.
   rmSync(hubFile);
   mkdirSync(hubFile);
   const earlier = held(publisherFile)?.token;

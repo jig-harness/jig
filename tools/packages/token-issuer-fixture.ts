@@ -32,6 +32,8 @@ export function tokenIssuer() {
     lifeMs: 3_600_000,
     /** Answer with this status in place of a token. */
     refuses: undefined as number | undefined,
+    /** Leave the token out of the answer. */
+    forgets: false,
     /** Runs when a token is made, before the answer says so. */
     made: (() => undefined) as () => Promise<void> | void,
   };
@@ -74,7 +76,10 @@ export function tokenIssuer() {
       await state.made();
       const expires_at =
         Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
-      return Response.json({ token, expires_at }, { status: 201 });
+      return Response.json(
+        { ...(state.forgets ? {} : { token }), expires_at },
+        { status: 201 },
+      );
     },
   });
 }

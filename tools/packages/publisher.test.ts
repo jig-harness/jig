@@ -611,7 +611,7 @@ test("a token about to end starts no effect, and the renewed one goes on by itse
           /^The forge token ends at 20.*renewed it$/,
         ),
       });
-    if (count === 20) endsIn(20);
+    if (count === 20) endsIn(50);
     if (count === 40) endsIn(3_600);
   });
   expect(await host.start(trusting).publish(request)).toEqual(published);
