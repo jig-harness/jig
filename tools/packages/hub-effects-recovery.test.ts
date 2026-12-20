@@ -4,13 +4,14 @@
 // host's journal and the owner's command are the real ones; the forge is a file
 // with one line for each write that arrived.
 import { strict as assert } from "node:assert";
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts";
 import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
 import { EnrollmentFailure } from "../../packages/dispatcher/src/enrollment/failure.ts";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   attemptOnHub,
   launch,
@@ -33,6 +34,41 @@ const WRITES = [
   },
   { what: "pull request", effect: pullRequest, proof: opened, named: "7" },
 ] as const;
+
+/** An attempt on its way to `effect`: a pull request follows its push. */
+async function attemptBefore(
+  effect: Write,
+  options?: Parameters<typeof attemptOnHub>[0],
+) {
+  const on = await attemptOnHub(options);
+  if (effect === pullRequest) {
+    using ledger = on.open();
+    expect(
+      await ledger.perform(on.lease, push, async () => ({ applied: pushed })),
+    ).toMatchObject({ state: "applied", reported: true });
+  }
+  return on;
+}
+
+/** What GitHub shows of the branch and the pull request, each with a change. */
+const branchAt = (sha: string) => ({
+  ref: "refs/heads/topic",
+  object: { type: "commit", sha },
+});
+const pullAt = ({
+  repo = "Sample/widgets",
+  ref = "topic",
+  sha = pushed.observedCommitSha as string,
+  base = "main",
+} = {}) => ({
+  number: 7,
+  state: "open",
+  title: "unrelated \u202e text",
+  head: { ref, sha, repo: { full_name: repo } },
+  base: { ref: base },
+});
+const BRANCH = "repos/sample/widgets/git/ref/heads/topic";
+const PULL = "repos/sample/widgets/pulls/7";
 
 /** A forge that takes a branch or a pull request, over a network that fails. */
 function forge(on: On, proof: typeof pushed | typeof opened) {
@@ -155,7 +191,7 @@ const reservation = (ledger: ReturnType<On["open"]>) => {
 
 for (const { what, effect, proof } of WRITES)
   test(`a ${what} whose answer was lost is settled by a later look, after it escalated`, async () => {
-    await using on = await attemptOnHub();
+    await using on = await attemptBefore(effect);
     const remote = forge(on, proof);
     remote.cut("after");
     {
@@ -190,7 +226,7 @@ for (const { what, effect, proof } of WRITES)
 for (const { what, effect, proof } of WRITES)
   for (const interruption of ["cut network", "kill"] as const)
     test(`a ${what} that a ${interruption} kept from the forge is made once the owner found it missing`, async () => {
-      await using on = await attemptOnHub({ realTime: true });
+      await using on = await attemptBefore(effect, { realTime: true });
       const remote = forge(on, proof);
       if (interruption === "kill") await killAt(on, effect, "before sending");
       using ledger = on.open({ observe: remote.look });
@@ -232,26 +268,53 @@ for (const { what, effect, proof } of WRITES)
 
 for (const { what, effect, proof, named } of WRITES)
   test(`a ${what} that the owner found applied is never made again`, async () => {
-    await using on = await attemptOnHub();
+    await using on = await attemptBefore(effect);
     const remote = forge(on, proof);
     remote.cut("after");
     using ledger = on.open({ observe: remote.look });
     await ledger.perform(on.lease, effect, remote.write(effect));
     const id = reservation(ledger);
     await using command = await owner(on);
-    const checked = ["--checked", "The forge shows it."];
-    for (const wrong of ["6".repeat(40), "pull/7"])
-      expect(
-        await command.resolve([id, "--applied", wrong, ...checked], 1),
-      ).toStartWith("reconciliation-proof-invalid:");
+    const apply = [id, "--applied", named, "--checked", "It is there."];
+    // The Hub reads the forge itself, and takes nobody's word for it.
+    expect(await command.resolve(apply, 1)).toStartWith(
+      "reconciliation-proof-invalid: ",
+    );
+    const other = "6".repeat(40);
+    const unfit =
+      effect === push
+        ? [branchAt(other)]
+        : [
+            pullAt({ repo: "fork/widgets" }),
+            pullAt({ ref: "other" }),
+            pullAt({ sha: other }),
+            pullAt({ base: "release" }),
+          ];
+    const path = effect === push ? BRANCH : PULL;
+    for (const shown of unfit) {
+      on.github[path] = shown;
+      const said = await command.resolve(apply, 1);
+      expect(said).toStartWith("reconciliation-proof-invalid: GitHub shows {");
+      expect(said).not.toMatch(/\p{Cf}/u);
+    }
+    on.github[path] = effect === push ? branchAt(named) : pullAt();
     expect(
-      await command.resolve([id, "--applied", named, ...checked]),
-    ).toMatchObject({
+      await command.resolve([id, "--applied", other, ...apply.slice(3)], 1),
+    ).toStartWith("reconciliation-proof-invalid: ");
+    expect(on.hub.hub.effectStatus(id)).toMatchObject({
+      state: "escalated",
+      exclusivityHeld: true,
+    });
+    expect(await command.resolve(apply)).toMatchObject({
       state: "operator-resolved",
       operatorDecision: {
         decision: "applied",
         appliedEvidence: { targetRef: named },
       },
+      observed:
+        effect === push
+          ? { repo: "sample/widgets", branch: "topic", commit: named }
+          : { pullRequest: 7, headCommit: pushed.observedCommitSha },
     });
     // While the host sees nothing, it asks again, and the Hub admits nothing.
     for (let each = 0; each <= MAX_TRIES; each += 1)
@@ -260,6 +323,95 @@ for (const { what, effect, proof, named } of WRITES)
       ).not.toBe("applied");
     expect(on.destination.sent()).toHaveLength(1);
   });
+
+for (const { what, effect, proof } of WRITES)
+  test(`after "not applied" the Hub admits only the identical ${what}, whatever the host asks`, async () => {
+    await using on = await attemptBefore(effect);
+    const remote = forge(on, proof);
+    remote.cut("before");
+    using ledger = on.open({ observe: remote.look });
+    await ledger.perform(on.lease, effect, remote.write(effect));
+    const { request } =
+      ledger.history("work-1", 1).at(-1) ?? assert.fail("no effect");
+    await using command = await owner(on);
+    await command.resolve([reservation(ledger), ...NOT_APPLIED]);
+    const other = `sha256:${"9".repeat(64)}`;
+    const changed =
+      effect === push
+        ? {
+            expectedNewHeadSha: "6".repeat(40),
+            expectedHeadSha: "7".repeat(40),
+            patchDigest: other,
+          }
+        : {
+            baseBranch: "release",
+            titleDigest: other,
+            bodyDigest: other,
+          };
+    const ask = async (change: object) => {
+      const { effectKind, workId, attempt } = request;
+      const target = { ...request.target, ...change };
+      return await ledger.hub.reserve({
+        ...request,
+        target,
+        effectDigest: effectDigest({
+          effectKind,
+          workId,
+          attempt,
+          target,
+        } as Parameters<typeof effectDigest>[0]),
+        idempotencyKey: `changed:${Object.keys(change)}`,
+      } as typeof request);
+    };
+    for (const [field, value] of Object.entries(changed))
+      await expect(ask({ [field]: value })).rejects.toMatchObject({
+        code: "effect-forbidden",
+      });
+    remote.cut(undefined);
+    expect(
+      await ledger.perform(on.lease, effect, remote.write(effect)),
+    ).toMatchObject({ state: "applied", reported: true });
+    expect(on.destination.sent()).toHaveLength(1);
+    // The identical push is made, so the attempt may go on to another commit.
+    if (effect === push)
+      expect(await ask({ expectedNewHeadSha: "6".repeat(40) })).toMatchObject({
+        reservationId: expect.any(String),
+      });
+  });
+
+test("a pull request is proved only by its repository, branches and pushed commit", async () => {
+  const { pullRequest: shown, ...unnamed } = opened;
+  const wrong = [
+    unnamed,
+    ...[
+      { repo: "fork/widgets" },
+      { headBranch: "other" },
+      { baseBranch: "release" },
+      { headCommitSha: "6".repeat(40) },
+    ].map((change) => ({ ...opened, pullRequest: { ...shown, ...change } })),
+  ];
+  for (const proof of wrong) {
+    await using on = await attemptBefore(pullRequest);
+    using ledger = on.open();
+    expect(
+      await ledger.perform(on.lease, pullRequest, async () => ({
+        applied: proof,
+      })),
+    ).toMatchObject({ state: "uncertain", code: "proof-refused" });
+    expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
+      state: "escalated",
+      exclusivityHeld: true,
+    });
+  }
+});
+
+test("no pull request is opened for a branch that the Hub saw no push to", async () => {
+  await using on = await attemptOnHub();
+  using ledger = on.open();
+  expect(
+    await ledger.perform(on.lease, pullRequest, () => assert.fail()),
+  ).toMatchObject({ state: "not-started", code: "effect-forbidden" });
+});
 
 test("an effect that the Hub already escalated is not escalated again", async () => {
   await using on = await attemptOnHub();
@@ -364,42 +516,39 @@ const launchAgain = (on: On) => async () => {
 };
 
 for (const [point, state, recorded, started] of LAUNCHES)
-  for (const proof of ["a restarted machine", "an emptied service"] as const)
-    test(`a launch killed ${point} is settled by ${proof} and never repeated`, async () => {
-      await using on = await attemptOnHub({ realTime: true });
-      await killAt(on, launch, point);
-      {
-        // The worker may still run, so nothing is settled and nothing starts.
-        using ledger = on.open();
-        await ledger.recover();
-        expect(
-          await ledger.perform(on.lease, launch, launchAgain(on)),
-        ).toMatchObject({
-          state: state === "applied" ? "running" : "uncertain",
-        });
-        expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
-          exclusivityHeld: true,
-        });
-      }
-      if (proof === "a restarted machine") on.machine.start("boot-2");
-      else {
-        on.machine.processes([]);
-        on.machine.processes([process.pid], "");
-      }
+  test(`a launch killed ${point} is held until its machine has restarted, and never repeated`, async () => {
+    await using on = await attemptOnHub({ realTime: true });
+    await killAt(on, launch, point);
+    const held = async () => {
       using ledger = on.open();
-      expect(await ledger.recover()).toMatchObject([
-        { outcome: { state, reported: true } },
-      ]);
-      expect(await ledger.recover()).toEqual([]);
+      await ledger.recover();
+      expect(
+        await ledger.perform(on.lease, launch, launchAgain(on)),
+      ).toMatchObject({ state: state === "applied" ? "running" : "uncertain" });
       expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
-        state: recorded,
-        exclusivityHeld: false,
+        exclusivityHeld: true,
       });
-      await ledger.perform(on.lease, launch, launchAgain(on));
-      expect(on.destination.sent()).toHaveLength(started);
+    };
+    // The worker may still run, wherever it went. Another machine's boot says
+    // nothing of this one.
+    await held();
+    on.machine.start("boot-2", "n".repeat(32));
+    await held();
+    on.machine.start("boot-2");
+    using ledger = on.open();
+    expect(await ledger.recover()).toMatchObject([
+      { outcome: { state, reported: true } },
+    ]);
+    expect(await ledger.recover()).toEqual([]);
+    expect(on.hub.hub.effectStatus(reservation(ledger))).toMatchObject({
+      state: recorded,
+      exclusivityHeld: false,
     });
+    await ledger.perform(on.lease, launch, launchAgain(on));
+    expect(on.destination.sent()).toHaveLength(started);
+  });
 
-test("the owner ends a launch that no machine can prove gone, and never takes it back", async () => {
+test("the owner cannot end a launch, because the server cannot see its worker", async () => {
   await using on = await attemptOnHub();
   using ledger = on.open();
   await ledger.perform(on.lease, launch, () =>
@@ -407,58 +556,13 @@ test("the owner ends a launch that no machine can prove gone, and never takes it
   );
   const id = reservation(ledger);
   await using command = await owner(on);
-  expect(await command.resolve([id, ...NOT_APPLIED], 1)).toStartWith(
-    "invalid-request: a launch may have run",
-  );
-  await command.resolve([
-    id,
-    "--applied",
-    "killed",
-    "--checked",
-    "The process list shows no worker.",
-  ]);
-  expect(on.hub.hub.effectStatus(id)?.exclusivityHeld).toBe(false);
-  await ledger.recover();
-  expect(await ledger.perform(on.lease, launch, launchAgain(on))).toMatchObject(
-    { state: "not-started", code: "effect-forbidden" },
-  );
-  expect(on.destination.sent()).toEqual([]);
-});
-
-test("a machine that cannot tell holds the launch, and so does its own launcher", async () => {
-  await using on = await attemptOnHub();
-  const { machine } = on;
-  machine.processes([]);
-  {
-    using ledger = on.open();
-    await ledger.perform(on.lease, launch, launchAgain(on));
-    // The launcher itself sees the exit and its code, so it does not guess.
-    expect(await ledger.recover()).toMatchObject([
-      { outcome: { state: "running" } },
-    ]);
-  }
-  const held = async () => {
-    using ledger = on.open();
-    const [{ outcome } = assert.fail()] = await ledger.recover();
-    return outcome.state === "running";
-  };
-  const write = (name: string, value: string) =>
-    writeFileSync(join(on.directory, "machine", name), value);
-  // Another machine's boot says nothing of this one.
-  machine.start("boot-2");
-  write("id", "n".repeat(32));
-  expect(await held()).toBe(true);
-  machine.start("boot-1");
-  machine.processes([process.pid], "");
-  expect(await held()).toBe(true);
-  machine.processes([]);
-  machine.processes([process.pid, 4242], "");
-  expect(await held()).toBe(true);
-  machine.processes([process.pid], "");
-  // Without version 2 of the control groups, a missing one proves nothing.
-  const version = join(on.directory, "machine/groups/cgroup.controllers");
-  rmSync(version);
-  expect(await held()).toBe(true);
-  writeFileSync(version, "");
-  expect(await held()).toBe(false);
+  const ended = ["--applied", "killed", "--checked", "No worker is left."];
+  for (const claim of [ended, NOT_APPLIED])
+    expect(await command.resolve([id, ...claim], 1)).toStartWith(
+      "invalid-request: only its host can prove that a launch ended",
+    );
+  expect(on.hub.hub.effectStatus(id)).toMatchObject({
+    state: "escalated",
+    exclusivityHeld: true,
+  });
 });

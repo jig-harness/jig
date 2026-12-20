@@ -405,7 +405,7 @@ test("settling the last open effect lets the terminal attempt's issue be claimed
   });
 });
 
-test("an escalated effect leaves only by its own strong proof or the owner's fitting decision", async () => {
+test("an escalated launch leaves only by the fence of its own worker, and by no decision", async () => {
   using f = recoveryFixture();
   using hub = await open(f);
   const consume = await reserveLaunch(hub);
@@ -417,11 +417,9 @@ test("an escalated effect leaves only by its own strong proof or the owner's fit
     invocationId,
     operatorId: "owner",
     decision: "applied",
-    targetRef: "killed",
+    proof: exited.appliedProof,
     ...verified,
   } as const;
-  // Only an effect that its host gave up waits for a decision.
-  expect(await hub.resolveEffect(decision)).toEqual(unproven);
   expect(
     await hub.escalateEffect({ ...keyed(consume, "up"), reason: "crash" }),
   ).toMatchObject(accepted);
@@ -441,13 +439,10 @@ test("an escalated effect leaves only by its own strong proof or the owner's fit
       },
     ],
   ] as const)
-    expect(await hub.settleEffect(keyed(consume, key), weak)).toMatchObject({
-      ok: false,
-      code: "escalation-required",
-    });
+    expect(await hub.settleEffect(keyed(consume, key), weak)).toEqual(unproven);
   for (const wrong of [
-    { ...decision, invocationId: second.invocation },
-    { ...decision, externalCheckSummary: " " },
+    decision,
+    { ...decision, proof: started.appliedProof },
     {
       ...decision,
       decision: "absent",
@@ -460,23 +455,25 @@ test("an escalated effect leaves only by its own strong proof or the owner's fit
     state: "escalated",
     exclusivityHeld: true,
   });
-  // Nothing can check a merge that no host may make yet, so none is named.
-  const kind = (is: string) =>
-    f.db.run("UPDATE effect SET effect_kind=?", [is]);
-  kind("pr.merge");
-  expect(await hub.resolveEffect({ ...decision, targetRef: head })).toEqual(
-    unproven,
-  );
-  kind("launch");
-  expect(await hub.resolveEffect(decision)).toEqual(accepted);
-  expect(hub.escalatedEffects()).toEqual([]);
-  expect(hub.describedEffect(reservationId)).toMatchObject({
-    state: "operator-resolved",
-    reason: "crash",
-    operatorDecision: {
-      appliedEvidence: { proofKind: "runtime-exit", targetRef: "killed" },
+  const fence = {
+    resolution: "confirmed-absent",
+    absenceEvidence: {
+      kind: "runtime-fence",
+      previousIncarnation: consume.boot,
+      currentIncarnation: consume.boot,
+      workerRunId: "run",
+      runtimeHandleId: `boot:1:${invocationId}`,
+      fenceKind: "cgroup-exited",
+      observedProcesses: 0,
+      terminalExitObservedAtMs: 203,
+      checkedAtMs: 203,
     },
+  } as const;
+  expect(await hub.settleEffect(keyed(consume, "f"), fence)).toMatchObject({
+    ...accepted,
+    state: "confirmed-absent",
   });
+  expect(hub.escalatedEffects()).toEqual([]);
   // The attempt goes on without a second launch.
   expect(
     await reserve(hub, consume, {

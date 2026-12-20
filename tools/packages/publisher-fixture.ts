@@ -96,7 +96,7 @@ interface Pull {
 }
 
 /** The three answers of GitHub that the publisher reads. */
-function scriptedForge() {
+function scriptedForge(headOf: (branch: string) => string) {
   const script = {
     name: "Sample/Widgets",
     defaultBranch: "main",
@@ -109,7 +109,12 @@ function scriptedForge() {
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
-    head: { ref: pull.head, repo: { full_name: script.name } },
+    head: {
+      ref: pull.head,
+      sha: headOf(pull.head),
+      repo: { full_name: script.name },
+    },
+    base: { ref: pull.base },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -222,7 +227,10 @@ function ledger(file: string, observer: () => Publisher) {
     write(kind, { step, proof });
     return { state: step, proof, reported: true };
   };
-  return Object.assign(script, { perform });
+  return Object.assign(script, {
+    perform,
+    proofOf: (kind: Kind) => read()[kind]?.proof,
+  });
 }
 
 interface Draft {
@@ -240,7 +248,7 @@ export interface Changes {
 export function publisherScratch() {
   const root = mkdtempSync(join(tmpdir(), "jig-publisher-"));
   const remote = repository(root);
-  const forge = scriptedForge();
+  const forge = scriptedForge((branch) => remote.show("rev-parse", branch));
   const state = join(root, "state");
   const files = join(root, "files");
   mkdirSync(files);

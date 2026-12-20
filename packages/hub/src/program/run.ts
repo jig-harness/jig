@@ -126,16 +126,6 @@ async function serve(
     repositories,
     now: clock.wallMs,
   });
-  const identity = await createHubIdentity({
-    hub: authority,
-    instance: storage.instance,
-    signingKey: config.signingKey,
-    dashboardOrigin: server.dashboardOrigin,
-    now: clock.wallMs,
-    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    random: randomBytes,
-    ...(sources?.github ? { repositoryOf } : {}),
-  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -148,6 +138,17 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const identity = await createHubIdentity({
+    hub: authority,
+    instance: storage.instance,
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
+    ...(intake?.forge ? { forge: intake.forge } : {}),
+    random: randomBytes,
+    ...(sources?.github ? { repositoryOf } : {}),
+  });
   const views = {
     hub: authority,
     viewers: identity.viewers,

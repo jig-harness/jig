@@ -553,7 +553,11 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      - `git.push`: `git-push-applied` where `observedCommitSha === expectedNewHeadSha`
        from the reserved `gitPushTarget` (never an arbitrary SHA).
      - `forge.write`: `forge-write-applied` carrying the created/updated
-       `forgeRecordId`.
+       `forgeRecordId`. The proof of a `pr-open` also names the `pullRequest`
+       it found (`repo`, `baseBranch`, `headBranch`, `headCommitSha`). The Hub
+       compares the names with the reservation, and the commit with the last
+       settled `git.push` of the same work to that branch. It reserves no
+       `pr-open` for a branch without such a push.
      - `tracker.write`: `tracker-write-applied` carrying the observed
        `trackerRevision`.
      - `pr.merge`: `pr-merge-applied` carrying both `mergeCommitSha` and
@@ -564,8 +568,8 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        (releasing launch exclusivity while leaving the attempt open for
        publication). A restarted dispatcher that finds the worker gone without
        having seen it exit reports `exitCode: 255`. Only a changed boot ID of
-       the same machine, or a service control group that holds no process but
-       the dispatcher itself, shows that the worker is gone.
+       the same machine shows that the worker is gone: a worker can leave the
+       control group that it was started in.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -659,6 +663,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        the observed commit SHA, created PR/comment/issue ID, tracker revision,
        merge SHA or runtime exit) alongside `externalCheckSummary`,
        `operatorId`, `reason` and `resolvedAtMs`—never requires absence proofs.
+       The administrator names the commit or the pull request. The Hub reads it
+       at the destination, shows it, and refuses it with
+       `reconciliation-proof-invalid` unless it fits the reservation as a
+       host's proof must.
      - **`decision: "absent"`:** Establishes **both** verified sender exclusion
        (`senderExclusionProof`: host/process dead or credential revoked so no
        queued write can still depart) **and** authoritative absence plus
@@ -669,10 +677,13 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        deleting a ref before verifying outcome and never relying on token
        revocation plus a point-in-time read alone) alongside
        `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
-       either proof is inconclusive, the operator keeps exclusivity held. It
-       applies to an external write only: a launch may have run, so the
-       operator ends it with `decision: "applied"`. The same attempt may then
-       reserve the absent write again, under a new reservation.
+       either proof is inconclusive, the operator keeps exclusivity held.
+       The same attempt may then reserve the absent write again, under a new
+       reservation with the same `effectDigest`. Until that write is made, the
+       Hub refuses any other write of its kind and action.
+
+     Neither decision applies to a launch. The Hub cannot see the host's
+     processes, so only the host's proof ends one.
 
 An `escalated` effect keeps two ways out besides the operator's decision,
 because each proves the outcome beyond doubt: `confirmed-applied` for the exact

@@ -161,7 +161,6 @@ function decideBurn(
   input: BurnSettlement,
   effect: NonNullable<ReturnType<typeof storedEffect>>,
 ) {
-  if (effect.status === "escalated") return conflict("escalation-required");
   if (
     !unsettled(effect) ||
     effect.status === "running" ||

@@ -1336,10 +1336,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "7a3fa80810200b0c09e750a956b6803847206ec7d12db07879eecd048362b128",
+      "specSha256": "a3d88742312f8fb2cac61759616bf8df87e70c0000aad8e3e05eba2090423f17",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state: their settlement always rests on evidence of the exact outcome, which is what the section now also accepts after an escalation. The Lean admission model, which has the state, changes with it."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares is below them. The Lean admission model, which has the state, also lets an administrator end a launch, so it proves more than the Hub now allows."
     },
     {
       "id": "OP-EFF-05",

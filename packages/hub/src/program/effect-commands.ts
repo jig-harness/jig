@@ -29,9 +29,9 @@ async function resolve(operations: Administration, input: Input) {
     throw new InvalidCommand(
       `this effect is ${state}, and only an escalated one waits for a decision`,
     );
-  if (!applied && effectKind === "launch")
+  if (effectKind === "launch")
     throw new InvalidCommand(
-      "a launch may have run: use --applied to say how its worker ended",
+      "only its host can prove that a launch ended: restart the host's machine, and its dispatcher settles the launch",
     );
   const decided = {
     reservationId,
@@ -43,24 +43,21 @@ async function resolve(operations: Administration, input: Input) {
       "what you looked at and what it showed",
     ),
   };
-  return await operations.resolveEffect(
-    applied
-      ? { ...decided, decision: "applied", targetRef: text(input, "applied") }
-      : {
-          ...decided,
-          decision: "absent",
-          senderExclusionProof: words(
-            input,
-            "sender",
-            "why nothing can still send it",
-          ),
-          destinationExclusionProof: words(
-            input,
-            "destination",
-            "why it can no longer arrive",
-          ),
-        },
-  );
+  if (applied)
+    return await operations.resolveApplied(decided, text(input, "applied"));
+  return await operations.resolveAbsent({
+    ...decided,
+    senderExclusionProof: words(
+      input,
+      "sender",
+      "why nothing can still send it",
+    ),
+    destinationExclusionProof: words(
+      input,
+      "destination",
+      "why it can no longer arrive",
+    ),
+  });
 }
 
 export const effectCommands = { "resolve-effect": resolve };

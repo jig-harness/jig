@@ -94,7 +94,13 @@ export const pushed = {
 } as const;
 export const opened = {
   kind: "forge-write-applied",
-  forgeRecordId: "pull-7",
+  forgeRecordId: "7",
+  pullRequest: {
+    repo: "sample/widgets",
+    baseBranch: "main",
+    headBranch: "topic",
+    headCommitSha: NEW_HEAD,
+  },
   observedAtMs: 1,
 } as const;
 export const launched = {
@@ -130,33 +136,18 @@ export function destination(directory: string) {
   };
 }
 
-/** The stand-in for the host's machine: what Linux tells of its boot and of
- * the processes in the dispatcher's service. It starts with a worker running. */
+/** The stand-in for the host's machine: what Linux tells of its boot. */
 export function machine(directory: string) {
   const at = (name: string) => join(directory, "machine", name);
-  const unit = at("groups/user.slice/jig.service");
-  const write = (path: string, text: string) => writeFileSync(path, text);
-  function start(boot: string) {
-    mkdirSync(join(unit, "worker"), { recursive: true });
-    write(at("id"), "m".repeat(32));
-    write(at("boot"), `${boot}\n`);
-    write(at("group"), "0::/user.slice/jig.service\n");
-    write(at("groups/cgroup.controllers"), "");
-    write(join(unit, "cgroup.procs"), "");
-    write(join(unit, "worker", "cgroup.procs"), "4242\n");
+  function start(boot: string, id = "m".repeat(32)) {
+    mkdirSync(join(directory, "machine"), { recursive: true });
+    writeFileSync(at("id"), `${id}\n`);
+    writeFileSync(at("boot"), `${boot}\n`);
   }
-  if (!existsSync(unit)) start("boot-1");
+  if (!existsSync(at("id"))) start("boot-1");
   return {
-    unit,
     start,
-    processes: (pids: readonly number[], group = "worker") =>
-      write(join(unit, group, "cgroup.procs"), `${pids.join("\n")}\n`),
-    runtime: linuxRuntime({
-      machine: at("id"),
-      boot: at("boot"),
-      group: at("group"),
-      groups: at("groups"),
-    }),
+    runtime: linuxRuntime({ machine: at("id"), boot: at("boot") }),
   };
 }
 
@@ -285,7 +276,16 @@ export function recordProposal(hub: TestHub, { workId }: AttemptLease) {
 /** A Hub, its enrolled host and one claimed attempt with a proposal. */
 export async function attemptOnHub({ realTime = false } = {}) {
   const scratch = enrollmentScratch({ realTime });
-  const hub = await openHub(scratch, "hub");
+  /** What GitHub answers to the Hub's reads, by path. */
+  const github: Record<string, unknown> = {};
+  const hub = await openHub(scratch, "hub", {
+    forge: {
+      rest: async ({ method = "GET", path }) =>
+        method === "GET" && path in github
+          ? { ok: true, value: { body: JSON.stringify(github[path]) } }
+          : { ok: false, failure: { code: "unauthorized", reason: "none" } },
+    },
+  });
   const host = openHost(scratch, hub);
   const enrollment = await host.join();
   const lease = await claimed(hub, enrollment, scratch.clock.now());
@@ -298,6 +298,7 @@ export async function attemptOnHub({ realTime = false } = {}) {
     enrollment,
     lease,
     directory,
+    github,
     destination: destination(directory),
     machine: machine(directory),
     open: (parts?: LedgerParts) =>

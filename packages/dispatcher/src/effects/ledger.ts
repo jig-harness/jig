@@ -92,8 +92,8 @@ export interface LedgerOptions {
   readonly now: () => number;
   /** Look at the destination of an effect this host may have handed over. */
   readonly observe: (effect: EffectTry) => Promise<Observation>;
-  /** What the machine knows of a launch's processes. A launch must start its
-   * worker as a child of this process, or the machine cannot tell. */
+  /** What the machine knows of its own restarts. A launch must start its
+   * worker on this machine, or a restart proves nothing. */
   readonly runtime?: Runtime;
 }
 
@@ -151,8 +151,6 @@ function outcome(effect: EffectTry): EffectOutcome {
 
 export function effectLedger(options: LedgerOptions) {
   const { journal, hub, now, runtime = linuxRuntime() } = options;
-  /** This process sees the end of its own launches, and their exit code. */
-  const own = new Set<number>();
   let turn: Promise<unknown> = Promise.resolve();
 
   /** Two calls at once could each take the other's open effect for a crash. */
@@ -339,12 +337,12 @@ export function effectLedger(options: LedgerOptions) {
       : journal.move(effect, "applied", { proof });
   }
 
-  /** A launch by an earlier process, whose worker the machine proves gone. The
-   * launcher ran at the same place, so it is gone too, and no other process
-   * can use its spent launch: nothing can still start the worker. */
+  /** A launch from before the machine's last restart. Its worker and its
+   * launcher are both gone, and no other process can use its spent launch:
+   * nothing can still start the worker. */
   function gone(effect: EffectTry): Observation {
-    const { place, started, incarnation, tryId } = effect;
-    if (!place || own.has(tryId) || !runtime.ended(place)) return undefined;
+    const { place, started, incarnation } = effect;
+    if (!place || !runtime.ended(place)) return undefined;
     const at = now();
     if (effect.step === "running" && started?.kind === "launch-started")
       return {
@@ -577,7 +575,6 @@ export function effectLedger(options: LedgerOptions) {
       now(),
       slot === "launch" ? runtime.here() : undefined,
     );
-    own.add(spent.tryId);
     let ended: EffectTry;
     try {
       const result = await handOver(spent);

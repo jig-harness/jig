@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 17,
-  "aggregateDigest": "23251f2dbd63378dd336ed4f3c7962cb55e02bdfca89e057588f6003a80d4057",
+  "aggregateDigest": "9f9f5062285ad199b635411626907a33e164c87750c6ead941382023c15403be",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -26,7 +26,7 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "7150ff56b98503b6a367fd1a6f120a9e3cde4dd52a7ec5f5aee7e9f010fda228"
+      "sha256": "1fef5cfae9608a5faa4eb4a0de95c20bc46db7484c2bf052a2cbdad812948651"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
@@ -56,7 +56,7 @@
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
       "role": "recovery and admission rules",
-      "sha256": "5a36ddffa1f6fb87bad5a9b0baef0fa2f3974225601b1474f3b24c00345f3b22"
+      "sha256": "9c2e55dbaa590e8074efb38589ca8b9e89206aa1747d53100cd17778fc0e665a"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
@@ -66,17 +66,17 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "a10ca844a7f6e015244ac790008e4118bf3498ebd8aa96deffc2ef9e7d48c18e"
+      "sha256": "421e6559edd14325fe70d0470c490732646653e1782a530ae4bb52462134e23e"
     },
     {
       "path": "design/hub-protocol/traces.md",
       "role": "examples",
-      "sha256": "3ccbf99e33495c9de675ea31a31536f473e96d097f2e6eceb7c61f6d33bc6278"
+      "sha256": "8b7abcdf381cfbf2ee00fdc415be7f95b73481f1ab0123e62040753e57692b47"
     },
     {
       "path": "design/hub-protocol/typebox-blueprint.md",
       "role": "generator blueprint",
-      "sha256": "a4a1afbef992f9ebd4aa2ec4c604ce0bcdc3672db5691ff368afc2db79b12b9e"
+      "sha256": "cbf64290424f7e0164973354f583310f51861078f4c8f63a6dbfed48545aecb1"
     },
     {
       "path": "design/hub-protocol/verification-matrix.md",

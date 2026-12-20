@@ -13,9 +13,10 @@ import {
   changed,
   HubStorageError,
   identifier,
+  type Queries,
   unchanged,
 } from "./connection.ts";
-import { storedEffect } from "./effects.ts";
+import { opensPullRequest, pushedHead, storedEffect } from "./effects.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import {
@@ -37,7 +38,7 @@ type Reconciliation = EffectReconcileRequest["payload"];
 type Applied = Extract<Reconciliation, { resolution: "confirmed-applied" }>;
 type Refused = Extract<Reconciliation, { resolution: "definite-refusal" }>;
 type Absent = Extract<Reconciliation, { resolution: "confirmed-absent" }>;
-type AppliedProof = Applied["appliedProof"];
+export type AppliedProof = Applied["appliedProof"];
 
 /** What the host reports, as the wire carries it. */
 export type ReportedOutcome =
@@ -65,8 +66,32 @@ const REFUSED_BY: Readonly<Record<EffectKind, readonly string[]>> = {
   "pr.merge": ["forge-http-rejected"],
 };
 
+/** Whether a forge record is the pull request that was reserved: the same
+ * repository and branches, at the commit that this work pushed. GitHub does
+ * not tell the case of a repository's name apart. */
+function provesForgeWrite(
+  tx: Queries,
+  effect: Effect,
+  target: EffectTarget,
+  proof: AppliedProof,
+): boolean {
+  if (proof.kind !== "forge-write-applied") return false;
+  if (!opensPullRequest(target)) return true;
+  const { pullRequest } = proof;
+  return (
+    pullRequest?.repo.toLowerCase() === target.repo.toLowerCase() &&
+    pullRequest.headBranch === target.headBranch &&
+    pullRequest.baseBranch === target.baseBranch &&
+    pullRequest.headCommitSha === pushedHead(tx, effect.work_id, target)
+  );
+}
+
 /** The proof of a write names what the reservation asked for. */
-function provesWrite(effect: Effect, proof: AppliedProof): boolean {
+export function provesWrite(
+  tx: Queries,
+  effect: Effect,
+  proof: AppliedProof,
+): boolean {
   const target = parseStoredJson(effect.target_body) as EffectTarget;
   switch (effect.effect_kind) {
     case "git.push":
@@ -76,7 +101,7 @@ function provesWrite(effect: Effect, proof: AppliedProof): boolean {
         proof.observedCommitSha === target.expectedNewHeadSha
       );
     case "forge.write":
-      return proof.kind === "forge-write-applied";
+      return provesForgeWrite(tx, effect, target, proof);
     case "tracker.write":
       return proof.kind === "tracker-write-applied";
     case "pr.merge":
@@ -98,6 +123,7 @@ function startedRun(effect: Effect): unknown {
 }
 
 function appliedState(
+  tx: Queries,
   effect: Effect,
   proof: AppliedProof,
 ): ReconciledState | undefined {
@@ -111,19 +137,20 @@ function appliedState(
       ? "settled"
       : undefined;
   return (effect.status === "possibly-sent" || effect.status === "escalated") &&
-    provesWrite(effect, proof)
+    provesWrite(tx, effect, proof)
     ? "confirmed-applied"
     : undefined;
 }
 
 /** The state a report proves, or undefined when it proves nothing. */
 function provenState(
+  tx: Queries,
   effect: Effect,
   reported: ReportedOutcome,
 ): ReconciledState | undefined {
   switch (reported.resolution) {
     case "confirmed-applied":
-      return appliedState(effect, reported.appliedProof);
+      return appliedState(tx, effect, reported.appliedProof);
     case "definite-refusal":
       return (effect.status === "possibly-started" ||
         effect.status === "possibly-sent") &&
@@ -186,13 +213,8 @@ export function effectOutcomeOperations(
             return { ...unchanged, state: replayedState(replay.outcome) };
           // An escalated effect takes the proof that it was made, or that its
           // worker is gone. Anything weaker leaves it to the owner.
-          const state = provenState(effect, reported);
-          if (!state)
-            return conflict(
-              effect.status === "escalated"
-                ? "escalation-required"
-                : "reconciliation-proof-invalid",
-            );
+          const state = provenState(tx, effect, reported);
+          if (!state) return conflict("reconciliation-proof-invalid");
           const { resolution: _, ...evidence } = reported;
           if (state === "running")
             tx.run(
