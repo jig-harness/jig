@@ -80,10 +80,15 @@ requirement that Jig evaluates for the current head.
   `approval_rev` and the hub revision in `evidence_rev`. Historical
   coverage (`approval_coverage`) can be partial or unknown even when
   the forge confirms a current decision directly. Clear `approval_expires`
-  for a disputed, unavailable, unbound or unverified decision.
-  Bound it by the earliest contributing expiry and ten minutes from
-  observation. Recheck at emission. An omitted or expired result
-  cannot establish that no approval is required.
+  for a disputed, unavailable, unbound or unverified decision. A
+  connector report that opens a dispute leaves a confirmed decision
+  as it is, until the next trusted read or its own expiry.
+  Also clear it when a trusted read states no approval: what the read
+  left out may no longer hold. Bound it by the earliest contributing
+  expiry and ten minutes from observation. Recheck at emission, against
+  the head, base, base ref and requirements digest the approval is used
+  for. An omitted or expired result cannot establish that no approval is
+  required.
 - On changed events, decision, requests, requirements, comparison,
   policy, trust or coverage, advance evidence, clear affected cached
   judgments and issue the [source invalidation](README.md#decision-order)

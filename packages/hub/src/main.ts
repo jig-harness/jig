@@ -12,6 +12,9 @@ import { host } from "@jig/protocol/bindings/host";
 import { integration } from "@jig/protocol/bindings/integration";
 import { mcp, runSteps } from "@jig/protocol/bindings/mcp";
 export * from "./server.ts";
+// The storage that the source intake handlers write to, and whose reads say
+// whether an approval is still evidence.
+export { type HubStorage, openHubStorage } from "./storage/index.ts";
 export {
   createRecoveredViewerWorkStore,
   type RecoveredViewerWorkOptions,

@@ -11,7 +11,7 @@ import type { RecordedObservation, SourceObservation } from "./source.ts";
 type HistoryEvent = (ApprovalEvidence | DeliveryHistory)["events"][number];
 type Fields = Readonly<Record<string, unknown>>;
 
-function historyOf(input: SourceObservation) {
+export function historyOf(input: SourceObservation) {
   switch (input.kind) {
     case "tracker":
       return input.observation.deliveryHistory;

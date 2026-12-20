@@ -137,7 +137,7 @@ function applyObservations(
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
-    history.record();
+    history.record(decision.changed);
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
     if (!decision.changed) continue;

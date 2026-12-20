@@ -716,13 +716,19 @@ an artifact imports anything but the allowed built-in modules.
 
 The [private reporting poller](integration/README.md) runs where the sources
 are reachable. Its checkpoint can contain source data. Keep it private and
-give one process at a time access to it.
+give one process at a time access to it. The checkpoint also keeps the ranges
+the poller could not read or send, until a
+[repair](integration/README.md#repair-a-gap) covers them.
 
 On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
-continuous integration handlers for `startHub`. The caller supplies the
-active grant lookup. The handlers check the whole batch and repeat the
-permission check inside the storage transaction. Reports remain unverified
-and cannot authorize work.
+continuous integration handlers for `startHub`. The caller supplies the storage
+from `openHubStorage` and the active grant lookup. The handlers check the whole
+batch and repeat the permission check inside the storage transaction. Reports
+remain unverified and cannot authorize work. A history that contradicts an
+earlier report is shown as unknown until a trusted read, which the Hub makes of
+the source itself, settles it. Ask `liveApproval` each time an approval is
+about to be used: it refuses a decision that has expired or that was made for
+another head, base or set of requirements.
 
 The handlers hold each credential to the
 [intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)

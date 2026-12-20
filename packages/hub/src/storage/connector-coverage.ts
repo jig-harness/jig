@@ -5,46 +5,39 @@ import {
   type Queries,
   storedInteger,
 } from "./connection.ts";
+import {
+  borneOut,
+  type HistoryInput,
+  isDisputed,
+  openDispute,
+  restate,
+  statedHistory,
+  statedMerge,
+} from "./connector-disputes.ts";
 import { canonicalJson } from "./records.ts";
+import { historyOf } from "./source-history.ts";
 import type { SourceObservation } from "./source.ts";
 
 type HistoryCheck = "consistent" | "missing-transition" | "disputed";
 
-// The event key starts with the canonical subject followed by a comma.
-// The next ASCII character bounds that exact prefix in the primary index.
+/** Compare a report with the retained events the source has not since failed
+ * to bear out. */
 function compareHistory(
   tx: Queries,
   p: string,
-  input: SourceObservation,
+  input: HistoryInput,
 ): HistoryCheck {
-  if (input.kind === "ci") return "consistent";
-  const history =
-    input.kind === "tracker"
-      ? input.observation.deliveryHistory
-      : input.observation.approvalEvidence;
+  const history = historyOf(input);
   if (!history) return "consistent";
-  const family =
-    input.kind === "tracker" ? "connector-history" : "connector-approval";
-  const subject =
-    input.kind === "tracker"
-      ? [input.observation.namespace, input.observation.itemId]
-      : [input.observation.prNumber];
-  const prefix = canonicalJson(subject).slice(0, -1);
-  const incoming = canonicalJson(
-    history.events.map((event) => [
-      canonicalJson([...subject, event.eventId]),
-      event.revision,
-    ]),
-  );
+  const { family, rows, stated } = statedHistory(input);
   if (history.coverage === "complete") {
     const omitted = first<{ workflow: bigint }>(
       tx,
       sql`
-  SELECT MAX(CASE WHEN json_extract(body,'$.eventKind')='workflow' THEN 1 ELSE 0 END) AS workflow
-  FROM event_record WHERE p=${p} AND family=${family}
-  AND entity>=${`${prefix},`} AND entity<${`${prefix}-`}
-  AND entity NOT IN (SELECT json_extract(value,'$[0]') FROM json_each(${incoming}))
-  HAVING COUNT(*)>0`,
+  SELECT MAX(CASE WHEN json_extract(e.body,'$.eventKind')='workflow' THEN 1 ELSE 0 END) AS workflow
+  FROM event_record AS e WHERE e.p=${p} AND e.family=${family} AND ${rows}
+  AND e.entity NOT IN (SELECT json_extract(value,'$[0]') FROM json_each(${stated}))
+  AND ${borneOut} HAVING COUNT(*)>0`,
     );
     if (omitted)
       return omitted.workflow === 1n ? "missing-transition" : "disputed";
@@ -52,10 +45,10 @@ function compareHistory(
   const regression = first(
     tx,
     sql`
- SELECT 1 FROM json_each(${incoming}) AS item
- WHERE EXISTS (SELECT 1 FROM event_record
- WHERE p=${p} AND family=${family} AND entity=json_extract(item.value,'$[0]')
- AND revision>json_extract(item.value,'$[1]')) LIMIT 1`,
+ SELECT 1 FROM json_each(${stated}) AS item
+ WHERE EXISTS (SELECT 1 FROM event_record AS e
+ WHERE e.p=${p} AND e.family=${family} AND e.entity=json_extract(item.value,'$[0]')
+ AND e.revision>json_extract(item.value,'$[1]') AND ${borneOut}) LIMIT 1`,
   );
   return regression ? "disputed" : "consistent";
 }
@@ -66,16 +59,17 @@ function mergeClaim(
   tx: Queries,
   p: string,
   target: string,
-  input: SourceObservation,
+  input: HistoryInput,
 ) {
   const landed = input.kind === "forge" ? input.observation.landed : undefined;
   if (!landed) return undefined;
   const entity = canonicalJson([target, landed.eventId]);
   const body = canonicalJson(landed);
-  const other = first(
+  const { rows } = statedMerge(target, input);
+  const contradicting = first(
     tx,
-    sql`SELECT 1 FROM event_record WHERE p=${p} AND family='connector-merge'
- AND binding=${target} AND entity<>${entity} LIMIT 1`,
+    sql`SELECT 1 FROM event_record AS e WHERE e.p=${p} AND e.family='connector-merge'
+ AND ${rows} AND (e.entity<>${entity} OR e.revision>${landed.revision}) AND ${borneOut} LIMIT 1`,
   );
   const prior = first<{ revision: bigint }>(
     tx,
@@ -84,7 +78,7 @@ function mergeClaim(
   );
   const latest = prior ? storedInteger(prior.revision, "merge revision", 1) : 0;
   return {
-    disputed: !!other || latest > landed.revision,
+    disputed: !!contradicting,
     record() {
       if (latest >= landed.revision) {
         const same = first<{ body: string }>(
@@ -105,38 +99,39 @@ function mergeClaim(
   };
 }
 
-// Preserve the source's claim in the nested observation. Only authoritative
-// reconciliation can clear a dispute, even if a connector later repeats it.
+// Preserve the source's claim in the nested observation. Only a trusted read
+// settles a dispute, even if a connector later repeats the missing events.
 export function checkHistory(
   tx: Queries,
-  p: string,
+  partition: string,
   target: string,
   input: SourceObservation,
 ) {
-  if (input.kind === "ci") return { effective: input, record: () => undefined };
-  const entity = canonicalJson([input.kind, target]);
-  const merge = mergeClaim(tx, p, target, input);
-  const check = merge?.disputed ? "disputed" : compareHistory(tx, p, input);
-  const prior = first(
-    tx,
-    sql`SELECT 1 FROM event_record WHERE p=${p}
- AND family='connector-dispute' AND entity=${entity} LIMIT 1`,
-  );
+  if (input.kind === "ci")
+    return { effective: input, record: (_newest: boolean) => undefined };
+  const merge = mergeClaim(tx, partition, target, input);
+  const check = compareHistory(tx, partition, input);
+  const disputed = merge?.disputed || check === "disputed";
   const effective: SourceObservation =
-    prior || check === "disputed" ? { ...input, coverage: "unknown" } : input;
+    disputed || isDisputed(tx, partition, input.kind, target)
+      ? { ...input, coverage: "unknown" }
+      : input;
   return {
     effective,
-    record() {
+    /** `newest` says the report became the target's newest from its source. */
+    record(newest: boolean) {
       if (check === "missing-transition")
         throw new HubStorageError(
           "invalid-input",
           "missing retained workflow transition",
         );
       merge?.record();
-      if (check !== "disputed" || prior) return;
-      const { sourceRevision, observedAtMs } = input.observation;
-      tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
- VALUES (${p},'connector-dispute',${entity},${sourceRevision},${target},${observedAtMs},'{}')`);
+      const recorded = { partition, target, input };
+      if (merge?.disputed) openDispute(tx, recorded, "merge");
+      if (check === "disputed") openDispute(tx, recorded, "history");
+      if (!newest) return;
+      restate(tx, partition, statedHistory(input));
+      restate(tx, partition, statedMerge(target, input));
     },
   };
 }

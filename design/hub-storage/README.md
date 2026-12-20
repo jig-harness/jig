@@ -99,6 +99,8 @@ table leaves out.
 | `revocation` | Join ID or host, in the directory partition | The enrollment generation or token identity | The `reason`, `revokedAtMs`, `priorStatus` and `propagation` obligations | `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `connector-hint` | Source target, in its source partition | The target | What one connector report stated without confirmation: its `kind`, `sourceRevision`, `coverage`, `factFamilies` and the `evidenceRevision` that recorded it | `OP-SRC-05`, `OP-SRC-06`, `OP-SRC-07` | The hub, to say where an unconfirmed fact came from, and [restore and transfer](#restore-and-transfer) |
+| `connector-dispute` | Source target, or the target's merge, in the target's source partition | The target | Whether what was reported or read of the target still disagrees about its history: the `status` (`open` or `settled`), `settledBy` (`trusted-read`, or null while open), and the `sourceRevision` and `evidenceRevision` of the report or read that wrote it | Opened by `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05` and `OP-SRC-06`, settled by `OP-SRC-03` and `OP-SRC-04` | The same operations: what they state while it is open shows no known history and confirms no live approval |
+| `connector-unconfirmed` | Connector event, in the target's source partition, with the event's own revision | The target | The `sourceRevision` of the trusted read that did not bear the event out | Written by `OP-SRC-03` and `OP-SRC-04`, removed by these, `OP-SRC-05` and `OP-SRC-06` when the event is stated again | `OP-SRC-05`, `OP-SRC-06`, which may leave the event out of a later report |
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
@@ -392,6 +394,23 @@ history that contradicts a kept event, or calls itself complete without one,
 is disputed: keep the report, show its coverage as `unknown` and give the
 approval no deadline until a read accounts for every kept event. See
 [pull request approvals](evidence.md#pull-request-approvals).
+
+A dispute, between connector reports or between trusted reads, stays open
+through pruning and restore until a trusted read settles it in the transaction
+that commits the read. The read must state the whole history without
+contradicting an event kept from an earlier read. A merge is settled by a read
+that states the merge, or by a complete read of a pull that is not merged. A
+read with a partial history settles nothing, even when the read itself is
+complete, and neither does a further connector report or one that sends the
+dropped events again. While the dispute is open, no read gives the approval a
+deadline. A connector that opens one leaves a decision already confirmed as it
+is, until the next trusted read or its own deadline.
+
+Keep every connector claim. A trusted read of the whole history marks the
+claims it does not bear out, so that a connector which then agrees with the
+source is neither refused nor disputed over them. The mark ends when a newer
+report or a trusted read states the event again. A connector that leaves out a
+confirmed event is disputed again.
 
 Refresh every target whose newest invalidation is not a trusted read, oldest
 change first. Record a read that was refused or failed as a
