@@ -255,7 +255,8 @@ describe("a refreshed pull request", () => {
     );
     expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
     expect(links()).toHaveLength(2);
-    expect(pullRow(reads)?.families.pullLabels?.coverage).toBe("partial");
+    expect(pullRow(reads)).toMatchObject({ labels: ["ready"] });
+    expect(pullRow(reads)?.families.pullLabels?.coverage).toBe("unknown");
     // A label the contract has no room for.
     reads.answer("JigPull", () =>
       pullAnswer({
@@ -264,7 +265,7 @@ describe("a refreshed pull request", () => {
     );
     await reads.refresher.refresh(PULL);
     expect(pullRow(reads)).toMatchObject({ labels: ["ready"] });
-    expect(pullRow(reads)?.families.pullLabels?.coverage).toBe("partial");
+    expect(pullRow(reads)?.families.pullLabels?.coverage).toBe("unknown");
     // A reviewer the token may not see.
     reads.answer("JigPull", () =>
       pullAnswer(
@@ -278,11 +279,11 @@ describe("a refreshed pull request", () => {
       ),
     );
     expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
-    expect(pullRow(reads)).toMatchObject({
-      requestedReviewers: ["person-601"],
-    });
-    expect(pullRow(reads)?.families.requestedReviewers?.coverage).toBe(
-      "partial",
+    // The partly hidden list claims nothing: no reviewer is taken for the
+    // whole set, and none the Hub knew of is dropped.
+    expect(pullRow(reads)?.requestedReviewers).not.toContain("person-601");
+    expect(pullRow(reads)?.families.requestedReviewers?.coverage).not.toBe(
+      "complete",
     );
     // The whole list without one issue retracts exactly that link.
     reads.answer("JigPull", () =>

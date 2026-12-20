@@ -210,10 +210,11 @@ the reason and, when it is known, the earliest time to try again.
 An answer is kept as the source gave it. A value the source left out or
 failed to give stays absent, which differs from an empty list and from a
 confirmed "none". A list that was cut short or partly hidden makes the read
-partial. It never takes back a known blocker or link, and one that shows no
-member at all is left out. The last known value then stays, and its coverage
-becomes `unknown` until a read sees the whole list again. The forge's review decision is recorded beside the
-reviews, never computed from them, and it holds for ten minutes after the read.
+partial. It never takes back a known label, reviewer, blocker or link: such a
+list is left out. The last known value then stays, and its coverage becomes
+`unknown` until a read sees the whole list again. The forge's review decision
+is recorded beside the reviews, never computed from them, and it holds for ten
+minutes after the read.
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull
 request an issue links to, it records none of these links.
@@ -237,8 +238,12 @@ Nothing in the intake starts by itself. For each source partition:
   notices that a crash left between the source and the work that depends on it.
 - Call the refresher's `refreshPending` after deliveries and at an interval.
   It leaves out an item until its hold ends. A failure that names no time holds
-  its item for an hour, or for five minutes when the source's quota is spent. A
-  new delivery for the item ends the hold. A spent quota also ends the pass.
+  its item for an hour, or for five minutes when the source's quota is spent,
+  when another read would only meet the same answer, such as a hidden item, a
+  broken reply or missing access. A failure that names no time and may pass on
+  its own, such as an unreachable service, a spent budget or a comparison that
+  kept moving, comes back on the next pass. A new delivery for the item ends
+  the hold. A spent quota also ends the pass.
 - Call its `refresh` for an item the Hub has never read, such as the open
   pull requests of a newly bound repository. Call it as well for a pull request
   whose approval has expired and is still needed, because an expired approval

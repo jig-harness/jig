@@ -208,7 +208,7 @@ export function linearFacts(
       "parentIssueId",
       nullable(issue.parent, ({ id }) => stableId(id)),
     ),
-    ...stated("issueLabels", labels.values),
+    ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockedBy)),
     ...stated("actorAttribution", attribution(issue.creator)),
   };

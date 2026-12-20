@@ -285,6 +285,25 @@ describe("pages of one pull request", () => {
     expect(pullRow(reads)).toBe(undefined);
   });
 
+  test("keep nothing when the source leaves this Hub during its only page", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", async () => {
+      await reads.bindings.transfer(repositorySubject(REPO_ID), {
+        fromInstanceId: "test-hub",
+        toInstanceId: "other-hub",
+        expectedGeneration: 1,
+        unresolvedSends: 0,
+        drained: true,
+      });
+      return pullAnswer();
+    });
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "outside-scope",
+    });
+    expect(pullRow(reads)).toBe(undefined);
+  });
+
   test("stop when the binding cannot be verified between them", async () => {
     using reads = await openReads();
     reads.answer("JigPull", () => {

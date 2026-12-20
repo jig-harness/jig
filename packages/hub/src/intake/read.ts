@@ -142,7 +142,7 @@ export interface PageReader {
 
 /**
  * Start one read of `subject`. All its pages share one deadline, and the scope
- * is verified before each of them: a source that left this Hub, or came back
+ * is verified before and after each of them: a source that left this Hub, or came back
  * under another authority generation, ends the read.
  */
 export function startRead(
@@ -195,8 +195,13 @@ export function startRead(
         },
       };
       const outcome = await governedCall(source.governed, call);
-      if (outcome.ok)
+      if (outcome.ok) {
+        // Keep the answer only if the source is still served at the same
+        // authority generation now that it has arrived, on any page.
+        const still = await verified();
+        if (!still.ok) return still;
         return ok({ ...outcome.value, authorityGeneration: served.value });
+      }
       const { code, held, waitMs } = outcome.failure;
       return unread(
         held ? "breaker-open" : code,
