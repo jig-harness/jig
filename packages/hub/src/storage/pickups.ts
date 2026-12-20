@@ -83,7 +83,10 @@ export interface PickupWork {
 }
 
 export interface KeptPickup
-  extends Pick<PickupIssue, "workId" | "target" | "watermark" | "record"> {
+  extends Pick<
+    PickupIssue,
+    "workId" | "target" | "watermark" | "evaluation" | "record"
+  > {
   /** An offer that its issue no longer allows. */
   readonly withdrawn?: string;
 }
@@ -222,14 +225,16 @@ function evaluationOf(
     : { evaluation: 0, record: {} };
 }
 
-/** Keep one record, and end the offer it withdraws. Whether either changed. */
+/** Keep one record, and end the offer it withdraws, unless the issue has had
+ * another generation since. Whether anything changed. */
 function keep(tx: Queries, kept: KeptPickup): boolean {
-  const { workId, target, watermark, withdrawn } = kept;
+  const { workId, target, watermark, evaluation, withdrawn } = kept;
   const record = canonicalJson(kept.record);
-  const stored = first<{ eligibility: string }>(
+  const stored = first<{ eligibility: string; evaluation: bigint }>(
     tx,
-    sql`SELECT eligibility FROM work_order WHERE p='work' AND work_id=${workId}`,
+    sql`SELECT eligibility,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
+  if (stored && stored.evaluation !== BigInt(evaluation)) return false;
   if (!stored)
     tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
       VALUES ('work',${workId},${target},${watermark},1,1,${record})`);

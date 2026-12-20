@@ -135,6 +135,18 @@ function obstacle(
     : unchanged;
 }
 
+/** Whether a dependency of the issue is not known to be closed. */
+const blocked = (tx: Queries, { inputs }: OfferTerms) =>
+  inputs.some(({ partition, target }) =>
+    first(
+      tx,
+      sql`SELECT 1 FROM item_edge AS e
+        LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+        WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'
+          AND b.source_state IS NOT 'closed' LIMIT 1`,
+    ),
+  );
+
 /** The generation of this offer. The evaluator's answer holds only for the
  * generation it looked at. Every offer starts another one. */
 function nextEvaluation(
@@ -173,7 +185,10 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   if (!terms.inputs.every((input) => sourceEvidenceMatches(tx, input)))
     return refuse("stale-evidence");
   const evaluation = nextEvaluation(tx, terms);
-  if (evaluation === undefined) return refuse("stale-evidence");
+  // A dependency can open again after the evaluator looked. A person's command
+  // goes ahead all the same.
+  if (evaluation === undefined || (terms.evaluated && blocked(tx, terms)))
+    return refuse("stale-evidence");
   const expiresAtMs = nowMs + terms.lifetimeMs;
   const stored = insertOffer(
     tx,

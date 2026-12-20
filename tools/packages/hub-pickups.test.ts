@@ -308,6 +308,40 @@ test("an answer about an earlier generation records no offer", async () => {
   expect(await pickups.offered()).toEqual([]);
 });
 
+test("a dependency that opens while the offer is recorded stops it", async () => {
+  await using pickups = await openPickups();
+  const { hub, options } = pickups;
+  await pickups.change(8, { state: "CLOSED", labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8) });
+  const reopened = {
+    ...hub.hub,
+    offerWork: async (...[terms]: Parameters<typeof hub.hub.offerWork>) => {
+      await pickups.change(8, { labels: list([]) });
+      return await hub.hub.offerWork(terms);
+    },
+  };
+  await createPickups({ ...options(), storage: reopened }).evaluate(signal);
+  expect(pickups.stored(12).offer).toBeUndefined();
+});
+
+test("a reason found before a command made its offer is not kept", async () => {
+  await using pickups = await openPickups();
+  const { hub, options } = pickups;
+  await pickups.change(8, { labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8) });
+  const overtaken = {
+    ...hub.hub,
+    keepPickups: async (...kept: Parameters<typeof hub.hub.keepPickups>) => {
+      await pickups.dispatch(ISSUE);
+      return await hub.hub.keepPickups(...kept);
+    },
+  };
+  await createPickups({ ...options(), storage: overtaken }).evaluate(signal);
+  expect(pickups.stored(12).record).toEqual({});
+  await pickups.evaluate();
+  expect(pickups.reasons(12)).toEqual(["blocked-by"]);
+});
+
 test("an unread base and an unverified binding are asked for again", async () => {
   await using pickups = await openPickups();
   const { reads, scratch, source, options } = pickups;

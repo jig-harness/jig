@@ -232,11 +232,11 @@ export function keptPickup(
   item: WaitingItem,
   wait: EligibilityResult["nextWaits"][string] | undefined,
 ): KeptPickup {
-  const { workId, target, watermark, offer, record } = issue;
+  const { workId, target, watermark, evaluation, offer, record } = issue;
   const { status, reasons, nextDeadlineMs } = item;
   const own = offer && offer.offerId === record.offerId ? offer : undefined;
   const offered = own !== undefined && waitsFor(item, "pending-offer");
-  const kept = { workId, target, watermark };
+  const kept = { workId, target, watermark, evaluation };
   const waited = wait ? { wait } : {};
   if (offered) return { ...kept, record: { ...waited, offerId: own.offerId } };
   return {
