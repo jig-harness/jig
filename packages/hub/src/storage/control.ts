@@ -15,9 +15,11 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import type { RecoveryEvidence } from "../recovery-log/port.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
+import { reasonEvidence } from "./request-reason.ts";
 import { blockingControls, controlInForce } from "./work.ts";
 
 export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
@@ -59,8 +61,10 @@ export interface ViewerWorkRecord {
   readonly workId: string;
   readonly repoId: string;
   readonly attempt: number | null;
-  /** The request's own arguments without its idempotency key. */
+  /** The request's own arguments without its idempotency key and reason. */
   readonly arguments: Readonly<Record<string, unknown>>;
+  /** Free text, kept outside this database and the log, which hold its digest. */
+  readonly reason: string | null;
   /** The receipt a repeat of this request returns. */
   readonly outcome: unknown;
 }
@@ -101,6 +105,7 @@ export interface StoredViewerRequest {
   readonly repoId: string;
   readonly recordedAtMs: number;
   readonly updatedAtMs: number;
+  readonly reasonDigest: string | null;
 }
 
 function invalid(message: string): never {
@@ -181,8 +186,14 @@ function recordRequest(
   opId: string,
   nowMs: number,
   request: ViewerWorkRecord,
+  reasonDigest: string | null,
 ): Extract<Decision, { ok: false }> | undefined {
   const { action, workId, requestId } = request;
+  if ("reason" in request.arguments)
+    throw new HubStorageError(
+      "invalid-input",
+      "a request's reason is no stored argument",
+    );
   if (
     (action === "stop" || action === "release") &&
     request.principalKind !== "human"
@@ -206,6 +217,7 @@ function recordRequest(
   const body = canonicalJson({
     args: request.arguments,
     attempt: request.attempt,
+    reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
     updatedAtMs: nowMs,
@@ -242,15 +254,41 @@ function isTime(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** A reason's text is never stored here, only its digest or null for none. */
+function isArguments(value: unknown): value is Record<string, unknown> {
+  return isJsonObject(value) && !("reason" in value);
+}
+
+function isReasonDigest(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && validDigest(value));
+}
+
+interface StoredControl {
+  request_id: string;
+  target: string;
+  action: string;
+  revision: bigint;
+  disposition: string | null;
+  arguments: string;
+}
+
+/** When a hold that is still in force as recorded reached its deadline. */
+function passedDeadline(
+  row: StoredControl,
+  deadline: unknown,
+  nowMs: number,
+): number | undefined {
+  return row.action === "hold" &&
+    row.disposition === null &&
+    typeof deadline === "number" &&
+    Number.isSafeInteger(deadline) &&
+    deadline <= nowMs
+    ? deadline
+    : undefined;
+}
+
 function decodeRequest(
-  row: {
-    request_id: string;
-    target: string;
-    action: string;
-    revision: bigint;
-    disposition: string | null;
-    arguments: string;
-  },
+  row: StoredControl,
   nowMs: number,
 ): StoredViewerRequest | undefined {
   const body = parseStoredJson(row.arguments);
@@ -261,10 +299,11 @@ function decodeRequest(
     (row.action === "hold" || row.action === "stop")
   )
     return undefined;
-  const { args, repoId, recordedAtMs, updatedAtMs } = body;
+  const { args, reasonDigest, repoId, recordedAtMs, updatedAtMs } = body;
   if (
     !actions.has(row.action) ||
-    !isJsonObject(args) ||
+    !isArguments(args) ||
+    !isReasonDigest(reasonDigest) ||
     typeof repoId !== "string" ||
     !isIdentifier(repoId) ||
     (row.disposition !== null && !dispositions.has(row.disposition)) ||
@@ -272,25 +311,35 @@ function decodeRequest(
     !isTime(updatedAtMs)
   )
     invalid("invalid stored viewer request");
-  const deadline = args.holdUntilAtMs;
-  const expired =
-    row.action === "hold" &&
-    row.disposition === null &&
-    typeof deadline === "number" &&
-    Number.isSafeInteger(deadline) &&
-    deadline <= nowMs;
+  const expiredAtMs = passedDeadline(row, args.holdUntilAtMs, nowMs);
   return {
     requestId: row.request_id,
     action: row.action as ViewerWorkAction,
     workId: row.target,
     requestRevision: storedInteger(row.revision, "control_request.revision", 1),
-    state: expired
-      ? "expired"
-      : ((row.disposition ?? "recorded") as StoredViewerRequest["state"]),
+    state:
+      expiredAtMs === undefined
+        ? ((row.disposition ?? "recorded") as StoredViewerRequest["state"])
+        : "expired",
     repoId,
     recordedAtMs,
-    updatedAtMs: expired ? (deadline as number) : updatedAtMs,
+    updatedAtMs: expiredAtMs ?? updatedAtMs,
+    reasonDigest,
   };
+}
+
+/** A viewer request by ID, or undefined when none is stored under it. */
+export function storedViewerRequest(
+  db: Queries,
+  requestId: string,
+  nowMs: number,
+): StoredViewerRequest | undefined {
+  const row = first<StoredControl>(
+    db,
+    sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
+      WHERE p='work' AND request_id=${requestId}`,
+  );
+  return row && decodeRequest(row, safeInteger(nowMs, "Hub clock"));
 }
 
 export function controlOperations(
@@ -306,35 +355,19 @@ export function controlOperations(
     throw error;
   }
 
-  function find(requestId: string) {
-    const row = readQuery(() =>
-      first<{
-        request_id: string;
-        target: string;
-        action: string;
-        revision: bigint;
-        disposition: string | null;
-        arguments: string;
-      }>(
-        read,
-        sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
-        WHERE p='work' AND request_id=${requestId}`,
-      ),
-    );
-    return row && decodeRequest(row, safeInteger(now(), "Hub clock"));
-  }
-
   return {
     /**
      * Run a synchronous viewer decision inside the one writer. The caller's
      * rows commit, with their replay record, only when it keeps them and has
      * recorded a request. Any other outcome rolls back and appends nothing.
+     * A decision records at most one request.
      */
     async decideViewerWork<T>(
       retryKey: string,
       run: (rows: ViewerWorkRows) => ViewerWorkDecision<T>,
     ) {
       identifier(retryKey);
+      let reason: RecoveryEvidence | undefined;
       const outcome = await mutate(
         "work",
         ["directory"],
@@ -347,7 +380,22 @@ export function controlOperations(
             replay: (principalId, action, key, payloadDigest) =>
               readReplay(tx, principalId, action, key, payloadDigest),
             record(request) {
-              const refusal = recordRequest(tx, opId, nowMs, request);
+              if (recorded)
+                throw new HubStorageError(
+                  "invalid-input",
+                  "a viewer decision records one request",
+                );
+              reason =
+                request.reason === null
+                  ? undefined
+                  : reasonEvidence(request.requestId, request.reason);
+              const refusal = recordRequest(
+                tx,
+                opId,
+                nowMs,
+                request,
+                reason?.digest ?? null,
+              );
               recorded = refusal === undefined;
               return refusal;
             },
@@ -357,7 +405,7 @@ export function controlOperations(
             value: decided.value,
           };
         },
-        { retryKey },
+        { retryKey, evidence: () => reason },
       ).catch(reported);
       if (outcome.ok) return { ok: true, value: outcome.value } as const;
       // The coordinator reports the failure that paused it.
@@ -371,7 +419,10 @@ export function controlOperations(
       if (!isIdentifier(requestId))
         return { ok: true, value: undefined } as const;
       try {
-        return { ok: true, value: find(requestId) } as const;
+        const value = readQuery(() =>
+          storedViewerRequest(read, requestId, now()),
+        );
+        return { ok: true, value } as const;
       } catch (error) {
         return reported(error);
       }
