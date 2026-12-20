@@ -100,7 +100,6 @@ test.skipIf(!postgres)(
     await withProgram(async ({ config, run, serve, enrollment }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
-      const anchorUrl = anchor.writer;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run(
@@ -212,7 +211,7 @@ test.skipIf(!postgres)(
       }
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
-      expect(await readFenceToken(anchorUrl)).toBe(2);
+      expect(await readFenceToken(postgres ?? "")).toBe(2);
       await serve(async ({ feed, host }) => {
         await ready(feed);
         // A host enrolled on a database that already served one Hub.
@@ -228,7 +227,7 @@ test.skipIf(!postgres)(
           grantRevision: 1,
         });
       });
-      expect(await readFenceToken(anchorUrl)).toBe(4);
+      expect(await readFenceToken(postgres ?? "")).toBe(4);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {
