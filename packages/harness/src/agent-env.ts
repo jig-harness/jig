@@ -8,6 +8,10 @@
 // nothing reaches a forge, and the agent tool's sandbox keeps its commands off
 // the network. Other credentials kept in files are out of this module's reach.
 import { devNull } from "node:os";
+import {
+  ANTIGRAVITY_PROFILE_ENV,
+  antigravityEnvOverrides,
+} from "./antigravity.ts";
 import { TOOLS, type ToolId } from "./tools.ts";
 
 const KEPT = [
@@ -58,6 +62,15 @@ const FIXED: Readonly<Record<string, string>> = {
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
+const PROFILE_OWNED = new Set([
+  "HOME",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  ANTIGRAVITY_PROFILE_ENV,
+]);
+
 export function agentEnv(
   from: Environment,
   tool: ToolId,
@@ -66,10 +79,14 @@ export function agentEnv(
     ...KEPT,
     ...TOOLS[tool].account,
     ...Object.keys(from).filter((name) => /^LC_[A-Z]+$/.test(name)),
-  ];
+  ].filter((name) => tool !== "antigravity" || !PROFILE_OWNED.has(name));
   const kept = names.flatMap((name) => {
     const value = from[name];
     return value === undefined ? [] : [[name, value] as const];
   });
-  return { ...Object.fromEntries(kept), ...FIXED };
+  return {
+    ...Object.fromEntries(kept),
+    ...(tool === "antigravity" ? antigravityEnvOverrides(from) : {}),
+    ...FIXED,
+  };
 }

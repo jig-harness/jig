@@ -582,14 +582,18 @@ if [ -n "$rest_pr" ]; then
 fi
 
 delete_id=""
+patch_id=""
 prev=""
 for a in "$@"; do
   case "$prev" in
-    -X|--method) if [ "$a" = "DELETE" ]; then delete_id="pending"; fi ;;
+    -X|--method)
+      if [ "$a" = "DELETE" ]; then delete_id="pending"; fi
+      if [ "$a" = "PATCH" ]; then patch_id="pending"; fi ;;
   esac
   case "$a" in
     */issues/comments/*)
-      if [ "$delete_id" = "pending" ]; then delete_id="\${a##*/}"; fi ;;
+      if [ "$delete_id" = "pending" ]; then delete_id="\${a##*/}"; fi
+      if [ "$patch_id" = "pending" ]; then patch_id="\${a##*/}"; fi ;;
   esac
   prev="$a"
 done
@@ -608,7 +612,22 @@ if [ "$has_input" -eq 1 ]; then
   if [ -f "$F/corrupt-state-on-post" ]; then
     "${process.execPath}" ${JSON.stringify(CORRUPT_STATE_SCRIPT)} "\${DRIVE_PR_STATE_DIR:?}" 999
   fi
-  input=$(cat)
+  tmp_input=$(mktemp)
+  cat > "$tmp_input"
+  if [ -n "$patch_id" ] && [ "$patch_id" != "pending" ]; then
+    cat "$tmp_input" >> "$F/posted.jsonl"
+    if [ ! -f "$F/replaced-on-patch" ]; then
+      tmp=$(mktemp)
+      jq --argjson id "$patch_id" --slurpfile new "$tmp_input" \\
+        '($new[0].body) as $body | map(if .id == $id then .body = $body else . end)' \\
+        "$F/issue-comments.json" > "$tmp" && mv "$tmp" "$F/issue-comments.json"
+    fi
+    rm -f "$tmp_input"
+    printf '{"id":%s,"html_url":"https://example.invalid/posted/%s"}' "$patch_id" "$patch_id"
+    exit 0
+  fi
+  input=$(cat "$tmp_input")
+  rm -f "$tmp_input"
   printf '%s' "$input" >> "$F/posted.jsonl"
   n=1
   [ -f "$F/posted-seq" ] && n=$(( $(< "$F/posted-seq") + 1 ))

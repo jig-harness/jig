@@ -47,6 +47,13 @@ const REQUIRED_SCENARIOS = [
   "third_host_launch",
 ] as const;
 
+const INTERLEAVINGS = ["expire", "revoke", "hub_crash", "host_crash"].flatMap(
+  (what) =>
+    ["reserve", "consume", "reply", "handoff"].map(
+      (after) => `interleave_${what}_after_${after}`,
+    ),
+);
+
 /** The safety rule each deliberate fault must be caught breaking. */
 const FAULT_RULES: Record<HubControl["fault"], SafetyRule> = {
   anyGrant: "admission-authority",
@@ -74,6 +81,21 @@ describe("hub-admission vectors", () => {
     const names = vectors.scenarios.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toEqual(expect.arrayContaining([...REQUIRED_SCENARIOS]));
+  });
+
+  test("hold every interleaving of an environment event into the launch", () => {
+    const names = vectors.scenarios.map((s) => s.name);
+    expect(INTERLEAVINGS).toHaveLength(16);
+    expect(names).toEqual(expect.arrayContaining(INTERLEAVINGS));
+    expect(decisions("interleave_hub_crash_after_consume")[5]).toBe(
+      "refused:no-reply-right",
+    );
+    expect(decisions("interleave_expire_after_reserve")[3]).toBe(
+      "refused:lease-lost",
+    );
+    expect(decisions("interleave_host_crash_after_handoff")[6]).toBe(
+      "refused:no-continuation",
+    );
   });
 
   test("reject a settled state paired with the wrong evidence", () => {

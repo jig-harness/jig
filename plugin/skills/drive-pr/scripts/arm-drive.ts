@@ -10,6 +10,7 @@
  *   arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M]
  *                [--pass-args "WORDS"] [--max-rounds N] [--keep-draft]
  *                [--handoff-at V] [--rearm-budget] [--past-ceiling]
+ *                [--targeted-checks | --no-targeted-checks]
  *
  *   --mode        overrides `do_item.arm_drive` (default `auto`) for this arm;
  *                 `print` where a human checkpoint withholds the drive
@@ -32,6 +33,21 @@
  *                 pull request's round ceiling; `--past-ceiling` is a
  *                 person's override that raises a spent ceiling by one round
  *                 budget, and implies `--rearm-budget`
+ *
+ *   --targeted-checks  opt this drive in to the targeted local checks: the
+ *                 driver records the choice with the drive (state and ledger,
+ *                 so a re-arm, a restart and a takeover keep it) and hands
+ *                 every pass `JIG_TARGETED_CHECKS=1`. A repository's gate
+ *                 command that honours it (Jig's, under `gates.dispatch_fast`)
+ *                 then runs fast checks and targeted tests in each pass and
+ *                 leaves the rest to CI. Forwarded to `drive.ts`; never a
+ *                 dispatcher launch id. Without either flag a drive keeps what
+ *                 it recorded, else off
+ *   --no-targeted-checks  withdraw a recorded opt-in; given with
+ *                 `--targeted-checks` it is a usage error. On a pull request a
+ *                 live drive already holds, neither takes effect. The report's
+ *                 `targetedChecks.drive` is a live drive's own choice, seen when
+ *                 the drive arms in a tab, and `null` when none was seen
  *
  * The pass command is the session's own agent tool's (`lib/arm.ts`): in a
  * Codex session it is Codex's, on the standard tier of
@@ -123,7 +139,7 @@ import {
 import { currentMs } from "../../../shared/time.ts";
 
 const USAGE =
-  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling]';
+  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling] [--targeted-checks | --no-targeted-checks]';
 
 interface Args {
   pr: string;
@@ -146,7 +162,13 @@ const VALUE_FLAGS = new Set([
 const DASHED_VALUES = new Set(["--pass-args"]);
 
 /** The flags of this command line, which a dashed value may not be mistaken for. */
-const SWITCHES = new Set(["--keep-draft", "--rearm-budget", "--past-ceiling"]);
+const SWITCHES = new Set([
+  "--keep-draft",
+  "--rearm-budget",
+  "--past-ceiling",
+  "--targeted-checks",
+  "--no-targeted-checks",
+]);
 const OWN_FLAGS = new Set([...VALUE_FLAGS, ...SWITCHES]);
 
 function value(argv: string[], index: number): string {
@@ -188,6 +210,19 @@ function takeValue(args: Args, flag: string, v: string): void {
   }
 }
 
+/** Asking for the targeted checks and withdrawing them in one command is a usage error. */
+function refuseContradictoryChecks(forward: readonly string[]): void {
+  if (
+    forward.includes("--targeted-checks") &&
+    forward.includes("--no-targeted-checks")
+  )
+    fail(
+      2,
+      "arm-drive.ts: --targeted-checks and --no-targeted-checks contradict each other; give one",
+      USAGE,
+    );
+}
+
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     pr: "",
@@ -203,6 +238,7 @@ function parseArgs(argv: string[]): Args {
     else if (flag.startsWith("-") || args.pr !== "") fail(2, USAGE);
     else args.pr = flag;
   }
+  refuseContradictoryChecks(args.forward);
   if (!isDigits(args.pr) || BigInt(args.pr).toString() !== args.pr)
     fail(2, "arm-drive.ts: the PR is a number without leading zeros", USAGE);
   return args;
@@ -407,11 +443,20 @@ function confirmSeconds(): number {
   return Number.isSafeInteger(seconds) ? Math.min(seconds, 3600) : 45;
 }
 
+/** The summary's word on the targeted local checks: nothing when the request asked nothing. */
+function targetedSummary(checks: ArmReport["targetedChecks"]): string {
+  if (checks.asked === null) return "";
+  const choice = { true: "on", false: "off", null: "not seen yet" }[
+    `${checks.drive}`
+  ];
+  return `; targeted checks: ${checks.asked} asked, the drive's choice ${choice} (${checks.source})`;
+}
+
 /** Print the report on stdout and its one-line summary on stderr; return the exit. */
 function answer({ report, exit }: { report: ArmReport; exit: number }): number {
   console.log(formatJson(report));
   console.error(
-    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}`,
+    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
   );
   return exit;
 }

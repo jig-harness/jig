@@ -14,13 +14,15 @@ directories. The example runs from the Hub directory and reads Relay from
 `directory` and `work` heads for the same instance. The Hub needs the
 writer role for its log. Starting also fences the log, which only the operator
 role may do, so give the Hub a second connection file for that role. The Hub
-opens it at start, advances the fence once and closes it.
+opens it at start, advances the fence once, closes it and keeps nothing of it.
 
 Save the following as `hub.json` after replacing the paths and digest
 placeholders. All paths must be absolute. Mount an Ed25519 private key in
 Privacy-Enhanced Mail format, the PostgreSQL writer connection URL and the
 operator connection URL as separate files
-readable only by the service account. Keep secret values out of the
+readable only by the service account: start refuses a file that group or others
+can write, or can read unless it sits on a read-only mount that root or the
+service account owns. `provision` reads none of them. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
 each trusted build's `.evidence/build.record`. Until signed manifests arrive
@@ -65,7 +67,9 @@ run `provision` again to finish it. Startup then fences the independent log,
 replays the decisions this database missed and passes the recovered authority
 to the listeners, which sign host replies under that fence. It checks each
 local partition against the independent log before serving. A database that
-needs a restore, or that disagrees with the log, is refused. Startup prints the bound addresses on standard output
+needs a restore, or that disagrees with the log, is refused. A start whose
+listeners cannot bind refuses before it fences the log, so it never stops a
+running Hub; `/ready` answers 503 once another start has fenced the log. Startup prints the bound addresses on standard output
 and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
@@ -88,8 +92,12 @@ from loopback.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database. It needs a disposable local
-PostgreSQL cluster with an empty `jig_hub_test` database and an owner
-connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates roles and tables.
+PostgreSQL primary with a synchronous standby and an empty `jig_hub_test`
+database, and the owner connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates
+roles and tables. `tools/packages/start-hub-postgres.sh` starts such a pair in
+Docker and prints the URL; the
+[tools README](../../tools/packages/README.md#installed-hub-walkthrough-on-postgresql)
+shows how to run the test and remove the pair. CI's `packages` job runs it.
 
 ## Starting the server
 
@@ -345,11 +353,11 @@ decisions written through `openHubStorage`. It refuses a database that holds
 any, and a schema migration does not convert them.
 
 Use the `reconcile` reason after a crash, a lost append reply or a failed
-commit. Such a database misses at most one decision and carries the anchor's
-current recovery epoch. An older copy that misses more, or that carries an
-earlier epoch, returns `restore-required`. So does a database whose restore
-stopped before its local commit. Open each of them with the `restore` reason,
-which advances the epoch and starts a new quarantine.
+commit. Such a database misses at most one decision or one added partition,
+and carries the anchor's current recovery epoch. An older copy that misses
+more, or that carries an earlier epoch, returns `restore-required`. So does a
+database whose restore stopped before its local commit. Open each of them with
+the `restore` reason, which advances the epoch and starts a new quarantine.
 
 Always use `restore` for a database that came from a backup. Recovery cannot
 tell a copy from the current epoch that misses at most one decision from a
@@ -397,13 +405,30 @@ covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
 through the lifetime of every recoverable copy.
 
+### Adding a partition
+
+Each host, repository and tracker needs its own
+[partition](../../GLOSSARY.md#hub-partition) before the Hub can record a
+decision for it. Until then the decision returns `missing-partition`. Call
+`addPartition` on the recovered storage with the key from `hostPartition`,
+`repoPartition` or `trackerPartition`. It returns `changed: true` once and
+`changed: false` for a partition that exists, so a caller can repeat it.
+
+The independent log creates the partition first, then SQLite commits its own
+row. If the Hub stops between the two writes, the next start copies the
+partition from the log. A restore does the same for a backup that predates any
+number of partitions, then replays their decisions. Recovery refuses a
+partition that only the database has.
+
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
 [admission suite](../../tools/design/hub-storage-admission.test.ts) covers
 concurrent decisions, host restarts and burn escalation. The
-[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
-admission and lost replies against the checked vectors. The
+[partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
+Hub at each write of an addition and restores older backups. The
+[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 
@@ -450,7 +475,8 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text),
   public.recovery_hold_fence(text, bigint, bigint),
   public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
-  public.recovery_purge_evidence(text, bigint, bigint, text, bigint)
+  public.recovery_purge_evidence(text, bigint, bigint, text, bigint),
+  public.recovery_add_partition(text, bigint, bigint, text)
   TO hub_writer;
 
 GRANT SELECT ON public.coordinator TO recovery_operator;
@@ -459,11 +485,12 @@ GRANT EXECUTE ON FUNCTION
   TO recovery_operator;
 ```
 
-Provision each instance and its partition heads as the database owner.
-Start the coordinator at fence `1` and epoch `0`. Set each new head's
+Provision each instance and its `directory` and `work` heads as the database
+owner. Start the coordinator at fence `1` and epoch `0`. Set each new head's
 sequence to `0` and its digest to
 `EMPTY_RECOVERY_CHECKPOINT.digest` from the recovery log port.
-A missing head pauses recovery.
+A missing head pauses recovery. The running Hub
+[adds every other head](#adding-a-partition) itself.
 
 [The verification suite](../../tools/packages/recovery-log.test.ts) uses
 separate writer and local anchor processes with a disposable anchor

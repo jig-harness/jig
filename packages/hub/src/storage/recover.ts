@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
 import {
+  addedPartitionKind,
   digestBytes,
   entryDigest,
   failure,
@@ -87,6 +88,15 @@ export function advanceHead(
 ) {
   db.run(
     sql`UPDATE partition_head SET applied_seq=${head.seq},op_id=${opId},entry_digest=${head.digest} WHERE p=${partition}`,
+  );
+}
+
+/** Create the empty local head of a partition the independent log holds. */
+export function insertPartition(db: Queries, partition: string) {
+  const kind = addedPartitionKind(partition);
+  if (!kind) throw new RecoveryStopped("invalid-anchor-evidence");
+  db.run(
+    sql`INSERT INTO partition_head(p,kind,applied_seq) VALUES (${partition},${kind},0)`,
   );
 }
 
@@ -197,6 +207,20 @@ function verifyChain(
   if (!sameCheckpoint(previous, head)) throw new RecoveryStopped("history-gap");
 }
 
+/** A partition is created in the independent log first. Copy those this
+ * database misses, and refuse one that only this database has. */
+async function adoptPartitions(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+) {
+  const missing = new Set(required(await log.readPartitions(fence)));
+  for (const { p } of db.all<{ p: string }>(sql`SELECT p FROM partition_head`))
+    if (!missing.delete(p)) throw new RecoveryStopped("unknown-head");
+  for (const partition of missing) insertPartition(db, partition);
+  return missing.size;
+}
+
 function localPositions(db: Queries, fence: RecoveryFence) {
   const partitions = orderedPartitions(
     db.all<{ p: string }>(sql`SELECT p FROM partition_head`).map(({ p }) => p),
@@ -218,7 +242,7 @@ function localPositions(db: Queries, fence: RecoveryFence) {
   )
     throw new RecoveryStopped("checkpoint-mismatch");
   const epoch = position ? Number(position.epoch) : 0;
-  return { position: { serial, opId }, epoch, partitions, heads };
+  return { position: { serial, opId }, epoch, heads };
 }
 
 function verifyLocalEntry(
@@ -241,10 +265,7 @@ async function collectReplay(
   fence: RecoveryFence,
   local: ReturnType<typeof localPositions>,
 ) {
-  const { partitions, heads, position: localPosition } = local;
-  const anchored = orderedPartitions(required(await log.readPartitions(fence)));
-  if (canonicalJson(partitions) !== canonicalJson(anchored))
-    throw new RecoveryStopped("unknown-head");
+  const { heads, position: localPosition } = local;
   const missing = [];
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
@@ -287,6 +308,7 @@ async function replay(
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
 ) {
+  const adopted = await adoptPartitions(db, log, fence);
   const local = localPositions(db, fence);
   // A restore commits its new epoch and quarantine together. A database behind
   // the anchor's epoch is an older copy or a restore that never committed.
@@ -294,9 +316,9 @@ async function replay(
     throw new RecoveryStopped("restore-required");
   const missing = await collectReplay(log, fence, local);
   // A coordinator stops at its first unconfirmed commit, so its own database
-  // misses at most one decision. A longer gap is an older copy, which needs
-  // the epoch advance and quarantine of a restore.
-  if (reason === "reconcile" && missing.length > 1)
+  // misses at most one decision or one added partition. A longer gap is an
+  // older copy, which needs the epoch advance and quarantine of a restore.
+  if (reason === "reconcile" && adopted + missing.length > 1)
     throw new RecoveryStopped("restore-required");
   const { position } = local;
   missing.sort((left, right) => left.position.serial - right.position.serial);

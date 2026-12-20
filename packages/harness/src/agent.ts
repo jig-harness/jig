@@ -15,12 +15,19 @@ export interface AgentLaunch {
   readonly env: Readonly<Record<string, string>>;
   /** What the program reads on standard input. */
   readonly input: string;
+  /** Optional stderr line redactor applied before forwarding to `process.stderr` or keeping `stderr`. */
+  readonly redactStderr?: ((text: string) => string) | undefined;
+  /** Optional pattern latched across the entire stderr stream so early hits survive tail truncation. */
+  readonly stderrWatch?: RegExp | undefined;
 }
 
 export interface AgentEnd {
   readonly code: number | null;
   readonly signal: string | null;
   readonly stdout: string;
+  readonly stderr?: string;
+  /** First scrubbed stderr line matching `stderrWatch`, latched before tail truncation. */
+  readonly stderrWatchHit?: string | undefined;
   /** Why the program could not be started. */
   readonly failure?: string;
   readonly cleanupConfirmed?: boolean;
@@ -34,6 +41,8 @@ export interface Agent {
 
 /** The end of the program's output that is kept. */
 const KEPT_BYTES = 4 << 20;
+/** Bounded stderr tail kept for failure/permission classification. */
+const KEPT_STDERR_BYTES = 64 << 10;
 /** How long a killed agent's pipes may take to close, and its marked processes to go. */
 const CLOSING_MS = 2_000;
 
@@ -55,19 +64,102 @@ function signalGroup(
   }
 }
 
-/** The last `KEPT_BYTES` of a stream, as text. */
-function tail(stream: NodeJS.ReadableStream): () => string {
+/** The last `limit` bytes of a stream, as text. */
+function tail(stream: NodeJS.ReadableStream, limit = KEPT_BYTES): () => string {
   const chunks: Buffer[] = [];
   let size = 0;
   stream.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
     size += chunk.length;
-    while (size - (chunks[0]?.length ?? size) > KEPT_BYTES)
+    while (size - (chunks[0]?.length ?? size) > limit)
       size -= chunks.shift()?.length ?? 0;
   });
   return () => Buffer.concat(chunks).toString("utf8");
 }
 
+const OVERLONG_OVERLAP_CHARS = 4_096;
+
+/** Extract a 320-char match-centered excerpt when `watchPattern` hits `safe`. */
+function matchExcerpt(safe: string, watchPattern: RegExp): string | undefined {
+  const matched = watchPattern.exec(safe);
+  if (matched === null) return undefined;
+  const start = Math.max(0, matched.index - 80);
+  return safe
+    .slice(start, start + 320)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Find a safe whitespace boundary before the overlap tail that does not split `Bearer <token>` or `key = <token>`. */
+function findSafeFlushSplit(text: string): number {
+  const target = text.length - OVERLONG_OVERLAP_CHARS;
+  const floor = Math.max(1, target - OVERLONG_OVERLAP_CHARS);
+  for (let i = target; i >= floor; i -= 1) {
+    const ch = text[i];
+    if (ch !== " " && ch !== "\t" && ch !== "\r") continue;
+    const before = text.slice(Math.max(0, i - 16), i);
+    if (/(?:Bearer|=|:)\s*$/i.test(before)) continue;
+    return i + 1;
+  }
+  return -1;
+}
+
+/** Forward child stderr with optional line-buffered redaction and incremental pattern latching. */
+function collectStderr(
+  stream: NodeJS.ReadableStream,
+  redact: ((text: string) => string) | undefined,
+  watchPattern: RegExp | undefined,
+): () => { readonly text: string; readonly watchHit: string | undefined } {
+  if (redact === undefined && watchPattern === undefined) {
+    const readTail = tail(stream, KEPT_STDERR_BYTES);
+    stream.pipe(process.stderr, { end: false });
+    return () => ({ text: readTail(), watchHit: undefined });
+  }
+  const scrub = redact ?? ((text: string) => text);
+  let kept = "";
+  let pending = "";
+  let watchHit: string | undefined;
+  const record = (safe: string): void => {
+    if (safe === "") return;
+    process.stderr.write(safe);
+    if (watchPattern !== undefined && watchHit === undefined)
+      watchHit = matchExcerpt(safe, watchPattern);
+    kept = (kept + safe).slice(-KEPT_STDERR_BYTES);
+  };
+  const emit = (segment: string): void => {
+    if (segment === "") return;
+    record(scrub(segment));
+  };
+  stream.on("data", (chunk: Buffer) => {
+    pending += chunk.toString("utf8");
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) emit(`${line}\n`);
+    if (pending.length > KEPT_STDERR_BYTES) {
+      const split = findSafeFlushSplit(pending);
+      if (split > 0) {
+        emit(pending.slice(0, split));
+        pending = pending.slice(split);
+      } else {
+        const safe = scrub(pending);
+        if (watchPattern !== undefined && watchHit === undefined)
+          watchHit = matchExcerpt(safe, watchPattern);
+        const cut = Math.max(0, safe.length - OVERLONG_OVERLAP_CHARS);
+        record(safe.slice(0, cut));
+        pending = safe.slice(cut);
+      }
+    }
+  });
+  stream.on("end", () => {
+    emit(pending);
+    pending = "";
+  });
+  return () => {
+    emit(pending);
+    pending = "";
+    return { text: kept, watchHit };
+  };
+}
 /** How the program itself ended, or why it never started. */
 const ownEnd = (child: ChildProcess): Promise<Omit<AgentEnd, "stdout">> =>
   new Promise((resolve) => {
@@ -94,7 +186,11 @@ export function startAgent(launch: AgentLaunch): Agent {
   };
   process.on(ENDING, atExit);
   const stdout = tail(child.stdout);
-  child.stderr.pipe(process.stderr, { end: false });
+  const stderr = collectStderr(
+    child.stderr,
+    launch.redactStderr,
+    launch.stderrWatch,
+  );
   // A program that ends without reading its input closes the pipe first.
   child.stdin.on("error", (error) =>
     process.stderr.write(
@@ -118,7 +214,14 @@ export function startAgent(launch: AgentLaunch): Agent {
       await within(Math.min(until, cleanupDeadline) - now(), closed, undefined);
     // A process that could not be ended may still hold a pipe; nobody reads it any more.
     for (const pipe of child.stdio) pipe?.destroy();
-    return { ...end, stdout: stdout(), cleanupConfirmed };
+    const collectedStderr = stderr();
+    return {
+      ...end,
+      stdout: stdout(),
+      stderr: collectedStderr.text,
+      stderrWatchHit: collectedStderr.watchHit,
+      cleanupConfirmed,
+    };
   };
   // A throw in there rejects `ended`, so whoever waits for the agent meets it.
   const ended = afterOwnEnd();

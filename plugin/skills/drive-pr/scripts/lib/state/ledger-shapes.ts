@@ -243,6 +243,9 @@ const payloadFields = <const V extends readonly number[]>(
     // Published unrestricted, as the stable ledger accepted it before the field
     // existed; the reader checks it is a whole number (`ledger.ts`).
     roundsGranted: s.optional(s.unknown()),
+    // Published unrestricted for the same reason; the reader checks it is a
+    // boolean (`targeted-checks.ts`).
+    targetedChecks: s.optional(s.unknown()),
     // The circuit breaker's raises and first launch, unrestricted as the stable
     // ledger accepted them before they existed; the reader drops a malformed
     // one, except a first launch it cannot read, which refuses the ledger
