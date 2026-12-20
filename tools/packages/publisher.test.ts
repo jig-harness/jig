@@ -363,8 +363,8 @@ test("a branch that exists is never moved", async () => {
   expect(host.forge.pulls).toEqual([]);
 });
 
-test("a round whose reply is refused has not done its work", async () => {
-  await using host = publisherScratch();
+/** A round that only answers a review thread. */
+function replyingRound(host: ReturnType<typeof publisherScratch>) {
   host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
   const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
   const text = JSON.stringify({ replies });
@@ -389,14 +389,27 @@ test("a round whose reply is refused has not done its work", async () => {
       { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
     ],
   } as Proposal;
-  expect(
-    await host
-      .start(trusting)
-      .publish(
-        host.request(answer, { round: { prNumber: 41, branch: BRANCH } }),
-      ),
-  ).toEqual({ state: "failed", reason: "1 of 1 replies were refused" });
+  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
+}
+
+test("a round whose reply is refused has not done its work", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  expect(await host.start(trusting).publish(round)).toEqual({
+    state: "failed",
+    reason: "1 of 1 replies were refused",
+  });
   expect(host.effects.handOvers).toEqual(["forge.write"]);
+});
+
+test("Work cannot approve a round, whose replies it does not show", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  host.onWait(() => host.stop.abort());
+  await host.start({ settings: { dashboardApproval: true } }).publish(round);
+  expect(host.reports).toMatchObject([{ approvalId: expect.any(String) }]);
+  expect(host.reports[0]).not.toHaveProperty("publicationPreview");
+  expect(host.effects.handOvers).toEqual([]);
 });
 
 test("a push that git sent twice, because its answer was lost, counts once", async () => {

@@ -205,6 +205,26 @@ export function gitRepository(
       }
     },
 
+    /** Read protection from the fetched default branch. */
+    async publicationPolicy() {
+      const config = await git(["show", `${BASE}:.config/jig.yaml`]);
+      return config.code === 0 ? config.stdout : undefined;
+    },
+
+    /** Show the committed change without running a repository diff driver. */
+    async publicationDiff(baseSha: string, commit: string) {
+      const diff = await git([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        baseSha,
+        commit,
+        "--",
+      ]);
+      return diff.code === 0 ? diff.stdout : undefined;
+    },
+
     /** The commit a remote branch is at, or undefined when there is none. */
     async head(branch: string): Promise<string | undefined> {
       const ref = `refs/heads/${branch}`;
