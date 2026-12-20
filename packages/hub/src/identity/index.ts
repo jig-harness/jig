@@ -1,6 +1,7 @@
 // Scope: who may talk to one recovered Hub instance: the proofs its listeners
-// ask of hosts and viewers, the handlers of the identity requests, and the
-// administration that only the server's own account reaches.
+// ask of hosts and viewers, the handlers of the identity and effect requests,
+// and the administration that only the server's own account reaches.
+import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import { hostAuth } from "./authentication.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
@@ -16,7 +17,11 @@ export async function createHubIdentity(options: HubIdentityOptions) {
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
-      host: { ...joinHandlers(context), ...hostHandlers(context) },
+      host: {
+        ...joinHandlers(context),
+        ...hostHandlers(context),
+        ...effectHandlers(context),
+      },
       ...viewerHandlers(context, viewers),
     },
     administration: {

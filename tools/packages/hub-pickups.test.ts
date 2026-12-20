@@ -324,6 +324,19 @@ test("a dependency that opens while the offer is recorded stops it", async () =>
   expect(pickups.stored(12).offer).toBeUndefined();
 });
 
+test("a dependency with a delivery that was not read yet stops the offer", async () => {
+  await using pickups = await openPickups();
+  await pickups.change(8, { state: "CLOSED", labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(8) });
+  await deliver(pickups, target(8));
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  // The read finds it still closed.
+  await pickups.change(8, { state: "CLOSED", labels: list([]) });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+});
+
 test("a reason found before a command made its offer is not kept", async () => {
   await using pickups = await openPickups();
   const { hub, options } = pickups;

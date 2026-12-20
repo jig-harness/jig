@@ -73,14 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = () =>
+export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
   githubDelivery(
     {
-      action: "opened",
-      issue: { number: 12, updated_at: "2026-12-16T10:00:00Z" },
+      action: "edited",
+      issue: { number: 12, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
-    { secret: SECRETS.github[0], deliveryId: "delivery-issue" },
+    { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
   );
 
 /** The same event of a repository this Hub does not read. */
@@ -173,24 +173,30 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+interface SourceState {
+  down: boolean;
+  /** What the issue is at its source now, where that is not the sample. */
+  issue: Record<string, unknown>;
+}
+
 /** What each source query answers while a source works. */
 const ANSWERS: Readonly<
-  Record<string, (variables: { number?: number }) => object>
+  Record<string, (state: SourceState, variables: { number?: number }) => object>
 > = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
-  JigIssue: () => repositoryAnswer({ issue: issueData() }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
   JigBase: () =>
     repositoryAnswer({
       defaultBranchRef: { target: { oid: pullData().baseRefOid } },
     }),
-  JigOpenIssues: () =>
+  JigOpenIssues: ({ issue }) =>
     repositoryAnswer({
       issues: {
-        nodes: [issueData()],
+        nodes: [issueData(issue)],
         pageInfo: noMore,
       },
     }),
@@ -261,7 +267,7 @@ export async function openSources(instanceId: string) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state = { down: false };
+  const state: SourceState = { down: false, issue: {} };
   const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
@@ -286,7 +292,7 @@ export async function openSources(instanceId: string) {
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
     return Response.json(
-      answers[operation]?.(JSON.parse(body).variables) ?? { data: null },
+      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
     );
   }
 
@@ -303,7 +309,7 @@ export async function openSources(instanceId: string) {
       const all = issues.map(issueData);
       answers.JigOpenIssues = () =>
         repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
-      answers.JigIssue = ({ number }) =>
+      answers.JigIssue = (_state, { number }) =>
         repositoryAnswer({
           issue: all.find((issue) => issue.number === number) ?? null,
         });

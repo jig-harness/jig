@@ -31,6 +31,7 @@ export type StorageRefusal =
   | "lease-lost"
   | "reconciliation-proof-invalid"
   | "escalation-required"
+  | "effect-forbidden"
   | "proposal-mismatch"
   | "evidence-purged"
   | "not-found"

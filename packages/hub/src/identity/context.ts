@@ -56,7 +56,7 @@ export const secretHash = (secret: string) =>
  * another one, even from the same signing key. */
 export function derivedKey(
   { instance, signingKey }: Pick<HubIdentityOptions, "instance" | "signingKey">,
-  purpose: "viewer-csrf" | "viewer-cursor" | "host-cursor",
+  purpose: "viewer-csrf" | "viewer-cursor" | "viewer-feed" | "host-cursor",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });
   return new Uint8Array(

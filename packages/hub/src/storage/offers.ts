@@ -74,7 +74,7 @@ export interface OfferTerms
 }
 
 /** Where a host's feed stands: every event up to `after` was served. */
-export interface FeedPosition extends Omit<CheckedHost, "nowMs"> {
+export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly after: number;
   readonly limit: number;
 }
@@ -142,7 +142,8 @@ function obstacle(
     : unchanged;
 }
 
-/** Whether a dependency of the issue is not known to be closed. */
+/** Whether a dependency of the issue is not known to be closed. A delivery
+ * that was not read yet can have opened it again. */
 const blocked = (tx: Queries, { inputs }: OfferTerms) =>
   inputs.some(({ partition, target }) =>
     first(
@@ -150,7 +151,9 @@ const blocked = (tx: Queries, { inputs }: OfferTerms) =>
       sql`SELECT 1 FROM item_edge AS e
         LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
         WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'
-          AND b.source_state IS NOT 'closed' LIMIT 1`,
+          AND (b.source_state IS NOT 'closed' OR EXISTS (
+            SELECT 1 FROM invalidation AS i
+            WHERE i.p=e.peer_p AND i.target=e.peer AND i.applied_ms IS NULL)) LIMIT 1`,
     ),
   );
 
@@ -279,7 +282,7 @@ export function offerOperations(
     /** The offers of one host after a position, oldest first. One that was
      * claimed, stopped or superseded, that expired, or whose evidence or grant
      * has changed since, is left out. */
-    openOffers(position: FeedPosition): readonly OfferedWork[] {
+    openOffers(position: OfferPosition): readonly OfferedWork[] {
       const { hostId, boot, grantRevision } = position;
       const after = safeInteger(position.after, "feed position");
       return readQuery(() => {

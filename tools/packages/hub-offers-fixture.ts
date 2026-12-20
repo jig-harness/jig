@@ -141,11 +141,11 @@ export const refusal = (code: string) => expect.objectContaining({ code });
 
 let deliveries = 0;
 /** A webhook delivery for the issue, as the intake records it. */
-export async function deliver({ hub }: Offers) {
+export async function deliver({ hub }: Offers, target = TARGET) {
   deliveries += 1;
   const delivery = await hub.hub.recordWebhookDelivery({
     partition: PARTITION,
-    target: TARGET,
+    target,
     authenticatedIdentity: `delivery-${deliveries}`,
     bodyDigest: `sha256:${"d".repeat(64)}`,
     receivedAtMs: CLOCK_MS,
