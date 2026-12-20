@@ -13,7 +13,12 @@ import {
   REPO,
   withInstallation,
 } from "./installation.ts";
-import { INSTANCE, type RecoveryStore, STORES } from "./recovery-store.ts";
+import {
+  INSTANCE,
+  type RecoveryStore,
+  type StoreKind,
+  STORES,
+} from "./recovery-store.ts";
 import { claimOf, granted, offered } from "./work.ts";
 
 type Damage = keyof RecoveryStore["damage"] | "an unreachable log";
@@ -29,8 +34,10 @@ async function inflict({ store }: Installation, damage: Damage) {
   else expect(await store.damage[damage]()).toBe(1);
 }
 
-const refusalOf = (damage: Damage) =>
-  damage === "an unreachable log" ? "recovery-unavailable" : "recovery-unsafe";
+const refusalOf = (kind: StoreKind, damage: Damage) => {
+  if (damage !== "an unreachable log") return "recovery-unsafe";
+  return kind === "SQLite" ? "log-busy" : "recovery-unavailable";
+};
 
 const grants = (hub: Installation) => hub.rows("SELECT * FROM attempt");
 
@@ -89,6 +96,7 @@ for (const { kind, skipped } of STORES)
             true,
           );
           const away = damage === "an unreachable log";
+          const refusal = refusalOf(kind, damage);
           /** Reach the log for one step, also where the damage is its absence. */
           const reached = async <T>(run: () => Promise<T>) => {
             if (away) await store.reach(true);
@@ -98,21 +106,17 @@ for (const { kind, skipped } of STORES)
           };
           const before = await store.position();
           await inflict(hub, damage);
-          expectRefused(hub, refusalOf(damage));
+          expectRefused(hub, refusal);
           expect(await reached(store.position)).toEqual(before);
 
           await reached(() => advanceOnlyTheLog(hub));
           const advanced = await reached(store.position);
           expect(advanced).toMatchObject({ epoch: 1, generations: [2] });
           // This database now misses a restore, and the damage refuses that too.
-          expectRefused(
-            hub,
-            away ? refusalOf(damage) : "restore-required",
-            refusalOf(damage),
-          );
+          expectRefused(hub, away ? refusal : "restore-required", refusal);
           hub.loseDatabase();
           copyFileSync(backup, config.databasePath);
-          hub.command("restore", refusalOf(damage));
+          hub.command("restore", refusal);
           expect(await reached(store.position)).toEqual(advanced);
           expect(hub.rows("SELECT generation FROM instance_root")).toEqual([
             { generation: 1 },

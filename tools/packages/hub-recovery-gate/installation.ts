@@ -1,54 +1,27 @@
 // Scope: one installed Hub for the recovery scenarios, as separate processes: the
 // program itself with its listeners, its own commands, the dispatcher of one
-// enrolled host, and a viewer with a token. Only the sources are stand-ins, and
-// the recovery log where no PostgreSQL server is at hand. Every process reads
-// one clock, which stands still between two steps of a test.
+// enrolled host, and a viewer with a token. Only the sources are stand-ins.
+// Every process reads one clock, which stands still between two steps of a test.
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openEnrollmentState } from "../../../packages/dispatcher/src/enrollment/state.ts";
-import { measureProgram } from "../../../packages/protocol/src/package-digest.ts";
 import { signedBy } from "../hub-enrollment-fixture.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
-import { HubFixtureError } from "../hub-server-data.ts";
 import { openSources, sourcesConfig } from "../hub-sources-fixture.ts";
 import { post } from "../hub-viewer-fixture.ts";
 import { ALICE, frame } from "../hub-viewer-requests.ts";
-import { INSTANCE, openStore, type StoreKind } from "./recovery-store.ts";
+import {
+  INSTANCE,
+  logFile,
+  openStore,
+  type StoreKind,
+} from "./recovery-store.ts";
 
 export const REPO = "example-owner/sample";
 /** A new or restored Hub admits nothing for at least this long. */
 export const HOLD_MS = 360_000;
-const root = join(import.meta.dirname, "../../..");
-
-/** Put the SQLite recovery log where the program opens its PostgreSQL one. */
-async function useLocalLog({ cwd, config }: Program) {
-  const built = await Bun.build({
-    entrypoints: [join(root, "packages/hub/src/main.ts")],
-    outdir: join(cwd, "hub"),
-    root,
-    target: "bun",
-    format: "esm",
-    naming: "[name].js",
-    plugins: [
-      {
-        name: "local-recovery-log",
-        setup(build) {
-          build.onResolve(
-            { filter: /recovery-log\/postgres\.ts$/ },
-            ({ importer }) =>
-              importer.endsWith("local-postgres.ts")
-                ? undefined
-                : { path: join(import.meta.dirname, "local-postgres.ts") },
-          );
-        },
-      },
-    ],
-  });
-  if (!built.success) throw new HubFixtureError(built.logs.join("\n"));
-  config.expectedPackageDigest = measureProgram(join(cwd, "hub"));
-}
 
 type Listeners = Parameters<Parameters<Program["serve"]>[0]>[0];
 export type Reply = Awaited<ReturnType<ReturnType<typeof signedBy>>>;
@@ -98,11 +71,19 @@ async function viewerAsks(
 
 async function open(program: Program, kind: StoreKind) {
   const { cwd, config, clock, serve, enrollment } = program;
-  if (kind === "SQLite") await useLocalLog(program);
+  // JSON leaves out the files of the PostgreSQL log.
+  const log =
+    kind === "SQLite"
+      ? {
+          recoveryLogPath: logFile(cwd),
+          recoveryUrlFile: undefined,
+          recoveryOperatorUrlFile: undefined,
+        }
+      : {};
   const apis = await openSources(config.instanceId);
   const sources = sourcesConfig(cwd, apis.registry);
   const store = await openStore(kind, cwd, config);
-  const overrides = { sources };
+  const overrides = { ...log, sources };
   const start = { ...apis.start, overrides };
   const startedAtMs =
     Math.floor(Temporal.Now.instant().epochMilliseconds / 1_000) * 1_000;
@@ -146,7 +127,7 @@ async function open(program: Program, kind: StoreKind) {
         },
         {
           ...start,
-          overrides: { databasePath, listeners: other },
+          overrides: { ...log, databasePath, listeners: other },
           crash: true,
         },
       );

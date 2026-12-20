@@ -1,19 +1,26 @@
-// Scope: the recovery log of one drill, seen by its owner: the SQLite log in a
-// file or a PostgreSQL database. The owner reads what the Hub wrote there, can
-// damage it as no role of the Hub can, and can take it out of reach.
+// Scope: the recovery log of one drill, seen by its owner: the Hub's own log in
+// a file or a PostgreSQL database. The owner reads what the Hub wrote there, can
+// damage it as no Hub can, and can take it out of reach.
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type {
+  HostedRecoveryLog,
+  RecoveryCoordinatorPort,
+} from "../../../packages/hub/src/recovery-log/port.ts";
 import {
   openPostgresRecoveryCoordinator,
   openPostgresRecoveryLog,
 } from "../../../packages/hub/src/recovery-log/postgres.ts";
-import { openLocalRecoveryAnchor } from "../recovery-log/local-anchor.ts";
+import {
+  openSqliteRecoveryCoordinator,
+  openSqliteRecoveryLog,
+} from "../../../packages/hub/src/recovery-log/sqlite.ts";
+import { damageLog } from "../recovery-log/local-anchor.ts";
 import {
   postgresAddress,
   recoveryDatabase,
 } from "../recovery-log/postgres-fixture.ts";
-import { LOCAL_LOG } from "./local-postgres.ts";
 
 export const INSTANCE = "hub";
 const PARTITIONS = ["directory", "work"];
@@ -38,29 +45,65 @@ interface Owner {
   readonly reach: (reachable: boolean) => Promise<unknown>;
 }
 
+/** Where the Hub's configuration puts a log in a file. */
+export const logFile = (cwd: string) => join(cwd, "recovery-log.sqlite");
+
 async function openLocal(cwd: string) {
-  const path = join(cwd, LOCAL_LOG);
-  const port = openLocalRecoveryAnchor(path, {
-    instanceId: INSTANCE,
-    partitions: PARTITIONS,
-  });
-  const db = new Database(path);
-  db.run("PRAGMA busy_timeout=5000");
-  const owner: Owner = {
-    query: async (sql) => db.query<Row, []>(sql).all(),
-    change: async (sql) => db.run(sql).changes,
-    // Without its first table the log answers nothing.
-    reach: async (reachable) =>
-      db.run(
-        `ALTER TABLE ${reachable ? "unreachable" : "coordinator"} RENAME TO ${reachable ? "coordinator" : "unreachable"}`,
-      ),
+  const path = logFile(cwd);
+  using stack = new DisposableStack();
+  let lock: DisposableStack | undefined;
+  const release = () => {
+    lock?.dispose();
+    lock = undefined;
   };
+  stack.defer(release);
+  const owner: Owner = {
+    async query(sql) {
+      using db = new Database(path, { readonly: true });
+      return db.query<Row, []>(sql).all();
+    },
+    // As a disk does that returns wrong bytes. The Hub notices another program
+    // that writes the file by the file itself, which its own tests show.
+    change: async (sql) => damageLog(path, sql, true),
+    /** Another process that never lets go of the log's write lock. */
+    async reach(reachable) {
+      release();
+      if (reachable) return;
+      lock = new DisposableStack();
+      // This handle cannot write, and closes last. So the file stays as it is.
+      const keeper = lock.use(new Database(path, { readonly: true }));
+      keeper.query("SELECT 1 FROM coordinator").get();
+      lock.use(new Database(path)).run("BEGIN IMMEDIATE");
+    },
+  };
+  const opened = stack.move();
   return {
     owner,
-    port: { log: port, coordinator: port },
+    // `provision` creates the file, so each use opens it.
+    port: {
+      log: {
+        async withCurrentFence(
+          ...args: Parameters<HostedRecoveryLog["withCurrentFence"]>
+        ) {
+          using log = openSqliteRecoveryLog(path);
+          return await log.withCurrentFence(...args);
+        },
+      },
+      coordinator: {
+        async readCoordinator(instanceId: string) {
+          using coordinator = openSqliteRecoveryCoordinator(path);
+          return await coordinator.readCoordinator(instanceId);
+        },
+        async advanceFence(
+          ...args: Parameters<RecoveryCoordinatorPort["advanceFence"]>
+        ) {
+          using coordinator = openSqliteRecoveryCoordinator(path);
+          return await coordinator.advanceFence(...args);
+        },
+      },
+    },
     async [Symbol.asyncDispose]() {
-      db.close();
-      port[Symbol.dispose]();
+      opened.dispose();
     },
   };
 }

@@ -1430,10 +1430,12 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names. It refuses when the newest
-  entry of that partition, or its payload, is missing or changed, so a Hub that
-  is already serving pauses at its next decision there. Damage further back is
-  found at the next start, backup or restore.
+  them, so no evidence stays that no decision names. A damaged log also
+  refuses it, so a Hub that is already serving pauses at its next decision. In
+  PostgreSQL that is when the newest entry of that partition, or its payload, is
+  missing or changed. A file refuses when another program wrote to it. Damage
+  further back, or by the disk itself, is found at the next start, backup or
+  restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in

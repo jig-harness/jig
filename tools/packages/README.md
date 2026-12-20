@@ -397,11 +397,12 @@ stopped and fails, and the evidence is written all the same.
 | `fresh-clone` | What a new clone of a repository that a Hub manages may still do without that Hub. | That a person's `registries.json` is true. When it says there is no registry although one is kept under another name than the conventional one, or on another branch, the harness believes it and the work goes ahead. Four cases marked as failing show that. |
 | `model-replay` | The storage code follows the formal models' recovery traces, and each seeded fault is caught. | States outside the recorded traces, and the rest of a case that stops at a step another issue still owes. The check's report names each. |
 
-Without a PostgreSQL server the `bootstrap` and `restore` suites keep the
-recovery log in SQLite, in a Hub built for that, and leave out their PostgreSQL
-cases. That run does not test the log's SQL, and its report names the cases it
-left out. With `JIG_HUB_POSTGRES_TEST_URL` set, both logs are tested and a
-skipped case fails the gate. Start the server as for the
+The `bootstrap` and `restore` suites run the installed Hub on both of its logs,
+the one in a file and the one in PostgreSQL. Without a PostgreSQL server they
+leave out its cases, and the report names them. With `JIG_HUB_POSTGRES_TEST_URL`
+set, a skipped case fails the gate. The log in a file is damaged as a disk does
+that returns wrong bytes, and made unreachable by a process that keeps its
+write lock. Start the server as for the
 [walkthrough](#installed-hub-walkthrough-on-postgresql); each case creates and
 removes a database of its own.
 
