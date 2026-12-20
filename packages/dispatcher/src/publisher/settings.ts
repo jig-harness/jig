@@ -65,7 +65,12 @@ export function parseSettings(text: string): PublisherSettings {
   const settings = record(value, "format");
   const unknown = Object.keys(settings).find((name) => !FIELDS.includes(name));
   if (unknown !== undefined) return fail("field");
-  const { repositories, tokenFile, approval = true } = settings;
+  const {
+    repositories,
+    tokenFile,
+    approval = true,
+    server = GITHUB,
+  } = settings;
   if (
     !Array.isArray(repositories) ||
     repositories.length === 0 ||
@@ -88,7 +93,7 @@ export function parseSettings(text: string): PublisherSettings {
     tokenFile,
     approval,
     committer: { name, email },
-    forge: forgeOf(settings.server ?? GITHUB),
+    forge: forgeOf(server),
   };
 }
 

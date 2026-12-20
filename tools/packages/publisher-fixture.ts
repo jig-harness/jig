@@ -230,6 +230,7 @@ interface Draft {
 
 export interface Changes {
   readonly settings?: object;
+  readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
 }
 
@@ -353,11 +354,11 @@ export function publisherScratch() {
       count = 0;
     },
     /** The publisher of a program that just started. */
-    start({ settings: changed, report }: Changes = {}) {
+    start({ settings: changed, forge, report }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
         directory: join(state, "publisher"),
-        settings: settings(changed),
+        settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
         report:
           report ??

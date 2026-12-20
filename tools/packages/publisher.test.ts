@@ -160,6 +160,26 @@ test("an approval of other content approves nothing", async () => {
   nothingPublished(host);
 });
 
+test("an approved publication cannot resume on a different forge", async () => {
+  await using original = publisherScratch();
+  await using replacement = publisherScratch();
+  const request = original.request(original.propose(original.patch()));
+  original.onWait(() => {
+    const { id } = JSON.parse(original.cli("proposals").stdout);
+    expectSpawnExit(original.cli("approve", id), 0);
+    original.stop.abort();
+  });
+  expect(await original.start().publish(request)).toBeUndefined();
+  expect(
+    await original.start({ forge: replacement.settings().forge }).publish({
+      ...request,
+      signal: new AbortController().signal,
+    }),
+  ).toMatchObject({ state: "person" });
+  nothingPublished(original);
+  nothingPublished(replacement);
+});
+
 test("a record that was changed after it was shown is not published", async () => {
   await using host = publisherScratch();
   const request = host.request(host.propose(host.patch()));
@@ -511,13 +531,14 @@ test("the owner's settings are read whole or not at all", async () => {
     expect(() =>
       parseSettings(JSON.stringify({ ...good, ...changed })),
     ).toThrow(`invalid ${field}`);
-  const forge = (server: string) =>
+  const forge = (server: string | null) =>
     parseSettings(JSON.stringify({ ...good, server })).forge;
   expect(forge("https://github.example")).toEqual({
     api: "https://github.example/api/v3",
     git: "https://github.example",
   });
   for (const server of [
+    null,
     "http://github.example",
     "https://name@github.example",
     "https://github.example/other",

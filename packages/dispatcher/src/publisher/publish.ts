@@ -154,6 +154,10 @@ export function createPublisher(options: PublisherOptions) {
     ),
     forge: githubForge(settings.forge.api, repo, token),
   });
+  const allowed = ({ repo, forge }: Prepared) =>
+    settings.repositories.includes(repo) &&
+    forge.api === settings.forge.api &&
+    forge.git === settings.forge.git;
 
   /** Repeat what changes nothing until it is answered. */
   async function answered<T>(
@@ -196,6 +200,7 @@ export function createPublisher(options: PublisherOptions) {
       workId: claim.workId,
       attempt: claim.attempt,
       repo,
+      forge: settings.forge,
       baseBranch,
       baseSha,
       branch,
@@ -383,6 +388,8 @@ export function createPublisher(options: PublisherOptions) {
       const prepared =
         publication.prepared() ??
         (await answered(request.signal, () => prepare(request, publication)));
+      if (!allowed(prepared))
+        throw person("The publication's destination is no longer configured");
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
       await propose(request, prepared);
@@ -459,7 +466,7 @@ export function createPublisher(options: PublisherOptions) {
     }): Promise<{ readonly applied: AppliedProof } | undefined> {
       const { request } = effect;
       const prepared = publications.of(instanceId, request).prepared();
-      if (!prepared) return undefined;
+      if (!prepared || !allowed(prepared)) return undefined;
       const proof = await look(() =>
         request.effectKind === "git.push" ? pushed(prepared) : opened(prepared),
       );

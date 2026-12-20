@@ -125,6 +125,10 @@ function releaseSettledEffect(tx: Queries, input: EffectSettlement) {
   );
   tx.run(sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work' AND reservation=${reservationId}
     AND work_id=${workId} AND attempt_no=${attempt}`);
+  tx.run(sql`DELETE FROM exclusive_target WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+    AND EXISTS (SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND terminal IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND status IN ('possibly-started','running','possibly-sent','escalated'))`);
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1 WHERE p='work' AND work_id=${workId}
     AND EXISTS (SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND terminal IS NULL)`);
   tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'

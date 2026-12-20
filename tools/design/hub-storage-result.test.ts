@@ -15,8 +15,11 @@ import {
   unchanged,
 } from "./hub-storage-fixture.ts";
 import {
+  burnProof,
   chainLink,
+  consumeLink,
   type Fixture,
+  key,
   offerToRunner,
   open,
   recoveryFixture,
@@ -262,6 +265,16 @@ test("an effect that may still act keeps the targets of a closed attempt", async
   expect(await report(hub, terminal("aborted"))).toMatchObject(accepted);
   expect(targets(f)).toBe(2);
   expect(hub.effectStatus(reservationId)?.state).toBe("possibly-started");
+  expect(
+    await hub.reconcileLocalBurn({
+      ...consume,
+      id: "settle-closed",
+      idempotencyKey: "settle-closed",
+      proof: burnProof(consumeLink(consume)).proof,
+      publicKey: key.publicKey,
+    }),
+  ).toMatchObject(accepted);
+  expect(targets(f)).toBe(0);
 });
 
 test("a refused result holds the work until a person releases it", async () => {

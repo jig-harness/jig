@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
+import type { PublisherSettings } from "./settings.ts";
 
 export interface Prepared {
   readonly version: 1;
@@ -24,6 +25,7 @@ export interface Prepared {
   readonly workId: string;
   readonly attempt: number;
   readonly repo: string;
+  readonly forge: PublisherSettings["forge"];
   readonly baseBranch: string;
   readonly baseSha: string;
   readonly branch: string;
@@ -53,6 +55,8 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.workId,
     content.attempt,
     content.repo,
+    content.forge.api,
+    content.forge.git,
     content.baseBranch,
     content.baseSha,
     content.branch,
@@ -72,7 +76,8 @@ const has = <K extends string>(
 
 /** The name covers what is published, so no changed record keeps it. */
 const isPrepared = (value: unknown): value is Prepared =>
-  has(value, "version", "id", "files") &&
+  has(value, "version", "id", "files", "forge") &&
+  has(value.forge, "api", "git") &&
   value.version === 1 &&
   value.id === contentId(value as unknown as Prepared);
 
