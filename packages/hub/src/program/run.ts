@@ -21,6 +21,7 @@ import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
+import { startFollowups } from "./followups.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
@@ -281,7 +282,7 @@ async function serve(
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
   await using _connectors = connectors.start();
-  const offering = (phase: "pickups" | "rounds") => ({
+  const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
     random: randomBytes,
@@ -292,6 +293,7 @@ async function serve(
   });
   await using _pickups = startPickups(offering("pickups"));
   await using _rounds = startRounds(offering("rounds"));
+  await using _followups = startFollowups(offering("followups"));
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -357,6 +359,7 @@ export async function run(command: "start" | "provision", args: string[]) {
               "administration",
               "pickups",
               "rounds",
+              "followups",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },

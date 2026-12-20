@@ -81,6 +81,8 @@ export interface PullReadinessFacts {
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** The commit that a merge made. Only once GitHub names it. */
+  readonly mergeSha?: string;
 }
 
 export interface PullJudgment {
