@@ -18,13 +18,19 @@ import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { roundOf } from "./round.ts";
 
+type Recovery = Omit<Finished, "answer" | "files">;
+type Held = Pick<Recovery, "offer" | "grant">;
+export type ResumePublication = (
+  held: Held,
+) => ((lease: Omit<Recovery, keyof Held>) => Promise<void>) | undefined;
+
 type Effects = Pick<
   HostPorts,
   "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
->;
+> & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Finished) {
+function claimOf({ offer, grant }: Held) {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -69,7 +75,10 @@ const whyNothing = (
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
-  config: Pick<HostConfig, "instance" | "state" | "publisherFile">,
+  config: Pick<
+    HostConfig,
+    "instance" | "state" | "publisherFile" | "unpublished"
+  >,
   hostId: string,
   hub: HostHub,
   { now }: HostPorts["clock"],
@@ -118,14 +127,14 @@ export function hostEffects(
     effects: {
       /** While the hub takes the agent for running, it admits nothing else of
        * the attempt. It may have been away when the agent ended. */
-      async perform(lease, effect, handOver) {
+      async perform(lease, effect, handOver, beforeHandOver) {
         const heard = () =>
           ledger
             .history(lease.workId, lease.attempt)
             .every(({ slot, reported }) => slot !== "launch" || reported);
         if (!heard()) await recover();
         return heard()
-          ? await ledger.perform(lease, effect, handOver)
+          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
@@ -138,6 +147,32 @@ export function hostEffects(
   });
 
   return {
+    resume(held) {
+      const { offer, grant } = held;
+      if (offer.target.targetKind !== "pickup") return undefined;
+      const claim = claimOf(held);
+      if (!claim) return undefined;
+      const { workId, attempt, leaseId } = claim;
+      const history = () => ledger.history(workId, attempt);
+      if (!publisher.canResume({ claim }, history())) return undefined;
+      return async (lease) => {
+        const ended = await publisher.resume(
+          {
+            claim,
+            ...lease,
+            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+          },
+          history,
+          recover,
+        );
+        if (ended?.state === "published")
+          rmSync(join(config.unpublished, leaseId), {
+            recursive: true,
+            force: true,
+          });
+        if (ended) log("finished", { workId, attempt, ...ended });
+      };
+    },
     ledger: { ...ledger, recover },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
