@@ -148,6 +148,22 @@ export function githubForge(api: string, repo: string, token: () => string) {
       );
   }
 
+  async function create(pull: PullRequest): Promise<Opened> {
+    const { status, body } = await ask("/pulls", {
+      title: pull.title,
+      body: pull.body,
+      head: pull.branch,
+      base: pull.baseBranch,
+      draft: true,
+      maintainer_can_modify: false,
+    });
+    const shown = status === 201 ? shownPull(body) : undefined;
+    if (shown) return { kind: "open", shown };
+    if (status >= 400 && status < 500 && status !== 408)
+      return { kind: "refused", status };
+    throw new Unanswered(`GitHub answered ${status} to the pull request`);
+  }
+
   return {
     /** The branch a pull request of this repository goes to. */
     async defaultBranch(): Promise<string> {
@@ -165,29 +181,13 @@ export function githubForge(api: string, repo: string, token: () => string) {
 
     /** The pull request of this branch, whatever its state. */
     find,
+    create,
 
     /** Open the draft, unless the branch already has a pull request. Throws
      * when the outcome is unknown. */
-    async open(
-      pull: PullRequest,
-      beforeWrite?: (existing?: ShownPull) => Promise<void>,
-    ): Promise<Opened> {
-      const existing = await find(pull);
-      await beforeWrite?.(existing);
-      if (existing) return { kind: "open", shown: existing };
-      const { status, body } = await ask("/pulls", {
-        title: pull.title,
-        body: pull.body,
-        head: pull.branch,
-        base: pull.baseBranch,
-        draft: true,
-        maintainer_can_modify: false,
-      });
-      const shown = status === 201 ? shownPull(body) : undefined;
-      if (shown) return { kind: "open", shown };
-      if (status >= 400 && status < 500 && status !== 408)
-        return { kind: "refused", status };
-      throw new Unanswered(`GitHub answered ${status} to the pull request`);
+    async open(pull: PullRequest): Promise<Opened> {
+      const shown = await find(pull);
+      return shown ? { kind: "open", shown } : await create(pull);
     },
   };
 }

@@ -7,6 +7,8 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { DECIDED } from "../../packages/dispatcher/src/effects/journal.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import {
   digestOf,
@@ -750,4 +752,52 @@ test("the hub records the proposal and the end that the publisher reports", asyn
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
     { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
+});
+
+test("an operator-resolved push gives publication recovery no authority", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => {
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  host.effects.killAfter = "git.push";
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const target = host.effects.effects[0];
+  assert(target?.effectKind === "git.push");
+  const { workId, attempt, leaseId, evidenceRevision } = request.claim;
+  const effect = { ...target, workId, attempt };
+  host.onWait(() => {
+    throw new Error("Recovery waited for a decided push");
+  });
+  expect(
+    await host.start().resume(
+      request,
+      () => [
+        {
+          tryId: 1,
+          slot: "git.push",
+          incarnation: "previous",
+          request: {
+            ...effect,
+            leaseId,
+            expectedEvidenceRevision: evidenceRevision,
+            grantRevision: 1,
+            effectDigest: effectDigest(effect),
+            idempotencyKey: "push",
+          },
+          reservationId: "reservation",
+          invocationId: "invocation",
+          step: "uncertain",
+          proof: null,
+          started: null,
+          code: DECIDED,
+          place: null,
+          reported: true,
+        },
+      ],
+      async () => undefined,
+    ),
+  ).toMatchObject({ state: "person" });
+  expect(host.forge.pulls).toEqual([]);
 });

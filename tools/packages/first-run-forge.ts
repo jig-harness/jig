@@ -105,6 +105,7 @@ export function openForge(root: string, repo: string, token: string) {
       | Promise<boolean | undefined>,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
+    beforePullRead: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
     /** What answers about issues and about one pull request. */
@@ -135,6 +136,7 @@ export function openForge(root: string, repo: string, token: string) {
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
+      await state.beforePullRead();
       if (state.hidePulls) return Response.json([]);
       const head = new URLSearchParams(search).get("head");
       const [owner] = repo.split("/");

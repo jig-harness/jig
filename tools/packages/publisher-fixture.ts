@@ -197,6 +197,7 @@ function ledger(file: string, observer: () => Publisher) {
     lease,
     effect,
     handOver,
+    beforeHandOver,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
     const { workId, attempt } = lease;
@@ -225,6 +226,7 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    await beforeHandOver?.();
     script.effects.push(effect);
     write(kind, { step: "handed-over" });
     if (script.killBefore === kind) throw new Killed();

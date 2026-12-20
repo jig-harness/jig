@@ -389,6 +389,28 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           await world.waiting(issue, "release");
           expect(forge.pulls).toEqual([]);
           expect(world.locks(issue).length).toBeGreaterThan(0);
+          let heldAfterAdmission = false;
+          forge.beforePullRead = async () => {
+            if (
+              heldAfterAdmission ||
+              !world.effects(issue).includes("1 forge.write possibly-sent")
+            )
+              return;
+            heldAfterAdmission = true;
+            const expiry = world.leaseExpiry(issue);
+            await world.control("hold", issue);
+            await eventually(
+              "the dispatcher renews the held lease",
+              () => world.leaseExpiry(issue) > expiry,
+            );
+          };
+          await world.control("release", issue);
+          await eventually(
+            "the publisher waits after yielding the draft admission",
+            () =>
+              world.effects(issue).includes("1 forge.write confirmed-absent"),
+          );
+          expect(forge.pulls).toEqual([]);
           await world.control("release", issue);
         }
         await world.event("released", issue);
@@ -406,6 +428,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           expect(world.effects(issue)).toEqual([
             "1 launch settled",
             "1 git.push confirmed-applied",
+            ...(outcome === "held" ? ["1 forge.write confirmed-absent"] : []),
             "1 forge.write confirmed-applied",
           ]);
           expect(world.locks(issue)).toEqual([]);

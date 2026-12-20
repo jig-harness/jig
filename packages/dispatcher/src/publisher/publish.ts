@@ -8,7 +8,7 @@ import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
-import type { EffectTry } from "../effects/journal.ts";
+import { DECIDED, type EffectTry } from "../effects/journal.ts";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
@@ -142,6 +142,8 @@ const OVER = new Set([
   "incarnation-fenced",
   "work-stopped",
 ]);
+
+class Obstructed extends Error {}
 
 class Interrupted extends Error {
   override name = "Interrupted";
@@ -541,6 +543,38 @@ export function createPublisher(options: PublisherOptions) {
     return waited;
   }
 
+  async function handOff(
+    { request, pause }: Work,
+    effect: PublishEffect,
+    write: Parameters<PublisherEffects["perform"]>[2],
+    check?: () => Promise<void>,
+  ) {
+    const { signal } = request;
+    const before =
+      check &&
+      (async () => {
+        await check();
+        if (signal.aborted) throw new Interrupted();
+        if (request.obstacle()) throw new Obstructed();
+      });
+    return await pause
+      .answered(() =>
+        effects.perform(
+          request.lease(),
+          effect,
+          () => {
+            if (!before && signal.aborted) throw new Interrupted();
+            return write();
+          },
+          before,
+        ),
+      )
+      .catch((error: unknown) => {
+        if (error instanceof Obstructed) return undefined;
+        throw error;
+      });
+  }
+
   /** Do one effect to its recorded end, or say why it cannot be done. `look`
    * reads the destination first: a hand-over that only fails to reach it would
    * leave an outcome that nobody knows. */
@@ -550,17 +584,15 @@ export function createPublisher(options: PublisherOptions) {
     what: string,
     look: () => Promise<unknown>,
     handOver: Parameters<PublisherEffects["perform"]>[2],
+    check?: () => Promise<void>,
   ): Promise<object> {
     const { request, pause } = work;
     const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
       if (await unobstructed(work)) moved = 0;
       await pause.answered(look);
-      if (signal.aborted) throw new Interrupted();
-      const outcome = await effects.perform(request.lease(), effect, () => {
-        if (signal.aborted) throw new Interrupted();
-        return handOver();
-      });
+      const outcome = await handOff(work, effect, handOver, check);
+      if (!outcome) continue;
       if (signal.aborted) throw new Interrupted();
       if (outcome.state === "applied" && outcome.reported) {
         pause.goOn();
@@ -634,17 +666,20 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
     const mark = pullMark(directory, prepared.id);
-    const check = async (existing?: ShownPull) => {
+    const draft = { ...prepared, body: `${body}\n\n${mark}` };
+    let existing: ShownPull | undefined;
+    const check = async () => {
+      existing = await forge.find(prepared);
+      if (existing) {
+        const marked = await opened(prepared);
+        if (
+          marked?.kind !== "forge-write-applied" ||
+          marked.forgeRecordId !== String(existing.number)
+        )
+          throw person(publicationRefusals["another-pull"]);
+      }
       await approvedHead(prepared);
-      if (!existing) return;
-      const match = await opened(prepared);
-      if (
-        match?.kind !== "forge-write-applied" ||
-        match.forgeRecordId !== String(existing.number)
-      )
-        throw person(publicationRefusals["another-pull"]);
     };
-    let blocked: PublicationProblem | undefined;
     const proof = await carryOut(
       work,
       {
@@ -660,26 +695,12 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Opening the pull request of ${branch}`,
+      recovering ? check : () => opened(prepared),
       async () => {
-        if (blocked) throw blocked;
-        if (!recovering) return await opened(prepared);
-        return await check(await forge.find(prepared));
-      },
-      async () => {
-        const ready = async (existing?: ShownPull) => {
-          try {
-            if (recovering) await check(existing);
-            if (request.signal.aborted || (recovering && request.obstacle()))
-              throw new Interrupted();
-          } catch (error) {
-            if (error instanceof PublicationProblem) blocked = error;
-            throw error;
-          }
-        };
-        const result = await forge.open(
-          { ...prepared, body: `${body}\n\n${mark}` },
-          ready,
-        );
+        if (recovering && existing) return { applied: openedAs(existing) };
+        const result = recovering
+          ? await forge.create(draft)
+          : await forge.open(draft);
         return result.kind === "open"
           ? { applied: openedAs(result.shown) }
           : {
@@ -691,6 +712,7 @@ export function createPublisher(options: PublisherOptions) {
               },
             };
       },
+      recovering ? check : undefined,
     );
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
   }
@@ -1085,6 +1107,7 @@ export function createPublisher(options: PublisherOptions) {
             if (push?.step === "applied" && push.reported) break;
             if (
               !push ||
+              push.code === DECIDED ||
               !["handed-over", "uncertain", "applied"].includes(push.step)
             )
               throw person(publicationRefusals["push-unproven"]);

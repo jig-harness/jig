@@ -353,9 +353,9 @@ globalThis.setTimeout = Object.assign(
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
-          capabilities: ["work.read", "work.operate"],
+          capabilities: ["work.read", "work.operate", "fleet.read"],
           repositories: [REPO],
-          fleetScope: "none",
+          fleetScope: "all",
         }),
       );
       await programs().administer(["allow", OWNER, "--scope", "owner.json"]);
@@ -430,6 +430,16 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).flat(),
+    leaseExpiry: (issue: Item) =>
+      Number(
+        readHub(config.databasePath, (db) =>
+          db
+            .query(
+              "SELECT expires_ms FROM attempt WHERE work_id=? ORDER BY attempt_no DESC LIMIT 1",
+            )
+            .values(workIdOf(issue)),
+        ).flat()[0],
+      ),
     /** Every effect of an issue, by kind and state. */
     effects: (issue: Item) =>
       readHub(config.databasePath, (db) =>
