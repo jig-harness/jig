@@ -57,39 +57,15 @@ function readPage(body: string) {
   };
 }
 
-function assemble(
+/** The newest connector observation of the pull that fences this snapshot. */
+function supersededAt(
   tx: Queries,
   partition: string,
-  entity: string,
-  observation: ForgeObservation,
-  repositoryId: string,
-  evidence: ApprovalEvidence,
-) {
-  const snapshot = evidence.historySnapshot;
-  if (!snapshot) return invalid();
-  const pages = tx.all<{ body: string; occurred_ms: bigint }>(sql`
-  SELECT body,occurred_ms FROM event_record
-  WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
-  ORDER BY revision LIMIT 1024`);
-  const slices = pages.map(({ body }) => readPage(body));
-  const events = slices.flatMap((slice) => slice.evidence.events);
-  const source = {
-    forgeId: observation.sourceInstanceId,
-    repoId: repositoryId,
-    pullId: String(observation.prNumber),
-  };
-  const canonical = canonicalJson({ source, ...comparison(evidence), events });
-  const digest = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
-  if (digest !== snapshot.snapshotDigest) invalid();
-  // A delayed page may complete the current snapshot only when no connector
-  // observation of this pull superseded its generation. Pages of this snapshot
-  // share its digest; any other connector observation after the earliest page
-  // began the snapshot fences assembly. Pages newer than that observation stay,
-  // so a fresh copy of the superseded ones can still complete the snapshot.
-  const generationStart = Math.min(
-    ...slices.map((slice) => slice.sourceRevision),
-  );
-  const target = canonicalJson(["pull", observation.prNumber]);
+  prNumber: number,
+  snapshotDigest: string,
+  generationStart: number,
+): number | undefined {
+  const target = canonicalJson(["pull", prNumber]);
   const fence = first<{ latest: bigint | null }>(
     tx,
     sql`SELECT MAX(revision) AS latest FROM observation
@@ -100,12 +76,71 @@ function assemble(
       CASE WHEN json_valid(details) THEN
         json_extract(details,'$.observation.approvalEvidence.historySnapshot.snapshotDigest')
       END,
-      '')<>${snapshot.snapshotDigest}`,
+      '')<>${snapshotDigest}`,
   );
-  if (fence && fence.latest !== null) {
+  return fence && fence.latest !== null
+    ? storedInteger(fence.latest, "superseding revision", 1)
+    : undefined;
+}
+
+function generation(tx: Queries, partition: string, entity: string) {
+  const range = first<{ start: bigint; latest: bigint }>(
+    tx,
+    sql`SELECT MIN(json_extract(body,'$.sourceRevision')) AS start,
+      MAX(json_extract(body,'$.sourceRevision')) AS latest
+    FROM event_record
+    WHERE p=${partition} AND family='connector-slice' AND entity=${entity}`,
+  );
+  return {
+    start: storedInteger(range?.start, "slice revision", 1),
+    latest: storedInteger(range?.latest, "slice revision", 1),
+  };
+}
+
+function assemble(
+  tx: Queries,
+  partition: string,
+  entity: string,
+  observation: ForgeObservation,
+  repositoryId: string,
+  evidence: ApprovalEvidence,
+) {
+  const snapshot = evidence.historySnapshot;
+  if (!snapshot) return invalid();
+  // A delayed page may complete the current snapshot only when no connector
+  // observation of this pull superseded its generation. Pages of this snapshot
+  // share its digest; any other connector observation after the earliest page
+  // began the snapshot fences assembly. Pages newer than that observation stay,
+  // so a fresh copy of the superseded ones can still complete the snapshot.
+  const { start, latest } = generation(tx, partition, entity);
+  const fence = supersededAt(
+    tx,
+    partition,
+    observation.prNumber,
+    snapshot.snapshotDigest,
+    start,
+  );
+  if (fence !== undefined && fence < latest) {
     tx.run(sql`DELETE FROM event_record
     WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
-    AND json_extract(body,'$.sourceRevision')<${fence.latest}`);
+    AND json_extract(body,'$.sourceRevision')<${fence}`);
+    return;
+  }
+  const pages = tx.all<{ body: string; occurred_ms: bigint }>(sql`
+  SELECT body,occurred_ms FROM event_record
+  WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
+  ORDER BY revision LIMIT 1024`);
+  const events = pages.flatMap(({ body }) => readPage(body).evidence.events);
+  const source = {
+    forgeId: observation.sourceInstanceId,
+    repoId: repositoryId,
+    pullId: String(observation.prNumber),
+  };
+  const canonical = canonicalJson({ source, ...comparison(evidence), events });
+  const digest = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+  if (digest !== snapshot.snapshotDigest) invalid();
+  if (fence !== undefined) {
+    releaseSnapshot(tx, partition, entity);
     return;
   }
   const observedAtMs = Math.max(
@@ -147,6 +182,13 @@ export function releaseSupersededPages(
   AND json_extract(entity,'$[1]')<>${current}`);
 }
 
+function abandoned(lastPageMs: bigint, observedAtMs: number) {
+  return (
+    storedInteger(lastPageMs, "snapshot timestamp") <
+    observedAtMs - ABANDONED_AFTER_MS
+  );
+}
+
 function fits(
   used: Map<string, { pages: number; bytes: number }>,
   key: string,
@@ -164,13 +206,12 @@ function fits(
 /**
  * Keep each credential's most recently observed snapshots that fit its bounds
  * and release the others, with every snapshot abandoned before `observedAtMs`.
- * Returns whether any page was released.
  */
 export function boundApprovalPages(
   tx: Queries,
   partition: string,
   observedAtMs: number,
-): boolean {
+) {
   const snapshots = tx.all<{
     entity: string;
     pull: bigint;
@@ -184,7 +225,6 @@ export function boundApprovalPages(
   FROM event_record WHERE p=${partition} AND family='connector-slice'
   GROUP BY entity ORDER BY observed DESC,entity`);
   const used = new Map<string, { pages: number; bytes: number }>();
-  let released = false;
   for (const { entity, pull, credential, observed, ...stored } of snapshots) {
     const size = {
       pages: storedInteger(stored.pages, "retained approval pages", 1),
@@ -194,18 +234,13 @@ export function boundApprovalPages(
     const pullKey = canonicalJson([credential, Number(pull)]);
     const inPartition = fits(used, partitionKey, size, PARTITION_BOUND);
     const inPull = fits(used, pullKey, size, PULL_BOUND);
-    const abandoned =
-      storedInteger(observed, "snapshot timestamp") <
-      observedAtMs - ABANDONED_AFTER_MS;
-    if (inPartition && inPull && !abandoned) {
+    if (inPartition && inPull && !abandoned(observed, observedAtMs)) {
       used.set(partitionKey, inPartition);
       used.set(pullKey, inPull);
     } else {
       releaseSnapshot(tx, partition, entity);
-      released = true;
     }
   }
-  return released;
 }
 
 function retainedPages(
@@ -215,27 +250,36 @@ function retainedPages(
   page: number,
   binding: string,
   evidence: ApprovalEvidence,
-  sourceRevision: number,
+  { sourceRevision, observedAtMs }: ForgeObservation,
 ) {
   const existing = first<{
     binding: string;
     duplicate: string | null;
     pages: bigint;
+    observed: bigint;
   }>(
     tx,
     sql`
-   SELECT binding,MAX(CASE WHEN revision=${page + 1} THEN body END) AS duplicate,COUNT(*) AS pages
+   SELECT binding,MAX(CASE WHEN revision=${page + 1} THEN body END) AS duplicate,
+     COUNT(*) AS pages,MAX(occurred_ms) AS observed
    FROM event_record WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
    GROUP BY binding`,
   );
-  if (existing && existing.binding !== binding) invalid();
-  if (existing?.duplicate) {
-    const previous = readPage(existing.duplicate);
-    if (canonicalJson(previous.evidence) !== canonicalJson(evidence)) invalid();
-    if (previous.sourceRevision >= sourceRevision) return undefined;
-    return Number(existing.pages) - 1;
+  if (!existing) return 0;
+  const previous =
+    existing.duplicate === null ? undefined : readPage(existing.duplicate);
+  if (
+    existing.binding !== binding ||
+    (previous && canonicalJson(previous.evidence) !== canonicalJson(evidence))
+  ) {
+    // An abandoned page must not refuse this history's reports for good.
+    if (!abandoned(existing.observed, observedAtMs)) invalid();
+    releaseSnapshot(tx, partition, entity);
+    return 0;
   }
-  return Number(existing?.pages ?? 0);
+  if (!previous) return Number(existing.pages);
+  if (previous.sourceRevision >= sourceRevision) return undefined;
+  return Number(existing.pages) - 1;
 }
 
 // Save untrusted slices before applying the outer revision fence. Only the
@@ -274,7 +318,7 @@ export function recordApprovalSlice(
     page,
     binding,
     evidence,
-    sourceRevision,
+    observation,
   );
   if (retained === undefined) return false;
   tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)

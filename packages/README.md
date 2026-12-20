@@ -465,7 +465,8 @@ incomplete approval histories for each credential and releases them under the
 
 This package interface still needs production enrollment, program startup
 wiring, shared reader coordination, inventory storage and replay of the
-original keyed reply. The restart test uses a simulated Hub for that reply.
+original keyed reply. Intake on recovered storage also needs a bound on the
+pages one batch releases, because the recovery log records every released row. The restart test uses a simulated Hub for that reply.
 
 ## The hub's portable core and adapters
 

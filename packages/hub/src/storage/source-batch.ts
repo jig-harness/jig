@@ -137,14 +137,12 @@ function applyObservations(
     if (member.input.kind === "forge")
       releaseSupersededPages(tx, partition, member.input.observation);
   }
-  const releasedPages = boundApprovalPages(
+  boundApprovalPages(
     tx,
     partition,
     Math.max(...members.map(({ input }) => input.observation.observedAtMs)),
   );
-  return retainedPage || releasedPages || assignments.length > 0
-    ? changed
-    : unchanged;
+  return retainedPage || assignments.length > 0 ? changed : unchanged;
 }
 
 interface InvalidInputFailure {

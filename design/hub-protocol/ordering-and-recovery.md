@@ -279,9 +279,10 @@ The digest covers neither the head nor the base commit. Accept an unchanged
 history reported again at a new commit, including when the commit moved
 between two of its pages, and record each event once.
 
-Keep the pages of each reporting credential apart, so one credential can
-neither displace nor contradict the pages of another. For each
-credential, retain at most:
+Keep the pages of each reporting credential apart. One credential's pages
+never count against, displace or contradict another's, although its newer
+report of the pull supersedes them as below. For each credential, retain at
+most:
 
 | Scope | Pages | Page content |
 | --- | --- | --- |
@@ -303,7 +304,8 @@ Release the pages of a snapshot when:
   held within the same bounds, and is released when its snapshot turns out
   to be complete but superseded; or
 - it is abandoned: its latest page was observed more than 24 hours before the
-  newest observation of a later batch in the partition.
+  newest observation of a batch in the partition. A page that conflicts with an
+  abandoned snapshot starts the snapshot again and is not rejected.
 
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed

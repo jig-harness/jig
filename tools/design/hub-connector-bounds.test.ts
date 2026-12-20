@@ -354,3 +354,47 @@ test("an abandoned snapshot is released a day after its last page", () => {
     expect(retained().pages).toBe(0);
   });
 });
+
+test("a leftover page stops refusing a new split of its history after a day", () => {
+  withStore(({ save, events }) => {
+    const [, last] = historyPages(11);
+    for (const page of historyPages(11)) expect(save([page]).ok).toBe(true);
+    // A lost acknowledgement makes the connector send the final page again.
+    expect(save([last]).ok).toBe(true);
+    const split = (sourceRevision: number, observedAtMs: number) =>
+      save(
+        [[approval], [], [dismissal]].map((body, page) =>
+          report(
+            sourceRevision + page,
+            body,
+            { digest: historyDigest(), page, totalPages: 3 },
+            { observedAtMs },
+          ),
+        ),
+      );
+    expect(split(20, NOW_MS + DAY_MS)).toMatchObject({
+      ok: false,
+      code: "invalid-input",
+    });
+    expect(split(20, NOW_MS + DAY_MS + 1)).toMatchObject({
+      ok: true,
+      payload: { acceptedCount: 3 },
+    });
+    expect(events()).toEqual([[10], [12]]);
+  });
+});
+
+test("pages newer than the superseding report wait for a fresh copy of the others", () => {
+  withStore(({ save, retained, events }) => {
+    const [stale] = historyPages(11);
+    expect(save([report(20, [])]).ok).toBe(true);
+    const [, last] = historyPages(20);
+    expect(save([{ ...last, sourceRevision: 25 }]).ok).toBe(true);
+    expect(save([stale]).ok).toBe(true);
+    expect(events()).toEqual([]);
+    expect(retained().pages).toBe(1);
+    expect(save([{ ...stale, sourceRevision: 26 }]).ok).toBe(true);
+    expect(events()).toEqual([[10], [12]]);
+    expect(retained().pages).toBe(0);
+  });
+});
