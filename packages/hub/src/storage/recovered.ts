@@ -53,10 +53,12 @@ import {
 import {
   advanceHead,
   applyPurgeMarkers,
+  appliedEntry,
   checkpoint,
   diagnose,
   encodeDecision,
   insertPartition,
+  type FailureContext,
   type HubRecoveryOptions,
   readPosition,
   recoverDatabase,
@@ -65,6 +67,7 @@ import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
+import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 
 interface MutationConfig {
@@ -101,6 +104,8 @@ function coordinatorWriter(
   let pending = 0;
   let paused = false;
   let disposed = false;
+  // Kept here, because another Hub on the same database writes its own there.
+  let recorded = appliedEntry(db);
 
   function close() {
     reader.close();
@@ -111,8 +116,7 @@ function coordinatorWriter(
     try {
       if (sqlite.inTransaction) sqlite.run("ROLLBACK");
     } catch (error) {
-      paused = true;
-      diagnose(options.onFailure, error);
+      pause(error);
     } finally {
       pending -= 1;
       if (disposed && pending === 0) close();
@@ -148,32 +152,38 @@ function coordinatorWriter(
     return position;
   }
 
-  function pause(reason?: unknown) {
+  /** Pauses for good, and reports why once: callers that find the same cause
+   * while the first one is pausing add nothing. A cause that concerns no single
+   * entry names the last decision this Hub recorded. */
+  function pause(reason?: unknown, context?: FailureContext) {
+    const first = !paused;
     paused = true;
-    if (reason !== undefined) diagnose(options.onFailure, reason);
+    if (first && reason !== undefined)
+      diagnose(options.onFailure, reason, context ?? recorded);
     return refuse("recovery-paused");
   }
 
   function write<Result extends Decision>(
     decide: (
       position: NonNullable<ReturnType<typeof readPosition>>,
-      beginDurableWrite: () => void,
+      /** Names the entry to report if the write fails from here on. */
+      beginDurableWrite: (entry: FailureContext | undefined) => void,
     ) => Promise<Result>,
   ): Promise<Result | Refused> {
     return exclusively<Result | Refused>(async () => {
       if (paused || disposed) return refuse("recovery-paused");
-      let writingDurably = false;
+      let durable: { entry: FailureContext | undefined } | undefined;
       try {
         sqlite.run("BEGIN IMMEDIATE");
         const position = ownsPosition();
         if (!position) return refuse("recovery-paused");
-        return await decide(position, () => {
-          writingDurably = true;
+        return await decide(position, (entry) => {
+          durable = { entry };
         });
       } catch (error) {
         // Once the independent store may have changed, close before releasing
         // the local lock. A new coordinator must verify the outcome.
-        if (writingDurably) return pause(error);
+        if (durable) return pause(error, durable.entry);
         const blocked = contention(error);
         if (blocked && !blocked.ok) return blocked;
         throw storageFailure(error);
@@ -219,20 +229,22 @@ function coordinatorWriter(
         ...(evidence ? { evidence } : {}),
       };
       const expected = entryDigest({ ...request, seq });
-      beginDurableWrite();
+      const entry = { partition, seq };
+      beginDurableWrite(entry);
       const confirmed = await options.log.append(request);
-      if (!confirmed.ok) return pause(confirmed.code);
+      if (!confirmed.ok) return pause(confirmed.code, entry);
       if (
         confirmed.value.seq !== seq ||
         confirmed.value.digest !== expected ||
         disposed
       )
-        return pause("unverified append confirmation");
+        return pause("unverified-append", entry);
       advanceHead(db, partition, confirmed.value, opId);
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
       sqlite.run("COMMIT");
+      recorded = entry;
       return outcome;
     });
 
@@ -260,7 +272,7 @@ function coordinatorWriter(
         if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
-        diagnose(options.onFailure, error);
+        diagnose(options.onFailure, error, recorded);
         return failure("unavailable");
       }
     });
@@ -282,9 +294,11 @@ function coordinatorWriter(
       if (answer) return answer;
       if (purgedThrough(db, marker.objectId) >= marker.throughRevision)
         return unchanged;
-      beginDurableWrite();
+      // A marker is no log entry, so a failure names where its effect stands.
+      const entry = appliedEntry(db, "work");
+      beginDurableWrite(entry);
       const erased = await options.log.purgeEvidence(fence, marker);
-      if (!erased.ok) return pause(erased.code);
+      if (!erased.ok) return pause(erased.code, entry);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
       sqlite.run("COMMIT");
@@ -301,9 +315,11 @@ function coordinatorWriter(
           "expected a Hub host, repository or tracker partition",
         );
       if (readHead(db, partition)) return unchanged;
-      beginDurableWrite();
+      // The partition's empty head, before its first entry.
+      const entry = { partition, seq: 0 };
+      beginDurableWrite(entry);
       const added = await options.log.addPartition(fence, partition);
-      if (!added.ok) return pause(added.code);
+      if (!added.ok) return pause(added.code, entry);
       if (disposed) return pause();
       insertPartition(db, partition);
       sqlite.run("COMMIT");
@@ -348,7 +364,7 @@ export async function recoverHubStorage(
   const recovered = await recoverDatabase(config, options);
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
-  const { read, fence } = connection;
+  const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
@@ -371,12 +387,15 @@ export async function recoverHubStorage(
     work,
     claimOperations(writer.mutate, now),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
-      diagnose(options.onFailure, failure),
+      diagnose(options.onFailure, failure, appliedEntry(read, "work")),
     ),
   );
   const hosts = Object.assign(
     joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
-    enrolledHostOperations(writer.mutate, read, now),
+    Object.assign(
+      enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
+      viewerOperations(writer.mutate, read, now),
+    ),
     {
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
@@ -414,6 +433,7 @@ export async function recoverHubStorage(
       fence,
       sign: writer.sign,
       ready: writer.ready,
+      anchorHeads,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

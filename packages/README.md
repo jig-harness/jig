@@ -776,9 +776,18 @@ active grant lookup. The handlers check the whole batch and repeat the
 permission check inside the storage transaction. Reports remain unverified
 and cannot authorize work.
 
+The handlers hold each credential to the
+[intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)
+whatever the listener's optional `rateLimit` hook does. Create them once for
+each Hub, since each set counts on its own. Storage bounds the pages of
+incomplete approval histories for each credential and releases them under the
+[approval replay rules](../design/hub-protocol/ordering-and-recovery.md#approval-replay).
+
 This package interface still needs production enrollment, program startup
 wiring, shared reader coordination, inventory storage and replay of the
 original keyed reply. The restart test uses a simulated Hub for that reply.
+Intake on recovered storage also needs a bound on the pages one batch
+releases, because the recovery log records every released row.
 
 ## The hub's portable core and adapters
 
@@ -816,8 +825,10 @@ error and never free text. What lives there today follows
 in-memory breaker store and budget (the isolated storage until the database
 adapters land), a plain JSON-lines writer on standard error and a writer that
 routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
-inside that one adapter. `hub/src/main.ts` is still the stand-in entry point.
-Tests sit beside the code in `__tests__/` and use a scripted clock, so none
+inside that one adapter. `window-budget.ts` gives each dependency its own number
+of requests an hour, `sources/` sends the Hub's governed requests to GitHub and
+Linear, and `source-bindings/` reads a binding registry. `hub/src/main.ts` is
+the entry point of the installed Hub. Tests sit beside the code in `__tests__/` and use a scripted clock, so none
 waits in real time.
 
 ## The boundary map

@@ -68,7 +68,7 @@ export class FakeRepository {
   name: string;
   /** Names the repository had before: GitHub still redirects from them. */
   readonly formerNames: string[] = [];
-  readonly defaultBranch = "main";
+  defaultBranch = "main";
   readonly refs = new Map<string, string>();
   readonly rulesets: FakeRuleset[] = [];
   readonly #commits = new Map<string, FakeCommit>();

@@ -91,3 +91,4 @@ export type {
   ViewerWorkRows,
   ViewerWorkState,
 } from "./control.ts";
+export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";

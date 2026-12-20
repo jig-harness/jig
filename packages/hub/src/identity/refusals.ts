@@ -1,5 +1,6 @@
 // Scope: what an identity decision's refusal becomes on the wire.
-import { RequestRefusal } from "../server/refusal.ts";
+import type { ViewerFailure, ViewerResult } from "../core/viewer/ports.ts";
+import { isRefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { Decision } from "../storage/connection.ts";
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -29,4 +30,15 @@ export function accepted<Result extends Decision>(
 ): Extract<Result, { ok: true }> {
   if (!result.ok) throw requestRefusal(result);
   return result as Extract<Result, { ok: true }>;
+}
+
+/** A viewer decision's refusal as the listener answers it. */
+export function viewerRefusal({ code, retryMs }: ViewerFailure) {
+  if (!isRefusalCode(code)) return new RequestRefusal("internal-defect");
+  return new RequestRefusal(code, code === "hub-busy" ? 1_000 : retryMs);
+}
+
+export function viewerValue<T>(result: ViewerResult<T>): T {
+  if (!result.ok) throw viewerRefusal(result);
+  return result.value;
 }

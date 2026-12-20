@@ -1,6 +1,5 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
 import {
   bindAddress,
@@ -9,28 +8,14 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubListener } from "../server/types.ts";
+import { ConfigurationError, exact, path } from "./fields.ts";
 import { readSecretFile } from "./secret-file.ts";
+import {
+  readSources,
+  readSourceSecrets,
+  type SourceSecrets,
+} from "./sources-config.ts";
 
-class ConfigurationError extends Error {}
-
-function exact(
-  value: unknown,
-  keys: string[],
-): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== keys.length ||
-    keys.some((k) => !Object.hasOwn(value, k))
-  )
-    throw new ConfigurationError("Missing or unknown configuration field");
-}
-function path(value: unknown): string {
-  if (typeof value !== "string" || !isAbsolute(value) || value.includes("\0"))
-    throw new ConfigurationError("Invalid absolute path");
-  return value;
-}
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
     throw new ConfigurationError("Invalid digest");
@@ -50,6 +35,14 @@ function address(value: unknown, listener: HubListener) {
   return bindAddress({ hostname, port }, listener);
 }
 
+/** Long enough that nobody who reaches the feed address can guess it. */
+function readFrontSecret(file: string): string {
+  const secret = readSecretFile(file).trim();
+  if (secret.length < 32 || !/^[\x21-\x7e]+$/.test(secret))
+    throw new ConfigurationError("Invalid front secret");
+  return secret;
+}
+
 export function readConfig(file: string, command: "provision"): ProvisionConfig;
 export function readConfig(file: string, command: "start"): Config;
 export function readConfig(
@@ -63,8 +56,25 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
-function readBase(input: unknown) {
+/** The fields that only some Hubs have, apart from those every Hub needs. */
+function splitFields(value: unknown) {
+  if (!value || typeof value !== "object")
+    throw new ConfigurationError("Missing or unknown configuration field");
+  // A Hub that reads no source leaves the field out.
+  const { sources, ...input } = value as Record<string, unknown>;
+  // Only a Hub that trusts a front needs the secret that proves it.
+  const trustsFront = "authMode" in input && input.authMode !== "hub";
+  return {
+    sources: sources === undefined ? undefined : readSources(sources),
+    input,
+    trustsFront,
+  };
+}
+
+function readBase(value: unknown) {
+  const { sources, input, trustsFront } = splitFields(value);
   exact(input, [
+    ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
     "databasePath",
@@ -123,6 +133,7 @@ function readBase(input: unknown) {
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
     shutdownMs,
+    sources,
     server: {
       instanceId,
       authMode,
@@ -142,6 +153,7 @@ function readBase(input: unknown) {
     "signingKeyFile",
     "recoveryUrlFile",
     "recoveryOperatorUrlFile",
+    ...(trustsFront ? ["frontSecretFile"] : []),
   ])
     path(input[field]);
   return config;
@@ -167,12 +179,27 @@ function readSecrets(
   const recoveryUrl = readSecretFile(recoveryUrlFile).trim();
   parseRecoveryConnection(recoveryUrl);
   readOperatorUrl();
-  return { ...config, signingKey, recoveryUrl, readOperatorUrl };
+  const { authMode } = config.server;
+  return {
+    ...config,
+    signingKey,
+    recoveryUrl,
+    readOperatorUrl,
+    ...(authMode === "hub"
+      ? {}
+      : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+    sourceSecrets:
+      config.sources === undefined
+        ? undefined
+        : readSourceSecrets(config.sources),
+  };
 }
 
 type ProvisionConfig = ReturnType<typeof readBase>;
 export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
+  readonly frontSecret?: string;
   readonly recoveryUrl: string;
   readonly readOperatorUrl: () => string;
+  readonly sourceSecrets: SourceSecrets | undefined;
 }

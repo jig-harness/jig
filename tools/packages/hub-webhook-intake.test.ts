@@ -301,6 +301,21 @@ describe("a recorded delivery", () => {
     expect(
       replied(await sent({ webhookTimestamp: CLOCK_MS + 60_000 })),
     ).toEqual({ status: 200, result: "duplicate" });
+    // The order of the keys says nothing about the event, at any depth.
+    const { data, ...event } = issueEvent();
+    const reordered = (fields: object) =>
+      Object.fromEntries(Object.entries(fields).reverse());
+    expect(
+      replied(
+        await hub.send(
+          "linear",
+          linearDelivery({
+            data: reordered(data as object),
+            ...reordered(event),
+          }),
+        ),
+      ),
+    ).toEqual({ status: 200, result: "duplicate" });
     expect(written(hub.db)).toEqual(once);
     // A change of any other field is another event, even at one update time.
     expect(
@@ -732,10 +747,12 @@ test("a signed body without the IDs its event needs is refused", async () => {
   expect(written(hub.db)).toEqual(before);
 });
 
-test("a storage that cannot decide makes the source retry", async () => {
+test("a storage refusal makes the source retry only when a retry can help", async () => {
   for (const [code, status, result] of [
     ["busy", 503, "hub-busy"],
-    ["missing-partition", 503, "recovery-paused"],
+    // Sending it again would not add the partition, so the source is told to
+    // stop and the supervisor learns what is missing.
+    ["missing-partition", 200, "ignored"],
     ["recovery-paused", 503, "recovery-paused"],
   ] as const) {
     await using hub = await openIntake({

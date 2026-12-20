@@ -85,7 +85,7 @@ export interface StoredRevocation {
   readonly reason: RevocationReason;
 }
 
-type EventFamily = "join" | "enrollment" | "revocation" | "audit";
+type EventFamily = "join" | "enrollment" | "revocation" | "audit" | "viewer";
 
 function storedBody<T>(body: string, family: EventFamily): T {
   const value = parseStoredJson(body);
@@ -116,7 +116,11 @@ export function insertEvent(
 }
 
 /** The latest event of one entity with its revision. */
-function latestEvent<T>(tx: Queries, family: EventFamily, entity: string) {
+export function latestEvent<T>(
+  tx: Queries,
+  family: EventFamily,
+  entity: string,
+) {
   const row = first<{ revision: bigint; body: string }>(
     tx,
     sql`SELECT revision,body FROM event_record WHERE p='directory' AND family=${family}
@@ -168,16 +172,20 @@ export function openJoins(tx: Queries, recoveryEpoch: number, nowMs: number) {
     );
 }
 
-export function readEnrollments(tx: Queries) {
+/** The latest event of every entity of a family. */
+export function latestEvents<T>(tx: Queries, family: EventFamily) {
   return tx
     .all<{ body: string }>(
-      sql`SELECT body FROM event_record AS e WHERE p='directory' AND family='enrollment'
+      sql`SELECT body FROM event_record AS e WHERE p='directory' AND family=${family}
         AND revision=(SELECT max(revision) FROM event_record
-          WHERE p='directory' AND family='enrollment' AND entity=e.entity)
+          WHERE p='directory' AND family=${family} AND entity=e.entity)
         ORDER BY entity`,
     )
-    .map(({ body }) => storedBody<StoredEnrollment>(body, "enrollment"));
+    .map(({ body }) => storedBody<T>(body, family));
 }
+
+export const readEnrollments = (tx: Queries) =>
+  latestEvents<StoredEnrollment>(tx, "enrollment");
 
 export function readCredential(
   tx: Queries,
@@ -295,11 +303,11 @@ function grantDigest(
   );
 }
 
-/** The grant revision after the one the directory holds for this host. */
-function nextGrantRevision(tx: Queries, hostId: string): number {
+/** The grant revision after the one the directory holds for this subject. */
+export function nextGrantRevision(tx: Queries, subject: string): number {
   const row = first<{ grant_rev: bigint }>(
     tx,
-    sql`SELECT grant_rev FROM access_revision WHERE p='directory' AND subject=${hostId}`,
+    sql`SELECT grant_rev FROM access_revision WHERE p='directory' AND subject=${subject}`,
   );
   return row ? storedInteger(row.grant_rev, "grant revision", 1) + 1 : 1;
 }

@@ -3,6 +3,7 @@ import {
   openPostgresRecoveryCoordinator,
   openPostgresRecoveryLog,
 } from "../../packages/hub/src/recovery-log/postgres.ts";
+import { decision } from "./recovery-log/fixture.ts";
 
 test.each([
   "postgres://fixture@db.example.test/anchor?sslmode=disable",
@@ -19,6 +20,33 @@ test.each([
     openPostgresRecoveryCoordinator,
   ]) {
     expect(() => open(url)).toThrow(/recovery anchor/i);
+  }
+});
+
+test("refuses an entry that no recovery could read back, before it connects", async () => {
+  const log = openPostgresRecoveryLog("postgres://fixture@127.0.0.1:1/anchor", {
+    maxTailBytes: 1_024,
+    timeoutMs: 1_000,
+  });
+  const { payload, ...entry } = decision("first");
+  const append = (decidedTransition: string) =>
+    log.append({
+      ...entry,
+      payload: new Uint8Array(payload),
+      decidedTransition,
+    });
+  try {
+    expect(await append(JSON.stringify("x".repeat(1_024)))).toEqual({
+      ok: false,
+      code: "tail-limit-exceeded",
+    });
+    // A smaller one gets as far as the missing database.
+    expect(await append(entry.decidedTransition)).toEqual({
+      ok: false,
+      code: "unavailable",
+    });
+  } finally {
+    await log.close();
   }
 });
 

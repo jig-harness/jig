@@ -53,6 +53,12 @@ in #3572, protect the configuration itself as the source of approval.
 }
 ```
 
+With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
+32 printable characters that only the trusted front knows. The front sends them
+as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
+drops both headers from what a browser sent. In `front` mode leave out the
+`auth` listener.
+
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.
 
@@ -60,6 +66,9 @@ account. Provision the local database once, then start the foreground process.
 bun --no-env-file --no-install main.js provision hub.json
 bun --no-env-file --no-install main.js start hub.json
 ```
+
+A Hub that also reads GitHub and Linear needs a
+[`sources` field](#configuring-the-sources).
 
 Provisioning migrates the database and pins the instance, generation and
 manifest. Startup requires an existing matching database. An empty file, or one
@@ -69,7 +78,17 @@ replays the decisions this database missed and passes the recovered authority
 to the listeners, which sign host replies under that fence. A new Hub's first
 start also records a six-minute [quarantine](#opening-recovered-storage) from
 the Hub's clock, and a later start keeps that end time. It checks each
-local partition against the independent log before serving. A database that
+local partition against the independent log before serving, reading each
+partition once. PostgreSQL itself [verifies every entry and
+payload](#independent-hub-recovery-log) up to the local checkpoint, and the
+start reads only the entries from there to the independent head. An entry or a
+payload that was lost or changed on either side of the checkpoint refuses the
+start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
+closed code, the kind of partition and the entry it concerns, and never a
+message or a connection string. A cause that concerns no single entry, such as
+a fence that another start moved, names the last decision this Hub recorded.
+The two are left out when recovery stops before it can tell, as when the
+coordinator cannot be read. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
 running Hub; `/ready` answers 503 once another start has fenced the log. An
@@ -85,7 +104,10 @@ A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 `quarantine-active until <time>`, or, when only a restored effect holds
 admissions, that it waits for restored effects to be settled or escalated.
 Until then the Hub refuses admissions with `quarantine-active`, including a
-host's join, so enroll hosts after it ends.
+host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
+`allow` and `token` commands are refused too, and so is a viewer who issues or
+refreshes a token. No browser session opens either. Lists, `revoke` and signing
+out still work.
 
 ### Walk through Relay
 
@@ -93,7 +115,7 @@ host's join, so enroll hosts after it ends.
    in `hub` and `both` modes. In `front` mode omit the auth listener and route
    browser requests to the feed listener. Preserve the public Host header.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
-   `not-found` until #3532 supplies login.
+   `not-found`: sign-in through an identity provider comes after the cutover.
 3. Request an item with `POST /feed/work/show` on the same dashboard
    origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
    the work item for an authorized viewer.
@@ -153,7 +175,7 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment and its credentials. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |
@@ -171,6 +193,61 @@ held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
+
+## Let a viewer in
+
+A person, a command line or a service sees nothing until an administrator
+grants it a scope. The grant names the repositories and the closed list of
+[capabilities](../../design/hub-protocol/catalog-identity-and-sources.md), and
+every session and token of the viewer stays within it:
+
+```json
+{
+  "capabilities": ["work.read", "work.operate"],
+  "repositories": ["acme/app"],
+  "fleetScope": "none"
+}
+```
+
+```sh
+bun --no-env-file --no-install main.js allow hub.json \
+  front:alice@example.com --scope viewer.json
+bun --no-env-file --no-install main.js token hub.json \
+  front:alice@example.com --class human-cli
+```
+
+A name starts with `front:` for someone the front verified, and the rest is
+the identity as the front reports it. A service is `service:` and a name of
+your choice; it only reads, whatever its scope says. The Hub lists a viewer by
+this name and by its principal ID, which has no special characters: `@` appears
+there as `:40`. The commands take the name.
+
+| On the server | What it does |
+| --- | --- |
+| `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
+| `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
+| `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
+| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+
+| How a viewer proves itself | Where |
+| --- | --- |
+| The front's secret and the identity it verified | `feed`, in `front` and `both` modes |
+| `Authorization: Bearer <token>` | `feed`; only a `human-mcp` or service token is accepted at `/mcp`, which the installed Hub does not serve yet |
+| The `__Host-jig_session` cookie, for 12 hours after signing in | `auth`, in `hub` and `both` modes |
+
+`viewer.hello` answers with the grant revision, the scope digest and, for a
+browser, the [CSRF](../../GLOSSARY.md#csrf) token that every write sends as
+`X-Jig-Csrf` beside its `Origin`. On the `auth` listener every `POST` needs it,
+so a browser reads it from `GET /auth/me` first.
+
+A token allows what both it and the viewer's current grant name. Narrowing a
+grant narrows its tokens at once, and widening it again gives them back what
+they were issued for. To end a token for good, revoke it.
+
+A revoked viewer stays out at once. A change it had prepared is refused where
+it would be recorded, also when the viewer has been allowed again since: the
+new grant has a higher revision.
 
 ## Starting the server
 
@@ -236,15 +313,103 @@ from a webhook. A verified delivery records only that its item must be read
 again, and work that depends on the item waits until a read of the source
 has confirmed its state.
 
-`@jig/hub/intake` exports the parts. The supervisor connects them to the
-Hub's storage, the [source bindings](src/core/source-bindings/README.md), the
-webhook secrets and a transport that adds the source credentials.
+`@jig/hub/intake` exports the parts. The started Hub
+([`sources.ts`](src/program/sources.ts)) connects them to its recovered
+storage, the [source bindings](src/core/source-bindings/README.md), the webhook
+secrets and the transports that add the source credentials.
+
+### Configuring the sources
+
+Add `sources` to `hub.json` to name what the Hub reads. Without it the
+`webhooks` listener refuses every delivery. Leave out `github` or `linear` when
+the Hub reads only the other.
+
+```json
+"sources": {
+  "registries": [
+    {
+      "forgeId": "github.com",
+      "owner": "example-owner",
+      "ownerId": "9001",
+      "repository": ".jig-hub-authority",
+      "repositoryId": "4004",
+      "branch": "main",
+      "trackerInstanceIds": ["<Linear organization ID>"],
+      "rulesetAttestations": [
+        { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
+      ]
+    }
+  ],
+  "registryTokenFile": "/run/secrets/hub-registry-token",
+  "github": {
+    "webhookSecretFiles": ["/run/secrets/github-webhook"],
+    "tokenFile": "/run/secrets/github-read-token",
+    "callsPerHour": 2000,
+    "repositories": [
+      {
+        "owner": "example-owner",
+        "ownerId": "9001",
+        "name": "sample",
+        "repositoryId": "1001"
+      }
+    ]
+  },
+  "linear": {
+    "webhookSecretFiles": ["/run/secrets/linear-webhook"],
+    "tokenFile": "/run/secrets/linear-read-token",
+    "callsPerHour": 500,
+    "organizationId": "<Linear organization ID>",
+    "teamIds": ["<Linear team ID>"]
+  }
+}
+```
+
+- **`registries`** takes the entries of the
+  [registry configuration](src/core/source-bindings/README.md#the-github-registry).
+  It may be empty: an owner it does not name is bound by the
+  `.jig-hub-authority` repository under that owner, on its default branch. Name
+  the registry here all the same. Only an entry can carry the
+  [ruleset attestation](src/core/source-bindings/README.md#who-may-bypass-the-ruleset)
+  that lets a token with read access prove the registry is protected. Without
+  one the token must be able to edit the ruleset, which a running Hub should
+  not hold. The convention also says nothing about a tracker, so a Linear
+  organization has to be in an entry's `trackerInstanceIds`.
+  The Hub looks for a conventional registry again every five minutes. If the
+  repository or its default branch is another one than before, the Hub refuses
+  it until a restart, because it cannot compare the two histories.
+- **`checkpointKeys`** is optional. A registry that holds a signed
+  [checkpoint](src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof)
+  binds nothing until the Hub knows the key that signed it. Each entry has the
+  `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
+  for that owner's registry only. These are public keys, so they stand in
+  `hub.json` itself. List the new key beside the old one to rotate.
+- **Secret files** follow the rules of the Hub's other secret files. Each one
+  holds one value, and a message names the file at most. `webhookSecretFiles`
+  takes one or two files, each with at least 16 characters. To rotate, list the
+  new secret beside the old one and restart the Hub, change the secret at the
+  source, then remove the old file from the list.
+- **Token files** hold a GitHub token (a personal one, or an installation token
+  of a GitHub App) and a Linear API key or access token. The Hub reads the file
+  again for every request, so the host can replace a token that expires. Read
+  access to the repositories and teams is enough, and for the registry token
+  read access to its metadata and contents, given an attestation.
+- **`callsPerHour`** is the most requests the Hub sends to that source in an
+  hour of its clock. Verifying the bindings has its own budget of 4,500. A
+  restart starts the hour again. After a jump of the clock the next hour starts
+  only when its time can be trusted.
+- **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
+  up to 50 repositories and 50 teams.
+
+When a registry has bound a source to this Hub, the Hub
+[adds its partitions](#adding-a-partition) before it writes anything about it.
+A source that is not bound, or whose registry does not answer, is asked again
+every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
-serves. Every verification sends several requests to the binding registry. Set
-`reuse` to keep a verified answer for a short time, such as 30 seconds. A
-source that moves to another Hub can then be served that much longer. An
-outage is never kept as an answer.
+serves. One verification sends 14 requests to a binding registry, and more when
+it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
+configured source, and for at least a minute. A source that moves to another Hub
+can be served that much longer. An outage is never kept as an answer.
 
 ### Receiving webhooks
 
@@ -268,7 +433,7 @@ up among the issues the Hub already keeps. The reply says what happened:
 | --- | --- |
 | `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
 | `200 duplicate` | The same event was recorded before. |
-| `200 ignored` | The event names no item whose facts the Hub keeps. |
+| `200 ignored` | The event names no item whose facts the Hub keeps, or its source has no partition. The log names a missing partition, and sending the event again would not add it. |
 | `400` | The bytes are signed but do not have the shape the source sends. |
 | `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
 | `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
@@ -311,40 +476,56 @@ hidden, moved or failed read keeps the row and marks it unverified. A scan
 that stops before its last page changes no row. One that stops later reports
 why, with the rows it had removed.
 
-### What the supervisor schedules
+### What the Hub schedules
 
-Nothing in the intake starts by itself. For each source partition:
+`startSourceSchedule` runs in the started Hub until it stops. Every partition
+and every scan has its own turn, so a busy source holds up no other.
 
-- Call `drainSourceInvalidations` when the Hub starts. It finishes the
-  notices that a crash left between the source and the work that depends on it.
-- Call the refresher's `refreshPending` after deliveries and at an interval.
-  It leaves out an item until its hold ends. A failure that names no time holds
-  its item for an hour, or for five minutes when the source's quota is spent,
-  when another read would only meet the same answer, such as a hidden item, a
-  broken reply or missing access. A failure that names no time and may pass on
-  its own, such as an unreachable service, a spent budget or a comparison that
-  kept moving, comes back on the next pass. A new delivery for the item ends
-  the hold. A spent quota also ends the pass.
-- Call its `refresh` for an item the Hub has never read, such as the open
-  pull requests of a newly bound repository. Call it as well for a pull request
-  whose approval has expired and is still needed, because an expired approval
-  alone does not ask for a new read.
-- Call the scanner's `scan` for each repository and team at an interval.
+- **Notices.** It calls `drainSourceInvalidations` at the start and on every
+  pass, which finishes the notices that a crash left between the source and the
+  work that depends on it.
+- **Reads.** It calls the refresher's `refreshPending` for a partition within
+  ten seconds of a delivery, or as soon as the pass before it has ended, and
+  every 30 seconds without a delivery. Several deliveries for one item in that
+  time lead to one read.
+- **Holds.** A pass leaves out an item until its hold ends, and a new delivery
+  for the item ends the hold. The Hub's own spent budget holds the item until
+  the next hour begins. A spent quota of the source holds it until the time the
+  source names, or else for five minutes. Both end the pass as well. When
+  another read would only meet the same answer, such as a hidden item, a broken
+  reply or missing access, the hold is an hour. A failure that may pass on its
+  own, such as an unreachable service or a comparison that kept moving, comes
+  back on the next pass.
+- **Recovery checks.** When the hold of an open circuit breaker ends, it sends
+  one small query, and never repeats it. Reads start again only when that
+  query is answered.
+- **Scans.** It starts a scan of each repository and team every hour. One that
+  did not finish starts again after five minutes, or when the hold that stopped
+  it ends.
 
-A reader never repeats a failed request. Give the transport one retry for a
-transient failure, and have it report whether its attempts are exhausted. A
-source may send a spent rate limit or an unavailable service as an error in an
-HTTP success. The transport must report those as failures, so that the budget
-and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
-binding check, a read or a drain failed. An error message could quote a
-credential, so only the kind of a thrown error is reported. A binding check
-adds the registry's own reason, with anything that looks like a credential
-removed.
+A source is first read once its registry has been asked about it. Four sources
+are asked about at a time, so one slow registry does not hold up the others.
+
+A reader never repeats a failed request. The
+[transports](src/adapters/sources/) repeat one that met an outage once, charge
+the repeat to the budget and report a failure that remains as exhausted, which
+opens the breaker. A source may send a spent rate limit or an unavailable
+service as an error in an HTTP success. The transports report those as failures
+too, so that the budget and the breaker learn of them. An answer larger than
+16 MiB is refused.
+
+The log's `hub.source` event says which step failed: a delivery, a binding
+check, a read, a refresh or a drain. An error message could quote a credential,
+so the event holds only the kind of the error and the leading codes of a
+refusal.
 
 ### Limits
 
-- The started Hub program does not use the intake. A supervisor has to connect
-  it first.
+- The breaker and the budget live in memory, so a restart forgets an open hold
+  and the requests of the hour.
+- Nothing asks for an item the Hub has never read, such as the open pull
+  requests of a newly bound repository, nor for a pull request whose approval
+  has expired. Each waits for its next delivery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
 - A lost delivery is not repaired by itself. Nothing asks GitHub to send a
@@ -359,7 +540,10 @@ removed.
 - The last page of a scan marks every row it missed in one transaction, however
   many there are.
 
-The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
+The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
+sends signed, forged and repeated deliveries to the installed Hub, ends it
+without warning, spends its budget and opens its breaker. The
+[webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
 HTTP to a running Hub over real storage. The
 [read](../../tools/packages/hub-source-read.test.ts),
 [fact](../../tools/packages/hub-source-facts.test.ts) and
@@ -389,7 +573,11 @@ for the operator, each with its own connection credentials.
   epoch when it is exchanged with enrolled clients.
 - `readTail` takes the active fence and a local checkpoint. It verifies the
   retained chain, its payloads and the latest head in one database snapshot,
-  returning the entries after the local checkpoint once all checks pass.
+  returning the entries after the local checkpoint once all checks pass. The
+  part up to the checkpoint is verified by queries inside PostgreSQL, which
+  recompute each entry digest and, because that covers only the payload's
+  digest, hash each payload as well. Only the rest crosses the network. A
+  refused chain names the missing or damaged entry.
   A newer [authority generation](../../GLOSSARY.md#authority-generation)
   cannot substitute for a verified chain.
 
@@ -405,8 +593,15 @@ login role.
 An optional `onDiagnostic` callback receives deadline and database error
 events with a driver or server code when available.
 
-Tail verification fetches history in pages. The returned tail and each
-individual entry are subject to the adapter's configurable `maxTailBytes`
+Both parts go through history in pages, and the client timeout starts again for
+each page, so a long log does not outlast it. A page of the part inside
+PostgreSQL covers at most 10,000 entries or 64 MiB of
+payloads and takes about 0.1 seconds. With entries of 1,200 bytes that part takes
+0.3 seconds for 40,000 entries and 3 seconds for 400,000, plus one round trip
+for each page. A query that fails or outlasts its limit returns `unavailable`,
+and the start refuses.
+
+The returned tail and each entry that crosses the network are subject to the adapter's configurable `maxTailBytes`
 budget, 64 MiB by default. A read that exceeds it returns
 `tail-limit-exceeded`. Increase the budget for larger recoveries.
 

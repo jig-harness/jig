@@ -407,6 +407,17 @@ describe("issues", () => {
     expect(item?.families.state?.coverage).toBe("partial");
   });
 
+  test("confirm no open issue from a state of an unknown type", async () => {
+    using reads = await openReads();
+    reads.answer("JigLinearIssue", () =>
+      linearAnswer(linearIssue({ state: { name: "Parked", type: "parked" } })),
+    );
+    expect(await reads.refresher.refresh(LINEAR)).toEqual(REFRESHED);
+    const item = reads.storage.sourceItem(LINEAR.partition, LINEAR.target);
+    expect(item?.state).toBe("Parked");
+    expect(item?.presence.closedAtMs ?? "absent").toBe("absent");
+  });
+
   test("confirm nothing about a field that failed", async () => {
     using reads = await openReads();
     reads.answer("JigIssue", () =>

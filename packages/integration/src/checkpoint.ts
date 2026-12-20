@@ -12,6 +12,8 @@ import {
 import { basename, dirname, join } from "node:path";
 import { integration } from "@jig/protocol/bindings/integration";
 import {
+  type BatchRefusalCode,
+  batchRefusalCodes,
   type IntakeRequest,
   type InventoryBoundary,
   type InventoryPayload,
@@ -36,6 +38,13 @@ export interface Scan {
   consistencyMode?: InventoryPayload["consistencyMode"];
 }
 
+/** The last batch the Hub refused for good; `cursor` is where its page was read. */
+export interface Refusal {
+  code: BatchRefusalCode;
+  atMs: number;
+  cursor: Cursor;
+}
+
 export interface Checkpoint {
   version: 1;
   target: string;
@@ -46,6 +55,9 @@ export interface Checkpoint {
   lastAcknowledgedAtMs?: number;
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
+  lastRefusal?: Refusal;
+  /** An `invalid-request` page was dropped since the last acknowledgement. */
+  unconfirmedDrop?: boolean;
   scan?: Scan;
   pending?: Pending;
 }
@@ -105,6 +117,17 @@ function validScan(value: unknown): boolean {
   );
 }
 
+function validRefusal(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (record(value) &&
+      (batchRefusalCodes as readonly unknown[]).includes(value.code) &&
+      typeof value.atMs === "number" &&
+      timestamp(value.atMs) &&
+      validCursor(value.cursor))
+  );
+}
+
 function validPending(value: unknown): boolean {
   return (
     value === undefined ||
@@ -130,6 +153,8 @@ function validCheckpoint(value: unknown, target: string): value is Checkpoint {
       value.lastCompletedAtMs,
       value.lastGapAtMs,
     ].every(timestamp) &&
+    validRefusal(value.lastRefusal) &&
+    [undefined, true].includes(value.unconfirmedDrop as true | undefined) &&
     validScan(value.scan) &&
     validPending(value.pending)
   );

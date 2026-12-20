@@ -1976,9 +1976,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "a5ea2bce0f9889439e6368178575b35ffc0730aceb5de157186d2f95619e727f",
+      "specSha256": "bbfe49bdd9850942e3c9ce3eb39029c52c25a5adb092174ff69bc1cdea1a47f5",
       "disposition": "modeled",
-      "rules": ["decisions", "source-intake"]
+      "rules": ["decisions", "source-intake"],
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the source facts. The model already keeps deliveries and reads apart."
     },
     {
       "id": "OP-SRC-02",
@@ -1986,10 +1987,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3e72062fca0a5b01184231a72cc6e7bf92b126cd64a6f8710b7142e3aa2e06fa",
+      "specSha256": "74077d78bef9731c73869150e033e409a0f10ec450c5c68316854b7a9956e359",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The tracker delivery is now acknowledged with 200 instead of 202, because the tracker retries any other status. The model covers when the acknowledgement follows the commit, not its status code."
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the tracker facts. The model already keeps deliveries and reads apart, and covers when the acknowledgement follows the commit, not its status code."
     },
     {
       "id": "OP-SRC-03",
@@ -2007,9 +2008,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3d72b75d0e35e8bd4c02aa2c8ab352c04b75ffa7a8dc83f83c1c6f4a1aa195f3",
+      "specSha256": "6a47e863f77ff025a9bc04461d03837be92ffd22585e38516124202bc072cc8b",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"]
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
       "id": "OP-SRC-05",
@@ -2017,9 +2019,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c50c03d2237c7baa4fce8034ece4d5a858fa20c5330d33d47b8d832516575612",
+      "specSha256": "0c7bbaad7869ca3b047a71fab16d4c41811c0783268031df9baf73b025b5a1e6",
       "disposition": "modeled",
-      "rules": ["scheduling", "source-intake"]
+      "rules": ["scheduling", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
     },
     {
       "id": "OP-SRC-06",
@@ -2027,9 +2030,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e6d88aa8956c3f5effaa5d5cb8ea34a2b5c3d65540066d9d707a317db0c1e276",
+      "specSha256": "71cc60186808724eda57cdd85dd881cf3b6885544c0f0e13649c3b66ba4e2390",
       "disposition": "modeled",
-      "rules": ["scheduling", "decisions", "source-intake"]
+      "rules": ["scheduling", "decisions", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
     },
     {
       "id": "OP-SRC-07",
@@ -2037,9 +2041,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "9c63cb9695cb209c12bc8e2b30a153bbaa2b1cdf20d0584337fa989f9ca83f0a",
+      "specSha256": "50dd1f6944f873f39cbf0b61671d5f2dbd603fcd12381131c8010e2ffe676b1a",
       "disposition": "modeled",
-      "rules": ["scheduling", "source-intake"]
+      "rules": ["scheduling", "source-intake"],
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
       "id": "OP-SRC-08",
