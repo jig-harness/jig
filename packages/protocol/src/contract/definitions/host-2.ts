@@ -518,6 +518,7 @@ export const hostPart2 = {
       outcome: Type.Enum(["completed", "refused", "failed", "aborted"], {
         type: "string",
       }),
+      roundComparisonMoved: Type.Optional(Type.Literal(true)),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       patchDigest: Type.Optional(
         Type.Ref("common.schema.json#/$defs/sha256Digest"),
