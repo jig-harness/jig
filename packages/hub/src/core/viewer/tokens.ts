@@ -277,6 +277,15 @@ export function createViewerTokens(
               "rate-limited",
               "This viewer already holds the maximum number of active tokens.",
             );
+          const capabilities = intersect(
+            prior.capabilities,
+            grant.capabilities,
+          );
+          if (!capabilities.length)
+            return refuse(
+              "outside-scope",
+              "The viewer grant leaves this token no capability.",
+            );
           const renewedUntilMs = Math.max(
             prior.renewedUntilMs,
             session.authenticatedAtMs + SIGN_IN_WINDOW,
@@ -297,7 +306,7 @@ export function createViewerTokens(
             principalId: session.principalId,
             predecessorId: prior.tokenId,
             repositories: intersect(prior.repositories, grant.repositories),
-            capabilities: intersect(prior.capabilities, grant.capabilities),
+            capabilities,
             createdAtMs: now,
             expiresAtMs,
             renewedUntilMs,
@@ -367,12 +376,8 @@ export function createViewerTokens(
               revokedAtMs: token.revokedAtMs,
               alreadyRevoked: true,
             });
-          const revoke =
-            token.predecessorId === undefined
-              ? [token.tokenId]
-              : [token.tokenId, token.predecessorId];
           const commit = await transaction.revoke(
-            revoke,
+            token.tokenId,
             now,
             signal,
             proofOf(actor),

@@ -127,9 +127,9 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
         store(principalId, signal, () =>
           hub.admitToken(successor, `refresh:${key}`, { prior, proof }),
         ),
-      revoke: (tokenIds, revokedAtMs, signal, proof) =>
+      revoke: (tokenId, revokedAtMs, signal, proof) =>
         store(principalId, signal, () =>
-          hub.revokeTokens(principalId, tokenIds, revokedAtMs, proof),
+          hub.revokeToken(principalId, tokenId, revokedAtMs, proof),
         ),
     };
   }

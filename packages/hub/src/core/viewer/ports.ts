@@ -94,8 +94,9 @@ export interface ViewerTokenTransaction {
     signal: AbortSignal,
     proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
+  /** End a token, and at once the grace of every token it replaced. */
   revoke(
-    tokenIds: readonly string[],
+    tokenId: string,
     revokedAtMs: number,
     signal: AbortSignal,
     proof?: ViewerProof,
