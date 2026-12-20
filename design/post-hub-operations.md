@@ -142,6 +142,9 @@ Otherwise perform a verified restore. Audit administrative actions with
 actor, scope, revision, time and result. Keep recovery evidence independent
 of the audit trail.
 
+For subsequent package changes see the [rolling upgrade proposal](hub-rolling-upgrades.md).
+It preserves these storage and recovery checks.
+
 Follow [restore and transfer](hub-storage/README.md#restore-and-transfer).
 Freeze a drained source and compare canonical typed row counts and digests
 in primary-key order per table, including pending work, deletions, grants
