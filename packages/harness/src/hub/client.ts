@@ -92,6 +92,7 @@ function unavailable<R extends Route>(status: number): HubCall<R> {
 }
 
 interface HubClock {
+  readonly now: () => number;
   latestOffset?: number;
 }
 
@@ -151,7 +152,7 @@ async function decodeReply<R extends Route>(
   clock: HubClock,
   signal: AbortSignal,
 ): Promise<HubCall<R>> {
-  const received = performance.now();
+  const received = clock.now();
   let text: string | null;
   try {
     text = await readViewerBody(response, viewerReplyLimit(route), signal);
@@ -177,7 +178,7 @@ async function decodeReply<R extends Route>(
   )
     return unavailable(response.status);
   const expiresAt = grantDeadline(answer.payload, started, received, clock);
-  if (expiresAt <= performance.now())
+  if (expiresAt <= clock.now())
     return failure("grant-stale", "The viewer grant expired before delivery.");
   return { ok: true, reply: answer, expiresAt };
 }
@@ -186,13 +187,14 @@ async function decodeReply<R extends Route>(
 export function connectHub(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
+  now: () => number = () => performance.now(),
 ): { client: HubClient } | { error: ErrorEnvelope } {
   const configuration = profile(env);
   if ("error" in configuration) return { error: configuration.error };
   const { url, token } = configuration;
   let instance = configuration.instance;
   let peer: Peer = { versions: [1] };
-  const clock: HubClock = {};
+  const clock: HubClock = { now };
 
   async function call<R extends Route>(
     route: R,
@@ -212,7 +214,7 @@ export function connectHub(
       );
     const deadline = AbortSignal.timeout(viewerDeadlineMs(route));
     const requestSignal = AbortSignal.any([signal, deadline]);
-    const started = performance.now();
+    const started = clock.now();
     const { method, path, body } = written.wire;
     let response: Response;
     try {
