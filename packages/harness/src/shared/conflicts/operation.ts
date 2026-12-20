@@ -11,8 +11,11 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { consumerRoot, readRemoteName } from "../consumer.ts";
-import { detachedTreeRecordSync } from "../driven-tree.ts";
+import {
+  consumerRoot,
+  readRemoteName,
+} from "../../../../../plugin/shared/consumer.ts";
+import { detachedTreeRecordSync } from "../../../../../plugin/shared/driven-tree.ts";
 import { git, gitPath, gitRaw, resolveCommit, subject } from "./git.ts";
 
 export type OperationKind = "merge" | "rebase" | "cherry-pick" | "revert";

@@ -19,14 +19,8 @@ import {
   pathRecord,
   releaseVersionFiles,
 } from "./path-record.ts";
-import {
-  type ConflictedPath,
-  Git,
-} from "../../../../../../plugin/shared/conflicts/replay.ts";
-import type {
-  Kind,
-  PathEntry,
-} from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+import { type ConflictedPath, Git } from "../../../shared/conflicts/replay.ts";
+import type { Kind, PathEntry } from "../../../shared/conflicts/snapshot.ts";
 
 export interface PathCauses {
   /** The causes of the path's regions, or its one path-level cause, in cause order. */
