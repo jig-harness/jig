@@ -23,7 +23,7 @@ import { type Order, readIncoming, replyBody } from "./protocol.ts";
 import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
-import { verifyLaunch } from "./verify.ts";
+import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
   type Ending,
@@ -122,11 +122,20 @@ async function runWatchedAgent(
   }
 }
 
-/** Why the seat an order runs on is no longer granted to it; only a named-seat tool has one. */
-const grantProblem = (order: Order, prepared: Prepared): Refusal | undefined =>
-  prepared.tool.id === "antigravity"
-    ? admissionProblem(order, process.env, now())
-    : undefined;
+/**
+ * What changed since the checks, read in the turn that starts the agent: the
+ * verified bytes, and for a named-seat tool the host's admission and grant.
+ */
+function handoffProblem(
+  order: Order,
+  prepared: Prepared,
+  verified: VerifiedLaunch,
+  checkpoint: Checkpoint,
+): Ending | undefined {
+  const drift = verified.confirm(checkpoint);
+  if (drift !== undefined || prepared.tool.id !== "antigravity") return drift;
+  return admissionProblem(order, process.env, now());
+}
 
 /** Ensures a read-only tool left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
@@ -224,8 +233,12 @@ async function attemptOrder(
     return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
-  const drift =
-    verified.value.confirm(checkpoint) ?? grantProblem(order, prepared.value);
+  const drift = handoffProblem(
+    order,
+    prepared.value,
+    verified.value,
+    checkpoint,
+  );
   if (drift !== undefined) return drift;
   const startedAtMs = now();
   const end = await runWatchedAgent(order, prepared.value, session);
