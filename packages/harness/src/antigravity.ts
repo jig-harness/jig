@@ -5,6 +5,7 @@
 // pinned `agy` program reads its own sign-in: the harness moves the file that
 // holds it as a whole and never opens it.
 import childProcess, { type ChildProcess } from "node:child_process";
+import { homedir } from "node:os";
 import {
   constants,
   copyFileSync,
@@ -280,6 +281,12 @@ export function validateProfileDir(
     return refuse(
       "effect-forbidden",
       "personal profile must sit outside every repository checkout",
+    );
+  // The person's own home holds the sign-in their own sessions use and renew.
+  if (real === resolveRealPath(process.env.HOME || homedir()))
+    return refuse(
+      "effect-forbidden",
+      `${ANTIGRAVITY_PROFILE_ENV} names the person's own home; sign in to a directory of the hub's own`,
     );
   if (peers.map(resolveRealPath).some((peer) => overlaps(real, peer)))
     return refuse(

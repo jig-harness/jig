@@ -2,6 +2,9 @@
 // select it, the CLI versions it accepts, the environment it strips of keys,
 // the redaction of sign-in values, and how a failed run is classified.
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ANTIGRAVITY_MIN_VERSION,
   ANTIGRAVITY_PROFILE_ENV,
@@ -9,6 +12,7 @@ import {
   classifyAntigravityFailure,
   NO_KEYRING,
   redactOAuthText,
+  validateProfileDir,
 } from "../../../packages/harness/src/antigravity.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { toolFor } from "../../../packages/harness/src/tools.ts";
@@ -24,6 +28,20 @@ describe("Antigravity standalone harness unit checks", () => {
     expect(antigravityVersionProblem("1.5.19")).toContain("below");
     expect(antigravityVersionProblem("2.0.0")).toContain("1.x");
     expect(antigravityVersionProblem("garbage")).toContain("could not read");
+  });
+
+  test("refuses the person's own home as the runner's sign-in directory", () => {
+    const person = realpathSync(mkdtempSync(join(tmpdir(), "agy-person-")));
+    const before = process.env.HOME;
+    process.env.HOME = person;
+    try {
+      expect(validateProfileDir(person)).toMatchObject({
+        code: "effect-forbidden",
+      });
+    } finally {
+      process.env.HOME = before;
+    }
+    expect(validateProfileDir(person)).toBeUndefined();
   });
 
   test("isolates personal profile env and strips API keys, ADC, and forge secrets", () => {
