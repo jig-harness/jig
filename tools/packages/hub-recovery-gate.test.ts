@@ -186,6 +186,20 @@ describe("the recovery gate", () => {
     expect(problems).toContain("printed no JSON report");
   });
 
+  test("fails on a check that reports no stage or no seeded fault", async () => {
+    const stages = [{ name: "replay", ms: 1, failures: [] }];
+    const faults = [{ fault: "lost-row", layer: "storage", caught: true }];
+    for (const [report, problem] of [
+      [{ ok: true, stages, faults: [] }, "reported no faults"],
+      [{ ok: true, stages: [], faults }, "reported no stages"],
+      [{ ok: true, stages }, "reported no faults"],
+    ] as const)
+      expect(await verdict(check(JSON.stringify(report), 0))).toMatchObject({
+        ok: false,
+        problems: expect.arrayContaining([problem]),
+      });
+  });
+
   test("archives why a check failed, and what it printed without a report", async () => {
     const failing = JSON.stringify({
       ok: false,

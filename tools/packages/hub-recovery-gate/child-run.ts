@@ -111,6 +111,16 @@ function checkCases(report: unknown): { ok: boolean; cases: Case[] } {
   };
 }
 
+/** A check that names no stage, or tried no fault, has shown nothing. Which
+ * faults it must try is the check's own rule. */
+const missingRows = (report: unknown): string[] =>
+  ["stages", "faults"]
+    .filter((name) => {
+      const rows = isRecord(report) ? report[name] : undefined;
+      return !Array.isArray(rows) || rows.length === 0;
+    })
+    .map((name) => `reported no ${name}`);
+
 const readText = (file: string) =>
   existsSync(file) ? readFileSync(file, "utf8") : "";
 
@@ -194,7 +204,9 @@ export async function runChild(
   const unread: string[] = [];
   if (!suite)
     try {
-      found = checkCases(JSON.parse(run.stdout));
+      const report: unknown = JSON.parse(run.stdout);
+      found = checkCases(report);
+      unread.push(...missingRows(report));
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       found = { ok: false, cases: [] };
