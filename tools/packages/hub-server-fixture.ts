@@ -40,6 +40,7 @@ const dispatches: Statistics["dispatches"][number][] = [];
 const decodes: Record<string, number> = {};
 const nonceRecords: Statistics["nonceRecords"][number][] = [];
 const defects: Statistics["defects"][number][] = [];
+let clockMs = CLOCK_MS;
 const retainedNonces = new Set<string>();
 
 function send(value: FixtureMessage): void {
@@ -142,6 +143,67 @@ const handlers: HubHandlers = {
         ],
       });
     }),
+    "work.claim": dispatch((request) =>
+      reply(request, "work.granted", {
+        instanceId: INSTANCE_ID,
+        hostId: "1".repeat(32),
+        incarnation: INCARNATION,
+        authorityGeneration: 1,
+        workId: "test-work",
+        attempt: 1,
+        leaseId: "f".repeat(32),
+        leaseExpiresAtMs: CLOCK_MS + 60_000,
+        evidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: 1,
+        target: {
+          targetKind: "pr-branch",
+          prNumber: 7,
+          branch: "jig/test",
+          headSha: "a".repeat(40),
+          baseSha: "b".repeat(40),
+        },
+        serverTimeMs: CLOCK_MS,
+        replayed: false,
+      }),
+    ),
+    "owner.lease.acquire": dispatch((request) =>
+      reply(request, "owner.lease.granted", {
+        repo: "acme/app",
+        ownerLeaseId: "9".repeat(32),
+        ownerGeneration: 1,
+        leaseExpiresAtMs: CLOCK_MS + 60_000,
+        drainMarginMs: 1_000,
+        serverTimeMs: CLOCK_MS,
+      }),
+    ),
+    "effect.reserve": dispatch((request) =>
+      reply(request, "effect.reserved", {
+        reservationId: "a".repeat(32),
+        workId: "test-work",
+        attempt: 1,
+        effectKind: "git.push",
+        effectDigest: `sha256:${"1".repeat(64)}`,
+        expiresAtMs: CLOCK_MS + 60_000,
+        serverTimeMs: CLOCK_MS,
+      }),
+    ),
+    "effect.consume": dispatch((request) =>
+      reply(request, "effect.admitted", {
+        instanceId: INSTANCE_ID,
+        reservationId: "a".repeat(32),
+        invocationId: "b".repeat(32),
+        effectKind: "git.push",
+        effectDigest: `sha256:${"1".repeat(64)}`,
+        hostId: "1".repeat(32),
+        incarnation: INCARNATION,
+        authorityGeneration: 1,
+        grantRevision: 1,
+        admittedAtMs: CLOCK_MS,
+        receiptExpiresAtMs: CLOCK_MS + 60_000,
+        evidenceDeadlineAtMs: CLOCK_MS + 30_000,
+      }),
+    ),
     "host.ack": dispatch((request) =>
       reply(request, "host.acked", {
         ackedStreamSeq: envelope(request).payload.streamSeq,
@@ -196,6 +258,7 @@ function options(
   packageDigest: string,
   hostPublicKey: string,
   signingKey: HubOptions["signingKey"],
+  currentSchema: number,
 ): HubOptions {
   const emptyHead = {
     seq: 0,
@@ -221,7 +284,8 @@ function options(
       expectedPackageDigest:
         scenario === "package-digest" ? "0".repeat(64) : packageDigest,
       packageDigest,
-      schemaVersion: scenario === "schema-version" ? 2 : 1,
+      schemaVersion:
+        scenario === "schema-version" ? currentSchema - 1 : currentSchema,
       recovery: {
         local: emptyHead,
         anchor:
@@ -230,10 +294,13 @@ function options(
             : emptyHead,
         recoveryEpoch:
           scenario === "recovery-epoch" ? RECOVERY_EPOCH + 1 : RECOVERY_EPOCH,
-        quarantineActive: scenario === "quarantined",
-        ...(scenario === "quarantined"
-          ? { quarantineEndsAtMs: CLOCK_MS + 360_000 }
-          : {}),
+        // Evidence from an untyped caller may leave the deadline out.
+        ...(scenario === "quarantine-missing"
+          ? ({} as { quarantineEndsAtMs: null })
+          : {
+              quarantineEndsAtMs:
+                scenario === "quarantined" ? CLOCK_MS + 360_000 : null,
+            }),
       },
     },
     listeners: {
@@ -245,7 +312,7 @@ function options(
     authMode: scenario === "front" ? "front" : "both",
     dashboardOrigin: ORIGIN,
     signingKey,
-    now: () => CLOCK_MS,
+    now: () => clockMs,
     onDefect({ traceId, cause }) {
       defects.push({
         ...(traceId === undefined ? {} : { traceId }),
@@ -316,10 +383,13 @@ async function main(): Promise<void> {
   const entry = pathToFileURL(
     join(import.meta.dir, "installed", "main.js"),
   ).href;
-  const { startHub } = (await import(entry)) as { startHub?: StartHub };
-  if (typeof startHub !== "function")
+  const { startHub, HUB_SCHEMA_VERSION } = (await import(entry)) as {
+    startHub?: StartHub;
+    HUB_SCHEMA_VERSION?: number;
+  };
+  if (typeof startHub !== "function" || typeof HUB_SCHEMA_VERSION !== "number")
     throw new HubFixtureError(
-      "the installed Hub package does not export startHub",
+      "the installed Hub package does not export its server and schema version",
     );
   const packageDigest = process.env.JIG_TEST_PACKAGE_DIGEST;
   const hostPublicKey = process.env.JIG_TEST_HOST_PUBLIC_KEY;
@@ -359,7 +429,13 @@ async function main(): Promise<void> {
   });
 
   const started = await startHub(
-    options(scenario, packageDigest, hostPublicKey, privateKey),
+    options(
+      scenario,
+      packageDigest,
+      hostPublicKey,
+      privateKey,
+      HUB_SCHEMA_VERSION,
+    ),
   );
   if (!started.ok) {
     console.log(
@@ -385,6 +461,11 @@ async function main(): Promise<void> {
     );
   }
   process.on("message", async (message) => {
+    if (typeof message === "object" && message !== null && "clock" in message) {
+      clockMs = Number(message.clock);
+      send({ type: "clock-set", nowMs: clockMs });
+      return;
+    }
     switch (message) {
       case "statistics":
         send({

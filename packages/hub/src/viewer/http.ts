@@ -3,6 +3,7 @@ import {
   type AudienceBinding,
   type CliCalls,
   type Endpoint,
+  isJsonObject,
   readRequest,
   readViewerBody,
   ViewerBodyEncodingError,
@@ -36,6 +37,7 @@ import {
 } from "../core/viewer/tokens.ts";
 import {
   createWorkRequests,
+  overlongReason,
   type ViewerWorkStore,
 } from "../core/viewer/work-requests.ts";
 import { viewerLimiter } from "./limit.ts";
@@ -300,6 +302,21 @@ function bindingFailure(code: string, route: string): ViewerFailure {
   );
 }
 
+/** The schema's refusal names no field. An over-long reason is worth naming. */
+function reasonFailure(body: string): ViewerFailure | undefined {
+  let request: unknown;
+  try {
+    request = JSON.parse(body);
+  } catch {
+    request = undefined;
+  }
+  return isJsonObject(request) &&
+    typeof request.kind === "string" &&
+    isJsonObject(request.payload)
+    ? overlongReason(request.kind, request.payload.reason)
+    : undefined;
+}
+
 function serialize(
   binding: AudienceBinding,
   route: string,
@@ -427,7 +444,7 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
   const tokens = createViewerTokens(instanceId, directory, tokenPageKey, nowMs);
   const operate = createViewerOperations(
     projection,
-    createWorkRequests(requests, nowMs),
+    createWorkRequests(requests),
     nowMs,
   );
   const routes = feedRoutes();
@@ -450,7 +467,10 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         endpoint.mcpTool === "hub_receipt_get"
           ? "receipt.get"
           : (routes.get(endpoint.path)?.name ?? "");
-      return bindingFailure(read.code, failedRoute);
+      return (
+        (read.code === "invalid-request" ? reasonFailure(body) : undefined) ??
+        bindingFailure(read.code, failedRoute)
+      );
     }
     const result = await operate(read.name, read.message as Incoming, {
       access,
@@ -600,7 +620,11 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     if (authorized === undefined) return failure(admissionExpired);
     if (!authorized.ok) return failure(authorized);
     const access = authorized.value;
-    const permit = admit(access.principalId);
+    const permit = admit(
+      access.principalId,
+      destination.audience === "cli" &&
+        destination.route.name === "viewer.changes",
+    );
     if (typeof permit !== "function") return failure(permit);
     const scope = admissionScope(permit);
 

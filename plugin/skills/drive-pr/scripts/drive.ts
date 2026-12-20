@@ -77,8 +77,8 @@
  *                    and its tree holds nothing unpushed; refused with 11
  *                    against any other holder (`lib/driver/takeover.ts`).
  *                    With no lock held, the drive ledger decides: another
- *                    clone's driver past the lease window, or this tree's
- *                    own driver the ledger still names running (it ended
+ *                    clone's driver past the lease window or shown gone by
+ *                    this host, or this tree's own driver the ledger still names running (it ended
  *                    without writing its stop), is taken over; this
  *                    clone's driver in another tree, or none, is refused
  *                    with 2.
@@ -102,6 +102,19 @@
  *                    recorded in the drive state and its ledger; implies
  *                    `--rearm-budget`. An agent never passes it, and the
  *                    dispatcher never does.
+ *   --targeted-checks  opt this drive in to the targeted local checks: the
+ *                    choice is recorded in the drive state and ledger, so a
+ *                    restart, a re-arm and a takeover keep it, and every pass
+ *                    carries `JIG_TARGETED_CHECKS=1`. A gate command that
+ *                    honours it (Jig's, under `gates.dispatch_fast`) runs fast
+ *                    checks and targeted tests and leaves the rest to CI.
+ *                    Never a dispatcher launch id: `JIG_LAUNCH` and
+ *                    `JIG_DISPATCHED_FROM` are untouched. Without either flag
+ *                    the drive keeps what it recorded, else off. The driver
+ *                    log names the choice and where it came from, and
+ *                    `drives.ts` lists it.
+ *   --no-targeted-checks  withdraw a recorded opt-in. Giving both flags is a
+ *                    usage error. Neither is written on a `--dry-run`.
  *
  * The pass command is given as ARGV after `--`, and is executed directly —
  * with Windows batch shims adapted through cmd.exe by the process runner.
@@ -198,7 +211,7 @@
  *  19  MAILBOX_PAUSE_TIMEOUT: a pause stayed active beyond the bounded wait.
  *      Resume the pause directive and re-arm the drive.
  *  20  TAKEN_OVER: another clone's takeover claim, newer than this driver's
- *      own, is on the pull request (found at a round boundary), or a rival's
+ *      own, is on the pull request (found at a ledger beat or a round boundary), or a rival's
  *      claim on the same ledger generation came first. That clone drives now.
  */
 import { runMain } from "../../../shared/drive/cli.ts";

@@ -28,7 +28,7 @@ import { OUTPUTS_MANIFEST } from "./inputs.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
-async function prepareProtocol(): Promise<void> {
+export async function prepareProtocol(): Promise<void> {
   const protocol = join(root, "packages", "protocol");
   const generated = join(protocol, "generated");
   const manifest = join(generated, OUTPUTS_MANIFEST);
@@ -134,6 +134,15 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
     async release() {
       child.send("release");
       await inbox.receive("released", ended);
+    },
+    /** Moves the Hub's clock; the Hub reads it on its next request. */
+    async setClock(nowMs: number) {
+      child.send({ clock: nowMs });
+      await inbox.receive(
+        "clock-set",
+        ended,
+        (message) => message.nowMs === nowMs,
+      );
     },
     async statistics() {
       child.send("statistics");

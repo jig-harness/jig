@@ -15,19 +15,24 @@ import {
   identifier,
   type Mutate,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
   canonicalJson,
+  isSourcePartition,
   parseStoredJson,
   repoPartition,
   trackerPartition,
 } from "./records.ts";
-
-type SourceTrust = "connector" | "trusted";
-type SourceCoverage = "complete" | "partial" | "unknown";
+import { recordProvenance } from "./source-events.ts";
+import { reportedFamilies } from "./source-facts.ts";
+import type { SourceCoverage, SourceTrust } from "./source-model.ts";
+import { projectObservation, retireJudgments } from "./source-projection.ts";
 
 interface SourceObservationFields {
   readonly trust: SourceTrust;
@@ -72,6 +77,13 @@ function sourceCoverage(coverage: unknown): SourceCoverage {
   return coverage;
 }
 
+/** One observation accepted at a new source revision. */
+export interface RecordedObservation {
+  readonly partition: string;
+  readonly target: string;
+  readonly input: SourceObservation;
+}
+
 export interface SourcePosition {
   readonly partition: string;
   readonly target: string;
@@ -87,7 +99,20 @@ export interface WebhookDelivery {
   readonly receivedAtMs: number;
 }
 
-function sourceKeys(input: SourceObservation) {
+function ciEntities(observation: CiObservation) {
+  const { provider, runId, runAttempt, headSha, checkName } = observation;
+  return {
+    entity: canonicalJson([provider, runId, runAttempt, headSha, checkName]),
+    legacyEntity: canonicalJson([provider, runId, runAttempt, checkName]),
+  };
+}
+
+export function sourceKeys(input: SourceObservation): {
+  partition: string;
+  target: string;
+  entity: string;
+  legacyEntity?: string;
+} {
   switch (input.kind) {
     case "tracker": {
       const o = input.observation;
@@ -119,13 +144,13 @@ function sourceKeys(input: SourceObservation) {
       return {
         partition: repoPartition(o.sourceInstanceId, input.repositoryId),
         target: canonicalJson(["commit", o.headSha]),
-        entity: canonicalJson([o.provider, o.runId, o.runAttempt, o.checkName]),
+        ...ciEntities(o),
       };
     }
   }
 }
 
-function addInvalidation(
+export function addInvalidation(
   tx: Queries,
   partition: string,
   target: string,
@@ -135,8 +160,10 @@ function addInvalidation(
     tx,
     sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
   );
-  const previous = prior ? safeInteger(prior.latest, "source_fence.latest") : 0;
-  const watermark = safeInteger(previous + 1, "next source watermark", 1);
+  const previous = prior
+    ? storedInteger(prior.latest, "source_fence.latest", 1)
+    : 0;
+  const watermark = storedInteger(previous + 1, "next source watermark", 1);
   tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
     ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
   tx.run(
@@ -144,17 +171,28 @@ function addInvalidation(
   );
 }
 
-function checkSourcePartition(partition: string): string {
-  if (!partition.startsWith("repo:") && !partition.startsWith("tracker:"))
+export function checkSourcePartition(partition: string): string {
+  if (!isSourcePartition(partition))
     throw new HubStorageError(
       "invalid-input",
       "expected a Hub source partition",
     );
-  return identifier(partition);
+  return partition;
 }
 
 function decodeDelivery(body: string) {
-  const value: unknown = JSON.parse(body);
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored Hub delivery event",
+        { cause: error },
+      );
+    throw error;
+  }
   if (
     !value ||
     typeof value !== "object" ||
@@ -194,7 +232,7 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
   return (
     work && {
-      watermark: safeInteger(work.applied, "work_input.applied"),
+      watermark: storedInteger(work.applied, "work_input.applied"),
       delta: work.value_body,
     }
   );
@@ -238,7 +276,7 @@ function decodeSourceDelta(value: unknown): SourceDelta | undefined {
 
 // Legacy rows use the unprefixed entity. New rows order revisions per
 // provenance while invalidations continue to order all writes by watermark.
-function observationEntity(trust: SourceTrust, entity: string): string {
+export function observationEntity(trust: SourceTrust, entity: string): string {
   return `${trust}:${entity}`;
 }
 
@@ -293,16 +331,16 @@ function observationMatchesDelta(
         fromRepositorySource(value.sourceInstanceId) &&
         matches(value.sourceRevision, ["pull", value.prNumber])
       );
-    case "ci":
+    case "ci": {
+      if (!isCiObservation(value)) return false;
+      const { entity, legacyEntity } = ciEntities(value);
       return (
-        isCiObservation(value) &&
         fromRepositorySource(value.sourceInstanceId) &&
-        matches(
-          value.sourceRevision,
-          ["commit", value.headSha],
-          [value.provider, value.runId, value.runAttempt, value.checkName],
-        )
+        value.sourceRevision === delta.sourceRevision &&
+        JSON.stringify(["commit", value.headSha]) === target &&
+        (delta.entity === entity || delta.entity === legacyEntity)
       );
+    }
   }
 }
 
@@ -328,9 +366,9 @@ export function sourceEvidenceMatches(
   const body = work && decodeSourceDelta(parseStoredJson(work.value_body));
   return (
     !!fence &&
-    safeInteger(fence.latest, "source_fence.latest") === watermark &&
+    storedInteger(fence.latest, "source_fence.latest") === watermark &&
     !!work &&
-    safeInteger(work.applied, "work_input.applied") === watermark &&
+    storedInteger(work.applied, "work_input.applied") === watermark &&
     body !== undefined &&
     body.trust === "trusted" &&
     backedByTrustedObservation(tx, p, target, body) &&
@@ -341,40 +379,132 @@ export function sourceEvidenceMatches(
   );
 }
 
-export function sourceOperations(db: Queries, mutate: Mutate) {
+function observationBody(input: SourceObservation): string {
+  return canonicalJson({
+    version: 1,
+    trust: sourceTrust(input.trust),
+    coverage: sourceCoverage(input.coverage),
+    observation: input.observation,
+  });
+}
+
+type PriorObservation = {
+  revision: bigint;
+  same_content: bigint;
+};
+
+/**
+ * Compare an observation with the stored one at its revision. A later re-read
+ * of an unchanged revision differs only in `observedAtMs`, so that field never
+ * counts. For connector trust the top-level `coverage` is also left out: the
+ * Hub lowers it after a dispute, while the connector's own coverage claims stay
+ * inside the observation and are still compared.
+ */
+export function comparePriorObservation(
+  tx: Queries,
+  input: SourceObservation,
+): "none" | "stale" | "repeat" | "conflict" {
+  const {
+    partition,
+    target,
+    entity,
+    legacyEntity = entity,
+  } = sourceKeys(input);
+  const trust = sourceTrust(input.trust);
+  const key = observationEntity(trust, entity);
+  const legacyKey = observationEntity(trust, legacyEntity);
+  const { sourceRevision } = input.observation;
+  const body = observationBody(input);
+  const leftOut =
+    trust === "connector"
+      ? sql`'$.observation.observedAtMs','$.coverage'`
+      : sql`'$.observation.observedAtMs'`;
+  const prior = first<PriorObservation>(
+    tx,
+    sql`SELECT revision,
+      CASE WHEN json_valid(details) THEN
+        json_remove(details,${leftOut}) = json_remove(${body},${leftOut})
+      ELSE 0 END AS same_content
+    FROM observation
+    WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
+      AND (event_id=${key} OR (binding=${target} AND (
+        event_id=${legacyKey} OR ((event_id=${entity} OR event_id=${legacyEntity})
+          AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))))
+    ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
+  );
+  if (!prior) return "none";
+  if (
+    storedInteger(prior.revision, "observation.revision", 1) !== sourceRevision
+  )
+    return "stale";
+  return prior.same_content === 1n ? "repeat" : "conflict";
+}
+
+/** Commit one observation by itself: its item, its provenance and the
+ * obligation to tell the work partition. */
+function commitObservation(
+  tx: Queries,
+  recorded: RecordedObservation,
+  delta: string,
+) {
+  const { partition, target, input } = recorded;
+  const { sourceRevision, observedAtMs } = input.observation;
+  recordProvenance(tx, {
+    partition,
+    target,
+    kind: input.kind,
+    trust: input.trust,
+    coverage: input.coverage,
+    sourceRevision,
+    observedAtMs,
+    factFamilies: reportedFamilies(input),
+  });
+  projectObservation(tx, recorded);
+  addInvalidation(tx, partition, target, delta);
+}
+
+/** `commit` settles a recorded observation in the same decision. A trusted
+ * read replaces it to commit several answers under one obligation. */
+export function sourceOperations<Result>(
+  db: Queries,
+  mutate: Mutate<Result>,
+  commit = commitObservation,
+) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
-      const next = first<{ target: string; watermark: bigint }>(
-        db,
-        sql`
-        SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
-        ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
-      );
-      return (
-        next && {
-          partition: p,
-          target: identifier(next.target),
-          watermark: safeInteger(next.watermark, "invalidation.watermark", 1),
-        }
-      );
+      return readQuery(() => {
+        const next = first<{ target: string; watermark: bigint }>(
+          db,
+          sql`
+          SELECT target,watermark FROM invalidation WHERE p=${p} AND applied_ms IS NULL
+          ORDER BY target COLLATE BINARY,watermark LIMIT 1`,
+        );
+        return (
+          next && {
+            partition: p,
+            target: storedIdentifier(next.target),
+            watermark: storedInteger(
+              next.watermark,
+              "invalidation.watermark",
+              1,
+            ),
+          }
+        );
+      });
     },
 
-    // A connector hint or webhook delivery keeps work ineligible until the
-    // source integration records a trusted read bound to the current
-    // watermark. Capturing and binding that read belong to that integration.
+    // A connector hint or webhook delivery keeps work ineligible until a
+    // trusted read bound to the current watermark is committed.
+    // `captureSourceTarget` takes that watermark and `recordTrustedRead`
+    // refuses the read once it moved; this write alone checks no watermark.
     recordSourceObservation(input: SourceObservation) {
       const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
       const coverage = sourceCoverage(input.coverage);
       const key = observationEntity(trust, entity);
       const { sourceRevision, observedAtMs } = input.observation;
-      const body = canonicalJson({
-        version: 1,
-        trust,
-        coverage,
-        observation: input.observation,
-      });
+      const body = observationBody(input);
       const approval =
         input.kind === "forge" && input.observation.approvalEvidence
           ? {
@@ -388,7 +518,8 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         canonicalJson({
           version: 1,
           decision: approval.evidence.forgeDecision,
-          coverage: approval.evidence.coverage,
+          coverage:
+            trust === "connector" ? coverage : approval.evidence.coverage,
           baseRef: approval.evidence.baseRef,
           headSha: approval.headSha,
           baseSha: approval.baseSha,
@@ -412,41 +543,16 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         trust,
         coverage,
       };
-      type PriorObservation = {
-        revision: bigint;
-        details: string;
-        same_content: bigint;
-      };
-      function recordRepeat(prior: PriorObservation) {
-        if (
-          safeInteger(prior.revision, "observation.revision", 1) !==
-          sourceRevision
-        )
-          return unchanged;
-        if (trust === "trusted" && prior.same_content === 1n) return unchanged;
-        return prior.details === body ? unchanged : refuse("revision-conflict");
-      }
       return mutate(partition, [], (tx) => {
-        const prior = first<PriorObservation>(
-          tx,
-          sql`SELECT revision,details,
-            CASE WHEN json_valid(details) THEN
-              json_remove(details,'$.observation.observedAtMs') =
-              json_remove(${body},'$.observation.observedAtMs')
-            ELSE 0 END AS same_content
-          FROM observation
-          WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
-            AND (event_id=${key} OR (event_id=${entity}
-              AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))
-          ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
-        );
-        if (prior) return recordRepeat(prior);
+        const prior = comparePriorObservation(tx, input);
+        if (prior === "conflict") return refuse("revision-conflict");
+        if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
-        addInvalidation(tx, partition, target, canonicalJson(delta));
+        commit(tx, { partition, target, input }, canonicalJson(delta));
         return changed;
       });
     },
@@ -485,6 +591,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
+        retireJudgments(tx, partition, target);
         addInvalidation(
           tx,
           partition,
@@ -521,7 +628,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         );
         if (
           !next ||
-          safeInteger(next.watermark, "invalidation.watermark", 1) !==
+          storedInteger(next.watermark, "invalidation.watermark", 1) !==
             watermark ||
           watermark !== applied + 1
         )

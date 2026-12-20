@@ -9,8 +9,10 @@ import { isRecord } from "../../lib/record.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { git } from "../../tools/plugin/artifact.ts";
+import { RUN_STATUSES } from "../nightly/results.ts";
 import {
   type AuditComparison,
+  batchReadAtRev,
   compareSelection,
   type ComputedSelection,
   selectionForCommit,
@@ -21,6 +23,8 @@ import {
   MAIN_PRODUCER_STEP,
   type PackageTaskFailure,
   producerEvidenceGaps,
+  type ProducerMatcher,
+  producerJobMatcher,
   readAuditFailures,
   type TestFailure,
 } from "./records.ts";
@@ -232,7 +236,7 @@ interface WorkflowRunSummary {
   run_attempt?: number;
 }
 
-interface ArtifactSummary {
+export interface ArtifactSummary {
   id: number;
   name: string;
   expired?: boolean;
@@ -293,16 +297,6 @@ function hasDistinctIds<T extends { id: number }>(
 ): boolean {
   return new Set(items.map((item) => item.id)).size === items.length;
 }
-
-/** The run statuses the GitHub API reports. */
-const RUN_STATUSES = new Set([
-  "queued",
-  "in_progress",
-  "completed",
-  "waiting",
-  "requested",
-  "pending",
-]);
 
 const isRunSummary = (r: unknown): r is WorkflowRunSummary =>
   isRecord(r) &&
@@ -379,17 +373,24 @@ function extractZip(zipBytes: Uint8Array, destDir: string): boolean {
   return proc.exitCode === 0;
 }
 
-interface DownloadedFailures {
+export interface DownloadedFailures {
   failures: AuditFailures;
   /** Why the downloaded evidence is incomplete; any entry keeps the run unverified. */
   gaps: string[];
 }
 
-function downloadRunFailures(
+/** Downloads and reads a run's failure-record artifacts. */
+export type ArtifactDownloader = (
   repository: string,
   artifacts: readonly ArtifactSummary[],
   token: string,
-): DownloadedFailures {
+) => DownloadedFailures;
+
+const downloadRunFailures: ArtifactDownloader = (
+  repository,
+  artifacts,
+  token,
+) => {
   const work = mkdtempSync(join(tmpdir(), "jig-selection-replay-"));
   try {
     let extracted = 0;
@@ -429,7 +430,7 @@ function downloadRunFailures(
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-}
+};
 
 /**
  * Fetch the completed full `gates.yml` push run on `main` for a commit, and
@@ -439,8 +440,10 @@ export function githubFullRunFetcher(
   repository: string,
   api: GhTransport,
   token: string,
-  configuredProducer?: (name: string) => boolean,
+  configuredProducer?: (sha: string) => ProducerMatcher | undefined,
+  options: { download?: ArtifactDownloader } = {},
 ): FullRunFetcher {
+  const download = options.download ?? downloadRunFailures;
   return (sha: string): FullRunOutcome => {
     const lookup = latestCompletedRun(repository, sha, api);
     if (!lookup.ok) return { status: "error", error: lookup.error };
@@ -454,7 +457,7 @@ export function githubFullRunFetcher(
     const artifacts = listed.value;
     if (!artifacts.length)
       return { status: "failed", ...urlPart, noArtifacts: true };
-    const downloaded = downloadRunFailures(repository, artifacts, token);
+    const downloaded = download(repository, artifacts, token);
     const gaps = [...downloaded.gaps];
     const failed = failedProducersFromRun(
       repository,
@@ -463,7 +466,7 @@ export function githubFullRunFetcher(
       api,
       API_DEADLINE_MS,
       MAIN_PRODUCER_STEP,
-      configuredProducer,
+      configuredProducer?.(sha),
     );
     // The comparison describes what the records hold; this lists what the
     // job listing adds.
@@ -480,5 +483,31 @@ export function githubFullRunFetcher(
       failures: downloaded.failures,
       ...(gaps.length ? { evidenceGaps: gaps } : {}),
     };
+  };
+}
+
+/**
+ * A reader of the producer jobs a commit's own workflow definition names: the
+ * workflow file at that commit, or undefined when the commit or the file
+ * cannot be read, so a job renamed since is still named as it was then.
+ */
+export function producerJobsAtRevision(
+  root: string,
+  workflow: string,
+  producerStep: string,
+): (sha: string) => ProducerMatcher | undefined {
+  return (sha) => {
+    try {
+      const text = batchReadAtRev(root, sha, [workflow]).get(workflow);
+      return text === undefined
+        ? undefined
+        : producerJobMatcher(text, producerStep);
+    } catch (error) {
+      swallow(
+        error,
+        `${workflow} at ${sha} is unreadable; its producer jobs are unknown`,
+      );
+      return undefined;
+    }
   };
 }

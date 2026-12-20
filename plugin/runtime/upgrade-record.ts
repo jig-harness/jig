@@ -1,19 +1,17 @@
 /**
- * What the scheduled upgrade records and who reads it. Before each job the
- * launcher runs the installed plugin copy's `jig upgrade --scheduled`
- * (`scheduled-upgrade.ts`), which prints one `ScheduledUpgrade` as a line of
- * JSON; the launcher passes that line to the job in `JIG_SCHEDULED_UPGRADE`,
- * and the job puts it in its receipt (`jig gc`'s).
+ * What the scheduled upgrade records and who reads it. `jig upgrade
+ * --scheduled` (`scheduled-upgrade.ts`) prints one `ScheduledUpgrade` as a line
+ * of JSON and appends the attempts that moved the machine or failed to the
+ * upgrade history.
  *
  * The machine's setting is the user file's `upgrade` section
  * (`upgrade: off`, or `every` and `enabled`), read here for the run, for
  * `jig doctor` and for `jig install --no-upgrade`, which writes the opt-out.
  * The latest attempt's stamp is `upgrade-stamp.ts`'s.
  *
- * A `detail` is held to `DETAIL_LIMIT` characters wherever one is made: the
- * launcher passes the line in an environment variable, which the system
- * bounds, and a failed tool's whole output would otherwise reach every
- * receipt and every withheld line of the interval.
+ * A `detail` is held to `DETAIL_LIMIT` characters wherever one is made, so a
+ * failed tool's whole output never fills the stamp, the history or the line
+ * printed.
  */
 import {
   appendFileSync,
@@ -33,14 +31,6 @@ import { swallow } from "../shared/errors.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { dump } from "../shared/yaml.ts";
-import { currentIso } from "../shared/time.ts";
-
-/**
- * The variable the launcher passes a job's scheduled upgrade in: the line
- * `jig upgrade --scheduled` printed, or one the launcher wrote for an
- * upgrade that printed none. `launcher.ts` spells it too: it imports nothing.
- */
-export const SCHEDULED_UPGRADE_ENV = "JIG_SCHEDULED_UPGRADE";
 
 /**
  * What a scheduled upgrade came to: `withheld` (the machine opted out,
@@ -113,43 +103,6 @@ export function upgradeLine(upgrade: ScheduledUpgrade): string {
   return `${upgrade.outcome}: ${upgrade.detail}`;
 }
 
-/**
- * The scheduled upgrade the launcher passed this job; undefined when there
- * is none. A line that does not read is recorded as a failed upgrade quoting
- * it, so the receipt still says something went wrong.
- */
-export function scheduledUpgradeOf(
-  env: NodeJS.ProcessEnv = process.env,
-): ScheduledUpgrade | undefined {
-  const text = env[SCHEDULED_UPGRADE_ENV];
-  if (!text) return undefined;
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (error) {
-    swallow(error, "the line is recorded as a failed upgrade instead");
-  }
-  return isScheduledUpgrade(value)
-    ? bounded(value)
-    : {
-        outcome: "failed",
-        detail: capped(`the launcher's upgrade line does not read: ${text}`),
-        at: currentIso(),
-      };
-}
-
-/**
- * The scheduled upgrade the launcher passed this job, taken out of the
- * environment so the sessions the job starts do not inherit it.
- */
-export function takeScheduledUpgrade(
-  env: NodeJS.ProcessEnv = process.env,
-): ScheduledUpgrade | undefined {
-  const upgrade = scheduledUpgradeOf(env);
-  delete env[SCHEDULED_UPGRADE_ENV];
-  return upgrade;
-}
-
 /** The file the upgrade history is appended to, under the upgrade state directory `root`. */
 export function historyPath(root: string): string {
   return join(root, "history.jsonl");
@@ -188,7 +141,7 @@ export function appendUpgradeHistory(
   }
 }
 
-/** The machine's setting: whether the timers upgrade the plugin, and how often at most. */
+/** The machine's setting: whether `jig upgrade --scheduled` upgrades the plugin, and how often at most. */
 export interface UpgradeSettings {
   enabled: boolean;
   /** `upgrade.every` as written (`1h`), and in milliseconds. */

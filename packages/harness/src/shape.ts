@@ -1,0 +1,120 @@
+// Scope: reading JSON the harness did not write itself (a manifest, a record,
+// a request, an agent's result) against a closed shape: an unknown key, a
+// missing key or a wrong type is refused. The answer names the place in the
+// document, never the value found there.
+
+export type Parsed<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly at: string };
+
+/** Reads one value, or says which place in the document is not as it should be. */
+export type Reader<T> = (value: unknown, at: string) => Parsed<T>;
+
+type Shape = Readonly<Record<string, Reader<unknown>>>;
+type Values<S extends Shape> = {
+  readonly [K in keyof S]: S[K] extends Reader<infer T> ? T : never;
+};
+
+/** What a reader reads. */
+export type Read<R> = R extends Reader<infer T> ? T : never;
+
+export type Fields = Readonly<Record<string, unknown>>;
+
+const read = <T>(value: T): Parsed<T> => ({ ok: true, value });
+const wrong = (at: string): { readonly ok: false; readonly at: string } => ({
+  ok: false,
+  at,
+});
+
+/** A value `holds` accepts. */
+export const that =
+  <T>(holds: (value: unknown) => value is T): Reader<T> =>
+  (value, at) =>
+    holds(value) ? read(value) : wrong(at);
+
+/** Any object: for a document whose writer may add keys at any time. */
+export const fields: Reader<Fields> = that(
+  (value): value is Fields =>
+    typeof value === "object" && value !== null && !Array.isArray(value),
+);
+
+export const text = (pattern: RegExp): Reader<string> =>
+  that(
+    (value): value is string =>
+      typeof value === "string" && pattern.test(value),
+  );
+
+export const literal = <const T extends string | number>(
+  expected: T,
+): Reader<T> => that((value): value is T => value === expected);
+
+export const oneOf = <const T extends string>(names: readonly T[]): Reader<T> =>
+  that((value): value is T => names.some((n) => n === value));
+
+export const flag: Reader<boolean> = that(
+  (value): value is boolean => typeof value === "boolean",
+);
+
+/** A whole number of at least `least` that JSON carries exactly. */
+export const whole = (least: number): Reader<number> =>
+  that(
+    (value): value is number =>
+      Number.isSafeInteger(value) && (value as number) >= least,
+  );
+
+export const listOf =
+  <T>(item: Reader<T>, least = 0, most = 64): Reader<readonly T[]> =>
+  (value, at) => {
+    if (!Array.isArray(value) || value.length < least || value.length > most)
+      return wrong(at);
+    const out: T[] = [];
+    for (const [index, entry] of value.entries()) {
+      const one = item(entry, `${at}[${index}]`);
+      if (!one.ok) return one;
+      out.push(one.value);
+    }
+    return read(out);
+  };
+
+/** An object with every `required` key, any `optional` one, and no other. */
+export function closed<
+  R extends Shape,
+  O extends Shape = Readonly<Record<never, never>>,
+>(required: R, optional?: O): Reader<Values<R> & Partial<Values<O>>> {
+  const known: Shape = { ...required, ...optional };
+  return (value, at) => {
+    const object = fields(value, at);
+    if (!object.ok) return object;
+    const given = object.value;
+    if (Object.keys(given).some((key) => !Object.hasOwn(known, key)))
+      return wrong(`${at} (an unknown key)`);
+    const out: Record<string, unknown> = {};
+    for (const [key, reader] of Object.entries(known)) {
+      const present = Object.hasOwn(given, key);
+      if (!present && Object.hasOwn(required, key))
+        return wrong(`${at}.${key}`);
+      if (!present) continue;
+      const one = reader(given[key], `${at}.${key}`);
+      if (!one.ok) return one;
+      out[key] = one.value;
+    }
+    return read(out as Values<R> & Partial<Values<O>>);
+  };
+}
+
+/** The JSON in `body` read by `reader`; `at` names the document in the answer. */
+export function parseJson<T>(
+  body: string,
+  reader: Reader<T>,
+  at: string,
+): Parsed<T> {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    return wrong(
+      `${at} (${error instanceof SyntaxError ? "not JSON" : "unreadable"})`,
+    );
+  }
+  return reader(value, at);
+}

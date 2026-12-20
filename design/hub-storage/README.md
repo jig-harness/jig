@@ -33,7 +33,8 @@ Provision a database per [instance](../../GLOSSARY.md#hub-instance).
 Resolve it from authenticated listener configuration and verify
 `instance_root` against the pinned identity on every connection.
 Bootstrap exactly one directory and one work row in `partition_head`.
-Reject missing rows on startup. Only provisioning may insert partitions.
+Reject missing rows on startup. [Add](#adding-a-partition) a row for each
+repository, tracker and host while the hub runs.
 Column `p` names a [partition](../../GLOSSARY.md#hub-partition).
 Use typed, collision-free encodings of stable repository, tracker and
 host identities. Instance identity is implicit only inside this database.
@@ -97,6 +98,14 @@ table leaves out.
 | `enrollment` | Host, in the directory partition | The host's enrollment generation | The `hostId`, `credentialHash`, `keyFingerprint`, `boot`, `scope` and `grantRevision` | `OP-ID-05`, `OP-ID-06`, `OP-ID-07` | `OP-ID-08`, `OP-ID-09` |
 | `revocation` | Join ID or host, in the directory partition | The enrollment generation or token identity | The `reason`, `revokedAtMs`, `priorStatus` and `propagation` obligations | `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
+| `connector-hint` | Source target, in its source partition | The target | What one connector report stated without confirmation: its `kind`, `sourceRevision`, `coverage`, `factFamilies` and the `evidenceRevision` that recorded it | `OP-SRC-05`, `OP-SRC-06`, `OP-SRC-07` | The hub, to say where an unconfirmed fact came from, and [restore and transfer](#restore-and-transfer) |
+| `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
+| `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
+| `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
+| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs` | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
+| `chat-link` | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
 
@@ -109,6 +118,15 @@ refresh completes and no delivery obligation remains, and its purge marker
 propagates outside the restore set to every sealed copy. Restore replays
 those purge markers, including for a pending refresh, before admitting a
 delivery.
+
+### Request reasons
+
+A control in `control_request` and its recovery log entry keep the request's
+kind, scope, actor and time and a digest of its free-text reason, never the
+text. The text is sensitive evidence beside the log, under the request's ID,
+and commits with the entry. A purge marker removes it from every recoverable
+copy while the control stays in force. A missing or altered text changes no
+decision.
 
 ### Outbound holds
 
@@ -134,6 +152,27 @@ replay a send. Include all keys, closed generations and unresolved
 reservations in [restore and transfer](#restore-and-transfer). A missing
 or contradictory record blocks admission for that key. The bounded
 registration set permits a latest revision lookup per key by primary key.
+
+### Adding a partition
+
+Only the active fenced coordinator adds a repository, tracker or host
+partition, as one step under the writer lock. On a row-locking store hold the
+directory lock, so two callers cannot add the same key.
+
+1. Create the empty head in the recovery log. The hub's writer role may not
+   insert into `anchor_head`. It calls a routine owned by the database
+   administrator, which verifies the fence and epoch, accepts only these
+   three kinds and refuses an existing head. This commit is the decision.
+2. Insert the same key in `partition_head` at sequence zero and commit. Only
+   the coordinator and recovery insert there after provisioning.
+
+After an uncertain reply or a failed local commit, pause as for an append.
+The partition list of the log is the authority. Recovery reads it under the
+new fence and inserts each partition the database misses before replaying
+its entries. Repeating the step then changes nothing. A crash can leave one
+partition or one decision missing, never both, so anything more needs a
+restore. Refuse a partition that only the database has, and a key in the log
+that names no known kind.
 
 ## Decision order
 
@@ -208,10 +247,19 @@ For `OP-HOST-09` keep one `owner_lease` row per stable forge and
 repository identity. Under the work lock verify owner eligibility and
 the host, incarnation and grant. After release or expiry plus the
 60-second drain margin, check outstanding duties and effects before
-reassignment. Advance the retained generation on each new acquisition,
-including by the same host. Renewal and release require the current
-lease ID and generation. Preserve the generation floor on release.
-Check it again before policy sync and duty admission.
+reassignment. Because `attempt` records `(host_id, boot)` without a
+repository or owner-duty column until `OP-HOST-10`–`OP-HOST-16` duty
+offers bind them, `owner.lease.acquire` fails closed across every
+non-terminal attempt of the former owner's `(host_id, boot)`
+incarnation: live work by that incarnation in any repository blocks
+takeover (including reacquisition by the same incarnation) until those
+attempts reach a terminal state. Once duty offers bind attempts to a
+repository and owner lease generation, this check narrows to that
+repository's outstanding duties and unresolved effects. Advance the
+retained generation on each new acquisition, including by the same host.
+Renewal and release require the current lease ID and generation.
+Preserve the generation floor on release. Check it again before policy
+sync and duty admission.
 
 Key `exclusive_target` on canonical source repository identity and
 full branch ref, or tracker workspace and item identity. Acquire the
@@ -327,6 +375,38 @@ a comparison or inform a scoped display. It cannot replace a trusted
 confirmation or establish eligibility. Recheck current trusted evidence
 before claim, launch, repair, publication, merge and follow-up.
 
+Bind each governed read to the watermark its target had before the read.
+Commit it only while that watermark is still the latest, otherwise refuse
+it as `stale-evidence` and read again, so a delivery that lands mid-read is
+never certified by an older answer. Commit all answers about the target,
+their links, one confirmation and one invalidation together. Allocate the
+source revision in the hub: at least the source's own update time and above
+every earlier revision of the target, because two changes can share a
+timestamp. The answers for a commit are its complete set of checks. A
+complete read that finds none is a confirmation without an observation: the
+commit's pulls then show no check state, and no work can be offered on it.
+
+Keep each event of a confirmed approval or delivery history in `observation`,
+once per revision, under the source `forge-history` or `tracker-history`. A
+history that contradicts a kept event, or calls itself complete without one,
+is disputed: keep the report, show its coverage as `unknown` and give the
+approval no deadline until a read accounts for every kept event. See
+[pull request approvals](evidence.md#pull-request-approvals).
+
+Refresh every target whose newest invalidation is not a trusted read, oldest
+change first. Record a read that was refused or failed as a
+[coverage gap](../../GLOSSARY.md#coverage-gap) and change no fact. The gap
+keeps the watermark it covers. While its hold lasts, leave the target out of
+the queue, so it never takes the place of one that can be read. After that it
+comes back behind the targets nobody has tried. A change newer than the gap
+ends the wait at once. The next trusted read closes the gap, and a failure
+observed before that read cannot open it again.
+
+A direct read can prove an item absent of which no row is kept. Commit that
+absence too, as a trusted invalidation that closes the gap, or the change that
+named the item would wait for a read for ever. Refuse it while a row exists:
+only an inventory scan removes one.
+
 ## Inventory and scoped reads
 
 Build `source_item` from the forge and tracker even with zero hosts.
@@ -343,7 +423,13 @@ absent, known empty and explicit null fields. A host overlay cannot
 resurrect closed work. Use an `item_edge` row per assertion. Retain the producer,
 source scope and fact family in `assertion_source`, with its revision
 and retraction history in link events. Retract only that producer’s
-covered assertion. Collapse authorized surviving assertions by endpoint
+covered assertion. A set of links stated beside an observation retracts only
+in a complete read, because one with gaps can miss a link that still holds.
+A list inside an observation, such as `blockedBy[]`, is whole whenever it is
+present. Left out, it retracts nothing: it stays as last known, or `absent`
+when nobody has stated it. When the trusted read that left it out was not
+complete, the coverage of that family becomes `unknown`, so a blocker list
+nobody could read again is not shown as confirmed empty. Collapse authorized surviving assertions by endpoint
 pair and relationship. Traverse both indexes for `linkedIssues[]` and `linkedPulls[]` and deduplicate
 independent assertions. Use `epicId`, parent and directed `blockedBy[]`
 edges. Flag cycles or incomplete visibility as unknown eligibility.
@@ -358,6 +444,35 @@ ten minutes. Emit Checking and remove stale commands. Publish Work and
 Merge in one stream revision, removing confirmed conflicts from Merge.
 Keep recently done tracker projections for 14 days by default, distinct
 from seven-day closed forge evidence.
+
+`evidence_rev` is the partition sequence of the write that decided the row,
+so one scan baseline compares with every row. `family_revision` maps each
+fact family to the source revision, trust and coverage that decided it. A
+trusted value yields only to a newer trusted one, and a connector report
+fills only a family no trusted read has settled. A member that a later
+report leaves out keeps its value only when the same trust decided it and
+the fact it depends on has not changed. `presence` is keyed by the
+observation's own field names. A changed head or base clears the readiness
+deadline and forgets the approval of the earlier comparison. At the same head,
+readiness is also cleared by any change to the confirmed approval evidence, to
+the pull's labels, or to the trust or coverage of a fact it rests on. A
+signed delivery about a pull clears both its deadlines, one about a commit
+the readiness of the pulls it heads, and both leave the facts for the reread.
+
+A hub-run [inventory scan](../../GLOSSARY.md#inventory-scan) enumerates every
+item of its scope, open and closed. Its boundary lives 15 minutes and nothing
+extends it. Its baseline is the sequence of the write that started it. An
+incomplete enumeration changes no row. A complete one only marks the rows it
+missed: `presence` then holds `stale-unverified` under the key `item` until a
+trusted read settles whether the item exists. All marks are one write and so
+one recovery entry, which grows with the number of rows missed and has to fit
+the byte budget for reading the recovery log's tail. Marking them in bounded
+batches is not supported yet. Delete a marked row only while
+the boundary and its grant are live, the row is no newer than the baseline,
+and a direct read begun after the enumeration found the item absent with no
+delivery in between. The deletion removes the row, its facets and the links
+it asserts, leaves a marker and tells work. Links that other items assert to
+it stay theirs to retract.
 
 1. Resolve effective grant and [scopeDigest](../hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions).
    Intersect `scope_member` with resources and requested `hostIds[]`
@@ -391,22 +506,47 @@ from seven-day closed forge evidence.
 
 ### Choosing a snapshot representation
 
-The [paired Team-size experiment](benchmark/README.md) compared copying
-authorized rows into `query_row.body` with pinning ordered IDs and immutable
-versions in a typed Work projection. Pins reduced live storage in both
-engines. Copies had lower 95th-percentile first-page and write latency in
-both run orders. Keep copies as the simple baseline and test pins for
-frequently rebuilt or highly overlapping views. The shipping choice remains
-open.
+**Use [copied snapshot rows](../../GLOSSARY.md#copied-snapshot-rows).** When a
+snapshot is published, join the relational tables scope-first and copy each
+authorized row body into `query_row`. Later pages read only that table. The existing snapshot tables
+need no change. Publication needs an index on
+`source_item(source_kind, repo, item)`.
 
-Pin every contributing version through expiry so later pages never join
-newer facts. Recheck grants and visibility at emission, invalidate snapshots
-on purge or expiry and never share principal-specific output. Under the
-[Team workload](../hub-data.md#benchmark-profiles), compare first and
-subsequent page latency, bytes written and retained, writer waits and
-admission latency in real adapters including Work and Merge, concurrent
-readers, source updates and purge. Reject either design on missing,
-duplicated, stale or unauthorized rows.
+The [comparison](benchmark/README.md#results-on-2026-12-19) ran copies and
+[pinned immutable versions](../../GLOSSARY.md#pinned-immutable-versions)
+through the real storage operations at Team size.
+Both passed every correctness check, including a grant narrowed between reading
+a page and sending it. Pins had to lower the 95th percentile of both page 1 and
+admission in every SQLite pair to replace the simpler baseline. They did in the
+first four pairs, by small margins, but not in four more added to test those
+margins. Copies therefore stay as the default. The numbers do not show that
+copies are faster; pins had the lower tail in most pairs:
+
+| SQLite, eight paired runs | Copy | Pin |
+| --- | ---: | ---: |
+| Page 1, 95th percentile (ms) | 26–102 | 21–121 |
+| Pairs with the lower page 1 tail | 3 | 5 |
+| Admission, 95th percentile (ms) | 30–146 | 29–135 |
+| Pairs with the lower admission tail | 2 | 6 |
+| Live storage (KiB) | 10,956–11,476 | 2,640–2,904 |
+| Rebuild (ms) | 15–26 | 29–62 |
+
+Pins keep one advantage, about a quarter of the live storage, at the cost of
+a version table, a foreign key and a collector. About 11 MiB for ten viewers
+does not justify that. Compare again if snapshots must live much longer than
+the 2.5 seconds measured, or when the production PostgreSQL adapter is built.
+Pins had the lower page 1 tail there in three of four pairs.
+
+Three rules follow for the Work and Merge views:
+
+- Store each feed change once for all viewers. Apply the reader's scope and
+  remove hidden links when the feed is read.
+- Order publication against a purge. SQLite's single writer already does. On
+  PostgreSQL a snapshot that began before a purge must not be sent after it.
+- The recovery coordinator refuses a decision that writes a table missing
+  from its [row changes](../../packages/hub/src/storage/row-changes.ts). List
+  the view tables there before a decision maintains them. The comparison used
+  the plain SQLite writer, which has no such check.
 
 ## Facts to keep from cutover
 

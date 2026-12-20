@@ -1,0 +1,290 @@
+// Scope: the fact families one observation reports, and the columns, presence
+// and facets each sets. Pure: the projection decides what it may replace.
+import type {
+  ForgeObservation,
+  TrackerObservation,
+} from "@jig/protocol/contract";
+import { canonicalJson, trackerPartition } from "./records.ts";
+import type {
+  FieldPresence,
+  SourceCoverage,
+  SourceItemRef,
+  SourceTrust,
+} from "./source-model.ts";
+import type { SourceObservation } from "./source.ts";
+
+export type Cell = string | number | null;
+
+/** The columns of `source_item` that observations decide. */
+export const FACT_COLUMNS = [
+  "source_state",
+  "repo",
+  "issue_key",
+  "title",
+  "workflow",
+  "closed_ms",
+  "priority",
+  "epic_id",
+  "parent_id",
+  "assignee",
+  "author",
+  "draft",
+  "comments",
+  "unresolved",
+  "mergeable_state",
+  "ci_status",
+  "additions",
+  "deletions",
+  "changed_files",
+  "head_sha",
+  "base_sha",
+  "readiness_expires",
+  "approval_base_ref",
+  "approval_rev",
+  "approval_observed_ms",
+  "approval_expires",
+  "approval_coverage",
+  "forge_decision",
+] as const;
+export type FactColumn = (typeof FACT_COLUMNS)[number];
+export type FactColumns = Record<FactColumn, Cell>;
+
+export type ItemFacet = "issue-label" | "pull-label" | "requested-reviewer";
+
+interface FactField {
+  /** The observation's own field name, which presence is recorded under. */
+  readonly field: string;
+  /** Undefined when the source omitted the field. */
+  readonly value: unknown;
+  readonly column?: FactColumn;
+}
+
+/** Facts one source reports and replaces together. */
+export interface FactFamily {
+  readonly family: string;
+  readonly coverage: SourceCoverage;
+  readonly fields: readonly FactField[];
+  /** An omitted member keeps its value only while this column is unchanged. */
+  readonly anchor?: FactColumn;
+  readonly facet?: {
+    readonly name: ItemFacet;
+    readonly values: readonly string[];
+  };
+  readonly blockedBy?: readonly SourceItemRef[];
+}
+
+/** Where a set of facts comes from. */
+export interface FactSource {
+  readonly trust: SourceTrust;
+  readonly coverage: SourceCoverage;
+  /** Its history disagrees with the events kept from earlier reads. */
+  readonly disputed?: boolean;
+}
+
+/** A disputed history says nothing about what it is missing. */
+function historyCoverage(
+  history: { readonly coverage: SourceCoverage } | undefined,
+  disputed = false,
+): SourceCoverage {
+  return disputed || !history ? "unknown" : history.coverage;
+}
+
+export const APPROVAL_FAMILY = "approvalEvidence";
+export const HISTORY_FAMILY = "deliveryHistory";
+export const CHECKS_FAMILY = "checks";
+export const REPOSITORY_FAMILY = "repository";
+
+/** A confirmed decision is live for at most ten minutes from its observation. */
+const APPROVAL_LIFETIME_MS = 600_000;
+
+export function presenceOf(value: unknown): FieldPresence {
+  if (value === undefined) return "absent";
+  if (value === null) return "null";
+  return Array.isArray(value) && value.length === 0 ? "empty" : "value";
+}
+
+export function issueItem(namespace: string | null, itemId: string): string {
+  return canonicalJson([namespace, itemId]);
+}
+
+export function pullItem(prNumber: number): string {
+  return canonicalJson(["pull", prNumber]);
+}
+
+function field(
+  coverage: SourceCoverage,
+  name: string,
+  value: unknown,
+  column?: FactColumn,
+): FactFamily {
+  return {
+    family: name,
+    coverage,
+    fields: [{ field: name, value, ...(column ? { column } : {}) }],
+  };
+}
+
+/** A family is reported when the source supplied any of its fields. */
+function reported(families: readonly FactFamily[]): readonly FactFamily[] {
+  return families.filter(({ fields }) =>
+    fields.some(({ value }) => value !== undefined),
+  );
+}
+
+export function trackerFacts(
+  o: TrackerObservation,
+  { coverage, disputed }: FactSource,
+): readonly FactFamily[] {
+  return reported([
+    {
+      family: "state",
+      coverage,
+      anchor: "source_state",
+      fields: [
+        { field: "state", value: o.state, column: "source_state" },
+        { field: "workflowState", value: o.workflowState, column: "workflow" },
+        { field: "closedAtMs", value: o.closedAtMs, column: "closed_ms" },
+      ],
+    },
+    field(coverage, "issueKey", o.issueKey, "issue_key"),
+    field(coverage, "title", o.title, "title"),
+    field(coverage, "priority", o.priority, "priority"),
+    field(coverage, "epicId", o.epicId, "epic_id"),
+    field(coverage, "parentIssueId", o.parentIssueId, "parent_id"),
+    field(coverage, "assignee", o.assignee, "assignee"),
+    {
+      ...field(coverage, "issueLabels", o.issueLabels),
+      facet: { name: "issue-label", values: o.issueLabels ?? [] },
+    },
+    {
+      ...field(coverage, "blockedBy", o.blockedBy),
+      blockedBy: (o.blockedBy ?? []).map((blocker) => ({
+        partition: trackerPartition(blocker.trackerInstanceId),
+        item: issueItem(blocker.namespace, blocker.issueId),
+      })),
+    },
+    field(
+      historyCoverage(o.deliveryHistory, disputed),
+      HISTORY_FAMILY,
+      o.deliveryHistory,
+    ),
+  ]);
+}
+
+/** The forge's own answer, copied as reported. Reviews are never counted into
+ * a decision. Only a complete trusted read keeps one live, and only while no
+ * kept review contradicts it. */
+function approvalFacts(
+  o: ForgeObservation,
+  { trust, coverage, disputed }: FactSource,
+): readonly FactFamily[] {
+  const evidence = o.approvalEvidence;
+  if (!evidence) return [];
+  const live =
+    trust === "trusted" &&
+    coverage === "complete" &&
+    !disputed &&
+    evidence.forgeDecision !== "unavailable";
+  const known = historyCoverage(evidence, disputed);
+  const column = (name: FactColumn, value: Cell): FactField => ({
+    field: APPROVAL_FAMILY,
+    value,
+    column: name,
+  });
+  return [
+    {
+      family: APPROVAL_FAMILY,
+      coverage: known,
+      fields: [
+        column("approval_base_ref", evidence.baseRef),
+        column("approval_rev", o.sourceRevision),
+        column("approval_observed_ms", o.observedAtMs),
+        column(
+          "approval_expires",
+          live ? o.observedAtMs + APPROVAL_LIFETIME_MS : null,
+        ),
+        column("approval_coverage", known),
+        column("forge_decision", evidence.forgeDecision),
+        { field: APPROVAL_FAMILY, value: evidence },
+      ],
+    },
+  ];
+}
+
+export function forgeFacts(
+  o: ForgeObservation,
+  source: FactSource,
+): readonly FactFamily[] {
+  const { coverage } = source;
+  return reported([
+    {
+      family: "comparison",
+      coverage,
+      fields: [
+        { field: "headSha", value: o.headSha, column: "head_sha" },
+        { field: "baseSha", value: o.baseSha, column: "base_sha" },
+      ],
+    },
+    {
+      family: "state",
+      coverage,
+      anchor: "source_state",
+      fields: [
+        { field: "state", value: o.state, column: "source_state" },
+        {
+          field: "landed",
+          value: o.landed?.occurredAtMs,
+          column: "closed_ms",
+        },
+      ],
+    },
+    field(coverage, "mergeableState", o.mergeableState, "mergeable_state"),
+    field(
+      coverage,
+      "unresolvedThreadCount",
+      o.unresolvedThreadCount,
+      "unresolved",
+    ),
+    field(coverage, "title", o.title, "title"),
+    field(coverage, "author", o.author, "author"),
+    field(coverage, "isDraft", o.isDraft, "draft"),
+    field(coverage, "commentCount", o.commentCount, "comments"),
+    {
+      family: "size",
+      coverage,
+      fields: [
+        { field: "additions", value: o.additions, column: "additions" },
+        { field: "deletions", value: o.deletions, column: "deletions" },
+        {
+          field: "changedFiles",
+          value: o.changedFiles,
+          column: "changed_files",
+        },
+      ],
+    },
+    {
+      ...field(coverage, "pullLabels", o.pullLabels),
+      facet: { name: "pull-label", values: o.pullLabels ?? [] },
+    },
+    {
+      ...field(coverage, "requestedReviewers", o.requestedReviewers),
+      facet: {
+        name: "requested-reviewer",
+        values: o.requestedReviewers ?? [],
+      },
+    },
+    ...approvalFacts(o, source),
+  ]);
+}
+
+/** The fact families an observation carries, whoever decides them. */
+export function reportedFamilies(input: SourceObservation): readonly string[] {
+  switch (input.kind) {
+    case "tracker":
+      return trackerFacts(input.observation, input).map((f) => f.family);
+    case "forge":
+      return forgeFacts(input.observation, input).map((f) => f.family);
+    case "ci":
+      return [CHECKS_FAMILY];
+  }
+}

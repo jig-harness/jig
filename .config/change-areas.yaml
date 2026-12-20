@@ -136,13 +136,21 @@ areas:
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
-    paths: ["plugin/gc/**"]
+    paths:
+      [
+        "packages/harness/src/gc/**",
+        "packages/harness/src/budget/**",
+        "packages/harness/src/host-commands.ts",
+        "packages/harness/src/self.ts",
+        "tools/packages/harness/gc/**",
+        "tools/packages/harness/budget/**",
+      ]
     workspace: []
     impliedBy: [reflect, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/gc/"
+      ownTests: "bun run test ./tools/packages/harness/gc/ ./tools/packages/harness/budget/"
 
   # The tracker also imports file-issue's helpers; that edge is left out
   # because file-issue imports the tracker back and the catalog allows no
@@ -741,10 +749,15 @@ areas:
   # by path, but the portable declarations under packages/protocol must still
   # reproduce it: an edit here selects the contract check, so a contract change
   # made on this side alone fails the same comparison as one made in the package.
+  # The test-only controller map is joined to the registry and to the
+  # independent contract cases by the same tests, so an edit to either selects
+  # them too. The isolation assertion scans every file under packages/ and
+  # plugin/, so it also runs as a fast gate stage on every change
+  # (scripts/check-controller-isolation.ts), plugin-only changes included.
   hub-protocol-frozen:
-    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    title: "Frozen hosted hub protocol documents, the controller map and the contract cases (compared with the portable declarations)"
     category: library
-    paths: ["design/hub-protocol/**"]
+    paths: ["design/hub-protocol/**", "design/hub-controllers/**", "design/hub-contract-cases/**"]
     workspace: []
     impliedBy: []
     deployTier: none
@@ -753,11 +766,11 @@ areas:
       ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
-    title: "Stand-in local harness package"
+    title: "Local harness package"
     category: library
     paths: ["packages/harness/**"]
     workspace: ["packages/harness"]
-    impliedBy: [package-protocol, packages-shared]
+    impliedBy: [package-protocol, package-hub, plugin-shared, packages-shared]
     deployTier: none
     validation:
       profile: area
@@ -772,7 +785,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/ ./tools/design/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/ ./tools/formal/"
 
   package-app:
     title: "Stand-in hub app package"
@@ -862,12 +875,18 @@ areas:
     category: tooling
     # The hosted Hub's model checker also reads the verification chapter and
     # the protocol catalogs and matrix, and runs on the shared helpers below,
-    # so a change to any of those runs it.
+    # so a change to any of those runs it. The joined replay also drives the
+    # Hub contract stand-in and the storage fixtures under tools/design.
     paths:
       - "formal/**"
       - "tools/formal/**"
       - "design/hub-verification.md"
       - "design/hub-protocol/**"
+      - "tools/design/hub-contract/**"
+      - "tools/design/hub-controllers/**"
+      - "tools/design/hub-storage-fixture.ts"
+      - "tools/design/hub-storage-recovery-fixture.ts"
+      - "tools/design/verify-hub-contract-cases.ts"
       - "tools/packages/child.ts"
       - "lib/tree-root.ts"
       - "lib/bounded-shell.ts"
@@ -896,14 +915,66 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake. Only the
-          drive lease vectors are replayed against the TypeScript
-          implementation (by tools/formal/); the delegated-merge vectors are
-          checked for freshness alone. Skips
-          with a warning locally when lake is absent; CI enforces freshness
-          with JIG_REQUIRE_LEAN=1 in the formal-proofs job. The hub-admission
-          vectors, whose hub has no implementation yet, are checked against
-          their safety facts instead.
+          Compiled from the Lean 4 models under formal/ by Lake. The drive
+          lease suite and the hosted Hub admission suite replay their
+          supported cases against the TypeScript implementations. The
+          delegated-merge vectors are checked for freshness. Skips with a
+          warning locally when lake is absent. CI enforces freshness with
+          JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+      - outputs: ["tools/formal/fixtures/hub-storage-quint-traces.json"]
+        source:
+          - "formal/hub/index.json"
+          - "formal/quint/hub/access.qnt"
+          - "formal/quint/hub/recovery.qnt"
+          - "tools/formal/generate-hub-storage-traces.ts"
+        command: "bun tools/formal/generate-hub-storage-traces.ts --write"
+        check: "bun tools/formal/generate-hub-storage-traces.ts --check"
+        notes: >-
+          Quint records attempted actions in deterministic counterexamples
+          for access and recovery. The input check runs without Quint. The
+          formal proof job also runs the pinned simulator and compares the
+          resulting actions with the fixture.
+      - outputs: ["tools/formal/fixtures/hub-replay-quint.json"]
+        source:
+          - "formal/hub/index.json"
+          - "formal/quint/replay/hubAdmission.qnt"
+          - "formal/vectors/hub-admission.json"
+          - "tools/formal/generate-hub-replay.ts"
+          - "tools/formal/hub-replay/cases.ts"
+          - "tools/formal/hub-replay/quint.ts"
+          - "tools/formal/hub-replay/quint-encode.ts"
+        command: "bun tools/formal/generate-hub-replay.ts --write"
+        check: "bun tools/formal/generate-hub-replay.ts --check"
+        notes: >-
+          Digests of what the Quint restatement of the Lean model answers for
+          every recorded Lean case, refusals included. The input check runs
+          without Quint and compares each digest with Lean's answer. The
+          formal proof job also runs the pinned Quint and fails on any
+          difference from Lean or from the fixture.
+      - outputs: ["formal/hub/replay-archive.json"]
+        source:
+          - "design/hub-contract-cases/**"
+          - "design/hub-parity/workflows.json"
+          - "design/hub-protocol/**"
+          - "formal/hub/index.json"
+          - "formal/quint/replay/hubAdmission.qnt"
+          - "formal/vectors/hub-admission.json"
+          - "packages/hub/src/storage/**"
+          - "packages/protocol/src/bindings/**"
+          - "tools/design/hub-contract/**"
+          - "tools/design/hub-controllers/**"
+          - "tools/design/hub-storage-fixture.ts"
+          - "tools/design/hub-storage-recovery-fixture.ts"
+          - "tools/formal/check-hub-replay.ts"
+          - "tools/formal/fixtures/hub-replay-quint.json"
+          - "tools/formal/hub-replay/**"
+        command: "bun tools/formal/check-hub-replay.ts --write"
+        check: "bun tools/formal/check-hub-replay.ts"
+        notes: >-
+          How far each layer replays each case and where it stops, and the
+          failing trace of each seeded fault beside the passing replay of the
+          same case. The check replays every case through the contract subject
+          and the real storage, so it also fails on any disagreement.
 
   # What the formal-proofs CI job reads, so it runs only when one of these
   # changes: the Lean and Quint models with their toolchain pin, vectors and

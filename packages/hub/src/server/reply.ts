@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
+import {
+  isEffectAdmittedReply,
+  isEffectReservedReply,
+  isWorkGrantedReply,
+} from "@jig/protocol/contract";
 import { reportDefect } from "./defect.ts";
-import { type RequestFailure, RequestRefusal } from "./refusal.ts";
+import {
+  type RefusalCode,
+  type RequestFailure,
+  requestFailure,
+  RequestRefusal,
+} from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
 import type { HubListener, HubOptions, HubReply } from "./types.ts";
@@ -13,6 +23,9 @@ export interface ReplyContext {
   readonly recoveryEpoch: number;
   readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
+  readonly authority: HubOptions["authority"];
+  /** Refusals waiting to be signed under the authority's fence. */
+  readonly refusals: { waiting: number };
   readonly now: () => number;
   readonly onDefect: HubOptions["onDefect"];
 }
@@ -22,6 +35,7 @@ export interface ReplyCorrelation {
   replyTo?: string;
   traceId?: string;
   method?: string;
+  deadlineAtMs?: number;
 }
 
 export interface ReplyFrame {
@@ -69,29 +83,54 @@ export function frameReply(
   listener: HubListener,
   correlation: ReplyCorrelation,
   reply: HubReply,
+  permitSigning = true,
 ): ReplyFrame {
-  const message = object(reply.message);
   const bytes =
     correlation.method === "HEAD"
       ? Buffer.alloc(0)
       : Buffer.from(JSON.stringify(reply.message), "utf8");
-  const headers = new Headers({
-    "Cache-Control": "no-store",
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": String(bytes.length),
+  const frame = {
+    status: reply.status,
+    headers: new Headers({
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Length": String(bytes.length),
+    }),
+    bytes,
+  };
+  if (reply.clearSession)
+    frame.headers.set(
+      "Set-Cookie",
+      "__Host-jig_session=; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/",
+    );
+  return listener === "host" && permitSigning
+    ? signFrame(context, correlation, frame, replyKind(reply.message))
+    : frame;
+}
+
+function replyKind(value: unknown) {
+  const message = object(value);
+  return {
+    kind: typeof message?.kind === "string" ? message.kind : "error",
+    version: typeof message?.v === "number" ? message.v : 1,
+  };
+}
+
+function signFrame(
+  context: ReplyContext,
+  correlation: ReplyCorrelation,
+  frame: ReplyFrame,
+  operation: ReturnType<typeof replyKind>,
+) {
+  context.signer(frame.headers, {
+    instanceId: context.instanceId,
+    recoveryEpoch: context.recoveryEpoch,
+    nonce: correlation.nonce ?? "",
+    ...operation,
+    status: frame.status,
+    body: frame.bytes,
   });
-  if (listener === "host") {
-    context.signer(headers, {
-      instanceId: context.instanceId,
-      recoveryEpoch: context.recoveryEpoch,
-      nonce: correlation.nonce ?? "",
-      kind: typeof message?.kind === "string" ? message.kind : "error",
-      version: typeof message?.v === "number" ? message.v : 1,
-      status: reply.status,
-      body: bytes,
-    });
-  }
-  return { status: reply.status, headers, bytes };
+  return frame;
 }
 
 export function frameRefusal(
@@ -99,6 +138,7 @@ export function frameRefusal(
   listener: HubListener,
   correlation: ReplyCorrelation,
   refused: RequestFailure,
+  permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
   if (refused.cause !== undefined) {
@@ -121,28 +161,160 @@ export function frameRefusal(
     });
     serverTimeMs = Temporal.Now.instant().epochMilliseconds;
   }
-  return frameReply(context, listener, correlation, {
-    status: refused.status,
-    message: {
-      kind: "error",
-      v: 1,
-      id: randomUUID(),
-      ...(correlation.replyTo === undefined
-        ? {}
-        : { replyTo: correlation.replyTo }),
-      payload: {
-        code: refused.code,
-        reason:
-          refused.code === "version-incompatible"
-            ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
-            : refused.reason,
-        ...(refused.code === "internal-defect" ? { traceId } : {}),
-      },
-      meta: {
-        serverTimeMs,
-        traceId,
-        ...(refused.retryMs === undefined ? {} : { retryMs: refused.retryMs }),
+  return frameReply(
+    context,
+    listener,
+    correlation,
+    {
+      status: refused.status,
+      message: {
+        kind: "error",
+        v: 1,
+        id: randomUUID(),
+        ...(correlation.replyTo === undefined
+          ? {}
+          : { replyTo: correlation.replyTo }),
+        payload: {
+          code: refused.code,
+          reason:
+            refused.code === "version-incompatible"
+              ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
+              : refused.reason,
+          ...(refused.code === "internal-defect" ? { traceId } : {}),
+        },
+        meta: {
+          serverTimeMs,
+          traceId,
+          ...(refused.retryMs === undefined
+            ? {}
+            : { retryMs: refused.retryMs }),
+        },
       },
     },
-  });
+    permitSigning,
+  );
+}
+
+async function signingRefusal(
+  context: ReplyContext,
+  authority: NonNullable<ReplyContext["authority"]>,
+  correlation: ReplyCorrelation,
+  code: string,
+) {
+  // The replacement frame also needs the live coordinator's authority.
+  if (code === "grant-stale" || code === "duplicate-operation") {
+    const refused = requestFailure(
+      code === "grant-stale" ? "grant-stale" : "already-consumed",
+    );
+    const safeRefusal = await authority.sign(() =>
+      frameRefusal(context, "host", correlation, refused),
+    );
+    if (safeRefusal.ok) return safeRefusal.value;
+  }
+  return frameRefusal(
+    context,
+    "host",
+    correlation,
+    requestFailure("recovery-paused"),
+    false,
+  );
+}
+
+/** An unauthenticated caller can provoke refusals at no cost, and signing one
+ * takes the writer that decisions share. Further refusals go out unsigned, which
+ * a host treats as no answer from this Hub. */
+export const MAX_WAITING_REFUSALS = 8;
+
+async function guardRefusal(
+  context: ReplyContext,
+  authority: NonNullable<ReplyContext["authority"]>,
+  correlation: ReplyCorrelation,
+  frame: (sign: boolean) => ReplyFrame,
+) {
+  if (context.refusals.waiting >= MAX_WAITING_REFUSALS) return frame(false);
+  context.refusals.waiting += 1;
+  try {
+    const signed = await authority.sign(() => frame(true));
+    return signed.ok
+      ? signed.value
+      : await signingRefusal(context, authority, correlation, signed.code);
+  } finally {
+    context.refusals.waiting -= 1;
+  }
+}
+
+export async function guardHostFrame(
+  context: ReplyContext,
+  listener: HubListener,
+  correlation: ReplyCorrelation,
+  frame: (sign: boolean) => ReplyFrame,
+  reply?: HubReply,
+): Promise<ReplyFrame> {
+  const authority = context.authority;
+  if (listener !== "host") return frame(true);
+  const message = reply?.message;
+  const admission = isEffectAdmittedReply(message) ? message : undefined;
+  const reservation = isEffectReservedReply(message) ? message : undefined;
+  const claim = isWorkGrantedReply(message) ? message : undefined;
+  if (!authority) {
+    return admission || reservation || claim
+      ? frameRefusal(
+          context,
+          listener,
+          correlation,
+          requestFailure("recovery-paused"),
+          false,
+        )
+      : frame(true);
+  }
+  if (!reply) return guardRefusal(context, authority, correlation, frame);
+  // Capture the same payload the authority checks before awaiting the anchor.
+  const prepared = frame(false);
+  const operation = replyKind(message);
+  const receipt = admission?.payload;
+  const grant = claim
+    ? {
+        hostId: claim.payload.hostId,
+        boot: claim.payload.incarnation,
+        grantRevision: claim.payload.grantRevision,
+      }
+    : undefined;
+  const late = () =>
+    correlation.deadlineAtMs !== undefined &&
+    context.now() >= correlation.deadlineAtMs;
+  const lapsed = () => claim && context.now() >= claim.payload.leaseExpiresAtMs;
+  let refused: RefusalCode | undefined;
+  function render() {
+    if (late()) refused = "deadline-passed";
+    else if (lapsed()) refused = "lease-expired";
+    if (refused)
+      return frameRefusal(
+        context,
+        listener,
+        correlation,
+        requestFailure(refused),
+      );
+    return signFrame(context, correlation, prepared, operation);
+  }
+  const sign = () => {
+    if (receipt) return authority.signAdmission(receipt, render);
+    if (reservation)
+      return authority.signReservation(
+        reservation.payload.reservationId,
+        render,
+      );
+    return authority.sign(render, grant);
+  };
+  const signed = await sign();
+  if (!signed.ok)
+    return signingRefusal(context, authority, correlation, signed.code);
+  return !refused && late()
+    ? frameRefusal(
+        context,
+        listener,
+        correlation,
+        requestFailure("deadline-passed"),
+        false,
+      )
+    : signed.value;
 }

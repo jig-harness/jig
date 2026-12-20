@@ -185,8 +185,8 @@ process-holder check only once it runs, as before the guard. A removal a person 
 not gc's either: it skips the remove hook and the reflection park until
 Orca offers a hook before the removal ([the asks](#what-jig-asks-of-orca)).
 
-The workspace tool's remove steps already run through Jig's own plugin
-(`plugin/gc/worktree-removal.ts`). The `tools/orca` entry point stays
+The workspace tool's remove steps already run through the standalone harness
+(`packages/harness/src/gc/worktree-removal.ts`). The `tools/orca` entry point stays
 as the launcher's `orca` provider and the caller of the workspace-open
 path until a pull request names the launcher's migration to the plugin;
 that pull request deletes the copy.
@@ -289,7 +289,7 @@ comment write.
 **Waking the dispatcher.** The worker is subscribed to
 `agent.status.changed`, `workspace.created` and `workspace.removed`. On a
 status change to `waiting`, `blocked` or `done`
-in a repository with `.config/jig.yaml`, it runs `jig dispatch --apply
+in a repository with `.config/jig.yaml`, on `main`'s release it runs `jig dispatch --apply
 --repo <path>` for that repository, the invocation the timer makes, so the
 machine file alone decides what a tick starts and the plugin passes no
 flag a person reserves. It shows the tick's one-line receipt as an in-app

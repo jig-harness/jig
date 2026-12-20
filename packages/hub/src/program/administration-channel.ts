@@ -1,0 +1,184 @@
+// Scope: the running Hub's local administration socket. Only the operating
+// system account that runs the Hub can open its directory, and no listener
+// address reaches it. A second process must not open the storage itself: that
+// would fence the Hub it means to administer.
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import { join } from "node:path";
+import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import type { Administration } from "../identity/index.ts";
+import { quarantineEnd } from "../server/quarantine.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import { type Input, InvalidCommand, text } from "./administration-input.ts";
+import { viewerCommands } from "./viewer-commands.ts";
+
+const MAX_BODY = 1_048_576;
+
+const administrationDirectory = (databasePath: string) =>
+  `${databasePath}.admin`;
+
+// Each Hub names its socket after its fence token, which only rises, so one
+// that was fenced can neither replace nor remove the socket of its successor.
+const socketTokens = (directory: string) =>
+  readdirSync(directory)
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number);
+
+/** The socket of the Hub that took the fence last. */
+export function administrationSocket(databasePath: string): string {
+  const directory = administrationDirectory(databasePath);
+  return join(directory, String(Math.max(0, ...socketTokens(directory))));
+}
+
+function scopeIn(input: Input): HostScope {
+  if (!isHostScope(input.scope)) throw new InvalidCommand("invalid scope");
+  return input.scope;
+}
+
+const commands: typeof viewerCommands = {
+  ...viewerCommands,
+  joins: (operations) => operations.joins(),
+  hosts: (operations) => operations.hosts(),
+  approve: async (operations, input) => {
+    const { status, attempts, ...approved } = await operations.approve({
+      userCode: text(input, "userCode"),
+      keyFingerprint: text(input, "keyFingerprint"),
+      encryptionKeyFingerprint: text(input, "encryptionKeyFingerprint"),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+      ...(input.scope === undefined ? {} : { scope: scopeIn(input) }),
+      ...(input.hostId === undefined
+        ? {}
+        : { rejoinHostId: text(input, "hostId") }),
+    });
+    if (status !== "approved")
+      throw new InvalidCommand(
+        status === "denied"
+          ? "the fingerprints do not match, and the join is now denied"
+          : `the fingerprints do not match (attempt ${attempts})`,
+      );
+    return { status, attempts, ...approved };
+  },
+  grant: (operations, input) =>
+    operations.changeGrant({
+      hostId: text(input, "hostId"),
+      scope: scopeIn(input),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+    }),
+  "revoke-host": (operations, input) =>
+    operations.revokeHost({
+      hostId: text(input, "target"),
+      actor: text(input, "actor"),
+    }),
+};
+
+/** What gives a host or a viewer something new. A quarantined Hub refuses it,
+ * and still answers what it holds and revokes. */
+const ADMISSIONS = new Set(["approve", "grant", "allow", "token"]);
+
+class AdmissionsHeld extends Error {}
+
+async function perform(operations: Administration, input: Input) {
+  const { command } = input;
+  const run =
+    typeof command === "string" && Object.hasOwn(commands, command)
+      ? commands[command]
+      : undefined;
+  if (!run) throw new InvalidCommand("unknown command");
+  const quarantine = operations.quarantine();
+  if (quarantine.active && ADMISSIONS.has(String(command)))
+    throw new AdmissionsHeld(
+      `nothing new is admitted until ${quarantineEnd(quarantine)}`,
+    );
+  return await run(operations, input);
+}
+
+async function readCommand(request: IncomingMessage): Promise<Input> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new InvalidCommand("command too large");
+    chunks.push(chunk);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch (cause) {
+    throw new InvalidCommand("command is not JSON", { cause });
+  }
+  if (typeof value !== "object" || value === null)
+    throw new InvalidCommand("command is not a JSON object");
+  return value as Input;
+}
+
+/** What the command line may print. A defect's own message stays in the log. */
+function refusal(error: unknown, onDefect: (cause: unknown) => void) {
+  if (error instanceof InvalidCommand)
+    return { code: "invalid-request", reason: error.message };
+  if (error instanceof AdmissionsHeld)
+    return { code: "quarantine-active", reason: error.message };
+  if (
+    error instanceof RequestRefusal &&
+    error.failure.code !== "internal-defect"
+  )
+    return { code: error.failure.code, reason: error.failure.reason };
+  onDefect(error);
+  return { code: "internal-defect", reason: "The Hub could not finish" };
+}
+
+/** The caller took the coordinator's fence with this token, so a socket with a
+ * lower one belongs to a Hub that is gone or can no longer decide. */
+export async function openAdministration(
+  {
+    databasePath,
+    instanceId,
+    fenceToken,
+  }: {
+    readonly databasePath: string;
+    readonly instanceId: string;
+    readonly fenceToken: number;
+  },
+  operations: Administration,
+  onDefect: (cause: unknown) => void,
+): Promise<AsyncDisposable> {
+  const directory = administrationDirectory(databasePath);
+  const path = join(directory, String(fenceToken));
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!lstatSync(directory).isDirectory())
+    throw new InvalidCommand("the administration path is not a directory");
+  chmodSync(directory, 0o700);
+  const server = createServer(async (request, response) => {
+    let body: object;
+    try {
+      const command = await readCommand(request);
+      if (command.instanceId !== instanceId)
+        throw new RequestRefusal("instance-mismatch");
+      body = {
+        ok: true,
+        value: await perform(operations, command),
+      };
+    } catch (error) {
+      body = { ok: false, ...refusal(error, onDefect) };
+    }
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(body));
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  for (const token of socketTokens(directory))
+    if (token <= fenceToken)
+      rmSync(join(directory, String(token)), { force: true });
+  server.listen(path, listening.resolve);
+  await listening.promise;
+  return {
+    async [Symbol.asyncDispose]() {
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      server.closeAllConnections();
+      await closed.promise;
+      rmSync(path, { force: true });
+    },
+  };
+}

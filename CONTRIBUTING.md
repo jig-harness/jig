@@ -122,7 +122,7 @@ The `fixtureStartup` option on `scopeTestTmpdir` is for a runner's initial
 preload, before fixture code can launch work. The caller must ensure that
 it runs before user or global startup hooks and environment changes. It
 asserts a startup order the caller owns. A helper first called later cannot
-claim that coverage. See [test scratch](plugin/gc/README.md#test-scratch)
+claim that coverage. See [test scratch](packages/harness/src/gc/README.md#test-scratch)
 for collection setup and the checks before removal.
 
 ## Pull-request lifecycle
@@ -282,7 +282,7 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `plugin/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Loop control and machine tools: `packages/harness/src/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
 | Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
@@ -540,9 +540,13 @@ updating a high-priority tracking issue (its type and Priority field are set
 natively, a failed update is reported, and the next miss sets a field the
 issue still lacks without touching one a person set). Evidence that cannot be read never
 reads as clean: a failed job that never started or wrote no record, a test
-file that failed to load, an abnormal test exit, and a package failure whose
-task could not be named each leave the daily audit unverified and its step
-unsuccessful. A failed lookup of a replayed run is separate: the weekly
+file that failed to load, an abnormal test exit, a package failure whose
+task could not be named, a required package task with neither a record nor a
+result in turbo's run summary (unless turbo skipped it for a failed
+dependency), a job status or a failed job's step outcome GitHub does not
+report, a recording job that has not finished, and a failed job the run's own
+workflow definition cannot identify each leave the daily audit unverified and
+its step unsuccessful. A failed lookup of a replayed run is separate: the weekly
 section says the replay proved nothing (the headline too, when the replay
 found no miss and the daily comparison has no miss or incomplete evidence),
 while the daily comparison keeps its own verdict and the step its exit
@@ -561,7 +565,14 @@ changed, and targeted tests for the sessions the dispatcher starts: pickups,
 drives it launched and its other passes, and the drives a dispatched session
 arms, in a terminal tab or in the background. A tab's login shell does not
 inherit the session's `JIG_LAUNCH`, so the arm hands the tab the launch as
-`JIG_DISPATCHED_FROM`, which the driver passes on.
+`JIG_DISPATCHED_FROM`, which the driver passes on. A drive nobody dispatched
+takes the same form when its arm opts in (`arm-drive.ts --targeted-checks`):
+the driver records the choice with the drive, so a re-arm, a restart and a
+takeover keep it (`--no-targeted-checks` withdraws it), and hands every pass
+`JIG_TARGETED_CHECKS=1`, a variable of its own that is never a launch id. The
+setting still has to be true, CI keeps its existing required checks and
+selection policy, and the run's output says it ran the targeted form because
+the drive opted in and counts the test files it left to CI.
 The targeted run selects changed test files, then nearby tests named for
 changed files, then tests reached through the same transitive test reach CI
 uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and
@@ -570,8 +581,8 @@ installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
 (`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. When full suites hold the
-lock, the targeted run waits for a share, naming the holder; a wait that
+`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When
+full suites hold the lock, the targeted run waits for a share, naming the holder; a wait that
 outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The
 gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
@@ -579,7 +590,8 @@ gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
 the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
-Turn the setting off to return dispatched passes to the full local gates.
+Turn the setting off to return dispatched passes to the full local gates, and
+an opted-in drive's passes to the manual selection.
 
 ### Integration branches start light
 
@@ -1056,37 +1068,50 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's component (`plugin/gc/`)
-implements `plugin/runtime/component.ts` and is registered in `plugin/jig.ts`,
-beside `budget/`, a command with no job to install (a `CommandComponent`); the
-lifecycle verbs
-(`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
-scheduler and launcher code lives in `plugin/runtime/`.
+The plugin's `jig` command has the verbs `install`, `uninstall`, `upgrade` and
+`doctor` (`plugin/runtime/verbs.ts`), and launcher code lives in
+`plugin/runtime/`. `jig gc` and `jig budget` are commands of the standalone
+harness (`packages/harness/src/gc/`, `packages/harness/src/budget/`), with
+the scheduler code that installs collection's timer in
+`packages/harness/src/gc/scheduler/`.
 
-Installed jobs and the `jig` command execute copies of
+The folder holds these launchers, and neither imports the other:
+
+- `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
+  copy's `jig.ts`. The `jig` command, `jig doctor`, `jig upgrade` and
+  the dispatcher's jobs all start through it, and it is deleted once they have
+  moved into the standalone harness. The contracts below are its.
+- `plugin/runtime/standalone-harness.ts` starts the
+  [standalone harness](GLOSSARY.md#standalone-harness), the separately
+  installed `jig` program, and runs nothing from the plugin. It and its
+  `standalone-harness-*.ts` parts import only `node:` modules and small
+  `plugin/shared/` helpers, never anything from `packages/`. Every uncertain
+  case is a refusal with exit `4`. The harness's installer writes
+  [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
+  so a change to their form changes both sides and that page together.
+
+The `jig` command, and a timer an earlier plugin wrote, execute copies of
 `plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
 imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
 that earlier releases wrote, so the following cross-release contracts keep
 their place and meaning:
 
-- `plugin/jig.ts`, `plugin/gc/bunfig.toml`, and the job command lines
-  (`gc --scheduled`).
+- `plugin/jig.ts`, the startup file `plugin/gc/bunfig.toml` that released
+  launcher copies name (this repository's launcher names
+  `plugin/runtime/bunfig.toml`), and the command lines of `install`,
+  `uninstall`, `upgrade` and `doctor`. A host whose timer an
+  earlier plugin wrote replaces it once with `jig gc install --yes` from the
+  installed harness.
 - `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
-  `jig upgrade` invokes the new release's copy); a job is rewritten only from
-  what `plugin/runtime/installed-job.ts` reads back from the form `jobFiles`
-  writes—change one, change the other.
-- Before `gc --scheduled`, each launcher copy runs the
-  installed copy's
-  `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
-  and passes the last line it prints—one JSON object with `outcome`, `detail`
-  and `at` (`plugin/runtime/upgrade-record.ts`), at most 8 KiB—to the job in
-  `JIG_SCHEDULED_UPGRADE`, replacing a longer or malformed line with a short
-  `failed` line. A failed upgrade never stops the job by itself, whereas a
-  copy that is not a released one does (checked before the upgrade and again
-  before the job).
-- The upgrade is skipped when `JIG_LAUNCHER_ROLE` is set (set by the `jig`
-  command script), and `jig upgrade --jobs-only` reads
-  `JIG_UPGRADE_SCHEDULED=1` as a timer's refresh.
+  `jig upgrade` invokes the new release's copy).
+- `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
+  prints one JSON object with `outcome`, `detail` and `at`
+  (`plugin/runtime/upgrade-record.ts`) as its last line: a launcher copy from
+  an earlier release runs it before its timer's job. This repository's
+  launcher starts no upgrade and runs no job.
+- `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
+  refresh, and the launcher drops `JIG_LAUNCHER_ROLE`, which the `jig` command
+  scripts of earlier releases set.
 
 ## Releasing the plugin
 

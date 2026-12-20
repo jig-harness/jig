@@ -1,23 +1,31 @@
-import { SQL } from "bun";
+import type { SQL } from "bun";
 import {
+  addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
   decodeHead,
+  digestBytes,
   type EntryRow,
   failure,
   type HeadRow,
   matchesFence,
   success,
+  synchronousValue,
   validDigest,
+  validEvidenceKey,
   validateAppend,
   validFence,
+  validPurgeMarker,
   validTail,
   validText,
   tailVerifier,
 } from "./integrity.ts";
+import { verifyRetainedChain } from "./postgres-chain.ts";
 import type {
+  AppendRecoveryEntry,
+  HostedRecoveryLog,
   RecoveryCoordinatorPort,
-  RecoveryLogPort,
+  RecoveryPurgeMarker,
   RecoveryResult,
   RecoveryFence,
   ReadRecoveryTail,
@@ -39,12 +47,23 @@ class RecoveryLogConfigurationError extends Error {
   readonly code = "invalid-recovery-anchor-configuration";
 }
 
+/** Takes a refused routine's answer out of the transaction it rolls back. */
+class RefusedWrite extends Error {
+  readonly result: string | undefined;
+
+  constructor(result: string | undefined) {
+    super("The recovery anchor refused a write");
+    this.result = result;
+  }
+}
+
 const refusals = [
   "stale-fence",
   "checkpoint-mismatch",
   "unknown-head",
   "payload-missing",
   "payload-digest-mismatch",
+  "evidence-purged",
   "unsupported-version",
   "duplicate-operation",
   "invalid-input",
@@ -94,6 +113,23 @@ function pinTransport(parsed: URL, options: PostgresOptions) {
   return verifyServer;
 }
 
+/** What an entry counts for against the tail limit, as `fetchTailPage` adds it
+ * up. */
+function entryBytes({
+  opId,
+  retryKey,
+  decidedTransition,
+  payload,
+}: AppendRecoveryEntry): number {
+  return (
+    payload.byteLength +
+    Buffer.byteLength(opId) +
+    Buffer.byteLength(retryKey ?? "") +
+    Buffer.byteLength(decidedTransition) +
+    256
+  );
+}
+
 function recoveryLimits(options: PostgresOptions) {
   const timeoutMs = options.timeoutMs ?? 5_000;
   if (
@@ -110,7 +146,10 @@ function recoveryLimits(options: PostgresOptions) {
   return { timeoutMs, maxTailBytes };
 }
 
-function open(url: string | URL, options: PostgresOptions) {
+export function parseRecoveryConnection(
+  url: string | URL,
+  options: PostgresOptions = {},
+) {
   const parsed = anchorUrl(url);
   const verifyServer = pinTransport(parsed, options);
   const username = decodeURIComponent(parsed.username);
@@ -121,9 +160,15 @@ function open(url: string | URL, options: PostgresOptions) {
       "The recovery anchor URL must name its database and login role",
     );
   }
+  return { parsed, verifyServer, username, password, database };
+}
+
+function open(url: string | URL, options: PostgresOptions) {
+  const { parsed, verifyServer, username, password, database } =
+    parseRecoveryConnection(url, options);
   const { timeoutMs, maxTailBytes } = recoveryLimits(options);
   const connect = () =>
-    new SQL(parsed, {
+    new Bun.SQL(parsed, {
       username,
       password: () => password,
       database,
@@ -151,19 +196,31 @@ function open(url: string | URL, options: PostgresOptions) {
   }
 
   async function bounded<T>(
-    work: (signal: AbortSignal, connection: SQL) => Promise<RecoveryResult<T>>,
+    work: (
+      signal: AbortSignal,
+      connection: SQL,
+      /** Starts the limit again: a long read is bounded page by page. */
+      nextPage: () => void,
+    ) => Promise<RecoveryResult<T>>,
   ): Promise<RecoveryResult<T>> {
     if (closed) return failure("unavailable");
     const deadline = new AbortController();
     const limit = Promise.withResolvers<RecoveryResult<T>>();
     let connection: Bun.ReservedSQL | undefined;
     let backend: { pid: number; started: string } | undefined;
-    const timer = setTimeout(() => {
-      deadline.abort();
-      limit.resolve(failure("unavailable"));
-      diagnose("deadline");
-      if (connection) void disconnect(connection, backend);
-    }, timeoutMs);
+    const arm = () =>
+      setTimeout(() => {
+        deadline.abort();
+        limit.resolve(failure("unavailable"));
+        diagnose("deadline");
+        if (connection) void disconnect(connection, backend);
+      }, timeoutMs);
+    let timer = arm();
+    const nextPage = () => {
+      if (deadline.signal.aborted) return;
+      clearTimeout(timer);
+      timer = arm();
+    };
     const operation = async () => {
       try {
         connection = await db.reserve({ signal: deadline.signal });
@@ -176,7 +233,7 @@ function open(url: string | URL, options: PostgresOptions) {
           WHERE pid = pg_backend_pid()
         `;
         if (!backend || deadline.signal.aborted) return failure("unavailable");
-        return await work(deadline.signal, connection);
+        return await work(deadline.signal, connection, nextPage);
       } catch (error) {
         diagnose("database-error", error);
         return failure("unavailable");
@@ -220,20 +277,33 @@ function open(url: string | URL, options: PostgresOptions) {
     }
   }
 
-  const write = (
+  /** Commits only what every routine in `run` accepted. A refusal rolls back. */
+  async function write(
     connection: SQL,
     deadline: AbortSignal,
     run: (query: Bun.TransactionSQL) => Promise<string | undefined>,
-  ) =>
-    connection.begin("isolation level read committed", async (query) => {
-      if (deadline.aborted) return undefined;
-      await query`SET LOCAL synchronous_commit TO 'on'`;
-      // A server-side timeout during synchronous COMMIT can acknowledge a local-only commit.
-      await query`SET LOCAL statement_timeout TO '0'`;
-      await query`SELECT set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`;
-      if (deadline.aborted) return undefined;
-      return run(query);
-    });
+  ) {
+    try {
+      return await connection.begin(
+        "isolation level read committed",
+        async (query) => {
+          if (deadline.aborted) return undefined;
+          await query`SET LOCAL synchronous_commit TO 'on'`;
+          // A server-side timeout during synchronous COMMIT can acknowledge a local-only commit.
+          await query`SET LOCAL statement_timeout TO '0'`;
+          await query`SELECT set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`;
+          if (deadline.aborted) return undefined;
+          const result = await run(query);
+          if (result !== "ok" && !validDigest(result ?? ""))
+            throw new RefusedWrite(result);
+          return result;
+        },
+      );
+    } catch (error) {
+      if (error instanceof RefusedWrite) return error.result;
+      throw error;
+    }
+  }
 
   return {
     bounded,
@@ -298,9 +368,13 @@ async function* tailRows(
   deadline: AbortSignal,
   request: ReadRecoveryTail,
   maxTailBytes: number,
+  nextPage: () => void,
 ) {
-  let cursor: number | null = null;
+  // Start at the checkpoint's own entry, which the verifier checks.
+  let cursor: number | null =
+    request.localHead.seq > 0 ? request.localHead.seq - 1 : null;
   while (!deadline.aborted) {
+    nextPage();
     const rows = await fetchTailPage(query, request, cursor, maxTailBytes);
     if (rows.length === 0) return;
     for (const row of rows) {
@@ -316,16 +390,34 @@ async function readVerifiedTail(
   request: ReadRecoveryTail,
   head: RecoveryCheckpoint,
   maxTailBytes: number,
+  nextPage: () => void,
 ) {
-  const verifier = tailVerifier(request, head);
+  // The entries up to the checkpoint are verified inside PostgreSQL, and those
+  // from the checkpoint on, which replay needs, as they arrive.
+  const retained = await verifyRetainedChain(
+    query,
+    deadline,
+    request,
+    nextPage,
+  );
+  if (!retained.ok) return retained;
+  const verifier = tailVerifier(request, head, true);
   let tailBytes = 0;
-  for await (const row of tailRows(query, deadline, request, maxTailBytes)) {
+  for await (const row of tailRows(
+    query,
+    deadline,
+    request,
+    maxTailBytes,
+    nextPage,
+  )) {
     const size = Number(row.size);
-    if (size > maxTailBytes) return failure("tail-limit-exceeded");
+    if (size > maxTailBytes)
+      return failure("tail-limit-exceeded", Number(row.seq));
     const checked = verifier.add(row);
     if (!checked.ok) return checked;
     if (checked.value.seq > request.localHead.seq) tailBytes += size;
-    if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded");
+    if (tailBytes > maxTailBytes)
+      return failure("tail-limit-exceeded", checked.value.seq);
   }
   return deadline.aborted ? failure("unavailable") : verifier.finish();
 }
@@ -333,8 +425,23 @@ async function readVerifiedTail(
 export function openPostgresRecoveryLog(
   url: string | URL,
   options: PostgresOptions = {},
-): RecoveryLogPort & Connection {
+): HostedRecoveryLog & Connection {
   const { bounded, write, close, maxTailBytes } = open(url, options);
+  const fencedRead = <T>(
+    expected: RecoveryFence,
+    read: (query: Bun.TransactionSQL) => Promise<RecoveryResult<T>>,
+  ) =>
+    bounded((deadline, db) =>
+      db.begin("isolation level repeatable read read only", async (query) => {
+        if (!validFence(expected)) return failure("invalid-input");
+        if (deadline.aborted) return failure("unavailable");
+        const active = await coordinator(query, expected.instanceId);
+        if (!active.ok) return active;
+        if (!matchesFence(active.value, expected))
+          return failure("stale-fence");
+        return read(query);
+      }),
+    );
   return {
     close,
     async append(input) {
@@ -342,8 +449,20 @@ export function openPostgresRecoveryLog(
       if (request.payload instanceof Uint8Array) {
         request.payload = new Uint8Array(request.payload);
       }
+      if (request.evidence && request.evidence.bytes instanceof Uint8Array) {
+        request.evidence = {
+          ...request.evidence,
+          bytes: new Uint8Array(request.evidence.bytes),
+        };
+      }
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
+      // An entry that no recovery can read back must never be written.
+      if (
+        entryBytes(request) > maxTailBytes ||
+        (request.evidence?.bytes.byteLength ?? 0) > maxTailBytes
+      )
+        return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
         const {
           instanceId,
@@ -358,6 +477,7 @@ export function openPostgresRecoveryLog(
           payloadDigest,
           payload,
           decidedTransition,
+          evidence,
         } = request;
 
         const stored = await write(db, deadline, async (query) => {
@@ -371,7 +491,19 @@ export function openPostgresRecoveryLog(
         });
         if (stored !== "ok" || deadline.aborted) return refusal(stored);
 
+        // Evidence commits with the entry that names it or not at all. Stored
+        // alone, no purge could reach it.
         const digest = await write(db, deadline, async (query) => {
+          if (evidence) {
+            const [checked] = await query<{ result: string }[]>`
+              SELECT public.recovery_store_evidence(
+                ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
+                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
+              ) AS result
+            `;
+            if (checked?.result !== "ok") return checked?.result;
+            if (deadline.aborted) return undefined;
+          }
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_append(
               ${instanceId}, ${partition}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
@@ -389,7 +521,7 @@ export function openPostgresRecoveryLog(
     async readTail(input) {
       const request = { ...input, localHead: { ...input.localHead } };
       if (!validTail(request)) return failure("invalid-input");
-      return bounded((deadline, db) => {
+      return bounded((deadline, db, nextPage) => {
         return db.begin(
           "isolation level repeatable read read only",
           async (query) => {
@@ -406,16 +538,136 @@ export function openPostgresRecoveryLog(
             const head = decodeHead(row);
             if (!row) return failure("unknown-head");
             if (!head) return failure("invalid-anchor-evidence");
-            if (request.localHead.seq > head.seq) return failure("local-ahead");
+            if (request.localHead.seq > head.seq)
+              return failure("local-ahead", request.localHead.seq);
             return readVerifiedTail(
               query,
               deadline,
               request,
               head,
               maxTailBytes,
+              nextPage,
             );
           },
         );
+      });
+    },
+    async readPartitions(input) {
+      const expected = { ...input };
+      return fencedRead(expected, async (query) => {
+        const rows = await query<{ p: string }[]>`
+          SELECT p FROM public.anchor_head WHERE instance_id=${expected.instanceId} ORDER BY p COLLATE "C"
+        `;
+        return rows.every(({ p }) => validText(p))
+          ? success(rows.map(({ p }) => p))
+          : failure("invalid-anchor-evidence");
+      });
+    },
+    async addPartition(input, partition) {
+      const expected = { ...input };
+      if (!validFence(expected) || !addedPartitionKind(partition))
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_add_partition(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${partition}
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
+      });
+    },
+    async recordRun(input, stoppedCommits) {
+      const expected = { ...input };
+      if (
+        !validFence(expected) ||
+        (stoppedCommits !== null &&
+          (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0))
+      )
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_record_run(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${stoppedCommits}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
+      });
+    },
+    async withCurrentFence(input, emit) {
+      const expected = { ...input };
+      if (!validFence(expected)) return failure("invalid-input");
+      return bounded((deadline, db) =>
+        db.begin(async (query) => {
+          const [row] = await query<{ result: string }[]>`
+          SELECT public.recovery_hold_fence(
+            ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint
+          ) AS result
+        `;
+          if (deadline.aborted) return failure("unavailable");
+          return row?.result === "ok"
+            ? synchronousValue(emit)
+            : refusal(row?.result);
+        }),
+      );
+    },
+    async readEvidence(input, evidenceKey) {
+      const expected = { ...input };
+      const key = { ...evidenceKey };
+      if (!validEvidenceKey(key)) return failure("invalid-input");
+      return fencedRead(expected, async (query) => {
+        const [row] = await query<{ digest: string; bytes: Uint8Array }[]>`
+          SELECT e.digest,e.bytes FROM public.recovery_evidence AS e
+          WHERE e.instance_id=${expected.instanceId} AND e.object_id=${key.objectId} AND e.revision=${key.revision}::bigint
+            AND NOT EXISTS (SELECT 1 FROM public.purge_marker AS m WHERE m.instance_id=e.instance_id
+              AND m.object_id=e.object_id AND m.through_rev>=e.revision)
+        `;
+        if (!row) return success(undefined);
+        return digestBytes(row.bytes) === row.digest
+          ? success({ ...key, ...row })
+          : failure("payload-digest-mismatch");
+      });
+    },
+    async readPurgeMarkers(input) {
+      const expected = { ...input };
+      return fencedRead(expected, async (query) => {
+        const rows = await query<{ object_id: string; through_rev: bigint }[]>`
+          SELECT object_id,through_rev FROM public.purge_marker WHERE instance_id=${expected.instanceId} ORDER BY object_id COLLATE "C"
+        `;
+        const markers: RecoveryPurgeMarker[] = rows.map(
+          ({ object_id, through_rev }) => ({
+            objectId: object_id,
+            throughRevision: Number(through_rev),
+          }),
+        );
+        return markers.every(validPurgeMarker)
+          ? success(markers)
+          : failure("invalid-anchor-evidence");
+      });
+    },
+    async purgeEvidence(input, marker) {
+      const expected = { ...input };
+      const purge = { ...marker };
+      if (!validFence(expected) || !validPurgeMarker(purge))
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_purge_evidence(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${purge.objectId}, ${purge.throughRevision}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
   };
@@ -432,6 +684,25 @@ export function openPostgresRecoveryCoordinator(
       return bounded(async (_deadline, db) => {
         if (!validText(instanceId)) return failure("invalid-input");
         return coordinator(db, instanceId);
+      });
+    },
+    async readRun(instanceId) {
+      return bounded(async (_deadline, db) => {
+        if (!validText(instanceId)) return failure("invalid-input");
+        const active = await coordinator(db, instanceId);
+        if (!active.ok) return active;
+        const [row] = await db<
+          { coordinator_fence_token: bigint; stopped_commits: bigint | null }[]
+        >`
+          SELECT coordinator_fence_token, stopped_commits FROM public.recovery_run WHERE instance_id = ${instanceId}
+        `;
+        return success(
+          row && {
+            coordinatorFenceToken: Number(row.coordinator_fence_token),
+            stoppedCommits:
+              row.stopped_commits === null ? null : Number(row.stopped_commits),
+          },
+        );
       });
     },
     async advanceFence(input, reason) {

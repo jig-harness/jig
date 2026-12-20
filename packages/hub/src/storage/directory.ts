@@ -7,8 +7,12 @@ import {
   orderedPartitions,
   type Mutate,
   type Queries,
+  readHead,
+  readQuery,
   refuse,
   safeInteger,
+  storedIdentifier,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import { parseStoredJson, canonicalJson } from "./records.ts";
@@ -108,9 +112,9 @@ function validatePropagation(input: GrantPropagation) {
 
 function accessSnapshot(access: Access): string {
   return canonicalJson({
-    revision: safeInteger(access.grant_rev, "grant revision", 1),
+    revision: storedInteger(access.grant_rev, "grant revision", 1),
     incarnation: access.incarnation,
-    expiresAtMs: safeInteger(access.expires_ms, "grant expiry"),
+    expiresAtMs: storedInteger(access.expires_ms, "grant expiry"),
     scopeDigest: access.scope_digest,
     scopeBody: access.scope_body,
     enabled: access.enabled === 1n,
@@ -145,7 +149,116 @@ function decodePropagation(changeBody: string) {
   );
 }
 
-export function directoryOperations(db: Queries, mutate: Mutate) {
+function confirmPropagation(
+  tx: Queries,
+  input: GrantPropagation,
+  confirmedAtMs: number,
+) {
+  const { subject, revision, destination } = input;
+  const obligation = propagation(tx, input);
+  if (!obligation) return refuse("grant-unavailable");
+  if (obligation.confirmed_ms !== null) return unchanged;
+  const local = readAccess(tx, destination, subject);
+  if (local?.grant_rev !== BigInt(revision)) return refuse("grant-unavailable");
+  const { enabled, snapshot } = decodePropagation(obligation.change_body);
+  const expected = enabled ? 1n : 0n;
+  if (local.enabled !== expected) return refuse("grant-unavailable");
+  if (snapshot === undefined) {
+    const grant = readAccess(tx, "directory", subject);
+    if (!grant || !sameAccess(local, { ...grant, enabled: expected }))
+      return refuse("grant-unavailable");
+  } else if (snapshot !== accessSnapshot(local)) {
+    return refuse("grant-unavailable");
+  }
+  tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
+    WHERE p='directory' AND subject=${subject} AND destination=${destination}
+      AND revision<=${revision} AND confirmed_ms IS NULL`);
+  return changed;
+}
+
+/** Every partition this or the prior revision reaches. */
+function affectedPartitions(
+  tx: Queries,
+  subject: string,
+  prior: Access | undefined,
+  destinations: readonly string[],
+) {
+  const old = prior
+    ? tx.all<{
+        destination: string;
+      }>(sql`SELECT destination FROM propagation
+          WHERE p='directory' AND subject=${subject} AND revision=${prior.grant_rev}`)
+    : [];
+  return orderedPartitions([
+    ...destinations,
+    ...old.map((row) => storedIdentifier(row.destination)),
+  ]);
+}
+
+/** Check a grant and return the decision that records it with one propagation
+ * obligation for every partition this or the prior revision reaches. */
+export function directoryGrant(input: DirectoryGrant) {
+  const subject = identifier(input.subject);
+  const actor = identifier(input.actor);
+  safeInteger(input.recordedAtMs, "grant recorded time");
+  const destinations = orderedPartitions(input.destinations);
+  if (destinations.includes("directory"))
+    throw new HubStorageError(
+      "invalid-input",
+      "directory cannot propagate to itself",
+    );
+  const access = desiredAccess(input, destinations);
+  function decide(tx: Queries) {
+    const prior = readAccess(tx, "directory", subject);
+    if (prior && prior.grant_rev >= access.grant_rev)
+      return sameAccess(prior, access)
+        ? unchanged
+        : refuse("revision-conflict");
+    const affected = affectedPartitions(tx, subject, prior, destinations);
+    setAccess(tx, "directory", subject, access);
+    for (const p of affected) {
+      const enabled = input.enabled && destinations.includes(p);
+      const body = canonicalJson({
+        version: 2,
+        enabled,
+        snapshot: accessSnapshot({ ...access, enabled: enabled ? 1n : 0n }),
+      });
+      tx.run(sql`INSERT INTO propagation(p,subject,revision,destination,change_body)
+            VALUES ('directory',${subject},${input.revision},${p},${body})`);
+    }
+    const body = canonicalJson({
+      version: 1,
+      actor,
+      action: "grant",
+      target: subject,
+      decision: input.enabled ? "enabled" : "disabled",
+      recordedAtMs: input.recordedAtMs,
+      revision: input.revision,
+    });
+    tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+          VALUES ('directory','audit',${subject},${input.revision},'grant',${input.recordedAtMs},${body})`);
+    return changed;
+  }
+  return { destinations, decide };
+}
+
+/** An owner lease under a superseded revision admits nothing. Release it, so
+ * another host waits only for the drain margin. */
+function releaseOwnerLeases(
+  tx: Queries,
+  subject: string,
+  revision: number,
+  nowMs: number,
+) {
+  tx.run(sql`UPDATE owner_lease SET released_ms=min(expires_ms,${nowMs})
+    WHERE p='work' AND host_id=${subject} AND grant_rev<${revision} AND released_ms IS NULL`);
+}
+
+export function directoryOperations<Result>(
+  db: Queries,
+  mutate: Mutate<Result>,
+  now: () => number = Date.now,
+) {
   return {
     /** Latest unconfirmed propagation for each subject of one destination. */
     pendingDirectoryGrants(destination: string): GrantPropagation[] {
@@ -155,91 +268,68 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
           "invalid-input",
           "directory cannot propagate to itself",
         );
-      return db
-        .all<{ subject: string; revision: bigint; destination: string }>(
-          sql`SELECT propagation.subject,propagation.revision,propagation.destination
-          FROM propagation
-          WHERE propagation.p='directory' AND propagation.destination=${d}
-            AND propagation.confirmed_ms IS NULL
-            AND propagation.revision=(
-              SELECT max(latest.revision) FROM propagation AS latest
-              WHERE latest.p='directory' AND latest.subject=propagation.subject
-                AND latest.destination=propagation.destination)
-          ORDER BY propagation.subject COLLATE BINARY`,
-        )
-        .map((row) => ({
-          subject: identifier(row.subject),
-          revision: safeInteger(row.revision, "grant propagation revision", 1),
-          destination: identifier(row.destination),
-        }));
+      return readQuery(() =>
+        db
+          .all<{ subject: string; revision: bigint; destination: string }>(
+            sql`SELECT propagation.subject,propagation.revision,propagation.destination
+            FROM propagation
+            WHERE propagation.p='directory' AND propagation.destination=${d}
+              AND propagation.confirmed_ms IS NULL
+              AND propagation.revision=(
+                SELECT max(latest.revision) FROM propagation AS latest
+                WHERE latest.p='directory' AND latest.subject=propagation.subject
+                  AND latest.destination=propagation.destination)
+            ORDER BY propagation.subject COLLATE BINARY`,
+          )
+          .map((row) => ({
+            subject: storedIdentifier(row.subject),
+            revision: storedInteger(
+              row.revision,
+              "grant propagation revision",
+              1,
+            ),
+            destination: storedIdentifier(row.destination),
+          })),
+      );
+    },
+
+    /** The current revision of every subject some partition has not confirmed. */
+    unconfirmedDirectoryGrants(): { subject: string; revision: number }[] {
+      return readQuery(() =>
+        db
+          .all<{ subject: string; revision: bigint }>(
+            sql`SELECT DISTINCT propagation.subject,propagation.revision
+            FROM propagation JOIN access_revision AS access
+              ON access.p='directory' AND access.subject=propagation.subject
+                AND access.grant_rev=propagation.revision
+            WHERE propagation.p='directory' AND propagation.confirmed_ms IS NULL
+            ORDER BY propagation.subject COLLATE BINARY`,
+          )
+          .map((row) => ({
+            subject: storedIdentifier(row.subject),
+            revision: storedInteger(row.revision, "grant revision", 1),
+          })),
+      );
     },
 
     /** Destinations that have not confirmed a grant revision yet. */
     outstandingDirectoryGrants(subject: string, revision: number): string[] {
       const s = identifier(subject);
       const r = safeInteger(revision, "grant propagation revision", 1);
-      return db
-        .all<{ destination: string }>(
-          sql`SELECT destination FROM propagation
-          WHERE p='directory' AND subject=${s} AND revision=${r}
-            AND confirmed_ms IS NULL
-          ORDER BY destination COLLATE BINARY`,
-        )
-        .map((row) => identifier(row.destination));
+      return readQuery(() =>
+        db
+          .all<{ destination: string }>(
+            sql`SELECT destination FROM propagation
+            WHERE p='directory' AND subject=${s} AND revision=${r}
+              AND confirmed_ms IS NULL
+            ORDER BY destination COLLATE BINARY`,
+          )
+          .map((row) => storedIdentifier(row.destination)),
+      );
     },
     recordDirectoryGrant(input: DirectoryGrant) {
-      const subject = identifier(input.subject);
-      const actor = identifier(input.actor);
-      safeInteger(input.recordedAtMs, "grant recorded time");
-      const destinations = orderedPartitions(input.destinations);
-      if (destinations.includes("directory"))
-        throw new HubStorageError(
-          "invalid-input",
-          "directory cannot propagate to itself",
-        );
-      const access = desiredAccess(input, destinations);
-      return mutate("directory", destinations, (tx) => {
-        const prior = readAccess(tx, "directory", subject);
-        if (prior && prior.grant_rev === access.grant_rev)
-          return sameAccess(prior, access)
-            ? unchanged
-            : refuse("revision-conflict");
-        if (prior && prior.grant_rev > access.grant_rev)
-          return refuse("revision-conflict");
-        const old = prior
-          ? tx.all<{
-              destination: string;
-            }>(sql`SELECT destination FROM propagation
-          WHERE p='directory' AND subject=${subject} AND revision=${prior.grant_rev}`)
-          : [];
-        const affected = orderedPartitions([
-          ...destinations,
-          ...old.map((row) => row.destination),
-        ]);
-        setAccess(tx, "directory", subject, access);
-        for (const p of affected) {
-          const enabled = input.enabled && destinations.includes(p);
-          const body = canonicalJson({
-            version: 2,
-            enabled,
-            snapshot: accessSnapshot({ ...access, enabled: enabled ? 1n : 0n }),
-          });
-          tx.run(sql`INSERT INTO propagation(p,subject,revision,destination,change_body)
-            VALUES ('directory',${subject},${input.revision},${p},${body})`);
-        }
-        const body = canonicalJson({
-          version: 1,
-          actor,
-          action: "grant",
-          target: subject,
-          decision: input.enabled ? "enabled" : "disabled",
-          recordedAtMs: input.recordedAtMs,
-          revision: input.revision,
-        });
-        tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
-          VALUES ('directory','audit',${subject},${input.revision},'grant',${input.recordedAtMs},${body})`);
-        return changed;
-      });
+      const decision = directoryGrant(input);
+      return mutate("directory", decision.destinations, decision.decide);
     },
 
     applyDirectoryGrant(input: GrantPropagation) {
@@ -263,6 +353,13 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
             ? unchanged
             : refuse("revision-conflict");
         setAccess(tx, destination, subject, next);
+        if (destination === "work")
+          releaseOwnerLeases(
+            tx,
+            subject,
+            revision,
+            safeInteger(now(), "Hub clock"),
+          );
         return changed;
       });
     },
@@ -270,28 +367,39 @@ export function directoryOperations(db: Queries, mutate: Mutate) {
     confirmDirectoryGrant(input: GrantPropagation, confirmedAtMs: number) {
       validatePropagation(input);
       safeInteger(confirmedAtMs, "grant confirmation time");
-      const { subject, revision, destination } = input;
-      return mutate("directory", [destination], (tx) => {
-        const obligation = propagation(tx, input);
-        if (!obligation) return refuse("grant-unavailable");
-        if (obligation.confirmed_ms !== null) return unchanged;
-        const local = readAccess(tx, destination, subject);
-        if (local?.grant_rev !== BigInt(revision))
+      const { destination } = input;
+      return mutate("directory", [destination], (tx) =>
+        confirmPropagation(tx, input, confirmedAtMs),
+      );
+    },
+
+    /** Confirm a directory change only after all of its destinations applied it. */
+    confirmDirectoryChange(
+      subject: string,
+      revision: number,
+      confirmedAtMs: number,
+    ) {
+      identifier(subject);
+      safeInteger(revision, "grant confirmation revision", 1);
+      safeInteger(confirmedAtMs, "grant confirmation time");
+      return mutate("directory", [], (tx) => {
+        if (
+          readAccess(tx, "directory", subject)?.grant_rev !== BigInt(revision)
+        )
           return refuse("grant-unavailable");
-        const { enabled, snapshot } = decodePropagation(obligation.change_body);
-        const expected = enabled ? 1n : 0n;
-        if (local.enabled !== expected) return refuse("grant-unavailable");
-        if (snapshot === undefined) {
-          const grant = readAccess(tx, "directory", subject);
-          if (!grant || !sameAccess(local, { ...grant, enabled: expected }))
-            return refuse("grant-unavailable");
-        } else if (snapshot !== accessSnapshot(local)) {
-          return refuse("grant-unavailable");
+        const destinations = tx.all<{ destination: string }>(sql`
+          SELECT destination FROM propagation WHERE p='directory' AND subject=${subject} AND revision=${revision}
+            AND confirmed_ms IS NULL ORDER BY destination COLLATE BINARY`);
+        for (const { destination } of destinations) {
+          if (!readHead(tx, destination)) return refuse("missing-partition");
+          const applied = confirmPropagation(
+            tx,
+            { subject, revision, destination },
+            confirmedAtMs,
+          );
+          if (!applied.ok) return applied;
         }
-        tx.run(sql`UPDATE propagation SET confirmed_ms=${confirmedAtMs}
-          WHERE p='directory' AND subject=${subject} AND destination=${destination}
-            AND revision<=${revision} AND confirmed_ms IS NULL`);
-        return changed;
+        return destinations.length ? changed : unchanged;
       });
     },
   };

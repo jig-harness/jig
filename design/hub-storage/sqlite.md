@@ -18,15 +18,17 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | User version | Schema | Next step |
 | --- | --- | --- |
 | 1 | [Authority](authority.sql) | Add [inventory](inventory.sql) without rewriting existing records |
-| 2 | Authority and inventory | Validate and reopen |
+| 2 | Authority and inventory | Add the [recovery state](recovery.sql) tables |
+| 3 | Authority, inventory and recovery state | Add the [origin](origin.sql) table, which counts the commits of a run |
+| 4 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
 Each version step is preserved under [migrations](../../packages/hub/src/storage/migrations): a future
 upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
-([authority](authority.sql) and [inventory](inventory.sql)) match the
-freshly migrated schema.
+([authority](authority.sql), [inventory](inventory.sql),
+[recovery state](recovery.sql) and [origin](origin.sql)) match the freshly migrated schema.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
@@ -35,6 +37,31 @@ remove the unique message index, admit a duplicate, detect it and reject
 the altered schema. The [adapter tests](../../tools/design/hub-storage-adapter.test.ts)
 also race independent writers against a provisioned database and force
 a rollback after the decision has written its state and refresh records.
+The [recovery tests](../../tools/design/hub-storage-recovery.test.ts) exercise
+the serialized append and commit path with a separate durable anchor and
+verify the restored records and signatures. The [admission tests](../../tools/design/hub-storage-admission.test.ts)
+cover decisions that wait for each other, a restarted host and burn proofs
+that are forged, too long or overtaken twice.
+
+## Adapter failure classes
+
+The adapter's mutating operations return a typed `Decision` (with
+`{ ok: false, code: "busy" }` for `SQLITE_BUSY` and `SQLITE_LOCKED`
+contention, carrying the original caught error as a non-enumerable
+`cause`, which may be a wrapper around the native SQLite error). Its read
+operations return their result directly: a partition head, arrays or an
+optional source position. Once a decision may have reached the
+recovery log, a failure pauses the coordinator and returns
+`recovery-paused`. Any other failure throws `HubStorageError` with one
+of these closed codes; when it wraps a driver error the native error is
+`cause`, while caller validation and invalid stored records may have no
+`cause`:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid-input` | Caller arguments outside the storage contract. |
+| `invalid-database` | Failed startup verification, corrupt or invalid stored records (including a stored work offer whose input partition is not a `repo:` or `tracker:` source partition), or SQLite database corruption (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). |
+| `storage-error` | Any other SQLite or driver failure (constraint violation, trigger abort, I/O error, read-only database, full disk, closed connection, or contention on a read method that does not return a `Decision`). |
 
 ## From an operation to its SQL check
 

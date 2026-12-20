@@ -30,7 +30,10 @@ export const REFERENCE = "plugin/CONFIGURATION.md";
 export const GRADER = "An Example Person";
 
 /** The modules the map of settings probes. */
-const PROBED = ["plugin/gc/config.ts", "plugin/gc/job-spec.ts"];
+const PROBED = [
+  "packages/harness/src/gc/config.ts",
+  "packages/harness/src/gc/job-spec.ts",
+];
 
 const ENTRIES = {
   receipts: "`false`; whether old receipts are collected",

@@ -72,6 +72,7 @@ export function usage(): void {
   deadline-retries [PR] --set bump|clear
   transport-retries [PR] --set bump|clear
   grant-rounds [PR] --set N [--reset-attempts]
+  set-targeted-checks [PR] --set on|off   record or withdraw the drive's opt-in to the targeted local checks
   handoff      [PR]                 (re)write the handoff file, and the ledger under a driver
   seed-ledger  [PR]                 lay a newer ledger over this state (its body on stdin)
   admit        [PR]                 exit 0 if this tree may act on this PR, 13 if

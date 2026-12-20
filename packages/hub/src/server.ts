@@ -1,13 +1,18 @@
 import { createServer } from "node:http";
+import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
+import { quarantineSource } from "./server/quarantine.ts";
+import { takeOver } from "./server/takeover.ts";
+import { relayFrame } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
 import { requestFailure, RequestRefusal } from "./server/refusal.ts";
 import {
   frameRefusal,
+  guardHostFrame,
   frameReply,
   type ReplyCorrelation,
   type ReplyFrame,
@@ -35,6 +40,14 @@ import type {
 import { readHeaders } from "./server/wire.ts";
 
 export type { Failure, Outcome } from "./server/outcome.ts";
+export {
+  createSourceIntakeHandlers,
+  type IntegrationIdentity,
+  type IntegrationIntakeGrant,
+  type IntegrationSourceBinding,
+  type SourceIntakeOptions,
+} from "./server/intake.ts";
+export { HUB_SCHEMA_VERSION } from "./storage/version.ts";
 export type {
   HostCredential,
   HostNonce,
@@ -85,11 +98,11 @@ function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
   socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
 }
 
-function refusedProtocol(
+async function refusedProtocol(
   context: DispatchContext,
   listener: HubListener,
   request?: IncomingMessage,
-): ReplyFrame {
+): Promise<ReplyFrame> {
   const correlation: ReplyCorrelation = {};
   if (request?.method) correlation.method = request.method;
   if (request && listener === "host") {
@@ -98,20 +111,26 @@ function refusedProtocol(
       if (nonce !== undefined) correlation.nonce = nonce;
     } catch (error) {
       if (!(error instanceof RequestRefusal)) {
-        return frameRefusal(
-          context,
-          listener,
-          correlation,
-          requestFailure("internal-defect", undefined, error),
+        return guardHostFrame(context, listener, correlation, (sign) =>
+          frameRefusal(
+            context,
+            listener,
+            correlation,
+            requestFailure("internal-defect", undefined, error),
+            sign,
+          ),
         );
       }
     }
   }
-  return frameRefusal(
-    context,
-    listener,
-    correlation,
-    requestFailure("invalid-request"),
+  return guardHostFrame(context, listener, correlation, (sign) =>
+    frameRefusal(
+      context,
+      listener,
+      correlation,
+      requestFailure("invalid-request"),
+      sign,
+    ),
   );
 }
 
@@ -123,22 +142,48 @@ async function requestFrame(
 ): Promise<ReplyFrame> {
   const outcome = await dispatch(context, listener, request, correlation);
   if (!outcome.ok)
-    return frameRefusal(context, listener, correlation, outcome.failure);
+    return guardHostFrame(context, listener, correlation, (sign) =>
+      frameRefusal(context, listener, correlation, outcome.failure, sign),
+    );
   try {
-    return frameReply(context, listener, correlation, outcome.value);
-  } catch (cause) {
-    return frameRefusal(
+    return await guardHostFrame(
       context,
       listener,
       correlation,
-      requestFailure("internal-defect", undefined, cause),
+      (sign) => frameReply(context, listener, correlation, outcome.value, sign),
+      outcome.value,
+    );
+  } catch (cause) {
+    return guardHostFrame(context, listener, correlation, (sign) =>
+      frameRefusal(
+        context,
+        listener,
+        correlation,
+        requestFailure("internal-defect", undefined, cause),
+        sign,
+      ),
     );
   }
+}
+
+// Relay lives on the viewer origin, so nothing that origin answers, an error
+// included, may be framed by another page.
+function unframed(
+  listener: HubListener,
+  relay: HubOptions["relay"],
+  frame: ReplyFrame,
+): ReplyFrame {
+  if (!relay || (listener !== "feed" && listener !== "auth")) return frame;
+  if (frame.headers.has("content-security-policy")) return frame;
+  const headers = new Headers(frame.headers);
+  headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  return { ...frame, headers };
 }
 
 function listenerServer(
   context: DispatchContext,
   listener: HubListener,
+  relay: HubOptions["relay"],
 ): Server {
   // Bun's Fetch request normalizes the target and coalesces duplicate Host fields.
   // IncomingMessage retains both the wire target and the list of header fields.
@@ -154,13 +199,14 @@ function listenerServer(
       });
       const correlation: ReplyCorrelation = {};
       try {
-        const frame = await requestFrame(
-          context,
-          listener,
-          request,
-          correlation,
+        const frame =
+          (relay && (await relayFrame(context, listener, request, relay))) ??
+          (await requestFrame(context, listener, request, correlation));
+        writeFrame(
+          response,
+          unframed(listener, relay, frame),
+          !request.complete,
         );
-        writeFrame(response, frame, !request.complete);
       } catch (cause) {
         reportDefect(context.onDefect, {
           phase: "request",
@@ -174,16 +220,24 @@ function listenerServer(
   );
   // Handle parser and protocol refusals before Node can emit an unsigned reply.
   server.on("clientError", (_error, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener));
+    void refusedProtocol(context, listener).then(
+      (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
+      () => socket.destroy(),
+    );
   });
-  server.on("connect", (request, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener, request));
-  });
-  server.on("upgrade", (request, socket) => {
-    writeRawFrame(socket, refusedProtocol(context, listener, request));
-  });
+  const refuseTunnel = (request: IncomingMessage, socket: Duplex) => {
+    void refusedProtocol(context, listener, request).then(
+      (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
+      () => socket.destroy(),
+    );
+  };
+  server.on("connect", refuseTunnel);
+  server.on("upgrade", refuseTunnel);
   const expect = (request: IncomingMessage, response: ServerResponse) => {
-    writeFrame(response, refusedProtocol(context, listener, request), true);
+    void refusedProtocol(context, listener, request).then(
+      (frame) => writeFrame(response, unframed(listener, relay, frame), true),
+      () => response.destroy(),
+    );
   };
   server.on("checkContinue", expect);
   server.on("checkExpectation", expect);
@@ -194,13 +248,20 @@ async function bind(
   server: Server,
   listener: HubListener,
   address: HubAddress,
+  reservation?: NetServer,
 ): Promise<Outcome<URL, Failure<"listener-bind-failed">>> {
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   server.once("error", reject);
   try {
-    server.listen({ host: address.hostname, port: address.port }, resolve);
+    if (reservation) {
+      // Take over a socket that has been listening since before the fence moved.
+      takeOver(server, reservation);
+      resolve();
+    } else {
+      server.listen({ host: address.hostname, port: address.port }, resolve);
+    }
     await promise;
-    const bound = server.address();
+    const bound = reservation ? reservation.address() : server.address();
     if (!bound || typeof bound === "string") {
       return failed(
         "listener-bind-failed",
@@ -223,8 +284,11 @@ async function bind(
 async function close(
   server: Server,
   listener: HubListener,
+  drainMs: number,
+  reservation?: NetServer,
 ): Promise<HubStopOutcome> {
   return await new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     function refused(cause: unknown) {
       resolve(
         failed(
@@ -234,8 +298,28 @@ async function close(
         ),
       );
     }
+    function forceClose() {
+      try {
+        server.closeAllConnections();
+      } catch (cause) {
+        refused(cause);
+      }
+    }
     try {
+      if (reservation) {
+        // The Hub's server never listened itself: the reservation accepts, and
+        // ends once every connection it handed over has ended.
+        server.close(() => undefined);
+        reservation.close(() => {
+          clearTimeout(timer);
+          resolve({ ok: true, value: undefined });
+        });
+        if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
+        else forceClose();
+        return;
+      }
       server.close((error) => {
+        clearTimeout(timer);
         if (
           error &&
           (!("code" in error) || error.code !== "ERR_SERVER_NOT_RUNNING")
@@ -245,7 +329,8 @@ async function close(
           resolve({ ok: true, value: undefined });
         }
       });
-      server.closeAllConnections();
+      if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
+      else forceClose();
     } catch (cause) {
       refused(cause);
     }
@@ -291,9 +376,10 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     expectedManifestDigest,
     lanes: createLanes(options.lanes),
     challengeQuota: createChallengeQuota(),
-    quarantineActive: options.startup.recovery.quarantineActive,
-    quarantineEndsAtMs: options.startup.recovery.quarantineEndsAtMs,
+    quarantine: quarantineSource(options, now),
     signer: createHubReplySigner(options.signingKey),
+    authority: options.authority,
+    refusals: { waiting: 0 },
     now,
     accepting,
     onDefect: options.onDefect,
@@ -310,11 +396,23 @@ export async function startHub(
   const servers = new Map<HubListener, Server>();
   const listeners: Partial<Record<HubListener, URL>> = {};
   let stopped: Promise<HubStopOutcome> | undefined;
-  function stop(): Promise<HubStopOutcome> {
+  function stop(drainMs = 0): Promise<HubStopOutcome> {
     accepting = false;
-    stopped ??= Promise.all(
-      Array.from(servers, ([listener, server]) => close(server, listener)),
-    ).then((outcomes): HubStopOutcome => {
+    const reservations = options.reservations ?? {};
+    stopped ??= Promise.all([
+      ...Array.from(servers, ([listener, server]) =>
+        close(server, listener, drainMs, reservations[listener]),
+      ),
+      // A reservation no listener took over still ends with this start.
+      ...Object.entries(reservations)
+        .filter(([listener]) => !servers.has(listener as HubListener))
+        .map(
+          ([, held]) =>
+            new Promise<HubStopOutcome>((done) =>
+              held.close(() => done({ ok: true, value: undefined })),
+            ),
+        ),
+    ]).then((outcomes): HubStopOutcome => {
       const failures = outcomes.flatMap((outcome) =>
         outcome.ok ? [] : [outcome.failure],
       );
@@ -351,9 +449,14 @@ export async function startHub(
   try {
     const { context, addresses } = startupContext(options, () => accepting);
     for (const [listener, address] of addresses) {
-      const server = listenerServer(context, listener);
+      const server = listenerServer(context, listener, options.relay);
       servers.set(listener, server);
-      const bound = await bind(server, listener, address);
+      const bound = await bind(
+        server,
+        listener,
+        address,
+        options.reservations?.[listener],
+      );
       if (!bound.ok) return await rollback(bound.failure);
       listeners[listener] = bound.value;
     }

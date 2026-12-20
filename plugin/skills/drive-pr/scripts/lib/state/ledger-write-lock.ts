@@ -1,6 +1,12 @@
 /** Serialize local ledger payload construction through verified forge publication. */
+import { duringShutdown } from "../../../../../shared/cleanup.ts";
 import { createLock, lockHeartbeatMs } from "./lock.ts";
 
+/**
+ * Run `write` holding PR `pr`'s ledger lock. One that shutdown overtakes
+ * still runs its commands to the end: cut off between two of them it would
+ * hold the lock the driver's own last write needs.
+ */
 export async function withLedgerWriteLock<T>(
   stateDir: string,
   pr: string,
@@ -15,7 +21,7 @@ export async function withLedgerWriteLock<T>(
   await lock.acquire();
   const heartbeat = setInterval(() => lock.touch(), lockHeartbeatMs());
   try {
-    return await write();
+    return await duringShutdown(write);
   } finally {
     clearInterval(heartbeat);
   }

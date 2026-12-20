@@ -105,7 +105,7 @@
       "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
-      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
+      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover, its heartbeat renewed at each ledger beat: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
     },
     {
       "kind": "active",
@@ -118,7 +118,7 @@
       "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
-      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
+      "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover, its heartbeat renewed at each ledger beat: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
     },
     {
       "kind": "active",
@@ -963,6 +963,7 @@
                 },
                 "transportRetries": true,
                 "roundsGranted": true,
+                "targetedChecks": true,
                 "ceilingRaised": true,
                 "firstDrivenAt": true,
                 "wallClockRaisedHours": true,
@@ -1755,7 +1756,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -1894,6 +1897,7 @@
                 },
                 "transportRetries": true,
                 "roundsGranted": true,
+                "targetedChecks": true,
                 "ceilingRaised": true,
                 "firstDrivenAt": true,
                 "wallClockRaisedHours": true,
@@ -2686,7 +2690,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1.7976931348623157e308
-                    }
+                    },
+                    "beatSeconds": true,
+                    "retained": true
                   },
                   "required": ["actor", "clone", "heartbeat", "state"],
                   "additionalProperties": true
@@ -2769,6 +2775,7 @@
             },
             "transportRetries": true,
             "roundsGranted": true,
+            "targetedChecks": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
             "wallClockRaisedHours": true,
@@ -3561,7 +3568,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true
@@ -3640,6 +3649,7 @@
             },
             "transportRetries": true,
             "roundsGranted": true,
+            "targetedChecks": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
             "wallClockRaisedHours": true,
@@ -4432,7 +4442,9 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
-                }
+                },
+                "beatSeconds": true,
+                "retained": true
               },
               "required": ["actor", "clone", "heartbeat", "state"],
               "additionalProperties": true

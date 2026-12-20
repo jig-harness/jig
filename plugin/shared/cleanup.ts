@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** Scoped resources also remain reachable when a signal or process.exit skips scope disposal. */
 type CleanupSignal = "SIGINT" | "SIGTERM" | "SIGHUP" | "SIGBREAK";
 type SignalHandler = (signal: CleanupSignal) => void | Promise<void>;
@@ -10,8 +12,10 @@ interface Registry {
   dispatching: number;
   shutdownRequested: boolean;
 }
-const registryKey = Symbol.for("jig.cleanup.registry");
-const globals = globalThis as typeof globalThis & { [registryKey]?: Registry };
+declare global {
+  /** One registry for every copy of this module in the process. */
+  var __jigCleanupRegistry: Registry | undefined;
+}
 
 function report(error: unknown): void {
   try {
@@ -115,8 +119,8 @@ function createRegistry(): Registry {
   return registry;
 }
 
-const registry = globals[registryKey] ?? createRegistry();
-globals[registryKey] = registry;
+globalThis.__jigCleanupRegistry ??= createRegistry();
+const registry = globalThis.__jigCleanupRegistry;
 
 /** Register once; disposal is idempotent and waits behind active cancellation. */
 export function registerCleanup(cleanup: () => void): Disposable {
@@ -160,8 +164,20 @@ export function beginShutdown(): void {
   registry.shutdownRequested = true;
 }
 
+/** Work a signal handler started on purpose after shutdown began. */
+const lastWork = new AsyncLocalStorage<true>();
+
+/**
+ * Run `work`, a signal handler's own last commands, although shutdown has
+ * begun: everything it awaits may start commands, and nothing else may. The
+ * caller bounds how long it waits.
+ */
+export function duringShutdown<T>(work: () => Promise<T>): Promise<T> {
+  return lastWork.run(true, work);
+}
+
 export function shutdownRequested(): boolean {
-  return registry.shutdownRequested;
+  return registry.shutdownRequested && lastWork.getStore() !== true;
 }
 
 /** Cooperative shutdown follows the same cancellation-before-release order as signals. */

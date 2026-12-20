@@ -235,10 +235,12 @@ function deps(
 function drive(startedMs: number): LiveDrive {
   return {
     pid: 7,
+    worktree: TREE,
     started: new Date(startedMs).toISOString(),
     log: "/state/drive-pr-42.log",
     model: "sonnet",
     permissionMode: "inherited",
+    targetedChecks: null,
     doctor: null,
   };
 }
@@ -474,10 +476,12 @@ describe("liveDriveIn", () => {
     } as never);
     expect(liveDriveIn(listing, "42")).toEqual({
       pid: 3,
+      worktree: null,
       started: "s",
       log: "l",
       model: "opus",
       permissionMode: "bypassPermissions",
+      targetedChecks: null,
       doctor: null,
     });
   });
@@ -489,7 +493,7 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
   for (const [k, v] of Object.entries(process.env))
     if (
       v !== undefined &&
-      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$)/.test(
+      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$)/.test(
         k,
       ) &&
       !["CLAUDECODE", "HERDR_ENV", "CLAUDE_CODE_ENTRYPOINT"].includes(k)

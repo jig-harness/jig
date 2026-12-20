@@ -118,7 +118,8 @@ mapping dropped passes every build and fails here.
 ## Inputs
 
 A bundle, a typecheck and a replay may read their own package's files and
-those of the workspace packages it declares as dependencies (and theirs),
+those of the workspace packages it declares as dependencies (and theirs)
+and the repository folders its `package.json` names in `bundledSources`,
 because the cache key and the input digest hold exactly those. A file inside
 those directories must be one git lists (tracked or untracked, not ignored)
 or one a package's declared `generate` task lists in its `generated/outputs.json`
@@ -141,6 +142,16 @@ closure. The replay reads the metafile of each test entry point, binding
 each replay suite to the file its test file imports. The replay's tests also
 run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
+
+`bundledSources` is the one declared exception to "only its own directory": a
+list of repository folders (the harness lists `plugin/shared` and
+`plugin/skills/drive-pr/scripts`) whose code the package bundles from its single
+source, where the skills load it too. A listed folder must exist, lie outside
+`packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
+which the cache policy check requires. The input digest, the typecheck and the
+replay hold those folders, and a change under one selects the package's
+evidence. A package that does not list a folder may not read it. Nothing in
+`plugin/` may name or import `packages/`.
 
 ## What the check does not cover
 
@@ -185,7 +196,12 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
 `node:process`, whose import would hand out a loader under another name; code
-reads the `process` global), a
+reads the `process` global; `EXTRA_MODULES` names the exceptions with their
+reasons: `@jig/harness` may import `node:child_process`, because it starts the
+agent tools, and `node:async_hooks` and `bun:sqlite`, because its governed
+GitHub transport records each call's caller, budget and cost; and `@jig/hub`
+may import `node:net`, because it holds its listening sockets from before the
+recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
@@ -235,8 +251,16 @@ still denies and records calls to bind a socket.
 | `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
+| `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
+| `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
+| `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
+| `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
+| `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
+| `hub-intake-fixture.ts`, `hub-read-fixture.ts` | Test support: a running Hub that takes webhooks over real storage, and a scripted source for its readers. |
+| `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
+| `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
@@ -247,7 +271,8 @@ Use a disposable local PostgreSQL primary with a running synchronous replica
 and a fresh database named `jig_recovery_test`. The test applies the production
 schema and documented grants, creates the writer and operator roles, and
 temporarily changes the primary's required standby to simulate a loss of
-synchronous replication. Use a disposable cluster because those roles and
+synchronous replication. It then runs the Hub's
+[partition cases](../design/hub-storage-partition-cases.ts) on that log. Use a disposable cluster because those roles and
 the database fixtures stay in place after the test.
 
 Run the suite with a local database owner URL for a login that can create roles
@@ -259,3 +284,104 @@ JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_t
 JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
+
+## Installed Hub walkthrough on PostgreSQL
+
+`hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
+`hub-sources-program.test.ts` sends it signed and forged deliveries, and a
+module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
+and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
+both tests need a primary and a standby (a second server that confirms each
+write before it counts as committed), not one server. They skip when
+`JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
+and runs both, and fails if the URL is empty.
+
+`start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
+prints the owner URL on stdout. It exits 1, with the container logs on stderr,
+unless the standby shows as synchronous within the deadline. The cluster asks
+for no password and is reachable from this machine only. Locally:
+
+```sh
+JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
+  export JIG_HUB_POSTGRES_TEST_URL &&
+  bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
+    ./tools/packages/hub-sources-program.test.ts
+```
+
+Each test clears and provisions the one database, so they cannot run side by
+side.
+
+`recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
+and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
+in databases that it creates and removes. They damage the log below the Hub's
+checkpoint, trigger each pause and start on a log of 400,000 entries, which
+takes about 30 seconds and a gigabyte of memory. Run them after the
+walkthroughs, which refuse a server that holds another database.
+
+The script never removes containers, and the walkthroughs need a fresh pair, so
+remove the pair after each run:
+
+```sh
+docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby
+docker network rm jig-hub-postgres
+```
+
+`HUB_POSTGRES_NAME` (the `jig-hub-postgres` prefix above), `HUB_POSTGRES_PORT`
+(host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
+`HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
+`hub_owner`.
+
+## Source bindings on GitHub
+
+The hub's [GitHub registry adapter](../../packages/hub/src/core/source-bindings/README.md#the-github-registry)
+sends through the [governed transport](../../GLOSSARY.md#governed-transport) in
+`plugin/`, which a package may not import. So the code that joins the two lives
+here, in `source-bindings/`:
+
+| File | Role |
+| --- | --- |
+| `fake-github.ts`, `fake-repository.ts`, `graphql-document.ts` | A fake `fetch` that answers as api.github.com does, for the routes and fields the adapter uses. Any other request is a defect that fails the test. |
+| `github-registry.ts` | Test support: a registry on the fake, and adapters over it as each kind of caller. |
+| `*.test.ts` | The adapter's tests over the real transport and the fake, and the recorder's. |
+| `record-registry-trace.ts`, `registry-trace.ts`, `trace-requests.ts` | The trace recorder. |
+
+The recorder shows on a live repository what the adapter relies on. It creates
+the ruleset when none applies, activates a subject through the real service,
+lets two contenders race for another, updates the branch from a commit it no
+longer holds, tries as an administrator to force the branch back and to delete
+it, and lets administrators bypass the ruleset for a moment. It prints these
+steps before it changes anything, and stops at the first that does not go as
+expected.
+
+It starts as soon as it has printed the steps, without asking, and changes the
+repository on github.com for good, so it refuses a name that does not start with
+`jig-disposable-`. The repository needs a first commit, and GitHub must offer
+rulesets for it: its free plans do so for public repositories only.
+`--branch` names the branch to use, `registry`
+when left out. It may not be the default branch, which GitHub keeps from
+deletion without any ruleset. Should the last step fail to restore the ruleset,
+the command says so, and a person sets it back by hand.
+
+Have your secret store inject `GITHUB_TOKEN` into the recorder's environment.
+Use a token with administration rights limited to the disposable repository.
+Replace the example repository with yours and choose a new output file.
+The recorder overwrites an existing file at the given path.
+
+```sh
+bun tools/packages/source-bindings/record-registry-trace.ts \
+  "example/jig-disposable-registry" --out "live-registry-trace.json"
+```
+
+The trace is a JSON file with each request, its answer's status
+and the fields that matter. The token, the owner's name and ID and the
+repository's IDs are left out, and a trace that still held one would not be
+written. The command exits 0 when every step went as expected, 1 when one did
+not, and 2 when it wrote no trace: the last case can follow changes, and the
+command then says why.
+
+The [live trace](source-bindings/registry-trace.json) shows a first activation
+and a race for another subject. One contender won and the other received
+`409 stale-generation` with the winning binding. GitHub refused an update
+based on a stale commit and an administrator's attempts to force the branch
+back and delete it. The adapter reported no protection while administrators
+could bypass the ruleset and confirmed protection again after restoration.

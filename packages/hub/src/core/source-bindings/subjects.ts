@@ -24,6 +24,23 @@ export type SourceSubject = RepositorySubject | TrackerSubject;
 /** The registry's namespace-level declaration for repositories. */
 export const ORG_DEFAULT_PATH = "org-default.json";
 
+/** The root path where the latest signed registry checkpoint lives. */
+export const CHECKPOINT_PATH = "checkpoint.json";
+
+/** The directories that hold the subjects' records. */
+export const RECORD_DIRECTORIES = ["repos", "trackers"] as const;
+
+/** Whether the registry keeps its own state at `path`, where an adapter accepts nothing but a regular file. */
+export function isRegistryPath(path: string): boolean {
+  return (
+    path === ORG_DEFAULT_PATH ||
+    path === CHECKPOINT_PATH ||
+    RECORD_DIRECTORIES.some(
+      (directory) => path === directory || path.startsWith(`${directory}/`),
+    )
+  );
+}
+
 const MAX_ID_LENGTH = 256;
 
 const SUBJECT_FIELDS: Readonly<Record<string, readonly string[]>> = {

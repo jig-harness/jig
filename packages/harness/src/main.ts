@@ -1,32 +1,201 @@
 #!/usr/bin/env -S bun --no-env-file
-// The standalone harness includes the viewer CLI and its installed binding probes.
+// Scope: the standalone harness's command line. `jig stdio` speaks the
+// hosted hub's worker protocol with a dispatcher or a plugin; `jig hub`
+// reads and controls managed work through the private viewer origin
+// (harness/README.md); `jig run` starts a skill on unmanaged work without a
+// hub; `install`, `verify` and `version` are a person's.
+// With no argument it reports which protocol it was built against, and
+// `jig protocol-steps` lets the build's checks drive the bindings it holds
+// (packages/README.md).
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { cli } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
-import { worker, runSteps } from "@jig/protocol/bindings/worker";
+import { runSteps, worker } from "@jig/protocol/bindings/worker";
+import manifest from "../package.json";
+import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
+import { installRequest } from "./install-args.ts";
+import { install } from "./install.ts";
+import {
+  driftedTools,
+  managedProblem,
+  type Place,
+  readInstalled,
+  recordedProgram,
+  runningHere,
+} from "./installed.ts";
+import { PROTOCOL } from "./manifest.ts";
+import { jigHome, recordPath } from "./record.ts";
+import {
+  errorName,
+  EXIT,
+  exitCodeOf,
+  guidance,
+  type Refusal,
+  refuse,
+} from "./refusal.ts";
+import type { HostCommand } from "./host-commands.ts";
+import { stdio } from "./session.ts";
+import { outliveReaders } from "./stdout.ts";
 
-// The harness's command-line, MCP and worker bindings. Given the path of a file
-// of steps (packages/README.md), the installed program writes and reads those
-// messages through them and prints the results.
-const bindings = { cli, mcp, worker };
-const steps = process.argv[2];
+const USAGE =
+  "usage: jig stdio | run ... | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
 
-if (steps === "hub") {
-  const { runHub } = await import("./hub/main.ts");
-  process.exitCode = await runHub(process.argv.slice(3));
-} else if (steps === undefined)
-  console.log(
+/** A variable this process was given that changes the program that runs. */
+const alteringName = (): string | undefined =>
+  Object.keys(process.env).find(
+    (name) => altersRuntime(name) && process.env[name] !== "",
+  );
+
+const print = (line: string): void => console.log(line);
+
+function refused(refusal: Refusal): number {
+  process.stderr.write(guidance(refusal));
+  return exitCodeOf(refusal.code);
+}
+
+function place(): Place {
+  return {
+    recordPath: recordPath(jigHome(process.env.JIG_HOME)),
+    caller: { cwd: process.cwd(), uid: process.getuid?.() },
+    running: runningHere(),
+  };
+}
+
+async function installCommand(args: readonly string[]): Promise<number> {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refused(
+      refuse("effect-forbidden", "a managed worker installs nothing"),
+    );
+  const request = installRequest(args);
+  if (!request.ok) return refused(request);
+  const { caller, running } = place();
+  const home = jigHome(process.env.JIG_HOME);
+  const record = install(request.value, { home, caller, running });
+  if (!record.ok) return refused(record);
+  const { harness, sequence } = record.value;
+  print(`jig: installed harness ${harness.version}, release ${sequence}`);
+  print(harness.path);
+  // The job names a release's program, which a later install prunes.
+  const { refreshGcJob } = await import("./gc/refresh-job.ts");
+  const note = await refreshGcJob(
+    harness.path,
+    () => recordedProgram(place()) === harness.path,
+  );
+  if (note !== null) process.stderr.write(note);
+  return EXIT.done;
+}
+
+/** Checks the installed set again; plugin drift is a note unless managed work is asked about. */
+function verifyCommand(args: readonly string[]): number {
+  const [mode, ...rest] = args;
+  if (rest.length > 0 || (mode !== undefined && mode !== "--managed"))
+    return refused(refuse("invalid-request", USAGE));
+  const installed = readInstalled(place());
+  if (!installed.ok) return refused(installed);
+  const problem =
+    mode === "--managed" ? managedProblem(installed.value) : undefined;
+  if (problem !== undefined) return refused(problem);
+  for (const drift of driftedTools(installed.value))
+    process.stderr.write(`jig: ${drift.reason}; managed work is refused\n`);
+  const { harness, sequence } = installed.value.record;
+  print(`jig: harness ${harness.version}, release ${sequence}: verified`);
+  return EXIT.done;
+}
+
+/** The bindings the harness holds, for the checks that drive an installed program through a file of steps. */
+function stepsCommand(args: readonly string[]): number {
+  const [file] = args;
+  if (file === undefined)
+    return refused(refuse("invalid-request", "protocol-steps needs a file"));
+  const steps = JSON.parse(readFileSync(file, "utf8"));
+  const results = runSteps({ cli, mcp, worker }, steps);
+  print(JSON.stringify({ package: manifest.name, results }));
+  return EXIT.done;
+}
+
+function identity(): number {
+  print(
     JSON.stringify({
-      package: "@jig/harness",
+      package: manifest.name,
       protocol: PROTOCOL_VERSION,
       messages: MESSAGE_KINDS.length,
     }),
   );
-else
-  console.log(
-    JSON.stringify({
-      package: "@jig/harness",
-      results: runSteps(bindings, JSON.parse(readFileSync(steps, "utf8"))),
-    }),
+  return EXIT.done;
+}
+
+/** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
+async function runHostCommand(
+  name: HostCommand,
+  args: readonly string[],
+): Promise<number> {
+  const { runHostCommand: run } = await import("./host-commands.ts");
+  return run(name, args, place);
+}
+
+const COMMANDS: Readonly<
+  Record<string, (args: readonly string[]) => number | Promise<number>>
+> = {
+  stdio: () => stdio(place()),
+  hub: async (args) => {
+    const { runHub } = await import("./hub/main.ts");
+    return runHub(args);
+  },
+  run: async (args) => {
+    const { runLocal } = await import("./local/run.ts");
+    return runLocal(args, place());
+  },
+  // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
+  "reap-state": (args) => runHostCommand("reap-state", args),
+  gc: (args) => runHostCommand("gc", args),
+  budget: (args) => runHostCommand("budget", args),
+  install: installCommand,
+  verify: verifyCommand,
+  version: () => {
+    print(`jig ${manifest.version} (protocol ${PROTOCOL})`);
+    return EXIT.done;
+  },
+  "protocol-steps": stepsCommand,
+};
+
+async function main(args: readonly string[]): Promise<number> {
+  outliveReaders();
+  const altering = alteringName();
+  if (altering !== undefined)
+    return refused(
+      refuse(
+        "invalid-request",
+        `${altering} is set, which changes the program that runs; start the harness without it`,
+      ),
+    );
+  const [name, ...rest] = args;
+  if (name === undefined) return identity();
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  return command === undefined
+    ? refused(refuse("invalid-request", USAGE))
+    : command(rest);
+}
+
+/** Where an unexpected error came from; its message may quote what it read, so it is left out. */
+function defect(error: unknown): number {
+  const frames =
+    error instanceof Error
+      ? (error.stack ?? "").split("\n").filter((l) => /^\s+at /.test(l))
+      : [];
+  process.stderr.write(
+    `jig: internal-defect: ${errorName(error)}\n${frames.join("\n")}\n`,
   );
+  return EXIT.defect;
+}
+
+// Nothing holds the process here: the agent's pipes and the input are closed
+// by whoever opened them, and output still pending is written first.
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    process.exitCode = defect(error);
+  },
+);

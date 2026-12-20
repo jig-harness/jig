@@ -45,7 +45,7 @@ export interface Import {
 }
 
 /** The decoded text of a string literal or a template literal with no substitution, else `null`. */
-function literalText(node: unknown): string | null {
+export function literalText(node: unknown): string | null {
   if (!isNode(node)) return null;
   if (node.type === "Literal" && typeof node.value === "string")
     return node.value;

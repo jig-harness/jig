@@ -1,0 +1,415 @@
+// One round trip of every kind of work order through the installed harness:
+// the files an agent leaves become the reply of its kind, with the identities
+// of the order and nothing the agent claimed; and what does not answer the
+// order is refused before anything is proposed.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { digestOf } from "../../../packages/harness/src/digest.ts";
+import {
+  agentLog,
+  BASE,
+  conflictPlan,
+  Dispatcher,
+  handshake,
+  HEAD,
+  MERGE,
+  message,
+  newAttempt,
+  planAgent,
+  USAGE_LINE,
+} from "./session.ts";
+import { type Home, installInto, startSuite, type Suite } from "./suite.ts";
+
+type Fields = Record<string, unknown>;
+
+interface Work {
+  readonly kind: string;
+  /** The fields only this kind of order has, and what its evidence adds. */
+  readonly own: Fields;
+  readonly evidence?: Fields;
+  /** The agent's files with their kind, and what its result reports. */
+  readonly files: Readonly<Record<string, readonly [string, unknown]>>;
+  readonly reports?: Fields;
+  /** The reply, with the fields only this kind has. */
+  readonly reply: string;
+  readonly payload: Fields;
+}
+
+const PATCH = "diff --git a/x b/x\n";
+const PULL = { prNumber: 7, headSha: HEAD };
+const PAGE = { inventoryDigest: digestOf("inventory"), offset: 0, total: 2 };
+const THREAD = { threadId: "t1", threadRevision: 2 };
+const FINDING = {
+  sourceKind: "review-body",
+  sourceId: "body-1",
+  sourceRevision: 3,
+  findingId: "finding-1",
+};
+
+const WORK = {
+  pickup: {
+    kind: "pickup.execute",
+    own: { itemId: "item-12", baseSha: BASE },
+    files: {
+      "a.patch": ["patch", PATCH],
+      "pr.json": ["pr-draft", { title: "Add it", body: "Why.", draft: true }],
+    },
+    reports: { proposedBranch: "jig/item-12" },
+    reply: "pickup.proposed",
+    payload: { proposedBranch: "jig/item-12", patchDigest: digestOf(PATCH) },
+  },
+  review: {
+    kind: "review.respond",
+    own: { ...PULL, threads: [THREAD] },
+    files: {
+      "replies.json": [
+        "review-reply",
+        { replies: [{ ...THREAD, body: "Done." }] },
+      ],
+    },
+    reports: {
+      threadOutcomes: [{ ...THREAD, disposition: "replied" }],
+      summaryOutcomes: [],
+    },
+    reply: "review.proposed",
+    payload: { threadOutcomes: [{ ...THREAD, disposition: "replied" }] },
+  },
+  reviewPage: {
+    kind: "review.respond",
+    own: { ...PULL, threads: [], threadsInSnapshot: true, reviewPage: PAGE },
+    evidence: {
+      reviewPage: PAGE,
+      threads: [{ ...THREAD, resolved: false }],
+      summaryFindings: [{ ...FINDING, authorId: "r-1", body: "Too late." }],
+    },
+    files: { "a.patch": ["patch", PATCH] },
+    reports: {
+      threadOutcomes: [{ ...THREAD, disposition: "fixed" }],
+      summaryOutcomes: [{ ...FINDING, disposition: "deferred" }],
+    },
+    reply: "review.proposed",
+    payload: {
+      reviewPage: PAGE,
+      threadOutcomes: [{ ...THREAD, disposition: "fixed" }],
+      summaryOutcomes: [{ ...FINDING, disposition: "deferred" }],
+      patchDigest: digestOf(PATCH),
+    },
+  },
+  ci: {
+    kind: "ci.repair",
+    own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
+    files: { "a.patch": ["patch", PATCH] },
+    reports: { checksPassed: false },
+    reply: "ci.proposed",
+    payload: {
+      expectedHeadSha: HEAD,
+      localChecksPassed: false,
+      patchDigest: digestOf(PATCH),
+    },
+  },
+  followup: {
+    kind: "followup.execute",
+    own: { prNumber: 7, mergeSha: MERGE, owedArms: ["tracker", "release"] },
+    evidence: {
+      pr: {
+        prNumber: 7,
+        branch: "jig/feat-7",
+        headSha: HEAD,
+        baseSha: BASE,
+        mergeSha: MERGE,
+        mergeableState: "clean",
+      },
+    },
+    files: {
+      "verdict.json": [
+        "followup-verdict",
+        {
+          mergeSha: MERGE,
+          settledArms: [
+            { armId: "tracker", status: "settled" },
+            { armId: "release", status: "blocked" },
+          ],
+          summary: "One arm is left.",
+        },
+      ],
+    },
+    reply: "followup.proposed",
+    payload: { mergeSha: MERGE, settledArms: ["tracker"] },
+  },
+} satisfies Record<string, Work>;
+
+/** The plan that leaves the files of `work` and a result that lists them. */
+function planOf({ files, reports = {} }: Work): Fields {
+  const written = Object.entries(files).map(([name, [kind, body]]) => ({
+    name,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    entry: { artifactId: name, kind, relativePath: name },
+  }));
+  const result = {
+    schema: "jig-worker-result/v1",
+    summary: "Done.",
+    artifacts: written.map(({ entry }) => entry),
+    ...reports,
+  };
+  return {
+    files: {
+      ...Object.fromEntries(written.map(({ name, body }) => [name, body])),
+      "jig-result.json": JSON.stringify(result),
+    },
+    stdout: USAGE_LINE,
+  };
+}
+
+describe.skipIf(
+  skipsOnWindows("process-lifecycle", "the agent is started by a shell script"),
+)("every kind of work order", () => {
+  let suite: Suite;
+  let home: Home;
+  beforeAll(async () => {
+    suite = await startSuite();
+    const first = await installInto(suite, "first");
+    expectSpawnExit(first.ran, 0, "jig install");
+    home = first;
+  }, 60_000);
+  afterAll(() => suite?.stop());
+
+  /** Sends the order of `work`, confirms its evidence, and returns the answer and how the session ended. */
+  const roundTrip = async (name: string, work: Work) => {
+    planAgent(suite, planOf(work));
+    const attempt = newAttempt(suite, name);
+    const snapshot = attempt.deliver("evidence.json", work.evidence);
+    const session = new Dispatcher(suite, home, attempt.root);
+    await session.send(handshake(home, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    await session.send(attempt.orderOf(work.kind, { ...work.own, snapshot }));
+    const first = await session.next();
+    if (first?.kind !== "worker.evidence.refresh")
+      return { answer: first, ran: await session.ended() };
+    await session.send({
+      ...message("worker.evidence.updated", {
+        workId: "w7",
+        attempt: 3,
+        snapshot,
+      }),
+      replyTo: first.id,
+    });
+    const answer = await session.next();
+    return { answer, ran: await session.ended() };
+  };
+
+  test.each(Object.entries(WORK) as [string, Work][])(
+    "%s is proposed in its own reply",
+    async (name, work) => {
+      const { answer, ran } = await roundTrip(name, work);
+      expectSpawnExit(ran, 0, work.kind);
+      expect(answer).toMatchObject({ kind: work.reply, replyTo: "ord-1" });
+      const { artifacts, usage, summary, ...own } = answer?.payload ?? {};
+      expect(own).toEqual({
+        workId: "w7",
+        attempt: 3,
+        evidenceRevision: 81,
+        ...work.payload,
+      });
+      expect(artifacts).toHaveLength(Object.keys(work.files).length);
+      expect(usage).toMatchObject({ inputTokens: 120, outputTokens: 30 });
+      expect(summary).toBe("Done.");
+    },
+  );
+
+  test("an owner duty has no typed output contract yet, so it is refused", async () => {
+    planAgent(suite, planOf(WORK.review));
+    const attempt = newAttempt(suite, "owner-duty");
+    const session = new Dispatcher(suite, home, attempt.root);
+    await session.send(handshake(home, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    await session.send(attempt.orderOf("owner.duty", { dutyKind: "steward" }));
+    expect(await session.next()).toMatchObject({
+      kind: "worker.refused",
+      replyTo: "ord-1",
+      payload: { workId: "w7", attempt: 3, code: "version-incompatible" },
+    });
+    expectSpawnExit(await session.ended(), 4, "owner.duty");
+    expect(agentLog(suite)).toEqual([]);
+  });
+
+  test.each(["partial", "unexpected", "cancel"] as const)(
+    "validates the %s input at the proposal boundary",
+    async (tail) => {
+      planAgent(suite, planOf(WORK.review));
+      const attempt = newAttempt(suite, `proposal-boundary-${tail}`);
+      const session = new Dispatcher(suite, home, attempt.root);
+      await session.send(handshake(home, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      await session.send(attempt.orderOf(WORK.review.kind, WORK.review.own));
+      const asked = await session.next();
+      expect(asked?.kind).toBe("worker.evidence.refresh");
+      const answer = JSON.stringify({
+        ...message("worker.evidence.updated", {
+          workId: "w7",
+          attempt: 3,
+          snapshot: attempt.deliver("boundary.json", {
+            evidenceRevision: 82,
+          }),
+        }),
+        replyTo: asked?.id,
+      });
+      const matchingCancel = message("worker.cancel", {
+        workId: "w7",
+        attempt: 3,
+        reason: "work-stopped",
+        cleanupDeadlineAtMs: Temporal.Now.instant().epochMilliseconds + 1_000,
+      });
+      const remaining =
+        tail === "partial"
+          ? '{"kind":'
+          : `${JSON.stringify(tail === "cancel" ? matchingCancel : handshake(home, true))}\n`;
+      const split = Math.floor(answer.length / 2);
+      await session.raw(answer.slice(0, split));
+      await session.raw(`${answer.slice(split)}\n${remaining}`);
+      const received = await session.next();
+      const ran = await session.ended();
+      if (tail === "cancel") {
+        expect(received).toBeUndefined();
+        expectSpawnExit(ran, 10, "a matching cancel before the proposal");
+      } else {
+        expect(received?.kind).toBe("error");
+        expectSpawnExit(ran, 2, "malformed input at the proposal boundary");
+        expect(ran.stderr).toContain(
+          tail === "partial" ? "partial input frame" : "unexpected frame",
+        );
+      }
+    },
+  );
+
+  const { pickup, review, reviewPage, followup } = WORK;
+  test.each<[string, Work, string]>([
+    [
+      "a review with an outcome for an old revision",
+      {
+        ...review,
+        reports: {
+          threadOutcomes: [
+            { ...THREAD, threadRevision: 1, disposition: "fixed" },
+          ],
+          summaryOutcomes: [],
+        },
+      },
+      "one for one",
+    ],
+    [
+      "a review page that leaves its finding out",
+      {
+        ...reviewPage,
+        reports: { ...reviewPage.reports, summaryOutcomes: [] },
+      },
+      "one for one",
+    ],
+    [
+      "a pickup without a pull request's text",
+      { ...pickup, files: { "a.patch": ["patch", PATCH] } },
+      "takes one pr-draft, not 0",
+    ],
+    [
+      "a follow-up that settles what is not owed",
+      { ...followup, own: { ...followup.own, owedArms: ["release"] } },
+      "one that is not owed",
+    ],
+    [
+      "a follow-up about another merge",
+      {
+        ...followup,
+        files: {
+          "verdict.json": [
+            "followup-verdict",
+            {
+              mergeSha: HEAD,
+              settledArms: [{ armId: "tracker", status: "settled" }],
+              summary: "Done.",
+            },
+          ],
+        },
+      },
+      "about another merge",
+    ],
+  ])("%s is not proposed", async (name, work, reason) => {
+    const { answer, ran } = await roundTrip(name.replaceAll(" ", "-"), work);
+    expectSpawnExit(ran, 11, name);
+    expect(answer?.kind).toBe("worker.refused");
+    expect(answer?.payload.code).toBe("internal-defect");
+    expect(answer?.payload.reason).toContain(reason);
+  });
+
+  describe("with an installed dependency directory", () => {
+    let withDependencies: Home;
+    beforeAll(async () => {
+      const second = await installInto(
+        suite,
+        "with-dependencies",
+        suite.release,
+        { extra: ["--dependencies", "node_modules"] },
+      );
+      expectSpawnExit(second.ran, 0, "jig install --dependencies");
+      withDependencies = second;
+    }, 60_000);
+
+    const DEPENDENCY = "node_modules/left/index.js";
+
+    /** Runs a conflict order on a worktree that holds an ignored, populated dependency directory. */
+    const run = async (name: string, installed: Home) => {
+      planAgent(suite, { ...conflictPlan(), reads: [DEPENDENCY] });
+      const attempt = newAttempt(suite, name);
+      const workspace = join(attempt.root, "worktrees", "w7-a3");
+      mkdirSync(join(workspace, "node_modules", "left"), { recursive: true });
+      writeFileSync(join(workspace, DEPENDENCY), "module.exports = 1;\n");
+      mkdirSync(join(attempt.root, "git", "info"), { recursive: true });
+      writeFileSync(
+        join(attempt.root, "git", "info", "exclude"),
+        "node_modules/\n",
+      );
+      const session = new Dispatcher(suite, installed, attempt.root);
+      await session.send(handshake(installed, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      await session.send(
+        attempt.order({ snapshot: attempt.deliver("evidence.json") }),
+      );
+      const first = await session.next();
+      if (first?.kind !== "worker.evidence.refresh")
+        return { answer: first, ran: await session.ended() };
+      await session.send({
+        ...message("worker.evidence.updated", {
+          workId: "w7",
+          attempt: 3,
+          snapshot: attempt.deliver("refreshed.json"),
+        }),
+        replyTo: first.id,
+      });
+      return { answer: await session.next(), ran: await session.ended() };
+    };
+
+    test("starts the agent, which reads what was installed", async () => {
+      const { answer, ran } = await run("deps-accepted", withDependencies);
+      expectSpawnExit(ran, 0, "an order with installed dependencies");
+      expect(answer?.kind).toBe("conflict.proposed");
+      expect(
+        agentLog(suite).find((entry) => entry.event === "read"),
+      ).toMatchObject({
+        file: DEPENDENCY,
+        text: "module.exports = 1;\n",
+      });
+    });
+
+    test("is refused on an installation that names no dependency directory", async () => {
+      const { answer, ran } = await run("deps-unnamed", home);
+      expectSpawnExit(ran, 1, "an order with unnamed dependencies");
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "stale-revision" },
+      });
+      expect(String(answer?.payload.reason)).toContain("ignored by git");
+      expect(agentLog(suite)).toEqual([]);
+    });
+  });
+});

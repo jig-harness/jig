@@ -39,3 +39,22 @@ test("a git-ignored file is not an input, as in Turborepo's key; an untracked fi
   );
   expect(inputDigest(root, "@jig/a")).not.toBe(before);
 });
+
+test("a declared bundled source is an input of the package that bundles it, and of no other", () => {
+  mkdirSync(join(root, "packages", "b"), { recursive: true });
+  mkdirSync(join(root, "shared"), { recursive: true });
+  writeFileSync(join(root, "shared", "one.ts"), "export const one = 1;\n");
+  writeFileSync(
+    join(root, "packages", "b", "package.json"),
+    JSON.stringify({
+      name: "@jig/b",
+      version: "0.0.0",
+      bundledSources: ["shared"],
+    }),
+  );
+  const bundling = inputDigest(root, "@jig/b");
+  const plain = inputDigest(root, "@jig/a");
+  writeFileSync(join(root, "shared", "one.ts"), "export const one = 2;\n");
+  expect(inputDigest(root, "@jig/b")).not.toBe(bundling);
+  expect(inputDigest(root, "@jig/a")).toBe(plain);
+});

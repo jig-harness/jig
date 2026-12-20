@@ -1,0 +1,362 @@
+// Scope: the intake as the Hub program composes it, over a provisioned SQLite
+// storage, a scripted clock and a fake GitHub: which registry binds a source,
+// when its partitions appear, and how a held source comes back.
+import { afterEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
+import { generateCheckpointKeyPair } from "../../packages/hub/src/core/source-bindings/signing.ts";
+import { connectSources } from "../../packages/hub/src/program/sources.ts";
+import { readSources } from "../../packages/hub/src/program/sources-config.ts";
+import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { openIntakeStorage } from "./hub-intake-fixture.ts";
+import {
+  ISSUE_PARTITION,
+  openSources,
+  pullDelivery,
+  REPO_PARTITION,
+  SECRETS,
+  sourcesConfig,
+} from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
+
+const INSTANCE = "test-hub";
+const PULL = '["pull",7]';
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+/** A request whose answer never comes. Only its signal ends it. */
+function unanswered(signal: AbortSignal | null | undefined) {
+  const { promise, reject } = Promise.withResolvers<Response>();
+  const end = () => reject(signal?.reason);
+  if (signal?.aborted) end();
+  else signal?.addEventListener("abort", end);
+  return promise;
+}
+
+type Changes = (
+  sources: ReturnType<typeof sourcesConfig>,
+) => Record<string, unknown>;
+
+async function open(
+  change: Changes = (sources) => sources,
+  options: { refuse?: boolean; registryToken?: string; silent?: boolean } = {},
+) {
+  const apis = await openSources(INSTANCE);
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-sources-"));
+  directories.push(cwd);
+  const sources = sourcesConfig(cwd, apis.registry);
+  if (options.registryToken !== undefined)
+    writeFileSync(sources.registryTokenFile, options.registryToken);
+  const opened = openIntakeStorage();
+  const { db } = opened;
+  const clock = createScriptedClock({
+    wallMs: Temporal.Now.instant().epochMilliseconds,
+  });
+  const defects: IntakeDefect[] = [];
+  const added: string[] = [];
+  // The recovered storage adds what the SQLite one leaves to its coordinator.
+  const storage = {
+    ...opened.storage,
+    fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
+    serving: () => true,
+    async addPartition(partition: string) {
+      if (options.refuse) return { ok: false, code: "recovery-paused" };
+      added.push(partition);
+      db.query(
+        "INSERT OR IGNORE INTO partition_head VALUES (?, ?, 0, NULL, NULL)",
+      ).run(partition, partition.split(":")[0] ?? "");
+      return { ok: true, changed: true };
+    },
+  } as unknown as RecoveredHubStorage;
+  const intake = connectSources({
+    config: readSources(change(sources)),
+    secrets: SECRETS,
+    instanceId: INSTANCE,
+    storage,
+    clock,
+    fetch: (url, init) => {
+      if (options.silent) return unanswered(init.signal);
+      const { host, pathname, search } = new URL(url);
+      return fetch(
+        new URL(
+          `/${host}${pathname}${search}`,
+          apis.start.env.JIG_TEST_SOURCES_URL,
+        ),
+        init,
+      );
+    },
+    onDefect: (defect) => defects.push(defect),
+  });
+  return {
+    ...apis,
+    db,
+    clock,
+    defects,
+    added,
+    intake,
+    /** One verified delivery, as the listener hands it on. */
+    deliver: (overrides: Record<string, unknown> = {}) => {
+      const { body } = pullDelivery(overrides);
+      return intake.handlers.github?.({
+        rawBody: new TextEncoder().encode(body),
+        message: JSON.parse(body),
+        signal: new AbortController().signal,
+      } as never);
+    },
+    /** Let the Hub's time pass until `check` holds. */
+    async pass(check: () => boolean, limitMs: number) {
+      for (let passed = 0; passed < limitMs; passed += 1_000) {
+        if (check()) return passed;
+        await clock.advance(1_000);
+        // The loopback answers take real time.
+        await Bun.sleep(5);
+      }
+      throw new Error(
+        `nothing after ${limitMs} ms: ${JSON.stringify(defects)}`,
+      );
+    },
+    async [Symbol.asyncDispose]() {
+      await apis[Symbol.asyncDispose]();
+      opened[Symbol.dispose]();
+    },
+  };
+}
+
+type OpenHub = Awaited<ReturnType<typeof open>>;
+
+const gap = (db: Database) =>
+  (db
+    .query(
+      `SELECT json_extract(body,'$.reason') AS reason,
+           json_extract(body,'$.status') AS status FROM event_record
+         WHERE p=? AND entity=? AND family='coverage-gap'
+         ORDER BY revision DESC LIMIT 1`,
+    )
+    .get(REPO_PARTITION, PULL) as {
+    reason: string;
+    status: string;
+  } | null) ?? { reason: "", status: "" };
+const hasRow = (db: Database) =>
+  db.query("SELECT 1 FROM source_item WHERE p=?").get(REPO_PARTITION) !== null;
+
+// By convention nothing records who read a ruleset's bypass list, so only a
+// token that can see that list proves such a registry is protected.
+const OWNER_TOKEN = { registryToken: "admin" };
+
+test("an owner without a configured registry is bound by the conventional one", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, registries: [], linear: undefined }),
+    OWNER_TOKEN,
+  );
+  await using _running = hub.intake.start();
+  await hub.pass(() => hub.added.length === 2, 60_000);
+  expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
+  expect(hub.registry.fake.operations()).toContain(
+    "GET repos/example-owner/.jig-hub-authority",
+  );
+  expect(hub.defects).toEqual([]);
+});
+
+test("the conventional registry is looked for again after a while", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, registries: [], linear: undefined }),
+    OWNER_TOKEN,
+  );
+  const discoveries = () =>
+    hub.registry.fake
+      .operations()
+      .filter((name) => name === "GET repos/example-owner/.jig-hub-authority")
+      .length;
+  for (const [waitMs, expected] of [
+    [0, 1],
+    [61_000, 1],
+    [300_000, 2],
+  ] as const) {
+    await hub.clock.advance(waitMs);
+    await hub.deliver();
+    expect(discoveries()).toBe(expected);
+  }
+});
+
+/** Past the reuse of a verified answer and of a discovered registry. */
+const REDISCOVERY_MS = 361_000;
+
+test.each([
+  ["that was rewritten", "history-rewritten", (hub: OpenHub) => hub.rewrite()],
+  [
+    "whose default branch moved",
+    "registry-moved",
+    async ({ registry: { repository } }: OpenHub) => {
+      const head = repository.refs.get("refs/heads/main") ?? "";
+      repository.refs.set("refs/heads/trunk", head);
+      repository.defaultBranch = "trunk";
+    },
+  ],
+])(
+  "a conventional registry %s binds nothing more",
+  async (_, cause, change) => {
+    await using hub = await open(
+      (sources) => ({ ...sources, registries: [], linear: undefined }),
+      OWNER_TOKEN,
+    );
+    expect(await hub.deliver()).toMatchObject({ status: 202 });
+    await change(hub);
+    // Looking for it again makes nothing of the change acceptable.
+    for (let look = 0; look < 2; look += 1) {
+      await hub.clock.advance(REDISCOVERY_MS);
+      await expect(
+        (async () => await hub.deliver({ action: `look-${look}` }))(),
+      ).rejects.toThrow();
+      expect(hub.defects.at(-1)?.cause).toContain(cause);
+    }
+  },
+);
+
+describe("a registry with a signed checkpoint", () => {
+  /** Deliver once the registry holds a checkpoint. */
+  async function withCheckpoint(
+    named: boolean,
+    ownerOf: (owner: string) => string | undefined,
+  ) {
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const hub = await open((sources) => {
+      const ownerId = ownerOf(LOCATION.ownerId);
+      const [repository] = sources.github.repositories;
+      return {
+        ...sources,
+        ...(named ? {} : { registries: [], linear: undefined }),
+        github: {
+          ...sources.github,
+          repositories: [
+            repository,
+            { ...repository, ownerId: "9999", repositoryId: "1003" },
+          ],
+        },
+        ...(ownerId === undefined
+          ? {}
+          : { checkpointKeys: [{ ownerId, ...publicKey }] }),
+      };
+    }, OWNER_TOKEN);
+    const made = await createSourceBindings({
+      store: hub.registry.store({ as: "admin" }),
+      location: LOCATION,
+      nowMs: hub.registry.clock.nowMs,
+      checkpointKeys: [publicKey],
+    }).checkpoint({ signer });
+    expect(made).toMatchObject({ commitOid: expect.any(String) });
+    return hub;
+  }
+
+  test.each([
+    ["named", true],
+    ["conventional", false],
+  ])(
+    "binds through a %s entry when its key is configured",
+    async (_, named) => {
+      await using hub = await withCheckpoint(named, (owner) => owner);
+      expect(await hub.deliver()).toMatchObject({ status: 202 });
+    },
+  );
+
+  test.each([
+    ["no key", () => undefined],
+    ["only another owner's key", () => "9999"],
+  ])("binds nothing with %s", async (_, ownerOf) => {
+    await using hub = await withCheckpoint(true, ownerOf);
+    await expect((async () => await hub.deliver())()).rejects.toThrow();
+    expect(hub.defects.at(-1)?.cause).toContain("checkpoint-untrusted");
+  });
+});
+
+test("deliveries at one time share one verification of their source", async () => {
+  await using hub = await open();
+  const before = hub.registry.fake.requests.length;
+  await Promise.all(
+    ["a", "b", "c", "d"].map((action) => hub.deliver({ action })),
+  );
+  const sent = hub.registry.fake.requests.length - before;
+  expect(sent).toBeGreaterThan(0);
+  // The reuse of verified answers is sized for this many.
+  expect(sent).toBeLessThanOrEqual(20);
+});
+
+test("a conventional registry of another owner binds nothing", async () => {
+  await using hub = await open(
+    (sources) => ({
+      ...sources,
+      registries: [],
+      linear: undefined,
+      github: {
+        ...sources.github,
+        repositories: sources.github.repositories.map((repository) => ({
+          ...repository,
+          ownerId: "9999",
+        })),
+      },
+    }),
+    OWNER_TOKEN,
+  );
+  await using _running = hub.intake.start();
+  await hub.pass(() => hub.defects.length > 0, 60_000);
+  expect(hub.defects[0]).toMatchObject({
+    stage: "scope",
+    cause: expect.stringContaining("registry-undiscovered"),
+  });
+  expect(hub.added).toEqual([]);
+});
+
+test("a delivery finds the partitions of its source, or is sent again", async () => {
+  {
+    await using hub = await open();
+    // The schedule has not run: the delivery itself binds its source.
+    expect(await hub.deliver()).toMatchObject({ status: 202 });
+    expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
+    expect(await hub.deliver()).toMatchObject({ status: 200 });
+    expect(hub.added).toHaveLength(2);
+  }
+  await using paused = await open(undefined, { refuse: true });
+  await expect((async () => await paused.deliver())()).rejects.toThrow(
+    "The Hub cannot verify its recovery state",
+  );
+  expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+});
+
+test("a source that comes back is asked one question, then read again", async () => {
+  await using hub = await open();
+  hub.state.down = true;
+  await hub.deliver();
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  const { asked } = hub;
+  // While the hold lasts nothing but its recovery check is sent.
+  const before = asked.filter((name) => name.startsWith("JigPull")).length;
+  await hub.pass(() => asked.includes("JigProbe"), 120_000);
+  expect(asked.filter((name) => name.startsWith("JigPull"))).toHaveLength(
+    before,
+  );
+  hub.state.down = false;
+  await hub.pass(() => hasRow(hub.db), 1_200_000);
+  expect(gap(hub.db).status).toBe("closed");
+});
+
+test("a stop does not wait for a registry that never answers", async () => {
+  await using hub = await open(undefined, { silent: true });
+  const running = hub.intake.start();
+  await hub.clock.advance(1_000);
+  let stopped = false;
+  const stop = running[Symbol.asyncDispose]().then(() => {
+    stopped = true;
+  });
+  // Far less than the time one request may take.
+  await hub.pass(() => stopped, 3_000);
+  await stop;
+});

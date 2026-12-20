@@ -3,6 +3,7 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type RecoveryCheckpoint,
 } from "../recovery-log/port.ts";
+import { HUB_SCHEMA_VERSION } from "../storage/version.ts";
 import type {
   HubAddress,
   HubAuthMode,
@@ -42,7 +43,7 @@ const isCheckpoint = (
   (position.seq === 0) ===
     (position.digest === EMPTY_RECOVERY_CHECKPOINT.digest);
 
-function isOrigin(value: string): boolean {
+export function isOrigin(value: string): boolean {
   const url = URL.parse(value);
   return (
     (url?.protocol === "https:" || url?.protocol === "http:") &&
@@ -50,7 +51,7 @@ function isOrigin(value: string): boolean {
   );
 }
 
-function bindAddress(
+export function bindAddress(
   address: HubAddress | undefined,
   listener: HubListener,
 ): HubAddress {
@@ -73,7 +74,7 @@ function checkStorageEvidence(
   startup: HubStartupEvidence,
   recoveryEpoch: number,
 ): void {
-  if (startup.schemaVersion !== 1) {
+  if (startup.schemaVersion !== HUB_SCHEMA_VERSION) {
     throw new HubStartupError(
       "schema-incompatible",
       "The Hub storage schema version is unsupported",
@@ -83,13 +84,12 @@ function checkStorageEvidence(
     local,
     anchor,
     recoveryEpoch: anchorEpoch,
-    quarantineActive,
     quarantineEndsAtMs,
   } = startup.recovery;
   if (
     anchorEpoch !== recoveryEpoch ||
-    typeof quarantineActive !== "boolean" ||
-    (quarantineEndsAtMs != null && !isNonNegativeInteger(quarantineEndsAtMs)) ||
+    (quarantineEndsAtMs !== null &&
+      !isNonNegativeInteger(quarantineEndsAtMs)) ||
     !isCheckpoint(local) ||
     !isCheckpoint(anchor) ||
     local.seq !== anchor.seq ||
@@ -137,6 +137,16 @@ export function checkStartup(options: HubOptions): {
     );
   }
   checkStorageEvidence(startup, recoveryEpoch);
+  if (
+    options.authority &&
+    (options.authority.fence.instanceId !== instanceId ||
+      options.authority.fence.recoveryEpoch !== recoveryEpoch)
+  ) {
+    throw new HubStartupError(
+      "recovery-unsafe",
+      "The signing authority serves another instance or recovery epoch",
+    );
+  }
   const compatibleDigests = new Set([expected]);
   for (const digest of startup.compatiblePackageDigests ?? []) {
     const hex = digestHex(digest);

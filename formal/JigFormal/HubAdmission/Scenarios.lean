@@ -209,6 +209,67 @@ def thirdHostLaunch : List Event :=
   [claim 1 3 1, reserve 1 3 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
    reconcile 0 7 1 .launchStarted, reconcile 0 7 1 .launchExited, release 0 3 1]
 
+/-- The holder's grant is revoked before it reserves anything. The revocation
+    drops the lease, so a rival on another host may claim. -/
+def claimAfterRevocation : List Event :=
+  [claim 1 1 1, grantRevoke 1, claim 2 2 1]
+
+/-- The holder's lease expires before it reserves anything, so a rival on
+    another host may claim. -/
+def claimAfterExpiry : List Event :=
+  [claim 1 1 1, expire, claim 2 2 1]
+
+/-- The host burns its unused invocation and its grant is then revoked. The
+    burn attestation still settles the admitted effect as absent. -/
+def settleAfterRevocation : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7, grantRevoke 1,
+   reconcile 0 7 1 .localBurnAttestation]
+
+/-- The host is granted access again after the revocation and settles the
+    effect it burned before. -/
+def settleAfterRegrant : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7, grantRevoke 1,
+   grantIssue 1, reconcile 0 7 1 .localBurnAttestation]
+
+/-- An effect escalates once; a second escalation is refused and the effect
+    stays escalated. -/
+def escalateTwice : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, escalate 0 7, escalate 0 7]
+
+/-- A burn attestation that names another attempt is refused; the same
+    evidence under the reservation's own attempt settles it. -/
+def reconcileWrongAttempt : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7,
+   reconcile 0 7 2 .localBurnAttestation, reconcile 0 7 1 .localBurnAttestation]
+
+/-- A burn settles the effect while the holder's lease is still live: the
+    target stays with the holder, so a rival claim is refused. -/
+def rivalAfterSettlementLiveLease : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, burn 0 7,
+   reconcile 0 7 1 .localBurnAttestation, claim 2 2 1]
+
+/-- The holder's grant is revoked while its effect is uncertain. The effect
+    still escalates. -/
+def escalateAfterRevocation : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, grantRevoke 1, escalate 0 7]
+
+/-- The launch history the interleavings build on. -/
+def baseLaunch : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0]
+
+/-- The base launch history with `extra` inserted after its first `pos`
+    events. -/
+def interleave (pos : Nat) (extra : List Event) : List Event :=
+  baseLaunch.take pos ++ extra ++ baseLaunch.drop pos
+
+/-- One environment event (or pair) inserted into the base launch history
+    after each of reserve, consume, reply and the handoff record. -/
+def interleavings : List (String × List Event) :=
+  [("expire", [expire]), ("revoke", [grantRevoke 1]), ("hub_crash", [hubCrash, recover]),
+   ("host_crash", [hostCrash 1])].flatMap fun (what, extra) =>
+    [("reserve", 2), ("consume", 3), ("reply", 4), ("handoff", 5)].map fun (after, pos) =>
+      (s!"interleave_{what}_after_{after}", interleave pos extra)
+
 /-- Every named history, in the order the vectors list them. -/
 def all : List (String × List Event) :=
   [ ("successful_launch", successfulLaunch)
@@ -236,7 +297,15 @@ def all : List (String × List Event) :=
   , ("late_result_older_attempt", lateResultOlderAttempt)
   , ("external_write_applied", externalWriteApplied)
   , ("external_write_destination_fence", externalWriteDestinationFence)
-  , ("third_host_launch", thirdHostLaunch) ]
+  , ("third_host_launch", thirdHostLaunch)
+  , ("claim_after_revocation", claimAfterRevocation)
+  , ("claim_after_expiry", claimAfterExpiry)
+  , ("settle_after_revocation", settleAfterRevocation)
+  , ("settle_after_regrant", settleAfterRegrant)
+  , ("escalate_twice", escalateTwice)
+  , ("reconcile_wrong_attempt", reconcileWrongAttempt)
+  , ("rival_after_settlement_live_lease", rivalAfterSettlementLiveLease)
+  , ("escalate_after_revocation", escalateAfterRevocation) ] ++ interleavings
 
 /-! ## What the real transition decides -/
 
@@ -371,6 +440,39 @@ example : lastDecision {} (externalWriteDestinationFence.take 6) =
 
 example : (run thirdHostLaunch).phase 0 = .settled .confirmedApplied ∧
     (run thirdHostLaunch).resHost 0 = 3 := by decide
+
+example : lastDecision {} claimAfterRevocation = .claimed ∧
+    lastDecision {} claimAfterExpiry = .claimed := by decide
+
+example : lastDecision {} settleAfterRevocation = .settled .absentByBurn ∧
+    lastDecision {} settleAfterRegrant = .settled .absentByBurn := by decide
+
+example : lastDecision {} (escalateTwice.take 4) = .escalated ∧
+    lastDecision {} escalateTwice = .refused .invalidRequest ∧
+    (run escalateTwice).phase 0 = .escalated := by decide
+
+example : lastDecision {} (reconcileWrongAttempt.take 5) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} reconcileWrongAttempt = .settled .absentByBurn := by decide
+
+example : lastDecision {} (rivalAfterSettlementLiveLease.take 5) = .settled .absentByBurn ∧
+    lastDecision {} rivalAfterSettlementLiveLease = .refused .exclusivityHeld := by decide
+
+example : lastDecision {} escalateAfterRevocation = .escalated := by decide
+
+/-- The lease expires after the reservation: the consume is refused. -/
+example : lastDecision {} ((interleave 2 [expire]).take 4) = .refused .leaseLost := by decide
+
+/-- The grant is revoked after the reservation: the consume is refused. -/
+example : lastDecision {} ((interleave 2 [grantRevoke 1]).take 4) = .refused .grantStale := by
+  decide
+
+/-- The hub crashes after the consume: the reply has lost its right to answer. -/
+example : lastDecision {} ((interleave 3 [hubCrash, recover]).take 6) = .refused .noReplyRight := by
+  decide
+
+/-- The host crashes after the handoff record: the launch has no continuation. -/
+example : lastDecision {} (interleave 5 [hostCrash 1]) = .refused .noContinuation := by decide
 
 /-! ## Negative controls -/
 

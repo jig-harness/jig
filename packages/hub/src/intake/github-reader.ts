@@ -1,0 +1,408 @@
+// Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
+// checks of a commit, each bound to the repository's stable ID.
+import { ok } from "../core/outcome.ts";
+import { object } from "../server/wire.ts";
+import { repoPartition, trackerPartition } from "../storage/records.ts";
+import type {
+  CoverageGapReason,
+  InventoryScope,
+} from "../storage/source-model.ts";
+import {
+  commitFacts,
+  type GithubContext,
+  issueFacts,
+  pullFacts,
+} from "./github-facts.ts";
+import {
+  COMMIT_QUERY,
+  ISSUE_QUERY,
+  ISSUES_QUERY,
+  PULL_QUERY,
+  PULLS_QUERY,
+} from "./github-queries.ts";
+import {
+  answerErrors,
+  below,
+  members,
+  missing,
+  nextCursor,
+  withoutFailed,
+} from "./graphql.ts";
+import {
+  type GovernedSource,
+  type InventoryAnswer,
+  type PageReader,
+  type PageRequest,
+  type ReadOutcome,
+  type SourceAnswer,
+  type SourcePage,
+  type SourceReader,
+  startRead,
+  type TargetAnswer,
+  unread,
+} from "./read.ts";
+import {
+  type ParsedTarget,
+  parseTarget,
+  scopeNamespace,
+  targetNamespace,
+} from "./targets.ts";
+import { itemNumber, type Json, stableId } from "./values.ts";
+
+/** One repository this reader may ask about. Its IDs decide; its name only
+ * addresses the query and may go out of date. */
+export interface GithubRepository {
+  readonly repositoryId: string;
+  readonly ownerId: string;
+  readonly owner: string;
+  readonly name: string;
+}
+
+export interface GithubReaderOptions extends GovernedSource {
+  readonly forgeId: string;
+  readonly repositories: readonly GithubRepository[];
+}
+
+/** The most pages one item may take before its read counts as incomplete. */
+const MAX_PAGES = 20;
+
+type Found = {
+  readonly kind: "item";
+  readonly item: Json;
+  readonly repo: string;
+  readonly partial: boolean;
+};
+type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
+
+/** The expected repository in an answer. A missing one, another repository
+ * under the same name, or the same repository under another owner (it was
+ * transferred) means the expected one is not visible. */
+function visible(
+  answer: SourceAnswer,
+  repository: GithubRepository,
+): Json | undefined {
+  const found = object(object(answer.data)?.repository);
+  return found &&
+    stableId(found.databaseId) === repository.repositoryId &&
+    stableId(object(found.owner)?.databaseId) === repository.ownerId
+    ? found
+    : undefined;
+}
+
+/** Where an answer holds one item, and the ID it must carry there. */
+interface Sought {
+  readonly field: "pullRequest" | "issue" | "object";
+  readonly id: "number" | "oid";
+  readonly value: string | number;
+}
+
+/**
+ * Find one item. Only an answer that shows the expected repository and says
+ * that the item does not exist makes it absent. Any other error on the way to
+ * the item, or a silent null, leaves the question open.
+ */
+function locate(
+  answer: SourcePage,
+  repository: GithubRepository,
+  { field, id, value }: Sought,
+): ReadOutcome<Located> {
+  const enclosing = visible(answer, repository);
+  if (!enclosing) return unread("not-visible");
+  const errors = answerErrors(answer);
+  const path = ["repository", field];
+  const found = object(enclosing[field]);
+  if (found) {
+    const repo = String(enclosing.nameWithOwner).toLowerCase();
+    const item = withoutFailed(found, errors, path);
+    return item[id] === value && errors.every((error) => below(error, path))
+      ? ok({ kind: "item", item, repo, partial: errors.length > 0 })
+      : unread("invalid-reply");
+  }
+  if (enclosing[field] !== null) return unread("invalid-reply");
+  const { authorityGeneration } = answer;
+  return errors.length > 0 && errors.every((error) => missing(error, path))
+    ? ok({ kind: "absent", authorityGeneration })
+    : unread("not-visible");
+}
+
+/** What every page of one pull must agree on: both compared commits, the base
+ * branch, and that nothing else about the pull changed. */
+function comparison(pull: Json): string {
+  return JSON.stringify([
+    pull.headRefOid,
+    pull.baseRefOid,
+    pull.baseRefName,
+    pull.updatedAt,
+  ]);
+}
+
+/** The nodes of one page, or undefined when the answer does not hold them. */
+function nodesOf(connection: unknown): readonly unknown[] | undefined {
+  const nodes = object(connection)?.nodes;
+  return Array.isArray(nodes) ? nodes : undefined;
+}
+
+/** One read in progress: its pages, and the repository it asks about. */
+interface Session {
+  readonly forgeId: string;
+  readonly repository: GithubRepository;
+  readonly pages: PageReader;
+}
+
+const address = ({ owner, name }: GithubRepository) => ({ owner, name });
+
+/** Ask for one item and find it in the answer. */
+async function seek(
+  { pages, repository }: Session,
+  request: PageRequest,
+  sought: Sought,
+): Promise<ReadOutcome<Located>> {
+  const variables = { ...address(repository), ...request.variables };
+  const answer = await pages.page({ ...request, variables });
+  return answer.ok ? locate(answer.value, repository, sought) : answer;
+}
+
+function factContext(
+  { forgeId, repository, pages }: Session,
+  { repo, partial }: Found,
+): GithubContext {
+  const { repositoryId } = repository;
+  return {
+    forgeId,
+    repositoryId,
+    repo,
+    partial,
+    observedAtMs: pages.startedAtMs,
+  };
+}
+
+/** One list gathered over the pages of a read. */
+class Gathered {
+  readonly nodes: unknown[] = [];
+  cursor: string | null = null;
+  done = false;
+  readonly #seen = new Set<string | null>();
+
+  /** Take the list's part of one page. False when the page does not hold its
+   * nodes, does not say whether the list goes on, or names a page that was
+   * already asked for. A finished list ignores later pages. */
+  add(connection: unknown): boolean {
+    if (this.done) return true;
+    const nodes = nodesOf(connection);
+    const next = nextCursor(connection);
+    if (!nodes || next === undefined || this.#seen.has(next)) return false;
+    this.#seen.add(next);
+    this.nodes.push(...nodes);
+    this.done = next === null;
+    this.cursor = next ?? this.cursor;
+    return true;
+  }
+}
+
+/** The pages of one pull, which must all describe one comparison. */
+class PullRead {
+  readonly threads = new Gathered();
+  readonly timeline = new Gathered();
+  #compared: string | undefined;
+
+  /** Take one page. Answers why the pages are no whole, if they are not. */
+  take(pull: Json): CoverageGapReason | undefined {
+    const compared = comparison(pull);
+    this.#compared ??= compared;
+    if (compared !== this.#compared) return "source-moved";
+    return this.threads.add(pull.reviewThreads) &&
+      this.timeline.add(pull.timelineItems)
+      ? undefined
+      : "incomplete-read";
+  }
+
+  get done(): boolean {
+    return this.threads.done && this.timeline.done;
+  }
+}
+
+async function readPull(
+  session: Session,
+  number: number,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const read = new PullRead();
+  const { threads, timeline } = read;
+  let partial = false;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = {
+      number,
+      threads: threads.cursor,
+      history: timeline.cursor,
+    };
+    const located = await seek(
+      session,
+      { operation: "JigPull", query: PULL_QUERY, variables },
+      { field: "pullRequest", id: "number", value: number },
+    );
+    if (!located.ok) return located;
+    // A pull that disappears between two pages settles nothing.
+    if (located.value.kind === "absent")
+      return page === 0 ? ok(located.value) : unread("source-moved");
+    const pull = located.value.item;
+    // An error on any page is a part of the pull that this read did not see.
+    partial ||= located.value.partial;
+    const broken = read.take(pull);
+    if (broken) return unread(broken);
+    if (read.done) {
+      const gathered = {
+        pull,
+        threads: threads.nodes,
+        timeline: timeline.nodes,
+      };
+      const context = factContext(session, { ...located.value, partial });
+      const facts = pullFacts(gathered, context);
+      return facts ? ok(facts) : unread("invalid-reply");
+    }
+  }
+  return unread("incomplete-read");
+}
+
+async function readIssue(
+  session: Session,
+  number: number,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const located = await seek(
+    session,
+    { operation: "JigIssue", query: ISSUE_QUERY, variables: { number } },
+    { field: "issue", id: "number", value: number },
+  );
+  if (!located.ok) return located;
+  if (located.value.kind === "absent") return ok(located.value);
+  const { item } = located.value;
+  const facts = issueFacts(item, factContext(session, located.value));
+  return facts ? ok(facts) : unread("invalid-reply");
+}
+
+async function readCommit(
+  session: Session,
+  sha: string,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const located = await seek(
+    session,
+    { operation: "JigCommit", query: COMMIT_QUERY, variables: { sha } },
+    { field: "object", id: "oid", value: sha },
+  );
+  if (!located.ok) return located;
+  if (located.value.kind === "absent") return ok(located.value);
+  const { item, partial } = located.value;
+  if (partial) return unread("invalid-reply");
+  const contexts = checksOf(item);
+  const facts =
+    contexts && commitFacts(contexts, sha, factContext(session, located.value));
+  return facts ? ok(facts) : unread("incomplete-read");
+}
+
+/** Every check of a commit, or undefined when one answer does not hold them
+ * all. GitHub answers null for a commit that has none. */
+function checksOf(commit: Json): readonly unknown[] | undefined {
+  if (commit.statusCheckRollup === null) return [];
+  const contexts = members(
+    object(commit.statusCheckRollup)?.contexts,
+    (check) => check,
+    100,
+  );
+  return contexts.complete ? contexts.values : undefined;
+}
+
+async function readTarget(
+  session: Session,
+  parsed: ParsedTarget,
+): Promise<ReadOutcome<TargetAnswer>> {
+  switch (parsed.kind) {
+    case "pull":
+      return await readPull(session, parsed.prNumber);
+    case "commit":
+      return await readCommit(session, parsed.headSha);
+    case "issue":
+      return await readIssue(session, Number(parsed.itemId));
+  }
+}
+
+const LISTS = {
+  pulls: { operation: "JigPulls", query: PULLS_QUERY, field: "pullRequests" },
+  issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
+} as const;
+
+async function listItems(
+  { pages, repository }: Session,
+  kind: InventoryScope["kind"],
+  cursor: string | null,
+): Promise<ReadOutcome<InventoryAnswer>> {
+  const { operation, query, field } = LISTS[kind];
+  const variables = { ...address(repository), cursor };
+  const answer = await pages.page({ operation, query, variables });
+  if (!answer.ok) return answer;
+  const enclosing = visible(answer.value, repository);
+  if (!enclosing) return unread("not-visible");
+  const list = enclosing[field];
+  const next = nextCursor(list);
+  const numbers = nodesOf(list)?.map((node) =>
+    itemNumber(object(node)?.number),
+  );
+  // A member this answer hides could be any item, so the page is not whole.
+  const whole =
+    answerErrors(answer.value).length === 0 && !numbers?.includes(undefined);
+  const { authorityGeneration } = answer.value;
+  return whole && numbers && next !== undefined
+    ? ok({ authorityGeneration, presentIds: numbers.map(String), next })
+    : unread("incomplete-read");
+}
+
+export function createGithubReader(options: GithubReaderOptions): SourceReader {
+  const { forgeId, repositories } = options;
+  const issues = trackerPartition(forgeId);
+  const byId = new Map(
+    repositories.map((known) => [known.repositoryId, known]),
+  );
+  const byPartition = new Map(
+    repositories.map((known) => [
+      repoPartition(forgeId, known.repositoryId),
+      known,
+    ]),
+  );
+
+  /** A tracker partition holds the issues of every repository of the forge, so
+   * the namespace names the one an issue is in. */
+  function repositoryOf(partition: string, namespace: string | null) {
+    return partition === issues
+      ? byId.get(namespace ?? "")
+      : byPartition.get(partition);
+  }
+
+  const subject = ({ ownerId, repositoryId }: GithubRepository) =>
+    ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
+
+  const open = (repository: GithubRepository, signal?: AbortSignal) => ({
+    forgeId,
+    repository,
+    pages: startRead(options, subject(repository), signal),
+  });
+
+  return {
+    subjectOf(partition, namespace) {
+      const repository = repositoryOf(partition, namespace);
+      return repository && subject(repository);
+    },
+    async read(target, signal) {
+      const parsed = parseTarget(target);
+      const repository = repositoryOf(
+        target.partition,
+        targetNamespace(target),
+      );
+      return parsed && repository
+        ? await readTarget(open(repository, signal), parsed)
+        : unread("outside-scope");
+    },
+    async list(partition, scope, cursor, signal) {
+      const repository = repositoryOf(partition, scopeNamespace(scope));
+      return repository
+        ? await listItems(open(repository, signal), scope.kind, cursor)
+        : unread("outside-scope");
+    },
+  };
+}

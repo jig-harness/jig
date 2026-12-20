@@ -15,14 +15,9 @@ const ROOT = resolve(import.meta.dir, "../..");
 const PLUGIN = join(ROOT, "plugin");
 const ENTRY = join(PLUGIN, "jig.ts");
 
-const COMMAND_MODULES = [
-  "plugin/runtime/verb-commands.ts",
-  "plugin/gc/command.ts",
-  "plugin/budget/command.ts",
-] as const;
+const COMMAND_MODULES = ["plugin/runtime/verb-commands.ts"] as const;
 
 const FORBIDDEN_IN_PARSERS = [
-  /^plugin\/(gc|budget)\/(component|cli)\.ts$/,
   /\/tick\.ts$/,
   /\/harness\.ts$/,
   /\/upgrade\.ts$/,
@@ -101,31 +96,17 @@ test("pure Optique command modules import no runtime component, CLI, YAML, or SQ
   }
 });
 
-test("jig --help loads only pure command definitions and zero component implementations", () => {
+test("jig --help loads only pure command definitions, never the verbs' implementations", () => {
   const loaded = loadedModulesFor(["--help"]);
   expect(loaded).toContain("plugin/jig.ts");
   expect(loaded).toContain("plugin/runtime/verb-commands.ts");
-  expect(
-    loaded.filter((file) =>
-      /^plugin\/(gc|budget)\/(component|cli)\.ts$/.test(file),
-    ),
-  ).toEqual([]);
+  expect(loaded).not.toContain("plugin/runtime/verbs.ts");
   expect(loaded.length).toBeLessThanOrEqual(22);
 });
 
-test("jig budget --help loads only budget's parser, never sibling commands or implementations", () => {
-  const loaded = loadedModulesFor(["budget", "--help"]);
-  expect(loaded).toContain("plugin/budget/command.ts");
-  expect(loaded.filter((file) => /^plugin\/(gc)\//.test(file))).toEqual([]);
-  expect(loaded).not.toContain("plugin/budget/component.ts");
-});
-
-test("withheld jig upgrade --scheduled loads no components, harness, or upgrade runner", () => {
+test("withheld jig upgrade --scheduled loads no harness or upgrade runner", () => {
   const loaded = loadedModulesFor(["upgrade", "--scheduled"]);
   expect(loaded).toContain("plugin/runtime/scheduled-upgrade.ts");
   expect(loaded).not.toContain("plugin/runtime/harness.ts");
   expect(loaded).not.toContain("plugin/runtime/upgrade.ts");
-  expect(loaded.filter((file) => /^plugin\/(gc|budget)\//.test(file))).toEqual(
-    [],
-  );
 });

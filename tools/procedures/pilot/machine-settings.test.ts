@@ -365,7 +365,10 @@ describe("this repository's own settings", () => {
    * The code the map probes, by the names CI looks for in a test to run it when
    * one of these files changes (scripts/test-reach.ts).
    */
-  const PROBED = ["plugin/gc/config.ts", "plugin/gc/job-spec.ts"];
+  const PROBED = [
+    "packages/harness/src/gc/config.ts",
+    "packages/harness/src/gc/job-spec.ts",
+  ];
   /** As long as the longest entry the reference has had. */
   const LONG = "A receipt is kept while a newer one covers its kinds. ".repeat(
     46,

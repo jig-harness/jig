@@ -160,7 +160,7 @@ private-network front) serve the hub alone, and the dispatcher stays a
 timer-run tick that only calls out. The hub runs under an OS user of its
 own, never the dispatcher's (`jig install hub` refuses that user), so a
 session the dispatcher starts reads neither the hub's settings nor its
-database ([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md)).
+database ([plugin/hub/README.md](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md)).
 
 ### 2026-12-01 — dispatched sessions default to the process runtime (v1.3)
 

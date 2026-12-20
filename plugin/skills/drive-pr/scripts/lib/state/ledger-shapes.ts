@@ -50,6 +50,11 @@ export const LEDGER_DRIVER_SHAPE = s.object({
   recoveryVersion: s.optional(s.literal(1)),
   started: s.optional(text),
   position: s.optional(count),
+  // Published unrestricted, as the stable ledger accepted unknown keys before
+  // these fields existed; their readers check them: the driver's beat
+  // (`../ledger-window.ts`), and why a driver that ended kept its locks.
+  beatSeconds: s.optional(s.unknown()),
+  retained: s.optional(s.unknown()),
 });
 
 export const LEDGER_CLAIM_REF_SHAPE = s.object({
@@ -238,6 +243,9 @@ const payloadFields = <const V extends readonly number[]>(
     // Published unrestricted, as the stable ledger accepted it before the field
     // existed; the reader checks it is a whole number (`ledger.ts`).
     roundsGranted: s.optional(s.unknown()),
+    // Published unrestricted for the same reason; the reader checks it is a
+    // boolean (`targeted-checks.ts`).
+    targetedChecks: s.optional(s.unknown()),
     // The circuit breaker's raises and first launch, unrestricted as the stable
     // ledger accepted them before they existed; the reader drops a malformed
     // one, except a first launch it cannot read, which refuses the ledger

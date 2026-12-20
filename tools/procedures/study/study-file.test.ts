@@ -125,7 +125,9 @@ describe("a study's departures from the pilot protocol", () => {
             source: "changes",
             paths:
               over.paths ??
-              (id === "machine-defaults" ? ["plugin/**"] : ["**"]),
+              (id === "machine-defaults"
+                ? ["plugin/**", "packages/harness/src/gc/**"]
+                : ["**"]),
           },
           context:
             over.context ??

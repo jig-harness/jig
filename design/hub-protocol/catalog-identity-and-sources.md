@@ -207,7 +207,7 @@ The proposed cutover version of `health.status` requires
 [`hubCircuitBreakers`](schemas/common.schema.json). Reuse it in
 `viewer.snapshot` under `health` and in `viewer.batch` under `healthDelta`
 when Health is requested and `health.read` is granted. Do not mix earlier
-drafts or the [existing plugin](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md) with cutover
+drafts or the [existing plugin](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) with cutover
 readers. Verify [package and message versions](../hub-interfaces.md#one-definition-for-each-message)
 before activation. After release change the message version for any
 incompatible shape, including added fields rejected by closed readers.
@@ -275,8 +275,8 @@ incompatible shape, including added fields rejected by closed readers.
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific webhook secret · GitHub delivery
 - **Permission:** `X-Hub-Signature-256` (`HMAC-SHA256`) verified over exact raw request bytes before JSON parsing. Because GitHub sends **no** signed delivery timestamp header and `X-GitHub-Delivery` is unsigned, `OP-SRC-01` binds duplicate/freshness decisions to the authenticated payload identity (repository and pull IDs, action, stable review or request and event identity where present, signed payload fields and body digest) and governed conditional re-reads (`OP-SRC-03`), treating `X-GitHub-Delivery` only as a diagnostic correlation hint.
 - **Preconditions:** Raw body `<= 25 MiB`; repository in hub's configured scope
-- **State transition / Durable decision point:** Under repository partition lock: atomically persist authenticated event fingerprint, source facts, advanced `latestSourceWatermark`, and a **resumable work-partition invalidation obligation** (`appliedToWork: false`) before returning `202`. Duplicate delivery checks the obligation by authenticated payload identity: if `appliedToWork: false`, resumes work-partition invalidation idempotently by `sourceWatermark` before returning `200`; if already applied, returns `200` no-op.
-- **Allowed effects:** Updates source facts, invalidates affected merge comparisons on base/head or confirmed review changes, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
+- **State transition / Durable decision point:** Under repository partition lock: atomically persist authenticated event fingerprint, advanced `latestSourceWatermark`, and a **resumable work-partition invalidation obligation** (`appliedToWork: false`) before returning `202`. Duplicate delivery checks the obligation by authenticated payload identity: if `appliedToWork: false`, resumes work-partition invalidation idempotently by `sourceWatermark` before returning `200`; if already applied, returns `200` no-op.
+- **Allowed effects:** Marks the named item for a governed re-read (`OP-SRC-03`), which updates its source facts; invalidates affected merge comparisons on base/head or confirmed review changes, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
 - **Transport / Route & Proof:** `POST /webhooks/github` on `webhooks` listener · `X-Hub-Signature-256`
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target; failed deliveries redriven from GitHub delivery log
 - **Coded failure modes:** `unauthorized`, `invalid-request`, `payload-too-large`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -296,8 +296,8 @@ notifications through `OP-SRC-03`. A replay cannot restore an approval.
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific Linear webhook secret · delivery ID and issue occurrence
 - **Permission:** `Linear-Signature` (`HMAC-SHA256`) verified over exact raw bytes before parse, **plus** freshness check strictly against Linear's signed JSON body field `webhookTimestamp` (within bounded replay window, default 5 minutes; no unsigned header fallback)
 - **Preconditions:** Team/queue in configured served namespaces
-- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, normalized tracker facts, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `202`; duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
-- **Allowed effects:** Refreshes Work view priority/state/assignee and prompts hub eligibility evaluation
+- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `200` (the tracker retries and may disable its webhook on any other status); duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
+- **Allowed effects:** Marks the named issue for a governed re-read (`OP-SRC-04`), which refreshes Work view priority/state/assignee and prompts hub eligibility evaluation
 - **Transport / Route & Proof:** `POST /webhooks/linear` on `webhooks` listener · `Linear-Signature` + native Linear timestamp
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target
 - **Coded failure modes:** `unauthorized`, `invalid-request`, `payload-too-large`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -389,6 +389,24 @@ Neither observation authorizes mutation. Apply the
 [event revision rules](ordering-and-recovery.md#source-batch-replay)
 for both kinds.
 
+### Intake quota
+
+Each integration credential may send 120 reports a minute and 64 MiB of
+report bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-07`. Past either limit the Hub answers `rate-limited` with the
+`retryMs` to the next minute or hour, records nothing and does not count the
+refused report. The connector keeps the page and sends it again. The Hub
+counts in memory, so a restart begins a new allowance.
+
+The quota is also the growth bound of ordinary observations, which the Hub
+does not remove yet. An accepted source revision adds one observation, at most
+one approval decision, one invalidation and one row for each new event
+revision. A stale report can add only event revisions the Hub has not seen and
+one dispute for each subject. Small reports can take about six times their
+size once stored and indexed, so plan for up to 400 MiB an hour from a
+credential that spends its whole quota. Incomplete approval histories have
+[their own bounds](ordering-and-recovery.md#approval-replay).
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -397,10 +415,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..100 observations keyed by canonical `(trackerInstanceId, trackerNamespace, issueId)`
 - **Permission:** Enrolled `role: "integration"` credential whose approved `integrationGrants` explicitly cover `(trackerInstanceId, trackerNamespace, "tracker-issue")`—rechecked against enabled `grantRevision` at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`. Cannot claim work, launch sessions or approve writes.
 - **Preconditions:** Connector supplies its own monotonic `sourceRevision` (distinct from hub-assigned `evidenceRevision`), `observedAtMs <= hubClock + 30s`, optional `issueKey`, `title`, `url`, normalized `workflowState` (`done | in-progress | queued | blocked | backlogged | cancelled`), `closedAtMs` (nullable integer; items closed within the hub's recent-done retention window—default 14 days—remain queryable for Epic Progress), optional `actorAttribution`, and tri-state optional fields (`epicId` and `parentIssueId`: `null` = confirmed standalone, omitted = unknown; `blockedBy[]` of `{ trackerInstanceId, namespace, issueId, issueKey }`: `[]` = confirmed unblocked, omitted = unknown; `assignee`: `null` = confirmed unassigned, omitted = unknown; `issueLabels[]`: `[]` = confirmed empty, omitted = unknown, preserving exact source spelling)
-- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
+- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
 - **Allowed effects:** Unverified connector observations update display/hints only until a trusted tracker read/adapter confirms assignment or mutation preconditions at claim/publish
 - **Transport / Route & Proof:** `POST /v1/intake/tracker` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-06` — `forge.observed` (`v: 1`)
@@ -411,10 +429,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..50 pull-request observations keyed by canonical `(forgeId, repoId, pullId)`
 - **Permission:** Enrolled `role: "integration"` credential whose `integrationGrants` cover `(forgeId, repoId, factFamilies)` rechecked at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, `actorAttribution` and optional `approvalEvidence` under the `forge` fact family
-- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
+- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
 - **Allowed effects:** Updates Work display and prompts refresh. Unverified connector observations **cannot** independently certify merge readiness (`ADR-0029`) or trigger follow-up from a `merged` claim until confirmed by a trusted source read (`OP-SRC-03` or trusted host/dispatcher forge verification at `OP-EFF-01`).
 - **Transport / Route & Proof:** `POST /v1/intake/forge` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### Pull request approval evidence
@@ -489,7 +507,7 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
 - **State transition / Durable decision point:** Commits CI run observation in repository partition, advances hub `evidenceRevision`, persists resumable work-partition invalidation
 - **Allowed effects:** Displays CI status and may prompt `ci.repair` evaluation; **cannot** certify a required check for merge readiness alone (`ADR-0029` / `ADR-0030`)
 - **Transport / Route & Proof:** `POST /v1/intake/ci` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-08` — `intake.inventory` (`v: 1`)
@@ -698,10 +716,10 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · viewer's subscribed feed from `cursor`
 - **Permission:** Active viewer grant (`work.read`); rechecked at admission and again before releasing a held poll reply
 - **Preconditions:** Valid HMAC-authenticated `cursor` matching `(instanceId, principalId, grantRevision, scopeDigest)`; optional `waitMs` in `0..30000`; optional `batchId` and `partIndex` when requesting continuation part `2..N` of a split batch
-- **State transition / Durable decision point:** Long-poll wait up to 30s; answers immediately with `viewer.batch` carrying `cursor` (`null` on intermediate split parts `1..N-1`, non-null commit cursor on final part `batchPart === batchTotal`), optional `batchId`, `batchPart`, `batchTotal`, `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional top-level `reset: true`, `updates[]`, `removals[]`, optional `inboxUpdates[]`, `inboxRemovals[]`, `healthDelta`, and optional `scopeInvalidation: { reason: "scope-changed" | "grant-narrowed" | "cursor-expired", removedRepositories?, removedHostIds? }`. When more than 200 row changes occur in one atomic revision, the hub emits split part 1 with `cursor: null`, `batchId`, `batchPart: 1`, `batchTotal: N`; the client requests each subsequent part by passing `(cursor, batchId, partIndex: k)` and advances its saved `cursor` only after receiving part `N` with the non-null commit cursor.
+- **State transition / Durable decision point:** Long-poll wait up to 30s; answers immediately with `viewer.batch` carrying `cursor` (`null` on intermediate split parts `1..N-1`, non-null commit cursor on final part `batchPart === batchTotal`), optional `batchId`, `batchPart`, `batchTotal`, `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional top-level `reset: true`, `updates[]`, `removals[]`, optional `inboxUpdates[]`, `inboxRemovals[]`, `healthDelta`, and optional `scopeInvalidation: { reason: "scope-changed" | "grant-narrowed" | "cursor-expired", removedRepositories?, removedHostIds? }`. When more than 200 row changes occur in one atomic revision, the hub emits split part 1 with `cursor: null`, `batchId`, `batchPart: 1`, `batchTotal: N`; the client requests each subsequent part by passing `(cursor, batchId, partIndex: k)` and advances its saved `cursor` only after receiving part `N` with the non-null commit cursor. `streamSeq` stays strictly increasing across parts: part `k` carries part 1's `streamSeq` + `k` − 1, part 1's is greater than the last committed `streamSeq`, and the committed `streamSeq` is the final part's. The next revision is numbered above it; only a reply without changes may repeat the committed `streamSeq`. A client refuses any other numbering as an inconsistent batch. A client resuming from a saved `cursor` does not know the committed `streamSeq`, so it checks from the first batch it receives.
 - **Allowed effects:** Client applies `updates`, `removals`, `inboxUpdates`, `inboxRemovals` and `healthDelta` atomically (using `repoId` and `hostId` to drop invalidated rows without marking occurrences settled) before saving `cursor`; rejects any late response with `grantRevision < latestSeen`
 - **Transport / Route & Proof:** `POST /feed/changes` on `feed`/`auth` · 30s HTTPS long poll (40s HTTP deadline)
-- **Limits, Timeouts & Retries:** Max 200 row deltas per part; normal empty reply is `200` success; immediate reconnect on success; jittered backoff on error; reload `OP-VIEW-02` on `reset: true` or `410 cursor-expired`
+- **Limits, Timeouts & Retries:** Max 200 row deltas per part; normal empty reply is `200` success; immediate reconnect on success; jittered backoff on error; reload `OP-VIEW-02` on `reset: true` or `410 cursor-expired`; one viewer holds at most 24 of the 128 active-request slots, at most 8 of them `/feed/changes` requests; all `/feed/changes` requests together hold at most 96, so polls can never take the slots left for other requests, operator requests included; each continuation part counts as a `/feed/changes` request, and a client refused one restarts the batch from its saved `cursor`; a viewer over its own share gets a retryable `rate-limited`, and a request that finds the shared slots taken gets a retryable `hub-busy`, each with `retryMs`
 - **Coded failure modes:** `invalid-request`, `invalid-cursor`, `unauthorized`, `token-revoked`, `instance-mismatch`, `outside-scope`, `grant-stale`, `cursor-expired`, `rate-limited`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
 
 ### `OP-VIEW-04` — `work.list` (`v: 1`)

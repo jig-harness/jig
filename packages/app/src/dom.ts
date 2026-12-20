@@ -90,6 +90,8 @@ export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
     const replacement = [
       ...node.querySelectorAll<HTMLElement>("[data-focus]"),
     ].find((element) => element.dataset.focus === key);
-    (replacement ?? node).focus({ preventScroll: true });
+    // A disabled control takes no focus, which would drop it to the page.
+    const open = replacement?.matches(":disabled") ? undefined : replacement;
+    (open ?? node).focus({ preventScroll: true });
   }
 }

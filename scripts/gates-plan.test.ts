@@ -51,6 +51,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-glossary-coverage.ts",
     "bun scripts/check-no-tracker-refs.ts",
     "bun scripts/check-tracker-boundary.ts",
+    "bun scripts/check-controller-isolation.ts",
     "bun scripts/check-skill-groups.ts",
     "bun scripts/check-records-registry.ts",
     "bun scripts/check-throws.ts",
@@ -199,7 +200,7 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-test("only an opted-in dispatch launch runs the targeted form", async () => {
+test("a dispatch launch runs the targeted form only where the setting is on", async () => {
   const { gateRun, omittedDispatchChecks, testStage } = await import(
     "./gates.ts"
   );
@@ -293,10 +294,12 @@ async function tabPassEnv(
           ? null
           : {
               pid: 1,
+              worktree: "/work/tree",
               started: isoFromMs(OPENED),
               log: null,
               model: "sonnet",
               permissionMode: null,
+              targetedChecks: null,
               doctor: null,
             },
       now: () => OPENED,

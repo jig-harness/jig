@@ -185,7 +185,7 @@ const PILOT_PROCEDURES: Readonly<Record<string, PilotProcedure>> = {
     qualifiedName: "docs/defaults",
     settings: pilotSettings(
       "docs/defaults",
-      ["plugin/**"],
+      ["plugin/**", "packages/harness/src/gc/**"],
       ["changed_paths", "configuration_reference", "setting_behavior"],
       "claim_matches_behavior",
     ),

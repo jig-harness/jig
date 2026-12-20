@@ -4,7 +4,10 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
+import { addedPartitionKind } from "../recovery-log/integrity.ts";
+import { openAlone } from "./alone.ts";
 import { requireHubSchema } from "./schema.ts";
+import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
   readonly databasePath: string;
@@ -17,26 +20,65 @@ export interface ListenerStorageConfig {
 
 export type StorageRefusal =
   | "busy"
+  | "recovery-paused"
+  | "quarantine-active"
+  | "key-reused"
+  | "lease-expired"
+  | "attempt-closed"
+  | "already-consumed"
+  | "reservation-expired"
+  | "grant-stale"
+  | "lease-lost"
+  | "reconciliation-proof-invalid"
+  | "escalation-required"
+  | "proposal-mismatch"
+  | "evidence-purged"
+  | "not-found"
   | "missing-partition"
   | "revision-conflict"
   | "stale-revision"
   | "exclusive-target-conflict"
   | "stale-evidence"
+  | "scan-boundary-expired"
   | "grant-unavailable"
   | "work-unavailable"
-  | "lease-unavailable";
+  | "lease-unavailable"
+  | "person-required"
+  | "rate-limited"
+  | "outside-scope"
+  | "host-conflict"
+  | "credential-revoked"
+  | "incarnation-fenced";
+
+/** Closed error classes thrown by the SQLite Hub storage adapter.
+ * - `invalid-input`: caller supplied arguments outside the storage contract.
+ * - `invalid-database`: database verification failed, stored records violate
+ *   Hub invariants, or SQLite reported database corruption.
+ * - `storage-error`: non-contention SQLite or driver failure (constraints,
+ *   I/O, read-only database, full disk, closed connection, or contention on a
+ *   read method that does not return a `Decision`). */
+export type HubStorageErrorCode =
+  | "invalid-input"
+  | "invalid-database"
+  | "storage-error";
 
 export class HubStorageError extends Error {
-  readonly code: "invalid-input" | "invalid-database";
+  readonly code: HubStorageErrorCode;
 
   constructor(
-    code: HubStorageError["code"],
+    code: HubStorageErrorCode,
     message: string,
     options?: { readonly cause?: unknown },
   ) {
     super(message, options);
     this.name = "HubStorageError";
     this.code = code;
+  }
+}
+
+export class ForeignInstance extends HubStorageError {
+  constructor() {
+    super("invalid-database", "Hub instance identity mismatch");
   }
 }
 
@@ -53,20 +95,27 @@ export type Decision =
 
 export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
 
-export const changed: Decision = { ok: true, changed: true };
-export const unchanged: Decision = { ok: true, changed: false };
-export function refuse(code: Exclude<StorageRefusal, "busy">): Decision {
-  return { ok: false, code };
+export const changed = { ok: true, changed: true } as const satisfies Decision;
+export const unchanged = {
+  ok: true,
+  changed: false,
+} as const satisfies Decision;
+export function refuse<Code extends Exclude<StorageRefusal, "busy">>(
+  code: Code,
+) {
+  return { ok: false, code } as const;
 }
 
 export function first<T>(db: Queries, query: SQL): T | undefined {
   return db.all<T>(query)[0];
 }
 
-export function safeInteger(
+function integer(
   value: unknown,
   field: string,
-  minimum = 0,
+  minimum: number,
+  code: "invalid-input" | "invalid-database",
+  label: string,
 ): number {
   const number = typeof value === "bigint" ? Number(value) : value;
   if (
@@ -74,8 +123,31 @@ export function safeInteger(
     !Number.isSafeInteger(number) ||
     number < minimum
   )
-    throw new HubStorageError("invalid-input", `invalid Hub integer: ${field}`);
+    throw new HubStorageError(code, `${label}: ${field}`);
   return number;
+}
+
+export function safeInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  return integer(value, field, minimum, "invalid-input", "invalid Hub integer");
+}
+
+/** Validate an integer decoded from a stored database row. */
+export function storedInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  return integer(
+    value,
+    field,
+    minimum,
+    "invalid-database",
+    "invalid stored Hub integer",
+  );
 }
 
 export function isIdentifier(value: unknown): value is string {
@@ -90,6 +162,16 @@ export function isIdentifier(value: unknown): value is string {
 export function identifier(value: string): string {
   if (!isIdentifier(value))
     throw new HubStorageError("invalid-input", "invalid Hub identifier");
+  return value;
+}
+
+/** Validate an identifier decoded from a stored database row. */
+export function storedIdentifier(value: string): string {
+  if (!isIdentifier(value))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub identifier",
+    );
   return value;
 }
 
@@ -130,7 +212,7 @@ function verifyIntegers(db: Database) {
         `SELECT ${checks.join(",")} FROM ${quote(name)} WHERE ${checks.join(" OR ")} LIMIT 1`,
       )
       .values()[0];
-    const invalid = row?.indexOf(1n);
+    const invalid = row?.findIndex((found) => Number(found) === 1);
     if (invalid !== undefined && invalid >= 0)
       throw new HubStorageError(
         "invalid-database",
@@ -139,8 +221,12 @@ function verifyIntegers(db: Database) {
   }
 }
 
-function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
-  requireHubSchema(db);
+function verifyDatabase(
+  db: Database,
+  pin: ListenerStorageConfig["instance"],
+  applicationId?: number,
+) {
+  requireHubSchema(db, applicationId);
   const root = db
     .query<
       { instance_id: string; generation: bigint; manifest_digest: string },
@@ -156,10 +242,7 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )
-    throw new HubStorageError(
-      "invalid-database",
-      "Hub instance identity mismatch",
-    );
+    throw new ForeignInstance();
   const heads = db
     .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
     .all();
@@ -168,7 +251,7 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
       throw new HubStorageError("invalid-database", `missing ${key} partition`);
   for (const { p, kind } of heads) {
     if (kind === "directory" || kind === "work") continue;
-    if (!p.startsWith(`${kind}:`) || p.length <= kind.length + 1)
+    if (addedPartitionKind(p) !== kind)
       throw new HubStorageError(
         "invalid-database",
         `invalid ${kind} partition identity`,
@@ -187,13 +270,81 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
     );
 }
 
+function nativeDriverError(error: unknown): unknown {
+  if (error instanceof SQLiteError) return error;
+  if (
+    error instanceof Error &&
+    (error.cause instanceof SQLiteError ||
+      ((error.name === "DrizzleError" ||
+        error.constructor?.name === "DrizzleQueryError") &&
+        error.cause instanceof Error))
+  )
+    return error.cause;
+  return error;
+}
+
+export function storageFailure(error: unknown): HubStorageError {
+  if (error instanceof HubStorageError) return error;
+  const native = nativeDriverError(error);
+  if (native instanceof SQLiteError) {
+    const primary = native.errno & 0xff;
+    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+    if (primary === 11 || primary === 26)
+      return new HubStorageError(
+        "invalid-database",
+        native.message || "Hub SQLite database is corrupt",
+        { cause: native },
+      );
+  }
+  return new HubStorageError(
+    "storage-error",
+    native instanceof Error && native.message
+      ? native.message
+      : "Hub SQLite storage failure",
+    { cause: native },
+  );
+}
+
+export function readQuery<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw storageFailure(error);
+  }
+}
+
 function databaseFailure(error: unknown): HubStorageError {
-  if (error instanceof HubStorageError && error.code === "invalid-database")
+  if (error instanceof HubStorageError) {
+    if (error.code === "invalid-input")
+      // Stored values are validated during verification; a rejection there
+      // means the database is invalid, not the caller's arguments.
+      return new HubStorageError("invalid-database", error.message, {
+        cause: error,
+      });
     return error;
+  }
+  const native = nativeDriverError(error);
+  if (native instanceof SQLiteError) {
+    const primary = native.errno & 0xff;
+    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+    if (primary === 11 || primary === 26)
+      return new HubStorageError(
+        "invalid-database",
+        native.message || "Hub SQLite database is corrupt",
+        { cause: native },
+      );
+    return new HubStorageError(
+      "storage-error",
+      native.message || "Hub SQLite storage failure",
+      { cause: native },
+    );
+  }
   return new HubStorageError(
     "invalid-database",
-    error instanceof Error ? error.message : "invalid Hub database",
-    { cause: error },
+    native instanceof Error && native.message
+      ? native.message
+      : "invalid Hub database",
+    { cause: native },
   );
 }
 
@@ -216,17 +367,62 @@ function provisionedPath(databasePath: string): string {
   return databasePath;
 }
 
+/** Verify the stored identity without changing the file or its log. */
+export function verifyStored(config: ListenerStorageConfig) {
+  readStored(config, () => undefined);
+}
+
+/** Verify a database and read from it, without changing the file, its log or
+ * a lock that its writer sees. A copy can be read without the log beside it. */
+export function readStored<T>(
+  { databasePath, instance }: ListenerStorageConfig,
+  read: (db: Queries) => T,
+  copy?: { readonly backup: boolean },
+): T {
+  let sqlite: Database | undefined;
+  try {
+    const path = provisionedPath(databasePath);
+    sqlite = copy
+      ? openAlone(path)
+      : new Database(path, {
+          readonly: true,
+          strict: true,
+          safeIntegers: true,
+        });
+    const stored = sqlite;
+    return stored
+      .transaction(() => {
+        verifyDatabase(
+          stored,
+          instance,
+          copy?.backup ? BACKUP_APPLICATION_ID : undefined,
+        );
+        return read(drizzle(stored));
+      })
+      .deferred();
+  } catch (error) {
+    throw databaseFailure(error);
+  } finally {
+    sqlite?.close();
+  }
+}
+
 export function connect(config: ListenerStorageConfig) {
   const { databasePath, instance } = config;
   identifier(instance.instanceId);
   identifier(instance.manifestDigest);
   safeInteger(instance.generation, "pinned generation", 1);
   const path = provisionedPath(databasePath);
-  const sqlite = new Database(path, {
-    readwrite: true,
-    strict: true,
-    safeIntegers: true,
-  });
+  let sqlite: Database;
+  try {
+    sqlite = new Database(path, {
+      readwrite: true,
+      strict: true,
+      safeIntegers: true,
+    });
+  } catch (error) {
+    throw databaseFailure(error);
+  }
   try {
     sqlite.exec(
       "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
@@ -256,26 +452,31 @@ export function connect(config: ListenerStorageConfig) {
     return { sqlite, db: drizzle(sqlite) };
   } catch (error) {
     sqlite.close();
-    throw error;
+    throw databaseFailure(error);
   }
 }
 
-export function readHead(db: Queries, partition: string) {
+function readHeadQuery(db: Queries, key: string) {
   const row = first<{
     applied_seq: bigint;
     op_id: string | null;
     entry_digest: string | null;
   }>(
     db,
-    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${identifier(partition)} COLLATE BINARY`,
+    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
   );
   return (
     row && {
-      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+      sequence: storedInteger(row.applied_seq, "partition_head.applied_seq"),
       operationId: row.op_id,
       entryDigest: row.entry_digest,
     }
   );
+}
+
+export function readHead(db: Queries, partition: string) {
+  const key = identifier(partition);
+  return readQuery(() => readHeadQuery(db, key));
 }
 
 class NoChange extends Error {
@@ -287,17 +488,14 @@ class NoChange extends Error {
   }
 }
 
-export type Mutate = (
+export type Mutate<Result = Decision> = (
   partition: string,
   alsoLock: readonly string[],
   decide: (tx: Queries) => Decision,
-) => Decision;
+) => Result;
 
 export function contention(error: unknown): Decision | undefined {
-  const native =
-    error instanceof Error && error.cause instanceof SQLiteError
-      ? error.cause
-      : error;
+  const native = nativeDriverError(error);
   if (!(native instanceof SQLiteError)) return undefined;
   const primary = native.errno & 0xff;
   // SQLite puts the primary result in the low byte of an extended result.
@@ -322,15 +520,17 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
     try {
       return db.transaction(
         (tx) => {
+          if (first(tx, sql`SELECT 1 FROM recovery_position`))
+            return refuse("recovery-paused");
           let sequence: number | undefined;
           for (const key of ordered) {
-            const head = readHead(tx, key);
+            const head = readHeadQuery(tx, key);
             if (!head) return refuse("missing-partition");
             if (key === partition) sequence = head.sequence;
           }
           const result = decide(tx);
           if (!result.ok || !result.changed) throw new NoChange(result);
-          const next = safeInteger(
+          const next = storedInteger(
             (sequence ?? Number.NaN) + 1,
             "next partition sequence",
           );
@@ -345,7 +545,7 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
       if (error instanceof NoChange) return error.result;
       const refusal = contention(error);
       if (refusal) return refusal;
-      throw error;
+      throw storageFailure(error);
     }
   };
 }

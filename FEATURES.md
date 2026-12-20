@@ -297,8 +297,8 @@ directory needs its own install
 ([where it works](plugin/README.md#where-it-works)).
 
 Agent sessions also leave worktrees, scratch directories and tool state
-behind. The [`jig gc`](plugin/gc/README.md) command, shipped with the plugin,
-reports what remains, checks whether it is still in use, and writes a
+behind. The standalone harness's [`jig gc`](packages/harness/src/gc/README.md)
+reports what remains and checks whether it is still in use. It writes a
 [collection receipt](GLOSSARY.md) for every run. A repository declares the
 resource kinds and paths its tools create. A person confirms those bounds
 when installing a machine's daily job, on launchd on macOS, systemd user

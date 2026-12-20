@@ -1,0 +1,687 @@
+// The launcher of the standalone harness, run on an installation made in a
+// scratch home: what it starts, what it refuses, and that a refusal starts
+// nothing with the caller's arguments. The harness is a small shell program
+// that records each start; `starts` names them in order.
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { type LaunchRequest, launch } from "../standalone-harness.ts";
+import { harnessEnvironment } from "../standalone-harness-session.ts";
+import {
+  type Installation,
+  type InstallOptions,
+  install,
+  ON_WINDOWS,
+  PLATFORM,
+  READY,
+  removeInstallations,
+  sha256,
+  signedManifest,
+  signer,
+  TRUSTED,
+} from "./standalone-harness-fixture.ts";
+
+const RUN: LaunchRequest = {
+  required: ["harness.handshake"],
+  args: ["run", "do-item", "12"],
+};
+
+afterEach(removeInstallations);
+
+/** Launches and expects the refusal, with its reason and exactly the starts it allows. */
+async function expectRefusal(
+  home: Installation,
+  reason: RegExp,
+  starts: string[] = [],
+  request: LaunchRequest = RUN,
+): Promise<void> {
+  const outcome = await launch(request, home.place);
+  expect(outcome).toMatchObject({
+    ok: false,
+    failure: {
+      code: "version-incompatible",
+      reason: expect.stringMatching(reason),
+    },
+  });
+  expect(home.starts).toEqual(starts);
+}
+
+describe.skipIf(ON_WINDOWS)("an installed harness", () => {
+  test("confirms itself, then runs with the arguments and gives its exit code", async () => {
+    const home = install();
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
+    expect(home.starts).toEqual(["stdio", "run"]);
+    expect(home.args).toEqual(["run", "do-item", "12"]);
+  });
+
+  test("gets arguments a shell would read exactly as they were given", async () => {
+    const home = install();
+    const args = [
+      "run",
+      "$(touch pwned)",
+      "`id`; echo x && y | z > out",
+      "*",
+      "two words",
+      "",
+      "--",
+      "line\nbreak",
+      `"'\\`,
+    ];
+    expect(await launch({ ...RUN, args }, home.place)).toMatchObject({
+      ok: true,
+    });
+    expect(home.args).toEqual(args);
+  });
+
+  test("runs without any variable that loads code into it", async () => {
+    const home = install();
+    const loaders = [
+      "BUN_OPTIONS",
+      "BUN_BE_BUN",
+      "BUN_INSPECT_PRELOAD",
+      "BUN_JSC_useJIT",
+      "BUN_CONFIG_REGISTRY",
+      "NODE_OPTIONS",
+      "NODE_PATH",
+      "LD_PRELOAD",
+      "LD_LIBRARY_PATH",
+      "LD_AUDIT",
+      "DYLD_INSERT_LIBRARIES",
+      "DYLD_LIBRARY_PATH",
+    ];
+    const env = {
+      ...home.place.env,
+      ...Object.fromEntries(loaders.map((name) => [name, ""])),
+      KEPT: "yes",
+    };
+    expect(await launch(RUN, { ...home.place, env })).toMatchObject({
+      ok: true,
+    });
+    for (const start of ["stdio", "run"] as const) {
+      const names = home.variables(start);
+      expect(names).toContain("KEPT");
+      expect(names.filter((name) => loaders.includes(name))).toEqual([]);
+    }
+  });
+
+  test("is found without PATH, whose jig, sh and bun never run", async () => {
+    const home = install();
+    const decoys = join(home.root, "decoys");
+    mkdirSync(decoys);
+    for (const name of ["jig", "sh", "bun", "env", "node"])
+      writeFileSync(
+        join(decoys, name),
+        `#!/bin/sh\nprintf '${name}\\n' >> '${join(home.root, "decoy-ran")}'\n`,
+        { mode: 0o755 },
+      );
+    const place = {
+      ...home.place,
+      env: { ...home.place.env, PATH: decoys },
+    };
+    expect(await launch(RUN, place)).toMatchObject({ ok: true });
+    rmSync(home.recordPath);
+    expect(await launch(RUN, place)).toMatchObject({ ok: false });
+    expect(() => readFileSync(join(home.root, "decoy-ran"))).toThrow("ENOENT");
+  });
+
+  test("that a signal ended gives 128 and the signal's number", async () => {
+    const home = install();
+    const request = { ...RUN, args: ["run", "signal"] };
+    expect(await launch(request, home.place)).toEqual({ ok: true, value: 143 });
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
+  const named = (home: Installation) => ({
+    path: home.binary,
+    digest: sha256(readFileSync(home.binary)),
+    manifestPath: home.manifestPath,
+    trustedKey: TRUSTED.publicKey,
+  });
+
+  test("runs when it is the installed one", async () => {
+    const home = install();
+    const request = { ...RUN, named: named(home) };
+    expect(await launch(request, home.place)).toEqual({ ok: true, value: 7 });
+    expect(home.starts).toEqual(["stdio", "run"]);
+  });
+
+  test.each<[string, RegExp, (home: Installation) => object]>([
+    [
+      "another digest",
+      /does not match the installation record/,
+      () => ({ digest: sha256("x") }),
+    ],
+    [
+      "another key",
+      /does not match the installation record/,
+      () => ({ trustedKey: signer().publicKey }),
+    ],
+    [
+      "a byte-identical copy at a different path",
+      /does not match the installation record/,
+      (home) => {
+        const path = join(home.root, "copy");
+        writeFileSync(path, readFileSync(home.binary), { mode: 0o755 });
+        return { path };
+      },
+    ],
+  ])("is refused with %s", async (_what, reason, change) => {
+    const home = install();
+    const request = { ...RUN, named: { ...named(home), ...change(home) } };
+    await expectRefusal(home, reason, [], request);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
+  const FILES = [
+    ["the installation record", "recordPath"],
+    ["the release manifest", "manifestPath"],
+    ["the harness", "binary"],
+  ] as const;
+
+  test.each(FILES)("%s that is missing is refused", async (what, file) => {
+    const home = install();
+    rmSync(home[file]);
+    await expectRefusal(home, new RegExp(`${what} .* does not exist`));
+  });
+
+  test.each(FILES)(
+    "%s that is a symbolic link is refused",
+    async (what, file) => {
+      const home = install();
+      const elsewhere = `${home[file]}.real`;
+      renameSync(home[file], elsewhere);
+      symlinkSync(elsewhere, home[file]);
+      await expectRefusal(home, new RegExp(`${what} .* is a symbolic link`));
+    },
+  );
+
+  test.each(FILES)("%s its group may write is refused", async (what, file) => {
+    const home = install();
+    chmodSync(home[file], file === "binary" ? 0o770 : 0o660);
+    await expectRefusal(
+      home,
+      new RegExp(`${what} .* can be written by its group`),
+    );
+  });
+
+  test.each(FILES)("%s everyone may write is refused", async (what, file) => {
+    const home = install();
+    chmodSync(home[file], file === "binary" ? 0o707 : 0o606);
+    await expectRefusal(home, new RegExp(`${what} .* or by everyone`));
+  });
+
+  test.each(FILES)("%s that is a directory is refused", async (what, file) => {
+    const home = install();
+    rmSync(home[file]);
+    mkdirSync(home[file]);
+    await expectRefusal(home, new RegExp(`${what} .* is not a regular file`));
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    "that belongs to another user is refused",
+    async () => {
+      const home = install();
+      const other = (process.getuid?.() ?? 0) + 1;
+      const uid = spyOn(process, "getuid").mockReturnValue(other);
+      try {
+        await expectRefusal(home, /record .* belongs to another user/);
+      } finally {
+        uid.mockRestore();
+      }
+    },
+  );
+
+  test("inside a checkout is refused", async () => {
+    const home = install();
+    mkdirSync(join(home.root, "home", ".git"));
+    await expectRefusal(home, /record .* lies in the checkout/);
+  });
+
+  test("a folder above that its group can write is refused", async () => {
+    const exposed = mkdtempSync(join(realpathSync("/tmp"), "jig-exposed-"));
+    chmodSync(exposed, 0o775);
+    try {
+      const home = install({ parent: exposed });
+      chmodSync(home.root, 0o775);
+      await expectRefusal(
+        home,
+        /record .* has a folder that can be written by its group/,
+      );
+    } finally {
+      rmSync(exposed, { recursive: true, force: true });
+    }
+  });
+
+  test("a private folder below one its group can write is refused", async () => {
+    const exposed = mkdtempSync(join(realpathSync("/tmp"), "jig-exposed-"));
+    chmodSync(exposed, 0o775);
+    try {
+      const home = install({ parent: exposed });
+      await expectRefusal(
+        home,
+        /record .* has a folder that can be written by its group/,
+      );
+    } finally {
+      rmSync(exposed, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["that stands in a checkout", "clone/linked", "home/.jig", "clone"],
+    ["into a checkout", "linked", "home/.jig", "home"],
+  ])("reached through a link %s is refused", async (_what, link, to, clone) => {
+    const home = install();
+    mkdirSync(join(home.root, clone, ".git"), { recursive: true });
+    symlinkSync(join(home.root, to), join(home.root, link));
+    const env = { ...home.place.env, JIG_HOME: join(home.root, link) };
+    expect(await launch(RUN, { ...home.place, env })).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(/record .* lies in the checkout/),
+      },
+    });
+    expect(home.starts).toEqual([]);
+  });
+
+  test("below the working directory is refused", async () => {
+    const home = install();
+    const place = { ...home.place, cwd: join(home.root, "home") };
+    expect(await launch(RUN, place)).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(/lies in the working directory/),
+      },
+    });
+    expect(home.starts).toEqual([]);
+  });
+
+  test("whose record names dependency directories is read as it is", async () => {
+    const home = install({
+      record: (body) => ({
+        ...body,
+        dependencyDirs: ["node_modules", ".venv"],
+      }),
+    });
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
+  });
+
+  test.each([
+    ["a path", ["a/b"]],
+    ["a parent", [".."]],
+    ["the git directory in any letter case", [".GiT"]],
+    ["a name twice", ["node_modules", "node_modules"]],
+    ["a name too long", ["a".repeat(65)]],
+  ])(
+    "whose record names %s as a dependency directory is refused",
+    async (_name, dirs) => {
+      const home = install({
+        record: (body) => ({ ...body, dependencyDirs: dirs }),
+      });
+      await expectRefusal(home, /not in the form this launcher reads/);
+    },
+  );
+
+  test("whose path in the record is relative is refused", async () => {
+    const home = install({
+      record: (body) => ({
+        ...body,
+        harness: { ...body.harness, path: "release/jig" },
+      }),
+    });
+    await expectRefusal(home, /the path of the harness is not absolute/);
+  });
+
+  test("the harness swapped for another program is refused", async () => {
+    const home = install();
+    appendFileSync(home.binary, "# another program\n");
+    await expectRefusal(home, /the harness .* has the digest/);
+  });
+
+  test("the manifest changed after the install is refused", async () => {
+    const home = install();
+    appendFileSync(home.manifestPath, "\n");
+    await expectRefusal(home, /manifest .* has the digest/);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("a release manifest", () => {
+  const stranger = signer();
+  const withHarness = (change: object) => (body: { harness: object }) => ({
+    ...body,
+    harness: { ...body.harness, ...change },
+  });
+
+  test.each<[string, RegExp, InstallOptions]>([
+    [
+      "altered under its old signature",
+      /signature does not verify/,
+      {
+        signed: (body) =>
+          signedManifest(body)
+            .replace('"0.1.0","operations"', '"0.1.0" ,"operations"')
+            .replace('"sequence":3', '"sequence":4'),
+        record: (body) => ({ ...body, sequence: 4 }),
+      },
+    ],
+    [
+      "signed with a key this machine does not trust",
+      /key this machine does not trust/,
+      { signed: (body) => signedManifest(body, stranger) },
+    ],
+    [
+      "signed with another key in the trusted key's name",
+      /signature does not verify/,
+      { signed: (body) => signedManifest(body, stranger, TRUSTED) },
+    ],
+    ...["AAAA", "!", "A".repeat(128)].map(
+      (value): [string, RegExp, InstallOptions] => [
+        `whose signature is ${value.length} other characters`,
+        /signature does not verify/,
+        {
+          signed: (body) =>
+            signedManifest(body).replace(
+              /"value":"[^"]*"/,
+              `"value":"${value}"`,
+            ),
+        },
+      ],
+    ),
+    [
+      "without a build for this platform",
+      /does not name one harness build for/,
+      {
+        manifest: withHarness({
+          builds: [{ platform: "plan9-mips", digest: sha256("x") }],
+        }),
+      },
+    ],
+    [
+      "with two builds for this platform",
+      /does not name one harness build for/,
+      {
+        manifest: withHarness({
+          builds: [sha256("x"), sha256("y")].map((digest) => ({
+            platform: PLATFORM,
+            digest,
+          })),
+        }),
+      },
+    ],
+    [
+      "whose build is another program",
+      /names another harness build/,
+      {
+        manifest: withHarness({
+          builds: [{ platform: PLATFORM, digest: sha256("x") }],
+        }),
+      },
+    ],
+    [
+      "of another protocol version",
+      /speaks protocol version 2/,
+      { manifest: (body) => ({ ...body, protocolVersion: 2 }) },
+    ],
+    [
+      "of another release than the record's",
+      /name different releases/,
+      { manifest: (body) => ({ ...body, sequence: 4 }) },
+    ],
+    [
+      "with a field this launcher does not know",
+      /manifest .* is not in the form/,
+      { manifest: (body) => ({ ...body, extra: true }) },
+    ],
+    [
+      "numbered zero",
+      /manifest .* is not in the form/,
+      { manifest: (body) => ({ ...body, sequence: 0 }) },
+    ],
+    [
+      "that is no JSON",
+      /manifest .* is not JSON/,
+      { signed: () => "sequence: 3" },
+    ],
+    [
+      "without an operation the plugin needs",
+      /does not offer review\.respond/,
+      {
+        manifest: (body) => ({
+          ...body,
+          tools: body.tools.map((tool) => ({
+            ...tool,
+            requires: ["review.respond"],
+          })),
+        }),
+      },
+    ],
+    [
+      "that pins no plugin for the tool the record names",
+      /pins no plugin for claude-code/,
+      { manifest: (body) => ({ ...body, tools: [] }) },
+    ],
+  ])("%s is refused", async (_what, reason, options) => {
+    await expectRefusal(install(options), reason);
+  });
+
+  test("without an operation the caller needs is refused", async () => {
+    const request = { ...RUN, required: ["harness.handshake", "ci.repair"] };
+    await expectRefusal(install(), /does not offer ci\.repair/, [], request);
+  });
+
+  const codexToo = (body: { tools: { id: string; requires: string[] }[] }) => ({
+    ...body,
+    tools: body.tools.flatMap((tool) => [
+      tool,
+      { ...tool, id: "codex", requires: ["owner.duty"] },
+    ]),
+  });
+
+  test("asks of this copy only what its own tool needs", async () => {
+    const home = install({ manifest: codexToo });
+    expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
+  });
+
+  test("may pin a plugin that needs no operation of its own", async () => {
+    const home = install({
+      manifest: (body) => ({
+        ...body,
+        tools: body.tools.map((tool) => ({ ...tool, requires: [] })),
+      }),
+    });
+    expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
+  });
+
+  test("asks of a copy the record does not know what every tool needs", async () => {
+    const home = install({
+      manifest: codexToo,
+      record: (body) => ({
+        ...body,
+        tools: [
+          {
+            id: "claude-code",
+            pluginRoot: "/gone",
+            program: "/x",
+            programDigest: sha256("x"),
+          },
+        ],
+      }),
+    });
+    await expectRefusal(home, /does not offer owner\.duty/);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("an installation record", () => {
+  test.each<[string, InstallOptions["record"]]>([
+    ["a field this launcher does not know", (body) => ({ ...body, note: "x" })],
+    [
+      "another schema",
+      (body) => ({ ...body, schema: "jig-harness-installation/v2" }),
+    ],
+    ["no trusted key", ({ trustedKey: _, ...body }) => body],
+    [
+      "a digest that is none",
+      (body) => ({ ...body, harness: { ...body.harness, digest: "sha256:1" } }),
+    ],
+    ["the number zero", (body) => ({ ...body, sequence: 0 })],
+  ])("with %s is refused", async (_what, record) => {
+    await expectRefusal(
+      install(record === undefined ? {} : { record }),
+      /record .* is not in the form/,
+    );
+  });
+
+  test("that is no JSON is refused without showing what it holds", async () => {
+    const home = install();
+    writeFileSync(home.recordPath, "token=s3cret");
+    const outcome = await launch(RUN, home.place);
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(/record .* is not JSON$/),
+        cause: expect.any(SyntaxError),
+      },
+    });
+    expect(JSON.stringify(outcome)).not.toContain("s3cret");
+    expect(home.starts).toEqual([]);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("the handshake", () => {
+  const padded = (bytes: number) => `${READY.replace(/printf .*$/, "")}
+printf '%s' "$reply"
+printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;
+
+  test.each<[string, RegExp, string]>([
+    [
+      "that is not JSON",
+      /did not answer .* with its reply/,
+      "printf 'ready\\n'",
+    ],
+    [
+      "that is another message",
+      /did not answer .* with its reply/,
+      `printf '{"kind":"harness.ready"}\\n'`,
+    ],
+    [
+      "with a field the protocol does not have",
+      /did not answer .* with its reply/,
+      READY.replace('"v":1', '"v":1,"extra":1'),
+    ],
+    [
+      "with no newline",
+      /did not answer .* with its reply/,
+      `${READY.replace("%s\\n", "%s")}\nexit 0`,
+    ],
+    [
+      "with a second line",
+      /did not answer .* with its reply/,
+      `${READY}\nprintf 'hello\\n'`,
+    ],
+    ["of nothing", /did not answer .* with its reply/, "exit 0"],
+    [
+      "that never came because it failed",
+      /ended the handshake with exit 134$/,
+      "exit 134",
+    ],
+    [
+      "that never came because a signal ended it",
+      /ended the handshake by the signal SIGKILL$/,
+      "kill -KILL $$",
+    ],
+    [
+      "that a signal cut short",
+      /ended the handshake by the signal SIGTERM$/,
+      "printf '{\"kind\":'; kill -TERM $$",
+    ],
+    ["one byte past the limit", /more than 16384 bytes/, padded(16 * 1024 + 1)],
+    [
+      "to another message",
+      /answered another message/,
+      READY.replace("'$id'", "other"),
+    ],
+    [
+      "of another program",
+      /answered has the digest sha256:0/,
+      READY.replace("'$digest'", `sha256:${"0".repeat(64)}`),
+    ],
+    [
+      "of another protocol version",
+      /speaks protocol version 2/,
+      READY.replace('"protocolVersion":1', '"protocolVersion":2'),
+    ],
+    [
+      "that is not ready",
+      /not ready/,
+      READY.replace('"ready":true', '"ready":false'),
+    ],
+    [
+      "that ends with a failure",
+      /ended the handshake with exit 3/,
+      `${READY}\nexit 3`,
+    ],
+    [
+      "that is the protocol's error",
+      /refused the handshake \(version-incompatible\): reinstall/,
+      `printf '{"kind":"error","v":1,"id":"e","payload":{"code":"version-incompatible","reason":"reinstall"}}\\n'; exit 4`,
+    ],
+  ])("answer %s is refused", async (_what, reason, reply) => {
+    await expectRefusal(install({ reply }), reason, ["stdio"]);
+  });
+
+  test("answer of exactly the limit is read", async () => {
+    const home = install({ reply: padded(16 * 1024) });
+    expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
+  });
+
+  test.each([
+    ["does not answer", "read -r never"],
+    ["answers and does not end", `${READY}\nexec /bin/sleep 600`],
+  ])("with a harness that %s ends at the limit", async (_what, reply) => {
+    const home = install({ reply });
+    const outcome = await launch(RUN, { ...home.place, handshakeMs: 200 });
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringMatching(/within 0\.2 s/) },
+    });
+    expect(home.starts).not.toContain("run");
+  });
+
+  test("with a file that cannot be started is refused", async () => {
+    const home = install();
+    chmodSync(home.binary, 0o600);
+    await expectRefusal(home, /could not be started \(EACCES\)$/);
+  });
+
+  test("with a harness that cannot be started again for the work is refused", async () => {
+    const home = install({ reply: `${READY}\n/bin/chmod 600 "$0"` });
+    expect(await launch(RUN, home.place)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringMatching(/started \(EACCES\)$/) },
+    });
+    expect(home.starts).toEqual(["stdio"]);
+  });
+});
+
+test("the loader's variables are found in any case on Windows", () => {
+  const env = {
+    Bun_Options: "a",
+    node_options: "b",
+    Ld_Preload: "c",
+    Path: "d",
+  };
+  expect(harnessEnvironment(env, "win32")).toEqual({ Path: "d" });
+  expect(harnessEnvironment(env, "linux")).toEqual(env);
+});

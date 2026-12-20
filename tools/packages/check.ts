@@ -38,8 +38,10 @@ import {
   TURBO_JSON,
 } from "./boundaries.ts";
 import {
+  bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
+  isRealDirectory,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -64,8 +66,17 @@ import {
   type Selection,
   selectEvidence,
 } from "./select.ts";
-import { plannedTasks, runTasks, turboCommand } from "./turbo.ts";
-import { recordPackageFailures, turboFailedFinding } from "./audit-record.ts";
+import {
+  plannedTasks,
+  runTasks,
+  type TaskExecution,
+  turboCommand,
+} from "./turbo.ts";
+import {
+  AUDIT_RESULTS_ENV,
+  recordPackageFailures,
+  turboFailedFinding,
+} from "./audit-record.ts";
 
 const USAGE = "usage: bun tools/packages/check.ts [--base <ref>] [--all]";
 const NAME = "tools/packages/check.ts";
@@ -219,17 +230,36 @@ export function writeSummary(path: string, text: string): void {
   }
 }
 
+/** What a run of the selected tasks did. */
+interface Ran {
+  /** The tasks turbo planned. */
+  selected: EvidenceKey[];
+  /** Turbo's exit status. */
+  status: number;
+  /** What each task that ran did, when turbo's run summary was asked for and read. */
+  executions?: TaskExecution[];
+  /** The task ids each planned task depends on, by task id. */
+  dependencies: Record<string, string[]>;
+}
+
 /** Run the selected packages' tasks; the tasks turbo planned and its exit status. */
 async function runSelected(
   root: string,
   selection: Selection,
   env: Record<string, string | undefined>,
-): Promise<{ selected: EvidenceKey[]; status: number }> {
+): Promise<Ran> {
   if (!selection.all && !selection.packages.length)
-    return { selected: [], status: 0 };
+    return { selected: [], status: 0, dependencies: {} };
   const filter = selection.all ? undefined : selection.packages;
-  const selected = await plannedTasks(root, filter);
-  const { status, cache } = await runTasks(root, filter);
+  const planned = await plannedTasks(root, filter);
+  const selected: EvidenceKey[] = planned.map(({ package: p, task }) => ({
+    package: p,
+    task,
+  }));
+  // The run summary is only read for a run that records its failures.
+  const { status, cache, executions } = await runTasks(root, filter, {
+    summarize: Boolean(env[AUDIT_RESULTS_ENV]?.trim()),
+  });
   const statuses = Object.values(cache);
   const hits = statuses.filter((s) => s === "HIT").length;
   const misses = statuses.filter((s) => s === "MISS").length;
@@ -242,7 +272,14 @@ async function runSelected(
       env.GITHUB_STEP_SUMMARY,
       `### Packages Turborepo cache\n\n- Hits: ${hits}\n- Misses: ${misses}\n- Bypasses (uncached tasks): ${bypasses}\n`,
     );
-  return { selected, status };
+  return {
+    selected,
+    status,
+    ...(executions ? { executions } : {}),
+    dependencies: Object.fromEntries(
+      planned.map((task) => [keyId(task), task.dependencies]),
+    ),
+  };
 }
 
 type Parsed = { value?: unknown; error?: string };
@@ -381,6 +418,11 @@ function preflight(root: string): number | undefined {
       JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
       Object.fromEntries(packages.map((p) => [p.name, p.scripts])),
     ),
+    ...bundledSourceProblems(
+      JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
+      packages,
+      (path) => isRealDirectory(root, path),
+    ),
     ...packageTurboProblems(
       packages.map((p) => p.dir),
       (path) => existsSync(join(root, path)),
@@ -399,7 +441,7 @@ function judge(
   root: string,
   scope: Scope & { candidate: Snapshot },
   selection: Selection,
-  ran: { selected: EvidenceKey[]; status: number },
+  ran: Ran,
   env: Record<string, string | undefined>,
 ): Finding[] {
   const found = readEvidence(root);
@@ -421,6 +463,8 @@ function judge(
         evidence: found.evidence,
         required: selection.required,
         ranStatus: ran.status,
+        executions: ran.executions,
+        dependencies: ran.dependencies,
       },
       env,
     );
@@ -453,7 +497,7 @@ export async function checkPackages(
   if (typeof release === "string") return couldNotCheck(NAME, release);
   try {
     clearEvidence(root);
-    let ran: Awaited<ReturnType<typeof runSelected>>;
+    let ran: Ran;
     try {
       ran = await runSelected(root, selection, env);
     } catch (error) {

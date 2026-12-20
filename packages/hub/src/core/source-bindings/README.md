@@ -62,7 +62,10 @@ owner keeps its binding:
 - `trackers/<hash>.json` for a whole tracker namespace, where `<hash>` is the
   lowercase hex SHA-256 of `` `${trackerInstanceId}\n${trackerNamespace}` ``;
 - `org-default.json` at the root, an optional declaration that the owner's
-  repositories were never enrolled.
+  repositories were never enrolled;
+- `checkpoint.json` at the root, an optional signed snapshot of every subject
+  record and the namespace declaration at a named commit, bounding how much
+  history each verification reads.
 
 An ID that is empty, longer than 256 characters, or holds a path separator,
 `..` or a control character is refused, so a key cannot leave its directory.
@@ -87,15 +90,28 @@ layout is corrupt.
 
 ## What a verification proves
 
-Every verification reads the whole history again; nothing is cached. It
-walks the branch's first-parent chain from its head to the root and collects
-each version of the subject's record and of the declaration. It fails closed
-when a commit or a file cannot be read, a record was deleted, a version does
-not carry its predecessor's digest, the generation goes down, the pinned
-instance or the mode changes without a higher generation, a managed binding
-is removed without a drained removal, or a time goes back. A service also
-remembers the last head it verified and refuses a head that does not descend
-from it, which catches a rewritten branch.
+Every verification asks for the branch's protection and its head again; the
+core answers nothing from a cache. An adapter may keep the content of a commit,
+which the commit's ID fixes, and nothing else. When the branch head carries a signed `checkpoint.json`, the reader verifies that checkpoint
+and walks only the commits after its `atCommit`; when no checkpoint exists, it
+walks the first-parent chain back to the root. Each uncheckpointed segment is
+bounded at 10,000 distinct commits so a cycle or runaway chain fails closed,
+while checkpointed registries carry no lifetime limit on total commits and keep
+verification cost proportional to the tail since the latest checkpoint rather
+than total history length. A segment that has reached the bound still verifies
+and takes a checkpoint, but a binding change is refused with
+`checkpoint-required`: one more commit would leave a history that neither a
+reader nor a checkpoint could walk.
+
+Verification fails closed when a commit or a file cannot be read, a merge
+commit appears, a record or checkpoint was deleted, a version does not carry
+its predecessor's digest, the generation goes down, the pinned instance or the
+mode changes without a higher generation, a managed binding is removed without
+a drained removal, or a time goes back. A service also remembers the last head
+it verified and refuses a head that does not descend from it—checking the
+walked segment directly, or `isAncestor` against the checkpoint's `atCommit`
+when a checkpoint landed since the remembered head—which catches a rewritten
+branch even across checkpoints.
 
 A managed record proves who may publish. A source is proven unmanaged in one
 of these ways:
@@ -112,22 +128,102 @@ A tracker namespace with no record under a declaration proves nothing: the
 declaration covers repositories only. A missing registry branch, a denied
 lookup or an unprotected registry never proves absence.
 
+## Checkpoints: authority and continuity proof
+
+Because any hub instance with write access to the registry branch can append
+binding commits, a checkpoint cannot be trusted merely because it lives on the
+protected branch.
+
+**Checkpoint authority.** Only the registry owner's checkpoint authority may
+sign `checkpoint.json`, identified by one or more
+[Ed25519](../../../../../GLOSSARY.md) public keys supplied
+out-of-band in `createSourceBindings({ …, checkpointKeys })` alongside the
+trusted registry location—never from the repository checkout or an unsigned
+file in the registry. Each key carries a stable `keyId` and a 32-byte raw
+Ed25519 public key in unpadded URL-safe base64 (`base64url`). A checkpoint
+signed by an unknown or
+retired key, with an invalid signature, bound to a different registry or
+branch, or present when no `checkpointKeys` are configured is refused with
+`403 authority-unverified` (`checkpoint-untrusted`) and never trusted or
+silently skipped. To rotate keys, add the new key beside the old one, write a
+successor checkpoint with the new key, and then retire the old key; a reader
+configured with only the new key still verifies the latest checkpoint and its
+structural link to the predecessor while refusing any later checkpoint signed
+by the retired key.
+
+**What a checkpoint records.** `checkpoint.json` is one line of canonical JSON
+with a fixed key order, lexicographically sorted `subjects` keys and a final
+newline. Its signed payload names `schemaVersion` (`1`), monotonic `sequence`,
+`registry` (`forgeId`, `ownerId`, `repository`, `branch`), `rootCommit`,
+`atCommit` (the parent of the checkpoint commit), 1-based `commitHeight`,
+`createdAtMs`, `priorCheckpoint` (`null` on sequence 1, otherwise
+`{ sequence, commitOid, atCommit, digest }` hashing the exact bytes of the
+previous `checkpoint.json`), `declaration` (`org-default.json` and its digest,
+or `null`), and `subjects`: every `repos/<repoId>.json` and
+`trackers/<hash>.json` present at `atCommit` with its exact `digest`, canonical
+`record` and `everManaged` flag (so a repository managed and later removed
+before a checkpoint still contradicts a later `org-default.json`). The
+`authority` block holds `{ keyId, algorithm: "ed25519", signature }` over the
+domain-separated UTF-8 bytes
+`` `jig-source-binding-checkpoint-v1\n${keyId}\ned25519\n${canonicalPayload}` ``.
+
+**Continuity proof.** Writing and verifying together ensure a reader starting
+from a checkpoint reaches the same binding as a reader that walked from the
+root:
+
+- **When writing (`checkpoint`).** Before signing, the authority verifies the
+  entire registry from the previous verifiable checkpoint (or the root) to
+  `head`: every subject path appearing in any commit of the segment (catching
+  subjects created and deleted between checkpoints) and `org-default.json`,
+  plus clock monotonicity and namespace-declaration consistency. It verifies
+  the signature produced by its `CheckpointSigner` against its configured
+  public key before committing, then lands the commit through a conditional
+  reference update and readback.
+- **When verifying.** Every reader independently checks:
+  1. canonical format, `registry` match against `location`, and Ed25519
+     signature against `checkpointKeys`;
+  2. `checkpoint.json` was introduced directly on `atCommit` (as its sole
+     parent) and stayed identical at every commit from the checkpoint commit
+     through `head` (catching deletions and rollbacks to older checkpoints);
+  3. `rootCommit` has no parents, `atCommit` has one parent at
+     `commitHeight > 1` (equal to `rootCommit` if and only if
+     `commitHeight === 2`), and for a sequence-1 checkpoint at
+     `commitHeight > 2`, `isAncestor(rootCommit, atCommit)` proves linear
+     first-parent ancestry from `rootCommit` with no merge commits;
+  4. when a prior checkpoint existed at `atCommit`, `priorCheckpoint` matches
+     its exact SHA-256 digest, `sequence`, `atCommit`, `rootCommit` and
+     `commitOid` (verified to have `prior.atCommit` as sole parent, hold those
+     exact bytes, and be a first-parent ancestor of `atCommit`), and every
+     subject and `org-default.json` obeys the append-only transition rules
+     across the pair (no dropped subject or declaration, no lowered generation,
+     no mode or pin change without a higher generation, no undrained removal,
+     no cleared `everManaged`, no time moving back);
+  5. the actual Git tree at `atCommit` agrees byte-for-byte with the checkpoint
+     for the verified subject and `org-default.json`;
+  6. every commit after `atCommit` through `head` obeys all append-only rules
+     starting from the checkpoint's baseline digest, record and `everManaged`
+     state; and
+  7. any previously verified head remembered by this service is on the walked
+     segment or proven a first-parent ancestor of `atCommit` via `isAncestor`.
+
 ## Operations
 
-`createSourceBindings({ store, location, nowMs })` returns the operations.
-Each returns a refusal as a value, `403 authority-unverified` or
-`409 stale-generation`, and its `reason` names the class first
-(`history-disputed: …`). Every verification has a 5,000 ms deadline, checked
-on the injected clock; a read that fails transiently is tried once more, and
-a write never is.
+`createSourceBindings({ store, location, nowMs, checkpointKeys })` returns the
+operations (`checkpointKeys` defaults to `[]`, refusing any checkpoint until
+trusted authority keys are configured). Each returns a refusal as a value,
+`403 authority-unverified` or `409 stale-generation`, and its `reason` names
+the class first (`history-disputed: …`). Every verification has a 5,000 ms
+deadline, checked on the injected clock; a read that fails transiently is tried
+once more, and a write never is.
 
 | Operation | What it does | Refuses |
 | --- | --- | --- |
 | `covers` | Says whether this registry holds a subject, from its location alone, with no read. | Returns `false` instead. |
-| `verify` | Proves one subject's binding. | 403 on any failure listed above. |
+| `verify` | Proves one subject's binding from the latest verifiable checkpoint (or root) to head. | 403 on any failure listed above. |
 | `activate` | Records the first managed binding against the last verified state, absence included, at the next generation. | 403 with an unresolved send or under a never-enrolled declaration; 409 when the subject is already managed, the requested generation is not the next, or a rival won. |
 | `transfer` | Moves a drained binding to another instance (the same one to advance a generation). | 403 with an unresolved send, without a drain or from an instance not bound; 409 on a stale expected generation. |
 | `remove` | Returns a managed binding to unmanaged at the next generation, with the owner's drained removal. | As `transfer`, and 403 without a drained removal. |
+| `checkpoint` | Verifies every subject and `org-default.json` from the previous checkpoint (or root) to head, signs `checkpoint.json` with a trusted `CheckpointSigner`, and lands it via conditional update and readback. | 403 on an untrusted signer, broken signature, disputed history, clock behind registry, or exhausted retries. |
 | `checkPublication` | Verifies every source a publication affects: the destination repository, the repository that holds the real source branch, and each tracker namespace. | See below. |
 
 A change writes one commit on the verified head and moves the branch only if
@@ -161,43 +257,201 @@ more than one holds with `registry-ambiguous`, both `403`.
 
 ## Ports and adapters
 
+`GitRefStore` exposes branch protection, ref reads, commit parents, file reads,
+tree file listing (`listFiles`, used when creating checkpoints), first-parent
+ancestry checks (`isAncestor`, used to verify checkpoint links and continuity
+across checkpoints), commit writes, and conditional ref updates.
+
 - `MemoryGitRefStore` (in the core) is a content-addressed registry in memory
   whose `updateRef` is a true compare-and-swap. Its extra methods switch
   protection, deny or break reads and rewrite the branch, for tests.
 - `LocalGitRefStore` (`packages/hub/src/adapters/source-bindings/`) runs the
   `git` command on a local bare repository: `git update-ref <ref> <new> <old>`
-  is the conditional update, and `receive.denyNonFastForwards` with
+  is the conditional update, `git ls-tree -r -z --full-tree` lists regular
+  files, `git merge-base --is-ancestor` with `git rev-list --first-parent`
+  proves linear first-parent ancestry, and `receive.denyNonFastForwards` with
   `receive.denyDeletes` are its protection. It turns off replacement objects
   and grafts, so it reads only the objects the branch names, and it refuses
-  a shallow repository, whose history ends early.
+  a shallow repository, whose history ends early. It is for development and
+  tests only: those two settings govern what `git push` may do, and not a
+  program that writes the repository's refs directly, as this adapter does.
+- `GitHubRefStore` (in the same directory) reaches a registry repository on
+  github.com. The next section describes it.
+
+All three pass one suite of cases, `__tests__/ref-store-contract.ts`. Each
+case starts a branch of its own and only moves it forward, so the suite can
+also run against a live repository. A separate
+[trace recorder](../../../../../tools/packages/README.md#source-bindings-on-github)
+checks activation races and branch protection on a disposable GitHub repository.
+
+## The GitHub registry
+
+`new GitHubRefStore({ api, registry, nowMs })` reads and writes one registry
+repository. `api` is the [governed transport](../../../../../GLOSSARY.md#governed-transport)
+to GitHub, which the caller hands it, so that the hub package itself imports
+nothing outside `packages/`. The started Hub uses the read-only
+[`createRegistryApi`](../../adapters/sources/registry-api.ts). Tools outside the
+packages use `githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`.
+`registry` is one entry of the operator's configuration, which
+`parseRegistryConfiguration` reads from JSON. The Hub takes the same entries in
+the [`sources` field](../../../README.md#configuring-the-sources) of its
+configuration, and the standalone harness loads such a file for its
+[local runs](../../../../README.md#without-a-hub). The dispatcher does not yet.
+
+```json
+{
+  "registries": [
+    {
+      "forgeId": "github.com",
+      "owner": "example-owner",
+      "ownerId": "9001",
+      "repository": ".jig-hub-authority",
+      "repositoryId": "4004",
+      "branch": "main",
+      "trackerInstanceIds": ["tracker-1"],
+      "rulesetAttestations": [
+        { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
+      ]
+    }
+  ]
+}
+```
+
+The last two fields may be left out. A configuration with an unknown key, an
+invalid location, or two registries for one namespace or one tracker instance
+is refused whole.
+
+What the adapter proves before it answers:
+
+- **The repository is the registry.** GitHub must give the repository at that
+  name the configured `repositoryId`, and its owner the configured `ownerId`.
+  Every operation that asks GitHub anything checks this again. The adapter
+  does not follow a renamed repository, and a repository the credential may
+  not see proves nothing.
+- **The branch can only grow.** A rule counts only when it comes from an
+  active [ruleset](../../../../../GLOSSARY.md#ruleset), of the repository or
+  of its organization, that nobody may bypass. The adapter reads the
+  ruleset, lists the branch's rules, and reads the ruleset again: a rule
+  counts only when that list holds it and the ruleset was not edited between
+  the two readings, so a bypass added in the meantime is seen. The older kind
+  of branch protection is not read.
+- **Updates are conditional.** GitHub moves the branch only from the commit
+  the update expects, and the adapter never forces a move. Only an explicit
+  success from GitHub counts as `updated`. After an operation error, the
+  adapter reads the branch. It reports a conflict if the branch moved and
+  the adapter cannot find the proposed commit in the history it checks.
+  Otherwise it returns the error, because two callers can propose the same
+  commit. The service gives each attempt a unique ID in the commit message.
+  It can therefore check its own commit and binding by reading them back,
+  even when the answer was lost.
+- **A missing file is missing.** GitHub answers the same for a file that does
+  not exist, for a commit it does not have and for a submodule. So each commit
+  is asked for beside its files, and a file GitHub gives nothing for counts as
+  absent only once the commit's own list of entries shows nothing at its path,
+  and its directory is one, or is absent in the same way.
+  Where no commit up to that one ever touched the path, one such answer covers
+  them all. A submodule, a directory, a binary file, or a text that arrives
+  cut short is an error.
+
+### Who may bypass the ruleset
+
+GitHub shows a ruleset's bypass list only to a credential that may also edit
+the ruleset. Readers and writers of the registry should not hold one: they
+could lift the rules they rely on. For their credentials the configuration
+carries a [ruleset attestation](../../../../../GLOSSARY.md#ruleset-attestation).
+A person who administers the registry reads the ruleset:
+
+```sh
+gh api --hostname github.com "repos/<owner>/<repository>/rulesets/<id>" \
+  --jq '{id, enforcement, bypass_actors, updated_at}'
+```
+
+When `enforcement` is `active` and `bypass_actors` is `[]`, they record `id`
+and `updated_at` as the entry's `id` and `updatedAt`. A `bypass_actors` of
+`null` means that this credential may not see the list: record nothing, and
+read it again with one that may. Once the ruleset's `updated_at` differs from
+the recorded one, the attestation no longer counts. Until a person checks the
+list again and records the new time, verification is refused with a reason that
+names the ruleset.
+
+| Who | Repository permissions | Why |
+| --- | --- | --- |
+| Reader: verifies sources and checks publications | Metadata and Contents, read | Reads the rules, the branch, its history and its records. |
+| Writer: activates, transfers and removes | Metadata, read; Contents, write | Also creates commits and moves the branch. |
+| Provisioning operator: a person, not a hub or a host | Administration, write (or the right to manage the organization's rulesets) | Creates the repository with a first commit, since GitHub takes no Git objects into an empty one; creates the ruleset; records its attestation. |
+
+### Reading ahead
+
+The core asks for one commit and one file at a time. The adapter answers from
+what it reads ahead: 100 commits a request, and a file, or the list of files a
+checkpoint needs, in up to 400 commits, 25 to a request and those requests side
+by side. A checkpoint stays the same in every commit after it, so the adapter
+asks each commit only for the ID of its content and reads its text once. It keeps what it read by
+commit ID, up to a bound, because the content of a commit never changes. It
+never keeps the branch's head or its protection. A later verification
+therefore asks only for those and for the commits that are new.
+
+Each operation takes at most 4 s unless the caller sets another `timeoutMs`.
+The pages of a history come one after the other, each in somewhat less than a
+second, so the first verification of more than a few hundred commits since the
+latest checkpoint can pass the core's 5 s deadline and be refused. The next one
+by the same adapter goes on from what the first one read. `checkpoint` takes a
+`deadlineMs` of its own, because it reads every record of the segment.
+
+Whether one commit descends from another takes at most three requests, however
+far apart they are: the newer one's last 100 commits, how many commits each of
+the two has, and the commit that stands as many first parents back as the newer
+one has more. When that commit is the older one, every commit between them is
+on the chain. A merge that brings in a commit the older one lacks is refused; a
+second parent that the older one already has stays unseen, and the checkpoint's
+authority refuses such a merge when it walks the segment.
+
+### Limits
+
+- An administrator of the repository, or an owner of its organization, can
+  still edit or delete the ruleset and then rewrite the branch. Every
+  verification reads the rules again and refuses once they are gone. Rules
+  that were lifted and put back between two verifications show only as an
+  ended attestation, or as a head that does not descend from the last one
+  this service verified.
+- An attestation depends on GitHub changing `updated_at` whenever the bypass
+  list changes. In the [live trace](../../../../../tools/packages/source-bindings/registry-trace.json),
+  adding administrators to the list changed the timestamp and the adapter
+  reported no protection until the ruleset was restored. A bypass added
+  without a timestamp change could still go undetected.
+- GitHub gives the first 512 kB of a file's text. The adapter refuses to write
+  a file of more than 500,000 bytes, so a checkpoint that no reader could read
+  whole never lands. That is room for about 1,400 subjects in one registry.
+- The adapter requires `forgeId` to be `github.com`. It rejects any other
+  forge before sending a request. GitHub Enterprise Server is not supported.
 
 ## Left out
 
 - The third proof of unmanaged status in `OP-ID-11`, from forge installation
-  metadata that shows unrestricted visibility of the namespace.
-- A live forge adapter and any forge call: protection would come from the
-  forge's branch rules, and the conditional update from its ref update with
-  an expected old value.
-- The callers: the standalone harness, the dispatcher and the hub call these
-  checks before every grant, launch and publication in later steps of the
+  metadata that shows unrestricted visibility of the namespace. The standalone
+  harness makes it for itself before a
+  [local run](../../../../README.md#without-a-hub), which also finds the
+  registry and verifies it with this core.
+- The other callers: the Hub verifies the sources it reads. The dispatcher and
+  the Hub call these checks before every grant, launch and publication in later
+  steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
-- Batched or cached history reads. Each verification walks the whole
-  history with about three reads per commit, so a forge adapter needs them to
-  stay within the 5 s deadline.
 - Aborting a call in flight. The deadline is checked between adapter calls,
-  so the adapter must bound each call itself.
+  so each adapter bounds its calls itself, and a pass that is out of time
+  still waits for the call it made.
 - A claim per source. The local enrollment and the repository policy each
   carry one generation, so a publication that touches managed sources at
   different generations is refused.
 - Following a repository transferred into another namespace. Its new
   namespace's registry has no record of it, so it reads as verified absence
-  there until a forge adapter checks the repository's transfer history. This
-  is a known fail-open gap, and the forge adapter must close it before any
-  live use.
+  there, and no adapter checks the repository's transfer history. This is a
+  known fail-open gap that must be closed before any live use.
 - One registry per tracker instance across all configuration. Two trusted
   locations that each list the same tracker instance can each record a
   binding for one of its namespaces, and a service given only one of them
-  reads the other's binding as verified absence. This is a known fail-open
-  gap: before any live use, the tracker owner's choice of registry must come
-  from one place every entry point reads, or a tracker namespace must need
-  an explicit record instead of verified absence.
+  reads the other's binding as verified absence. `parseRegistryConfiguration`
+  refuses this within one configuration, but nothing makes every entry point
+  read that same one. This is a known fail-open gap: before any live use, the
+  tracker owner's choice of registry must come from one place every entry
+  point reads, or a tracker namespace must need an explicit record instead of
+  verified absence.

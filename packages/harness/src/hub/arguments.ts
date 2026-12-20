@@ -28,6 +28,10 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   fleet hosts
   token list | token revoke <tokenId> --key <key>
 
+A hold or stop blocks new work. It does not interrupt work that is already running.
+The Hub keeps the reason to explain this request later. Its administrator can remove the text.
+Leave out passwords and personal details. A reason has at most 256 characters for retry
+and stop, and 512 for hold and release.
 Commands accept --json or --jsonl. Paged commands accept --limit and --page-cursor.
 Use --payload '<object>' in place of a command's arguments to send a typed protocol payload.
 Set JIG_HUB_URL and JIG_HUB_TOKEN in the process environment.

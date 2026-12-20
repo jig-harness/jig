@@ -1,4 +1,7 @@
+import type { Server as NetServer } from "node:net";
 import type { KeyObject } from "node:crypto";
+import type { ViewerSession } from "../core/viewer/ports.ts";
+import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { Failure, Outcome } from "./outcome.ts";
 
@@ -47,8 +50,9 @@ export interface HubStartupEvidence {
     readonly local: RecoveryCheckpoint;
     readonly anchor: RecoveryCheckpoint;
     readonly recoveryEpoch: number;
-    readonly quarantineActive: boolean;
-    readonly quarantineEndsAtMs?: number | null;
+    /** The recovery quarantine's deadline, or null when there is none. It
+     * decides alone only for a Hub without a recovered authority to ask. */
+    readonly quarantineEndsAtMs: number | null;
   };
   /** Peer package digests admitted by the same release manifest. */
   readonly compatiblePackageDigests?: readonly string[];
@@ -77,6 +81,8 @@ export interface ViewerPrincipal {
   readonly capabilities: readonly string[];
   /** The expected synchronizer token for a verified front or browser session. */
   readonly csrfToken?: string;
+  /** What the operation handlers need to know of the verified viewer. */
+  readonly session?: ViewerSession;
 }
 
 export type WebhookSource = "github" | "linear";
@@ -93,6 +99,7 @@ export type HubPrincipal =
       readonly kind: "front" | "session" | "bearer";
       readonly id: string;
       readonly capabilities: readonly string[];
+      readonly session?: ViewerSession;
     }
   | { readonly kind: "webhook"; readonly source: WebhookSource }
   | { readonly kind: "challenge" };
@@ -134,15 +141,28 @@ export interface HubAuth {
     "recorded" | "reused" | "unavailable"
   >;
   readonly front?: IngressHook<
-    { readonly instanceId: string; readonly secret: string },
+    {
+      readonly instanceId: string;
+      readonly secret: string;
+      /** The identity the front verified, from `X-Jig-Viewer`. */
+      readonly identity: string | null;
+    },
     ViewerPrincipal | undefined
   >;
   readonly bearer?: IngressHook<
-    { readonly instanceId: string; readonly token: string },
+    {
+      readonly instanceId: string;
+      readonly token: string;
+      readonly path: string;
+    },
     ViewerPrincipal | undefined
   >;
   readonly session?: IngressHook<
-    { readonly instanceId: string; readonly token: string },
+    {
+      readonly instanceId: string;
+      readonly token: string;
+      readonly path: string;
+    },
     ViewerPrincipal | undefined
   >;
   /** Verifies the enrollment poll token or the challenge-bound redemption proof. */
@@ -174,6 +194,9 @@ export interface HubAuth {
 export interface HubRequest extends HubRateLimitRequest {
   readonly query: string;
   readonly recoveryEpoch: number;
+  /** The delivery ID a webhook source put in a header. No signature covers it,
+   * so it only helps to find a delivery and never identifies one. */
+  readonly deliveryHint?: string;
   readonly message: unknown;
   readonly rawBody: Uint8Array;
 }
@@ -181,6 +204,8 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
+  /** Tell the browser to drop its session cookie. */
+  readonly clearSession?: true;
 }
 
 export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;
@@ -209,11 +234,26 @@ export interface HubOptions {
   > & {
     readonly auth?: HubAddress;
   };
+  /** Verified browser files keyed by absolute URL path. Enables local readiness. */
+  readonly relay?: ReadonlyMap<string, Uint8Array>;
+  /** Sockets already listening on each address. The Hub takes them over
+   * instead of binding, and closes them when it stops. */
+  readonly reservations?: Readonly<Partial<Record<HubListener, NetServer>>>;
   readonly authMode?: HubAuthMode;
   readonly dashboardOrigin?: string;
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
   readonly hostScheme?: "http" | "https";
   readonly signingKey: KeyObject;
+  /** Fence host reply signing with the recovered authority for this instance. */
+  readonly authority?: Pick<
+    RecoveredHubStorage,
+    | "fence"
+    | "quarantine"
+    | "ready"
+    | "sign"
+    | "signAdmission"
+    | "signReservation"
+  >;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
@@ -226,5 +266,6 @@ export interface RunningHub {
   readonly listeners: Readonly<Record<Exclude<HubListener, "auth">, URL>> & {
     readonly auth?: URL;
   };
-  stop(): Promise<HubStopOutcome>;
+  /** Stop accepting now, then force remaining connections closed after drainMs. */
+  stop(drainMs?: number): Promise<HubStopOutcome>;
 }

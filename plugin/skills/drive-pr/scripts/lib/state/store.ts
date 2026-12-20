@@ -39,7 +39,7 @@ import {
 import { worktreeKey } from "./actor.ts";
 import { isCloneFile } from "./artifacts.ts";
 import { cloneKey, peekCloneKey } from "./clone-key.ts";
-import { driveDb } from "./db.ts";
+import { databaseRoot, driveDb } from "./db.ts";
 import { renderHandoff } from "./handoff.ts";
 import { isFormerFile } from "./import.ts";
 import { createLock, type PathLock } from "./lock.ts";
@@ -113,11 +113,12 @@ function cloneDirUnder(root: string, key: string, commonDir: string): string {
 /**
  * The state directory of the clone whose key is `key`, under this machine's
  * root: for a reader of another clone's rows, which reads no checkout's
- * identity and mints none.
+ * identity and mints none. Read inside a driver, whose root names its own
+ * clone's directory, the other clone's is beside it.
  */
 export function stateDirOfClone(key: string): string {
   const root = resolvedOverride() ?? defaultStateRoot();
-  return basename(root) === key ? root : join(root, key);
+  return basename(root) === key ? root : join(databaseRoot(root), key);
 }
 
 /** This clone's state directory, minting the clone's identity when it has none. */

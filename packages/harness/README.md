@@ -26,10 +26,16 @@ versioned result on one line for a single call, or a stream of records for
 `watch`. Watch diagnostics go to standard error.
 
 Use `work hold`, `work release`, `work stop` and `work retry` for
-the managed controls formerly sent to a drive. Use the Hub's Work, Inbox
+the managed controls formerly sent to a drive. A hold or stop blocks new
+work; it does not interrupt work that is already running. Use the Hub's Work, Inbox
 and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
+
+The Hub keeps the text given in `--reason` to explain the request later. Its
+administrator can remove the text. Leave out passwords and personal details.
+A reason has at most 256 characters on `work retry` and `work stop`, and 512
+on `work hold` and `work release`.
 
 ## Receipts and watches
 
@@ -50,6 +56,9 @@ An expired cursor emits `watch.reset` and loads a fresh snapshot.
 When the grant is withdrawn, the watch exits with code 3 and discards
 its saved cursor. Consumers can see a repeated batch after interruption
 and can checkpoint the committed cursor with their own result.
+
+One person can hold eight polls at a time across their watches and tokens.
+A watch that finds no free slot retries for a while and then exits with code 6.
 
 | Exit | Meaning |
 | --- | --- |

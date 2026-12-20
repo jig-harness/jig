@@ -25,7 +25,7 @@ groups:
     issue: "#818"
     reason: "Gate-set tests outside the dispatcher fail on macOS: linked-worktree paths in gc, tab and lens-brief contents, and Git's refusal text."
     tests:
-      plugin/gc/__tests__/integration.test.ts:
+      tools/packages/harness/gc/integration.test.ts:
         - "an entry spelling the clone through a symbolic link is the same clone"
         - "install from a linked worktree registers the primary checkout and resolves roots from it"
         - "install replaces and uninstall removes an entry naming a linked worktree"
@@ -311,7 +311,7 @@ groups:
     tests:
       lib/test-env.test.ts:
         - "the runner and preload isolate inherited git hook variables"
-      plugin/gc/__tests__/integration.test.ts:
+      tools/packages/harness/gc/integration.test.ts:
         - "a report from a linked worktree reads that checkout's own declaration"
         - "collect from a linked worktree selects the primary checkout's entry"
         - "install from a linked worktree registers the primary checkout and resolves roots from it"

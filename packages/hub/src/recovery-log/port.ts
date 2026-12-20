@@ -28,18 +28,26 @@ export interface AppendRecoveryEntry extends RecoveryPartition {
   readonly payloadDigest: string;
   readonly payload: Uint8Array;
   readonly decidedTransition: string;
+  /** Optional sensitive bytes are stored apart from immutable replay data. */
+  readonly evidence?: RecoveryEvidence;
 }
 
-export type RecoveryEntry = Omit<AppendRecoveryEntry, "recoveryEpoch"> &
+export type RecoveryEntry = Omit<
+  AppendRecoveryEntry,
+  "recoveryEpoch" | "evidence"
+> &
   RecoveryCheckpoint;
 
 export interface ReadRecoveryTail extends RecoveryPartition {
   readonly localHead: RecoveryCheckpoint;
+  /** Request verified operation metadata for a non-genesis local checkpoint. */
+  readonly includeLocalEntry?: boolean;
 }
 
 export interface RecoveryTail {
   readonly head: RecoveryCheckpoint;
   readonly entries: readonly RecoveryEntry[];
+  readonly localEntry?: Pick<RecoveryEntry, "opId" | "decidedTransition">;
 }
 
 export type RecoveryFailureCode =
@@ -51,16 +59,23 @@ export type RecoveryFailureCode =
   | "tail-limit-exceeded"
   | "local-ahead"
   | "history-gap"
+  | "restore-required"
   | "entry-digest-mismatch"
   | "payload-missing"
   | "payload-digest-mismatch"
+  | "evidence-purged"
   | "unsupported-version"
   | "duplicate-operation"
   | "unavailable";
 
 export type RecoveryResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: RecoveryFailureCode };
+  | {
+      readonly ok: false;
+      readonly code: RecoveryFailureCode;
+      /** The entry a failed tail read concerns: the missing or damaged one. */
+      readonly seq?: number;
+    };
 
 export interface RecoveryLogPort {
   /** An unavailable append has an unknown outcome. Fence before inspecting its tail. */
@@ -70,9 +85,71 @@ export interface RecoveryLogPort {
   readTail(request: ReadRecoveryTail): Promise<RecoveryResult<RecoveryTail>>;
 }
 
+export interface RecoveryEvidenceKey {
+  readonly objectId: string;
+  readonly revision: number;
+}
+
+export interface RecoveryEvidence extends RecoveryEvidenceKey {
+  readonly digest: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface RecoveryPurgeMarker {
+  readonly objectId: string;
+  readonly throughRevision: number;
+}
+
+/** Serving and erasure in the same independent failure domain as the log. */
+export interface HostedRecoveryLog extends RecoveryLogPort {
+  readPartitions(
+    expected: RecoveryFence,
+  ): Promise<RecoveryResult<readonly string[]>>;
+  /** Creates the empty head of a host, repository or tracker partition. An
+   * existing head is a `duplicate-operation`. An unavailable reply has an
+   * unknown outcome, as for an append. */
+  addPartition(
+    expected: RecoveryFence,
+    partition: string,
+  ): Promise<RecoveryResult<void>>;
+  /** Runs a synchronous boundary while the anchor prevents a fence advance. */
+  withCurrentFence<T>(
+    expected: RecoveryFence,
+    emit: () => T,
+  ): Promise<RecoveryResult<T>>;
+  readEvidence(
+    expected: RecoveryFence,
+    key: RecoveryEvidenceKey,
+  ): Promise<RecoveryResult<RecoveryEvidence | undefined>>;
+  readPurgeMarkers(
+    expected: RecoveryFence,
+  ): Promise<RecoveryResult<readonly RecoveryPurgeMarker[]>>;
+  /** Commits the marker and removes the covered evidence together. */
+  purgeEvidence(
+    expected: RecoveryFence,
+    marker: RecoveryPurgeMarker,
+  ): Promise<RecoveryResult<void>>;
+  /** Records that the run of this fence starts to serve, or with how many
+   * commits to its database it stopped. */
+  recordRun(
+    expected: RecoveryFence,
+    stoppedCommits: number | null,
+  ): Promise<RecoveryResult<void>>;
+}
+
+/** The last run of the Hub, kept outside its database and its backups. */
+export interface RecordedRun {
+  readonly coordinatorFenceToken: number;
+  /** How often the run had committed to its database when it stopped. Null
+   * while it serves, and after a stop it could not record. */
+  readonly stoppedCommits: number | null;
+}
+
 /** Coordinator changes require credentials separate from the hub writer. */
 export interface RecoveryCoordinatorPort {
   readCoordinator(instanceId: string): Promise<RecoveryResult<RecoveryFence>>;
+  /** The run that last served, or undefined when none has. */
+  readRun(instanceId: string): Promise<RecoveryResult<RecordedRun | undefined>>;
   advanceFence(
     expected: RecoveryFence,
     reason: "reconcile" | "restore",

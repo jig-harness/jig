@@ -26,7 +26,7 @@ import {
   type ProcessIdentity,
   relate,
 } from "../shared/liveness.ts";
-import type { DoctorCheck } from "./component.ts";
+import type { DoctorCheck } from "./doctor.ts";
 import {
   bounded,
   isScheduledUpgrade,
@@ -199,20 +199,20 @@ export function upgradeCheck(): DoctorCheck {
     return {
       id,
       status: "skip",
-      detail: `the timers do not upgrade the plugin: upgrade is off in ${settings.path}`,
+      detail: `jig upgrade --scheduled changes nothing: upgrade is off in ${settings.path}`,
     };
   const read = readStamp();
   if ("none" in read)
-    return { id, status: "skip", detail: "no job has upgraded the plugin yet" };
+    return { id, status: "skip", detail: "no scheduled upgrade has run" };
   if ("unreadable" in read)
     return {
       id,
       status: "fail",
       detail: read.unreadable,
-      fix: "remove the file: the next timer's job upgrades and writes it again",
+      fix: "remove the file: the next jig upgrade --scheduled writes it again",
     };
   const { stamp } = read;
-  const fix = `jig upgrade, which prints each command and its error; the timers try again ${settings.every} after the failed attempt`;
+  const fix = `jig upgrade, which prints each command and its error; jig upgrade --scheduled tries again ${settings.every} after the failed attempt`;
   if (stamp.outcome === "failed")
     return {
       id,

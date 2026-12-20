@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { instance } from "../../design/hub-storage-fixture.ts";
+import { partitionCases } from "../../design/hub-storage-partition-cases.ts";
+import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import {
   openPostgresRecoveryCoordinator,
@@ -15,14 +21,19 @@ const sqlFiles = [
   "../../../packages/hub/src/recovery-log/postgres.sql",
 ];
 
+function disposable() {
+  const url = new URL(address ?? "");
+  if (url.hostname !== "127.0.0.1" || url.pathname !== "/jig_recovery_test")
+    throw new Error(
+      "The integration test requires a disposable local jig_recovery_test database",
+    );
+  return url;
+}
+
 test.skipIf(!address)(
   "replays acknowledged PostgreSQL writes and fences an unknown outcome",
   async () => {
-    const url = new URL(address ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/jig_recovery_test")
-      throw new Error(
-        "The integration test requires a disposable local jig_recovery_test database",
-      );
+    const url = disposable();
     if (!standbyAddress) {
       throw new Error(
         "Set JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL to verify replay",
@@ -58,31 +69,28 @@ test.skipIf(!address)(
     const writerDb = new SQL(writerUrl);
     const standby = new SQL(standbyUrl, { max: 1 });
     try {
-      await owner`SET search_path TO public`;
-      for (const file of sqlFiles)
-        await owner
-          .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
-          .simple();
-      const readme = await Bun.file(
-        new URL("../../../packages/hub/README.md", import.meta.url),
-      ).text();
-      const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-      if (!grants) throw new Error("The recovery anchor grants are missing");
-      await owner
-        .unsafe(
-          "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
-        )
-        .simple();
-      await owner.unsafe(grants).simple();
+      await install(owner);
       await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
       await owner`INSERT INTO public.anchor_head VALUES ('hub', 'work', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
 
       const { payload, ...fixture } = decision("first");
       const input = { ...fixture, payload: new Uint8Array(payload) };
-      const callerInput = { ...input, payload: new Uint8Array(input.payload) };
+      const evidenceBytes = new TextEncoder().encode("private effect evidence");
+      const evidenceKey = { objectId: "effect:sample", revision: 1 };
+      const evidence = {
+        ...evidenceKey,
+        digest: digestBytes(evidenceBytes),
+        bytes: evidenceBytes,
+      };
+      const callerInput = {
+        ...input,
+        payload: new Uint8Array(input.payload),
+        evidence: { ...evidence, bytes: new Uint8Array(evidenceBytes) },
+      };
       const pendingAppend = writer.append(callerInput);
       callerInput.opId = "changed";
       callerInput.payload.fill(0);
+      callerInput.evidence.bytes.fill(0);
       const first = await pendingAppend;
       expect(first.ok).toBe(true);
       if (!first.ok) throw new Error(first.code);
@@ -102,12 +110,83 @@ test.skipIf(!address)(
         ok: true,
         value: { head: first.value, entries: [{ ...entry, ...first.value }] },
       });
+      expect(await writer.readPartitions(initialFence)).toEqual({
+        ok: true,
+        value: ["work"],
+      });
+      expect(
+        await writer.withCurrentFence(initialFence, () => "signed"),
+      ).toEqual({ ok: true, value: "signed" });
+      expect(await writer.readEvidence(initialFence, evidenceKey)).toEqual({
+        ok: true,
+        value: evidence,
+      });
+      const purge = { objectId: evidenceKey.objectId, throughRevision: 1 };
+      expect(await writer.purgeEvidence(initialFence, purge)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(await writer.readPurgeMarkers(initialFence)).toEqual({
+        ok: true,
+        value: [purge],
+      });
+      expect(await writer.readEvidence(initialFence, evidenceKey)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(await writer.append({ ...input, evidence })).toEqual({
+        ok: false,
+        code: "evidence-purged",
+      });
+      // Its place in the log is taken, so the entry is refused after the
+      // evidence. Neither stays, and the refusal keeps its code.
+      const unrecorded = { objectId: "effect:unrecorded", revision: 1 };
+      expect(
+        await writer.append({
+          ...input,
+          opId: "late",
+          evidence: { ...evidence, ...unrecorded },
+        }),
+      ).toEqual({ ok: false, code: "checkpoint-mismatch" });
+      expect(await writer.readEvidence(initialFence, unrecorded)).toEqual({
+        ok: true,
+        value: undefined,
+      });
       await expect(
         writerDb`UPDATE public.coordinator SET recovery_epoch = 0`,
       ).rejects.toThrow();
       await expect(
         writerDb`SELECT public.recovery_advance_fence('hub', 1, 0, false)`,
       ).rejects.toThrow();
+      expect(await operator.readRun("hub")).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(
+        await writer.recordRun(
+          { ...initialFence, coordinatorFenceToken: 2 },
+          0,
+        ),
+      ).toEqual({ ok: false, code: "stale-fence" });
+      for (const stoppedCommits of [null, 7]) {
+        expect(await writer.recordRun(initialFence, stoppedCommits)).toEqual({
+          ok: true,
+          value: undefined,
+        });
+        expect(await operator.readRun("hub")).toEqual({
+          ok: true,
+          value: { coordinatorFenceToken: 1, stoppedCommits },
+        });
+      }
+      await expect(
+        writerDb`INSERT INTO public.anchor_head VALUES ('hub', 'host:direct', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`,
+      ).rejects.toThrow();
+
+      // The routine itself refuses a head that only provisioning may create.
+      for (const partition of ["directory", "host:", null])
+        expect([
+          ...(await writerDb`SELECT public.recovery_add_partition('hub', 1, 0, ${partition}) AS result`),
+        ]).toEqual([{ result: "invalid-input" }]);
 
       const configured = await owner<
         { synchronous_standby_names: string }[]
@@ -163,6 +242,13 @@ test.skipIf(!address)(
         ok: false,
         code: "stale-fence",
       });
+      let signedStale = false;
+      expect(
+        await writer.withCurrentFence(initialFence, () => {
+          signedStale = true;
+        }),
+      ).toEqual({ ok: false, code: "stale-fence" });
+      expect(signedStale).toBe(false);
       expect(
         await writer.readTail({
           ...tailRequest,
@@ -202,6 +288,7 @@ test.skipIf(!address)(
         expect(await smallReader.readTail(activeTail)).toEqual({
           ok: false,
           code: "tail-limit-exceeded",
+          seq: expect.any(Number),
         });
         expect(
           await smallReader.readTail({ ...activeTail, localHead: head }),
@@ -266,6 +353,60 @@ test.skipIf(!address)(
   },
   30_000,
 );
+
+for (const [name, run] of Object.entries(partitionCases))
+  test.skipIf(!address)(
+    `PostgreSQL log: ${name}`,
+    async () => {
+      const url = disposable();
+      const owner = new SQL(url, { max: 1 });
+      const dir = mkdtempSync(join(tmpdir(), "jig-hub-partitions-pg-"));
+      await install(owner);
+      url.username = "hub_writer";
+      const log = openPostgresRecoveryLog(url);
+      url.username = "recovery_operator";
+      const coordinator = openPostgresRecoveryCoordinator(url);
+      const digest = EMPTY_RECOVERY_CHECKPOINT.digest;
+      const insertHead = async (instanceId: string, partition: string) => {
+        await owner`INSERT INTO public.coordinator VALUES (${instanceId}, 1, 0) ON CONFLICT DO NOTHING`;
+        await owner`INSERT INTO public.anchor_head VALUES (${instanceId}, ${partition}, 0, ${digest})`;
+      };
+      try {
+        await owner`TRUNCATE public.coordinator, public.purge_marker CASCADE`;
+        for (const partition of ["directory", "work"])
+          await insertHead(instance.instanceId, partition);
+        await run(dir, { log, coordinator, insertHead });
+      } finally {
+        await Promise.all([log.close(), coordinator.close(), owner.close()]);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+/** Apply the production schema and the documented grants once per run. */
+let installation: Promise<void> | undefined;
+function install(owner: SQL) {
+  installation ??= (async () => {
+    await owner`SET search_path TO public`;
+    for (const file of sqlFiles)
+      await owner
+        .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
+        .simple();
+    const readme = await Bun.file(
+      new URL("../../../packages/hub/README.md", import.meta.url),
+    ).text();
+    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
+    if (!grants) throw new Error("The recovery anchor grants are missing");
+    await owner
+      .unsafe(
+        "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
+      )
+      .simple();
+    await owner.unsafe(grants).simple();
+  })();
+  return installation;
+}
 
 async function waitFor(
   check: () => Promise<boolean>,

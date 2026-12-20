@@ -2,20 +2,32 @@ import type { Failure } from "./outcome.ts";
 
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
+  "cursor-invalid": [400, "The page cursor does not match this request"],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
+  "token-revoked": [401, "The viewer token has expired or been revoked"],
   "credential-revoked": [401, "The credential is no longer active"],
   "signature-expired": [401, "The signature timing window has passed"],
   "signature-invalid": [401, "The request signature is invalid"],
   "nonce-reused": [401, "The request nonce has already been used"],
   "outside-scope": [403, "The caller lacks access to this operation"],
+  "grant-stale": [403, "The enabled grant changed before reply emission"],
+  "grant-changed": [403, "The viewer grant changed during the request"],
   "credential-suspended": [403, "The credential is suspended"],
   "instance-mismatch": [403, "The request is for another Hub instance"],
   "csrf-failed": [403, "The browser origin or synchronizer token is invalid"],
   "not-found": [404, "The route is unavailable on this listener"],
   "method-not-allowed": [405, "The route does not accept this method"],
   "stale-recovery-epoch": [409, "The request recovery epoch is not current"],
+  "stale-revision": [
+    409,
+    "The source revision conflicts with existing evidence",
+  ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
+  "lease-expired": [409, "The lease lapsed before reply emission"],
+  "host-conflict": [409, "The host or its key is already enrolled"],
+  "key-reused": [409, "The idempotency key names a different request"],
+  "already-consumed": [409, "The admission has been consumed"],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [
     426,
@@ -30,6 +42,9 @@ const REFUSALS = {
 } as const;
 
 export type RefusalCode = keyof typeof REFUSALS;
+
+export const isRefusalCode = (code: string): code is RefusalCode =>
+  Object.hasOwn(REFUSALS, code);
 
 export interface RequestFailure extends Failure<RefusalCode> {
   readonly status: number;
@@ -56,9 +71,9 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number) {
-    const failure = requestFailure(code, retryMs);
-    super(failure.reason);
+  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
+    const failure = requestFailure(code, retryMs, cause);
+    super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }
 }
