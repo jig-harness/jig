@@ -10,6 +10,9 @@ import {
 } from "./record.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
 
+/** The internal command the program just installed refreshes the machine files with. */
+export const REFRESH_COMMAND = "refresh-machine-files";
+
 /** Where the release signer's public key comes from: a file, or the text a record holds. */
 export type KeySource = { readonly file: string } | { readonly text: string };
 

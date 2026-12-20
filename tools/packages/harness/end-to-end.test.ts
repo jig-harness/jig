@@ -134,9 +134,9 @@ describe.skipIf(
       const at = bytes.indexOf("usage: jig verify");
       expect(at).toBeGreaterThan(0);
       bytes.write("USAGE", at);
-      chmodSync(path, 0o755);
-      writeFileSync(path, bytes);
-      chmodSync(path, 0o555);
+      // Replaced, not written over: the install ran this program, and a busy file refuses a write.
+      rmSync(path);
+      writeFileSync(path, bytes, { mode: 0o555 });
       const ran = await verify(home);
       expectRefused(ran, 4, "the running harness is not the installed one");
       expect(ran.stderr).toContain(

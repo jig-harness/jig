@@ -17,14 +17,8 @@ import { mcp } from "@jig/protocol/bindings/mcp";
 import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
-import { installRequest } from "./install-args.ts";
+import { installRequest, REFRESH_COMMAND } from "./install-args.ts";
 import { type InstallPlace, install } from "./install.ts";
-import {
-  printResults,
-  REFRESH_COMMAND,
-  refreshMachineFiles,
-  refreshThroughInstalled,
-} from "./machine-files.ts";
 import { bunProblem, checkCommandPath } from "./path-command.ts";
 import {
   driftedTools,
@@ -71,6 +65,9 @@ function place(): Place {
   };
 }
 
+/** Loaded only by the commands that refresh: it brings process-wide signal handling, which would end a `run` or `stdio` that answers a stop itself. */
+const machineFiles = () => import("./machine-files.ts");
+
 function installPlace(): InstallPlace {
   const { caller, running } = place();
   return { home: jigHome(process.env.JIG_HOME), caller, running };
@@ -97,6 +94,7 @@ async function installCommand(args: readonly string[]): Promise<number> {
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
   // The machine files name this release's program, which a later install prunes.
+  const { printResults, refreshThroughInstalled } = await machineFiles();
   printResults(await refreshThroughInstalled(record.value, request.value.bun));
   return EXIT.done;
 }
@@ -119,6 +117,7 @@ async function refreshCommand(args: readonly string[]): Promise<number> {
   const installed = readInstalled(at);
   if (!installed.ok) return refused(installed);
   const { record } = installed.value;
+  const { refreshMachineFiles } = await machineFiles();
   const results = await refreshMachineFiles({
     home: installPlace().home,
     record,

@@ -12,6 +12,7 @@ import { exclusiveInstallLock } from "../../../plugin/shared/gc-lock.ts";
 import { run } from "../../../plugin/shared/proc.ts";
 import { refreshCodexHook } from "./codex-hook.ts";
 import { refreshGcJob } from "./gc/refresh-job.ts";
+import { REFRESH_COMMAND } from "./install-args.ts";
 import {
   isDefaultHome,
   type MachineResult,
@@ -19,9 +20,6 @@ import {
 } from "./path-command.ts";
 import type { InstallationRecord } from "./record.ts";
 import type { Outcome } from "./refusal.ts";
-
-/** The internal command the installed program refreshes the machine files with. */
-export const REFRESH_COMMAND = "refresh-machine-files";
 
 /** How long the installed program may take: locks it waits for included. */
 const REFRESH_TIMEOUT_SEC = 600;
