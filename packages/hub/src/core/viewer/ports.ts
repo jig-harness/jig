@@ -90,6 +90,7 @@ export interface ViewerTokenTransaction {
     tokenIds: readonly string[],
     revokedAtMs: number,
     signal: AbortSignal,
+    sessionHash?: string,
   ): Awaitable<ViewerResult<undefined>>;
 }
 

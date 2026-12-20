@@ -96,6 +96,10 @@ function writeActor(
     : currentActor(actor, transaction, now);
 }
 
+function sessionHashOf(actor: TokenActor): string | undefined {
+  return "session" in actor ? actor.session.sessionHash : undefined;
+}
+
 function ownerOf(actor: TokenActor): string {
   if ("administratorFor" in actor) return actor.administratorFor;
   return "session" in actor
@@ -225,7 +229,7 @@ export function createViewerTokens(
           record,
           payload.idempotencyKey,
           signal,
-          "session" in issuer ? issuer.session.sessionHash : undefined,
+          sessionHashOf(issuer),
         );
         return commit.ok ? succeed(issued(secret, record, now)) : commit;
       });
@@ -362,7 +366,12 @@ export function createViewerTokens(
             token.predecessorId === undefined
               ? [token.tokenId]
               : [token.tokenId, token.predecessorId];
-          const commit = await transaction.revoke(revoke, now, signal);
+          const commit = await transaction.revoke(
+            revoke,
+            now,
+            signal,
+            sessionHashOf(actor),
+          );
           return commit.ok
             ? succeed({
                 tokenId: token.tokenId,

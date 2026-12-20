@@ -305,8 +305,11 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       principalId: string,
       tokenIds: readonly string[],
       revokedAtMs: number,
+      sessionHash?: string,
     ) {
       return mutate("directory", [], (tx) => {
+        if (sessionHash && !openSession(tx, sessionHash, clock()))
+          return refuse("credential-revoked");
         for (const tokenId of tokenIds)
           tx.run(sql`UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id=${tokenId}
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL`);

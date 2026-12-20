@@ -474,7 +474,7 @@ test("a request prepared in a browser session ends with that session", async () 
   });
 });
 
-test("a token request that a sign-out overtook gives out no token", async () => {
+test("a token request that a sign-out overtook changes no token", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   await hub.admin.allowViewer(terms);
@@ -507,6 +507,8 @@ test("a token request that a sign-out overtook gives out no token", async () => 
   const ended = new RequestRefusal("unauthorized");
   await expect(decide(issue("late"))).rejects.toEqual(ended);
   await expect(decide(refresh("late"))).rejects.toEqual(ended);
+  const revoke = frame("viewer.token.revoke", { tokenId: held.tokenId });
+  await expect(decide(revoke)).rejects.toEqual(ended);
   const [viewer] = hub.admin.viewers();
   expect(viewer?.tokens).toHaveLength(2);
   // The person is still signed in elsewhere, and the token was left alone.
