@@ -65,6 +65,20 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
+  /** A push that is asked for ends the wait for approval, and a pull request
+   * that was opened links two items. No other step of an effect shows. */
+  function effect({ before, after }: RowWrite, row: StoredCells) {
+    const asked = row.effect_kind === "git.push" && !before;
+    const opened =
+      row.effect_kind === "forge.write" &&
+      ["confirmed-applied", "operator-resolved"].includes(
+        String(after?.status),
+      ) &&
+      before?.status !== after?.status;
+    if (asked) work.add(String(row.work_id));
+    if (opened) items.add(String(row.work_id));
+  }
+
   for (const write of writes) {
     const row = write.after ?? write.before;
     if (!row) continue;
@@ -84,6 +98,9 @@ export function feedChangeOf(
       case "offer":
       case "attempt":
         work.add(String(row.work_id));
+        break;
+      case "effect":
+        effect(write, row);
         break;
       case "control_request":
         targets.add(String(row.target));

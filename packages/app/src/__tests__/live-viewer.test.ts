@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
-import type { BrowserCalls } from "@jig/protocol/bindings/browser";
-import { readRequest, writeReply } from "@jig/protocol/binding-runtime";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { desktopCommand, mergeStatus } from "../merge-evidence.ts";
-import { ViewerProtocol, type ViewerTransport } from "../protocol.ts";
-import { browser } from "./binding.ts";
 import {
   checking,
   firstPart,
@@ -15,87 +11,13 @@ import {
   scope,
   snapshot,
 } from "./fixtures.ts";
-
-type Message = Extract<
-  NonNullable<BrowserCalls[keyof BrowserCalls]["request"]>,
-  {
-    kind:
-      | "viewer.hello"
-      | "viewer.snapshot"
-      | "viewer.changes"
-      | "work.list"
-      | "host.capacity";
-  }
->;
-
-function fixture(
-  handle: (
-    message: Message,
-    signal: AbortSignal,
-  ) => Promise<Response> | Response,
-  capabilities = hello.capabilities,
-): ViewerProtocol {
-  const transport: ViewerTransport = (wire, headers, signal) => {
-    expect(headers.get("traceparent")).toMatch(
-      /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/,
-    );
-    const read = readRequest(browser, wire, {
-      versions: [1],
-      capabilities,
-    });
-    if (!read.ok) throw new Error(read.reason);
-    return Promise.resolve(handle(read.message as Message, signal));
-  };
-  return new ViewerProtocol(browser, transport);
-}
-
-function respond(
-  request: Message,
-  kind: string,
-  payload: unknown,
-  status = 200,
-): Response {
-  const reply = writeReply(browser, request.kind, {
-    kind,
-    payload,
-    v: 1,
-    id: "reply",
-    replyTo: request.id,
-  });
-  if (!reply.ok) throw new Error(reply.reason);
-  return new Response(reply.body, {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function pending(signal: AbortSignal): Promise<Response> {
-  return new Promise((_, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), {
-      once: true,
-    });
-  });
-}
-
-function until(
-  viewer: LiveViewer,
-  condition: (state: LiveState) => boolean,
-): Promise<LiveState> {
-  const initial = viewer.state;
-  if (condition(initial)) return Promise.resolve(initial);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stop();
-      reject(new Error("Relay state did not arrive before the test deadline"));
-    }, 3_000);
-    const stop = viewer.subscribe((state) => {
-      if (!condition(state)) return;
-      clearTimeout(timer);
-      stop();
-      resolve(state);
-    });
-  });
-}
+import {
+  fixture,
+  type Message,
+  pending,
+  respond,
+  until,
+} from "./live-viewer-fixture.ts";
 
 test("a dropped split batch resumes from page one's cursor without offering its stale command", async () => {
   let pageReads = 0;
@@ -725,7 +647,7 @@ test("a snapshot refusal's wait gates later reads across reauthentication", asyn
     expect(asked).toEqual(["viewer.snapshot"]);
     viewer.reauthenticate();
     // A new session still owes the wait, so it does not even say hello.
-    const held = await until(viewer, (state) => state.phase === "offline");
+    const held = await until(viewer, (state) => state.phase === "busy");
     expect(held.problem).toContain("rate-limited");
     expect(hellos).toBe(1);
     expect(viewer.capacityFrom).toBeGreaterThan(0);
@@ -773,7 +695,7 @@ test("a refused Work read holds Work and feed reads until its wait ends", async 
     expect(sent.length).toBe(before);
     // The held poll answers inside the wait. The next one is due at once.
     poll.resolve();
-    const held = await until(viewer, (state) => state.phase === "offline");
+    const held = await until(viewer, (state) => state.phase === "busy");
     expect(held.problem).toContain("rate-limited");
     expect(held.view?.rows.size).toBeGreaterThan(0);
     await until(viewer, (state) => state.phase === "live");

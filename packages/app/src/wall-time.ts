@@ -5,6 +5,10 @@ export function wallNow(): number {
   return performance.timeOrigin + performance.now();
 }
 
+/** Now in epoch milliseconds, by the device. Unlike the page's own clock, it
+ * goes on while the device sleeps. */
+export const deviceNow: () => number = Date.now;
+
 const utc = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
   calendar: "gregory",
