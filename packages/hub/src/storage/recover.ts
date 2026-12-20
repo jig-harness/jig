@@ -373,8 +373,15 @@ export async function recoverDatabase(
     sqlite.run("PRAGMA busy_timeout=0");
     sqlite.run("BEGIN IMMEDIATE");
     const rows = await replay(sqlite, db, options.log, fence, options.reason);
-    if (options.reason === "restore") {
-      const now = safeInteger((options.now ?? Date.now)(), "restore time");
+    // Provisioning records no deadline, so zero marks a Hub's first start. It
+    // holds admissions from then, as a restore does.
+    const fresh = first<{ found: bigint }>(
+      db,
+      sql`SELECT 1 AS found FROM instance_root
+        WHERE singleton=1 AND quarantine_until=0`,
+    );
+    if (options.reason === "restore" || fresh) {
+      const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
       // The quarantine rule tells restored effects by their consumption time,
       // so the deadline also covers a backup whose clock ran ahead.
