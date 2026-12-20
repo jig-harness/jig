@@ -162,8 +162,9 @@ The module's runnable form is the
 [`/jig:docs`](../../plugin/skills/docs/README.md) skill: one pass over a
 repository's docs tree that runs every gate below, flags drafts left stale
 and lists the documents the project's type calls for and the tree lacks. The
-gates live in the skill, each with its own command line for a hook or CI, and
-their self-tests and fixtures in the skill's `__tests__/`.
+gates live in the standalone harness under `packages/harness/src/skills/docs/`.
+Each has a command line for hooks or CI. The self-tests and fixtures live in
+`tools/packages/harness/docs/`.
 
 What this module provides:
 

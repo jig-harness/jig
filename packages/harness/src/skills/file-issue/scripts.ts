@@ -9,6 +9,11 @@ export const SCRIPTS: Scripts = {
   },
   "confirm-step": async () => (await import("./confirm-step.ts")).main,
   "hand-off": async () => given((await import("./hand-off.ts")).main),
+  tracker: async () =>
+    given(
+      (await import("../../../../../plugin/skills/do-item/scripts/tracker.ts"))
+        .main,
+    ),
   "validate-labels": async () =>
     given((await import("./validate-labels.ts")).main),
 };

@@ -27,9 +27,14 @@ export async function runSkill(
     );
   const call = await scriptCall(args);
   if (!call.ok) return refused(call);
+  if (call.value.skill === "audit") {
+    const { auditDataProblem } = await import("./audit/lib/shipped.ts");
+    const problem = auditDataProblem();
+    if (problem !== undefined) return refused(problem);
+  }
   guardPublications(
     installedGuard(place(), (installed, at, env) =>
-      admissionFor(installed, at, personEnv(env), new AbortController().signal),
+      admissionFor(installed, at, personEnv(env), AbortSignal.timeout(30_000)),
     ),
   );
   return runScript(call.value);

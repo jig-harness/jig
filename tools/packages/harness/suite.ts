@@ -162,6 +162,13 @@ function writeDecoys(dir: string): void {
 const PLUGIN_PARTS = [
   "plugin/.claude-plugin",
   "plugin/runtime",
+  "plugin/shared/agent-harness/port.ts",
+  "plugin/shared/agent-harness/token-anatomy.ts",
+  "plugin/shared/invoking-plugin.ts",
+  "plugin/shared/jig-home.ts",
+  "plugin/shared/outcome.ts",
+  "plugin/shared/shapes.ts",
+  "plugin/skills/audit",
   "plugin/skills/do-item",
   "plugin/skills/drive-pr",
   "plugin/skills/followup",

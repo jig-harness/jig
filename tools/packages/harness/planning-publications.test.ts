@@ -62,7 +62,16 @@ class World {
     this.configure(FACETS);
     writeFileSync(join(this.dir, "label-taxonomy.yaml"), TAXONOMY);
     git(this.dir, ["add", "--all"]);
-    git(this.dir, ["commit", "-q", "-m", "chore: configure"]);
+    git(this.dir, [
+      "-c",
+      "user.name=Jig Test",
+      "-c",
+      "user.email=jig@example.invalid",
+      "commit",
+      "-q",
+      "-m",
+      "chore: configure",
+    ]);
     git(this.dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(this.dir, [
       "symbolic-ref",

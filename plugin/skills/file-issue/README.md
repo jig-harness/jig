@@ -152,7 +152,7 @@ label shows in the tracker, recorded so it does not drift), and no unknown
 key (at the top level or in any entry) or repeated key.
 
 ```bash
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue check-label-taxonomy [label-taxonomy.yaml]
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-label-taxonomy [label-taxonomy.yaml]
 ```
 
 Without a path it reads `TAXONOMY`, else `issue_tracker.taxonomy`, else
@@ -166,9 +166,9 @@ taxonomy; it is cheap enough to run always.
 taxonomy, before the issue is written:
 
 ```bash
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels [--taxonomy <path>] [--json] [--check-tracker] <label>...
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels bug small app
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels --native-type Epic <label>...
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels [--taxonomy <path>] [--json] [--check-tracker] <label>...
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels bug small app
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels --native-type Epic <label>...
 ```
 
 It rejects (exit `3`) an empty label or one with whitespace around its
@@ -245,8 +245,8 @@ report such an issue the next time they read it; the sweep catches the
 ones no pool reads.
 
 ```bash
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check          # report only
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --yes    # and move them to triage
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check          # report only
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --yes    # and move them to triage
 ```
 
 It reads every open issue outside triage through the tracker interface, so
@@ -308,8 +308,8 @@ The sweep is weekly, and asks only about facets. An issue can also be
 checked by itself, as it is opened:
 
 ```bash
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>"                      # report only
-bun <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>" --settle 120 --yes   # and move it to triage
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>"                      # report only
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>" --settle 120 --yes   # and move it to triage
 ```
 
 It reads that one issue and asks whether it has each facet the sweep asks
@@ -412,7 +412,7 @@ The body is written for a reader who arrives after the code has moved
 | `skill file-issue check-label-taxonomy` | The taxonomy lint |
 | `skill file-issue validate-labels` | The label validator |
 | `skill file-issue check-fields` | The weekly sweep and the move between stores |
-| `../do-item/scripts/tracker.ts` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
+| `skill file-issue tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
 | [`sweep.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/sweep.ts) | The sweep's reads, moves and bounds |
 | [`move.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move.ts), [`move-record.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move-record.ts) | The move's phases and its record |
 | [`pace.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/pace.ts) | How the sweep and the move pace their writes and report a failure |

@@ -31,18 +31,15 @@ that only links a template for its reader to adopt does not use it in this
 sense, and the template stays in the module.
 
 - **Templates** a skill uses move to `plugin/skills/<skill>/templates/`.
-- **Gates** a skill runs move to the skill's `scripts/`, with their
-  self-tests in its `__tests__/` and fixtures beside them. They stop
-  importing the repository's `lib/`, which the plugin cache does not have
-  ([plugin/AGENTS.md](../plugin/AGENTS.md)). The
-  [`changelog` skill](../plugin/skills/changelog/README.md) holds
-  [M12](M12-parallel-agent-ergonomics/README.md)'s change-note scripts this
-  way.
+- **Gates** a skill runs move with the skill's execution code. Gates in the
+  standalone harness live under `packages/harness/src/skills/<skill>/`, with
+  self-tests and fixtures in `tools/packages/harness/<skill>/`. The plugin
+  retains the skill's instructions and templates.
 - **The module keeps** its `README.md`, its `mappings.md` and whatever of
   `templates/` and `reference/` no skill uses. A module whose assets have all
   moved has neither directory. Its README links each moved asset in the skill
   where the adoption steps or **Status** name it (a link, not a restatement),
-  and `mappings.md` recipes name the path under `plugin/skills/`. The skill's
+  and `mappings.md` recipes name the gate’s source or installed invocation. The skill's
   README links back (see "Consistency to keep").
 
 - **README order:** what problem the practice solves and what it looks like

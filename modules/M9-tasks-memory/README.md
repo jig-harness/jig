@@ -358,7 +358,7 @@ practice:
 | [`templates/ISSUE-TEMPLATES.md`](templates/ISSUE-TEMPLATES.md) | Tool-independent epic and sub-issue skeletons carrying the taxonomy, priority and category, and a tactical plan |
 | [`templates/phase-formula.yaml`](templates/phase-formula.yaml) | The formula schema: a work class's phases, with the required ones marked |
 | [`templates/MEMORY-TIERS.md`](templates/MEMORY-TIERS.md) | The what / how / in-session tiers and the private → promoted → git-tracked flow |
-| [label-taxonomy lint](../../packages/harness/src/skills/file-issue/check-label-taxonomy.ts) | The taxonomy's invariants as a gate: closed lists, no flag that fires nothing, every flag scoped and conditioned, and every group, category and prerequisite well formed; with its self-test in the skill |
+| [label-taxonomy lint](../../packages/harness/src/skills/file-issue/check-label-taxonomy.ts) | The taxonomy's invariants as a gate: closed lists, no flag that fires nothing, every flag scoped and conditioned, and every group, category and prerequisite well formed; with its self-test under `tools/packages/harness/file-issue/` |
 | [label validator](../../packages/harness/src/skills/file-issue/validate-labels.ts) | One issue's labels against the taxonomy: one type, one label per group, every facet beside its umbrella, nothing undefined |
 | [`reference/required-phases/`](reference/required-phases/) | The close-time gate: an item may not reach a done state with a required phase unrecorded |
 | [`mappings.md`](mappings.md) | Issue trackers, persistent-memory homes, CI providers |
@@ -367,9 +367,9 @@ practice:
 The required-phases gate ships with a self-test and fixtures, and delegates to
 the shared implementation in [`lib/module-gates.ts`](../../lib/module-gates.ts);
 keep the module and `lib/` together when you vendor them. The label-taxonomy
-lint and the label validator run from the plugin, where the `file-issue`
-skill uses them; both read the taxonomy with the plugin's vendored js-yaml
-build, which rejects a repeated key.
+lint and the label validator run in the standalone harness through the
+`file-issue` skill. Both read the taxonomy with the vendored js-yaml build,
+which rejects a repeated key.
 
 ### Left out by design
 

@@ -90,6 +90,8 @@ added since, and it does not repeat a recommendation the team declined.
    conditions, prints the accepted work ranked as the sheet's Start here
    ranks it, and prints every *wrong* as a calibration note without
    changing a score.
+   Workflows with setup steps before the sweep require manual confirmation.
+   The audit reports those schedules as advisory.
 
 The audit is read-only: it writes the record and nothing else. Applying a
 recommendation is a separate request (`/jig:audit apply <ref> …`) that applies

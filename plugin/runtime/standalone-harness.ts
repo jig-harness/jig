@@ -40,7 +40,10 @@
  * The options before the file keep the working directory's `.env` and
  * `bunfig.toml` from running code in the launcher itself.
  */
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { INVOKING_PLUGIN } from "../shared/invoking-plugin.ts";
 import {
   attempt,
   type Failure,
@@ -92,6 +95,15 @@ export interface LaunchRequest {
   args: readonly string[];
 }
 
+/** The plugin copy this launcher runs from, which tells the harness which skills and lenses the invocation asks about. */
+function ownPlugin(): string {
+  const dir = join(import.meta.dir, "..");
+  const real = attempt("missing", "the launcher's plugin folder", () =>
+    realpathSync(dir),
+  );
+  return real.ok ? real.value : dir;
+}
+
 /** Where a start happens, and how long the handshake may take. */
 export interface LaunchPlace {
   env: NodeJS.ProcessEnv;
@@ -109,7 +121,10 @@ export async function launch(
   const { named, release, required, args } = request;
   const session = {
     cwd: place.cwd,
-    env: harnessEnvironment(place.env),
+    env: {
+      ...harnessEnvironment(place.env),
+      [INVOKING_PLUGIN]: ownPlugin(),
+    },
     handshakeMs: place.handshakeMs ?? HANDSHAKE_MS,
   };
   if (release !== undefined) {

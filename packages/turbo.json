@@ -32,6 +32,7 @@
     "plugin/.claude-plugin/**",
     "plugin/shared/**",
     "plugin/skills/audit/**",
+    "plugin/skills/do-item/scripts/**",
     "plugin/skills/drive-pr/scripts/**",
     "plugin/skills/red-team/references/**"
   ],

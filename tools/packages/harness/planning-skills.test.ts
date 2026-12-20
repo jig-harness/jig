@@ -162,7 +162,8 @@ describe.skipIf(
   function machine(config: string, files: Record<string, string> = {}) {
     const root = join(scratch, `m${made++}`);
     const repo = join(root, "repo");
-    mkdirSync(join(root, "home"), { recursive: true });
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    mkdirSync(join(root, "home"), { recursive: true, mode: 0o700 });
     mkdirSync(repo);
     const record = join(root, "home", ".jig", "harness", basename(recordFile));
     mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
@@ -225,6 +226,24 @@ describe.skipIf(
       ...(input === undefined ? {} : { input }),
     });
 
+  /** The invocation a skill's text ships to consumers: the plugin's launcher, with its trusted startup and its `-- skill` arguments. */
+  const launchedArgs = (skill: string, script: string, args: string[]) => [
+    "--no-env-file",
+    `--config=${join(suite.pluginRoot, "runtime", "bunfig.toml")}`,
+    join(suite.pluginRoot, "runtime", "standalone-harness.ts"),
+    "--",
+    "skill",
+    skill,
+    script,
+    ...args,
+  ];
+  const launchedRun: Runner = (m, [skill, script, ...args], input) =>
+    runProgram(process.execPath, launchedArgs(skill, script, args), {
+      cwd: m.repo,
+      env: m.env,
+      ...(input === undefined ? {} : { input }),
+    });
+
   const frozenRun: Runner = (m, [skill, script, ...args], input) =>
     runProgram(
       process.execPath,
@@ -276,6 +295,7 @@ describe.skipIf(
   /** Both programs' answers to the same work, without what names the run. */
   async function both(
     work: (run: Runner) => Promise<{ m: Machine; ran: Ran[] }>,
+    runs: { before?: Runner; after?: Runner } = {},
   ) {
     const told = async (run: Runner) => {
       const { m, ran } = await work(run);
@@ -285,8 +305,50 @@ describe.skipIf(
         stderr: normalise(withoutPlugin(r.stderr), m.root),
       }));
     };
-    return { before: await told(frozenRun), after: await told(installedRun) };
+    return {
+      before: await told(runs.before ?? frozenRun),
+      after: await told(runs.after ?? installedRun),
+    };
   }
+
+  test("a script started through the plugin's launcher reads as it did", async () => {
+    const { before, after } = await both(
+      async (run) => {
+        const m = machine(CONFIG, {
+          "label-taxonomy.yaml": TAXONOMY,
+          "README.md": "# App\n",
+        });
+        return {
+          m,
+          ran: [
+            await run(m, ["file-issue", "check-label-taxonomy"]),
+            await run(m, [
+              "file-issue",
+              "validate-labels",
+              "bug",
+              "small",
+              "app",
+            ]),
+            await run(m, ["docs", "check-descarring-scars"]),
+          ],
+        };
+      },
+      { after: launchedRun },
+    );
+    expect(after).toEqual(before);
+  });
+
+  test("filing uses the guarded tracker entry point named by the shipped skill", async () => {
+    const m = machine(CONFIG);
+    const text = readFileSync(
+      join(ROOT, "plugin/skills/file-issue/SKILL.md"),
+      "utf8",
+    );
+    expect(text).toContain("-- skill file-issue tracker create --input");
+    expect(text).not.toContain("../do-item/scripts/tracker.ts");
+    const ran = await launchedRun(m, ["file-issue", "tracker", "labels"]);
+    expectSpawnExit(ran, 0, "the filing tracker");
+  });
 
   for (const skill of SKILLS) {
     test(`${skill} reads as it did: the same description and arguments`, () => {
@@ -636,37 +698,132 @@ ci: {repair_skill: "jig:fix-ci"}
 review: {lenses: {off: [jig.swallowed-failure]}}
 do_item: {guidance: [{labels: [a], skills: ["jig:no-such-skill"]}]}
 `);
-    const ids = async (env: Record<string, string>) => {
-      const ran = await runProgram(
-        program,
-        ["skill", "audit", "config-fit", "--offline", "--json"],
-        { cwd: m.repo, env: { ...m.env, ...env } },
-      );
+    const report = async (
+      env: Record<string, string>,
+      args: readonly string[] = [
+        "skill",
+        "audit",
+        "config-fit",
+        "--offline",
+        "--json",
+      ],
+    ) => {
+      const ran = await runProgram(program, args, {
+        cwd: m.repo,
+        env: { ...m.env, ...env },
+      });
       const { findings } = JSON.parse(ran.stdout) as {
         findings: { id: string; severity: string }[];
       };
-      return findings
-        .filter(({ id }) => /jig[:.]|rejected/.test(id))
-        .map(({ id, severity }) => `${severity} ${id}`)
-        .sort();
+      return {
+        code: ran.exitCode,
+        ids: findings
+          .filter(({ id }) => /jig[:.]|rejected/.test(id))
+          .map(({ id, severity }) => `${severity} ${id}`)
+          .sort(),
+        errors: findings
+          .filter(({ severity }) => severity === "error")
+          .map(({ id }) => id)
+          .sort(),
+      };
     };
-    expect(await ids({})).toEqual([
-      "error derivation:do_item.guidance.skills:jig:no-such-skill",
-    ]);
+    expect(await report({})).toEqual({
+      code: 1,
+      ids: ["error derivation:do_item.guidance.skills:jig:no-such-skill"],
+      errors: [
+        "derivation:do_item.guidance.skills:jig:no-such-skill",
+        "derivation:gates.command",
+      ],
+    });
     const unchecked = [
       "info unchecked:ci.repair_skill:jig:fix-ci",
       "info unchecked:do_item.guidance.skills:jig:no-such-skill",
       "info unchecked:review.lenses:jig.swallowed-failure",
     ];
     // Without a record, or with one whose plugin is gone, nothing says where the plugin is, so nothing is judged.
-    expect(await ids({ JIG_HOME: join(m.root, "none") })).toEqual(unchecked);
+    expect(await report({ JIG_HOME: join(m.root, "none") })).toEqual({
+      code: 1,
+      ids: unchecked,
+      errors: ["derivation:gates.command"],
+    });
     const own = join(m.root, "home", ".jig", "harness", basename(recordFile));
     const record = readFileSync(own, "utf8");
     writeFileSync(
       own,
       record.replaceAll(suite.pluginRoot, join(m.root, "gone")),
     );
-    expect(await ids({})).toEqual(unchecked);
+    expect(await report({})).toEqual({
+      code: 1,
+      ids: unchecked,
+      errors: ["derivation:gates.command"],
+    });
+  });
+
+  test("resolves the plugin whose launcher ran the invocation, though the record's first copy is gone", async () => {
+    const m = machine(`gates: {command: make check}
+ci: {repair_skill: "jig:nope"}
+`);
+    const own = join(m.root, "home", ".jig", "harness", basename(recordFile));
+    const record = JSON.parse(readFileSync(own, "utf8")) as {
+      tools: Record<string, unknown>[];
+    };
+    const [first] = record.tools;
+    record.tools = [
+      { ...(first ?? {}), id: "claude-code", pluginRoot: join(m.root, "gone") },
+      ...(first === undefined ? [] : [first]),
+    ];
+    writeFileSync(own, JSON.stringify(record));
+    const check = async (exe: string, args: readonly string[]) => {
+      const ran = await runProgram(exe, args, { cwd: m.repo, env: m.env });
+      const { findings } = JSON.parse(ran.stdout) as {
+        findings: { id: string; severity: string }[];
+      };
+      return {
+        code: ran.exitCode,
+        finding: findings.find(({ id }) => id.includes("ci.repair_skill")),
+      };
+    };
+    const launcher = await check(
+      process.execPath,
+      launchedArgs("audit", "config-fit", ["--offline", "--json"]),
+    );
+    expect(launcher.finding).toMatchObject({
+      id: "derivation:ci.repair_skill:jig:nope",
+      severity: "error",
+    });
+    const direct = await check(program, [
+      "skill",
+      "audit",
+      "config-fit",
+      "--offline",
+      "--json",
+    ]);
+    expect(direct.finding).toMatchObject({
+      id: "unchecked:ci.repair_skill:jig:nope",
+      severity: "info",
+    });
+  });
+
+  test("rejects audit data that differs from the invoking plugin", async () => {
+    const m = machine(CONFIG);
+    const schema = join(suite.pluginRoot, "skills/audit/config-schema.yaml");
+    const previous = readFileSync(schema, "utf8");
+    try {
+      writeFileSync(
+        schema,
+        previous + "\n# Changed after the harness was built\n",
+      );
+      const ran = await launchedRun(m, [
+        "audit",
+        "config-fit",
+        "--offline",
+        "--json",
+      ]);
+      expectSpawnExit(ran, 4, "incompatible audit data");
+      expect(ran.stderr).toContain("audit data differs");
+    } finally {
+      writeFileSync(schema, previous);
+    }
   });
 
   test("the plugin holds no script of these skills", () => {

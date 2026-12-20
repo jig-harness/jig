@@ -30,7 +30,7 @@ taxonomy, priority and category set at creation. The human page is
 the directory containing this `SKILL.md`. Claude Code fills it in. In any
 other harness, replace it with that path yourself before running a command: a
 shell would expand the unset variable to an empty string. Sibling skills are
-reached the same way: `${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
+reached through the harness as `skill file-issue tracker`.
 
 Run every command from the root of the repository the issue belongs to, never
 from the skill directory: the scripts find the repository there. A `skill …`
@@ -74,15 +74,15 @@ tracker by another route.
 
 | Operation              | Command                                                                                                          |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Label roles            | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" labels`                                                 |
-| Labels the tracker has | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" available-labels`                                       |
-| Search issues          | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" search "<text>"`                                        |
+| Label roles            | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker labels`                                                 |
+| Labels the tracker has | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker available-labels`                                       |
+| Search issues          | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker search "<text>"`                                        |
 | Get an issue           | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"`                                              |
 | Its comments           | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"`                                          |
-| Its relations          | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relations "<KEY>"`                                      |
-| Create an issue        | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" create --input issue.json`                              |
-| Change an issue        | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" update "<KEY>" --input patch.json`                      |
-| Relate two issues      | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" <blocks\|related\|duplicate> "<TARGET>"` |
+| Its relations          | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker relations "<KEY>"`                                      |
+| Create an issue        | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker create --input issue.json`                              |
+| Change an issue        | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker update "<KEY>" --input patch.json`                      |
+| Relate two issues      | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker relate "<KEY>" <blocks\|related\|duplicate> "<TARGET>"` |
 
 An issue key is `ENG-123` on Linear and Jira and `#123` on GitHub Issues, an issue
 of the configured repository; this document writes it as `<KEY>` (or
@@ -146,8 +146,8 @@ level, which the level itself answers.
    size:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --input .context/scratch/file-issue/<n>.json
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --input .context/scratch/file-issue/<n>.json
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
    ```
 
    For an existing issue, pass `--native-type` the native type it will have
@@ -211,8 +211,8 @@ level, which the level itself answers.
 **exact** — Check the taxonomy, then read it and the label roles:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" labels
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker labels
 ```
 
 A failing lint ends the run: report its problems; no issue can be labelled
@@ -264,7 +264,7 @@ one option is fine; say which fields are guesses.
 terms, the error text, the component):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" search "<terms>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker search "<terms>"
 ```
 
 It searches open issues; add `--include-closed` when the problem may have
@@ -419,7 +419,7 @@ issue (this one, or the one that called it), the pull request it came from,
 and why, in one line:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue confirm-step --skill <skill> --pr <pull-request-url> --why "<one line>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue confirm-step --skill <skill> --pr <pull-request-url> --why "<one line>"
 ```
 
 It prints `confirm: <level>` or `skip: <level>`, then the filed-by line.
@@ -446,7 +446,7 @@ It prints `confirm: <level>` or `skip: <level>`, then the filed-by line.
 with `"parent": "<PARENT-KEY>"`, each from its own JSON file:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" create --input .context/scratch/file-issue/<n>.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker create --input .context/scratch/file-issue/<n>.json
 ```
 
 Each prints the new issue's key and URL. Exit `3` with `refused to file
@@ -486,7 +486,7 @@ on: the issue stands without its footprint.
 step 8 (a carve-out's two `related` links):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" <KIND> "<TARGET>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker relate "<KEY>" <KIND> "<TARGET>"
 ```
 
 `<KIND>` is the agreed relation: `blocks` for a dependency, `related` for a
@@ -518,8 +518,8 @@ foreground and allow up to six minutes for the creation window and tracker
 requests.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to "<served tracker identity>"
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to factory
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker start "<KEY>" --to "<served tracker identity>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker start "<KEY>" --to factory
 ```
 
 The command puts the issue in a dispatch state and confirms the assignee
@@ -555,7 +555,7 @@ hand-off. The command preserves an existing assignment.
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"
 bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relations "<KEY>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker relations "<KEY>"
 ```
 
 Then load the taxonomy and the label roles as in
@@ -600,7 +600,7 @@ is on the child before it leaves the issue. Only once every child exists,
 change the issue:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" update "<KEY>" --input .context/scratch/file-issue/patch.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue tracker update "<KEY>" --input .context/scratch/file-issue/patch.json
 ```
 
 with `addLabels` and `removeLabels` rather than a whole label list, and a
@@ -624,7 +624,7 @@ and the update that would remove them. Then record the relations as in
 triage through the tracker interface. Report first; it writes nothing:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields check
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields check
 ```
 
 It prints each facet's store and the tracker's counts, then, by key only,
@@ -684,7 +684,7 @@ the user keeps until the move is done.
    and writes the move record, the section in force now beside the target:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --target .context/facet-move/target.yaml --record .context/facet-move/record.json
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --target .context/facet-move/target.yaml --record .context/facet-move/record.json
    ```
 
    Show the user what each issue would get and every **unresolved** issue
@@ -698,7 +698,7 @@ the user keeps until the move is done.
    destination from its source and keeps the source:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --copy --yes
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --copy --yes
    ```
 
 4. **Switch.** The user commits the target section to the repository's
@@ -709,7 +709,7 @@ the user keeps until the move is done.
    since the copy:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --retire --yes
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --retire --yes
    ```
 
    Run it again until it exits `0`: an issue whose value it had to copy is
