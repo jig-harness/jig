@@ -26,19 +26,15 @@ import { dirname, join } from "node:path";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import type { Cause } from "./causes.ts";
-import {
-  commonDir,
-  git,
-  gitRaw,
-} from "../../../../../../plugin/shared/conflicts/git.ts";
+import { commonDir, git, gitRaw } from "../../../shared/conflicts/git.ts";
 import { type PathCauses, snapshotCauses } from "./live-causes.ts";
-import type { OperationKind } from "../../../../../../plugin/shared/conflicts/operation.ts";
+import type { OperationKind } from "../../../shared/conflicts/operation.ts";
 import {
   type Attribution,
   type Snapshot,
   snapshotPath,
   snapshotProblem,
-} from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../../shared/conflicts/snapshot.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 
 const EVENT_TYPE = "merge_conflict";

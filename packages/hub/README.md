@@ -1649,7 +1649,7 @@ these requests or its lookup fails, including when the database is locked. It
 receives the cause of a pause once, not again for each request refused
 afterwards. The viewer receives only a general code.
 
-## Slack notifications and Socket Mode chat bridge
+## Slack notifications and [Socket Mode](../../GLOSSARY.md#socket-mode) chat bridge
 
 Read-only notifications (`OP-EXT-01`, `chat.slack.notify`) and interactive
 Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
@@ -1669,7 +1669,8 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
   `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
   `apps.connections.open` and binds no listening socket. Verifies the pinned app,
-  workspace, enterprise, full workspace membership, `chat-link` record (stored
+  workspace, enterprise, full workspace membership, the
+  [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
   within Slack's 3-second budget and turns each verified interaction—including

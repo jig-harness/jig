@@ -759,7 +759,7 @@ refused with exit `2` too: re-arm without `--take-over`.
 takeover goes through the drive ledger (§ Running it, *The drive ledger*).
 When no driver of this clone holds the drive and the ledger names a running
 driver in another clone, `--take-over` is admitted when that ledger's
-heartbeat (the time of its last write or beat) is older than its lease window,
+heartbeat (the time of its last write or beat) is older than its [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window),
 or at once when this host shows that driver's run ended; otherwise it gets a
 [lock refusal](../../../protocol/drive-exits.md) that says when a takeover
 becomes possible. A driver beats every 3 minutes from a timer of its own,

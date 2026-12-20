@@ -10,12 +10,16 @@
  */
 import { realpathSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
-import { consumerRoot, layeredConfig, OVERLAY_RELPATH } from "../consumer.ts";
+import {
+  consumerRoot,
+  layeredConfig,
+  OVERLAY_RELPATH,
+} from "../../../../../plugin/shared/consumer.ts";
 import {
   type CatalogArea,
   loadCatalogFile,
   loadCatalogText,
-} from "../change-areas/change-areas-catalog.ts";
+} from "../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import { readIndexFile } from "./index-files.ts";
 
 /** A declaration that cannot be read from the index. */

@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { isRecord } from "../guards.ts";
+import { isRecord } from "../../../../../plugin/shared/guards.ts";
 
 export interface MigrationGroup {
   directory: string;
