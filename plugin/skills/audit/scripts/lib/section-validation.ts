@@ -1,5 +1,5 @@
 import { parseFollowupSettings } from "../../../../shared/followup/settings.ts";
-import { parseDeclaration } from "../../../../gc/config.ts";
+import { parseDeclaration } from "../../../../shared/gc-declaration.ts";
 import { manualOpsLabel } from "../../../../shared/owed-steps.ts";
 import {
   LOCAL_SECTION_KEYS,

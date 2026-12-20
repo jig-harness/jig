@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { TURBO_JSON } from "./boundaries.ts";
 import {
+  bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
   packageTurboProblems,
@@ -226,4 +227,33 @@ test("the cache key holds every module its build scripts import", () => {
   // A change to the check itself already selects everything.
   const outside = [...seen].filter((f) => !f.startsWith("tools/packages/"));
   expect(outside.filter((f) => !ROOT_TOOLCHAIN.includes(f))).toEqual([]);
+});
+
+describe("bundled sources", () => {
+  const turbo = { globalDependencies: ["plugin/shared/**"] };
+  const found = (
+    packages: { name: string; bundledSources?: string[] }[],
+    exists: (path: string) => boolean = () => true,
+    held: unknown = turbo,
+  ) => bundledSourceProblems(held, packages, exists).map((f) => f.rule);
+
+  test("a declared folder that exists and has a glob is accepted", () => {
+    expect(found([{ name: "p", bundledSources: ["plugin/shared"] }])).toEqual(
+      [],
+    );
+    expect(found([{ name: "p" }])).toEqual([]);
+  });
+
+  test("a missing folder, a folder inside packages/ and a missing glob each fail", () => {
+    const declared = [{ name: "p", bundledSources: ["plugin/shared"] }];
+    expect(found(declared, () => false)).toEqual(["bundled-source-missing"]);
+    expect(found(declared, () => true, { globalDependencies: [] })).toEqual([
+      "cache-key-missing",
+    ]);
+    expect(
+      found([{ name: "p", bundledSources: ["packages/other"] }], () => true, {
+        globalDependencies: ["packages/other/**"],
+      }),
+    ).toEqual(["bundled-source-in-packages"]);
+  });
 });

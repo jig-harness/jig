@@ -56,9 +56,57 @@ function ownFiles(checkout: string): string[] {
     );
 }
 
-function linkShared(checkout: string, dest: string): void {
-  for (const shared of ["lib", "plugin"])
-    symlinkSync(join(checkout, shared), join(dest, shared), "dir");
+/** The folders a copied package bundles, from the manifests in the copy. */
+function bundledSources(dest: string): string[] {
+  const dirs: string[] = [];
+  for (const pkg of readdirSync(join(dest, "packages"))) {
+    const manifest = join(dest, "packages", pkg, "package.json");
+    if (!existsSync(manifest)) continue;
+    const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+    const sources = isRecord(parsed) ? parsed.bundledSources : undefined;
+    if (Array.isArray(sources))
+      dirs.push(...sources.filter((d): d is string => typeof d === "string"));
+  }
+  return dirs;
+}
+
+/**
+ * Mirrors `rel` of the checkout into the copy: a folder a package bundles is
+ * copied (the bundler follows a link to the checkout and would read outside
+ * the copy), a folder that holds one is made and mirrored, and anything else
+ * is a link. Returns the paths that are links.
+ */
+function mirror(
+  checkout: string,
+  dest: string,
+  rel: string,
+  bundled: string[],
+): string[] {
+  const links: string[] = [];
+  for (const entry of readdirSync(join(checkout, rel))) {
+    const path = `${rel}/${entry}`;
+    if (bundled.includes(path)) {
+      cpSync(join(checkout, path), join(dest, path), {
+        recursive: true,
+        dereference: true,
+      });
+    } else if (bundled.some((dir) => dir.startsWith(`${path}/`))) {
+      mkdirSync(join(dest, path));
+      links.push(...mirror(checkout, dest, path, bundled));
+    } else {
+      symlinkSync(join(checkout, path), join(dest, path));
+      links.push(path);
+    }
+  }
+  return links;
+}
+
+/** Borrows `lib/` and `plugin/`, copying the folders a package bundles; returns what is linked. */
+function linkShared(checkout: string, dest: string): string[] {
+  const bundled = bundledSources(dest);
+  symlinkSync(join(checkout, "lib"), join(dest, "lib"), "dir");
+  mkdirSync(join(dest, "plugin"));
+  return ["lib", ...mirror(checkout, dest, "plugin", bundled)];
 }
 
 /** The registry packages the copy's workspace packages list as dependencies. */
@@ -139,7 +187,7 @@ function copyOwn(checkout: string, dest: string): void {
 
 /**
  * Copy the workspace to `dest` and commit it; returns the commit. `links`
- * borrows `lib/`, `plugin/` and the checkout's `node_modules` through
+ * borrows `lib/`, `plugin/` (but for the folders a package bundles, which are copied) and the checkout's `node_modules` through
  * symlinks for the tests that build; a snapshot test that needs only git
  * passes `links: false` so it works on hosts without symlink creation.
  */
@@ -149,13 +197,14 @@ export function copyWorkspace(
   options: { links?: boolean } = {},
 ): string {
   copyOwn(checkout, dest);
-  if (options.links !== false) {
-    linkShared(checkout, dest);
-    linkModules(checkout, dest);
-  }
+  const links = options.links === false ? [] : linkShared(checkout, dest);
+  if (options.links !== false) linkModules(checkout, dest);
   git(dest, ["init", "-q", "-b", "main"]);
   if (options.links !== false)
-    appendFileSync(join(dest, ".git", "info", "exclude"), "/lib\n/plugin\n");
+    appendFileSync(
+      join(dest, ".git", "info", "exclude"),
+      links.map((path) => `/${path}\n`).join(""),
+    );
   return commitAll(dest, "workspace");
 }
 

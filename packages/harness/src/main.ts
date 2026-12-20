@@ -12,7 +12,7 @@ import { cli } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
 import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
-import { MANAGED_MARK } from "./agent-env.ts";
+import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { installRequest } from "./install-args.ts";
 import { install } from "./install.ts";
 import {
@@ -20,6 +20,7 @@ import {
   managedProblem,
   type Place,
   readInstalled,
+  recordedProgram,
   runningHere,
 } from "./installed.ts";
 import { PROTOCOL } from "./manifest.ts";
@@ -32,24 +33,17 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import type { HostCommand } from "./host-commands.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
 const USAGE =
-  "usage: jig stdio | hub <command> ... | install | verify [--managed] | version";
-
-/** Variables that change the runtime: the code or options it reads, or what it prints. */
-const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
-/** Where Bun and its global packages are kept: a shell's settings, which change nothing here. */
-const SHELL_SETTING = /^BUN_INSTALL(?:_.*)?$/;
+  "usage: jig stdio | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
 
 /** A variable this process was given that changes the program that runs. */
 const alteringName = (): string | undefined =>
   Object.keys(process.env).find(
-    (name) =>
-      ALTERING.test(name) &&
-      !SHELL_SETTING.test(name) &&
-      process.env[name] !== "",
+    (name) => altersRuntime(name) && process.env[name] !== "",
   );
 
 const print = (line: string): void => console.log(line);
@@ -67,7 +61,7 @@ function place(): Place {
   };
 }
 
-function installCommand(args: readonly string[]): number {
+async function installCommand(args: readonly string[]): Promise<number> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refused(
       refuse("effect-forbidden", "a managed worker installs nothing"),
@@ -81,6 +75,13 @@ function installCommand(args: readonly string[]): number {
   const { harness, sequence } = record.value;
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
+  // The job names a release's program, which a later install prunes.
+  const { refreshGcJob } = await import("./gc/refresh-job.ts");
+  const note = await refreshGcJob(
+    harness.path,
+    () => recordedProgram(place()) === harness.path,
+  );
+  if (note !== null) process.stderr.write(note);
   return EXIT.done;
 }
 
@@ -123,6 +124,15 @@ function identity(): number {
   return EXIT.done;
 }
 
+/** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
+async function runHostCommand(
+  name: HostCommand,
+  args: readonly string[],
+): Promise<number> {
+  const { runHostCommand: run } = await import("./host-commands.ts");
+  return run(name, args, place);
+}
+
 const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
@@ -131,6 +141,10 @@ const COMMANDS: Readonly<
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
   },
+  // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
+  "reap-state": (args) => runHostCommand("reap-state", args),
+  gc: (args) => runHostCommand("gc", args),
+  budget: (args) => runHostCommand("budget", args),
   install: installCommand,
   verify: verifyCommand,
   version: () => {

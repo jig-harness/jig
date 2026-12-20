@@ -373,20 +373,18 @@ partial report as proof that the cause is gone.
 ## Machine resource collection schedules
 
 The invariant is a daily report and a weekly collection, with explicit
-executable paths and environment. The installed plugin copy owns the command;
-a worktree checkout cannot host a job that may remove that checkout.
-`jig install gc` previews the repository bounds and installs on
-confirmation (`--yes`); the first install, before the plugin's `jig` command
-is on `PATH`, runs from the installed copy as
-`bun --no-env-file --config=<plugin>/gc/bunfig.toml <plugin>/jig.ts install`.
-See [the command](../../plugin/gc/README.md) for its configuration, proof
+executable paths and environment. The installed standalone harness owns the command and the job runs its
+program; a worktree checkout cannot host a job that may remove that checkout.
+`jig gc install` previews the repository bounds and installs on
+confirmation (`--yes`).
+See [the command](../../packages/harness/src/gc/README.md) for its configuration, proof
 requirements and rollout limits.
 
 | Platform scheduler | Installed file or entry | Cadence | See the last run | Remove |
 |--------------------|-------------------------|---------|------------------|--------|
-| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig status gc`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig uninstall gc --machine --yes` |
-| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig status gc`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig uninstall gc --machine --yes` |
-| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig status gc`; collection receipts; scheduler's own mail or logs | `jig uninstall gc --machine --yes` |
+| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig gc status`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig gc install --uninstall --machine --yes` |
+| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig gc status`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig gc install --uninstall --machine --yes` |
+| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig gc status`; collection receipts; scheduler's own mail or logs | `jig gc install --uninstall --machine --yes` |
 
 The command chooses collection on machine `gc.collect_day` or under
 `gc.min_free_bytes` pressure; other daily runs report. Removing one repository
@@ -396,7 +394,7 @@ Worktree collection through a workspace runtime: Orca is the runtime
 supported so far. It applies on a machine whose `gc.orca.command` names Orca;
 the runtime's agent registry stands in for the opener's lock, an agent that has
 not finished or an unreadable registry keeps the worktree, and the removal goes
-through Orca. See [the Orca binding](../../plugin/gc/README.md#worktrees-orca-manages).
+through Orca. See [the Orca binding](../../packages/harness/src/gc/README.md#worktrees-orca-manages).
 
 ## Repository visual icons
 

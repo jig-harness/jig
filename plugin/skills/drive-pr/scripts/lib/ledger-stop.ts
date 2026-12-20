@@ -60,7 +60,7 @@ import {
 
 /** The plugin's trusted Bun configuration: recovery runs in a consumer checkout that must not choose its own startup. */
 const TRUSTED_BUNFIG = fileURLToPath(
-  new URL("../../../../gc/bunfig.toml", import.meta.url),
+  new URL("../../../../runtime/bunfig.toml", import.meta.url),
 );
 
 function trustedTsArgv(script: string, args: string[]): string[] {

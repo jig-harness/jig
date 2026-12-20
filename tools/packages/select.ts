@@ -209,6 +209,17 @@ function ownersOf(touched: string[], dirs: Map<string, string>): Set<string> {
   return owners;
 }
 
+/** The packages whose declared bundled sources hold a touched path. */
+function bundlingPackages(snap: Snapshot, touched: string[]): string[] {
+  return snap.packages
+    .filter((p) =>
+      (p.bundledSources ?? []).some((dir) =>
+        touched.some((path) => path === dir || path.startsWith(`${dir}/`)),
+      ),
+    )
+    .map((p) => p.name);
+}
+
 /**
  * The packages the catalog reaches at one revision: the areas a touched path
  * seeds, the areas their `impliedBy` edges add, and each area's workspace
@@ -261,6 +272,7 @@ function selectedIn(snap: Snapshot, touched: string[]): Set<string> {
   const dirs = dirsOf(snap);
   const selected = ownersOf(touched, dirs);
   for (const name of catalogPackages(snap, touched, dirs)) selected.add(name);
+  for (const name of bundlingPackages(snap, touched)) selected.add(name);
   addDependents(selected, snap);
   return selected;
 }

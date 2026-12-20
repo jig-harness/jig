@@ -30,7 +30,7 @@
   "scripts": {
     "postinstall": "bun scripts/protect-installed-dependencies.ts",
     "gates": "bun scripts/gates.ts",
-    "jig": "bun --no-env-file --config=plugin/gc/bunfig.toml plugin/jig.ts",
+    "jig": "bun --no-env-file --config=plugin/runtime/bunfig.toml plugin/jig.ts",
     "test": "bun scripts/test.ts",
     "typecheck": "bun check",
     "deadcode": "fallow dead-code -q",

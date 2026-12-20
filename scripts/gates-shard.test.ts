@@ -28,8 +28,10 @@ test("the paths the environment names confine the test stage, after its shard", 
   ).toEqual(["./plugin/skills/explain/", "./scripts/"]);
   // A dependent test file travels beside the directories.
   expect(
-    testPaths({ [TEST_PATHS_ENV]: "./scripts/ ./plugin/budget/a.test.ts" }),
-  ).toEqual(["./scripts/", "./plugin/budget/a.test.ts"]);
+    testPaths({
+      [TEST_PATHS_ENV]: "./scripts/ ./packages/harness/src/budget/a.test.ts",
+    }),
+  ).toEqual(["./scripts/", "./packages/harness/src/budget/a.test.ts"]);
   for (const bad of [
     "scripts/",
     "./scripts",
