@@ -12,8 +12,14 @@ export interface UpkeepOptions {
     RecoveredHubStorage,
     "measuredPartitions" | "maintainMeasurements"
   >;
-  /** Told the closed code of a refusal, or the kind of error that was thrown. */
-  readonly onDefect: (cause: string) => void;
+  readonly onDefect: (defect: UpkeepDefect) => void;
+}
+
+export interface UpkeepDefect {
+  /** The partition whose step failed. None is named when a whole pass did. */
+  readonly partition?: string;
+  /** The closed code of a refusal, or the kind of error that was thrown. */
+  readonly cause: string;
 }
 
 const PASS_MS = 600_000;
@@ -33,26 +39,40 @@ export function startMeasurementUpkeep({
   const { signal } = stopping;
   const trust = createTimeTrust(clock, TIME_TRUST);
 
+  let skipped = 0;
+
   async function settle(partition: string): Promise<void> {
     for (let step = 0; step < PASS_STEPS && !signal.aborted; step += 1) {
       const outcome = await storage.maintainMeasurements(partition);
-      if (!outcome.ok) onDefect(outcome.code);
+      if (!outcome.ok) onDefect({ partition, cause: outcome.code });
       if (!outcome.ok || !outcome.changed) return;
     }
   }
 
-  async function guarded(step: () => Promise<void>): Promise<void> {
+  async function guarded(
+    step: () => Promise<void>,
+    partition?: string,
+  ): Promise<void> {
     try {
       await step();
     } catch (error) {
-      onDefect(faultKind(error));
+      const cause = faultKind(error);
+      onDefect(partition === undefined ? { cause } : { partition, cause });
     }
   }
 
+  /** One skipped pass is what a clock that was just set costs. From the second
+   * in a row on, somebody has to know that nothing is stored or trimmed. */
+  function skip() {
+    skipped += 1;
+    if (skipped > 1) onDefect({ cause: "time-untrusted" });
+  }
+
   async function pass(): Promise<void> {
-    if (!trust.check().ok) return;
+    if (!trust.check().ok) return skip();
+    skipped = 0;
     for (const partition of storage.measuredPartitions())
-      await guarded(() => settle(partition));
+      await guarded(() => settle(partition), partition);
   }
 
   async function run(): Promise<void> {

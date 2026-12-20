@@ -1,18 +1,19 @@
 // Scope: what one host did in the last 24 hours. Any input that is missing, or
-// that the reader may not see, leaves the whole answer empty.
+// that the reader may not see, leaves the whole answer empty. So does a purge
+// in that time, because nobody can tell any more what it removed.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
   boundaryReader,
+  maySee,
   type MeasurementReader,
   type Sight,
   sightOf,
 } from "./boundary.ts";
-import { isPurged } from "./erased.ts";
+import { purgedSince } from "./erased.ts";
 import {
-  countedAt,
   countedSql,
   type Evidence,
   fields,
@@ -115,14 +116,11 @@ function metricsOf(
 ): HostMetrics24h | null {
   const attempts = finished(tx, hostId, nowMs);
   const boundaries = boundaryReader(tx);
-  const whole = attempts.every((attempt) => {
-    const boundary = boundaries.of(attempt);
-    return (
-      !isDisputed(attempt) &&
-      sight.of(boundary) === "visible" &&
-      !isPurged(tx, boundary, countedAt(attempt))
+  const whole =
+    !purgedSince(tx, nowMs - DAY_MS) &&
+    attempts.every(
+      (attempt) => !isDisputed(attempt) && maySee(sight, boundaries, attempt),
     );
-  });
   const medianAttemptDurationMs = medianDuration(attempts);
   const slotUtilizationPct = slotUse(tx, hostId, nowMs);
   if (

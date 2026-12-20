@@ -22,6 +22,9 @@ export interface Sample {
   readonly measure: Measure;
   readonly dimensions: Dimensions;
   readonly value: number | null;
+  /** The fact that counts this instead. It is named here, because a total that
+   * leaves this out still rests on that fact. */
+  readonly countedIn?: Evidence;
 }
 
 const sample = (
@@ -45,34 +48,31 @@ const counted = (row: Evidence, measure: Measure, dimensions?: Dimensions) =>
 
 const RESULTS = sql.raw(`substr(o.event_id,1,10)='["result",'`);
 
-const reportsOf = (tx: Queries, runId: string) =>
+export const reportsOf = (tx: Queries, runId: string) =>
   readEvidence(
     tx,
     sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql}`,
   );
 
-/** Whether a run above this one, whose figures include its children, states the
- * figure as well. The parent's figure then already holds this one. */
+/** The report of a run above this one, whose figures include its children, if it
+ * states the figure as well. The parent's figure then already holds this one. */
 function inParent(
   tx: Queries,
   row: Evidence,
   states: (parent: Evidence) => boolean,
-): boolean {
+): Evidence | undefined {
   const seen = new Set([row.runId]);
   for (let above = row.parentRunId; above !== null && !seen.has(above); ) {
     seen.add(above);
     const parents = reportsOf(tx, above);
-    if (
-      parents.some(
-        (parent) =>
-          fields(parent.details.run)?.includesChildren === true &&
-          states(parent),
-      )
-    )
-      return true;
+    const holds = parents.find(
+      (parent) =>
+        fields(parent.details.run)?.includesChildren === true && states(parent),
+    );
+    if (holds) return holds;
     above = parents[0]?.parentRunId ?? null;
   }
-  return false;
+  return undefined;
 }
 
 const TOKENS = [
@@ -83,39 +83,83 @@ const TOKENS = [
   ["reasoning-tokens", "reasoningTokens"],
 ] as const;
 
-/** A proposal and the terminal report of one run carry the same usage. */
-function reportedAgain(tx: Queries, row: Evidence): boolean {
-  return (
-    row.details.resultKind === "proposal" &&
-    readEvidence(
-      tx,
-      sql`o.p='work' AND o.source=${row.source} AND o.run_id IS ${row.runId}
-        AND o.event_id=${canonicalJson(["result", row.workId, row.attempt, "terminal"])}`,
-    ).length > 0
+/** The event of the other report on the same attempt. A worker's proposal and
+ * its terminal report can both say what one run used. */
+export const otherReport = (
+  workId: unknown,
+  attempt: unknown,
+  resultKind: unknown,
+) =>
+  canonicalJson([
+    "result",
+    workId,
+    attempt,
+    resultKind === "terminal" ? "proposal" : "terminal",
+  ]);
+
+/** The other report of this run, if that is the one that counts a part of it:
+ * the terminal report, unless only the proposal states the part. */
+function inOtherReport(
+  tx: Queries,
+  row: Evidence,
+  states: (report: Evidence) => boolean,
+): Evidence | undefined {
+  const { resultKind } = row.details;
+  const eventId = otherReport(row.workId, row.attempt, resultKind);
+  const [other] = readEvidence(
+    tx,
+    sql`o.p='work' AND o.source=${row.source} AND o.run_id IS ${row.runId} AND o.event_id=${eventId}
+      AND ${newestSql}`,
+  );
+  if (!other) return undefined;
+  const stated = states(other);
+  const counts = stated === states(row) ? resultKind === "proposal" : stated;
+  return counts ? other : undefined;
+}
+
+const elsewhere = (samples: readonly Sample[], countedIn?: Evidence) =>
+  countedIn ? samples.map((each) => ({ ...each, countedIn })) : samples;
+
+function tokenSamples(tx: Queries, row: Evidence): readonly Sample[] {
+  const states = (report: Evidence) => tokenLines(tx, report).length > 0;
+  const lines = isDisputed(row) ? [] : tokenLines(tx, row);
+  const samples =
+    lines.length === 0
+      ? TOKENS.map(([measure]) => sample(measure, null))
+      : lines.flatMap((line) =>
+          TOKENS.map(([measure, column]) => {
+            const { [column]: tokens, provider, model, stage } = line;
+            return sample(measure, tokens, {
+              provider,
+              model,
+              ...(stage === null ? {} : { stage }),
+            });
+          }),
+        );
+  return elsewhere(
+    samples,
+    inOtherReport(tx, row, states) ?? inParent(tx, row, states),
   );
 }
 
-function tokenSamples(tx: Queries, row: Evidence): Sample[] {
-  const usedIn = (parent: Evidence) => tokenLines(tx, parent).length > 0;
-  if (reportedAgain(tx, row) || inParent(tx, row, usedIn)) return [];
-  const lines = isDisputed(row) ? [] : tokenLines(tx, row);
-  if (lines.length === 0)
-    return TOKENS.map(([measure]) => sample(measure, null));
-  return lines.flatMap((line) =>
-    TOKENS.map(([measure, column]) => {
-      const { [column]: tokens, provider, model, stage } = line;
-      return sample(measure, tokens, {
-        provider,
-        model,
-        ...(stage === null ? {} : { stage }),
-      });
-    }),
+function bundleSamples(tx: Queries, row: Evidence): readonly Sample[] {
+  return elsewhere(
+    [sample("applied-bundles", appliedBundles(tx, row)?.length ?? null)],
+    inOtherReport(tx, row, ({ details }) => details.bundles === true),
+  );
+}
+
+function signalSamples(tx: Queries, row: Evidence): readonly Sample[] {
+  return elsewhere(
+    learningSignals(tx, row).map(({ category }) =>
+      counted(row, "learning-signals", { category }),
+    ),
+    inOtherReport(tx, row, (report) => learningSignals(tx, report).length > 0),
   );
 }
 
 function runSamples(tx: Queries, row: Evidence): Sample[] {
   const { outcome, resultKind, execution } = row.details;
-  const bundles = appliedBundles(tx, row);
   return [
     counted(row, "reports", { outcome: text(outcome) }),
     ...(resultKind === "terminal"
@@ -127,10 +171,8 @@ function runSamples(tx: Queries, row: Evidence): Sample[] {
         ]
       : []),
     ...tokenSamples(tx, row),
-    sample("applied-bundles", bundles?.length ?? null),
-    ...learningSignals(tx, row).map(({ category }) =>
-      counted(row, "learning-signals", { category }),
-    ),
+    ...bundleSamples(tx, row),
+    ...signalSamples(tx, row),
   ];
 }
 
@@ -146,33 +188,38 @@ export function claimsOf(tx: Queries, charge: Fields): Evidence[] {
   );
 }
 
+/** Whether a run names a charge of its own. */
+const claimedBy = (tx: Queries) => (run: Evidence) =>
+  readEvidence(
+    tx,
+    sql`o.p='work' AND o.run_id=${run.runId} AND substr(o.event_id,1,10)='["charge",' LIMIT 1`,
+  ).length > 0;
+
 /** The one claim that stands for its charge. Reports of one charge may repeat
  * it, and reports that disagree leave its amount unknown. */
-function claimSamples(tx: Queries, row: Evidence): Sample[] {
+function claimSamples(tx: Queries, row: Evidence): readonly Sample[] {
   const charge = fields(row.details.charge) ?? {};
-  const claimedBy = (parent: Evidence) =>
-    readEvidence(
-      tx,
-      sql`o.p='work' AND o.run_id=${parent.runId} AND substr(o.event_id,1,10)='["charge",' LIMIT 1`,
-    ).length > 0;
   const claims = claimsOf(tx, charge).filter(
-    (claim) => !inParent(tx, claim, claimedBy),
+    (claim) => !inParent(tx, claim, claimedBy(tx)),
   );
   const [stands] = claims;
-  if (stands?.source !== row.source || stands.eventId !== row.eventId)
-    return [];
   const said = new Set(
     claims
-      .filter(({ revision }) => revision === stands.revision)
+      .filter(({ revision }) => revision === stands?.revision)
       .map(({ details }) => canonicalJson(details.charge)),
   );
-  return [
-    sample(
-      "reported-spend",
-      isDisputed(row) || said.size > 1 ? null : whole(charge.amountMicros),
-      { currency: text(charge.currency), stage: text(row.details.stage) },
-    ),
-  ];
+  const isStanding =
+    stands?.source === row.source && stands.eventId === row.eventId;
+  return elsewhere(
+    [
+      sample(
+        "reported-spend",
+        isDisputed(row) || said.size > 1 ? null : whole(charge.amountMicros),
+        { currency: text(charge.currency), stage: text(row.details.stage) },
+      ),
+    ],
+    isStanding ? undefined : (inParent(tx, row, claimedBy(tx)) ?? stands),
+  );
 }
 
 function eventSamples(row: Evidence): Sample[] {
@@ -195,7 +242,7 @@ const outcome = (row: Evidence, part: string, name: string): Dimensions => ({
 });
 
 /** What a piece of evidence adds to the totals of the day it is counted on. */
-export function samplesOf(tx: Queries, row: Evidence): Sample[] {
+export function samplesOf(tx: Queries, row: Evidence): readonly Sample[] {
   switch (row.kind) {
     case "run":
       return runSamples(tx, row);

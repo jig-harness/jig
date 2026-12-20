@@ -982,14 +982,15 @@ make, use the entry's term instead.
   summary is *withdrawn*, since nobody can work it out again.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="measurement-boundary"></a>**Measurement boundary** — the repositories
-  that a measured fact tells something about. The hosted hub keeps totals
-  apart by it, so that it never has to guess whether a total gives away work
-  a reader may not see.
+  that a measured fact tells something about. For a fact about work it is fixed
+  when the fact is recorded. The hosted hub keeps totals apart by it, so that
+  it never has to guess whether a total gives away work a reader may not see.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="trimmed-evidence"></a>**Trimmed evidence** — what the hosted hub
   keeps of a measured fact once its 28 days are over: its identity, revision,
-  day and boundary, and a digest of what it said. The hub knows the fact by it
-  when the source reports it again, and does not count it twice.
+  day and boundary, a digest of what it said and whether it was disputed. The
+  hub knows the fact by it when the source reports it again, and does not count
+  it twice.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="coverage-gap"></a>**Coverage gap** — the hosted hub's record that it
   could not read a source item, such as a pull request or an issue, with one

@@ -9,6 +9,7 @@ import {
   type BoundaryReader,
   boundaryKey,
   boundaryReader,
+  workBoundary,
 } from "./boundary.ts";
 import { isPurged } from "./erased.ts";
 import {
@@ -23,6 +24,7 @@ import { changeOf, evidenceChanged } from "./publish.ts";
 export type Fact = Omit<
   Evidence,
   | "kind"
+  | "boundary"
   | "principalId"
   | "workId"
   | "attempt"
@@ -46,15 +48,20 @@ export type Fact = Omit<
 /** What became of a fact that was handed in. */
 export type Kept = "stored" | "repeat" | "older" | "disputed" | "purged";
 
-/** Insert a fact at its revision. No verified link from a source account to a
+/** Insert a fact at its revision. A fact about work keeps the repositories that
+ * its inputs have now, whatever becomes of the work later. No verified link from a source account to a
  * Hub principal exists yet, so `principal_id` stays null. */
 export function insertFact(tx: Queries, fact: Fact) {
+  const boundary =
+    fact.partition === "work"
+      ? boundaryKey(workBoundary(tx, fact.workId ?? null))
+      : null;
   tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,
-      work_id,attempt_no,generation,host_id,run_id,parent_id,external_actor_id,principal_id,details)
+      work_id,attempt_no,generation,host_id,run_id,parent_id,external_actor_id,principal_id,boundary,details)
     VALUES (${fact.partition},${fact.source},${fact.eventId},${fact.revision},${fact.binding},${fact.occurredAtMs},
       ${fact.observedAtMs},${fact.coverage},${fact.workId ?? null},${fact.attempt ?? null},${fact.generation ?? null},
       ${fact.hostId ?? null},${fact.runId ?? null},${fact.parentRunId ?? null},${fact.externalActorId ?? null},NULL,
-      ${canonicalJson(fact.details)})`);
+      ${boundary},${canonicalJson(fact.details)})`);
 }
 
 type Named = Pick<Fact, "partition" | "source" | "eventId">;
@@ -89,6 +96,16 @@ export function trimmedFacts(
     }));
 }
 
+/** The trimmed events of one item. Their names begin with the item's own. */
+export function trimmedEventsOf(
+  partition: string,
+  source: string,
+  item: string,
+) {
+  const stem = canonicalJson([item]).slice(0, -1);
+  return sql`p=${partition} AND source=${source} AND event_id>=${`${stem},`} AND event_id<${`${stem}-`}`;
+}
+
 export function storedFacts(
   tx: Queries,
   { partition, source, eventId }: Named,
@@ -105,6 +122,12 @@ function dispute(tx: Queries, kept: Evidence, other: string) {
   tx.run(sql`UPDATE observation SET coverage='unknown',
       details=${canonicalJson({ ...kept.details, disputedBy: other })}
     WHERE p=${kept.partition} AND source=${kept.source} AND event_id=${kept.eventId} AND revision=${kept.revision}`);
+}
+
+/** A trimmed fact is contradicted, so nothing may rest on what it said. */
+function disputeTrimmed(tx: Queries, fact: Named, revision: number) {
+  tx.run(sql`UPDATE trimmed_evidence SET disputed=1 WHERE p=${fact.partition} AND source=${fact.source}
+    AND event_id=${fact.eventId} AND revision=${revision} AND disputed=0`);
 }
 
 /** Whether a purge ended the time this fact belongs to. */
@@ -156,6 +179,7 @@ function settle(
   });
   if (partial || known.digest === digest) return "repeat";
   if (known.stored) dispute(tx, known.stored, digest);
+  else disputeTrimmed(tx, fact, known.revision);
   return "disputed";
 }
 

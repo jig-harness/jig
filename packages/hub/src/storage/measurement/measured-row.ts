@@ -2,7 +2,7 @@
 // the rows beside it. The whole report of an item is cut down to the facts that
 // are measured, because the rest can name items the reader may not see.
 import type { Queries } from "../connection.ts";
-import type { Sight } from "./boundary.ts";
+import { type BoundaryReader, maySee, type Sight } from "./boundary.ts";
 import { type Evidence, type Fields, fields } from "./model.ts";
 import {
   type AppliedBundle,
@@ -12,6 +12,7 @@ import {
   type TokenLine,
   tokenLines,
 } from "./run-parts.ts";
+import { reportsOf } from "./samples.ts";
 
 /** What a report listed, or that the host left the list out. */
 type Listed<Item> =
@@ -23,7 +24,7 @@ type Listed<Item> =
     }
   | { readonly kind: "absent" };
 
-export interface MeasuredRow extends Evidence {
+export interface MeasuredRow extends Omit<Evidence, "boundary"> {
   /** The parts of a run's report. */
   readonly run?: {
     readonly tokens: Listed<TokenLine>;
@@ -66,7 +67,7 @@ const only = (names: readonly string[], value: unknown): Fields =>
     ),
   );
 
-function itemDetails({ details }: Evidence): Fields {
+function itemDetails({ details }: Pick<Evidence, "details">): Fields {
   const observation = fields(details.observation) ?? {};
   const { approvalEvidence: approval } = observation;
   return {
@@ -76,11 +77,31 @@ function itemDetails({ details }: Evidence): Fields {
   };
 }
 
+/** Leave the name of a parent run out when the reader may not see that run. */
+function withoutHiddenParent(
+  tx: Queries,
+  { boundary: _repositories, ...row }: Evidence,
+  sight: Sight,
+  boundaries: BoundaryReader,
+): MeasuredRow {
+  const parents =
+    row.parentRunId === null ? [] : reportsOf(tx, row.parentRunId);
+  if (parents.every((parent) => maySee(sight, boundaries, parent))) return row;
+  const { parentRunId: _parent, ...run } = fields(row.details.run) ?? {};
+  return {
+    ...row,
+    parentRunId: null,
+    details: { ...row.details, ...(row.kind === "run" ? { run } : {}) },
+  };
+}
+
 export function measuredRow(
   tx: Queries,
-  row: Evidence,
+  evidence: Evidence,
   sight: Sight,
+  boundaries: BoundaryReader,
 ): MeasuredRow {
+  const row = withoutHiddenParent(tx, evidence, sight, boundaries);
   if (row.kind === "report") return { ...row, details: itemDetails(row) };
   if (row.kind !== "run") return row;
   const lines = tokenLines(tx, row);

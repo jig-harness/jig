@@ -75,6 +75,10 @@ function faultFields(cause: string) {
   return { fault, ...(detail === "" ? {} : { detail }) };
 }
 
+/** The kind of a partition, which says nothing about the repository itself. */
+const familyOf = (partition: string) =>
+  FAMILY[partition.split(":")[0] ?? ""] ?? "work";
+
 /** What the log may keep of an intake fault: its step, the kind of partition
  * and the leading codes of its cause. */
 function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
@@ -83,7 +87,7 @@ function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
     event: "hub.source",
     fields: {
       stage,
-      family: FAMILY[partition.split(":")[0] ?? ""] ?? "work",
+      family: familyOf(partition),
       ...faultFields(cause),
     },
   };
@@ -213,11 +217,14 @@ async function serve(
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
-    onDefect: (cause) =>
+    onDefect: ({ partition, cause }) =>
       logger.log({
         level: "error",
         event: "hub.measurement",
-        fields: faultFields(cause),
+        fields: {
+          ...(partition === undefined ? {} : { family: familyOf(partition) }),
+          ...faultFields(cause),
+        },
       }),
   });
   for (const [listener, url] of Object.entries(hub.listeners)) {
@@ -274,7 +281,11 @@ export async function run(command: "start" | "provision", args: string[]) {
           fault: "identifier",
           detail: "identifier",
         },
-        "hub.measurement": { fault: "identifier", detail: "identifier" },
+        "hub.measurement": {
+          family: { labels: ["repository", "tracker", "work"] },
+          fault: "identifier",
+          detail: "identifier",
+        },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
         "hub.recovery-failure": FAILURE_EVENT,
       },

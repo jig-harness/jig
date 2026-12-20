@@ -252,6 +252,48 @@ test("a late event updates stored totals while its day still has its evidence", 
   ]);
 });
 
+test("a correction long after the day takes its total back and makes it no smaller", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.readIssue(ALPHA, { deliveryHistory: complete(moved("entry", NOON)) });
+  // The issue is open, so its history is still here.
+  m.clock.ms = DAY_ONE + 40 * DAY;
+  await m.settle();
+  expect(kept(m, reader)).toHaveLength(1);
+  await m.readIssue(ALPHA, {
+    deliveryHistory: complete(moved("entry", NOON + DAY, "Todo", 2)),
+  });
+  const gone = { state: "Todo", kind: "withdrawn", atMs: m.clock.ms };
+  expect(figures(m, reader, "workflow-transitions")).toEqual([gone]);
+  expect(figures(m, reader, "workflow-transitions", DAY_ONE + DAY)).toEqual([
+    { state: "Todo", total: 1, count: 1 },
+  ]);
+  expect(
+    figures(m, reader, "workflow-transitions", MONTH_ONE, "month"),
+  ).toEqual([gone]);
+});
+
+test("a complete history that leaves out a trimmed event is disputed", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  const coverage = () =>
+    hub.sourceItem(ALPHA.issue.partition, ALPHA.issue.target)?.historyCoverage;
+  const [entry, done] = [
+    moved("entry", NOON),
+    moved("done", NOON + HOUR, "Done"),
+  ];
+  await m.readIssue(ALPHA, closed(entry, done));
+  m.clock.ms = DAY_ONE + 40 * DAY;
+  await m.settle();
+  await m.readIssue(ALPHA, closed(done));
+  expect(coverage()).toBe("unknown");
+  await m.readIssue(ALPHA, closed(entry, done));
+  expect(coverage()).toBe("complete");
+});
+
 test("an issue counts for the repository it belongs to, also for days before", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);

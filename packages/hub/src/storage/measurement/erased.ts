@@ -1,5 +1,6 @@
 // Scope: which measurements a purge has ended. A purge names one repository and
 // a time, and stands in the independent log, so a restored copy knows it too.
+import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { purgedThrough } from "../purged.ts";
 import type { Boundary } from "./boundary.ts";
@@ -22,3 +23,12 @@ export function purgeOf(
 
 export const isPurged = (tx: Queries, boundary: Boundary, atMs: number) =>
   purgeOf(tx, boundary, atMs) !== undefined;
+
+/** Selects the purges of measurements among the rows of `applied_purge`. */
+export const MEASUREMENT_PURGE = sql`substr(object_id,1,${PURGED_OBJECT.length})=${PURGED_OBJECT}`;
+
+/** Whether any repository's measurements were purged after this time. */
+export const purgedSince = (tx: Queries, sinceMs: number) =>
+  tx.all(
+    sql`SELECT 1 FROM applied_purge WHERE ${MEASUREMENT_PURGE} AND through_rev>${sinceMs} LIMIT 1`,
+  ).length > 0;

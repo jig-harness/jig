@@ -6,7 +6,10 @@ import {
   createScriptedClock,
   type ScriptedClock,
 } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
-import { startMeasurementUpkeep } from "../../packages/hub/src/program/measurement-upkeep.ts";
+import {
+  startMeasurementUpkeep,
+  type UpkeepDefect,
+} from "../../packages/hub/src/program/measurement-upkeep.ts";
 import {
   ALPHA,
   DAY,
@@ -58,7 +61,7 @@ async function runningHub(f: Fixture) {
     },
   });
   await m.report(ALPHA, { usage: usageOf(lineOf()) });
-  const faults: string[] = [];
+  const faults: UpkeepDefect[] = [];
   const start = async () => {
     const upkeep = startMeasurementUpkeep({
       clock,
@@ -103,8 +106,39 @@ test("a clock that jumped ends no evidence, and a closed store is reported", asy
     await rested(clock);
     expect(held(f)).toEqual({ evidence: { n: 1 }, totals: { n: 0 } });
   }
-  await hub.stop();
+  // One skipped pass is nothing to report, and the second in a row is.
+  expect(faults).toEqual([{ cause: "time-untrusted" }]);
   await clock.advance(PASS);
   await rested(clock);
   expect(faults).toHaveLength(1);
+  clock.stepWall(DAY);
+  await clock.advance(PASS);
+  await rested(clock);
+  expect(faults).toHaveLength(1);
+  await hub.stop();
+  await clock.advance(PASS);
+  await rested(clock);
+  expect(faults).toHaveLength(2);
+});
+
+test("a step that fails is reported with its partition", async () => {
+  const clock = createScriptedClock({ wallMs: NOON });
+  const faults: UpkeepDefect[] = [];
+  await using _upkeep = startMeasurementUpkeep({
+    clock,
+    storage: {
+      measuredPartitions: () => ["repo:one", "work"],
+      maintainMeasurements: (partition) =>
+        partition === "work"
+          ? Promise.resolve({ ok: false, code: "recovery-paused" })
+          : Promise.reject(new TypeError("broken")),
+    },
+    onDefect: (fault) => faults.push(fault),
+  });
+  await rested(clock);
+  await later(clock, 0);
+  expect(faults.slice(0, 2)).toEqual([
+    { partition: "repo:one", cause: expect.any(String) },
+    { partition: "work", cause: "recovery-paused" },
+  ]);
 });

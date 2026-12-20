@@ -4,7 +4,7 @@
 import type { ApprovalEvidence, DeliveryHistory } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries } from "./connection.ts";
-import { keepFact } from "./measurement/facts.ts";
+import { keepFact, trimmedEventsOf } from "./measurement/facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { SourceTarget } from "./source-model.ts";
 import type { RecordedObservation, SourceObservation } from "./source.ts";
@@ -57,6 +57,19 @@ export function keptEvents(
     }),
   );
 }
+
+/** The events of a target whose evidence has been trimmed. */
+const trimmedEvents = (
+  tx: Queries,
+  { partition, target }: SourceTarget,
+  source: string,
+): string[] =>
+  tx
+    .all<{ id: string }>(
+      sql`SELECT DISTINCT json_extract(event_id,'$[1]') AS id FROM trimmed_evidence
+        WHERE ${trimmedEventsOf(partition, source, target)}`,
+    )
+    .map(({ id }) => id);
 
 /** A correction to a review moves its time and nothing else. One to a delivery
  * event may restate it, but not what kind of event it is. */
@@ -140,9 +153,13 @@ export function foldHistory(
   const source = `${input.kind}-history`;
   const kept = keptEvents(tx, { partition, target }, source);
   const reported = new Set(history.events.map(({ eventId }) => eventId));
+  const known = [
+    ...kept.keys(),
+    ...trimmedEvents(tx, { partition, target }, source),
+  ];
   let disputed =
     history.coverage === "complete" &&
-    [...kept.keys()].some((eventId) => !reported.has(eventId));
+    known.some((eventId) => !reported.has(eventId));
   for (const event of history.events) {
     const prior = kept.get(event.eventId);
     if (prior && contradicts(prior, event)) {

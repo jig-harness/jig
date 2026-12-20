@@ -13,15 +13,16 @@ import {
 } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { pullItem } from "../source-facts.ts";
+import { chargesAdded } from "./added.ts";
 import {
   boundaryKey,
-  workBoundary,
+  boundaryReader,
   type WorkInput,
   workInputs,
 } from "./boundary.ts";
 import { chargeKey, readCharges, type StoredCharge } from "./charge-row.ts";
 import { isPurged } from "./erased.ts";
-import { trimmedFacts } from "./facts.ts";
+import { trimmedEventsOf, trimmedFacts } from "./facts.ts";
 import {
   digestOf,
   type Evidence,
@@ -62,12 +63,17 @@ export const chargeDigest = ({
 /** The charge rule of the delivery measurement design. A higher revision
  * replaces the charge, the same revision with other content leaves it
  * conflicted, and a lower one changes nothing. */
-function fold(tx: Queries, binding: string, charge: ConfirmedCharge) {
+function fold(
+  tx: Queries,
+  binding: string,
+  boundary: string,
+  charge: ConfirmedCharge,
+) {
   const { provider, accountId, chargeId, revision, workId } = charge;
   tx.run(sql`INSERT INTO charge
-      (p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,amount_micro,currency)
+      (p,provider,account_id,charge_id,revision,binding,work_id,boundary,occurred_ms,amount_micro,currency)
     VALUES ('work',${provider},${accountId},${chargeId},${revision},${binding},${workId},
-      ${charge.occurredAtMs},${charge.amountMicros},${charge.currency})
+      ${boundary},${charge.occurredAtMs},${charge.amountMicros},${charge.currency})
     ON CONFLICT(p,provider,account_id,charge_id) DO UPDATE SET
       conflicted=CASE WHEN excluded.revision>charge.revision AND excluded.binding=charge.binding
           AND excluded.work_id=charge.work_id AND excluded.currency=charge.currency
@@ -126,7 +132,10 @@ export function foldCharge(
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${charge.workId}`,
   );
   if (!work) return refuse("not-found");
-  const bound = workBoundary(tx, charge.workId);
+  const before = heldCharge(tx, charge);
+  const boundaries = boundaryReader(tx);
+  // What a charge tells about is fixed by its first confirmation.
+  const bound = boundaries.ofWork(before ?? charge);
   if (isPurged(tx, bound, charge.occurredAtMs))
     return refuse("evidence-purged");
   const trimmed = trimmedCharge(tx, charge);
@@ -138,13 +147,16 @@ export function foldCharge(
         known.digest === chargeDigest(charge)))
   )
     return undefined;
-  const before = heldCharge(tx, charge);
-  fold(tx, work.target, charge);
+  fold(tx, work.target, boundaryKey(bound), charge);
   if (known?.revision === charge.revision) conflict(tx, charge);
   transferMerged(tx, nowMs, charge.workId);
   const after = heldCharge(tx, charge);
   if (canonicalJson(after ?? null) === canonicalJson(before ?? null))
     return undefined;
+  if (after && !before && !known) {
+    chargesAdded(tx, boundaries, "charge", [after], nowMs);
+    return undefined;
+  }
   evidenceChanged(
     tx,
     "work",
@@ -173,13 +185,16 @@ function landedAt(
   );
   if (landed)
     return isDisputed(landed) ? undefined : (landed.occurredAtMs ?? undefined);
-  const stem = canonicalJson([target]).slice(0, -1);
-  const row = first<{ at: bigint | null }>(
-    tx,
-    sql`SELECT max(counted_ms) AS at FROM trimmed_evidence
-      WHERE p=${partition} AND source='forge-landed' AND event_id>=${`${stem},`} AND event_id<${`${stem}-`}`,
+  const [row] = tx.all<{ counted_ms: bigint; disputed: bigint }>(
+    sql`SELECT counted_ms,disputed FROM trimmed_evidence AS t
+      WHERE ${trimmedEventsOf(partition, "forge-landed", target)} AND NOT EXISTS (
+        SELECT 1 FROM trimmed_evidence AS n WHERE n.p=t.p AND n.source=t.source
+          AND n.event_id=t.event_id AND n.revision>t.revision)
+      ORDER BY counted_ms DESC LIMIT 1`,
   );
-  return row?.at == null ? undefined : storedInteger(row.at, "landed time");
+  return !row || row.disputed === 1n
+    ? undefined
+    : storedInteger(row.counted_ms, "landed time");
 }
 
 /** Where the Hub keeps a pull that a scope event names. */
@@ -255,10 +270,11 @@ export function transferMerged(tx: Queries, nowMs: number, only?: string) {
   for (const { work_id: workId } of open) {
     const at = mergedAt(tx, workId);
     if (at === undefined) continue;
+    const moving = readCharges(tx, sql`work_id=${workId} AND merge_ms IS NULL`);
     tx.run(
       sql`UPDATE charge SET merge_ms=${at} WHERE p='work' AND work_id=${workId} AND merge_ms IS NULL`,
     );
-    const boundary = boundaryKey(workBoundary(tx, workId));
-    evidenceChanged(tx, "work", ["merged"], [{ atMs: at, boundary }], nowMs);
+    const moved = moving.map((charge) => ({ ...charge, mergedAtMs: at }));
+    chargesAdded(tx, boundaryReader(tx), "merged", moved, nowMs);
   }
 }

@@ -180,8 +180,8 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
         clock.ms,
       ),
 
-    /** Offer one attempt on a work order to the runner, which claims it. */
-    async startAttempt(
+    /** Offer one attempt on a work order to the runner. */
+    async offer(
       work: Delivery,
       attempt = 1,
       on: readonly SourceTarget[] = [work.pull, work.issue],
@@ -213,6 +213,16 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           inputs,
         }),
       ).toEqual(accepted);
+      return offerId;
+    },
+
+    /** Offer one attempt on a work order to the runner, which claims it. */
+    async startAttempt(
+      work: Delivery,
+      attempt = 1,
+      on: readonly SourceTarget[] = [work.pull, work.issue],
+    ) {
+      const offerId = await helpers.offer(work, attempt, on);
       expect(
         await hub.claimWork({
           ...runner,
@@ -445,6 +455,7 @@ export const MEASUREMENT_TABLES = [
   "period_summary",
   "trimmed_evidence",
   "measurement_progress",
+  "measurement_erasure",
   "query_snapshot",
   "query_row",
 ];

@@ -20,7 +20,7 @@ import {
 } from "./facts.ts";
 import { contentDigest, digestOf, type Fields } from "./model.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
-import { claimsOf } from "./samples.ts";
+import { claimsOf, otherReport } from "./samples.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
 type RunEvidence = NonNullable<WorkResult["runEvidence"]>;
@@ -144,18 +144,38 @@ function changesBelow(
 ): Change[] {
   if (runId === null) return [];
   return tx
-    .all<{ at: bigint; work_id: string | null }>(
+    .all<{ at: bigint; work_id: string | null; boundary: string | null }>(
       sql`WITH RECURSIVE below(run) AS (
           VALUES(${runId})
           UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
             WHERE o.p='work' AND o.run_id IS NOT NULL)
-        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id
+        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary
         FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
     )
-    .map(({ at, work_id }) => ({
+    .map(({ at, work_id, boundary }) => ({
       atMs: storedInteger(at, "counted time"),
-      boundary: boundaryKey(boundaries.ofWork(work_id)),
+      boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
     }));
+}
+
+/** The other report on this attempt can have counted a part that this one
+ * counts from now on. It is found without the name of a run. */
+function otherReportChanged(
+  tx: Queries,
+  boundaries: BoundaryReader,
+  { partition, source, observedAtMs }: ReturnType<typeof runFact>,
+  { workId, attempt, resultKind }: WorkResult,
+) {
+  const eventId = otherReport(workId, attempt, resultKind);
+  const other = { partition, source, eventId };
+  const changes = [
+    ...storedFacts(tx, other).map((row) => changeOf(boundaries, row)),
+    ...trimmedFacts(tx, other).map(({ countedAtMs: atMs, boundary }) => ({
+      atMs,
+      boundary,
+    })),
+  ];
+  evidenceChanged(tx, partition, ["run"], changes, observedAtMs);
 }
 
 function runFact(accepted: AcceptedResult) {
@@ -178,8 +198,9 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
   const named = runFact(accepted);
   if (isErased(tx, { ...named, revision: 1 })) return;
   const trimmed = trimmedFacts(tx, named);
+  const stored = storedFacts(tx, named);
   const known = [
-    ...storedFacts(tx, named).map((row) => ({
+    ...stored.map((row) => ({
       runId: row.runId,
       revision: row.revision,
       digest: contentDigest(row),
@@ -208,11 +229,13 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     ["run", "claim"],
     [
       changeOf(boundaries, { ...fact, workId: result.workId }),
+      ...stored.map((row) => changeOf(boundaries, row)),
       ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
       ...changesBelow(tx, boundaries, named.runId),
     ],
     receivedAtMs,
   );
+  otherReportChanged(tx, boundaries, named, result);
 }
 
 function keepReceipts(

@@ -10,9 +10,9 @@ import {
 } from "../connection.ts";
 import { parseStoredJson } from "../records.ts";
 import {
-  type Boundary,
   boundaryOf,
   boundaryReader,
+  maySee,
   type MeasurementReader,
   type Sight,
   sightOf,
@@ -39,7 +39,13 @@ import {
 } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
-import { dayTotals, monthTotals, storedTotals, type Total } from "./totals.ts";
+import {
+  dayTotals,
+  monthTotals,
+  storedTotals,
+  type Total,
+  totalKey,
+} from "./totals.ts";
 
 /** A figure, or why there is none. A measured zero, a fact that nobody stated
  * and a total that was taken back are never the same answer. */
@@ -88,10 +94,18 @@ function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
     .map(({ p }) => storedIdentifier(p));
 }
 
+/** A day that is not stored yet holds no stored total, except for those that a
+ * purge has withdrawn already. */
 function ofDay(tx: Queries, partition: string, startMs: number): Total[] {
-  return startMs < progressOf(tx, partition).dayMs
-    ? storedTotals(tx, partition, sql`resolution='day' AND start_ms=${startMs}`)
-    : [...dayTotals(tx, partition, startMs).values()];
+  const stored = storedTotals(
+    tx,
+    partition,
+    sql`resolution='day' AND start_ms=${startMs}`,
+  );
+  if (startMs < progressOf(tx, partition).dayMs) return stored;
+  const live = dayTotals(tx, partition, startMs);
+  for (const total of stored) live.set(totalKey(total), total);
+  return [...live.values()];
 }
 
 /** A month that is not over yet is the sum of the days it has had. */
@@ -199,9 +213,13 @@ function withPurges(tx: Queries, total: Total, startMs: number): Total {
     : { ...total, stats: EMPTY, withdrawnAtMs: purge };
 }
 
-/** A stored total stays when its last fact has moved to another group. */
-const holdsAnything = ({ stats, withdrawnAtMs }: Total) =>
-  withdrawnAtMs !== null || stats.count + stats.missing > 0;
+/** A stored total stays when its last fact has moved to another group. One that
+ * also rests on hidden work is not called empty, as it may stand for a fact that
+ * is counted there. */
+const saysSomething = (sight: Sight, total: Total) =>
+  total.withdrawnAtMs !== null ||
+  total.stats.count + total.stats.missing > 0 ||
+  sight.of(boundaryOf(total.boundary)) === "mixed";
 
 /** The totals of one measure in one day or month. */
 export function readTotals(
@@ -226,7 +244,7 @@ export function readTotals(
         ? ofDay(tx, partition, startMs)
         : ofMonth(tx, partition, startMs, nowMs),
     )
-    .filter((total) => total.measure === measure && holdsAnything(total))
+    .filter((total) => total.measure === measure && saysSomething(sight, total))
     .map((total) => withPurges(tx, total, startMs));
   const shown = shownTo(sight, measure, totals);
   const nothing = nothingStored(measure, startMs >= keptFromMs);
@@ -290,17 +308,18 @@ export function readRows(
   if ("ok" in sight) return sight;
   safeInteger(query.limit, "row limit", 1);
   const boundaries = boundaryReader(tx);
-  const mayShow = (boundary: Boundary, row: Evidence) =>
-    sight.of(boundary) === "visible" && !isPurged(tx, boundary, countedAt(row));
+  const mayShow = (row: Evidence) =>
+    maySee(sight, boundaries, row) &&
+    !isPurged(tx, boundaries.of(row), countedAt(row));
   const rows: MeasuredRow[] = [];
   let after = query.after;
   for (;;) {
     const page = nextEvidence(tx, query, after);
     for (const row of page) {
-      if (!mayShow(boundaries.of(row), row)) continue;
+      if (!mayShow(row)) continue;
       if (rows.length === query.limit)
         return { ok: true, rows, more: true } as const;
-      rows.push(measuredRow(tx, row, sight));
+      rows.push(measuredRow(tx, row, sight, boundaries));
     }
     const last = page.at(-1);
     if (!last || page.length < PAGE)

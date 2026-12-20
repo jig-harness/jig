@@ -104,6 +104,9 @@ export interface Evidence {
   readonly parentRunId: string | null;
   readonly externalActorId: string | null;
   readonly principalId: string | null;
+  /** The repositories it tells something about, as a fact about work had them
+   * when it was recorded. Null when the row does not say. */
+  readonly boundary: readonly string[] | null;
   readonly details: Fields;
 }
 
@@ -139,6 +142,7 @@ interface StoredRow {
   readonly parent_id: string | null;
   readonly external_actor_id: string | null;
   readonly principal_id: string | null;
+  readonly boundary: string | null;
   readonly details: string;
 }
 
@@ -150,6 +154,9 @@ export function fields(value: unknown): Fields | undefined {
 
 const optionalInteger = (value: bigint | null, field: string) =>
   value === null ? null : storedInteger(value, field);
+
+export const storedBoundary = (value: string | null) =>
+  value === null ? null : (parseStoredJson(value) as readonly string[]);
 
 function decode(row: StoredRow): Evidence[] {
   const kind = kindOf(row.source, row.event_id);
@@ -175,6 +182,7 @@ function decode(row: StoredRow): Evidence[] {
       parentRunId: row.parent_id,
       externalActorId: row.external_actor_id,
       principalId: row.principal_id,
+      boundary: storedBoundary(row.boundary),
       details,
     },
   ];
@@ -185,7 +193,7 @@ export function readEvidence(tx: Queries, where: SQL): Evidence[] {
   return tx
     .all<StoredRow>(
       sql`SELECT o.p,o.source,o.event_id,o.revision,o.binding,o.occurred_ms,o.observed_ms,o.coverage,
-        o.work_id,o.attempt_no,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.details
+        o.work_id,o.attempt_no,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.boundary,o.details
       FROM observation AS o WHERE ${where}`,
     )
     .flatMap(decode);

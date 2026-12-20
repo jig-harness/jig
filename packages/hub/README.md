@@ -892,15 +892,18 @@ the free text of a result are not kept, only a digest of each comment.
 | A daily total | 400 days |
 | A monthly total | 24 months |
 
-A fact goes only after the totals of its day are stored. The current report of
-an item, the history of an open item and the charges of work that has not
-merged stay longer, because they are still needed.
+A fact goes only after the totals of its day are stored. Some stay longer,
+because they are still needed: the current report of an item, the checks on the
+current head of a pull request, the history of an open item, the newest scope of
+an issue, the charges of work that has not merged, and a run or claim that a
+younger one is counted in.
 
 `startMeasurementUpkeep` does this in the started Hub, a minute after the start
 and then every ten minutes. It skips a pass while the clock of the machine
-jumps, since a wrong date could end a fact too early. A step that fails is the
-log's `hub.measurement` event, with the code of the refusal or the kind of the
-error.
+jumps, since a wrong date could end a fact too early. From the second skipped
+pass in a row on, each one is the log's `hub.measurement` event with the fault
+`time-untrusted`. A step that fails is the same event, with the kind of
+partition and the code of the refusal or the kind of the error.
 
 ### Reading measurements
 
@@ -911,7 +914,10 @@ refuses with `grant-stale` unless both the directory and the work partition
 hold exactly that grant now, and with `outside-scope` unless the grant lets its
 holder read work. Facts about a repository that the grant does not name are
 left out before anything is counted, and the answer lists the repositories it
-covers. A total has one of these values:
+covers. A fact about work belongs to every repository that the work had been
+offered on when the fact was recorded, and later offers do not change that. A
+single row also needs a grant for the repositories of all its work's inputs as
+they are now. A total has one of these values:
 
 | Value | Meaning |
 | --- | --- |
@@ -924,9 +930,11 @@ The row of an item's whole report shows its measured facts only, such as its
 state, its size and its head commit. The rest of the report can name other
 items, which the reader may not know of. A run can apply the context of another
 repository. If the reader may not see that repository, the row only says in
-`hidden` how many such bundles it leaves out.
+`hidden` how many such bundles it leaves out. The name of a parent run is left
+out when the reader may not see that run.
 
-`hostMetrics24h` is `null` as soon as one input is missing or hidden.
+`hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
+hours after a purge of any repository.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
@@ -945,6 +953,12 @@ facts once it is restored.
 - A fact that arrives more than 400 days after its day is not counted, because
   the Hub can no longer tell whether it is new.
 - A charge for work that never merges is kept for good.
+- A correction that lowers a total more than 28 days after its day withdraws the
+  total, also when the Hub still has the evidence.
+- A child run, or another claim of a charge, that arrives after the run or claim
+  holding its figures was trimmed counts a second time.
+- A proposal and a terminal report count as one run only if both name the same
+  run or neither names one.
 - A purge withdraws the whole day it falls in. The recovery log keeps the
   images of the removed rows until its own retention ends.
 

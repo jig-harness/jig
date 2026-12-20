@@ -596,37 +596,62 @@ the repositories a fact tells something about. `period_summary.binding` holds
 them as a sorted list. Show a total only to a reader whose grant covers the
 whole list. Withhold a total that also rests on work outside the grant, since
 a smaller number would look like the whole. An empty list means that the
-repositories are not known, and nobody is shown its total. The history of an
-issue counts for the repository its current report names, also for the days
-before that report. When the repository changes, the totals follow it in the
-same decision. Only what was counted from evidence that has been trimmed since
-stays where it was.
+repositories are not known, and nobody is shown its total.
+
+Fix the boundary of a fact about work when the fact is recorded, and keep it in
+`observation.boundary` or `charge.boundary`. It holds the repositories of
+everything the work was offered on until then, because an attempt does not say
+which offer it took. A later offer, or an issue that moves, changes neither a
+stored fact nor its totals. A row without a boundary counts for all inputs of
+its work. A single row also needs a grant for the repositories its inputs
+belong to now. The history of an issue has no boundary of its own. It counts
+for the repository its current report names, also for the days before that
+report, and follows the issue when that changes.
+
+A fact can be counted in another one: a run in a parent run that includes its
+children, a claim in another claim of the same charge, or a proposal in the
+terminal report of its run. If the two have different boundaries, store an
+empty total under both together. It adds nothing, and it withholds the figure
+from a reader who may see only one of them.
 
 Upkeep takes one kind of step in each decision, in this order:
 
-1. Remove the rows of a purge.
-2. Give the charges of merged work the day of the merge.
-3. Trim evidence that has had its time.
-4. Store the totals of the next finished day, then of the next finished month.
+1. Store the totals of the next finished day, then of the next finished month.
+2. Remove the rows of a purge.
+3. Give the charges of merged work the day of the merge.
+4. Trim evidence that has had its time.
 5. Expire totals that have had their time.
 
 `measurement_progress` says how far days and months are stored, and evidence
 after that point is never trimmed. A total that cannot be stored exactly is
-stored as withdrawn.
+stored as withdrawn. Once a day is past its 28 days, a smaller figure never
+replaces a stored one, because part of the evidence may be gone. The total is
+withdrawn instead.
 
 Keep [what is left of trimmed evidence](../../GLOSSARY.md#trimmed-evidence) in
 `trimmed_evidence` for as long as its daily total lives, because the next
 complete history of the source names the same events again. The same statement
 adds nothing. Any other statement withdraws the totals of that day and its
-month for the boundary it is about. Three kinds of evidence outlive the 28
-days, because something still needs them: the current report of an item, the
-history of an open item and the charges of work that has not merged.
+month for the boundary it is about, and marks what is left as disputed. A
+charge with an identity that the Hub has never seen corrects nothing, so it is
+added to the stored totals of its day, its merge and their months.
+
+Some evidence outlives the 28 days, because something still needs it:
+
+- the current report of an item, and the checks on the head of a pull for as
+  long as it is the head;
+- the history of an open item, and the newest scope event of every issue, which
+  names the pulls that finish it;
+- the charges of work that has not merged;
+- a run, report or claim that younger evidence is counted in.
 
 A purge names one repository and a time. It is a purge marker in the recovery
 log, under `measurement:` and the repository, so a restored copy applies it
 before it serves. From then on nothing of that time is shown or stored again,
-and upkeep removes the rows. Every total with a part in the repository is
-withdrawn, months included. The recovery log keeps the images of the removed
+and upkeep removes the rows in steps. `measurement_erasure` says how far each
+purge has come. Every total with a part in the repository is withdrawn, months
+included. A day that is not stored yet gets its withdrawn totals before the
+first row goes, or it would look whole afterwards. The recovery log keeps the images of the removed
 rows until its own retention ends.
 
 ## Restore and transfer

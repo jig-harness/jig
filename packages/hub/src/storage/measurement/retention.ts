@@ -1,7 +1,7 @@
 // Scope: ending the life of measurements. Evidence goes 28 days after the end
 // of its UTC day, and only when the totals of that day are stored. What is left
-// of it is enough to know it again. The current report of an item and the
-// history of an open one stay, because later reads are compared with them.
+// of it is enough to know it again. Some evidence stays longer, because later
+// reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 
@@ -24,7 +24,7 @@ import {
 } from "./model.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
-import { checkDigest } from "./samples.ts";
+import { checkDigest, isDisputed } from "./samples.ts";
 
 /** How many facts one decision removes, so that its log entry stays small. */
 const BATCH = 100;
@@ -38,16 +38,18 @@ interface Remains {
   readonly boundary: string;
   readonly digest: string;
   readonly countedAtMs: number;
+  readonly disputed: boolean;
 }
 
 function remember(tx: Queries, fact: Remains) {
-  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms)
+  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed)
     VALUES (${fact.partition},${fact.source},${fact.eventId},${fact.revision},${fact.kind},${fact.boundary},
-      ${fact.digest},${fact.countedAtMs})
+      ${fact.digest},${fact.countedAtMs},${Number(fact.disputed)})
     ON CONFLICT(p,source,event_id,revision) DO UPDATE SET
-      boundary=excluded.boundary,digest=excluded.digest,counted_ms=excluded.counted_ms
+      boundary=excluded.boundary,digest=excluded.digest,counted_ms=excluded.counted_ms,
+      disputed=max(trimmed_evidence.disputed,excluded.disputed)
     WHERE trimmed_evidence.boundary<>excluded.boundary OR trimmed_evidence.digest<>excluded.digest
-      OR trimmed_evidence.counted_ms<>excluded.counted_ms`);
+      OR trimmed_evidence.counted_ms<>excluded.counted_ms OR trimmed_evidence.disputed<excluded.disputed`);
 }
 
 /** Delete a fact with its earlier revisions. The rows that belong to it go
@@ -78,6 +80,35 @@ const OPEN_ITEM =
   AND i.closed_ms IS NULL AND ifnull(i.source_state,'') NOT IN ('closed','merged')
   AND ifnull(i.workflow,'') NOT IN ('done','cancelled'))`);
 
+/** The newest scope of an issue names the pulls that finish it. Its charges may
+ * still wait for them, however long ago it was set. */
+const NEWEST_SCOPE =
+  sql.raw(`(o.source='tracker-history' AND json_extract(o.details,'$.event.eventKind')='scope'
+  AND NOT EXISTS (SELECT 1 FROM observation AS s WHERE s.p=o.p AND s.binding=o.binding AND s.source=o.source
+    AND json_extract(s.details,'$.event.eventKind')='scope' AND s.event_id<>o.event_id
+    AND (s.occurred_ms,s.event_id)>(o.occurred_ms,o.event_id)
+    AND NOT EXISTS (SELECT 1 FROM observation AS n WHERE n.p=s.p AND n.source=s.source
+      AND n.event_id=s.event_id AND n.revision>s.revision)))`);
+
+/** What later evidence counts on: a run above a later one, another claim of a
+ * charge that was claimed later, the other report of one attempt. Without it
+ * the later evidence would count again. */
+function neededLater(beforeMs: number) {
+  const later = sql`o.p='work' AND ${countedSql}>=${beforeMs}`;
+  const charge = sql.raw("json_extract(o.event_id,'$[1]','$[2]','$[3]')");
+  const attempt = sql.raw("o.source,o.work_id,o.attempt_no");
+  const isCharge = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
+  const isResult = sql.raw(`substr(o.event_id,1,10)='["result",'`);
+  return sql`(ifnull(o.run_id IN (
+      WITH RECURSIVE above(run) AS (
+        SELECT o.parent_id FROM observation AS o WHERE ${later} AND o.parent_id IS NOT NULL
+        UNION SELECT r.parent_id FROM above JOIN observation AS r ON r.p='work' AND r.run_id=above.run
+          WHERE r.parent_id IS NOT NULL)
+      SELECT run FROM above),0)
+    OR (${isCharge} AND ${charge} IN (SELECT ${charge} FROM observation AS o WHERE ${later} AND ${isCharge}))
+    OR (${isResult} AND (${attempt}) IN (SELECT ${attempt} FROM observation AS o WHERE ${later} AND ${isResult})))`;
+}
+
 interface Cut {
   readonly partition: string;
   /** Evidence counted before this time has had its 28 days and its totals. */
@@ -90,10 +121,14 @@ function trimFacts(
   { partition, beforeMs, dailyMs }: Cut,
   boundaries: BoundaryReader,
 ) {
+  const kept =
+    partition === "work"
+      ? neededLater(beforeMs)
+      : sql`(${OPEN_ITEM} OR ${NEWEST_SCOPE})`;
   const old = readEvidence(
     tx,
     sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
-      AND ${newestSql} AND NOT ${OPEN_ITEM} ORDER BY ${countedSql} LIMIT ${BATCH}`,
+      AND ${newestSql} AND NOT ${kept} ORDER BY ${countedSql} LIMIT ${BATCH}`,
   );
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
@@ -105,6 +140,7 @@ function trimFacts(
         boundary: boundaryKey(boundaries.of(fact)),
         digest: contentDigest(fact),
         countedAtMs,
+        disputed: isDisputed(fact),
       });
     removeFact(tx, fact);
   }
@@ -149,6 +185,7 @@ function trimChecks(
         boundary: boundaryKey(boundaries.of(report)),
         digest: checkDigest(newest),
         countedAtMs: countedAt(report),
+        disputed: isDisputed(newest),
       });
     removeFact(tx, report);
   }
@@ -175,8 +212,9 @@ function trimCharges(
       partition: "work",
       eventId: chargeKey(charge),
       revision: charge.revision,
-      boundary: boundaryKey(boundaries.ofWork(charge.workId)),
+      boundary: boundaryKey(boundaries.ofWork(charge)),
       digest: chargeDigest(charge),
+      disputed: charge.conflicted,
     };
     for (const kind of ["charge", "merged"] as const)
       remember(tx, {

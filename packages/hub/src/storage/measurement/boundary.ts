@@ -12,7 +12,7 @@ export type Boundary = readonly string[];
 const UNKNOWN: Boundary = [];
 
 /** The whole of several boundaries, unknown as soon as one of them is. */
-function union(parts: readonly Boundary[]): Boundary {
+export function union(parts: readonly Boundary[]): Boundary {
   if (parts.length === 0 || parts.some((part) => part.length === 0))
     return UNKNOWN;
   return [...new Set(parts.flat())].sort((a, b) => (a < b ? -1 : 1));
@@ -36,25 +36,39 @@ export interface WorkInput {
   readonly target: string;
 }
 
-/** The source items that the newest offer of a work order was made on. */
-export function workInputs(tx: Queries, workId: string): WorkInput[] {
-  const offer = first<{ payload: string }>(
-    tx,
-    sql`SELECT payload FROM offer WHERE p='work' AND work_id=${workId}
-      ORDER BY evaluation DESC,offer_id LIMIT 1`,
-  );
-  const inputs = fields(parseStoredJson(offer?.payload))?.inputs;
-  return Array.isArray(inputs) ? (inputs as WorkInput[]) : [];
+/** The source items that each offer of a work order was made on, the newest
+ * offer first. */
+function offeredInputs(tx: Queries, workId: string): WorkInput[][] {
+  return tx
+    .all<{ payload: string }>(
+      sql`SELECT payload FROM offer WHERE p='work' AND work_id=${workId}
+        ORDER BY evaluation DESC,offer_id`,
+    )
+    .map(({ payload }) => {
+      const inputs = fields(parseStoredJson(payload))?.inputs;
+      return Array.isArray(inputs) ? (inputs as WorkInput[]) : [];
+    });
 }
 
+/** The source items that a work order acts on now. */
+export const workInputs = (tx: Queries, workId: string): WorkInput[] =>
+  offeredInputs(tx, workId)[0] ?? [];
+
+/** The repositories of everything a work order was ever offered on, as they are
+ * now. An attempt does not say which offer it took, so all of them count. */
 export function workBoundary(tx: Queries, workId: string | null): Boundary {
   if (workId === null) return UNKNOWN;
   return union(
-    workInputs(tx, workId).map(({ partition, target }) =>
-      ofItem(tx, partition, target),
+    offeredInputs(tx, workId).map((inputs) =>
+      union(
+        inputs.map(({ partition, target }) => ofItem(tx, partition, target)),
+      ),
     ),
   );
 }
+
+/** What a fact about work carries of it. */
+type Recorded = Pick<Evidence, "workId"> & Partial<Pick<Evidence, "boundary">>;
 
 /** The repositories of the pulls that a scope event names. */
 function requiredRepositories({ details }: Pick<Evidence, "details">) {
@@ -82,15 +96,20 @@ export function boundaryReader(
     known.set(key, found);
     return found;
   };
-  const ofWork = (workId: string | null) =>
+  const ofInputs = (workId: string | null) =>
     remembered(`work ${workId}`, () => workBoundary(tx, workId));
+  const ofWork = ({ workId, boundary }: Recorded) =>
+    boundary ?? ofInputs(workId);
   return {
+    /** The repositories that the inputs of a work order belong to now. */
+    ofInputs,
+    /** Those that a fact about work had when it was recorded. */
     ofWork,
     of(
-      fact: Pick<Evidence, "partition" | "binding" | "workId" | "details">,
+      fact: Pick<Evidence, "partition" | "binding" | "details"> & Recorded,
     ): Boundary {
       const { partition, binding } = fact;
-      if (partition === "work") return ofWork(fact.workId);
+      if (partition === "work") return ofWork(fact);
       const item = remembered(itemKey(partition, binding), () =>
         ofItem(tx, partition, binding),
       );
@@ -178,3 +197,14 @@ export function sightOf(
     },
   };
 }
+
+/** Whether a reader may see one fact. A fact about work also needs sight of the
+ * repositories that its inputs belong to now, since one may have moved. */
+export const maySee = (
+  sight: Sight,
+  boundaries: BoundaryReader,
+  fact: Evidence,
+): boolean =>
+  sight.of(boundaries.of(fact)) === "visible" &&
+  (fact.partition !== "work" ||
+    sight.of(boundaries.ofInputs(fact.workId)) === "visible");

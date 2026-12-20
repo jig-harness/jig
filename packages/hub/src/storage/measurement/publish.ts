@@ -21,7 +21,7 @@ import {
   monthOf,
   type Resolution,
 } from "./periods.ts";
-import { EMPTY, encodeStats, exact } from "./stats.ts";
+import { EMPTY, encodeStats, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
   definitionOf,
@@ -32,7 +32,7 @@ import {
   totalKey,
 } from "./totals.ts";
 
-interface Period {
+export interface Period {
   readonly partition: string;
   readonly resolution: Resolution;
   readonly startMs: number;
@@ -42,33 +42,27 @@ export interface Progress {
   /** Every day before this one is stored. */
   readonly dayMs: number;
   readonly monthMs: number;
-  /** The rows of every purge up to this time are gone. */
-  readonly erasedMs: number;
 }
 
 export function progressOf(tx: Queries, partition: string): Progress {
-  const row = first<{ day_ms: bigint; month_ms: bigint; erased_ms: bigint }>(
+  const row = first<{ day_ms: bigint; month_ms: bigint }>(
     tx,
-    sql`SELECT day_ms,month_ms,erased_ms FROM measurement_progress WHERE p=${partition}`,
+    sql`SELECT day_ms,month_ms FROM measurement_progress WHERE p=${partition}`,
   );
   return {
     dayMs: storedInteger(row?.day_ms ?? 0, "measurement_progress.day_ms"),
     monthMs: storedInteger(row?.month_ms ?? 0, "measurement_progress.month_ms"),
-    erasedMs: storedInteger(
-      row?.erased_ms ?? 0,
-      "measurement_progress.erased_ms",
-    ),
   };
 }
 
-export function saveProgress(
+function saveProgress(
   tx: Queries,
   partition: string,
-  { dayMs, monthMs, erasedMs }: Progress,
+  { dayMs, monthMs }: Progress,
 ) {
-  tx.run(sql`INSERT INTO measurement_progress(p,day_ms,month_ms,erased_ms)
-    VALUES (${partition},${dayMs},${monthMs},${erasedMs})
-    ON CONFLICT(p) DO UPDATE SET day_ms=excluded.day_ms,month_ms=excluded.month_ms,erased_ms=excluded.erased_ms`);
+  tx.run(sql`INSERT INTO measurement_progress(p,day_ms,month_ms)
+    VALUES (${partition},${dayMs},${monthMs})
+    ON CONFLICT(p) DO UPDATE SET day_ms=excluded.day_ms,month_ms=excluded.month_ms`);
 }
 
 /** A place where evidence was added, or now counts as something else. */
@@ -108,11 +102,11 @@ const unknown = (boundary: string, concern: Concern | undefined): Standing =>
   concern?.boundaries.has(boundary) === false ? "unchanged" : "withdrawn";
 
 /** Store one total. Without figures it is withdrawn and keeps none. */
-function store(
+export function store(
   tx: Queries,
   { partition, resolution, startMs }: Period,
   { boundary, measure, kind, dimensions }: Total,
-  stats: Total["stats"] | undefined,
+  stats: Stats | undefined,
   nowMs: number,
 ) {
   const known = stats !== undefined && exact(stats);
@@ -131,7 +125,7 @@ function reconcile(
   tx: Queries,
   period: Period,
   now: ReadonlyMap<string, Total>,
-  standingOf: (total: Total) => Standing,
+  standingOf: (total: Total, before: Stats) => Standing,
   nowMs: number,
   concern: Concern | undefined,
 ) {
@@ -142,21 +136,28 @@ function reconcile(
     partition,
     sql`resolution=${resolution} AND start_ms=${startMs}`,
   );
+  const before = new Map(held.map((total) => [totalKey(total), total.stats]));
   const groups = new Map(
     [...held.map((total) => ({ ...total, stats: EMPTY })), ...now.values()]
       .filter(concerned)
       .map((total) => [totalKey(total), total]),
   );
   for (const total of groups.values()) {
-    const standing = standingOf(total);
+    const standing = standingOf(total, before.get(totalKey(total)) ?? EMPTY);
     if (standing === "unchanged") continue;
     const stats = standing === "known" ? total.stats : undefined;
     store(tx, period, total, stats, nowMs);
   }
 }
 
+/** Whether less is known than when the total was stored. */
+const shrinks = (before: Stats, now: Stats) =>
+  now.total < before.total ||
+  now.count < before.count ||
+  now.count + now.missing < before.count + before.missing;
+
 /** The boundaries of a day whose evidence is at least partly trimmed. */
-function trimmedOf(tx: Queries, partition: string, startMs: number) {
+export function trimmedOf(tx: Queries, partition: string, startMs: number) {
   return new Set(
     tx
       .all<{ kind: string; boundary: string }>(
@@ -175,13 +176,16 @@ function settleDay(
   concern?: Concern,
 ) {
   const trimmed = trimmedOf(tx, partition, startMs);
+  const isOld = startMs < horizons(nowMs).evidenceMs;
   reconcile(
     tx,
     { partition, resolution: "day", startMs },
     dayTotals(tx, partition, startMs),
-    ({ kind, boundary }) => {
+    ({ kind, boundary, stats }, before) => {
       if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
-      return trimmed.has(canonicalJson([kind, boundary]))
+      // Evidence of an old day may be gone, so fewer figures are not trusted.
+      return trimmed.has(canonicalJson([kind, boundary])) ||
+        (isOld && shrinks(before, stats))
         ? unknown(boundary, concern)
         : "known";
     },
@@ -190,7 +194,7 @@ function settleDay(
   );
 }
 
-function settleMonth(
+export function settleMonth(
   tx: Queries,
   partition: string,
   startMs: number,
@@ -241,7 +245,7 @@ export function evidenceChanged(
 }
 
 /** The first time at or after `fromMs` that something is counted at. */
-function nextCounted(
+export function nextCounted(
   tx: Queries,
   partition: string,
   fromMs: number,

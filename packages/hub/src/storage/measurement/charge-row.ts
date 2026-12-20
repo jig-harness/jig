@@ -2,6 +2,7 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson } from "../records.ts";
+import { storedBoundary } from "./model.ts";
 
 export interface StoredCharge {
   readonly provider: string;
@@ -10,6 +11,8 @@ export interface StoredCharge {
   readonly revision: number;
   readonly binding: string;
   readonly workId: string | null;
+  /** The repositories it tells something about, fixed when it was confirmed. */
+  readonly boundary: readonly string[] | null;
   readonly occurredAtMs: number;
   /** When its work merged, or null while the work is open. */
   readonly mergedAtMs: number | null;
@@ -35,13 +38,14 @@ export function readCharges(tx: Queries, where: SQL): StoredCharge[] {
       revision: bigint;
       binding: string;
       work_id: string | null;
+      boundary: string | null;
       occurred_ms: bigint;
       merge_ms: bigint | null;
       amount_micro: bigint;
       currency: string;
       conflicted: bigint;
     }>(
-      sql`SELECT provider,account_id,charge_id,revision,binding,work_id,occurred_ms,merge_ms,amount_micro,currency,conflicted
+      sql`SELECT provider,account_id,charge_id,revision,binding,work_id,boundary,occurred_ms,merge_ms,amount_micro,currency,conflicted
         FROM charge WHERE p='work' AND ${where}`,
     )
     .map((row) => ({
@@ -51,6 +55,7 @@ export function readCharges(tx: Queries, where: SQL): StoredCharge[] {
       revision: storedInteger(row.revision, "charge.revision", 1),
       binding: row.binding,
       workId: row.work_id,
+      boundary: storedBoundary(row.boundary),
       occurredAtMs: storedInteger(row.occurred_ms, "charge.occurred_ms"),
       mergedAtMs:
         row.merge_ms === null

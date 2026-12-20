@@ -75,16 +75,16 @@ function heldAttempt(
   } as const;
 }
 
-/** One kind of upkeep at a time, so that no decision grows without bound. The
- * order is safe in itself: evidence waits for the totals of its day. */
+/** One kind of upkeep at a time, so that no decision grows without bound.
+ * Finished days are stored first, so a purge only has the current one left. */
 const UPKEEP = [
+  publishNextDay,
+  publishNextMonth,
   erasePurged,
   (tx: Queries, partition: string, nowMs: number) => {
     if (partition === "work") transferMerged(tx, nowMs);
   },
   trimEvidence,
-  publishNextDay,
-  publishNextMonth,
   expireTotals,
 ];
 

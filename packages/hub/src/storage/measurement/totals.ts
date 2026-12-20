@@ -7,9 +7,10 @@ import {
   type BoundaryReader,
   boundaryKey,
   boundaryReader,
+  union,
 } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
-import { isPurged } from "./erased.ts";
+import { purgeOf } from "./erased.ts";
 import {
   countedSql,
   type Evidence,
@@ -19,7 +20,7 @@ import {
 } from "./model.ts";
 import { addMonths, DAY_MS } from "./periods.ts";
 import { chargeSample, type Sample, samplesOf } from "./samples.ts";
-import { add, decodeStats, ofValue, type Stats } from "./stats.ts";
+import { add, decodeStats, EMPTY, ofValue, type Stats } from "./stats.ts";
 
 export interface Total {
   readonly kind: MeasuredKind;
@@ -110,7 +111,8 @@ function evidenceOf(tx: Queries, partition: string, startMs: number) {
   ];
 }
 
-const placed = (
+/** The total that one sample makes. */
+export const placed = (
   kind: MeasuredKind,
   boundary: string,
   { measure, dimensions, value }: Sample,
@@ -123,6 +125,14 @@ const placed = (
   withdrawnAtMs: null,
 });
 
+/** A purge ends the whole day it falls in. The total still says that there was
+ * one, or a smaller one would look like everything. */
+const ended = (total: Total, purgedMs: number): Total => ({
+  ...total,
+  stats: EMPTY,
+  withdrawnAtMs: purgedMs,
+});
+
 function fromEvidence(
   tx: Queries,
   boundaries: BoundaryReader,
@@ -131,10 +141,21 @@ function fromEvidence(
 ): Total[] {
   const { kind } = row;
   if (kind === "report") return [];
-  const boundary = boundaries.of(row);
-  if (isPurged(tx, boundary, startMs)) return [];
-  const key = boundaryKey(boundary);
-  return samplesOf(tx, row).map((sample) => placed(kind, key, sample));
+  const own = boundaries.of(row);
+  const purge = purgeOf(tx, own, startMs);
+  return samplesOf(tx, row).flatMap((sample) => {
+    const total = placed(kind, boundaryKey(own), sample);
+    if (purge !== undefined) return [ended(total, purge)];
+    if (!sample.countedIn) return [total];
+    // It adds nothing here. The two together still withhold the total of one
+    // from a reader who may not see the other.
+    const both = union([own, boundaries.of(sample.countedIn)]);
+    const boundary = boundaryKey(both);
+    if (boundary === total.boundary) return [];
+    // Nobody may see work of unknown repositories, so its total is a gap.
+    const stats = both.length > 0 ? EMPTY : ofValue(null);
+    return [{ ...total, boundary, stats }];
+  });
 }
 
 function fromCharges(
@@ -144,12 +165,16 @@ function fromCharges(
   startMs: number,
 ): Total[] {
   const at = sql.raw(kind === "charge" ? "occurred_ms" : "merge_ms");
-  return readCharges(tx, within(at, startMs, startMs + DAY_MS)).flatMap(
+  return readCharges(tx, within(at, startMs, startMs + DAY_MS)).map(
     (charge) => {
-      const boundary = boundaries.ofWork(charge.workId);
-      return isPurged(tx, boundary, startMs)
-        ? []
-        : [placed(kind, boundaryKey(boundary), chargeSample(kind, charge))];
+      const boundary = boundaries.ofWork(charge);
+      const purge = purgeOf(tx, boundary, startMs);
+      const total = placed(
+        kind,
+        boundaryKey(boundary),
+        chargeSample(kind, charge),
+      );
+      return purge === undefined ? total : ended(total, purge);
     },
   );
 }
