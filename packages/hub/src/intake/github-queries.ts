@@ -15,11 +15,17 @@ const REVIEWER = `__typename
   ... on Team { combinedSlug }`;
 
 /** One page of a pull request. Each page repeats the compared commits. */
-export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
+const pullQuery = (
+  operation: string,
+  extraRepository = "",
+  extraPull = "",
+) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
+    ${extraRepository}
     pullRequest(number: $number) {
+      ${extraPull}
       number title url state isDraft updatedAt additions deletions changedFiles
       headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
       author { ${ACTOR} }
@@ -27,7 +33,7 @@ export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $numbe
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
       closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
-      reviewThreads(first: 100, after: $threads) { nodes { isResolved } pageInfo { hasNextPage endCursor } }
+      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved } pageInfo { hasNextPage endCursor } }
       timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
         nodes {
           __typename
@@ -41,6 +47,36 @@ export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $numbe
     }
   }
 }`;
+
+export const PULL_QUERY = pullQuery("JigPull");
+
+export const PULL_READINESS_QUERY = pullQuery(
+  "JigPullReadiness",
+  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
+  `mergeable
+    witnessComments: comments(first: 100) {
+      nodes { body updatedAt author { __typename login } }
+      pageInfo { hasNextPage }
+    }
+    baseRef { target { oid } }
+    headRef { target { oid ... on Commit {
+      statusCheckRollup {
+        contexts(first: 100) {
+          nodes {
+            __typename
+            ... on CheckRun {
+              databaseId name title status conclusion startedAt completedAt
+              isRequired(pullRequestNumber: $number) checkSuite { app { slug } }
+            }
+            ... on StatusContext {
+              context state createdAt isRequired(pullRequestNumber: $number)
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    } } }`,
+);
 
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
