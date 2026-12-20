@@ -257,18 +257,24 @@ export function offerOperations(
       const after = safeInteger(position.after, "feed position");
       return readQuery(() => {
         const nowMs = now();
-        return read
-          .all<PendingOffer & { stream_seq: bigint; delta: string }>(
-            sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+        const pending = read.all<
+          PendingOffer & { stream_seq: bigint; delta: string }
+        >(
+          sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
               FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
                 AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
               WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'
                 AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
-                AND s.stream_seq>${after} ORDER BY s.stream_seq`,
-          )
-          .filter((offer) => claimable(read, offer, nowMs))
-          .slice(0, position.limit)
-          .map(({ delta, stream_seq }) => decodeEvent(delta, stream_seq));
+                AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${position.limit}`,
+        );
+        // A later cursor must never pass an offer that can return after a read.
+        const suspended = pending.findIndex(
+          (offer) => !claimable(read, offer, nowMs),
+        );
+        const ready = suspended < 0 ? pending : pending.slice(0, suspended);
+        return ready.map(({ delta, stream_seq }) =>
+          decodeEvent(delta, stream_seq),
+        );
       });
     },
   };

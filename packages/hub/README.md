@@ -291,6 +291,8 @@ oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
 after ten minutes, or when the host starts a new process or gets another grant.
 A new delivery or failed read suspends the offer until the issue is read again.
+The feed waits at a suspended offer until it can serve it, the Hub replaces it,
+or it expires.
 A complete read with unchanged facts preserves the offer and the evidence of a
 running attempt. Each issue starts with one attempt. Replacing an unclaimed
 offer preserves that budget.
