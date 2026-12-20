@@ -315,6 +315,57 @@ test.skipIf(!postgresAddress)(
 );
 
 test.skipIf(!postgresAddress)(
+  "readiness follows the tip of the base branch",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    // GitHub keeps naming the base the head was last pushed against.
+    run.setReply(() =>
+      answer(pull({ baseRef: { target: { oid: NEXT_HEAD } } })),
+    );
+    const before = run.requests;
+    await run.read();
+    expect(run.requests - before).toBe(1);
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "ready",
+      mergeTarget: { headSha: HEAD, baseSha: NEXT_HEAD },
+    });
+    run.setReply(() => answer(pull({ baseRef: null })));
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a check that is not required withholds nothing",
+  async () => {
+    await using run = await setup();
+    const optional = (state: string) =>
+      answer(
+        pull({
+          mergeStateStatus: state,
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([
+                  check(),
+                  { ...check("FAILURE", 13), name: "lint", isRequired: false },
+                ]),
+              },
+            },
+          },
+        }),
+      );
+    run.setReply(() => optional("UNSTABLE"));
+    await establishReady(run);
+    run.setReply(() => optional("BLOCKED"));
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
   "a newly unresolved thread blocks readiness",
   async () => {
     await using run = await setup();

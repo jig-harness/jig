@@ -24,7 +24,11 @@ import {
   PULL_READINESS_QUERY,
   PULLS_QUERY,
 } from "./github-queries.ts";
-import { comparisonMoved, readReadiness } from "./github-readiness.ts";
+import {
+  againstBaseTip,
+  comparisonMoved,
+  readReadiness,
+} from "./github-readiness.ts";
 import {
   answerErrors,
   below,
@@ -243,6 +247,13 @@ class PullRead {
     return snapshot === this.#readinessSnapshot;
   }
 
+  /** The page as this read compares it. */
+  compared(found: Found): Found {
+    return this.#managed
+      ? { ...found, item: againstBaseTip(found.item) }
+      : found;
+  }
+
   /** Take one page. Answers why the pages are not whole, if they are not. */
   take({ item: pull, partial, policy }: Found): CoverageGapReason | undefined {
     const compared = comparison(pull);
@@ -323,9 +334,10 @@ async function readPull(
       return page === 0
         ? ok(located.value)
         : pullReadFailure("source-moved", managed);
-    const broken = read.take(located.value);
+    const found = read.compared(located.value);
+    const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return read.finish(session, located.value);
+    if (read.done) return read.finish(session, found);
   }
   return unread("incomplete-read");
 }

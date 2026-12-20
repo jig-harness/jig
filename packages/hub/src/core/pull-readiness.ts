@@ -157,6 +157,10 @@ function forgeReasons(pull: Pull, facts: PullReadinessFacts): MergeReason[] {
   return reasons;
 }
 
+/** Merge states under which the forge lets it merge now. `UNSTABLE` is a check
+ * that is not required and has not passed. */
+const MERGES_NOW = new Set<string | null>(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+
 export function judgePull(
   pull: Pull,
   facts: PullReadinessFacts,
@@ -185,9 +189,10 @@ export function judgePull(
     facts.policy?.holdLabels.some((label) => pull.pullLabels?.includes(label))
   )
     reasons.add("hold");
-  // A clean merge state also covers forge rules whose required check hasn't
+  // The merge state also covers forge rules whose required check hasn't
   // appeared in the rollup yet and rules this read cannot enumerate.
-  if (!reasons.size && facts.mergeState !== "CLEAN") reasons.add("evidence");
+  if (!reasons.size && !MERGES_NOW.has(facts.mergeState))
+    reasons.add("evidence");
   return {
     reasons: MERGE_REASONS.filter((reason) => reasons.has(reason)),
     checks,

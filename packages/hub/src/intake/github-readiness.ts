@@ -214,10 +214,17 @@ export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
   };
 }
 
+/** The pull against the tip of its base branch, which a merge would meet.
+ * GitHub's `baseRefOid` stays behind when another pull merges first. */
+export function againstBaseTip(pull: Json): Json {
+  const tip = object(object(pull.baseRef)?.target)?.oid;
+  return pull.state === "OPEN" ? { ...pull, baseRefOid: tip } : pull;
+}
+
 export function comparisonMoved(pull: Json): boolean {
   if (pull.state !== "OPEN") return false;
   return (
     object(object(pull.headRef)?.target)?.oid !== pull.headRefOid ||
-    object(object(pull.baseRef)?.target)?.oid !== pull.baseRefOid
+    commitSha(pull.baseRefOid) === undefined
   );
 }
