@@ -75,6 +75,18 @@ function mapCallFailure(code: string): NotifyFailureCode {
   return "dependency-unavailable";
 }
 
+/** Whether a post left without an answer that says if Slack took it. */
+function mayHaveLanded(
+  requests: 0 | 1,
+  last: SlackWebhookSendResult | null,
+): boolean {
+  return (
+    requests === 1 &&
+    (last === null ||
+      (last.kind === "remote-failure" && last.cause === "unreachable"))
+  );
+}
+
 function canonicalArguments(notice: ReadOnlyNotice, text: string): string {
   return JSON.stringify({
     cause: notice.cause,
@@ -276,17 +288,13 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
         const sent = acceptedDelivery as AcceptedDelivery | null;
         if (sent === null) {
           const last = transportResult as SlackWebhookSendResult | null;
-          const uncertain =
-            failure.requests === 1 &&
-            (last === null ||
-              (last.kind === "remote-failure" && last.cause === "unreachable"));
           return recordFailure(
             deliveryId,
             failure.code,
             failure.requests,
             failure.waitMs ?? transportRetryAfterMs,
             failure.reconciliation,
-            uncertain,
+            mayHaveLanded(failure.requests, last),
           );
         }
         if (failure.reconciliation !== undefined) {
