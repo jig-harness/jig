@@ -14,6 +14,7 @@ const REFUSALS = {
   "signature-expired": [401, "The signature timing window has passed"],
   "signature-invalid": [401, "The request signature is invalid"],
   "nonce-reused": [401, "The request nonce has already been used"],
+  "effect-forbidden": [403, "The publication cannot be approved here"],
   "outside-scope": [403, "The caller lacks access to this operation"],
   "grant-stale": [403, "The enabled grant changed before reply emission"],
   "grant-changed": [403, "The viewer grant changed during the request"],

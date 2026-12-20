@@ -276,6 +276,11 @@ export interface Suite {
 export async function startSuite({
   managed = false,
   withClaudePlugin = false,
+  editHarness,
+}: {
+  managed?: boolean;
+  withClaudePlugin?: boolean;
+  editHarness?: (bundle: string) => string;
 } = {}): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
@@ -297,6 +302,7 @@ export async function startSuite({
     out: release,
     key,
     sequence: 3,
+    ...(editHarness && { edit: editHarness }),
     tools: [
       lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
       lockedTool("codex", pluginRoot),

@@ -20,6 +20,7 @@ export interface PublisherSettings {
   readonly resolveThreads: readonly string[];
   /** Wait for the owner's approval of each pull request. On unless turned off. */
   readonly approval: boolean;
+  readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */
   readonly forge: { readonly api: string; readonly git: string };
@@ -36,6 +37,7 @@ const FIELDS = [
   "tokenFile",
   "committer",
   "approval",
+  "dashboardApproval",
   "server",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
@@ -80,6 +82,7 @@ export function parseSettings(text: string): PublisherSettings {
     resolveThreads = [],
     tokenFile,
     approval = true,
+    dashboardApproval,
     server = GITHUB,
   } = settings;
   if (
@@ -96,6 +99,8 @@ export function parseSettings(text: string): PublisherSettings {
   if (typeof tokenFile !== "string" || !isAbsolute(tokenFile))
     return fail("tokenFile");
   if (typeof approval !== "boolean") return fail("approval");
+  if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
+    return fail("dashboardApproval");
   const { name, email } = record(settings.committer, "committer");
   if (
     typeof name !== "string" ||
@@ -109,6 +114,7 @@ export function parseSettings(text: string): PublisherSettings {
     resolveThreads,
     tokenFile,
     approval,
+    ...(dashboardApproval === true ? { dashboardApproval } : {}),
     committer: { name, email },
     forge: forgeOf(server),
   };

@@ -23,7 +23,11 @@ export const repositories = [
 ];
 
 /** Enroll a host that holds one claimed work item. */
-export async function claimedWork(hub: TestHub, scratch: Scratch) {
+export async function claimedWork(
+  hub: TestHub,
+  scratch: Scratch,
+  refName = branch.ref as string,
+) {
   const host = openHost(scratch, hub);
   const { hostId } = await host.join();
   await host.status();
@@ -80,7 +84,7 @@ export async function claimedWork(hub: TestHub, scratch: Scratch) {
       evaluation: 1,
       remaining: 1,
       expiresAtMs: nowMs + 60_000,
-      targets: [branch, assignment],
+      targets: [{ ...branch, ref: refName }, assignment],
       inputs: [input],
     }),
   ).toMatchObject(ok);

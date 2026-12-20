@@ -47,6 +47,7 @@ import {
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
   workReadHandlers,
@@ -112,6 +113,7 @@ export async function openHub(
   instanceId: string,
   options: {
     readonly seed?: string;
+    readonly dashboardApprovalHosts?: readonly string[];
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
@@ -133,6 +135,8 @@ export async function openHub(
     readonly dashboardOrigin?: string;
     /** The page's files, as the Hub loads them from the built app. */
     readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** The label that makes this Hub offer an issue by itself. */
+    readonly githubPickupLabel?: string;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -182,8 +186,12 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
       random,
+      ...(options.dashboardApprovalHosts
+        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+        : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      githubPickupLabel: options.githubPickupLabel,
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
@@ -203,7 +211,18 @@ export async function openHub(
       now: scratch.clock.now,
     };
     const feed = feedReads(views);
-    const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+    const viewReads = {
+      ...workReadHandlers(views),
+      ...feed.handlers,
+      ...(options.dashboardApprovalHosts
+        ? publicationActions({
+            ...views,
+            repositoryOf,
+            generation: config.instance.generation,
+            verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+    };
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
