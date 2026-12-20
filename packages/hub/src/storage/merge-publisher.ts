@@ -22,6 +22,7 @@ import {
   type MergeDecisionScope,
   type MergeRepository,
   mergePulls,
+  standingComparison,
 } from "./merge-pulls.ts";
 import {
   availablePublisher,
@@ -125,14 +126,9 @@ function requester(
   };
 }
 
-function liveEvidence(
-  db: Queries,
-  record: StoredMergeWish,
-  context: Context,
-  access: ViewerAccess,
-) {
+function scopeFor(context: Context, access: ViewerAccess): MergeDecisionScope {
   const { repositories, epoch, caller } = context;
-  const scope: MergeDecisionScope = {
+  return {
     access,
     repositories,
     epoch,
@@ -145,6 +141,13 @@ function liveEvidence(
     isolatedHost: (host, nowMs, activeEpoch, tx) =>
       proofOf(tx, host, nowMs, activeEpoch) !== undefined,
   };
+}
+
+function liveEvidence(
+  db: Queries,
+  record: StoredMergeWish,
+  scope: MergeDecisionScope,
+) {
   for (const target of mergePulls(db, record.workId, scope)) {
     if (
       target.pull.workId === record.pullId &&
@@ -196,7 +199,6 @@ function candidates(
       AND json_extract(body,'$.repoId') IN (SELECT value FROM json_each(${canonicalJson(repositories)}))
       AND (${unresolvedMerge} OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
           AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
-          AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
           AND COALESCE(CAST(json_extract(body,'$.send.retryAfter') AS INTEGER),0)<=${nowMs}))
     ), marker AS (
       SELECT flight, priority, asked, pull_id FROM ordered WHERE request_id=${afterRequestId ?? null}
@@ -253,6 +255,56 @@ function offerWish(
 ): Offered | undefined {
   const { caller, epoch, repositories } = context;
   const { hostId, nowMs } = caller;
+  const active = currentMergeWish(record, epoch, nowMs);
+  if (active.stage === "ended") {
+    writeMergeWish(db, { ...record, wish: active });
+    return { ...changed, payload: { step: "settled" } };
+  }
+  const live = active.stage === "waiting" || active.stage === "sending";
+  const access = live ? requester(db, record, nowMs) : undefined;
+  if (live && !access) return endAccess(db, record, nowMs);
+  const scope = access && scopeFor(context, access);
+  const current = scope ? standingComparison(db, record, scope) : record;
+  if (current !== record) writeMergeWish(db, current);
+  if (current.wish.stage === "ended")
+    return { ...changed, payload: { step: "settled" } };
+  const offer = prepareWish(db, current, repositories, {
+    hostId,
+    nowMs,
+    epoch,
+    enabled,
+    flights,
+    scope,
+  });
+  return offer
+    ? current === record
+      ? offer
+      : { ...offer, changed: true }
+    : current === record
+      ? undefined
+      : { ...changed, payload: { step: "settled" } };
+}
+
+function prepareWish(
+  db: Queries,
+  record: StoredMergeWish,
+  repositories: readonly MergeRepository[],
+  {
+    hostId,
+    nowMs,
+    epoch,
+    enabled,
+    flights,
+    scope,
+  }: {
+    hostId: string;
+    nowMs: number;
+    epoch: number;
+    enabled: boolean;
+    flights: Map<string, boolean>;
+    scope?: MergeDecisionScope | undefined;
+  },
+): Offered | undefined {
   const target = wireTarget(record, repositories);
   if (!target) return undefined;
   const { stage } = currentMergeWish(record, epoch, nowMs);
@@ -266,14 +318,16 @@ function offerWish(
       payload: { step: "verify", reservation: record.send.reservation, target },
     };
   if (stage !== "waiting" && stage !== "sending") return undefined;
-  const access = requester(db, record, nowMs);
-  if (!access) return endAccess(db, record, nowMs);
-  if (!enabled || (stage === "sending" && (record.send?.until ?? 0) > nowMs))
+  if (
+    !scope ||
+    !enabled ||
+    (stage === "sending" && (record.send?.until ?? 0) > nowMs)
+  )
     return undefined;
   const branch = JSON.stringify([record.repoId, record.baseRef]);
   const blocked = flights.get(branch) ?? flightIn(db, record, nowMs, epoch);
   flights.set(branch, blocked);
-  if (!blocked && liveEvidence(db, record, context, access))
+  if (!blocked && liveEvidence(db, record, scope))
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;
 }
@@ -299,7 +353,7 @@ function decideSend(
   if (!access) return endAccess(db, stored, nowMs);
   if (!publisherReady(db, proof, nowMs)) return refuse("effect-forbidden");
   if ((stored.send?.retryAfter ?? 0) > nowMs) return refuse("effect-forbidden");
-  const evidence = liveEvidence(db, stored, context, access);
+  const evidence = liveEvidence(db, stored, scopeFor(context, access));
   if (
     !evidence ||
     evidence.fingerprint !== request.evidence ||
@@ -468,6 +522,7 @@ function afterRefusal(
   const tries = notSent ? send.tries - 1 : send.tries;
   const misses = (send.preHandoffMisses ?? 0) + Number(notSent);
   const retry =
+    notSent &&
     misses < 3 &&
     wish.mode === "when-ready" &&
     tries < 3 &&

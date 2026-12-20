@@ -10,7 +10,7 @@ import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
 import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
-import { commitSha, instantMs, text, type Json } from "./values.ts";
+import { commitSha, instantMs, stableId, text, type Json } from "./values.ts";
 
 function strings(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) &&
@@ -120,6 +120,7 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
     dashboardMerge: {
       protectedGlobs: paths,
       checkRequired: merge?.check !== "none",
+      whenReady: merge?.when_ready === true,
     },
   };
 }
@@ -220,7 +221,10 @@ export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
+  const repositoryId = stableId(object(pull.headRepository)?.databaseId);
+  const name = text(pull.headRefName, 256);
   return {
+    ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
     fingerprint: mergeReadFingerprint(pull, policy),
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,

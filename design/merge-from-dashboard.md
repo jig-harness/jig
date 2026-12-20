@@ -108,7 +108,11 @@ It ends, with the reason shown and nothing merged, when:
 - the merge check finds problems, or gives no verdict twice;
 - the repository's rules no longer allow it, or whoever asked may no longer
   merge;
-- 7 days pass, GitHub refuses three times, or the Hub is restored from a backup.
+- a required check fails or GitHub reports a conflict;
+- 7 days pass, GitHub refuses the merge, or the Hub is restored from a backup.
+
+Enable the switch per repository with `pull_requests.merge.when_ready: true`
+in `.config/jig.yaml` on its default branch.
 
 A single press (**Merge**, **Check and merge**) is for one commit: any new head
 ends it, and so does one hour. A bot's change request is something to wait for,
@@ -179,8 +183,8 @@ the person's forge login on record. Both are checked again before sending.
 3. **Read again.** The publisher confirms the merge commit and settles the
    effect. A lost answer stays `verifying` until GitHub shows what happened;
    it is never sent twice. A result that contradicts the request pauses
-   merging there and asks for a person. A confirmed forge refusal can return
-   a switch to waiting for a fresh decision, with the three-refusal limit above.
+   merging there and asks for a person. A confirmed forge refusal ends the
+   switch. A preflight that sends nothing may try again with fresh evidence.
 4. **Follow up.** The usual follow-up runs, as after any merge.
 
 **Admission.** The publisher build defines a dashboard-authorized effect

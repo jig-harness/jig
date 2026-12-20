@@ -43,7 +43,7 @@ export function protectedPathsDigest(paths: readonly string[]) {
   return `sha256:${createHash("sha256").update(JSON.stringify(paths)).digest("hex")}`;
 }
 
-function protectedPaths(files: MergeFileEvidence | undefined) {
+export function protectedPaths(files: MergeFileEvidence | undefined) {
   if (
     !files ||
     files.paths.length > 100_000 ||
@@ -117,6 +117,17 @@ function pathDetails(
   };
 }
 
+function offerSwitch(
+  files: MergeFileEvidence | undefined,
+  waits: ReadonlySet<MergeWait>,
+) {
+  return (
+    files?.whenReady === true &&
+    !waits.has("check-failed") &&
+    !waits.has("conflict")
+  );
+}
+
 export function evaluateMergeControls(
   input: MergeControlsInput,
   full: boolean,
@@ -139,7 +150,10 @@ export function evaluateMergeControls(
   return {
     button,
     whenReady:
-      usable && paths?.paths.length === 0 && button === "none"
+      usable &&
+      offerSwitch(input.files, waits) &&
+      paths?.paths.length === 0 &&
+      button === "none"
         ? "off"
         : "unavailable",
     waitsFor: [...waits],

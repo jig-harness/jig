@@ -156,6 +156,8 @@ function locate(
 function comparison(pull: Json): string {
   return JSON.stringify([
     pull.headRefOid,
+    pull.headRefName,
+    object(pull.headRepository)?.databaseId,
     pull.baseRefOid,
     pull.baseRefName,
     pull.updatedAt,

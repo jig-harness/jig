@@ -1,3 +1,4 @@
+import { standingUntil } from "./standing-merge.ts";
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
@@ -43,6 +44,7 @@ export interface WorkItem {
   readonly offeredUntilMs?: number;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  readonly autoMergeUntilMs?: number;
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -163,12 +165,15 @@ export function workItemOperations(db: Queries, now: () => number) {
     const newest = newestAttempt(workId);
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
+    const autoMergeUntilMs =
+      item.kind === "pull" ? standingUntil(db, workId, nowMs) : undefined;
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),

@@ -98,6 +98,8 @@ export function tableRow(
   const title = recordTitle(row, relayHref("work", row.workId));
   if (active) title.setAttribute("aria-current", "true");
   const state = statusBadges(row, now, listed);
+  if ((row.autoMergeUntilMs ?? 0) > now)
+    state.prepend(h("span", "tag", "Auto-merge on"));
   if (row.isDraft) state.append(h("span", "tag", "Draft"));
   state.classList.add("record-state");
   const updated = h(

@@ -41,10 +41,13 @@ function mergeState(
     : { label: "Waiting", tone: "pending", blockers };
 }
 
-function stateCell({ row, status }: Candidate): HTMLElement {
+function stateCell({ row, status }: Candidate, now: number): HTMLElement {
   const { label, tone, blockers } = mergeState(row, status);
   const cell = h("span", "merge-state", label);
   cell.dataset.tone = tone;
+  if ((row.autoMergeUntilMs ?? 0) > now) {
+    cell.replaceChildren("Auto-merge on", h("small", "", label));
+  }
   if (blockers) cell.append(h("small", "", blockers));
   return cell;
 }
@@ -96,13 +99,14 @@ function suggestedRow(
   index: number,
   selected: boolean,
   most: number,
+  now: number,
 ): HTMLLIElement {
   return h(
     "li",
     className("merge-columns", selected),
     h("span", "merge-rank", index + 1),
     change(candidate, selected),
-    stateCell(candidate),
+    stateCell(candidate, now),
     linesCell(candidate, most),
     icon("open", 16),
   );
@@ -220,7 +224,10 @@ function reason({
   );
 }
 
-export function mergeList(state: MergeListState): HTMLElement[] {
+export function mergeList(
+  state: MergeListState,
+  now = Date.now(),
+): HTMLElement[] {
   const { suggested, tracking, selected, ranked, paged } = state;
   const parts: HTMLElement[] = [];
   if (suggested.length) {
@@ -243,7 +250,7 @@ export function mergeList(state: MergeListState): HTMLElement[] {
       list(
         title,
         suggested.map((entry, index) =>
-          suggestedRow(entry, index, entry.row.workId === selected, most),
+          suggestedRow(entry, index, entry.row.workId === selected, most, now),
         ),
       ),
     );
@@ -263,7 +270,7 @@ export function mergeList(state: MergeListState): HTMLElement[] {
             "li",
             className("merge-tracking", active),
             change(entry, active),
-            stateCell(entry),
+            stateCell(entry, now),
             icon("open", 16),
           );
         }),

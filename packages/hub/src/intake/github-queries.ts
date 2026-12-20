@@ -12,7 +12,7 @@ export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     pullRequest(number: $number) {
-      number state updatedAt headRefOid baseRefName
+      number state updatedAt headRefOid baseRefName headRefName headRepository { databaseId }
       headRef { target { oid } }
       baseRef { target { oid } }
     }

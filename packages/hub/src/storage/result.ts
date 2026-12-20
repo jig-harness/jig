@@ -1,3 +1,4 @@
+import { endWishesAtNewGate } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -73,6 +74,17 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
 }
 
 function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
+  if (
+    "approvalId" in result &&
+    result.approvalId &&
+    !first(
+      tx,
+      sql`SELECT 1 FROM attempt
+    WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}
+      AND json_extract(proposal,'$.approvalId')=${result.approvalId}`,
+    )
+  )
+    endWishesAtNewGate(tx, result.workId, nowMs);
   const proposal = canonicalJson({
     version: 1,
     evidenceRevision: result.evidenceRevision,

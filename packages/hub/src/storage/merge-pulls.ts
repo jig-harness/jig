@@ -16,6 +16,7 @@ import {
 } from "./merge-wish-rows.ts";
 import { comparisonEnd } from "./pull-readiness.ts";
 import type { SourceItemView } from "./source-model.ts";
+import { standingEnd, standingStatus } from "./standing-merge.ts";
 import { workIdOf } from "./work-id.ts";
 import { workItemOperations, type WorkItem } from "./work-items.ts";
 
@@ -117,8 +118,17 @@ function originsOf(
   pull: WorkItem,
   ids: readonly string[],
 ) {
+  const linked = items
+    .linkedItems(pull.item, ids)
+    .links.filter(
+      ({ relation, peer }) => relation === "closes" && peer.kind === "issue",
+    )
+    .flatMap(({ peer }) => workIdOf(peer) ?? []);
   return [
-    ...new Set(openedPulls(db, pull.item).map(({ workId }) => workId)),
+    ...new Set([
+      ...linked,
+      ...openedPulls(db, pull.item).map(({ workId }) => workId),
+    ]),
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }
 
@@ -219,7 +229,14 @@ export function canSendWish(
     scope.epoch,
     db,
   );
-  if (liveMergeWish(db, record, item, scope).stage === "ended") return false;
+  const live = liveMergeWish(db, record, item, scope);
+  if (live.stage === "ended" || live.headSha !== record.wish.headSha)
+    return false;
+  if (
+    record.wish.mode === "when-ready" &&
+    (standingStatus(db, record)?.pending || pullSwitchDisabled(target))
+  )
+    return false;
   const check = readiness?.check && projectCheck(readiness.check, item, false);
   const controls = controlsFor(db, target, scope, readiness, check, false);
   return (
@@ -231,8 +248,10 @@ export function canSendWish(
   );
 }
 
-/** Read this inside the work decision before treating any instruction as live.
- * Until the Hub recognises Jig's own pushes, any new head ends a switch too. */
+const pullSwitchDisabled = ({ pull }: Pull) =>
+  pull.pullJudgment?.files?.whenReady !== true;
+
+/** Read this inside the work decision before treating any instruction as live. */
 export function liveMergeWish(
   db: Queries,
   stored: StoredMergeWish,
@@ -241,6 +260,14 @@ export function liveMergeWish(
 ) {
   const wish = currentMergeWish(stored, epoch, nowMs);
   if (!["waiting", "checking", "sending"].includes(wish.stage)) return wish;
+  if (wish.mode === "when-ready") {
+    const standing = standingStatus(db, stored);
+    const endReason = standingEnd(db, stored, nowMs);
+    if (endReason) return { ...wish, stage: "ended" as const, endReason };
+    if (standing && !standing.pending)
+      return { ...wish, headSha: standing.head };
+    return wish;
+  }
   const endReason = comparisonEnd(db, item, {
     ...stored,
     headSha: wish.headSha,
@@ -343,6 +370,17 @@ function branchEntry(
   };
 }
 
+function wishWaits(
+  db: Queries,
+  stored: StoredMergeWish | undefined,
+  waitsFor: MergeControl["waitsFor"],
+) {
+  return stored?.wish.mode === "when-ready" &&
+    standingStatus(db, stored)?.pending
+    ? [...new Set([...waitsFor, "jig-working" as const])]
+    : waitsFor;
+}
+
 export function describeMergePull(
   db: Queries,
   target: Pull,
@@ -363,6 +401,7 @@ export function describeMergePull(
   const stored = readMergeWish(db, pull.workId);
   const wish = stored && liveMergeWish(db, stored, item, scope);
   const controls = controlsFor(db, target, scope, readiness, check, full);
+  const waitsFor = wishWaits(db, stored, controls.waitsFor);
   const queue = full ? baseQueue(db, target, scope) : undefined;
   const active =
     wish &&
@@ -378,6 +417,7 @@ export function describeMergePull(
     ...(approval ? { baseRef: approval.baseRef } : {}),
     ...(title ? { title } : {}),
     ...controls,
+    waitsFor,
     ...(active
       ? {
           button: "none",
@@ -387,4 +427,39 @@ export function describeMergePull(
     ...(wish ? { wish } : {}),
     ...(check ? { check } : {}),
   };
+}
+
+/** A switch follows the latest proved head and re-enters the queue against the
+ * current base tip. An existing reservation always keeps its pinned target. */
+export function standingComparison(
+  db: Queries,
+  stored: StoredMergeWish,
+  scope: MergeDecisionScope,
+): StoredMergeWish {
+  if (stored.wish.mode !== "when-ready") return stored;
+  for (const target of mergePulls(db, stored.pullId, scope)) {
+    const { item } = target.pull;
+    const wish = liveMergeWish(db, stored, item, scope);
+    if (wish.stage === "ended") return { ...stored, wish };
+    if (
+      stored.wish.stage === "sending" &&
+      (stored.send?.until ?? 0) > scope.nowMs
+    )
+      return stored;
+    if (
+      wish.headSha !== item.headSha ||
+      !item.baseSha ||
+      stored.baseRef !== item.approval?.baseRef
+    )
+      return stored;
+    if (stored.baseSha === item.baseSha && stored.wish.headSha === wish.headSha)
+      return stored;
+    return {
+      ...stored,
+      wish,
+      baseSha: item.baseSha,
+      evidenceRevision: item.evidenceRevision,
+    };
+  }
+  return stored;
 }

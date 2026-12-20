@@ -526,14 +526,18 @@ export function sourceReadOperations<Result>(
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
       checkLinks(read.reads, read.links ?? []);
-      return mutate(read.captured.partition, [], (tx) => {
-        if (latestWatermark(tx, read.captured) !== read.captured.watermark)
-          return refuse("stale-evidence");
-        if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
-          return refuse("stale-evidence");
-        commitRead(tx, read, entities, now);
-        return changed;
-      });
+      return mutate(
+        read.captured.partition,
+        read.pullReadiness ? ["work"] : [],
+        (tx) => {
+          if (latestWatermark(tx, read.captured) !== read.captured.watermark)
+            return refuse("stale-evidence");
+          if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+            return refuse("stale-evidence");
+          commitRead(tx, read, entities, now);
+          return changed;
+        },
+      );
     },
 
     /** Commit that a direct read proved an item absent of which no row is kept,

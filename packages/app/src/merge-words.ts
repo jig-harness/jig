@@ -35,7 +35,9 @@ export const unavailable = {
 } satisfies Record<NonNullable<MergeControl["unavailable"]>, string>;
 
 export const ends = {
-  withdrawn: "",
+  withdrawn: "You switched off this request.",
+  "check-failed": "A required check failed.",
+  conflict: "This pull request has a merge conflict.",
   "head-moved": "The commit changed. Review the new commit.",
   "pushed-by-other":
     "Someone pushed a new commit. Review it before switching on again.",

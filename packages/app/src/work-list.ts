@@ -356,7 +356,7 @@ export class WorkList {
       replaceWithFocus(this.#list, ...groups, tableHead(), table);
       return;
     }
-    if (merging) groups.push(...mergeList(merging));
+    if (merging) groups.push(...mergeList(merging, this.#state.now));
     replaceWithFocus(this.#list, ...groups);
   }
 
@@ -383,6 +383,7 @@ export class WorkList {
       rows.map(({ row, status }) => [
         row.workId,
         row.evidenceRevision,
+        (row.autoMergeUntilMs ?? 0) > state.now,
         status,
         // An open page must not go on saying that this was a minute ago.
         this.#section === "work" && age(row.updatedAtMs, state.now),

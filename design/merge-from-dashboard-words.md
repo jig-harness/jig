@@ -68,7 +68,9 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | No answer · | Checking the Hub | Checking whether the Hub got this. | None |
 | Hub not reached | | Can't reach the Hub. Last update on 18 Dec 2026 at 14:05 UTC. Merge controls are off. | Disabled |
 | **Why it ended** (Switch ended for the switch, Not merged for a single press; each starts "Nothing merged.") | | | |
-| `withdrawn` | The state it returns to | No message | What is on offer now |
+| `withdrawn` | Switch ended | You switched off this request. | What is on offer now |
+| `check-failed` | Switch ended | A required check failed. | What is on offer now |
+| `conflict` | Switch ended | This pull request has a merge conflict. | What is on offer now |
 | `head-moved` | Changed | The commit changed from b3af109 to d71c06a. Review the new commit. | Merge when ready · Off |
 | `pushed-by-other` | Switch ended | Kit pushed d71c06a. Review the new commit before switching on again. | Merge when ready · Off |
 | `protected-paths` | Switch ended | This change now touches protected files. Read them before merging. On a phone: "Use a computer to merge." | Merge; none on a phone |

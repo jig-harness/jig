@@ -48,43 +48,14 @@ function status(item: MergeControl): [string, string] {
   if (
     wish?.stage === "ended" &&
     wish.endReason &&
-    wish.endReason !== "withdrawn"
+    (wish.mode === "when-ready" || wish.endReason !== "withdrawn")
   )
     return [
       wish.mode === "when-ready" ? "Switch ended" : "Not merged",
       `Nothing merged. ${ends[wish.endReason]}`,
     ];
-  if (wish && wish.stage !== "ended") {
-    const by = `Requested by ${wish.askedBy}.`;
-    switch (wish.stage) {
-      case "merged":
-        return wish.mergeCommitSha
-          ? [
-              "Merged",
-              `GitHub confirmed ${wish.mergeCommitSha.slice(0, 7)}. ${by}`,
-            ]
-          : ["Checking GitHub", "Waiting for GitHub to confirm the merge."];
-      case "verifying":
-        return [
-          stages.verifying,
-          "The merge may have been sent. Checking GitHub.",
-        ];
-      case "needs-person":
-        return [
-          stages["needs-person"],
-          "GitHub’s answer does not match this request. A person must check it on GitHub.",
-        ];
-      case "sending":
-        return [
-          stages.sending,
-          `${by} ${wish.headSha.slice(0, 7)} is about to be sent.`,
-        ];
-      case "checking":
-        return [stages.checking, `${by} An agent is checking this commit.`];
-      case "waiting":
-        return [stages.waiting, `${by} ${waiting(waitsFor)}`];
-    }
-  }
+  const active = wish && activeStatus(wish, waitsFor);
+  if (active) return active;
   if (item.unavailable)
     return [
       unavailableHeading(item.unavailable),
@@ -93,6 +64,48 @@ function status(item: MergeControl): [string, string] {
   return button === "merge"
     ? ["Ready", "Checks and review passed."]
     : ["Waiting", waiting(waitsFor)];
+}
+
+function activeStatus(
+  wish: NonNullable<MergeControl["wish"]>,
+  waitsFor: MergeControl["waitsFor"],
+): [string, string] | undefined {
+  if (wish.stage === "ended") return undefined;
+  const standing = wish.mode === "when-ready";
+  const by = standing
+    ? `Switched on by ${wish.askedBy} until ${new Date(wish.endsAtMs).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`
+    : `Requested by ${wish.askedBy}.`;
+  switch (wish.stage) {
+    case "merged":
+      return wish.mergeCommitSha
+        ? [
+            "Merged",
+            `GitHub confirmed ${wish.mergeCommitSha.slice(0, 7)}. ${by}`,
+          ]
+        : ["Checking GitHub", "Waiting for GitHub to confirm the merge."];
+    case "verifying":
+      return [
+        stages.verifying,
+        "The merge may have been sent. Checking GitHub.",
+      ];
+    case "needs-person":
+      return [
+        stages["needs-person"],
+        "GitHub’s answer does not match this request. A person must check it on GitHub.",
+      ];
+    case "sending":
+      return [
+        stages.sending,
+        `${by} ${wish.headSha.slice(0, 7)} is about to be sent.`,
+      ];
+    case "checking":
+      return [stages.checking, `${by} An agent is checking this commit.`];
+    case "waiting":
+      return [
+        standing ? "Auto-merge on" : stages.waiting,
+        `${by} ${waiting(waitsFor)}`,
+      ];
+  }
 }
 
 function unavailableHeading(reason: NonNullable<MergeControl["unavailable"]>) {
@@ -460,8 +473,48 @@ export class MergeActions {
     this.#paint();
   }
 
-  #cancelWish(workId: string, requestId: string): HTMLElement {
-    return action("Cancel merge", () => {
+  #switch(on: boolean, run: () => void): HTMLElement {
+    const button = action("Merge when ready", run);
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-checked", String(on));
+    const item = this.#item;
+    return h(
+      "div",
+      "",
+      button,
+      h("p", "", `${item?.title ?? ""} · ${item?.headSha?.slice(0, 7) ?? ""}`),
+      h(
+        "p",
+        "",
+        "This stays on when Jig pushes a repair to this pull request and ends when someone else pushes.",
+      ),
+    );
+  }
+
+  #switchOn(item: MergeControl): void {
+    const key = this.#pendingKey();
+    if (!key || !item.headSha || !item.baseRef || !item.title) return;
+    const request: Wish = {
+      workId: item.workId,
+      prNumber: item.prNumber,
+      mode: "when-ready",
+      expectedHeadSha: item.headSha,
+      expectedBaseRef: item.baseRef,
+      expectedEvidenceRevision: item.evidenceRevision,
+      idempotencyKey: randomHex(16),
+    };
+    this.#run(async (signal) => {
+      if (await this.#keepWish(key, request, signal))
+        await this.#recordWish(key, request, signal);
+    });
+  }
+
+  #cancelWish(
+    workId: string,
+    requestId: string,
+    standing: boolean,
+  ): HTMLElement {
+    const cancel = () => {
       const idempotencyKey = randomHex(16);
       this.#run((signal) =>
         this.#viewer.change(
@@ -470,7 +523,10 @@ export class MergeActions {
           signal,
         ),
       );
-    });
+    };
+    return standing
+      ? this.#switch(true, cancel)
+      : action("Cancel merge", cancel);
   }
 
   #release({
@@ -495,11 +551,12 @@ export class MergeActions {
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
       wish &&
-      this.#allowed &&
-      item.unavailable !== "no-merge-identity" &&
+      (this.#allowed || this.#canLift) &&
       ["waiting", "checking", "sending"].includes(wish.stage)
     )
-      return [this.#cancelWish(workId, wish.requestId)];
+      return [
+        this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
+      ];
     if (item.releases?.length && this.#canLift)
       return item.releases.map((release) => this.#release(release));
     return this.#offer(item);
@@ -508,6 +565,8 @@ export class MergeActions {
   #offer(item: MergeControl): HTMLElement[] {
     if (!this.#allowed) return [];
     const { wish } = item;
+    if (item.whenReady === "off" && item.headSha && item.baseRef && item.title)
+      return [this.#switch(false, () => this.#switchOn(item))];
     const shown = wish?.stage !== "needs-person" && confirmation(item);
     if (shown) return [action("Merge", () => this.#open(shown))];
     if (item.button === "merge")

@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
 import { strict as assert } from "node:assert";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright-core";
@@ -80,7 +81,45 @@ async function visible(check: () => Promise<boolean>) {
   }
 }
 
-test("Chromium confirms the shown comparison and waits for GitHub proof", async () => {
+type Ask = (
+  payload: PublisherMergeRequest["payload"],
+) => Promise<PublisherMergeReply["payload"]>;
+
+function publisherProcess(api: string, ask: Ask) {
+  const modules = new URL(
+    "../../packages/dispatcher/src/publisher/",
+    pathToFileURL(import.meta.path),
+  );
+  return Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `
+    import { sendMergeTick } from ${JSON.stringify(new URL("merge-send.ts", modules).href)};
+    import { mergeGithub } from ${JSON.stringify(new URL("merge-github.ts", modules).href)};
+    const forge = mergeGithub({ api: ${JSON.stringify(api)}, token: () => "fixture-token", identity: "publisher" });
+    const ask = (payload) => new Promise((resolve) => {
+      process.once("message", resolve);
+      process.send(payload);
+    });
+    await sendMergeTick(forge, ask, ${JSON.stringify(POLL)}, new AbortController().signal);
+    process.disconnect();
+  `,
+    ],
+    {
+      stdout: "inherit",
+      stderr: "inherit",
+      ipc(message: PublisherMergeRequest["payload"], child) {
+        void ask(message)
+          .then((reply) => child.send(reply))
+          .catch(() => child.kill());
+      },
+    },
+  );
+}
+
+async function browserMerge(standing: boolean) {
   using scratch = enrollmentScratch({ realTime: true });
   const dir = join(scratch.directory, "relay");
   const { digest } = await buildPackage(
@@ -88,41 +127,49 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     "packages/app",
     dir,
   );
-  await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
-  const now = scratch.clock.now();
-  await keepPull(
-    hub,
-    now,
-    { coverage: "complete", events: [] },
-    {
-      readiness: {
-        ...readReadiness(RAW, POLICY),
-        changedFiles: {
-          headSha: HEAD,
-          baseSha: BASE,
-          paths: ["src/widget.ts"],
-          files: [{ path: "src/widget.ts", additions: 2, deletions: 1 }],
+  await using hub = await openWork(scratch, {
+    relay: loadRelay(dir, digest),
+  });
+  let raw = standing ? { ...RAW, mergeStateStatus: "BEHIND" } : RAW;
+  const policy = standing
+    ? { ...POLICY, text: `${POLICY.text}    when_ready: true\n` }
+    : POLICY;
+  const recordComparison = () =>
+    keepPull(
+      hub,
+      scratch.clock.now(),
+      { coverage: "complete", events: [] },
+      {
+        readiness: {
+          ...readReadiness(raw, policy),
+          changedFiles: {
+            headSha: HEAD,
+            baseSha: BASE,
+            paths: ["src/widget.ts"],
+            files: [{ path: "src/widget.ts", additions: 2, deletions: 1 }],
+          },
+        },
+        facts: {
+          title: "Ship the widget",
+          unresolvedThreadCount: 0,
+          isDraft: false,
+          pullLabels: [],
+          approvalEvidence: {
+            baseRef: "main",
+            coverage: "complete",
+            events: [],
+            forgeDecision: "none",
+          },
         },
       },
-      facts: {
-        title: "Ship the widget",
-        unresolvedThreadCount: 0,
-        isDraft: false,
-        pullLabels: [],
-        approvalEvidence: {
-          baseRef: "main",
-          coverage: "complete",
-          events: [],
-          forgeDecision: "none",
-        },
-      },
-    },
-  );
-  const enrollment = await openHost(scratch, hub).join();
+    );
+  const host = openHost(scratch, hub);
+  await host.join();
+  await recordComparison();
   let next = 0;
   const ask = async (payload: PublisherMergeRequest["payload"]) => {
     const reply = await signedBy(
-      enrollment,
+      host.state.current(),
       hub.pin,
       scratch.clock,
       "/v1/merge/send",
@@ -133,6 +180,8 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
   };
   const writes: unknown[] = [];
   let confirmed = false;
+  const handedOff = Promise.withResolvers<void>();
+  const replyToHost = Promise.withResolvers<void>();
   using github = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -144,8 +193,8 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
             repository: {
               nameWithOwner: "sample/widgets",
               databaseId: 1001,
-              pullRequest: RAW,
-              policy: POLICY,
+              pullRequest: raw,
+              policy,
             },
           },
         });
@@ -153,6 +202,8 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
         return Response.json({ permission: "write" });
       if (request.method === "PUT") {
         writes.push(await request.json());
+        handedOff.resolve();
+        if (standing) await replyToHost.promise;
         return Response.json({ merged: true, sha: MERGED });
       }
       if (path.endsWith(`/commits/${MERGED}`)) {
@@ -187,12 +238,18 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     join(scratch.directory, "feed.sock"),
     hub.listeners.feed.origin,
   );
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({
+    channel: "chrome",
+    headless: true,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  const calls: string[] = [];
   try {
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 900 },
-    });
     const wishKeys: string[] = [];
+    let feedSocket = feed.path;
+    let assetsSocket = assets.path;
     await page.route(`${ORIGIN}/**`, async (route) => {
       const request = route.request();
       const path =
@@ -202,15 +259,16 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
       headers.set("Tailscale-User-Login", "alice@example.com");
       try {
         const response = await fetch(`http://localhost${path}`, {
-          unix: path.startsWith("/feed/") ? feed.path : assets.path,
+          unix: path.startsWith("/feed/") ? feedSocket : assetsSocket,
           headers,
           method: request.method(),
           body: request.postData() ?? undefined,
         });
+        if (path.startsWith("/feed/")) calls.push(`${path} ${response.status}`);
         if (path === "/feed/merge/wish") {
           const { payload } = request.postDataJSON();
           wishKeys.push(payload.idempotencyKey);
-          if (wishKeys.length < 3) {
+          if (!standing && wishKeys.length < 3) {
             await route.abort();
             return;
           }
@@ -220,7 +278,8 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
           headers: Object.fromEntries(response.headers),
           body: Buffer.from(await response.arrayBuffer()),
         });
-      } catch {
+      } catch (error) {
+        if (path.startsWith("/feed/")) calls.push(`${path} ${error}`);
         await route.abort().catch(() => undefined);
       }
     });
@@ -244,6 +303,77 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     expect(await merge.count()).toBe(0);
     await tick();
     await page.reload();
+    if (standing) {
+      const toggle = page.getByRole("switch", {
+        name: "Merge when ready",
+        exact: true,
+      });
+      await toggle.waitFor({ timeout: 8_000 });
+      expect(await toggle.getAttribute("aria-checked")).toBe("false");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await toggle.click();
+      await visible(
+        async () => (await toggle.getAttribute("aria-checked")) === "true",
+      );
+      expect(await page.getByRole("dialog").count()).toBe(0);
+      expect(wishKeys).toHaveLength(1);
+      expect(writes).toHaveLength(0);
+
+      await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+      assert(hub.listeners.auth);
+      using restartedAssets = await front(
+        join(scratch.directory, "assets-restarted.sock"),
+        hub.listeners.auth.origin,
+      );
+      using restartedFeed = await front(
+        join(scratch.directory, "feed-restarted.sock"),
+        hub.listeners.feed.origin,
+      );
+      assetsSocket = restartedAssets.path;
+      feedSocket = restartedFeed.path;
+      await page.reload();
+      await visible(
+        async () => (await toggle.getAttribute("aria-checked")) === "true",
+      );
+
+      raw = RAW;
+      await recordComparison();
+      const worker = publisherProcess(github.url.origin, ask);
+      try {
+        await Promise.race([
+          handedOff.promise,
+          worker.exited.then((code) => {
+            throw new Error(`Publisher exited before sending (${code})`);
+          }),
+          Bun.sleep(8_000).then(() => {
+            throw new Error("Publisher never sent the merge");
+          }),
+        ]);
+      } finally {
+        worker.kill("SIGKILL");
+        replyToHost.resolve();
+        await worker.exited;
+      }
+      expect(worker.signalCode).toBe("SIGKILL");
+      expect(writes).toMatchObject([{ sha: HEAD }]);
+      await page.reload();
+      await page
+        .getByText("Checking GitHub", { exact: true })
+        .waitFor({ timeout: 8_000 });
+      await host.restart();
+      confirmed = true;
+      await tick();
+      await tick();
+      await visible(() =>
+        page
+          .getByText(`GitHub confirmed ${MERGED.slice(0, 7)}.`, {
+            exact: false,
+          })
+          .isVisible(),
+      );
+      expect(writes).toHaveLength(1);
+      return;
+    }
     await merge.waitFor({ timeout: 8_000 });
     await merge.click();
     let dialog = page.getByRole("dialog");
@@ -285,11 +415,29 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     await tick();
     await visible(() =>
       page
-        .getByText(`GitHub confirmed ${MERGED.slice(0, 7)}.`, { exact: false })
+        .getByText(`GitHub confirmed ${MERGED.slice(0, 7)}.`, {
+          exact: false,
+        })
         .isVisible(),
     );
     expect(writes).toHaveLength(1);
+  } catch (error) {
+    throw new Error(
+      `${calls.join("\n")}\n${await page.locator("body").innerText()}`,
+      { cause: error },
+    );
   } finally {
     await browser.close();
   }
-}, 55_000);
+}
+
+test(
+  "Chromium confirms the shown comparison and waits for GitHub proof",
+  () => browserMerge(false),
+  55_000,
+);
+test(
+  "Chromium turns on a standing wish that survives Hub restart and host death",
+  () => browserMerge(true),
+  55_000,
+);

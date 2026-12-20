@@ -16,6 +16,11 @@ export interface StoredMergeWish {
   readonly baseSha: string;
   readonly evidenceRevision: number;
   readonly protectedPathsDigest?: string;
+  readonly initialDraft?: boolean;
+  readonly headBranch?: {
+    readonly name: string;
+    readonly repositoryId: string;
+  };
   readonly send?: {
     readonly reservation: string;
     readonly hostId: string;
@@ -90,6 +95,28 @@ export function endHeldWishes(
       writeMergeWish(db, {
         ...stored,
         wish: { ...stored.wish, stage: "ended", endReason },
+      });
+  }
+}
+
+/** A newly recorded publication decision ends switches already in force. */
+export function endWishesAtNewGate(db: Queries, workId: string, nowMs: number) {
+  const rows = db.all<{ body: string }>(sql`SELECT body FROM merge_wish
+    WHERE p='work' AND json_extract(body,'$.wish.mode')='when-ready'
+    AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+    AND json_extract(body,'$.wish.endsAtMs')>${nowMs}
+    AND EXISTS (SELECT 1 FROM json_each(body,'$.heldBy') WHERE value=${workId})`);
+  for (const row of rows) {
+    const stored = readMergeWishRow(row);
+    if (stored)
+      writeMergeWish(db, {
+        ...stored,
+        wish: {
+          ...stored.wish,
+          stage: "ended",
+          endReason: "human-gate",
+          settledAtMs: nowMs,
+        },
       });
   }
 }
