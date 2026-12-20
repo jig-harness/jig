@@ -30,6 +30,11 @@ export const isOidOrNull = (value: unknown): value is string | null =>
   value === null || isOid(value);
 export const isTextOrNull = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
+export const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+export const isPathList = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.every((item) => typeof item === "string" && item.length > 0);
 export const isProtection = (value: unknown): value is BranchProtection =>
   typeof value === "object" &&
   value !== null &&
@@ -77,10 +82,16 @@ async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
 function failure(error: unknown, what: string, unreadable: string): Refused {
   const detail = `${what} (${messageOf(error)})`;
   if (error instanceof RegistryDeniedError)
-    return new Refused(authorityUnverified(`registry-denied: ${detail}`));
+    return new Refused(authorityUnverified(`registry-denied: ${detail}`), {
+      cause: error,
+    });
   if (error instanceof TransientRegistryError)
-    return new Refused(authorityUnverified(`registry-unavailable: ${detail}`));
-  return new Refused(authorityUnverified(`${unreadable}: ${detail}`));
+    return new Refused(authorityUnverified(`registry-unavailable: ${detail}`), {
+      cause: error,
+    });
+  return new Refused(authorityUnverified(`${unreadable}: ${detail}`), {
+    cause: error,
+  });
 }
 
 /**

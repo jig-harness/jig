@@ -1,7 +1,8 @@
 // Scope: the source-binding service one entry point (hub, dispatcher or
 // harness) holds for one registry: verification, the three changes to a
-// record, and the publication check, each returning a refusal as a value,
-// and whether the registry holds a subject at all.
+// record, signed checkpoint creation (`checkpoint` / `checkpointKeys`), the
+// publication check (each returning a refusal as a value), and whether the
+// registry holds a subject at all.
 // It remembers only the last head it verified, to see a rewritten branch.
 import type { VerifiedBinding } from "./binding.ts";
 import {
@@ -13,6 +14,8 @@ import {
   type TransferInput,
   transfer,
 } from "./changes.ts";
+import type { CheckpointInput, VerifiedCheckpoint } from "./checkpoint.ts";
+import { applyCheckpoint } from "./checkpoint-writer.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import { Continuity } from "./history.ts";
 import { isCount } from "./mode-record.ts";
@@ -25,6 +28,7 @@ import {
 } from "./publication.ts";
 import { coverageProblem, type RegistryLocation } from "./registry-location.ts";
 import { type Refusal, refuse, settle } from "./refusals.ts";
+import type { CheckpointPublicKey } from "./signing.ts";
 import { idProblem, type SourceSubject, subjectProblem } from "./subjects.ts";
 import { type Registry, readSubject } from "./verify.ts";
 
@@ -44,6 +48,7 @@ export interface SourceBindings {
     subject: SourceSubject,
     input: RemovalInput,
   ): Promise<VerifiedBinding | Refusal>;
+  checkpoint(input: CheckpointInput): Promise<VerifiedCheckpoint | Refusal>;
   checkPublication(
     input: PublicationInput,
   ): Promise<PublicationAllowed | Refusal>;
@@ -133,18 +138,31 @@ async function checkPublication(
   return decidePublication(input, bindings, registry.nowMs());
 }
 
+function copyCheckpointKeys(
+  keys: readonly CheckpointPublicKey[] | undefined,
+): readonly CheckpointPublicKey[] {
+  if (keys === undefined) return [];
+  if (!Array.isArray(keys)) return keys;
+  return keys.map((key) =>
+    typeof key === "object" && key !== null ? { ...key } : key,
+  );
+}
+
 /** The service over one registry; `nowMs` is the only clock it reads. */
 export function createSourceBindings(options: {
   store: GitRefStore;
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs?: number;
+  /** Out-of-band trusted Ed25519 public keys authorized to sign registry checkpoints. */
+  checkpointKeys?: readonly CheckpointPublicKey[];
 }): SourceBindings {
   const registry: Registry = {
     store: options.store,
     location: options.location,
     nowMs: options.nowMs,
     deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
+    checkpointKeys: copyCheckpointKeys(options.checkpointKeys),
     continuity: new Continuity(),
   };
   return {
@@ -159,6 +177,7 @@ export function createSourceBindings(options: {
       settle(async () => moveBinding(registry, subject, input)),
     remove: (subject, input) =>
       settle(async () => removeBinding(registry, subject, input)),
+    checkpoint: (input) => settle(async () => applyCheckpoint(registry, input)),
     checkPublication: (input) =>
       settle(async () => checkPublication(registry, input)),
   };

@@ -7,6 +7,7 @@ import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BRANCH,
+  FORK,
   LOCATION,
   manualClock,
   REPO,
@@ -15,7 +16,13 @@ import {
   service,
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
 import { gitRefStoreContract } from "../../../core/source-bindings/__tests__/ref-store-contract.ts";
-import { RegistryOperationError } from "../../../core/source-bindings/git-ref-store.ts";
+import {
+  RegistryOperationError,
+  TransientRegistryError,
+} from "../../../core/source-bindings/git-ref-store.ts";
+import { isRefusal } from "../../../core/source-bindings/refusals.ts";
+import { createSourceBindings } from "../../../core/source-bindings/service.ts";
+import { generateCheckpointKeyPair } from "../../../core/source-bindings/signing.ts";
 import { LocalGitRefStore } from "../local-git-ref-store.ts";
 
 const created: string[] = [];
@@ -25,7 +32,7 @@ afterAll(() => {
 });
 
 /** Runs git with no inherited configuration and returns its trimmed output; throws when it fails. */
-function git(args: string[]): string {
+function git(args: string[], stdin?: string): string {
   const result = Bun.spawnSync(["git", ...args], {
     env: {
       PATH: process.env.PATH ?? "",
@@ -36,6 +43,7 @@ function git(args: string[]): string {
       GIT_COMMITTER_NAME: "Registry owner",
       GIT_COMMITTER_EMAIL: "owner@example.invalid",
     },
+    stdin: stdin === undefined ? undefined : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -137,5 +145,320 @@ describe("local Git registry", () => {
       new LocalGitRefStore(dir).readRef(BRANCH),
     ).rejects.toBeInstanceOf(RegistryOperationError);
     expect(await new LocalGitRefStore(dir).readRef("missing")).toBeNull();
+  });
+
+  test("listFiles and isAncestor enforce first-parent linear history and reject invalid OIDs", async () => {
+    const dir = await startedRegistry();
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const child = await store.writeCommit({
+      parent: root,
+      files: { "repos/1001.json": "{}\n" },
+      message: "child",
+      timeMs: START_MS + 1_000,
+    });
+    const grandchild = await store.writeCommit({
+      parent: child,
+      files: { "repos/2002.json": "{}\n" },
+      message: "grandchild",
+      timeMs: START_MS + 2_000,
+    });
+    expect(await store.listFiles(grandchild)).toEqual([
+      "README.md",
+      "repos/1001.json",
+      "repos/2002.json",
+    ]);
+    expect(await store.isAncestor(root, root)).toBe(true);
+    expect(await store.isAncestor(root, grandchild)).toBe(true);
+    expect(await store.isAncestor(grandchild, root)).toBe(false);
+    // An absent/pruned OID is not an ancestor (false, not an error).
+    expect(await store.isAncestor("0".repeat(40), grandchild)).toBe(false);
+
+    // A merge commit whose second parent is `side` is NOT a valid first-parent ancestor.
+    const side = await store.writeCommit({
+      parent: root,
+      files: { "repos/side.json": "{}\n" },
+      message: "side",
+      timeMs: START_MS + 1_500,
+    });
+    const merge = git([
+      "--git-dir",
+      dir,
+      "commit-tree",
+      `${child}^{tree}`,
+      "-p",
+      child,
+      "-p",
+      side,
+      "-m",
+      "merge",
+    ]);
+    expect(await store.isAncestor(side, merge)).toBe(false);
+    expect(await store.isAncestor(child, merge)).toBe(false);
+
+    // Flag or revision-syntax inputs are rejected before git runs.
+    await expect(store.listFiles("--all")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.isAncestor("HEAD~1", grandchild)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readCommit("--all")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readCommit("HEAD~1")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readFile("--all", "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.readFile("HEAD~1", "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    // A tree OID is not a commit and must be rejected by readFile and listFiles.
+    const treeOid = git([
+      "--git-dir",
+      dir,
+      "rev-parse",
+      `${grandchild}^{tree}`,
+    ]);
+    await expect(store.readFile(treeOid, "README.md")).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(store.listFiles(treeOid)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(
+      store.writeCommit({
+        parent: "--all",
+        files: { "README.md": "x\n" },
+        message: "bad parent",
+        timeMs: START_MS,
+      }),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
+    await expect(store.updateRef(BRANCH, "--all", root)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+    await expect(
+      store.updateRef(BRANCH, grandchild, "HEAD~1"),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
+  });
+
+  test("listFiles rejects symlinks at root subject paths and under repos/", async () => {
+    const dir = await startedRegistry();
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const targetBlob = git(
+      ["--git-dir", dir, "hash-object", "-w", "--stdin"],
+      "../README.md",
+    );
+
+    const commitTree = (entries: string): string => {
+      const tree = git(["--git-dir", dir, "mktree"], entries);
+      return git([
+        "--git-dir",
+        dir,
+        "commit-tree",
+        tree,
+        "-p",
+        root,
+        "-m",
+        "symlink tree",
+      ]);
+    };
+
+    // Symlink at exact path `repos`.
+    const rootSymlinkCommit = commitTree(`120000 blob ${targetBlob}\trepos\n`);
+    await expect(store.listFiles(rootSymlinkCommit)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+
+    // Symlink inside `repos/` directory at `repos/1001.json`.
+    const reposSubtree = git(
+      ["--git-dir", dir, "mktree"],
+      `120000 blob ${targetBlob}\t1001.json\n`,
+    );
+    const nestedSymlinkCommit = commitTree(
+      `040000 tree ${reposSubtree}\trepos\n`,
+    );
+    await expect(store.listFiles(nestedSymlinkCommit)).rejects.toBeInstanceOf(
+      RegistryOperationError,
+    );
+  });
+
+  test("isAncestor traverses linear chains accurately even with skewed commit timestamps", async () => {
+    const dir = await startedRegistry();
+    const store = new LocalGitRefStore(dir);
+    const root = (await store.readRef(BRANCH)) as string;
+    const mid = await store.writeCommit({
+      parent: root,
+      files: { "repos/1001.json": "{}\n" },
+      message: "skewed back",
+      timeMs: START_MS - 500_000,
+    });
+    const tip = await store.writeCommit({
+      parent: mid,
+      files: { "repos/2002.json": "{}\n" },
+      message: "older than its emitted parent mid",
+      timeMs: START_MS - 1_000_000,
+    });
+    const tip2 = await store.writeCommit({
+      parent: tip,
+      files: { "repos/3003.json": "{}\n" },
+      message: "newer than tip but older than mid",
+      timeMs: START_MS - 750_000,
+    });
+    expect(await store.isAncestor(root, tip2)).toBe(true);
+    expect(await store.isAncestor(mid, tip2)).toBe(true);
+    expect(await store.isAncestor(tip, tip2)).toBe(true);
+    expect(await store.isAncestor(tip2, root)).toBe(false);
+  });
+
+  test("ancestry over a history of 50,000 commits is proven well within a verification's deadline", async () => {
+    const dir = await startedRegistry();
+    const commits = Array.from(
+      { length: 50_000 },
+      (_, i) =>
+        `commit refs/heads/long\ncommitter a <a@example.invalid> ${1_700_000_000 + i} +0000\ndata 0\n`,
+    );
+    git(["--git-dir", dir, "fast-import", "--quiet"], commits.join(""));
+    const oid = (revision: string) =>
+      git(["--git-dir", dir, "rev-parse", revision]);
+    const [root, tip] = [oid("long~49999"), oid("long")];
+    const store = new LocalGitRefStore(dir);
+    const started = performance.now();
+    expect(await store.isAncestor(root, tip)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test("a git command that never ends is stopped and fails as an outage", async () => {
+    const dir = await startedRegistry();
+    rmSync(join(dir, "config"));
+    // Git reads its configuration first, and nobody ever writes to this one.
+    const made = Bun.spawnSync(["mkfifo", join(dir, "config")]);
+    if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+    await expect(
+      new LocalGitRefStore(dir, { timeoutMs: 50 }).readRef(BRANCH),
+    ).rejects.toBeInstanceOf(TransientRegistryError);
+  });
+
+  test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {
+    const dir = await startedRegistry();
+    const store = new LocalGitRefStore(dir);
+    const clock = manualClock(START_MS);
+    const trusted = await generateCheckpointKeyPair("owner-k1");
+    const bindings = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
+    const earlyReader = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
+
+    expect(
+      await bindings.activate(REPO, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+    // Separate reader remembers the head strictly before cp1.atCommit so later verify exercises LocalGitRefStore.isAncestor.
+    expect(await earlyReader.verify(REPO)).toMatchObject({ mode: "managed" });
+    expect(
+      await bindings.activate(FORK, {
+        instanceId: "hub-a",
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ mode: "managed", authorityGeneration: 1 });
+    const cp1Target = (await store.readRef(BRANCH)) as string;
+
+    clock.advance(5_000);
+    const cp1 = await bindings.checkpoint({ signer: trusted.signer });
+    expect(cp1).toMatchObject({
+      sequence: 1,
+      atCommit: cp1Target,
+      commitHeight: 3,
+      subjectCount: 2,
+      keyId: "owner-k1",
+    });
+
+    // Mutate after cp1 and write cp2 so sequence >= 2 progression and cross-checkpoint ancestry both run on bare Git.
+    clock.advance(5_000);
+    expect(
+      await bindings.transfer(REPO, {
+        fromInstanceId: "hub-a",
+        toInstanceId: "hub-b",
+        expectedGeneration: 1,
+        drained: true,
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-b",
+      authorityGeneration: 2,
+    });
+    clock.advance(5_000);
+    const cp2 = await bindings.checkpoint({ signer: trusted.signer });
+    expect(cp2).toMatchObject({
+      sequence: 2,
+      commitHeight: 5,
+      subjectCount: 2,
+      keyId: "owner-k1",
+    });
+
+    // earlyReader remembered the pre-cp1 head and must prove ancestry via LocalGitRefStore.isAncestor across cp1 and cp2.
+    expect(await earlyReader.verify(REPO)).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-b",
+      authorityGeneration: 2,
+    });
+
+    // A fresh reader without the trusted key refuses the checkpointed registry.
+    expect(await service(store, clock).verify(REPO)).toMatchObject(
+      refused("checkpoint-untrusted"),
+    );
+
+    // A forged/untrusted-key checkpoint appended to the bare branch is refused by a reader trusting only trusted.publicKey.
+    const rogue = await generateCheckpointKeyPair("rogue-k1");
+    const rogueWriter = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey, rogue.publicKey],
+    });
+    clock.advance(5_000);
+    expect(
+      isRefusal(await rogueWriter.checkpoint({ signer: rogue.signer })),
+    ).toBe(false);
+    expect(await bindings.verify(REPO)).toMatchObject(
+      refused("checkpoint-untrusted"),
+    );
+
+    // Force-rewriting the bare ref to an alternate checkpointed fork is caught by the reader that remembered the prior head.
+    const root = git(["--git-dir", dir, "rev-list", "--max-parents=0", BRANCH]);
+    const cleanAlt = await store.writeCommit({
+      parent: root,
+      files: { "README.md": "Source bindings.\n" },
+      message: "clean alt",
+      timeMs: START_MS + 25_000,
+    });
+    git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, cleanAlt]);
+    const altBuilder = createSourceBindings({
+      store,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      checkpointKeys: [trusted.publicKey],
+    });
+    clock.advance(5_000);
+    expect(
+      isRefusal(await altBuilder.checkpoint({ signer: trusted.signer })),
+    ).toBe(false);
+    expect(await bindings.verify(REPO)).toMatchObject(
+      refused("history-rewritten"),
+    );
   });
 });

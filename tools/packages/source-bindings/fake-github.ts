@@ -7,6 +7,7 @@
 import { isRecord } from "../../../plugin/shared/guards.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
+  blobOid,
   type FakeCommit,
   type FakeFile,
   type FakeRepository,
@@ -95,7 +96,7 @@ const SCHEMA: Schema = {
   CommitConnection: { totalCount: scalar, nodes: { type: "Commit" } },
   CommitHistoryConnection: { totalCount: scalar, nodes: { type: "Commit" } },
   Tree: { oid: scalar, entries: { type: "TreeEntry" } },
-  TreeEntry: { name: scalar, type: scalar },
+  TreeEntry: { name: scalar, type: scalar, mode: scalar },
   Blob: {
     oid: scalar,
     text: scalar,
@@ -120,6 +121,7 @@ function blobSource(file: FakeFile): Source {
   const text = file.binary === true ? null : file.text;
   return {
     __typename: "Blob",
+    oid: blobOid(file),
     text,
     isBinary: file.binary === true,
     isTruncated: file.truncated === true,
@@ -178,9 +180,11 @@ function treeSource(
     if (!name.startsWith(prefix)) continue;
     const [entry = "", ...below] = name.slice(prefix.length).split("/");
     const kind = file.submodule === true ? "commit" : "blob";
+    const isTree = below.length > 0;
     entries.set(entry, {
       name: entry,
-      type: below.length > 0 ? "tree" : kind,
+      type: isTree ? "tree" : kind,
+      mode: Number.parseInt(isTree ? "40000" : file.mode, 8),
     });
   }
   return {
@@ -188,6 +192,16 @@ function treeSource(
     oid: NO_OBJECT,
     entries: [...entries.values()],
   };
+}
+
+/** The commit `<commit>~<count>` names: that many first parents back. */
+function ancestorAt(repository: FakeRepository, expression: string): unknown {
+  const match = /^([0-9a-f]{40})~(\d+)$/.exec(expression);
+  if (match === null) return undefined;
+  let commit = repository.commit(match[1] as string);
+  for (let left = Number(match[2]); left > 0 && commit; left -= 1)
+    commit = repository.commit(commit.parents[0] ?? "");
+  return commit === undefined ? null : commitSource(repository, commit);
 }
 
 /** What `<commit>:<path>` names: a file, a directory, or nothing. GitHub has no object for a submodule, so it answers as for nothing. */
@@ -224,10 +238,16 @@ function repositorySource(repository: FakeRepository): Source {
       return { name: qualifiedName, target: commitSource(repository, commit) };
     },
     object: ({ oid, expression }: Args) => {
-      if (typeof expression === "string")
-        return objectAt(repository, expression);
+      if (typeof expression === "string") {
+        const ancestor = ancestorAt(repository, expression);
+        return ancestor === undefined
+          ? objectAt(repository, expression)
+          : ancestor;
+      }
       const commit = repository.commit(String(oid));
-      return commit === undefined ? null : commitSource(repository, commit);
+      if (commit !== undefined) return commitSource(repository, commit);
+      const file = repository.blob(String(oid));
+      return file === undefined ? null : blobSource(file);
     },
   };
 }
