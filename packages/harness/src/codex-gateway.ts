@@ -14,9 +14,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as encrypted } from "node:https";
-import type { Socket } from "node:net";
 import type { Environment } from "./agent-env.ts";
-import { type CodexAccess, resetText } from "./codex-sign-in.ts";
+import { type CodexAccess, resetAt, resetText } from "./codex-sign-in.ts";
 import {
   errorName,
   limitReached,
@@ -40,57 +39,49 @@ const MOST_CLIENTS = 64;
 /** The most of a refusal's body that is read to find the reason. */
 const REFUSAL_BYTES = 64 * 1024;
 
-/** Named by the agent, and the harness's alone to say or to leave out. */
-const NOT_PASSED_ON = [
-  "accept-encoding",
-  "authorization",
-  "chatgpt-account-id",
-  "connection",
-  "cookie",
-  "host",
-  "keep-alive",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-];
+/** The headers Codex describes its request with. Any other is the harness's to say, or nobody's. */
+const PASSED_ON =
+  /^(?:accept|content-(?:encoding|length|type)|originator|session-id|thread-id|user-agent|x-client-request-id|x-(?:openai-internal-)?codex-[a-z-]+)$/;
 /** What the service sets for the person's own browser or connection. */
 const NOT_PASSED_BACK = ["connection", "keep-alive", "set-cookie"];
 
-const without = (
+const only = (
   headers: IncomingHttpHeaders,
-  names: readonly string[],
+  isKept: (name: string) => boolean,
 ): IncomingHttpHeaders =>
-  Object.fromEntries(
-    Object.entries(headers).filter(([name]) => !names.includes(name)),
-  );
+  Object.fromEntries(Object.entries(headers).filter(([name]) => isKept(name)));
 
 /** The address of the model: encrypted, or on this machine. */
 export function codexUrlOf(env: Environment): Outcome<URL> {
   const written = env[CODEX_URL] || CHATGPT;
   const url = URL.canParse(written) ? new URL(written) : undefined;
   const isHere = url?.protocol === "http:" && url.hostname === "127.0.0.1";
-  return url?.protocol === "https:" || (url !== undefined && isHere)
-    ? ok(url)
-    : refuse("dependency-unavailable", `${CODEX_URL} is not an https address`);
+  if (url === undefined || (url.protocol !== "https:" && !isHere))
+    return refuse(
+      "dependency-unavailable",
+      `${CODEX_URL} is not an https address`,
+    );
+  // Set on the address itself: a path that looks like a host stays a path.
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}${ANSWERS}`;
+  return ok(url);
 }
 
-const numberIn = (from: Fields, name: string): number | undefined => {
-  const value = Number(from[name] ?? Number.NaN);
-  return Number.isFinite(value) ? value : undefined;
-};
+const numberOf = (value: unknown): number | undefined =>
+  typeof value === "number" ? value : undefined;
 
 /** When the limit that `headers` and `error` speak of starts again. */
 function resetsAt(
   headers: IncomingHttpHeaders,
   error: Fields,
 ): number | undefined {
-  const at = numberIn(error, "resets_at");
-  if (at !== undefined) return at * 1_000;
-  const after =
-    numberIn(error, "resets_in_seconds") ?? numberIn(headers, "retry-after");
-  return after === undefined ? undefined : now() + after * 1_000;
+  const after = headers["retry-after"] ?? "";
+  const left =
+    numberOf(error.resets_in_seconds) ??
+    (/^\d+$/.test(after) ? Number(after) : undefined);
+  return (
+    resetAt(numberOf(error.resets_at)) ??
+    resetAt(left === undefined ? undefined : now() / 1_000 + left)
+  );
 }
 
 /** What the service's refusal of the account means for the order, or undefined for any other answer. */
@@ -128,17 +119,14 @@ function pass(
   access: CodexAccess,
   heard: (refusal: Refusal | undefined) => void,
 ): void {
-  const ask = (to.protocol === "https:" ? encrypted : plain)(
-    new URL(`${to.pathname.replace(/\/$/, "")}${ANSWERS}`, to),
-    {
-      method: "POST",
-      headers: {
-        ...without(client.headers, NOT_PASSED_ON),
-        authorization: `Bearer ${access.token}`,
-        "chatgpt-account-id": access.account,
-      },
+  const ask = (to.protocol === "https:" ? encrypted : plain)(to, {
+    method: "POST",
+    headers: {
+      ...only(client.headers, (name) => PASSED_ON.test(name)),
+      authorization: `Bearer ${access.token}`,
+      "chatgpt-account-id": access.account,
     },
-  );
+  });
   const giveUp = (): void => {
     ask.destroy();
     if (reply.headersSent) reply.destroy();
@@ -153,10 +141,10 @@ function pass(
     answer.once("error", giveUp);
     reply.writeHead(
       answer.statusCode ?? 502,
-      without(answer.headers, NOT_PASSED_BACK),
+      only(answer.headers, (name) => !NOT_PASSED_BACK.includes(name)),
     );
     if (answer.statusCode === 200) heard(undefined);
-    else {
+    else if (answer.statusCode === 401 || answer.statusCode === 429) {
       let body = "";
       answer.setEncoding("utf8").on("data", (chunk: string) => {
         if (body.length < REFUSAL_BYTES) body += chunk;
@@ -175,15 +163,24 @@ export async function openCodexGateway(
   access: CodexAccess,
 ): Promise<Outcome<CodexGateway>> {
   let last: Refusal | undefined;
+  let asked = 0;
+  let heard = 0;
+  // Answers may come out of order: the request that was asked last counts.
+  const noteFor = (turn: number) => (refusal: Refusal | undefined) => {
+    if (turn < heard) return;
+    heard = turn;
+    last = refusal;
+  };
   const server = createServer((client, reply) => {
-    if (client.method === "POST" && client.url === ANSWERS)
-      pass(client, reply, to, access, (refusal) => {
-        last = refusal;
-      });
-    else reply.writeHead(403).end();
+    if (client.method !== "POST" || client.url !== ANSWERS) {
+      reply.writeHead(403).end();
+      return;
+    }
+    asked += 1;
+    pass(client, reply, to, access, noteFor(asked));
   });
   // Nothing is tunnelled: no address is reached but by the request above.
-  server.on("connect", (_request, socket: Socket) => {
+  server.on("connect", (_request, socket) => {
     socket.on("error", () => socket.destroy());
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
   });

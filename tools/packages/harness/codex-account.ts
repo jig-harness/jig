@@ -23,7 +23,9 @@ const accessToken = (lastsMs: number): string =>
   [
     encoded({ alg: "none" }),
     encoded({
-      exp: Math.floor((Date.now() + lastsMs) / 1_000),
+      exp: Math.floor(
+        (Temporal.Now.instant().epochMilliseconds + lastsMs) / 1_000,
+      ),
       jti: crypto.randomUUID(),
     }),
     "access-token-of-the-suite",

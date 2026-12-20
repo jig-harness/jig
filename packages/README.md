@@ -112,7 +112,7 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
-| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and always exits 0. Only `codex` can be asked. |
+| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. Only `codex` can be asked. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
@@ -443,8 +443,9 @@ serves only once. So the agent never gets it:
 - **Renewed outside the isolation, one at a time.** Before an agent starts,
   the harness has Codex itself renew a sign-in with less than a day left, or
   one that would not last until the order's deadline. It holds a lock on the
-  directory while it does, so any number of harness sessions can share one
-  sign-in. A running agent never renews.
+  directory while it does, so several harness sessions can share one sign-in.
+  One that waits longer than 12 seconds for its turn refuses the order. A
+  running agent never renews.
 - **Added on the way out.** The agent's Codex asks an address inside the
   isolation, without a sign-in. The harness passes on one kind of request, the
   one that has the model answer (`POST /responses`), and adds the sign-in
@@ -455,8 +456,9 @@ serves only once. So the agent never gets it:
 
 **A reached limit.** It is an answer of its own and not a failed attempt. The
 session ends with `worker.refused`, and the reason names the time the limit
-resets. `meta.retryMs` gives the same time, counted from `meta.serverTimeMs`;
-it is `null` when the service named no time.
+resets when the service named one; Claude Code's result names none.
+`meta.retryMs` gives the same time, counted from `meta.serverTimeMs`: at most a
+day, and `null` for no time.
 
 | Code | What happened |
 | --- | --- |
@@ -467,7 +469,7 @@ it is `null` when the service named no time.
 
 Only the usage the subscription includes counts before an agent starts: an
 account that holds bought credits is refused all the same once that usage is
-spent. An agent that passes the limit while it runs may still use such credits.
+spent, and so is one that does not say how much is used. An agent that passes the limit while it runs may still use such credits.
 
 An agent on a tool that the harness does not isolate gets a short list of
 variables: the paths and locale a program needs, a proxy, and the model

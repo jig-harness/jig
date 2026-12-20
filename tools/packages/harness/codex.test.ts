@@ -12,7 +12,10 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { openCodexGateway } from "../../../packages/harness/src/codex-gateway.ts";
+import {
+  codexUrlOf,
+  openCodexGateway,
+} from "../../../packages/harness/src/codex-gateway.ts";
 import { lookAtCodex } from "../../../packages/harness/src/codex-sign-in.ts";
 import { RENEWAL, renewals, writeSignIn } from "./codex-account.ts";
 import { skipsIsolation } from "./isolated-host.ts";
@@ -189,6 +192,18 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       "there is no Codex sign-in",
     ],
     [
+      "the sign-in is a link to another one",
+      (dir) => {
+        mkdirSync(dir, { mode: 0o700 });
+        symlinkSync(
+          join(codexHome(suite), "auth.json"),
+          join(dir, "auth.json"),
+        );
+        return dir;
+      },
+      "not a file of its own",
+    ],
+    [
       "it is the person's own",
       (dir) => {
         mkdirSync(dir, { mode: 0o700 });
@@ -262,6 +277,35 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     expect(resetOf(answer)).toBe(resetsAtMs);
     expectSpawnExit(ran, 1, "a limit reached before the start");
     expect(agentLog(suite)).toEqual([]);
+  });
+
+  test("is not started when the account does not say whether a limit is reached", async () => {
+    const dir = signedInAs("silent", { limits: {} });
+    plan();
+    const { answer } = await order("silent", { CODEX_HOME: dir });
+    expect(answer?.payload).toMatchObject({ code: "dependency-unavailable" });
+    expect(answer?.payload.reason).toContain("included usage");
+    expect(agentLog(suite)).toEqual([]);
+  });
+
+  test("names a limit that ends in days, and one whose end makes no sense", async () => {
+    const inDays = inAnHour() + 6 * 24 * HOUR_MS;
+    for (const [name, resetsAtMs, retryMs, reason] of [
+      [
+        "days",
+        inDays,
+        24 * HOUR_MS,
+        new Date(inDays).toISOString().slice(0, 19),
+      ],
+      ["never", 1e300, null, "it named no time"],
+    ] as const) {
+      const dir = signedInAs(name, { limits: spent(resetsAtMs) });
+      plan();
+      const { answer } = await order(name, { CODEX_HOME: dir });
+      expect(answer?.payload).toMatchObject({ code: "rate-limited" });
+      expect(answer?.payload.reason).toContain(reason);
+      expect(answer?.meta).toMatchObject({ retryMs });
+    }
   });
 
   test.each([
@@ -342,11 +386,15 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
   test("has a way to its model and to nothing else", async () => {
     const socket = join(suite.scratch, "way.sock");
     const access = { token: "t", account: "a" };
-    const url = new URL(suite.model.codexUrl);
-    const way = await openCodexGateway(socket, url, access);
+    const url = codexUrlOf({ JIG_CODEX_URL: suite.model.codexUrl });
+    if (!url.ok) throw new Error(url.reason);
+    const way = await openCodexGateway(socket, url.value, access);
     if (!way.ok) throw new Error(way.reason);
     const ask = (path: string, method: string) =>
-      fetch(`http://model${path}`, { method, unix: socket });
+      fetch(`http://model${path}`, {
+        ...{ method, unix: socket },
+        headers: { "session-id": "s", "x-forwarded-host": "elsewhere" },
+      });
     try {
       suite.model.asked.length = 0;
       for (const [path, method] of [
@@ -360,9 +408,24 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       expect(suite.model.asked).toEqual([]);
       expect((await ask("/responses", "POST")).status).toBe(200);
       expect(suite.model.asked).toHaveLength(1);
+      expect(suite.model.asked[0]).toMatchObject({ "session-id": "s" });
+      expect(suite.model.asked[0]).not.toHaveProperty("x-forwarded-host");
       expect(existsSync(socket)).toBe(true);
     } finally {
       way.value.close();
     }
+  });
+
+  test.each([
+    [undefined, "https://chatgpt.com/backend-api/codex/responses"],
+    [
+      "https://model.example//evil.example/",
+      "https://model.example//evil.example/responses",
+    ],
+    ["http://127.0.0.1:9", "http://127.0.0.1:9/responses"],
+    ["http://model.example", undefined],
+  ])("asks the model at %p as %p", (written, asked) => {
+    const url = codexUrlOf({ JIG_CODEX_URL: written });
+    expect(url.ok ? url.value.href : undefined).toBe(asked);
   });
 });

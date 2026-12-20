@@ -115,6 +115,9 @@ function launch(
   return agent;
 }
 
+/** The longest wait a reply can name; the reason names the time itself. */
+const LONGEST_RETRY_MS = 24 * 3_600_000;
+
 /** A reached limit, as a reply carries it: how long until it starts again, from when it was written. */
 function limitMeta({ resetsAtMs }: NonNullable<Refusal["limit"]>) {
   const serverTimeMs = now();
@@ -122,7 +125,9 @@ function limitMeta({ resetsAtMs }: NonNullable<Refusal["limit"]>) {
     serverTimeMs,
     traceId: newId().replaceAll("-", ""),
     retryMs:
-      resetsAtMs === undefined ? null : Math.max(0, resetsAtMs - serverTimeMs),
+      resetsAtMs === undefined
+        ? null
+        : Math.min(Math.max(0, resetsAtMs - serverTimeMs), LONGEST_RETRY_MS),
   };
 }
 
@@ -353,7 +358,8 @@ async function runGuarded(
           attempt.directory,
           order.payload.execution.deadlineAtMs,
         );
-  if (!isolation.ok) return isolation;
+  // A stop that came while the isolation was made is the reason that counts.
+  if (!isolation.ok) return checkpoint() ?? isolation;
   try {
     return await runVerified(
       order,

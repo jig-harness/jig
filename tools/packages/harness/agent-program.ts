@@ -85,7 +85,7 @@ async function askAsCodex(path: string, body: string): Promise<string> {
   const [, base = ""] = /base_url="([^"]+)"/.exec(told) ?? [];
   const answer = await fetch(`${base}/responses`, {
     method: "POST",
-    headers: { "x-suite": path, authorization: "Bearer the-agents-own" },
+    headers: { "x-codex-suite": path, authorization: "Bearer the-agents-own" },
     body,
   });
   return answer.text();

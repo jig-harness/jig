@@ -5,7 +5,14 @@
 // at this directory holds a lock. Codex itself renews and writes; this module
 // asks it to, and reads only what a request to the model needs.
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  constants,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Environment } from "./agent-env.ts";
@@ -67,19 +74,11 @@ function directoryProblem(dir: string, env: Environment): string | undefined {
     if (uid !== process.getuid?.() || (mode & 0o077) !== 0)
       return `${CODEX_HOME} names a directory that others than its owner can open`;
     const persons = join(env.HOME || homedir(), ".codex");
-    if (realpathSync(dir) === realOf(persons))
+    if (existsSync(persons) && realpathSync(dir) === realpathSync(persons))
       return `${CODEX_HOME} names the person's own Codex directory, whose sign-in their sessions renew; sign in to one of the hub's own`;
     return undefined;
   } catch (error) {
     return `${CODEX_HOME} cannot be read (${errorName(error)})`;
-  }
-}
-
-function realOf(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
   }
 }
 
@@ -91,7 +90,13 @@ interface Held extends CodexAccess {
 function heldIn(dir: string): Held | string {
   let body: string;
   try {
-    body = readFileSync(join(dir, "auth.json"), "utf8");
+    const path = join(dir, "auth.json");
+    const { uid, mode, nlink } = lstatSync(path);
+    const isFile = (mode & constants.S_IFMT) === constants.S_IFREG;
+    // A link would lead to a sign-in that others renew without this lock.
+    if (!isFile || nlink !== 1 || uid !== process.getuid?.() || mode & 0o077)
+      return "the Codex sign-in is not a file of its own that only this user can open";
+    body = readFileSync(path, "utf8");
   } catch (error) {
     return `there is no Codex sign-in in the directory ${CODEX_HOME} names (${errorName(error)})`;
   }
@@ -123,7 +128,9 @@ function reached(limits: Fields): Pick<
   const spent = ["primary", "secondary"]
     .map((name) => inside(snapshot[name], name))
     .filter((window) => (numberOf(window.usedPercent) ?? 0) >= 100);
-  const resets = spent.flatMap(({ resetsAt }) => numberOf(resetsAt) ?? []);
+  const resets = spent.flatMap(
+    ({ resetsAt }) => resetAt(numberOf(resetsAt)) ?? [],
+  );
   // Bought credits would carry on past the included usage, and nobody agreed
   // to spend them here: only the included usage counts.
   const isReached =
@@ -132,8 +139,16 @@ function reached(limits: Fields): Pick<
       : textOf(snapshot.rateLimitReachedType) !== undefined || spent.length > 0;
   return {
     isReached,
-    resetsAtMs: resets.length === 0 ? undefined : Math.max(...resets) * 1_000,
+    resetsAtMs: resets.length === 0 ? undefined : Math.max(...resets),
   };
+}
+
+/** No limit lasts longer, so a time further off is no time. */
+const LONGEST_LIMIT_MS = 400 * 24 * 3_600_000;
+/** The time that a service names in seconds, in milliseconds; undefined when it cannot be one. */
+export function resetAt(seconds: number | undefined): number | undefined {
+  const ms = Math.round((seconds ?? Number.NaN) * 1_000);
+  return Math.abs(ms - now()) < LONGEST_LIMIT_MS ? ms : undefined;
 }
 
 const instantText = (ms: number): string =>
@@ -263,7 +278,16 @@ async function looked(
   const answer = await server.ask("account/rateLimits/read", {
     excludeResetCreditDetails: true,
   });
-  const { isReached, resetsAtMs } = reached(inside(answer?.result, "limits"));
+  const limits = inside(answer?.result, "limits");
+  // Bought credits could be spent unseen, so no answer is not taken for a yes.
+  if (
+    typeof limits.ordinaryUsageAllowed !== "boolean" &&
+    !fields(limits.rateLimits, "limits").ok
+  )
+    return unknown(
+      "Codex could not say whether the account's included usage is spent",
+    );
+  const { isReached, resetsAtMs } = reached(limits);
   if (isReached)
     return {
       state: "rate-limited",
@@ -276,8 +300,8 @@ async function looked(
 
 /**
  * Looks at the hub's own Codex sign-in, and renews it when it would not last
- * until `neededUntilMs`. It starts no agent and spends no tokens. Limits that
- * cannot be read stop nothing: the model says the same once it is asked.
+ * until the order's deadline. It starts no agent and spends no tokens. It is
+ * not broken off early, since a renewal cut short loses the sign-in.
  */
 export async function lookAtCodex(
   program: string,
@@ -297,7 +321,7 @@ export async function lookAtCodex(
   try {
     return await within(
       LOOK_MS,
-      looked(server, dir, deadlineAtMs + SPARE_MS),
+      looked(server, dir, Math.max(now(), deadlineAtMs) + SPARE_MS),
       unknown("Codex did not answer in time about its sign-in"),
     );
   } finally {

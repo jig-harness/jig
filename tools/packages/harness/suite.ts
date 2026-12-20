@@ -99,7 +99,7 @@ function startModel() {
       const { pathname } = new URL(request.url);
       const fromCodex = pathname === "/codex/responses";
       if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
-      const what = fromCodex ? request.headers.get("x-suite") : pathname;
+      const what = fromCodex ? request.headers.get("x-codex-suite") : pathname;
       if (what === "/log") model.log.push(JSON.parse(body));
       if (what === "/answer")
         return Response.json(model.answer.body, {
