@@ -354,6 +354,15 @@ describe("the branch the work merges into", () => {
     expect(silent.failure.code).toBe("base-unreadable");
   });
 
+  it("refuses as a known base's failure when a base is named and the clone names no default branch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-repo-command-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    const out = await read(dir, { DRIVE_PR_BASE_BRANCH: "next" });
+    expect(out.failure.code).toBe("base-unreadable");
+    expect((await read(dir)).failure.code).toBe("unreadable");
+  });
+
   it("fails for a base that is not a branch name", async () => {
     const dir = clone("do_item:\n  preflight_command: check-main\n");
     const out = await read(dir, { RUNNER_BASE: "../x" });

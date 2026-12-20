@@ -295,21 +295,27 @@ async function policyBranchConfig(
     reviewed,
   }: MergeTarget & { fresh?: boolean } = {},
 ): Promise<Outcome<PolicyConfig, PolicyFailure>> {
-  const remote = remoteOf(root);
-  if (!remote.ok) return remote;
-  const ref = await defaultBranchRef(root, remote.value);
-  if (ref === null) return noDefaultBranch(remote.value);
-  const defaultName = ref.slice(remote.value.length + 1);
   const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
   if (named !== undefined && !isBranchName(named))
     return failed(
       "base-unreadable",
       `the base branch ${oneLine(JSON.stringify(named), 80)} is not a branch name`,
     );
+  // With a base named, nothing that keeps it from being read counts as a
+  // clone with no default branch.
+  const known = (
+    failure: Outcome<never, "unreadable">,
+  ): Outcome<never, PolicyFailure> =>
+    named === undefined ? failure : ofBase(failure);
+  const remote = remoteOf(root);
+  if (!remote.ok) return known(remote);
+  const ref = await defaultBranchRef(root, remote.value);
+  if (ref === null) return known(noDefaultBranch(remote.value));
+  const defaultName = ref.slice(remote.value.length + 1);
   // The default branch's own read: its policy, or the routing to a base.
   const atDefault = async () => {
     const read = await branchConfig(root, remote.value, ref, fresh);
-    return read.ok ? ok({ ...read.value, fromBase: false }) : read;
+    return read.ok ? ok({ ...read.value, fromBase: false }) : known(read);
   };
   // A base's read, where the forge reviews it; the default branch's otherwise.
   const atBase = async (
