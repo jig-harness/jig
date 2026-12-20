@@ -32,14 +32,17 @@ export function hostMessage(
   return signedRequest(hostKey, path, JSON.stringify(document), context);
 }
 
-export function result(reply: WireReply) {
-  return JSON.parse(reply.bytes.toString("utf8")) as {
-    kind: string;
-    v: number;
-    replyTo?: string;
-    meta?: { retryMs?: number; traceId?: string };
-    payload: { code?: string; [name: string]: unknown };
-  };
+interface WireResult {
+  kind: string;
+  v: number;
+  replyTo?: string;
+  meta?: { retryMs?: number; traceId?: string };
+  payload: { code?: string; [name: string]: unknown };
+}
+
+export function result(reply: WireReply): WireResult {
+  const parsed: unknown = JSON.parse(reply.bytes.toString("utf8"));
+  return parsed as WireResult;
 }
 
 export function refusal(reply: WireReply, status: number, code: string): void {
