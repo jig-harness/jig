@@ -1,0 +1,205 @@
+// Scope: the bar at the top of every page: the tabs with what waits behind
+// them, the connection, and the controls that are not a page of work.
+import { choice, h, link } from "./dom.ts";
+import { icon, type IconName, logo } from "./icons.ts";
+import type { LiveState } from "./live-viewer.ts";
+import { relayHref, type Section } from "./routes.ts";
+
+const tabs = [
+  ["work", "Work"],
+  ["merge", "Merge"],
+  ["inbox", "Inbox"],
+  ["health", "Health"],
+] as const satisfies readonly (readonly [Section & IconName, string])[];
+type Tab = (typeof tabs)[number][0];
+
+const phaseText: Record<LiveState["phase"], string> = {
+  connecting: "Connecting",
+  "catching-up": "Syncing",
+  live: "Live",
+  busy: "Hub busy",
+  offline: "Offline",
+  unavailable: "Access unavailable",
+};
+
+export interface FrameState {
+  readonly section: Section;
+  /** The record that Work and Merge both open. */
+  readonly workId: string | undefined;
+  readonly phase: LiveState["phase"];
+  /** A Hub without feeds serves Work alone. */
+  readonly listed: boolean;
+  readonly ready: number;
+  readonly decisions: number;
+}
+
+function setCurrent(node: HTMLAnchorElement, current: boolean): void {
+  if (current) node.setAttribute("aria-current", "page");
+  else node.removeAttribute("aria-current");
+}
+
+export class Frame {
+  readonly root: HTMLElement;
+  readonly find = h("button", "app-tool search-button", icon("search", 19));
+  readonly #tabs = new Map<
+    Tab,
+    { node: HTMLAnchorElement; count: HTMLElement }
+  >();
+  readonly #account = h("a", "app-tool", icon("account", 19));
+  readonly #phase = h("span", "connection");
+
+  constructor(theme: HTMLElement, shortcut: string) {
+    const brand = h("a", "brand", logo());
+    brand.href = "#work";
+    brand.setAttribute("aria-label", "Jig Relay home");
+    const nav = h("nav", "relay-nav");
+    nav.setAttribute("aria-label", "Relay");
+    for (const [section, label] of tabs) {
+      const count = h("b", `count ${section}`);
+      const node = link("", relayHref(section));
+      node.append(icon(section, 19), label, count);
+      nav.append(node);
+      this.#tabs.set(section, { node, count });
+    }
+    this.#account.href = relayHref("account");
+    this.#account.title = "Account";
+    this.#account.setAttribute("aria-label", "Account");
+    this.#phase.setAttribute("role", "status");
+    const keys = h("kbd", "", shortcut);
+    keys.setAttribute("aria-hidden", "true");
+    this.find.type = "button";
+    this.find.title = "Search";
+    this.find.setAttribute("aria-label", "Search");
+    this.find.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+    this.find.append(keys);
+    this.root = h(
+      "header",
+      "app-bar",
+      h(
+        "div",
+        "app-strip",
+        brand,
+        nav,
+        h("div", "app-controls", this.#phase, this.find, this.#account, theme),
+      ),
+    );
+  }
+
+  update(state: FrameState): void {
+    const { section, workId, phase, listed } = state;
+    const shown = section === "epic" ? "work" : section;
+    const waiting: Partial<Record<Tab, readonly [number, string]>> = {
+      merge: [state.ready, " ready to merge"],
+      inbox: [
+        state.decisions,
+        state.decisions === 1 ? " open decision" : " open decisions",
+      ],
+    };
+    for (const [name, { node, count }] of this.#tabs) {
+      node.hidden = listed && name !== "work";
+      setCurrent(node, name === shown);
+      const [number, words] = waiting[name] ?? [0, ""];
+      const said = number ? `${number}${words}` : "";
+      count.hidden = !said;
+      if (count.textContent !== said)
+        // The words are for those who do not see where the number stands.
+        count.replaceChildren(String(number), h("span", "sr-only", words));
+    }
+    const record = shown === "work" || shown === "merge" ? workId : undefined;
+    for (const name of ["work", "merge"] as const) {
+      const tab = this.#tabs.get(name);
+      if (tab) tab.node.href = relayHref(name, record);
+    }
+    this.find.hidden = listed;
+    setCurrent(this.#account, section === "account");
+    const text = phaseText[phase];
+    if (this.#phase.textContent !== text) this.#phase.textContent = text;
+    this.#phase.dataset.phase = phase;
+  }
+}
+
+/** Beside the title of Work: what waits for a person, and where to go for it. */
+export class QuickLinks {
+  readonly root = h("div", "quick-links");
+  readonly #ready = h("b", "");
+  readonly #decisions = h("b", "");
+  readonly #decide = h(
+    "a",
+    "quick-link decide",
+    icon("inbox", 18),
+    this.#decisions,
+    h("span", "", "Open decisions"),
+    icon("arrow", 15),
+  );
+
+  constructor() {
+    const merge = h(
+      "a",
+      "quick-link",
+      icon("merge", 18),
+      this.#ready,
+      h("span", "", "Ready to merge"),
+      icon("arrow", 15),
+    );
+    merge.href = relayHref("merge");
+    this.root.append(merge, this.#decide);
+  }
+
+  update(ready: number, decisions: number, decideAt: string): void {
+    this.#ready.textContent = String(ready);
+    this.#decisions.textContent = String(decisions);
+    this.#decide.href = decideAt;
+  }
+}
+
+const themes = { system: "System", light: "Light", dark: "Dark" } as const;
+type Theme = keyof typeof themes;
+
+/** An icon with the native select over it, so it opens as any other menu. */
+export function themeControl(signal: AbortSignal): HTMLElement {
+  const control = h(
+    "select",
+    "",
+    ...Object.entries(themes).map(([value, label]) => choice(value, label)),
+  );
+  control.setAttribute("aria-label", "Theme");
+  const sign = h("span", "");
+  const root = h("label", "app-tool theme-control", sign, control);
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  const url = new URL(location.href);
+  let saved: string | null = null;
+  let note = "";
+  try {
+    saved = localStorage.getItem("jig-theme");
+  } catch {
+    note = ". Theme storage unavailable. Changes apply to this visit.";
+  }
+  const value = url.searchParams.get("theme") ?? saved;
+  control.value = value === "dark" || value === "light" ? value : "system";
+  const apply = () => {
+    const chosen = control.value as Theme;
+    document.documentElement.dataset.theme =
+      chosen === "system" ? (scheme.matches ? "dark" : "light") : chosen;
+    root.title = `Theme · ${themes[chosen]}${note}`;
+    sign.replaceChildren(icon(chosen, 19));
+  };
+  control.addEventListener(
+    "change",
+    () => {
+      const current = new URL(location.href);
+      current.searchParams.delete("theme");
+      history.replaceState(history.state, "", current);
+      try {
+        localStorage.setItem("jig-theme", control.value);
+        note = "";
+      } catch {
+        note = ". Theme could only be saved for this visit.";
+      }
+      apply();
+    },
+    { signal },
+  );
+  scheme.addEventListener("change", apply, { signal });
+  apply();
+  return root;
+}

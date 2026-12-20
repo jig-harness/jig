@@ -1,0 +1,304 @@
+// Scope: how Work looks at one item: its line in the table, the bar that finds
+// it, the details beside it, and what both say where the Hub says nothing.
+import { expect, test } from "bun:test";
+import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
+import { Frame, QuickLinks } from "../frame.ts";
+import type { LiveState } from "../live-viewer.ts";
+import { WorkDetail } from "../work-detail.ts";
+import { WorkList } from "../work-list.ts";
+import { tableRow } from "../work-table.ts";
+import { h } from "../dom.ts";
+import { until, useDocument } from "./dom.ts";
+import { NOW, ready, scope, snapshot } from "./fixtures.ts";
+import { writesFixture } from "./personal-fixtures.ts";
+import { WorkActions } from "../work-actions.ts";
+
+useDocument();
+
+const issue: ViewerRowUpdate = {
+  workId: "issue:1",
+  repoId: "example/app",
+  issueKey: "12",
+  title: "Round the totals",
+  url: "https://github.com/example/app/issues/12",
+  state: "running",
+  hostId: "host-1",
+  reason: "Attempt 1 is running.",
+  evidenceRevision: 3,
+  updatedAtMs: NOW - 17 * 60_000,
+};
+const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
+  tableRow(row, { now: NOW, listed: false, hosts, selected: undefined });
+const cell = (row: ViewerRowUpdate, name: string) =>
+  line(row).querySelector(`.record-${name}`)?.textContent;
+
+test("a line tells no priority from one the tracker does not state", () => {
+  const said = (priority?: number | null) =>
+    cell(
+      { ...issue, ...(priority === undefined ? {} : { priority }) },
+      "priority",
+    );
+  expect([undefined, null, 1, 2, 3, 4].map(said)).toEqual([
+    "? Unknown priority",
+    "○ Unset priority",
+    "⇈ Urgent priority",
+    "▴ High priority",
+    "◆ Medium priority",
+    "▾ Low priority",
+  ]);
+});
+
+test("a line invents no diff, comments or host the Hub did not send", () => {
+  expect([cell(issue, "diff"), cell(issue, "comments")]).toEqual(["—", "—"]);
+  expect(cell(issue, "updated")).toBe("17 min ago");
+  const named = line(issue, new Map([["host-1", "Cedar"]]));
+  expect(named.querySelector(".record-updated small")?.textContent).toBe(
+    "Cedar",
+  );
+  const pull = { ...ready, additions: 14, deletions: 4, commentCount: 1 };
+  expect(cell(pull, "diff")).toBe("+14 −4");
+  // How many threads are open is a separate fact, and it did not come.
+  expect(cell(pull, "comments")).toBe("1 comment? open");
+});
+
+test("a line leads to both the pull request and its issue", () => {
+  const links = (row: ViewerRowUpdate) =>
+    [...line(row).querySelectorAll<HTMLElement>(".record-identity > *")]
+      .slice(1)
+      .map((node) => [node.textContent, node.getAttribute("href")]);
+  expect(
+    links({
+      ...issue,
+      linkedPulls: [
+        {
+          forgeId: "forge",
+          pullId: "pull7",
+          headSha: "a".repeat(40),
+          baseSha: "b".repeat(40),
+          baseRef: "main",
+          evidenceRevision: 1,
+          repoId: "example/app",
+          prNumber: 7,
+          state: "draft",
+          linkSource: "dispatcher",
+          url: "https://github.com/example/app/pull/7",
+        },
+      ],
+    }),
+  ).toEqual([
+    ["PR #7", "https://github.com/example/app/pull/7"],
+    ["Issue #12", issue.url ?? ""],
+  ]);
+  expect(links({ ...ready, issueKey: "ENG-5" })).toEqual([
+    ["PR #7", null],
+    ["ENG-5", null],
+  ]);
+});
+
+async function openList() {
+  const fixture = await writesFixture();
+  fixture.rows(issue, { ...ready, repoId: "example/site" });
+  const asked: WorkListRequest["payload"][] = [];
+  fixture.viewer.list = async (query) => {
+    asked.push(query);
+    const items = query.filter?.query === "nothing" ? [] : [issue, ready];
+    return { ...scope, items, page: snapshot.page };
+  };
+  const opened: (string | undefined)[] = [];
+  const list = new WorkList(fixture.viewer, "work", (id) => opened.push(id));
+  document.body.append(list.root);
+  await until(() => asked.length === 1);
+  list.update(fixture.state, undefined, true);
+  await until(() => !!list.root.querySelector(".work-row"));
+  return { fixture, list, asked, opened };
+}
+
+const choose = (control: HTMLSelectElement, value: string) => {
+  control.value = value;
+  control.dispatchEvent(new Event("change"));
+};
+
+test("the first item stands open until a person picks another", async () => {
+  const { fixture, list, opened } = await openList();
+  const marked = () =>
+    list.root.querySelector(".work-row.selected .record-title")?.textContent;
+  expect(opened.at(-1)).toBe(issue.workId);
+  expect(marked()).toBe(issue.title);
+  list.update(fixture.state, ready.workId, true);
+  expect(marked()).toBe(ready.title);
+  list.update(fixture.state, undefined, false);
+  expect(marked()).toBeUndefined();
+  list.dispose();
+});
+
+test("the bar asks the Hub as a person types or chooses", async () => {
+  const { list, asked } = await openList();
+  const [repository, order] =
+    list.root.querySelectorAll<HTMLSelectElement>(".query-bar select");
+  const search = list.root.querySelector<HTMLInputElement>("[type=search]");
+  if (!repository || !order || !search) throw new Error("No bar");
+  expect([...repository.options].map(({ value }) => value)).toEqual([
+    "",
+    "example/app",
+    "example/site",
+  ]);
+  choose(repository, "example/app");
+  expect(asked.at(-1)?.filter).toEqual({ repoIds: ["example/app"] });
+  expect(list.root.querySelector(".facet-count")?.textContent).toBe("");
+  choose(order, "2");
+  expect(asked.at(-1)?.sort?.[0]).toEqual({
+    field: "updatedAtMs",
+    direction: "asc",
+  });
+  search.value = "nothing";
+  search.dispatchEvent(new Event("input"));
+  // The list waits for a pause in typing first.
+  await until(
+    () => !!list.root.textContent?.includes("No matching work."),
+    5_000,
+  );
+  const reset = [...list.root.querySelectorAll("button")].find(
+    ({ textContent }) => textContent === "Reset filters",
+  );
+  reset?.click();
+  expect(asked.at(-1)?.filter).toEqual({});
+  expect([search.value, repository.value, order.value]).toEqual(["", "", "0"]);
+  list.dispose();
+});
+
+test("an order of one's own does not pass for a named one", async () => {
+  const { list, asked } = await openList();
+  const form = list.root.querySelector("form");
+  const order = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Sort order']",
+  );
+  const term = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Sort field 1']",
+  );
+  if (!form || !order || !term) throw new Error("No form");
+  term.value = "prNumber";
+  form.requestSubmit();
+  expect(asked.at(-1)?.sort?.[0]?.field).toBe("prNumber");
+  expect(order.value).toBe("");
+  list.dispose();
+});
+
+test("what is chosen while the Hub is away is asked once it is back", async () => {
+  const { fixture, list, asked } = await openList();
+  list.update(fixture.set({ phase: "offline" }), undefined);
+  const repository = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Repository']",
+  );
+  if (!repository) throw new Error("No repositories");
+  const before = asked.length;
+  choose(repository, "example/site");
+  expect(asked).toHaveLength(before);
+  list.update(fixture.set({ phase: "live" }), undefined);
+  await until(() => asked.at(-1)?.filter?.repoIds?.[0] === "example/site");
+  list.dispose();
+});
+
+async function details(row: ViewerRowUpdate) {
+  const fixture = await writesFixture();
+  fixture.rows(row);
+  fixture.hub.row = row;
+  const view = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  const show = (state: LiveState = fixture.state) =>
+    view.update(state, { section: "work", workId: row.workId });
+  show();
+  return { view, show, fixture };
+}
+
+test("the details say what the Hub does not report, and stay as opened", async () => {
+  const { view, show, fixture } = await details(issue);
+  expect(view.root.textContent).toContain(issue.reason ?? "");
+  expect(view.root.querySelector(".eyebrow")?.textContent).toBe(
+    "example/app · On a host",
+  );
+  expect(view.root.querySelector(".detail-back")?.textContent).toBe(
+    "← All work",
+  );
+  const fold = () =>
+    view.root.querySelector<HTMLDetailsElement>("details.detail-fold");
+  expect(fold()?.querySelector("summary")?.textContent).toBe(
+    "Time since pickup · Unknown",
+  );
+  const first = fold();
+  if (!first) throw new Error("No fact");
+  document.body.append(view.root);
+  first.open = true;
+  first.dispatchEvent(new Event("toggle"));
+  show(fixture.set({ dataVersion: 9 }));
+  expect(fold()).not.toBe(first);
+  expect(fold()?.open).toBe(true);
+  view.dispose();
+});
+
+test("the tabs count what waits, and only Work is left without feeds", () => {
+  const frame = new Frame(h("label"), "Ctrl K");
+  const at = {
+    section: "merge",
+    workId: "w7",
+    phase: "live",
+    listed: false,
+    ready: 2,
+    decisions: 1,
+  } as const;
+  const tabs = () =>
+    [...frame.root.querySelectorAll<HTMLAnchorElement>("nav a")]
+      .filter(({ hidden }) => !hidden)
+      .map((tab) => tab.textContent);
+  frame.update(at);
+  expect(tabs()).toEqual([
+    "Work",
+    "Merge2 ready to merge",
+    "Inbox1 open decision",
+    "Health",
+  ]);
+  expect(
+    frame.root.querySelector("nav [aria-current]")?.getAttribute("href"),
+  ).toBe("#merge/w7");
+  const account = frame.root.querySelector("[aria-label='Account']");
+  expect(account?.getAttribute("href")).toBe("#account");
+  frame.update({
+    ...at,
+    section: "account",
+    listed: true,
+    ready: 0,
+    decisions: 0,
+  });
+  expect(tabs()).toEqual(["Work"]);
+  expect(account?.getAttribute("aria-current")).toBe("page");
+  expect(frame.find.hidden).toBe(true);
+});
+
+test("the counts beside the title lead to what they count", () => {
+  const quick = new QuickLinks();
+  quick.update(3, 1, "#work/issue%3A1");
+  expect(
+    [...quick.root.querySelectorAll("a")].map((link) => [
+      link.textContent,
+      link.getAttribute("href"),
+    ]),
+  ).toEqual([
+    ["3Ready to merge", "#merge"],
+    ["1Open decisions", "#work/issue%3A1"],
+  ]);
+});
+
+test("a line that grows older keeps the focus on its links", async () => {
+  const { fixture, list } = await openList();
+  const page = () => list.root.querySelector<HTMLElement>(".record-identity a");
+  const first = page();
+  first?.focus();
+  list.update(fixture.set({ now: NOW + 120_000 }), undefined, true);
+  expect(list.root.querySelector(".record-updated")?.textContent).toBe(
+    "19 min ago",
+  );
+  expect(page()).not.toBe(first);
+  expect(document.activeElement).toBe(page());
+  list.dispose();
+});
