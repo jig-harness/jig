@@ -18,7 +18,7 @@ import {
   fakeLinear,
   iso,
   T0,
-} from "../../do-item/__tests__/linear-window-fake.ts";
+} from "../../../shared/__tests__/tracker/linear-window-fake.ts";
 import type { PoolIssue, TrackerUser } from "../../../shared/tracker/port.ts";
 import { parse as parseHandOffArgs } from "../scripts/hand-off.ts";
 import {

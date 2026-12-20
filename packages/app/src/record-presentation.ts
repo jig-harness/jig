@@ -103,18 +103,22 @@ export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
   );
 }
 
-const marked = /`([^`]+)`|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)/g;
+/** A command, or a time as the Hub writes it. Times are shown to the minute. */
+const marked = /`([^`]+)`|(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):\d\d(?:\.\d+)?Z/g;
 
 /** The Hub's reason, with each command ready to copy and times as local ones. */
 export function reasonText(reason: string): HTMLElement {
   const text = h("p", "muted reason");
   let end = 0;
   for (const match of reason.matchAll(marked)) {
-    const [whole, command, time] = match;
+    const [whole, command, ...time] = match;
     text.append(reason.slice(end, match.index));
     if (command !== undefined)
       text.append(h("code", command.includes(" ") ? "command" : "", command));
-    else if (time !== undefined) text.append(timestamp(Date.parse(time)));
+    else {
+      const [year = 0, month = 1, day, hour, minute] = time.map(Number);
+      text.append(timestamp(Date.UTC(year, month - 1, day, hour, minute)));
+    }
     end = match.index + whole.length;
   }
   text.append(reason.slice(end));

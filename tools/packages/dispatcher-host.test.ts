@@ -395,6 +395,42 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
     SLOW,
   );
 
+  test.skipIf(!hasUserManager)(
+    "a killed dispatcher's next run settles the launch and frees the issue, on a machine that runs on",
+    async () => {
+      planAgent(suite, STAYS);
+      await using world = await openExecutionHost(suite, "killed-unit");
+      const unit = world.startUnit();
+      await unit.event("following");
+      await world.offer();
+      await agentEvent(suite, "staying");
+      expect(unit.kill()).toBe(true);
+      expect(await unit.event("recovered")).toMatchObject({
+        attempt: 1,
+        phase: "launched",
+      });
+      await unit.event("released");
+      await eventually("the settled launch", () =>
+        launchesOf(world).every(([, status]) => status === "settled"),
+      );
+      expect(isolatedProcesses(suite)).toEqual([]);
+      expect(launchesOf(world)).toHaveLength(1);
+      const started = () =>
+        agentLog(suite).filter(({ event }) => event === "started");
+      expect(started()).toHaveLength(1);
+      planAgent(suite, PICKUP);
+      await world.offer({ offerId: hex("c"), evaluation: 2 });
+      await eventually("the second attempt's end", () =>
+        world
+          .calls()
+          .some(({ call, attempt }) => call === "finish" && attempt === 2),
+      );
+      // The plan began a new log.
+      expect(started()).toHaveLength(1);
+    },
+    SLOW,
+  );
+
   test(
     "an issue that changed while the work was done is not proposed on",
     async () => {

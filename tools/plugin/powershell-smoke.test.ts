@@ -19,6 +19,7 @@ import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../lib/test-helpers/windows-skip.ts";
+import { scriptArgs } from "../packages/harness/skill-script.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 import type { FixtureThread } from "../../plugin/skills/drive-pr/__tests__/drive-pr-harness.ts";
 
@@ -305,22 +306,17 @@ function pickup(fixture: Fixture): string {
       },
     }),
   );
-  const command = expand(
-    documented(
-      join(pickupSkill, "SKILL.md"),
-      (s) => s.includes("/scripts/intent-chain.ts") && s.includes("--input"),
-    ),
-    pickupSkill,
+  // The documented command goes through the standalone harness, which this
+  // fixture does not install; its line must still be there, and its script
+  // runs from this checkout.
+  documented(join(pickupSkill, "SKILL.md"), (s) =>
+    s.endsWith(" skill do-item intent-chain --input intent-chain-input.json"),
   );
-  const result = bun(
-    fixture,
-    [
-      join(pickupSkill, "scripts/intent-chain.ts"),
-      "--input",
-      "intent-chain-input.json",
-    ],
-    command,
-  );
+  const result = bun(fixture, [
+    ...scriptArgs("do-item/intent-chain"),
+    "--input",
+    "intent-chain-input.json",
+  ]);
   expectSpawnExit(result, 0);
   const token = JSON.parse(result.stdout).pickupId as string;
   expect(token).toMatch(/^[a-f0-9]{64}$/);

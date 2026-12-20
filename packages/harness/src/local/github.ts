@@ -9,7 +9,10 @@ import {
   credentialKey,
   defaultGovernor,
 } from "../../../../plugin/shared/outbound/budget.ts";
-import { githubFetchTransport } from "../../../../plugin/shared/outbound/github-fetch.ts";
+import {
+  type GitHubCall,
+  githubFetchTransport,
+} from "../../../../plugin/shared/outbound/github-fetch.ts";
 import { recordCall } from "../../../../plugin/shared/outbound/ledger.ts";
 import { type Environment, personEnv } from "../agent-env.ts";
 import type { InstallationRecord } from "../record.ts";
@@ -99,13 +102,25 @@ export function githubAs(
   transport: Transport,
   signal: AbortSignal = new AbortController().signal,
 ): GitHub {
-  const api = githubFetchTransport({
+  const transportApi = githubFetchTransport({
     ...transport,
     baseUrl: GITHUB_API,
     token: () => token,
     credential: credentialKey("github", token),
     caller: "harness/local-run",
   });
+  const bound = <T extends GitHubCall>(call: T): T => ({
+    ...call,
+    signal: AbortSignal.any([call.signal, signal]),
+  });
+  const api = {
+    graphql: (call: Parameters<typeof transportApi.graphql>[0]) =>
+      transportApi.graphql(bound(call)),
+    rest: (call: Parameters<typeof transportApi.rest>[0]) =>
+      transportApi.rest(bound(call)),
+    pages: (call: Parameters<typeof transportApi.pages>[0]) =>
+      transportApi.pages(bound(call)),
+  };
   return {
     api,
     isInstallation: token.startsWith("ghs_"),

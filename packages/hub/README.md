@@ -1190,11 +1190,15 @@ effects shares one ledger. An effect that fails three times in an attempt waits
 for a person.
 
 A launch whose dispatcher stopped before it saw the worker exit stays held
-until the host's machine has restarted. Nothing less proves that the worker is
-gone, because a worker can leave the service and the process group it was
-started in. After the restart the dispatcher settles the launch by itself, and
-the issue goes on in a new attempt. The Hub accepts a runtime fence only if the
-name of the runtime handle contains the launch's invocation id.
+until the host proves that the worker is gone. The next run of the dispatcher's
+systemd service proves it when no other process is left in the service. That
+counts only for a Claude model, because the harness isolates its agent, which
+then cannot leave the service. Any other launch, and one that was started
+outside a systemd service, stays held until the host's machine has restarted.
+The dispatcher then settles the launch by itself, and the issue goes on in a
+new attempt. The Hub accepts a runtime fence only from a later incarnation of
+the host than the one that launched, and only if the fence names both
+incarnations and its runtime handle contains the launch's invocation id.
 
 ### Decide an effect that nothing settles
 
@@ -1227,8 +1231,9 @@ read the repository. When someone has moved the branch since, put it back on
 the reserved commit and run the command again.
 
 The command refuses a launch, because the server cannot see the processes of a
-host. Restart the host's machine instead. Until it has restarted, the launch
-keeps its issue held.
+host. Restart the dispatcher's service on the host instead. If the launch is
+still held after that, restart the host's machine. Until the host has proved
+the end of the launch, the launch keeps its issue held.
 
 ## PostgreSQL setup
 
