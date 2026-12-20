@@ -112,7 +112,11 @@ test("the dashboard is shown the protected files and no diff", async () => {
   await waitsForApproval(host, withPolicy(host, protecting("'*.md'")), {
     dashboardApproval: true,
   });
-  const preview = host.reports[0]?.publicationPreview;
+  const [proposed] = host.reports;
+  const preview =
+    proposed?.resultKind === "proposal"
+      ? proposed.publicationPreview
+      : undefined;
   expect(preview).toMatchObject({
     files: ["README.md"],
     protectedFiles: ["README.md"],
