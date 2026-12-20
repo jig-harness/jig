@@ -174,6 +174,13 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
     repositoryAnswer({
       defaultBranchRef: { target: { oid: pullData().baseRefOid } },
     }),
+  JigOpenIssues: () =>
+    repositoryAnswer({
+      issues: {
+        nodes: [{ number: 12, updatedAt: issueData().updatedAt }],
+        pageInfo: noMore,
+      },
+    }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
   JigCommit: () =>

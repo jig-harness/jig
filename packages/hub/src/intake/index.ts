@@ -45,6 +45,12 @@ export {
   type GithubReaderOptions,
   type GithubRepository,
 } from "./github-reader.ts";
+export {
+  createIssueLister,
+  type IssueLister,
+  type IssueListerOptions,
+  type ListingResult,
+} from "./issue-listing.ts";
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,

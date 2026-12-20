@@ -543,6 +543,12 @@ and every scan has its own turn, so a busy source holds up no other.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
+- **Listings.** Every five minutes it lists the open issues of each GitHub
+  repository, up to ten pages of 100 with the newest change first. It then reads
+  the ones the Hub never read, the ones that changed since it did, and the ones
+  the Hub holds as open but the source no longer lists, at most 100 in a pass.
+  A lost issue delivery is repaired this way. An issue that did not change is
+  not read again, because that would end an offer that rests on it.
 
 A source is first read once its registry has been asked about it. Four sources
 are asked about at a time, so one slow registry does not hold up the others.
@@ -564,15 +570,17 @@ refusal.
 
 - The breaker and the budget live in memory, so a restart forgets an open hold
   and the requests of the hour.
-- Nothing but the `dispatch` command asks for an item the Hub has never read,
-  such as the open pull requests of a newly bound repository, and nothing asks
-  for a pull request whose approval has expired. Each waits for its next
-  delivery.
+- Nothing lists the open pull requests of a repository or the issues of a
+  Linear team for a read, so one the Hub has never read waits for its next
+  delivery. So does a pull request whose approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
-  failed delivery again, nothing compares the Hub with its sources every hour,
-  and a scan does not queue the items it lists for a read.
+- A lost delivery of a pull request or a Linear issue is not repaired by itself.
+  Nothing asks for a failed delivery again, and a scan does not queue the items
+  it lists for a read.
+- A listing holds the 1,000 open issues that changed last. In a repository with
+  more, an older issue stays unknown until it changes, and one that was closed
+  without a delivery stays open in the Hub.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.

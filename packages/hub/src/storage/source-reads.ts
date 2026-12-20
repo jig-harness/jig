@@ -366,7 +366,7 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
   };
 }
 
-function latestGap(db: Queries, { partition, target }: SourceTarget) {
+export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(db, partition, "coverage-gap", target);
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }

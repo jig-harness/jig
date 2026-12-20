@@ -66,6 +66,7 @@ import {
 import { offerOperations } from "./offers.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { viewerOperations } from "./viewers.ts";
@@ -381,7 +382,7 @@ export async function recoverHubStorage(
   const sources = Object.assign(
     intake,
     sourceReadOperations(read, mutate),
-    sourceItemOperations(read),
+    Object.assign(sourceItemOperations(read), sourceListingOperations(read)),
     inventoryOperations(read, mutate),
   );
   const decisions = Object.assign(

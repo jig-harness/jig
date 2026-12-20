@@ -33,6 +33,7 @@ import {
   createBoundScope,
   createGithubReader,
   createInventoryScanner,
+  createIssueLister,
   createLinearReader,
   createSourceRefresher,
   createWebhookHandlers,
@@ -271,6 +272,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     refresher,
   });
 
+  const lister =
+    githubReader &&
+    createIssueLister({
+      ...notice,
+      forgeId: GITHUB_FORGE,
+      reader: githubReader,
+      refresher,
+    });
+
   /** A held dependency is asked one cheap question once its wait is over. */
   async function recover(signal: AbortSignal): Promise<void> {
     const { coordinatorFenceToken } = storage.fence;
@@ -328,6 +338,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         scope,
         refresher,
         scanner,
+        ...(lister ? { lister } : {}),
         recover,
       });
       const started = schedule;

@@ -8,7 +8,13 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
-import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
+import {
+  ISSUE_PARTITION,
+  openSources,
+  readHub,
+  sourcesConfig,
+  until,
+} from "./hub-sources-fixture.ts";
 
 const REPO = "example-owner/sample";
 const HOLD_MS = 360_000;
@@ -58,6 +64,20 @@ test.skipIf(!postgres)(
           expect(await dispatch(`${REPO}#12`, 1)).toStartWith(
             "quarantine-active: nothing new is admitted until",
           );
+          // No delivery named the issue. The listing found it.
+          const issue = await until("the listed issue", () =>
+            readHub(
+              config.databasePath,
+              (db) =>
+                db
+                  .query("SELECT title,source_state FROM source_item WHERE p=?")
+                  .get(ISSUE_PARTITION) ?? undefined,
+            ),
+          );
+          expect(issue).toEqual({
+            title: "Sample issue",
+            source_state: "open",
+          });
           clock.set(0);
           expect(await dispatch(REPO, 1)).toStartWith("invalid-request:");
           expect(await dispatch(`${REPO}#12`, 1)).toStartWith("no-host:");

@@ -284,6 +284,23 @@ const listing =
 export const pullsAnswer = listing("pullRequests");
 export const issuesAnswer = listing("issues");
 
+/** One page of the open issues, each with its last change. */
+export const openIssuesAnswer = (
+  issues: Readonly<Record<string, string>>,
+  next?: string,
+) =>
+  success(
+    repositoryData({
+      issues: list(
+        Object.entries(issues).map(([number, updatedAt]) => ({
+          number: Number(number),
+          updatedAt,
+        })),
+        next,
+      ),
+    }),
+  );
+
 export const review = (
   id: number,
   author: number,
