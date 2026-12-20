@@ -27,7 +27,9 @@ in one pass. A vendored copy keeps Jig's layout (`<m4>` and `plugin/shared/`
 under one root, which both need; see below). It also brings the scar lint's self-test,
 `tools/packages/harness/docs/check-descarring-scars.test.ts`, with what that
 reads: `tools/packages/harness/docs/fixtures/scar-lint/` and
-`lib/test-helpers/expect-spawn-exit.ts`.
+`lib/test-helpers/expect-spawn-exit.ts`. `<jig>` is the root of that checkout or
+copy, relative to your repository's root (`.jig`, for example), so `<m4>` is
+`<jig>/packages/harness/src/skills/docs` and `<shared>` is `<jig>/plugin/shared`.
 
 ### GitHub Actions
 
@@ -42,17 +44,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BASE: origin/${{ github.base_ref }}  # the target branch, passed as data
+      JIG: <jig>                       # the root of the Jig checkout or copy
       M4: <m4>
       SHARED: <shared>                 # plugin/shared: the helpers <m4>'s scripts load
-      SCAR_TEST: tools/packages/harness/docs/check-descarring-scars.test.ts
-      SCAR_FIXTURES: tools/packages/harness/docs/fixtures/scar-lint
       VENDORED: ""                     # a vendored copy: its <m4> and <shared> paths, space-separated
     steps:
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { fetch-depth: 0 }        # the merge base, new-doc detection and the scar lint need history
       - name: Select the work
         id: scope
-        run: git diff --quiet "$BASE"...HEAD -- docs/ "$M4" "$SHARED" "$SCAR_TEST" "$SCAR_FIXTURES" lib/test-helpers/expect-spawn-exit.ts $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
+        run: git diff --quiet "$BASE"...HEAD -- docs/ "$M4" "$SHARED" "$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts" "$JIG/tools/packages/harness/docs/fixtures/scar-lint" "$JIG/lib/test-helpers/expect-spawn-exit.ts" $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
       - name: Frontmatter valid (blocking)
         if: steps.scope.outputs.docs
         run: |
@@ -60,7 +61,7 @@ jobs:
           list=$(mktemp)
           git diff -z --name-only --diff-filter=A "$BASE"...HEAD -- 'docs/*.md' > "$list"
           export NEW_DOCS="$(tr '\0' '\n' < "$list")"
-          if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml $M4 "$SHARED" $VENDORED; then
+          if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml "$M4" "$SHARED" $VENDORED; then
             git diff -z --name-only --diff-filter=ACMR "$BASE"...HEAD -- 'docs/*.md' > "$list"
             mapfile -d '' files < "$list"
             [ ${#files[@]} -eq 0 ] || bun "$M4/frontmatter-check/frontmatter-check.ts" "${files[@]}"
@@ -75,7 +76,7 @@ jobs:
         run: bun "$M4/index/generate-index.ts" --check
       - name: Scar-lint self-test (blocking)
         if: steps.scope.outputs.docs
-        run: bun test "$SCAR_TEST"
+        run: bun test "./$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts"  # without ./ bun skips a dot directory
       - name: Scar-lint scan (advisory)
         if: steps.scope.outputs.docs
         run: |
@@ -121,10 +122,10 @@ docs-governance:
         - 'docs/**/*'
         - '<m4>/**'
         - '<shared>/**'
-        - tools/packages/harness/docs/check-descarring-scars.test.ts
-        - 'tools/packages/harness/docs/fixtures/scar-lint/**/*'
-        - lib/test-helpers/expect-spawn-exit.ts
-  variables: { GIT_DEPTH: 0, M4: <m4>, SHARED: <shared>, VENDORED: "" }   # full history: the merge base must be present
+        - '<jig>/tools/packages/harness/docs/check-descarring-scars.test.ts'
+        - '<jig>/tools/packages/harness/docs/fixtures/scar-lint/**/*'
+        - '<jig>/lib/test-helpers/expect-spawn-exit.ts'
+  variables: { GIT_DEPTH: 0, JIG: <jig>, M4: <m4>, SHARED: <shared>, VENDORED: "" }   # full history: the merge base must be present
   image: <an image with bun and bash>
   script:
     - |
@@ -141,7 +142,7 @@ docs-governance:
       fi
     - DIFF_RANGE="$CI_MERGE_REQUEST_DIFF_BASE_SHA...HEAD" bun "$M4/stale-last-updated/stale-last-updated.ts" --ci
     - bun "$M4/index/generate-index.ts" --check
-    - bun test tools/packages/harness/docs/check-descarring-scars.test.ts
+    - bun test "./$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts"
   # advisory scar scan as a separate allow_failure job:
 docs-scars:
   allow_failure: true

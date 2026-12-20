@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -46,8 +47,45 @@ ${script ?? ""}
   },
 );
 
+const ROOT = join(import.meta.dir, "../../../..");
 const SCAR_TEST = "tools/packages/harness/docs/check-descarring-scars.test.ts";
 const SCAR_FIXTURES = "tools/packages/harness/docs/fixtures/scar-lint";
+const SCAR_HELPER = "lib/test-helpers/expect-spawn-exit.ts";
+/** A pinned checkout beside the consumer's own files, in a directory `bun test` skips unless told its path. */
+const JIG = ".jig";
+
+test.skipIf(process.platform === "win32")(
+  "both recipes run the scar-lint self-test of a separate pinned checkout",
+  () => {
+    const consumer = mkdtempSync(join(tmpdir(), "m4-consumer-"));
+    try {
+      for (const path of [
+        "packages/harness/src/skills/docs",
+        "plugin/shared",
+        SCAR_TEST,
+        SCAR_FIXTURES,
+        SCAR_HELPER,
+      ]) {
+        mkdirSync(join(consumer, JIG, path, ".."), { recursive: true });
+        cpSync(join(ROOT, path), join(consumer, JIG, path), {
+          recursive: true,
+        });
+      }
+      const commands = [...mappings.matchAll(/^ *(?:run:|-) (bun test .*)$/gm)];
+      expect(commands).toHaveLength(2);
+      for (const [, command = ""] of commands) {
+        const ran = Bun.spawnSync(["bash", "-ec", command], {
+          cwd: consumer,
+          env: { ...process.env, JIG },
+        });
+        expectSpawnExit(ran, 0, command);
+        expect(ran.stderr.toString()).toContain(" 0 fail");
+      }
+    } finally {
+      rmSync(consumer, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "the GitHub recipe runs for a change confined to the scar-lint self-test or fixtures",
@@ -56,7 +94,8 @@ test.skipIf(process.platform === "win32")(
       mappings,
     )?.[1];
     expect(select).toBeDefined();
-    for (const changed of [SCAR_TEST, SCAR_FIXTURES]) {
+    for (const path of [SCAR_TEST, SCAR_FIXTURES, SCAR_HELPER]) {
+      const changed = `${JIG}/${path}`;
       const probe = `
 GITHUB_OUTPUT=$(mktemp)
 trap 'rm -f -- "$GITHUB_OUTPUT"' EXIT
@@ -73,11 +112,10 @@ cat "$GITHUB_OUTPUT"
           ...process.env,
           CHANGED: changed,
           BASE: "base",
+          JIG,
           M4: "vendor/m4",
           SHARED: "vendor/shared",
           VENDORED: "",
-          SCAR_TEST,
-          SCAR_FIXTURES,
         },
       });
       expectSpawnExit(ran, 0, changed);
@@ -88,6 +126,7 @@ cat "$GITHUB_OUTPUT"
 
 test("the GitLab job selects changes to the scar-lint self-test and fixtures", () => {
   const job = mappings.split("### GitLab CI")[1]?.split("  variables:")[0];
-  expect(job).toContain(SCAR_TEST);
-  expect(job).toContain(`${SCAR_FIXTURES}/**`);
+  for (const path of [SCAR_TEST, `${SCAR_FIXTURES}/**/*`, SCAR_HELPER]) {
+    expect(job).toContain(`- '<jig>/${path}'`);
+  }
 });
