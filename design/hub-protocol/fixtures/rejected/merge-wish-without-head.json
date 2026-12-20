@@ -1,0 +1,13 @@
+{
+  "kind": "merge.wish",
+  "v": 1,
+  "id": "mw-1",
+  "payload": {
+    "workId": "w7",
+    "prNumber": 7,
+    "mode": "when-ready",
+    "expectedBaseRef": "main",
+    "expectedEvidenceRevision": 81,
+    "idempotencyKey": "merge:w7:1"
+  }
+}

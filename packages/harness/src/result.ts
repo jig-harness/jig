@@ -97,7 +97,7 @@ export type Proposal = AgentResult & {
 };
 
 const unusable = (problem: string) =>
-  refuse("internal-defect", `the agent's result ${problem}`);
+  refuse("proposal-mismatch", `the agent's result ${problem}`);
 
 export function parseResult(
   body: string,

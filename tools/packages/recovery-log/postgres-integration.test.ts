@@ -156,7 +156,7 @@ test.skipIf(!address)(
         writerDb`UPDATE public.coordinator SET recovery_epoch = 0`,
       ).rejects.toThrow();
       await expect(
-        writerDb`SELECT public.recovery_advance_fence('hub', 1, 0, false)`,
+        writerDb`SELECT public.recovery_advance_fence('hub', 1, 0, NULL)`,
       ).rejects.toThrow();
       expect(await operator.readRun("hub")).toEqual({
         ok: true,

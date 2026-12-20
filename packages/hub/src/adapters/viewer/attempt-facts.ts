@@ -86,8 +86,10 @@ function resultText(work: WorkItem): string[] {
   if (publication.state === "publishing")
     return [`The host is publishing the result of attempt ${number}.`];
   return [
-    `The result of attempt ${number} waits for the owner's approval.`,
-    `In the dispatcher's directory on its host, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId}\``,
+    `Attempt ${number} waits for the owner's approval.`,
+    `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    // The Hub does not know the directory, and other viewers must not see it.
+    "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];
 }
 

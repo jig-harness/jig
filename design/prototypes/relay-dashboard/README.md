@@ -69,7 +69,7 @@ Open `dist/index.html#merge`. You are River. Kit also looks after these pull req
 - Pick **Switch off** and turn on **Merge when ready**. The row now says **Auto-merge on**. Follow the same request in Work, in its details and at **PR #201**. Return to Merge and choose **Approve #412** in the demo menu. Watch #412 go first. Switch off before sending to withdraw the request.
 - Pick **Branch order**, then **Run demo**. Select #203 while #201 is checking. Its switch stays in place when #201 finishes. Choose **Sent** to inspect an unanswered request indefinitely. **Run demo** supplies the reply.
 - Pick **Now protected**. Open **Merge** and try confirming before marking the files read. **On hold** offers a different action. Lifting a hold only removes that obstacle.
-- At phone widths, switch between **Phone A** and **Phone B** beside the state menu. Append `&phone=B` to a state address to start in B. Try both with **Switch on**, **Checking** and **Protected files**.
+- At phone widths, merging works as on a computer. Only **Protected files** and **Now protected** differ. Switch between **Phone A** and **Phone B** beside the state menu to compare them, or append `&phone=B` to a state address.
 
 In this demo an active check takes seven seconds. The simulated reply takes another three and a half seconds. The same seven-second timer stands in for outstanding checks or approvals on switched requests. A dependency waits for the earlier merge. A pending human decision stays pending. No time in this demo is a service promise.
 
@@ -103,7 +103,7 @@ Append the fragment to `dist/index.html`. Relay uses the issue number on Merge a
 
 **Confirmation.** “core · Pull request #201”, “Merge?” or “Check and merge?”, “Migrate permissions”, “b3af109 into main · 4 files”. **Cancel** or repeat the named action. Protected changes add “Protected files”, `roles.ts`, `policy.ts` and “I’ve read these files”. A queued single request offers “Cancel merge”. A cancelled check returns to “Needs a check”.
 
-**Phone A** says “Use a computer to merge.” or “Use a computer to lift the hold.” It keeps the on switch and **Cancel check** available. **Phone B** uses “Continue to unlock”, “Unlock your phone”, “Use your fingerprint, face or passkey to allow this request.” and “Simulate unlock”. Arming the switch also grants permission to merge, so B asks for the same unlock. It says “Merge when ready?” and “This merges automatically once it’s ready. Switch it off any time before the merge is sent.”
+**On a phone** the button, the confirmation, the switch and **Lift hold** are those of a computer. Protected files are the exception. **Phone A** has no device unlock and says “Use a computer to merge.” **Phone B** shows the later step with one: “Continue to unlock”, “Unlock your phone”, “Use your fingerprint, face or passkey to allow this request.” and “Simulate unlock”.
 
 ### Choices and open decisions
 
@@ -111,7 +111,7 @@ Append the fragment to `dist/index.html`. Relay uses the issue number on Merge a
 - **A visible promise.** “Auto-merge on” appears in both lists whenever no further press is needed, including a one-time check that will merge on success. Merge adds “Checking” or “In line” when applicable. Details distinguish a switch from a single request. After sending, the uncertainty matters more than who armed it. No retry appears.
 - **Stable targets.** Counts and row text update immediately. The list keeps its slots until you leave Merge and return. A deliberate reorder takes effect immediately. The switch sits above the changing branch order. The phone compares the next button with the last tap and moves the dialog out of its way. A short viewport may need the actions above the text. Closing a confirmation focuses the request’s status, which survives the loss of the original button.
 - **One decision.** A passing agent check may merge without the person returning. Ask once before starting it. A switch already expresses that choice. On desktop it takes effect immediately. A protected file needs a separate acknowledgement in the same confirmation. A hold and a stop share one example because both require a person to release them. Neither release sends a merge.
-- **Phone policy is open.** A is the default until the owner allows B and the Hub can verify unlocks. Width only switches the prototype layout. A production permission check cannot rely on screen size. The owner also needs to decide who may lift a hold, how long a switch lasts and which agent pushes can keep it on. The examples use one target, `main`, and one fictional file policy per scene.
+- **Merging from a phone is allowed.** The press is a request and the owner’s host checks everything again before it merges. Protected files need a computer (A) until the Hub can verify a device unlock (B). Width only switches the prototype layout and is not proof of a device. [Merging from the dashboard](../../merge-from-dashboard.md) decides who may lift a hold, how long a switch lasts and which agent pushes keep it on. [Its table](../../merge-from-dashboard-words.md) adds words for the states this demo does not show. The examples use one target, `main`, and one fictional file policy per scene.
 
 ### What the server would need to do
 
