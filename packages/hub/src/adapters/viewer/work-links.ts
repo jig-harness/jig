@@ -99,9 +99,10 @@ function linkedPull(
   };
 }
 
-/** One link to each peer, however many relations or producers state it. What
- * the source itself says comes before what the Hub knows of its own attempts,
- * and a host may name only the repository that the peer is in. */
+/** One link to each peer, however many relations or producers state it. Who may
+ * see the host learns that an attempt opened the pull request, also when the
+ * source states the link too. A host may name only the repository that the peer
+ * is in. */
 function peersOf(
   { links, published }: LinkedItems,
   kind: SourceItemView["kind"],
@@ -113,12 +114,12 @@ function peersOf(
     const { partition, item } = found.peer;
     if (found.peer.kind === kind) peers.set(`${partition} ${item}`, found);
   };
-  for (const { peer, hostId, repoId } of published)
-    if (hostIds.includes(hostId) && nameOf(peer) === repoId)
-      add({ peer, linkSource: "dispatcher" });
   for (const link of links)
     if (link.relation !== "blocked-by")
       add({ peer: link.peer, linkSource: sourceOf(link) });
+  for (const { peer, hostId, repoId } of published)
+    if (hostIds.includes(hostId) && nameOf(peer) === repoId)
+      add({ peer, linkSource: "dispatcher" });
   return [...peers.values()];
 }
 

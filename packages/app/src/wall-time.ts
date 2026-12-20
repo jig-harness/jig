@@ -7,9 +7,7 @@ export function wallNow(): number {
 
 /** Now in epoch milliseconds, by the device. Unlike the page's own clock, it
  * goes on while the device sleeps. */
-export function deviceNow(): number {
-  return Date.now();
-}
+export const deviceNow: () => number = Date.now;
 
 const utc = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",

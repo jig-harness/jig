@@ -253,7 +253,7 @@ export class WorkList {
     this.#message = undefined;
     if (!this.#viewer.filters) {
       this.#page = this.#ownPage();
-      if (!this.#page.items.length && this.#pages.index > 1) {
+      while (!this.#page.items.length && this.#pages.index > 1) {
         this.#pages.back();
         this.#page = this.#ownPage();
       }

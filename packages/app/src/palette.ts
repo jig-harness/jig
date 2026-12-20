@@ -97,15 +97,19 @@ export class SearchPalette {
         ? "Searching…"
         : "Search across your visible work.";
     if (!live || !text) return;
+    const filter = lookupFilter(text);
     if (!this.#viewer.filters) {
       const rows = this.#viewer.state.view?.rows.values() ?? [];
       const found = openRows(rows, (row) => rowMatches(row, text));
-      this.#show(found.slice(0, LIMIT), found.length > LIMIT, []);
+      this.#show(
+        found.slice(0, LIMIT),
+        found.length > LIMIT,
+        filter.epicIds ?? [],
+      );
       return;
     }
     const controller = new AbortController();
     this.#signal = controller;
-    const filter = lookupFilter(text);
     this.#timer = setTimeout(() => {
       void this.#viewer
         .list({ filter, limit: LIMIT }, controller.signal)
@@ -128,11 +132,12 @@ export class SearchPalette {
     epicIds: readonly string[],
   ): void {
     const epicMatches = new Set<string>();
+    const sought = epicIds.map((id) => id.toLowerCase());
     const results = rows.map((row) => {
-      if (row.epicId && epicIds.includes(row.epicId))
+      if (row.epicId && sought.includes(row.epicId.toLowerCase()))
         epicMatches.add(row.epicId);
       for (const issue of row.linkedIssues ?? []) {
-        if (issue.epicId && epicIds.includes(issue.epicId))
+        if (issue.epicId && sought.includes(issue.epicId.toLowerCase()))
           epicMatches.add(issue.epicId);
       }
       const result = link(

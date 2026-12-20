@@ -602,7 +602,9 @@ export class LiveViewer {
         return await this.#followList(capabilities, signal, onCommit);
       this.#healthSeq = snapshot.streamSeq;
       this.#superseded = false;
-      this.#commit(snapshot, "catching-up", true);
+      // What changed since is still to come, so these rows are only as of now.
+      this.#confirmedAtMs = deviceNow();
+      this.#commit(snapshot, "catching-up");
     }
     let caughtUp = false;
     while (!signal.aborted) {
@@ -615,7 +617,7 @@ export class LiveViewer {
       const dataChanged = this.#changed(merged);
       caughtUp ||= !dataChanged;
       this.#commit(merged, caughtUp ? "live" : "catching-up", caughtUp);
-      onCommit();
+      if (caughtUp) onCommit();
       if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
         await pause(250, signal);
       }

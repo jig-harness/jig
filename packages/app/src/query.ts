@@ -168,21 +168,49 @@ export function openRows(
     );
 }
 
+const numbered = /^(?:([^\s#]+)#|#?)([0-9]{1,8})$/;
+const same = (value: string | null | undefined, sought: string) =>
+  value?.toLowerCase() === sought.toLowerCase();
+
+/** Whether the row has this number, as a pull request or as an issue. */
+function hasNumber(row: ViewerRowUpdate, number: string, repo?: string) {
+  const inRepo =
+    !repo ||
+    same(row.repoId, repo) ||
+    row.repoId.toLowerCase().endsWith(`/${repo.toLowerCase()}`);
+  return (
+    inRepo &&
+    (row.prNumber === Number(number) || row.issueKey === String(Number(number)))
+  );
+}
+
 /** Whether a row answers what a person typed, for a Hub that does not search. */
 export function rowMatches(row: ViewerRowUpdate, text: string): boolean {
-  const sought = text
-    .trim()
-    .toLowerCase()
-    .replace(/^(issue|epic|title):\s*/, "");
-  const number = row.prNumber === undefined ? "" : `#${row.prNumber}`;
-  return [
-    row.title,
-    row.issueKey,
-    row.epicId,
-    `${row.repoId}${number}`,
-    ...(row.issueLabels ?? []),
-    ...(row.pullLabels ?? []),
-  ].some((value) => value?.toLowerCase().includes(sought));
+  const reference = numbered.exec(text.trim());
+  if (reference?.[2]) return hasNumber(row, reference[2], reference[1]);
+  const { issueKeys, epicIds, titleContains, query } = lookupFilter(text);
+  const issues = row.linkedIssues ?? [];
+  if (issueKeys)
+    return issueKeys.some((key) =>
+      [row, ...issues].some(({ issueKey }) => same(issueKey, key)),
+    );
+  if (epicIds)
+    return epicIds.some((epic) =>
+      [row, ...issues].some(({ epicId }) => same(epicId, epic)),
+    );
+  const sought = (titleContains ?? query ?? "").toLowerCase();
+  const fields =
+    titleContains === undefined
+      ? [
+          row.title,
+          row.issueKey,
+          row.epicId,
+          row.repoId,
+          ...(row.issueLabels ?? []),
+          ...(row.pullLabels ?? []),
+        ]
+      : [row.title];
+  return fields.some((value) => value?.toLowerCase().includes(sought));
 }
 
 export class KeysetPages {

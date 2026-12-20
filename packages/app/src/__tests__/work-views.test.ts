@@ -356,7 +356,7 @@ test("a plain list shows where each item is and asks for nothing more", () => {
 
 test("a Hub that refuses filters gets one question, and its feed fills the pages", async () => {
   const { viewer, batch } = setup();
-  const rows = Array.from({ length: 60 }, (_, index) => ({
+  const rows = Array.from({ length: 110 }, (_, index) => ({
     ...second,
     workId: `w${index}`,
     title: `Pull request ${index}`,
@@ -381,8 +381,10 @@ test("a Hub that refuses filters gets one question, and its feed fills the pages
   expect(list.root.textContent).not.toContain("unavailable");
   expect(titles()[0]).toBe("Pull request 0");
   control(list.root, "Next").click();
-  expect(titles()).toEqual(rows.slice(50).map((row) => row.title));
-  // The second page went away, so the first one is shown.
+  expect(titles()).toEqual(rows.slice(50, 100).map((row) => row.title));
+  control(list.root, "Next").click();
+  expect(titles()).toEqual(rows.slice(100).map((row) => row.title));
+  // Every later page went away, so the first one is shown.
   list.update(batch(new Map([[first.workId, first]])), undefined);
   expect(titles()).toEqual(["First pull request"]);
   expect(asked).toBe(1);

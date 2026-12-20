@@ -132,9 +132,26 @@ test("rows the Hub does not sort start with what waits for a person", () => {
     ["totals", true],
     ["example/app", true],
     ["APP-13", false],
+    ["APP-1", false],
+    ["issue:totals", false],
+    ["title:app-12", false],
+    ["title:Round", true],
+    ["epic:EPIC-4", false],
   ] as const)
     expect([text, rowMatches(running, text)]).toEqual([text, found]);
-  expect(rowMatches(ready, "example/app#7")).toBe(true);
+});
+
+test("a number finds that pull request or issue, and an epic finds its work", () => {
+  const seventy = { ...ready, prNumber: 70 };
+  const issue = { ...running, issueKey: "7", epicId: "EPIC-4" };
+  for (const text of ["example/app#7", "app#7", "#7", "7"])
+    expect([
+      text,
+      ...[ready, issue, seventy].map((row) => rowMatches(row, text)),
+    ]).toEqual([text, true, true, false]);
+  expect(rowMatches(ready, "other#7")).toBe(false);
+  for (const text of ["epic:EPIC-4", "epic-4"])
+    expect([text, rowMatches(issue, text)]).toEqual([text, true]);
 });
 
 const find = (root: HTMLElement, label: string) =>

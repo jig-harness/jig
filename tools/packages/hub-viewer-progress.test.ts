@@ -179,6 +179,26 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(bob.row(PULL)).not.toHaveProperty("linkedIssues");
 });
 
+test("a pull request that names its issue still shows that an attempt opened it", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, alice, bob } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    repository: WIDGETS,
+    closes: [WORK],
+  });
+  const stated = { linkedPulls: [{ prNumber: 7, linkSource: "pr-body" }] };
+  expect(await alice.changed()).toMatchObject(stated);
+  await ledger.perform(lease, pullRequest, seven);
+  expect((await alice.changed())?.linkedPulls).toMatchObject([
+    { prNumber: 7, linkSource: "dispatcher" },
+  ]);
+  // Who may not see the host learns only what the pull request says itself.
+  await bob.changed();
+  expect(bob.row()).toMatchObject(stated);
+});
+
 test("a pull request of another repository is not taken for one of this", async () => {
   using scratch = enrollmentScratch();
   const { hub } = await running(scratch);
