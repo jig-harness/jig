@@ -1,13 +1,6 @@
 {
   "plainMachine": [
     [
-      "gc-receipt",
-      "gc/receipts.ts",
-      "~/.local/state/jig/gc/<date>/<run id>.json",
-      1,
-      "One `jig gc` run's receipt: each resource it looked at, what it did with it and why, and how the run ended."
-    ],
-    [
       "gc-admission",
       "shared/gc-lock.ts",
       "~/.local/state/jig/gc-locks/<kind>/writer, reader-<pid>-<id>, {install,scratch}/writer-takeover.<hash>.lock",
@@ -23,10 +16,10 @@
     ],
     [
       "gc-machine-entry",
-      "gc/install.ts",
+      "shared/gc-declaration.ts",
       "~/.jig/jig.yaml, its gc section",
       0,
-      "What `jig gc install` was asked to do on this machine: the collector's settings in the user file."
+      "What the standalone harness's `jig gc install` was asked to do on this machine: the collector's settings in the user file."
     ],
     [
       "test-fixture-membership",
@@ -69,13 +62,6 @@
       "~/.local/state/jig/upgrade/claim.<hash>.lock",
       0,
       "The lock under which a scheduled upgrade reads the stamp and claims its interval, so two timers that fire at once upgrade once."
-    ],
-    [
-      "scheduled-job",
-      "runtime/scheduler.ts",
-      "a systemd user timer, a launchd job or a crontab line per component job, and its launcher copy under ~/.local/state/jig/<component>/launcher/",
-      0,
-      "A component's job in the platform's scheduler and the launcher copy it runs, which `jig install` writes and `jig uninstall` removes."
     ],
     [
       "path-command",

@@ -3,90 +3,18 @@
  * Installed command entry point: bun <plugin>/jig.ts <command> …, and what
  * the `jig` command on `PATH` runs.
  *
- * It registers the component, resource collection (`gc/component.ts`), which
- * defines its own command beside its code, and the lifecycle verbs (`runtime/verbs.ts`: install,
- * uninstall, upgrade, doctor, status, receipts, run) act on them through one
- * interface. Beside them it registers `jig budget` (`budget/component.ts`),
- * a command that runs and exits with nothing to install.
- *
- * Command parsers (`command.ts` / `runtime/verb-commands.ts`) and component
- * implementations (`component.ts`) are loaded lazily by top-level subcommand
- * so single-command runs, `--help`, `completion` and withheld
- * `upgrade --scheduled` ticks never load unrelated component code.
+ * The lifecycle verbs (`runtime/verbs.ts`: install, uninstall, upgrade,
+ * doctor) write, refresh and check the `jig` command and the plugin's
+ * installation. Their parsers (`runtime/verb-commands.ts`) are loaded apart
+ * from their implementations, so `--help`, `completion` and withheld
+ * `upgrade --scheduled` ticks never load the heavy modules.
  */
 import { fileURLToPath } from "node:url";
-import type { CommandComponent, Component } from "./runtime/component.ts";
 import type { VerbArguments } from "./runtime/verb-commands.ts";
 import { ExitError, runMain } from "./shared/cli.ts";
 import type { Parser } from "./shared/vendor/optique.mjs";
 
-/** The lifecycle components, in the order the verbs act on them. */
-const LIFECYCLE_COMPONENTS = ["gc"] as const;
-type LifecycleComponentName = (typeof LIFECYCLE_COMPONENTS)[number];
-
-/** Every command beside the verbs: the components', then the ones the verbs never act on. */
-const COMMAND_NAMES = [...LIFECYCLE_COMPONENTS, "budget"] as const;
-type CommandName = (typeof COMMAND_NAMES)[number];
-
-const VERB_NAMES = [
-  "install",
-  "uninstall",
-  "upgrade",
-  "doctor",
-  "status",
-  "receipts",
-  "run",
-] as const;
-
-type AnyCommandParser = Parser<"sync", unknown, unknown>;
-
-const isCommandName = (word: string | undefined): word is CommandName =>
-  word !== undefined && (COMMAND_NAMES as readonly string[]).includes(word);
-
-const isVerbName = (word: string | undefined): boolean =>
-  word !== undefined && (VERB_NAMES as readonly string[]).includes(word);
-
-/** Pure Optique command definition for `name`, free of its runtime handlers. */
-async function loadCommandParser(name: CommandName): Promise<AnyCommandParser> {
-  switch (name) {
-    case "gc":
-      return (await import("./gc/command.ts")).gcCommand;
-    case "budget":
-      return (await import("./budget/command.ts")).budgetCommand;
-  }
-}
-
-async function loadLifecycleComponent(
-  name: LifecycleComponentName,
-): Promise<Component> {
-  switch (name) {
-    case "gc":
-      return (await import("./gc/component.ts")).gcComponent as Component;
-  }
-}
-
-async function loadCommandComponent(
-  name: CommandName,
-): Promise<CommandComponent> {
-  switch (name) {
-    case "gc":
-      return loadLifecycleComponent(name);
-    case "budget":
-      return (await import("./budget/component.ts"))
-        .budgetComponent as CommandComponent;
-  }
-}
-
-function loadLifecycleComponents(
-  names: readonly string[] = LIFECYCLE_COMPONENTS,
-): Promise<Component[]> {
-  const ordered = LIFECYCLE_COMPONENTS.filter((name) => names.includes(name));
-  return Promise.all(ordered.map(loadLifecycleComponent));
-}
-
-export type ParsedCommand =
-  | VerbArguments
-  | { component: CommandName; args: unknown };
+export type ParsedCommand = VerbArguments;
 
 /** Runs Optique's `runParser` with Jig's shared top-level help, completion and exit handling. */
 async function runOptique<T>(
@@ -98,7 +26,7 @@ async function runOptique<T>(
     import("./shared/command-line.ts"),
   ]);
   return runParser(parser, "jig", argv, {
-    brief: message`Jig's machine-level tools: resource collection, the commands that install, upgrade, check, remove, report on and run them, and the provider budget report.`,
+    brief: message`Jig's plugin tools: the commands that install, upgrade and check the jig command and the plugin.`,
     showChoices: true,
     help: {
       command: true,
@@ -119,38 +47,6 @@ async function runOptique<T>(
   });
 }
 
-/** Single-command parser when `argv` already names one command or verb; full parser otherwise. */
-async function parserFor(
-  argv: readonly string[],
-): Promise<Parser<"sync", ParsedCommand, unknown>> {
-  const target = argv[0] === "help" ? argv[1] : argv[0];
-  if (isVerbName(target)) {
-    const { verbCommands } = await import("./runtime/verb-commands.ts");
-    return verbCommands(LIFECYCLE_COMPONENTS);
-  }
-  if (isCommandName(target)) {
-    const [{ map, or }, commandParser] = await Promise.all([
-      import("./shared/vendor/optique.mjs"),
-      loadCommandParser(target),
-    ]);
-    // Wrapping in `or(...)` keeps Optique's multi-command error wording identical to the full parser.
-    return or(map(commandParser, (args) => ({ component: target, args })));
-  }
-  const [{ map, or }, { verbCommands }, ...commandParsers] = await Promise.all([
-    import("./shared/vendor/optique.mjs"),
-    import("./runtime/verb-commands.ts"),
-    ...COMMAND_NAMES.map(loadCommandParser),
-  ]);
-  const verbs = verbCommands(LIFECYCLE_COMPONENTS);
-  const mapped = COMMAND_NAMES.map((name, index) =>
-    map(commandParsers[index] as AnyCommandParser, (args) => ({
-      component: name,
-      args,
-    })),
-  );
-  return or(verbs, ...mapped) as Parser<"sync", ParsedCommand, unknown>;
-}
-
 /**
  * The parsed command line. Help and completion scripts go to standard
  * output, a refused command line's error and usage to standard error, and
@@ -159,7 +55,8 @@ async function parserFor(
 export async function parseCommandLine(
   argv: readonly string[],
 ): Promise<ParsedCommand> {
-  return runOptique(await parserFor(argv), argv);
+  const { verbCommands } = await import("./runtime/verb-commands.ts");
+  return runOptique(verbCommands(), argv);
 }
 
 /** A command line's exit carries its message to standard error; anything else reaches `runMain`. */
@@ -167,56 +64,12 @@ function reportExit(error: unknown): void {
   if (error instanceof ExitError) console.error(error.message);
 }
 
-/** Loads only the lifecycle components `parsed` acts on (`upgrade --scheduled` loads lazily inside its attempt). */
-async function componentsForVerb(parsed: VerbArguments): Promise<{
-  components: Component[];
-  loadComponents?: () => Promise<Component[]>;
-}> {
-  if (parsed.verb === "upgrade" && parsed.scheduled)
-    return { components: [], loadComponents: () => loadLifecycleComponents() };
-  if (parsed.verb === "receipts")
-    return {
-      components: [
-        await loadLifecycleComponent(
-          parsed.component as LifecycleComponentName,
-        ),
-      ],
-    };
-  if (
-    (parsed.verb === "status" || parsed.verb === "run") &&
-    parsed.components.length > 0
-  )
-    return { components: await loadLifecycleComponents(parsed.components) };
-  return { components: await loadLifecycleComponents() };
-}
-
-/** Runs a parsed command line: a lifecycle verb, or a component's own command. */
-async function execute(parsed: ParsedCommand, script: string): Promise<number> {
-  if ("verb" in parsed) {
-    const [{ runVerb }, loaded] = await Promise.all([
-      import("./runtime/verbs.ts"),
-      componentsForVerb(parsed),
-    ]);
-    return runVerb(parsed, {
-      ...loaded,
-      script,
-      run: async (argv) => execute(await parseCommandLine(argv), script),
-    });
-  }
-  const [{ withCaller }, command] = await Promise.all([
-    import("./shared/outbound/ledger.ts"),
-    loadCommandComponent(parsed.component),
-  ]);
-  return withCaller(`skill:${parsed.component}`, () =>
-    command.main(parsed.args, script),
-  );
-}
-
 export async function main(argv: string[]): Promise<number> {
   const script = fileURLToPath(import.meta.url);
   const parsed = await parseCommandLine(argv);
   try {
-    return await execute(parsed, script);
+    const { runVerb } = await import("./runtime/verbs.ts");
+    return await runVerb(parsed, { script });
   } catch (error) {
     reportExit(error);
     throw error;

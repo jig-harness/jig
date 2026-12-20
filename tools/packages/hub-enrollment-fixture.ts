@@ -1,6 +1,7 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -79,6 +80,13 @@ export function enrollmentScratch({ realTime = false } = {}) {
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** These cases start after a new Hub's first six minutes: a deadline long past
+ * stands for a first start that is over. */
+function endFirstStartHold(databasePath: string) {
+  using db = new Database(databasePath, { readwrite: true });
+  db.run("UPDATE instance_root SET quarantine_until=1");
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -93,6 +101,7 @@ export async function openHub(
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
   };
   provision(config);
+  endFirstStartHold(config.databasePath);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },

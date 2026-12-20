@@ -33,6 +33,11 @@ function installation() {
   const { anchor, backup, storage } = hubFiles(dir);
   const { databasePath } = storage;
   provision(storage);
+  {
+    // The quarantine of its first start ended long ago.
+    using db = new Database(databasePath);
+    db.run("UPDATE instance_root SET quarantine_until=1");
+  }
   const siblings = ["-wal", "-shm"].map((suffix) => databasePath + suffix);
   function life(reason: "reconcile" | "restore", steps: readonly Step[]) {
     const result = Bun.spawnSync(
@@ -305,6 +310,35 @@ test("a start refused by its log leaves a crashed database able to start", async
   expect(causes).toMatchObject([{ code: "unavailable" }]);
   expect(hub.coordinator()).toEqual(before);
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
+});
+
+test("a refused first start leaves the Hub never started", async () => {
+  using hub = installation();
+  const deadline = () => {
+    using db = new Database(hub.storage.databasePath, { readonly: true });
+    return db
+      .query("SELECT quarantine_until AS until FROM instance_root")
+      .get();
+  };
+  {
+    using db = new Database(hub.storage.databasePath);
+    db.run("UPDATE instance_root SET quarantine_until=0");
+  }
+  {
+    using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor, {
+      partitions: ["directory", "work"],
+    });
+    await expect(
+      recoverAuthority(
+        { log: { ...port, ...unreachable }, coordinator: port },
+        hub.storage,
+        createSystemClock(),
+        "reconcile",
+      ),
+    ).rejects.toThrow("recovery-unavailable");
+  }
+  expect(deadline()).toEqual({ until: 0 });
+  expect(hub.start()).toMatchObject({ epoch: 0, quarantined: true });
 });
 
 test("no refused command disturbs the Hub that serves the database", async () => {

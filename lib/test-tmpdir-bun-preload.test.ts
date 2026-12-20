@@ -278,8 +278,7 @@ import { budgetPath } from ${JSON.stringify(budget)};
 import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
 // Wrap the registered closers so the run records that teardown called one
 // while the scoped scratch directory and its database file still existed.
-const closerKey = Symbol.for("jig.records.close-database");
-const closers = (globalThis as Record<symbol, Set<(path: string) => void> | undefined>)[closerKey];
+const closers = globalThis.__jigDatabaseClosers;
 let closeCalls = 0;
 for (const close of [...(closers ?? [])]) {
   closers?.delete(close);

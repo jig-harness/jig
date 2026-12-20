@@ -52,7 +52,7 @@ export interface MappedSetting {
 }
 
 const REFERENCE = "plugin/CONFIGURATION.md";
-const GC_CONFIG = "plugin/gc/config.ts";
+const GC_CONFIG = "packages/harness/src/gc/config.ts";
 
 const GC = {
   readers: [GC_CONFIG],
@@ -60,7 +60,7 @@ const GC = {
 } as const;
 
 const SCHEDULE = {
-  file: "plugin/gc/job-spec.ts",
+  file: "packages/harness/src/gc/job-spec.ts",
   name: "gcJobSpec",
   adapter: join(import.meta.dir, "settings-probe-schedule.ts"),
 } as const;

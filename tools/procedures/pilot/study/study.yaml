@@ -20,7 +20,7 @@ procedures:
         name: docs/defaults
         requires: { procedure_api: 1 }
         triggers: [manual]
-        selection: { source: changes, paths: ["plugin/**"] }
+        selection: { source: changes, paths: ["plugin/**", "packages/harness/src/gc/**"] }
         context: [changed_paths, configuration_reference, setting_behavior]
         check: { program: defaults.ts, runtime: bun }
         agent: { profile: investigator, instructions: defaults.md }

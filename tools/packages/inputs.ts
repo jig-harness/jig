@@ -26,6 +26,7 @@ export function allowedDirs(
     if (seen.has(pkgName)) return true;
     seen.add(pkgName);
     dirs.add(pkg.dir);
+    for (const source of pkg.bundledSources ?? []) dirs.add(source);
     return pkg.deps.every(visit);
   };
   return visit(name) ? [...dirs].sort() : undefined;

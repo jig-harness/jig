@@ -1,7 +1,8 @@
 // Scope: whether a prepared worktree is exactly the order's checked-out
 // commit: its index and working tree match the commit's tree, with nothing
-// staged, changed, missing or untracked. Reads the worktree's git files and
-// the files on disk, never a process, and refuses anything it cannot read.
+// staged, changed, missing or untracked except the installed dependency
+// directories (dependencies.ts). Reads the worktree's git files and the files
+// on disk, never a process, and refuses anything it cannot read.
 // The scan captures one identity of every path it read, and its confirmation
 // rechecks that identity synchronously before the agent starts.
 import { createHash } from "node:crypto";
@@ -10,15 +11,22 @@ import {
   fstatSync,
   lstatSync,
   readSync,
-  readdirSync,
   readlinkSync,
-  type BigIntStats,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
 import { openRegularFile, readRegular, readRegularSync } from "./bounded.ts";
+import { Dependencies } from "./dependencies.ts";
 import { digestOf } from "./digest.ts";
+import {
+  type ExcludeKey,
+  excludeProblem,
+  gitIgnore,
+  type GitIgnore,
+} from "./git-ignore.ts";
 import type { GitObjects } from "./git-objects.ts";
+import { type Identity, identityOf, sameIdentity } from "./identity.ts";
+import { listDirectory } from "./listing.ts";
 import { Malformed } from "./malformed.ts";
 import { errorName } from "./refusal.ts";
 import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
@@ -45,33 +53,6 @@ const GITLINK = 0o160000;
 const SYMLINK = 0o120000;
 const DIRECTORY = 0o40000;
 const FILE_MODES = new Set([0o100644, 0o100755]);
-
-/** What one path looked like when the scan verified it. */
-interface Identity {
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly mode: bigint;
-  readonly size: bigint;
-  readonly mtimeNs: bigint;
-  readonly ctimeNs: bigint;
-}
-
-const identityOf = (stat: BigIntStats): Identity => ({
-  dev: stat.dev,
-  ino: stat.ino,
-  mode: stat.mode,
-  size: stat.size,
-  mtimeNs: stat.mtimeNs,
-  ctimeNs: stat.ctimeNs,
-});
-
-const sameIdentity = (a: Identity, b: Identity): boolean =>
-  a.dev === b.dev &&
-  a.ino === b.ino &&
-  a.mode === b.mode &&
-  a.size === b.size &&
-  a.mtimeNs === b.mtimeNs &&
-  a.ctimeNs === b.ctimeNs;
 
 /** The number of bytes a version 4 entry drops from the path before it, in git's offset encoding. */
 function stripLength(bytes: Buffer, cursor: { at: number }): number {
@@ -403,7 +384,7 @@ function stagedProblem(
 interface EntryCheck {
   readonly problem?: string;
   readonly identity?: Identity;
-  readonly target?: string;
+  readonly target?: Uint8Array;
 }
 
 /** Why a symbolic link entry differs from the file on disk, or its target. */
@@ -417,13 +398,13 @@ function symlinkProblem(
   checkPoint(checkpoint);
   if (!stat.isSymbolicLink())
     return { problem: `has ${path} changed from its checked-out commit` };
-  let target: string;
+  let target: Buffer;
   try {
-    target = readlinkSync(full);
+    target = readlinkSync(full, { encoding: "buffer" });
   } catch (error) {
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
-  return blobSha1(Buffer.from(target, "utf8")) === entry.sha
+  return blobSha1(target) === entry.sha
     ? { target }
     : { problem: `has ${path} changed from its checked-out commit` };
 }
@@ -459,8 +440,40 @@ interface Walk {
   readonly byPath: ReadonlyMap<string, IndexEntry>;
   readonly seen: Set<string>;
   readonly identities: Map<string, Identity>;
-  readonly links: Map<string, string>;
+  readonly links: Map<string, Uint8Array>;
   readonly stack: { readonly dir: string; readonly prefix: string }[];
+  readonly dependencies: Dependencies;
+  readonly ignore: GitIgnore;
+}
+
+interface Visited {
+  readonly path: string;
+  readonly full: string;
+  readonly name: string;
+  readonly entry: IndexEntry | undefined;
+  readonly identity: Identity;
+}
+
+/** Checks a directory of the working tree: the index's own, or one nothing tracks. */
+async function visitDirectory(
+  walk: Walk,
+  at: Visited,
+): Promise<string | undefined> {
+  const { path, full, name, entry } = at;
+  walk.identities.set(path, at.identity);
+  if (entry === undefined) {
+    const placed = walk.dependencies.isNamed(name)
+      ? await walk.dependencies.accept(path, full, at.identity)
+      : { accepted: false };
+    if (placed.problem !== undefined) return placed.problem;
+    if (!placed.accepted) walk.stack.push({ dir: full, prefix: path });
+    return undefined;
+  }
+  // A gitlink holds another repository's commit, which this harness does not
+  // read or verify; refusing it keeps the exact-checkout promise.
+  if (entry.mode === GITLINK)
+    return `has a gitlink at ${path}, which this harness cannot verify`;
+  return `has a directory at ${path}, where its checked-out commit holds a file`;
 }
 
 /** Checks one directory entry of the working tree. */
@@ -484,19 +497,14 @@ async function visitEntry(
     return `cannot read ${path} (${errorName(error)})`;
   }
   const entry = walk.byPath.get(path);
-  if (stat.isDirectory()) {
-    walk.identities.set(path, identity);
-    if (entry === undefined) {
-      walk.stack.push({ dir: full, prefix: path });
-      return undefined;
-    }
-    // A gitlink holds another repository's commit, which this harness does not
-    // read or verify; refusing it keeps the exact-checkout promise.
-    if (entry.mode === GITLINK)
-      return `has a gitlink at ${path}, which this harness cannot verify`;
-    return `has a directory at ${path}, where its checked-out commit holds a file`;
-  }
-  if (entry === undefined) return `has an untracked file ${path}`;
+  if (stat.isDirectory())
+    return visitDirectory(walk, { path, full, name, entry, identity });
+  if (entry === undefined)
+    return walk.dependencies.untrackedProblem(
+      path,
+      name,
+      stat.isSymbolicLink(),
+    );
   if (entry.mode === GITLINK)
     return `has a file at ${path}, where its checked-out commit holds a directory`;
   const checked = await fileEntryProblem(
@@ -517,33 +525,59 @@ async function visitEntry(
 interface WalkResult {
   readonly problem?: string;
   readonly identities: ReadonlyMap<string, Identity>;
-  readonly links: ReadonlyMap<string, string>;
+  readonly links: ReadonlyMap<string, Uint8Array>;
+  /** A digest of what the scan accepted below the installed dependency directories. */
+  readonly dependencies: string;
+  /** The `info/exclude` state the scan consulted, or `undefined` when it never read it. */
+  readonly exclude?: ExcludeKey | undefined;
 }
 
-/** Why the working tree files are not the index's, and what the walk saw. */
-async function workingTreeProblem(
-  workspace: string,
-  entries: readonly IndexEntry[],
-  checkpoint?: Checkpoint,
-): Promise<WalkResult> {
+/** What a scan of the working tree is given. */
+interface WalkPlace {
+  readonly workspace: string;
+  readonly entries: readonly IndexEntry[];
+  readonly objects: GitObjects;
+  readonly commonDir: string;
+  readonly dependencyDirs: readonly string[];
+}
+
+/** The state of a scan of the working tree, before it reads anything. */
+function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
   const identities = new Map<string, Identity>();
-  const links = new Map<string, string>();
-  const walk: Walk = {
-    byPath: new Map(entries.map((entry) => [entry.path, entry])),
+  const links = new Map<string, Uint8Array>();
+  const byPath = new Map(place.entries.map((entry) => [entry.path, entry]));
+  const ignore = gitIgnore({
+    objects: place.objects,
+    files: byPath,
+    commonDir: place.commonDir,
+    checkpoint,
+  });
+  const dependencies = new Dependencies({
+    names: place.dependencyDirs,
+    workspace: place.workspace,
+    ignore,
+    indexPaths: () => byPath.keys(),
+    identities,
+    links,
+    checkpoint,
+  });
+  return {
+    byPath,
     seen: new Set(),
     identities,
     links,
-    stack: [{ dir: workspace, prefix: "" }],
+    stack: [{ dir: place.workspace, prefix: "" }],
+    dependencies,
+    ignore,
   };
-  try {
-    identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
-  } catch (error) {
-    return {
-      problem: `cannot be read (${errorName(error)})`,
-      identities,
-      links,
-    };
-  }
+}
+
+/** Why the files below the workspace are not the index's, or `undefined`. */
+async function directoriesProblem(
+  walk: Walk,
+  entries: readonly IndexEntry[],
+  checkpoint?: Checkpoint,
+): Promise<string | undefined> {
   let visited = 0;
   while (walk.stack.length > 0) {
     checkPoint(checkpoint);
@@ -551,43 +585,61 @@ async function workingTreeProblem(
       readonly dir: string;
       readonly prefix: string;
     };
-    let names: string[];
-    try {
-      names = readdirSync(at.dir);
-    } catch (error) {
-      return {
-        problem: `cannot be read (${errorName(error)})`,
-        identities,
-        links,
-      };
-    }
-    for (const name of names) {
+    const listed = listDirectory(
+      at.dir,
+      at.prefix === "" ? "the workspace" : at.prefix,
+    );
+    if (!listed.ok) return listed.problem;
+    for (const name of listed.names) {
       if (++visited % 32 === 0) await yieldInput();
       const found = await visitEntry(walk, at.dir, at.prefix, name, checkpoint);
-      if (found !== undefined) return { problem: found, identities, links };
+      if (found !== undefined) return found;
     }
   }
   const missing = entries.find((entry) => !walk.seen.has(entry.path));
-  return missing === undefined
-    ? { identities, links }
-    : {
-        problem: `is missing ${missing.path} from its working tree`,
-        identities,
-        links,
-      };
+  if (missing !== undefined)
+    return `is missing ${missing.path} from its working tree`;
+  return walk.dependencies.finish();
+}
+
+/** Why the working tree files are not the index's, and what the walk saw. */
+async function workingTreeProblem(
+  place: WalkPlace,
+  checkpoint?: Checkpoint,
+): Promise<WalkResult> {
+  const { workspace, entries } = place;
+  const walk = newWalk(place, checkpoint);
+  const { identities, links, dependencies } = walk;
+  const result = (problem?: string): WalkResult => ({
+    ...(problem === undefined ? {} : { problem }),
+    identities,
+    links,
+    dependencies: dependencies.digest(),
+    exclude: walk.ignore.excludeKey,
+  });
+  try {
+    identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
+  } catch (error) {
+    return result(`cannot be read (${errorName(error)})`);
+  }
+  return result(await directoriesProblem(walk, entries, checkpoint));
 }
 
 /** What the scan verified about the working tree and its index. */
 interface WorktreeIdentity {
   readonly indexDigest: string;
   readonly identities: ReadonlyMap<string, Identity>;
-  readonly links: ReadonlyMap<string, string>;
+  readonly links: ReadonlyMap<string, Uint8Array>;
+  /** The `info/exclude` state the scan consulted, or `undefined` when it never read it. */
+  readonly exclude?: ExcludeKey | undefined;
 }
 
 /** A verified worktree, whose identity can be rechecked synchronously. */
 export interface WorktreeVerified {
   /** Why the worktree is no longer the one the scan verified, or `undefined`. */
   confirm(checkpoint?: Checkpoint): string | undefined;
+  /** A digest of what the scan accepted below the installed dependency directories. */
+  readonly dependencies: string;
 }
 
 interface ConfirmedDir {
@@ -660,13 +712,13 @@ function confirmEntry(
   if (read.isDirectory) return { descend: { dir: full, prefix: path } };
   const target = identity.links.get(path);
   if (target === undefined) return {};
-  let link: string;
+  let link: Buffer;
   try {
-    link = readlinkSync(full);
+    link = readlinkSync(full, { encoding: "buffer" });
   } catch (error) {
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
-  return link === target
+  return link.equals(target)
     ? {}
     : { problem: `has ${path} changed since it was verified` };
 }
@@ -680,13 +732,12 @@ function confirmDir(
   checkpoint?: Checkpoint,
 ): string | undefined {
   checkPoint(checkpoint);
-  let names: string[];
-  try {
-    names = readdirSync(at.dir);
-  } catch (error) {
-    return `cannot be read (${errorName(error)})`;
-  }
-  for (const name of names) {
+  const listed = listDirectory(
+    at.dir,
+    at.prefix === "" ? "the workspace" : at.prefix,
+  );
+  if (!listed.ok) return listed.problem;
+  for (const name of listed.names) {
     const checked = confirmEntry(identity, seen, at, name, checkpoint);
     if (checked.problem !== undefined) return checked.problem;
     if (checked.descend !== undefined) stack.push(checked.descend);
@@ -742,14 +793,24 @@ function treeOf(
     : { ok: true, tree };
 }
 
-/** Why the worktree is not exactly the checked-out commit `commit`, or the verified worktree. */
+/** Where a worktree is and what its installation accepts beyond the commit. */
+export interface WorktreePlace {
+  readonly objects: GitObjects;
+  readonly workspace: string;
+  readonly gitDir: string;
+  /** The git directory the worktree shares with its repository. */
+  readonly commonDir: string;
+  readonly commit: string;
+  /** Directory names the installation accepts as installed dependencies. */
+  readonly dependencyDirs: readonly string[];
+}
+
+/** Why the worktree is not exactly the checked-out commit, or the verified worktree. */
 export async function verifyWorktree(
-  objects: GitObjects,
-  workspace: string,
-  gitDir: string,
-  commit: string,
+  place: WorktreePlace,
   checkpoint?: Checkpoint,
 ): Promise<{ readonly ok: true; readonly value: WorktreeVerified } | Problem> {
+  const { objects, workspace, gitDir, commonDir, commit } = place;
   const named = treeOf(objects, commit, checkpoint);
   if (!named.ok) return named;
   const files = await treeEntries(objects, named.tree, "", 0, checkpoint);
@@ -760,18 +821,24 @@ export async function verifyWorktree(
   if (!index.ok) return index;
   const staged = stagedProblem(index.entries, files.files, checkpoint);
   if (staged !== undefined) return problem(staged);
-  const walked = await workingTreeProblem(workspace, index.entries, checkpoint);
+  const walked = await workingTreeProblem(
+    { ...place, entries: index.entries },
+    checkpoint,
+  );
   if (walked.problem !== undefined) return problem(walked.problem);
   const identity: WorktreeIdentity = {
     indexDigest: index.digest,
     identities: walked.identities,
     links: walked.links,
+    exclude: walked.exclude,
   };
   return {
     ok: true,
     value: {
+      dependencies: walked.dependencies,
       confirm: (at) =>
         confirmIndex(gitDir, identity, at) ??
+        excludeProblem(commonDir, identity.exclude, at) ??
         confirmTree(workspace, identity, at),
     },
   };

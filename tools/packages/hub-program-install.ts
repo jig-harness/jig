@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -157,6 +157,7 @@ async function install(cwd: string) {
       mode: 0o600,
     });
   const env = installEnv(cwd, join(cwd, "denied.log"));
+  const clock = controlledClock(cwd);
   function command(
     action: string,
     overrides: object = {},
@@ -170,6 +171,7 @@ async function install(cwd: string) {
       process.execPath,
       "--no-install",
       "--no-env-file",
+      ...clock.preload,
       "hub/main.js",
       action,
       "config.json",
@@ -201,7 +203,7 @@ async function install(cwd: string) {
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
     ) => Promise<void>,
   ) {
-    const before = Temporal.Now.instant().epochMilliseconds;
+    const before = clock.now();
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
@@ -252,9 +254,7 @@ async function install(cwd: string) {
         );
         expect(log?.fields.port).toBe(Number(new URL(address).port));
         expect(log?.atMs).toBeGreaterThanOrEqual(before);
-        expect(log?.atMs).toBeLessThanOrEqual(
-          Temporal.Now.instant().epochMilliseconds,
-        );
+        expect(log?.atMs).toBeLessThanOrEqual(clock.now());
       }
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
@@ -264,12 +264,42 @@ async function install(cwd: string) {
   }
   /** The installed programs of one host that trusts this Hub's key. */
   const enrollment = (hubUrl: string) =>
-    enrollmentPrograms(cwd, env, {
+    enrollmentPrograms(cwd, env, clock.preload, {
       instanceId: config.instanceId,
       hubUrl: new URL(hubUrl).origin,
       hubKeyFingerprint,
     });
-  return { config, run, serve, enrollment };
+  return { config, run, serve, enrollment, clock };
+}
+
+/** The wall clock of the installed programs, set from outside them: a preload
+ * shifts what each one reads by the offset in a file, at every reading, so a
+ * running Hub sees a new offset too. Host and Hub share it, since their signed
+ * requests have to agree on the time. */
+function controlledClock(cwd: string) {
+  const file = join(cwd, "clock-offset");
+  let offsetMs = 0;
+  const set = (ms: number) => {
+    offsetMs = ms;
+    writeFileSync(`${file}.next`, String(ms));
+    renameSync(`${file}.next`, file);
+  };
+  set(0);
+  writeFileSync(
+    join(cwd, "clock.js"),
+    `const { readFileSync } = require("node:fs");
+const offset = () => Number(readFileSync(${JSON.stringify(file)}, "utf8"));
+const instant = Temporal.Now.instant.bind(Temporal.Now);
+Temporal.Now.instant = () => instant().add({ milliseconds: offset() });
+const now = Date.now;
+Date.now = () => now() + offset();
+`,
+  );
+  return {
+    preload: ["--preload", "./clock.js"],
+    set,
+    now: () => Temporal.Now.instant().epochMilliseconds + offsetMs,
+  };
 }
 
 async function readLine(output: ReadableStream<Uint8Array>) {

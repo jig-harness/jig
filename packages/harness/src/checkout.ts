@@ -393,7 +393,24 @@ function bindingDrift(was: Binding, is: Binding): Refusal | undefined {
 export interface CheckoutVerified {
   /** Why the checkout is no longer the verified one, or `undefined`. */
   confirm(checkpoint?: Checkpoint): Ending | undefined;
+  /** A digest of what was accepted below the installed dependency directories. */
+  readonly dependencies: string;
 }
+
+/** What the installation lets a checkout be: the forges it binds to and the dependency directories it accepts. */
+export interface CheckoutRules {
+  readonly forges: readonly string[];
+  readonly dependencyDirs: readonly string[];
+}
+
+/** The checkout rules an installation record states. */
+export const checkoutRules = (record: {
+  readonly forges: readonly { readonly host: string }[];
+  readonly dependencyDirs?: readonly string[] | undefined;
+}): CheckoutRules => ({
+  forges: record.forges.map(({ host }) => host),
+  dependencyDirs: record.dependencyDirs ?? [],
+});
 
 /**
  * Why the workspace is not the checkout of the order's repository and exact
@@ -406,10 +423,11 @@ export async function verifyCheckout(
   workspace: string,
   order: Order,
   snapshot: Snapshot,
-  forges: readonly string[],
+  rules: CheckoutRules,
   checkpoint?: Checkpoint,
 ): Promise<Outcome<CheckoutVerified> | Ending> {
   try {
+    const { forges } = rules;
     const bound = bindingOf(workspace, order, forges, checkpoint);
     if (!bound.ok) return bound;
     const { gitDir, commonDir, commit } = bound.value;
@@ -421,14 +439,19 @@ export async function verifyCheckout(
     if (wrong !== undefined) return wrong;
     await yieldInput();
     const worktree = await verifyWorktree(
-      objects,
-      workspace,
-      gitDir,
-      commit,
+      {
+        objects,
+        workspace,
+        gitDir,
+        commonDir,
+        commit,
+        dependencyDirs: rules.dependencyDirs,
+      },
       checkpoint,
     );
     if (!worktree.ok) return stale(worktree.problem);
     return ok({
+      dependencies: worktree.value.dependencies,
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {
           const again = bindingOf(workspace, order, forges, at);

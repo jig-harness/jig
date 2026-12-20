@@ -1,4 +1,5 @@
 /** A development checkout must use isolated state, never the operator's live databases. */
+import { bunChildEnv } from "../bun-child.ts";
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
@@ -39,7 +40,7 @@ function systemHome(): Outcome<string, "source-state"> {
             "console.log(JSON.stringify(require('node:os').userInfo().homedir))",
           ],
           {
-            env,
+            env: bunChildEnv(env) as NodeJS.ProcessEnv,
             timeout: 5000,
             maxBuffer: 8192,
             encoding: "utf8",
