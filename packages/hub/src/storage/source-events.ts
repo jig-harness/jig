@@ -17,6 +17,7 @@ import type {
 
 export type SourceEventFamily =
   | "connector-hint"
+  | "connector-dispute"
   | "trusted-confirmation"
   | "coverage-gap"
   | "link"

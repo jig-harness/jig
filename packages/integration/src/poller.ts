@@ -11,6 +11,16 @@ import {
   type Scan,
 } from "./checkpoint.ts";
 import {
+  coverGap,
+  coverScans,
+  type Gap,
+  type GapLog,
+  type GapRepair,
+  nextGap,
+  recordGap,
+  type RepairedBy,
+} from "./gaps.ts";
+import {
   attachPollFailure,
   type BatchRefusalCode,
   BatchRefused,
@@ -32,6 +42,7 @@ import {
   observationPage,
   type PollSource,
   type PollTarget,
+  type ReadContext,
   readContext,
 } from "./pages.ts";
 
@@ -50,25 +61,38 @@ export interface PollOptions {
   source: PollSource;
   /** Send through the caller's governed, authenticated Hub transport. */
   send: IntakeTransport;
+  /** Read only what is missing, then stop. An observation reader reads each
+   * recorded gap again; an inventory reader scans the whole scope again. */
+  repair?: boolean;
   signal?: AbortSignal;
   /** Synchronous callback for private local diagnostics. */
   onDiagnostic?: PollDiagnosticHandler;
 }
+
+/** The newest repair, without the cursors of the range it read. */
+export type PollRepair = Omit<GapRepair, "from" | "to">;
 
 export interface PollResult {
   status: PollStatus;
   pages: number;
   reads: number;
   spend: number;
+  /** The sync has not reached the source's end, or a gap is open. */
   incomplete: boolean;
+  /** Recorded gaps that no acknowledged read has covered yet. */
+  openGaps: number;
   /** Batches the Hub refused for good and this run dropped. */
   refused: number;
   lastAcknowledgedAtMs?: number;
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
+  lastRepair?: PollRepair;
   /** The last dropped batch; its page position stays in the checkpoint. */
   lastRefusal?: { code: BatchRefusalCode; atMs: number };
 }
+
+/** The part of a page that is left once its request is settled. */
+type SettledPage = Omit<Pending, "request">;
 
 const active = new Set<string>();
 const wallMs = () => Temporal.Now.instant().epochMilliseconds;
@@ -108,10 +132,60 @@ function startScan({
 }
 
 function withoutScan(state: Checkpoint): Checkpoint {
-  const next = { ...state, cursor: null, gapInProgress: false };
+  const next = { ...state, cursor: null };
   delete next.scan;
   delete next.pending;
   return next;
+}
+
+/** A scan has no pages to read again: a later one must see the whole scope. */
+function missedScan(): Omit<Gap, "id"> {
+  return {
+    reason: "incomplete-scan",
+    from: null,
+    to: null,
+    recordedAtMs: wallMs(),
+  };
+}
+
+function abandonedScan(state: Checkpoint): Checkpoint {
+  const gap = missedScan();
+  return {
+    ...withoutScan(state),
+    ...recordGap(state, gap),
+    incomplete: true,
+    lastGapAtMs: gap.recordedAtMs,
+  };
+}
+
+/** What one page of the ordinary sync leaves recorded. Reading on, or sending
+ * an earlier page again, clears nothing; a complete scan does. */
+function syncedLog(
+  { cursor, gaps, repairs }: Checkpoint,
+  { nextCursor, done, gap }: SettledPage,
+  { kind }: PollSource,
+  by: RepairedBy,
+): GapLog {
+  const log = { gaps, repairs };
+  if (kind === "inventory") {
+    if (gap) return recordGap(log, missedScan());
+    return done ? coverScans(log, by) : log;
+  }
+  if (!gap) return log;
+  return recordGap(log, {
+    reason: "missing-page",
+    from: cursor,
+    // A sync that stays where it was missed everything after it.
+    to: nextCursor === cursor ? null : nextCursor,
+    recordedAtMs: wallMs(),
+  });
+}
+
+function newestRepair({ repairs }: GapLog): PollRepair | undefined {
+  const newest = repairs.at(-1);
+  if (!newest) return undefined;
+  const { from: _from, to: _to, ...repair } = newest;
+  return repair;
 }
 
 function boundaryMatches(
@@ -191,23 +265,34 @@ function inventoryPendingMatches(
   );
 }
 
+/** The cursor a saved page was read from: its gap's, or the sync's own. */
+function readFrom({ cursor, gaps }: Checkpoint, { repairOf }: Pending) {
+  if (repairOf === undefined) return { cursor };
+  const gap = gaps.find(({ id }) => id === repairOf);
+  return gap && { cursor: gap.from };
+}
+
 function checkpointMatches(
   state: Checkpoint,
   target: PollTarget,
   source: PollSource,
 ): boolean {
   if (!scanMatches(state, target, source)) return false;
-  const { pending, cursor } = state;
+  const { pending } = state;
   if (!pending) return true;
-  const { request, nextCursor } = pending;
+  const { request, nextCursor, repairOf } = pending;
   if (request.payload.idempotencyKey !== request.id) return false;
   if (source.kind === "inventory")
-    return inventoryPendingMatches(pending, state, target);
+    return (
+      repairOf === undefined && inventoryPendingMatches(pending, state, target)
+    );
+  const from = readFrom(state, pending);
   return (
+    from !== undefined &&
     request.kind !== "intake.inventory.start" &&
     request.kind !== "intake.inventory.submit" &&
     nextCursor !== null &&
-    nextCursor !== cursor &&
+    nextCursor !== from.cursor &&
     matchesScope(request, target)
   );
 }
@@ -234,6 +319,7 @@ export async function poll(options: PollOptions): Promise<PollResult> {
     reads: 0,
     spend: 0,
     incomplete: false,
+    openGaps: 0,
     refused: 0,
   };
   if (!validLimits(limits, source.readCost)) return initial;
@@ -269,7 +355,7 @@ export async function poll(options: PollOptions): Promise<PollResult> {
 }
 
 async function pollPages(
-  { target, limits, source, send, onDiagnostic }: PollOptions,
+  { target, limits, source, send, repair, onDiagnostic }: PollOptions,
   path: string,
   deadline: AbortSignal,
   deadlineAt: number,
@@ -295,6 +381,8 @@ async function pollPages(
   let refused = 0;
   let refusalFailure: PollFailure | undefined;
   let lastReadElapsedMs: number | undefined;
+  /** Gaps this run already read and the source could still not supply. */
+  const unavailable = new Set<string>();
 
   function save(next: Checkpoint): void {
     saveCheckpoint(path, next, onDiagnostic);
@@ -307,14 +395,15 @@ async function pollPages(
       lastCompletedAtMs,
       lastGapAtMs,
       lastRefusal,
-      incomplete,
     } = state;
+    const lastRepair = newestRepair(state);
     return {
       status,
       pages,
       reads,
       spend,
-      incomplete,
+      incomplete: state.incomplete || state.gaps.length > 0,
+      openGaps: state.gaps.length,
       refused,
       ...(lastRefusal !== undefined
         ? { lastRefusal: { code: lastRefusal.code, atMs: lastRefusal.atMs } }
@@ -322,31 +411,69 @@ async function pollPages(
       ...(lastAcknowledgedAtMs !== undefined ? { lastAcknowledgedAtMs } : {}),
       ...(lastCompletedAtMs !== undefined ? { lastCompletedAtMs } : {}),
       ...(lastGapAtMs !== undefined ? { lastGapAtMs } : {}),
+      ...(lastRepair ? { lastRepair } : {}),
     };
   }
 
-  function progress(
+  const dueGap = () => nextGap(state.gaps, unavailable);
+
+  const whole = ({ incomplete, gaps }: Checkpoint) =>
+    !incomplete && gaps.length === 0;
+
+  /** Save what one page settled. The run goes on while it has something to
+   * read, which in a repair run is another gap. */
+  function finishPage(
     next: Checkpoint,
-    done: boolean,
-    gap: boolean,
-    refusal?: Refusal,
+    { done, gap, repairOf }: SettledPage,
+    refusal: Refusal | undefined,
   ): PollResult | undefined {
-    const hasGap = state.gapInProgress || gap;
-    next.incomplete = !done || hasGap;
-    // Keep an unresolved gap across later polls until a repair or full rescan.
-    next.gapInProgress = hasGap;
-    if (gap) next.lastGapAtMs = wallMs();
-    if (done && !hasGap) next.lastCompletedAtMs = wallMs();
+    const now = wallMs();
+    if (gap) next.lastGapAtMs = now;
+    // A range read again says nothing about how far the sync has come.
+    if (done && repairOf === undefined && whole(next))
+      next.lastCompletedAtMs = now;
     if (refusal) next.lastRefusal = refusal;
     save(next);
     pages += 1;
     if (refusal) refused += 1;
-    return done ? result(hasGap ? "incomplete" : "complete") : undefined;
+    if (!done || (repair && dueGap())) return undefined;
+    return result(whole(next) ? "complete" : "incomplete");
+  }
+
+  /** Settle one page the Hub acknowledged, refused for good, or had no need
+   * of because it was empty. Only the page a gap was read for can clear it. */
+  function settlePage(
+    next: Checkpoint,
+    page: SettledPage,
+    refusal?: Refusal,
+  ): PollResult | undefined {
+    const by = { repairedAtMs: wallMs(), repairedBy: target.credentialId };
+    if (page.repairOf === undefined) {
+      const log = syncedLog(next, page, source, by);
+      // Reading the scope again in this run would only repeat the failed scan.
+      if (source.kind === "inventory" && page.gap)
+        for (const { id } of log.gaps) unavailable.add(id);
+      const { nextCursor: cursor, done } = page;
+      return finishPage(
+        { ...next, ...log, cursor, incomplete: !done },
+        page,
+        refusal,
+      );
+    }
+    const { log, missed } = coverGap(next, page.repairOf, page, by);
+    if (missed !== undefined) unavailable.add(missed);
+    // An ordinary run that sent a saved repair page goes on with its sync.
+    return finishPage(
+      { ...next, ...log },
+      { ...page, done: repair === true },
+      refusal,
+    );
   }
 
   function preparePending(pending: Pending): void {
     checkRequest(pending.request);
-    save({ ...state, pending, incomplete: true });
+    const incomplete = state.incomplete || pending.repairOf === undefined;
+    save({ ...state, pending, incomplete });
   }
 
   // A batch the Hub refuses for good would be resent identically on every run,
@@ -355,36 +482,40 @@ async function pollPages(
   // Any other refusal concerns the transport, credential, grant or Hub and
   // keeps the request pending: dropping it would lose every page. The Hub also
   // answers `invalid-request` for a skewed clock, version skew or a wrong
-  // route, so a second such page waits until the Hub has accepted a batch.
+  // route, so a second such page waits until the Hub has accepted a batch. A
+  // repair page never waits: its gap is still recorded, and holding it would
+  // stop the ordinary sync over a page that was dropped before.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
     if (!(error instanceof BatchRefused)) throw error;
     const inventory = pending.request.kind.startsWith("intake.inventory.");
-    const ambiguous = !inventory && error.code === "invalid-request";
+    const ambiguous =
+      !inventory &&
+      pending.repairOf === undefined &&
+      error.code === "invalid-request";
     if (ambiguous && state.unconfirmedDrop) throw error;
     const failure = reportFailure(error, onDiagnostic);
+    const { cursor } = readFrom(state, pending) ?? state;
     const refusal: Refusal = {
       code: error.code,
       atMs: wallMs(),
-      cursor: state.cursor,
+      cursor,
     };
     refusalFailure = failure;
     if (inventory) {
       save({
-        ...withoutScan(state),
-        incomplete: true,
-        lastGapAtMs: wallMs(),
+        ...abandonedScan(state),
         lastRefusal: refusal,
       });
       refused += 1;
       return result(failure.code);
     }
-    const next: Checkpoint = { ...state, cursor: pending.nextCursor };
+    const next: Checkpoint = { ...state };
     delete next.pending;
     if (ambiguous) next.unconfirmedDrop = true;
-    return progress(next, pending.done, true, refusal);
+    return settlePage(next, { ...pending, gap: true }, refusal);
   }
 
   async function acceptPending(
@@ -417,11 +548,7 @@ async function pollPages(
       return undefined;
     }
 
-    const next: Checkpoint = {
-      ...state,
-      cursor: pending.nextCursor,
-      lastAcknowledgedAtMs: wallMs(),
-    };
+    const next: Checkpoint = { ...state, lastAcknowledgedAtMs: wallMs() };
     delete next.pending;
     delete next.unconfirmedDrop;
     if (request.kind === "intake.inventory.submit") {
@@ -436,10 +563,54 @@ async function pollPages(
           consistencyMode: request.payload.consistencyMode,
         };
     }
-    return progress(next, pending.done, pending.gap);
+    return settlePage(next, pending);
+  }
+
+  function admitRead(incomplete: boolean): void {
+    save({ ...state, lastReadAtMs: wallMs(), incomplete });
+    lastReadElapsedMs = performance.now();
+    reads += 1;
+    spend += source.readCost;
+  }
+
+  async function readObservations(
+    { readPage }: Extract<PollSource, { kind: "observations" }>,
+    gap: Gap | undefined,
+  ): Promise<PollResult | undefined> {
+    const context: ReadContext = {
+      ...readContext(
+        target,
+        gap ? gap.from : state.cursor,
+        limits.pageItems,
+        deadline,
+        undefined,
+      ),
+      ...(gap ? { repair: { until: gap.to } } : {}),
+    };
+    admitRead(gap === undefined || state.incomplete);
+    const observed = await bounded(deadline, "source-read", () =>
+      readPage(context),
+    );
+    const page = observationPage(observed, context, target);
+    const purpose = gap ? { repairOf: gap.id } : {};
+    if (!page)
+      return settlePage(
+        { ...state },
+        {
+          nextCursor: context.cursor,
+          done: true,
+          gap: observed.gap ?? false,
+          ...purpose,
+        },
+      );
+    preparePending({ ...page, ...purpose });
+    return undefined;
   }
 
   async function readNextPage(): Promise<PollResult | undefined> {
+    if (source.kind === "observations")
+      return readObservations(source, repair ? dueGap() : undefined);
+
     const { scan } = state;
     const context = readContext(
       target,
@@ -448,20 +619,7 @@ async function pollPages(
       deadline,
       scan,
     );
-    save({ ...state, lastReadAtMs: wallMs(), incomplete: true });
-    lastReadElapsedMs = performance.now();
-    reads += 1;
-    spend += source.readCost;
-    if (source.kind === "observations") {
-      const observed = await bounded(deadline, "source-read", () =>
-        source.readPage(context),
-      );
-      const page = observationPage(observed, context, target);
-      if (!page) return progress({ ...state }, true, observed.gap ?? false);
-      preparePending(page);
-      return undefined;
-    }
-
+    admitRead(true);
     if (!scan) throw new PollStopped("invalid-checkpoint");
     const inventory = await bounded(deadline, "source-read", () =>
       source.readPage({
@@ -506,6 +664,8 @@ async function pollPages(
     if (scan && scan.boundary.expiresAtMs <= wallMs())
       throw new PollStopped("scan-boundary-expired");
     if (pending) return acceptPending(pending);
+    if (repair && !dueGap())
+      return result(whole(state) ? "complete" : "incomplete");
     if (source.readCost > limits.maxSpend - spend) return result("spend-limit");
     return prepareNextPage();
   }
@@ -526,11 +686,7 @@ async function pollPages(
       source.kind === "inventory"
     ) {
       try {
-        save({
-          ...withoutScan(state),
-          incomplete: true,
-          lastGapAtMs: wallMs(),
-        });
+        save(abandonedScan(state));
       } catch (clearError) {
         const cleared = reportFailure(clearError, onDiagnostic);
         return attachPollFailure(result(cleared.code), cleared);
