@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { FOLLOWUP_KIND } from "../../../plugin/shared/records/followup-claims.ts";
+import { FOLLOWUP_KIND } from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import {
   manualMarker,
   markerRun,
@@ -37,7 +37,7 @@ import {
   GUARD_VERSION,
   HEARTBEAT_KIND,
   LAUNCH_KIND,
-} from "../../../plugin/shared/orca-guard.ts";
+} from "../../../packages/harness/src/shared/orca-guard.ts";
 import {
   NOT_RECORDS,
   RECORD_KINDS,

@@ -5,7 +5,10 @@
  * moves, whose `sleep` moves it on.
  */
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 
 /** Linear's three minutes, written here on purpose: not the adapter's own constant. */
 const WINDOW_MS = 3 * 60_000;

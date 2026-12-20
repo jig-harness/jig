@@ -34,10 +34,7 @@ import {
   MUTEX_EXPIRY_MIN,
   type ProcessIdentity,
 } from "../../../../../../../plugin/shared/liveness.ts";
-import {
-  poll,
-  PollTimeoutError,
-} from "../../../../../../../plugin/shared/retry.ts";
+import { poll, PollTimeoutError } from "../../../../shared/retry.ts";
 import {
   ExitError,
   cliScopeSignal,

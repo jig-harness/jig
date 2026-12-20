@@ -57,7 +57,7 @@ import {
   PROVISIONAL_OUTCOMES,
   PROVISIONAL_TOKEN,
   qualifyingOutcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+} from "../../shared/drive/outcome.ts";
 import {
   helperTimeoutSeconds,
   resolvePr,

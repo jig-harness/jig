@@ -19,7 +19,7 @@ import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts
 import {
   CONCLUDED_MAX,
   CLOSING_REPORT_SCHEMA,
-} from "../../../../../../../plugin/shared/closing-report.ts";
+} from "../../../../shared/closing-report.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import {

@@ -14,7 +14,7 @@
 import {
   CANONICAL_SEVERITIES,
   SEVERITY_UNKNOWN,
-} from "../../../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../../shared/review-threads/ladder.ts";
 
 /**
  * The priority each severity token files at. A blocker is urgent, since

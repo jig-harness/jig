@@ -165,7 +165,7 @@ areas:
   tracker:
     title: "The tracker interface and its adapters"
     category: library
-    paths: ["plugin/shared/tracker/**"]
+    paths: ["plugin/shared/tracker/**", "packages/harness/src/shared/tracker/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -538,7 +538,7 @@ areas:
   plugin-shared:
     title: "The plugin's shared code: what more than one skill imports"
     category: library
-    paths: ["plugin/shared/**"]
+    paths: ["plugin/shared/**", "packages/harness/src/shared/**", "tools/packages/harness/test-support/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: plugin
@@ -1130,7 +1130,7 @@ areas:
           - "plugin/skills/do-item/SKILL.md"
           - "plugin/skills/drive-pr/SKILL.md"
           - "packages/harness/src/skills/drive-pr/drive-status.ts"
-          - "plugin/shared/drive/outcome.ts"
+          - "packages/harness/src/shared/drive/outcome.ts"
           - "packages/harness/src/skills/drive-pr/drive.ts"
           - "packages/harness/src/skills/drive-pr/lib/driver/**"
           - "packages/harness/src/skills/drive-pr/lib/state/lease.ts"
@@ -1142,7 +1142,7 @@ areas:
           - "tools/drive-pr/__tests__/protocol-test.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
-          - "plugin/shared/orca-tabs.ts"
+          - "packages/harness/src/shared/orca-tabs.ts"
           - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
           - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
           - "plugin/shared/pr-labels/projection.ts"
@@ -1151,7 +1151,7 @@ areas:
           - "plugin/shared/records/registry-machine-rows.json"
           - "plugin/shared/records/not-records.ts"
           - "plugin/shared/records/envelope.ts"
-          - "plugin/shared/reply-markers.ts"
+          - "packages/harness/src/shared/reply-markers.ts"
           - "plugin/shared/summary-answer-blocks.ts"
           - "plugin/shared/records/followup-values.ts"
           - "plugin/shared/records/writer.ts"

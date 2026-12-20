@@ -21,7 +21,7 @@ import {
   processCompletionPath,
   publishProcessIdentity,
 } from "../../../plugin/shared/process-registry.ts";
-import { poll } from "../../../plugin/shared/retry.ts";
+import { poll } from "../../../packages/harness/src/shared/retry.ts";
 import {
   observationPath,
   observedDriverGone,

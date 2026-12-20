@@ -19,7 +19,7 @@ import {
   CHANGES_STATUS_ARGS,
   GIT_OPERATION_MARKERS,
   hidesIndexChanges,
-} from "../../../../../plugin/shared/idle-holder.ts";
+} from "../../shared/idle-holder.ts";
 import {
   ORCA_LIST_LIMIT,
   orcaFailure,
@@ -61,7 +61,7 @@ import {
   verifiedWorktreeActivity,
 } from "./worktree-git.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
-import type { VerifiedFiles } from "../../../../../plugin/shared/gc-verified-files.ts";
+import type { VerifiedFiles } from "../../shared/gc-verified-files.ts";
 import {
   inspectVerifiedFiles,
   reconcileVerifiedFiles,

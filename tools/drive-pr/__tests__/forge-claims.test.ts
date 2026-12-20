@@ -39,8 +39,8 @@ import {
   type ListedClaim,
   readClaim,
   standing,
-} from "../../../plugin/shared/records/forge-claims.ts";
-import { FOLLOWUP_CLAIM } from "../../../plugin/shared/records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
+import { FOLLOWUP_CLAIM } from "../../../packages/harness/src/shared/records/followup-claims.ts";
 
 const PLUGIN = join(import.meta.dir, "../../../plugin");
 const DRIVE = join(

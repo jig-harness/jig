@@ -42,7 +42,7 @@ import {
 import {
   isProvisionalReply,
   PROVISIONAL_OUTCOMES,
-} from "../../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../../shared/drive/outcome.ts";
 import { threadComments } from "../thread-comments.ts";
 import {
   ghCall,

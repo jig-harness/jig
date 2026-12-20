@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { jiraAuthorization } from "../../tracker/jira/credential.ts";
-import { httpTransport, httpFailure } from "../../tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import {
+  httpTransport,
+  httpFailure,
+} from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import {
   GATEWAY,
   issue,

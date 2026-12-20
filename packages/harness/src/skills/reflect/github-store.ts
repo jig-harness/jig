@@ -51,7 +51,7 @@ import {
   readStore,
   repair,
 } from "./lib/github/store.ts";
-import { githubSetting } from "../../../../../plugin/shared/reflection/settings.ts";
+import { githubSetting } from "../../shared/reflection/settings.ts";
 import { appendInput, sinceInput } from "./lib/store-io.ts";
 
 const USAGE =

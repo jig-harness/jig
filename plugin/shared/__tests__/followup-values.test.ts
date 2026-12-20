@@ -18,13 +18,13 @@ import {
   FOLLOWUP_CLAIM,
   manualClaim,
   saysOf,
-} from "../records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import {
   type ClaimDraft,
   type ClaimRecord,
   claimBody,
   readClaim,
-} from "../records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import { tickClaim } from "./followup-marker-fixtures.ts";
 
 const WRITER = { host: "sha256:0123456789abcdef" };

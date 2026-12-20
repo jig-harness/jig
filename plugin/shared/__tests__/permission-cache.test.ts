@@ -6,12 +6,12 @@ import {
   diskPermissionStore,
   PERMISSION_TTL_MS,
   type PermissionStore,
-} from "../permission-cache.ts";
+} from "../../../packages/harness/src/shared/permission-cache.ts";
 import {
   readGitHubRepositoryPermission,
   repositoryAuthorTrust,
   verifyGitHubListing,
-} from "../trusted-authors.ts";
+} from "../../../packages/harness/src/shared/trusted-authors.ts";
 
 const env = { GH_TOKEN: "token-a" };
 

@@ -17,7 +17,7 @@ It is machine tooling: it runs from a checkout of this repository, not from
 the plugin. (The workspace launcher that once used it as its `orca` provider
 left with the `hub-1.0` cutover and lives on `main`.) The rules it opens a branch's worktree by, and runs the
 create hook once by, live in the plugin
-([plugin/shared/orca-workspace/](../../plugin/shared/orca-workspace/open.ts)),
+([plugin/shared/orca-workspace/](../../packages/harness/src/shared/orca-workspace/open.ts)),
 so plugin code that opens an Orca workspace follows the same ones. Herdr remains the [workspace runtime](../../GLOSSARY.md)
 Jig's tooling targets first
 ([ADR-0005](../../docs/adr/ADR-0005-herdr-is-the-primary-workspace-runtime.md));

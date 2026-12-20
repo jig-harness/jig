@@ -1,5 +1,8 @@
 import { registerSignalHandler } from "../../../../plugin/shared/cleanup.ts";
-import { poll, PollTimeoutError } from "../../../../plugin/shared/retry.ts";
+import {
+  poll,
+  PollTimeoutError,
+} from "../../../../packages/harness/src/shared/retry.ts";
 // Docker/Postgres replay skeleton. Engine normalization remains consumer-owned.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";

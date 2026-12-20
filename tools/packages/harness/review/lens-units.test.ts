@@ -5,7 +5,7 @@ import {
   DiffError,
   diffLines,
   unquote,
-} from "../../../../plugin/shared/review-lenses/diff-lines.ts";
+} from "../../../../packages/harness/src/shared/review-lenses/diff-lines.ts";
 import {
   EffectiveDiffError,
   effectiveDiff,
@@ -16,13 +16,13 @@ import { lensBrief } from "../../../../packages/harness/src/skills/review/lens-b
 import {
   LensConfigError,
   parseLens,
-} from "../../../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../../../packages/harness/src/shared/review-lenses/lens-file.ts";
 import {
   firstMatch,
   parseLensConfig,
   requireKnownIds,
   selectLens,
-} from "../../../../plugin/shared/review-lenses/lens-selection.ts";
+} from "../../../../packages/harness/src/shared/review-lenses/lens-selection.ts";
 import {
   lensesLine,
   rate,

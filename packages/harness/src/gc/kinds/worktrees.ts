@@ -15,7 +15,7 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { run } from "../../../../../plugin/shared/proc.ts";
-import { HOOKS_DIR } from "../../../../../plugin/shared/worktree-hooks.ts";
+import { HOOKS_DIR } from "../../shared/worktree-hooks.ts";
 import {
   basename,
   dirname,
@@ -77,10 +77,10 @@ import {
   type HeadHold,
 } from "./worktree-head-hold.ts";
 import type { CollectionKind, Proof, Resource } from "../types.ts";
-import { DEFAULT_REGENERABLE_PATHS } from "../../../../../plugin/shared/gc-regenerable-paths.ts";
+import { DEFAULT_REGENERABLE_PATHS } from "../../shared/gc-regenerable-paths.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
-import { readWorktreeOwner } from "../../../../../plugin/shared/process-worktree-owner.ts";
-import { exclusiveGcLock } from "../../../../../plugin/shared/gc-lock.ts";
+import { readWorktreeOwner } from "../../shared/process-worktree-owner.ts";
+import { exclusiveGcLock } from "../../shared/gc-lock.ts";
 import { processWorktreeIdle } from "../process-worktrees.ts";
 import { snapshotBaseHooks } from "./worktree-base-hooks.ts";
 import {
@@ -89,7 +89,7 @@ import {
   withOrcaEvidence,
 } from "./worktree-owned-proof.ts";
 import { shellQuote } from "../../../../../plugin/shared/cli.ts";
-import type { VerifiedFiles } from "../../../../../plugin/shared/gc-verified-files.ts";
+import type { VerifiedFiles } from "../../shared/gc-verified-files.ts";
 import {
   admitAfterHook,
   withVerificationFailure,

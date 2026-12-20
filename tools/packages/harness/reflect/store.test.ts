@@ -18,7 +18,7 @@ import { MAX_BUFFER_BYTES, tsArgv } from "../../../../plugin/shared/proc.ts";
 import {
   eventText,
   KINDS,
-} from "../../../../plugin/shared/reflection/events.ts";
+} from "../../../../packages/harness/src/shared/reflection/events.ts";
 import {
   EXIT,
   runStore,

@@ -12,11 +12,11 @@ import {
   type EpicAcceptanceMetaPayload,
   type EpicVerdict,
   type DatedComment,
-} from "../../../../../../plugin/shared/epic-closure.ts";
+} from "../../../shared/epic-closure.ts";
 import {
   epicChildDisposition,
   type ReconcileVocabulary,
-} from "../../../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../../shared/pickup/epic-child.ts";
 import {
   type AcceptanceRead,
   type AcceptanceSnapshot,
@@ -28,11 +28,11 @@ import {
   readAcceptance,
   scopeDigest,
   verdictConflicts,
-} from "../../../../../../plugin/shared/pickup/epic-acceptance.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
 import {
   EpicSweepError,
   type ScopeAssessment,
-} from "../../../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+} from "../../../shared/pickup/epic-sweep-plan.ts";
 import {
   closeAcceptedEpic,
   prepareSweepTracker,

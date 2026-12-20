@@ -4582,7 +4582,7 @@ make, use the entry's term instead.
   pass that asks for the resource shares one reading; across evaluations each
   page is asked again with its *ETag*, and the page after the last one is asked
   too (the **tail probe**), so a page added at the end is not missed
-  ([observed paged reads](plugin/shared/outbound/observed-pages.ts)).
+  ([observed paged reads](packages/harness/src/shared/outbound/observed-pages.ts)).
 - **NDJSON (newline-delimited JSON)** — structured JSON records written one per
   line, so a command can consume them as a stream.
 - <a id="trace-span"></a>**Trace span** — a timed record of one operation, such as a command or a

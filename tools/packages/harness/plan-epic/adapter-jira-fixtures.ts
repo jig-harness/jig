@@ -24,7 +24,7 @@ import {
   page,
   SITE,
 } from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
-import { markdownToAdf } from "../../../../plugin/shared/tracker/jira/adf.ts";
+import { markdownToAdf } from "../../../../packages/harness/src/shared/tracker/jira/adf.ts";
 import type { Tracker } from "../../../../plugin/shared/tracker/port.ts";
 import type { PlanTracker } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";
 import { Defect } from "../../../../plugin/shared/outcome.ts";

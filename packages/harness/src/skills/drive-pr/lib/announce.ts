@@ -42,7 +42,7 @@ import {
   readBack,
   type Standing,
   withdraw,
-} from "../../../../../../plugin/shared/records/forge-claims.ts";
+} from "../../../shared/records/forge-claims.ts";
 import {
   localWriter,
   type Writer,

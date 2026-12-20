@@ -7,7 +7,7 @@ import {
   processTable,
   type ProcessRow,
 } from "../../../plugin/shared/process-table.ts";
-import { poll } from "../../../plugin/shared/retry.ts";
+import { poll } from "../../../packages/harness/src/shared/retry.ts";
 import {
   observationPath,
   removeDriverObservation,

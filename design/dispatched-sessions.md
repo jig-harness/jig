@@ -175,7 +175,7 @@ On the Orca runtime, every exit closes the run's tab. The report, or the
 cause the wrapper, the driver or the steward recorded, holds what a person
 read the tab for, and a drive's output stays in its driver log
 (`drive-pr-<PR>.log`), as it does today. The run tab rules stay as they
-are ([`plugin/shared/orca-tabs.ts`](../plugin/shared/orca-tabs.ts)): only
+are ([`plugin/shared/orca-tabs.ts`](../packages/harness/src/shared/orca-tabs.ts)): only
 the recorded terminal is closed, never a pane a person added, and a
 terminal someone typed into stays open.
 

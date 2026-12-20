@@ -9,7 +9,7 @@
  * park and the answer; every other exit says what the terminal-state registry's
  * `report.stop` says for it.
  */
-import { redactReportText } from "../../../../../../../plugin/shared/closing-report.ts";
+import { redactReportText } from "../../../../shared/closing-report.ts";
 import {
   CI_HOLD_DEADLOCK,
   CI_HOLD_DEADLOCK_REASON,

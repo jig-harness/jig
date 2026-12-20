@@ -17,7 +17,7 @@ import {
 import * as forge from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts";
 import * as proc from "../../../plugin/shared/drive/proc.ts";
 import type { RestSpendGate } from "../../../packages/harness/src/skills/drive-pr/lib/fleet-health-budget.ts";
-import * as trusted from "../../../plugin/shared/trusted-authors.ts";
+import * as trusted from "../../../packages/harness/src/shared/trusted-authors.ts";
 import {
   ledgerFromState,
   renderLedger,

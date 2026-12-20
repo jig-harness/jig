@@ -20,7 +20,7 @@ import {
   parseIssueRefs,
   type WindowSpec,
 } from "./fleet-health.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import type {
   IssueComments,
@@ -45,7 +45,7 @@ export type Gh = typeof realGhCall;
 
 import type { Repo } from "./sample.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
-import { newestEpicVerdict } from "../../../../../../plugin/shared/epic-closure.ts";
+import { newestEpicVerdict } from "../../../shared/epic-closure.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 
 // ── GitHub ─────────────────────────────────────────────────────────────────

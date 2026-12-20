@@ -310,10 +310,15 @@ test.skipIf(process.platform === "win32")(
         const mode = file.endsWith("/executable.txt") ? 0o755 : 0o644;
         write(file, text, mode);
       }
+      const external = "plugin/runtime/future.ts";
+      write(external, 'export * from "../../packages/harness/src/main.ts";');
+      write("packages/harness/src/main.ts", "export const entry = 1;");
       const result = runGate(0, {}, repo);
       expectSpawnExit({ ...result, exitCode: result.status }, 1);
       const paths = result.stderr.match(/^plugin\/[^:]+(?=:)/gm) ?? [];
-      expect([...paths].sort()).toEqual(Object.keys(forbidden).sort());
+      expect([...paths].sort()).toEqual(
+        [...Object.keys(forbidden), external].sort(),
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

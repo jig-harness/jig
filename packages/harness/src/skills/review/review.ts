@@ -47,15 +47,12 @@ import {
 import { instructionFiles, lensBrief } from "./lens-brief.ts";
 import { runMain } from "../../../../../plugin/shared/cli.ts";
 import { skillArgv } from "../self.ts";
-import { seedLensText } from "../../../../../plugin/shared/review-lenses/seed-lenses.ts";
-import {
-  parseLens,
-  realInside,
-} from "../../../../../plugin/shared/review-lenses/lens-file.ts";
+import { seedLensText } from "../../shared/review-lenses/seed-lenses.ts";
+import { parseLens, realInside } from "../../shared/review-lenses/lens-file.ts";
 import {
   renderSelection,
   type Selection,
-} from "../../../../../plugin/shared/review-lenses/lens-selection.ts";
+} from "../../shared/review-lenses/lens-selection.ts";
 
 class ReviewError extends Error {
   override name = "ReviewError";

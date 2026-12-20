@@ -15,7 +15,7 @@ import {
   readEpicAcceptClaim,
   readEpicAcceptanceMeta,
   readEpicAcceptRequest,
-} from "../../../plugin/shared/epic-closure.ts";
+} from "../../../packages/harness/src/shared/epic-closure.ts";
 import { parseRule } from "../../../plugin/shared/rule-matcher.ts";
 import { s } from "../../../plugin/shared/shapes.ts";
 import {
@@ -25,11 +25,11 @@ import {
 import {
   claimBody,
   readClaim,
-} from "../../../plugin/shared/records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
   manualClaim,
-} from "../../../plugin/shared/records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import { tickClaim } from "../../../plugin/shared/__tests__/followup-marker-fixtures.ts";
 import {
   announcementDraft,
@@ -39,7 +39,7 @@ import {
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../../../plugin/shared/pickup/claim-marker.ts";
+} from "../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import { answerComment } from "../../../packages/harness/src/skills/drive-pr/lib/answer-comment.ts";
 import {
   parseInboxMessage,
@@ -61,8 +61,11 @@ import {
   carriedBody,
   linkBody,
   markerOf,
-} from "../../../plugin/shared/tracker/github/attachments.ts";
-import { eventText, newId } from "../../../plugin/shared/reflection/events.ts";
+} from "../../../packages/harness/src/shared/tracker/github/attachments.ts";
+import {
+  eventText,
+  newId,
+} from "../../../packages/harness/src/shared/reflection/events.ts";
 import { sampleFinding } from "../../../packages/harness/src/skills/reflect/store-contract.ts";
 import {
   commentsFor,

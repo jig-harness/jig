@@ -34,7 +34,7 @@ import {
   ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
-import { banner } from "../../../../../plugin/shared/changelog/banner.ts";
+import { banner } from "../../shared/changelog/banner.ts";
 import { loadResolved } from "../../../../../plugin/shared/changelog/config.ts";
 import {
   actionId,

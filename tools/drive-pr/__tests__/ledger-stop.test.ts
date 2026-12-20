@@ -1,4 +1,4 @@
-import { poll } from "../../../plugin/shared/retry.ts";
+import { poll } from "../../../packages/harness/src/shared/retry.ts";
 import { describe, expect, it } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";

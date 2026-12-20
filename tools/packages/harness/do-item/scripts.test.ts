@@ -16,7 +16,7 @@ import { join, delimiter } from "node:path";
 import { load as loadYaml } from "../../../../plugin/shared/yaml.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import { determineAgents as determine } from "../../../../packages/harness/src/skills/do-item/determine_agent.ts";
-import { parseAgentRouting } from "../../../../plugin/shared/pickup/agent-routing.ts";
+import { parseAgentRouting } from "../../../../packages/harness/src/shared/pickup/agent-routing.ts";
 import { parseArgs } from "../../../../plugin/shared/pickup/cli.ts";
 import {
   parseNewIssue,

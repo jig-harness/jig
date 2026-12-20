@@ -15,12 +15,12 @@ import { run, tsArgv } from "../../../../plugin/shared/proc.ts";
 import {
   eventText,
   type ReflectionEvent,
-} from "../../../../plugin/shared/reflection/events.ts";
+} from "../../../../packages/harness/src/shared/reflection/events.ts";
 import {
   COMMENT_MARK,
   recordMarkdown,
 } from "../../../../packages/harness/src/skills/reflect/lib/github/model.ts";
-import { parseReflection } from "../../../../plugin/shared/reflection/settings.ts";
+import { parseReflection } from "../../../../packages/harness/src/shared/reflection/settings.ts";
 import {
   EXIT,
   runStore,

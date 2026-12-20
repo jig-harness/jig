@@ -11,13 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
-import { gitHubClient } from "../../tracker/github/client.ts";
+import { gitHubClient } from "../../../../packages/harness/src/shared/tracker/github/client.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { gitHubTracker } from "../../tracker/github/tracker.ts";
+import { gitHubTracker } from "../../../../packages/harness/src/shared/tracker/github/tracker.ts";
 import {
   ghTransport,
   requestRepository,
-} from "../../tracker/github/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import type { ghCall } from "../../drive/proc.ts";
 import { runWithFakeGh } from "../../../../lib/test-helpers/run-with-fake-gh.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";

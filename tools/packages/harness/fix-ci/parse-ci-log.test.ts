@@ -11,7 +11,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FailingStatus } from "../../../../plugin/shared/ci-status.ts";
+import type { FailingStatus } from "../../../../packages/harness/src/shared/ci-status.ts";
 import { failed, ok as okOutcome } from "../../../../plugin/shared/outcome.ts";
 import {
   type CommandResult,

@@ -17,12 +17,12 @@
  * beats.
  */
 import { duringShutdown } from "../../../../../../../plugin/shared/cleanup.ts";
-import { failureText } from "../../../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../../../shared/failure-text.ts";
 import {
   type ForgeLimit,
   fenceOnForgeLimit,
 } from "../../../../../../../plugin/shared/outbound/forge-limit-seen.ts";
-import { stopKey } from "../../../../../../../plugin/shared/pr-labels/blocked.ts";
+import { stopKey } from "../../../../shared/pr-labels/blocked.ts";
 import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT } from "../doctor.ts";
 import {

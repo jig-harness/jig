@@ -15,7 +15,7 @@ is.
 
 This is the design of [plan.md](plan.md) item 26. The shared detector it
 rests on (step 1 of the build order) is built:
-[`plugin/shared/detect.ts`](../plugin/shared/detect.ts), which the audit's
+[`plugin/shared/detect.ts`](../packages/harness/src/shared/detect.ts), which the audit's
 configuration fit calls to print a starter configuration, never writing one.
 The skill itself, its pointers and the project-level enablement remain open.
 

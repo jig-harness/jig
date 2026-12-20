@@ -5,7 +5,7 @@ import {
   applyCommonChangelog,
   credited,
   isBreaking,
-} from "../../../../plugin/shared/changelog/common-changelog.ts";
+} from "../../../../packages/harness/src/shared/changelog/common-changelog.ts";
 import {
   type ChangeNote,
   parseNote,
@@ -15,7 +15,7 @@ import {
   hostLinks,
   parseRemote,
 } from "../../../../plugin/shared/changelog/remote.ts";
-import { pullRequestOf } from "../../../../plugin/shared/changelog/history.ts";
+import { pullRequestOf } from "../../../../packages/harness/src/shared/changelog/history.ts";
 import { release } from "../../../../packages/harness/src/skills/changelog/release.ts";
 import {
   COMMON_CHANGELOG,

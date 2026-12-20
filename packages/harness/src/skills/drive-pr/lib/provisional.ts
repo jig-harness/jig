@@ -25,7 +25,7 @@ import { fail } from "../../../../../../plugin/shared/drive/cli.ts";
 import {
   isProvisionalReply,
   qualifyingOutcome,
-} from "../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";

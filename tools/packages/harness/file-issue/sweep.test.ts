@@ -397,10 +397,10 @@ it("shares one census across the pages and started list", async () => {
   };
   let calls = 0;
   const { withFacets } = await import(
-    "../../../../plugin/shared/tracker/facets/tracker.ts"
+    "../../../../packages/harness/src/shared/tracker/facets/tracker.ts"
   );
   const shared = withFacets(
-    core as unknown as import("../../../../plugin/shared/tracker/facets/tracker.ts").CoreTracker,
+    core as unknown as import("../../../../packages/harness/src/shared/tracker/facets/tracker.ts").CoreTracker,
     facetsFor(LABEL_SECTION),
     new Set(["type", "priority", "size"]),
   );

@@ -36,7 +36,7 @@ beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-lint-copy-")));
   writeWorkingArtifact(root, join(scratch, "artifact"));
   // The harness holds the scripts, built with the plugin's shared code beside it.
-  for (const path of ["skills", "self.ts", "refusal.ts"])
+  for (const path of ["skills", "shared", "self.ts", "refusal.ts"])
     cpSync(
       join(root, "packages", "harness", "src", path),
       join(scratch, "artifact", "packages", "harness", "src", path),

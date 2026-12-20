@@ -20,7 +20,7 @@ import {
   DEFAULT_PASS_TRANSPORT_RETRIES,
 } from "../../../../../../../plugin/shared/drive/overlay.ts";
 
-import { reflectionSwitch } from "../../../../../../../plugin/shared/reflection/settings.ts";
+import { reflectionSwitch } from "../../../../shared/reflection/settings.ts";
 
 // The words `mark-ready.ts` documents as its whole exit-0 STDOUT contract (its
 // own top-of-file comment). Exit 0 with anything else is a malformed or
@@ -344,7 +344,7 @@ export type RepairDispatch =
       unwitnessed?: boolean;
       providerWall?: import("../quota/types.ts").QuotaBlock | null;
       providerTransportReset?:
-        | import("../../../../../../../plugin/shared/outbound/provider-transport.ts").ProviderTransportReset
+        | import("../../../../shared/outbound/provider-transport.ts").ProviderTransportReset
         | null;
       /** Account identity captured immediately before this repair pass spawned. */
       providerIdentity?: import("../identity.ts").AccountIdentity;

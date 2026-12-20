@@ -12,23 +12,26 @@ import {
   type ClaimResult,
   type ClaimTracker,
   claimIssue,
-} from "../../pickup/claim.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim.ts";
 import {
   type ClaimOutcome,
   claimMarkerBody,
   claimOutcomeBody,
   readClaimMarker,
   readClaimOutcome,
-} from "../../pickup/claim-marker.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import {
   CLAIM_LAPSE_MS,
   claimWithMarker,
   RECOVERY_DEADLINE_MS,
   RECOVERY_READS,
   type TokenTracker,
-} from "../../pickup/claim-token.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-token.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import type { CommentFact, Tracker } from "../../tracker/port.ts";
 import {
   githubClaimStore,

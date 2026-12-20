@@ -7,7 +7,7 @@
  * forge's own listing produces; the study never calls the forge itself.
  */
 import { isMapping } from "../../plugin/shared/config-layers.ts";
-import { OUTCOME_CLASSES } from "../../plugin/shared/outcome-classes.ts";
+import { OUTCOME_CLASSES } from "../../packages/harness/src/shared/outcome-classes.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
 

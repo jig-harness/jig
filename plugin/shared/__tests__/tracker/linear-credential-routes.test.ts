@@ -5,7 +5,7 @@ import {
   credentialRoute,
   LINEAR_CREDENTIAL_ROUTES,
   TEAM_VISIBLE_OPERATION,
-} from "../../tracker/linear-credential-routes.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-credential-routes.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
 const TRACKER = join(PLUGIN, "shared", "tracker");

@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { parseIssueFact } from "../../../plugin/shared/tracker/linear.ts";
+import { parseIssueFact } from "../../../packages/harness/src/shared/tracker/linear.ts";
 import { parseConfig } from "../../../packages/harness/src/skills/drive-pr/lib/fleet-health-config.ts";
 import {
   BudgetError,

@@ -6,7 +6,7 @@ import {
   type ItemResult,
   type Report,
 } from "./lib/finish-round-report.ts";
-import { retryAttempts } from "../../../../../plugin/shared/retry.ts";
+import { retryAttempts } from "../../shared/retry.ts";
 /**
  * Finish one drive-pr round: take a validated commit that exists locally all
  * the way to "the held batch is drained, or every refusal is named".
@@ -165,7 +165,7 @@ import { retryAttempts } from "../../../../../plugin/shared/retry.ts";
  * "some session" goes looking in its own tree for one that is not there.
  */
 
-import { isTransparentFollowUp } from "../../../../../plugin/shared/drive/bot-confirmation.ts";
+import { isTransparentFollowUp } from "../../shared/drive/bot-confirmation.ts";
 import { applyCommitPrefix } from "./lib/commit-prefix-step.ts";
 import {
   fail,
@@ -177,7 +177,7 @@ import {
 import {
   hasLeaveOpenMarker,
   qualifyingOutcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+} from "../../shared/drive/outcome.ts";
 import { threadAwaitsAlert } from "./lib/scanner-sweep-guard.ts";
 import {
   ciHoldTimeoutSeconds,

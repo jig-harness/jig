@@ -22,7 +22,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
+import { isBuiltin } from "node:module";
 import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
@@ -575,6 +576,91 @@ function parentDirs(path: string): string[] {
   const out: string[] = [];
   for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
   return out;
+}
+
+/** Whether the plugin can load the specifier from its own installed files. */
+function pluginImportAllowed(
+  dir: string,
+  files: ReadonlySet<string>,
+  importer: string,
+  specifier: string,
+): boolean {
+  if (isBuiltin(specifier) || specifier === "bun:sqlite") return true;
+  if (!/^\.{1,2}\//.test(specifier)) return false;
+  try {
+    const target = realpathSync(Bun.resolveSync(specifier, dirname(importer)));
+    return files.has(relative(dir, target).split(sep).join("/"));
+  } catch {
+    return false;
+  }
+}
+
+/** Runtime load expressions whose paths Bun's import scan cannot settle. */
+function computedPluginLoads(file: string, text: string): string[] {
+  const parsed = parseSync(file, text, {
+    lang: file.endsWith("x") ? "tsx" : "ts",
+  });
+  if (parsed.errors.length || !isNode(parsed.program))
+    return ["its runtime imports could not be parsed"];
+  const problems = new Set<string>();
+  walkAst(parsed.program, (node) => {
+    if (
+      node.type === "ImportExpression" &&
+      literalValue(node.source) === undefined
+    )
+      problems.add("it loads a module by a computed path");
+    if (node.type !== "CallExpression" || !isNode(node.callee)) return;
+    if (
+      isLoader(node.callee) &&
+      literalValue((node.arguments as unknown[])[0]) === undefined
+    )
+      problems.add("it loads a module by a computed path");
+    if (
+      builtinCall(node.callee) ||
+      isLoaderMember(node.callee) ||
+      isMetaRequire(node.callee)
+    )
+      problems.add("it uses a runtime module loader outside the import scan");
+  });
+  return [...problems];
+}
+
+/**
+ * The plugin's half of the installed boundary. Its relative imports must
+ * resolve inside the built artifact and all other imports must be built-ins.
+ * The bundled harness's half is enforced by `artifactProblems`.
+ */
+export function pluginArtifactImportProblems(
+  artifact: string,
+  written: readonly string[],
+): { file: string; problem: string }[] {
+  const dir = realpathSync(artifact);
+  const files = new Set(written.filter((path) => path.startsWith("plugin/")));
+  const problems = [];
+  for (const file of files) {
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(file) || /\.d\.[cm]?ts$/.test(file))
+      continue;
+    const importer = join(dir, file);
+    if (!lstatSync(importer).isFile()) {
+      problems.push({
+        file,
+        problem: "the plugin module is not a regular file",
+      });
+      continue;
+    }
+    const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
+    const loader = file.endsWith("x") ? "tsx" : "ts";
+    for (const issue of computedPluginLoads(file, text))
+      problems.push({ file, problem: issue });
+    for (const { path } of new Bun.Transpiler({ loader }).scanImports(text)) {
+      if (!pluginImportAllowed(dir, files, importer, path))
+        problems.push({
+          file,
+          problem: `its runtime import ${path} is outside the plugin artifact`,
+        });
+    }
+  }
+  return problems;
 }
 
 /** What is wrong with the artifact in `dir`; empty when it is as it should be. */

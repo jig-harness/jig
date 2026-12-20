@@ -47,7 +47,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { errnoCode, swallow } from "../../plugin/shared/errors.ts";
-import { CLAIM_WAIT_MS } from "../../plugin/shared/orca-workspace/limits.ts";
+import { CLAIM_WAIT_MS } from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import { AGENT_NAME } from "./agent.ts";
 import { parseEnvelope, probeAgentSession } from "./herdr.ts";
 import { localOwner, ownerAlive, ownerLine } from "./owner.ts";

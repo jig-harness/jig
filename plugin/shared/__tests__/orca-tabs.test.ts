@@ -28,7 +28,7 @@ import {
   recordRunTab,
   tabState,
   runTabEnv,
-} from "../orca-tabs.ts";
+} from "../../../packages/harness/src/shared/orca-tabs.ts";
 import { type ProcessRow, processTable } from "../process-table.ts";
 
 const SHELL = 4242;

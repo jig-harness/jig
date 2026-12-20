@@ -57,12 +57,12 @@ import {
   type PersonStop,
   redactReportText,
   STEP_MAX,
-} from "../../../../../../../plugin/shared/closing-report.ts";
+} from "../../../../shared/closing-report.ts";
 import type { ParkedDecision } from "../../../../../../../plugin/shared/decisions/park.ts";
 import {
   driverReportPath,
   writeDriverReport,
-} from "../../../../../../../plugin/shared/driver-report.ts";
+} from "../../../../shared/driver-report.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";

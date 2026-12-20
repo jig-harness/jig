@@ -12,7 +12,7 @@ import {
   repositoryAuthorTrust,
   verifyGitHubComments,
   type VerifiedAuthor,
-} from "../../../../../plugin/shared/trusted-authors.ts";
+} from "../../shared/trusted-authors.ts";
 import {
   formatJson,
   isPrettyJson,
@@ -20,7 +20,7 @@ import {
 import {
   compactSummaryReport,
   separateProbeArgs,
-} from "../../../../../plugin/shared/summary-compact.ts";
+} from "../../shared/summary-compact.ts";
 import { resolveLogin } from "./lib/state/ledger-forge.ts";
 import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 /**

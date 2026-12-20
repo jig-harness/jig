@@ -7,7 +7,7 @@ import {
   retryAttempts,
   retrySync,
   wait,
-} from "../retry.ts";
+} from "../../../packages/harness/src/shared/retry.ts";
 
 function clock() {
   let time = 0;

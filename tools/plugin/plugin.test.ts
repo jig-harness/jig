@@ -58,7 +58,7 @@ beforeAll(() => {
   // source beside the plugin's, as the harness is built from them, with no
   // dependency installed for either.
   harnessSkills = join(scratch, "packages", "harness", "src", "skills");
-  for (const path of ["skills", "self.ts", "refusal.ts"])
+  for (const path of ["skills", "shared", "self.ts", "refusal.ts"])
     cpSync(
       join(root, "packages", "harness", "src", path),
       join(harnessSkills, "..", path),

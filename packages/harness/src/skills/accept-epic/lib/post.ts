@@ -9,7 +9,7 @@
 import {
   type EpicVerdict,
   newestEpicAcceptance,
-} from "../../../../../../plugin/shared/epic-closure.ts";
+} from "../../../shared/epic-closure.ts";
 import {
   type Infer,
   matches,
@@ -23,8 +23,8 @@ import {
   type SnapshotOptions,
   staleSince,
   verdictConflicts,
-} from "../../../../../../plugin/shared/pickup/epic-acceptance.ts";
-import { EpicSweepError } from "../../../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+} from "../../../shared/pickup/epic-acceptance.ts";
+import { EpicSweepError } from "../../../shared/pickup/epic-sweep-plan.ts";
 import type { Tracker } from "../../../../../../plugin/shared/tracker/port.ts";
 
 export type PostTracker = AcceptanceTracker & Pick<Tracker, "postComment">;

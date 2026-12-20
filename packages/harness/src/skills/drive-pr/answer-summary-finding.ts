@@ -138,13 +138,13 @@ import {
 import { lockHeartbeatMs } from "./lib/state/lock.ts";
 import { runSummaryFindings } from "./lib/rrc-scripts.ts";
 import { summaryAnswerProblem } from "./lib/summary-answer.ts";
-import { FORGE_BODY_LIMIT } from "../../../../../plugin/shared/records/comment-limit.ts";
+import { FORGE_BODY_LIMIT } from "../../shared/records/comment-limit.ts";
 
 import {
   isOutcome,
   isFixDependentOutcome,
   type Outcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+} from "../../shared/drive/outcome.ts";
 import { SUMMARY_ANSWER_SEPARATOR } from "../../../../../plugin/shared/summary-answer-blocks.ts";
 
 interface Answer {

@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { openTracker } from "../../tracker/index.ts";
-import { linearTracker } from "../../tracker/linear.ts";
-import { gitHubClient } from "../../tracker/github/client.ts";
+import { openTracker } from "../../../../packages/harness/src/shared/tracker/index.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { gitHubClient } from "../../../../packages/harness/src/shared/tracker/github/client.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { gitHubTracker } from "../../tracker/github/tracker.ts";
+import { gitHubTracker } from "../../../../packages/harness/src/shared/tracker/github/tracker.ts";
 import {
   homeRepo,
   parseRef,
@@ -17,7 +17,7 @@ import {
   GitHubApiError,
   httpTransport,
   unwrapResponse,
-} from "../../tracker/github/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 

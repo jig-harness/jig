@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   claimSettingsFromDefaultBranch,
   claimSettingsOf,
-} from "../../pickup/claim-settings.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-settings.ts";
 
 const dirs: string[] = [];
 afterAll(() => {

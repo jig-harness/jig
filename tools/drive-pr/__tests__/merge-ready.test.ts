@@ -13,7 +13,7 @@ import {
   readiness,
   readyOrder,
 } from "../../../packages/harness/src/skills/drive-pr/lib/merge-ready.ts";
-import { trustedAutomationOf } from "../../../plugin/shared/drive/trusted-automation.ts";
+import { trustedAutomationOf } from "../../../packages/harness/src/shared/drive/trusted-automation.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 
 const HEAD = "a".repeat(40);

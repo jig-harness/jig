@@ -14,7 +14,7 @@ import {
   clearsByWaiting,
   type FailureClass,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
-import { retryAttempts } from "../../../../../../plugin/shared/retry.ts";
+import { retryAttempts } from "../../../shared/retry.ts";
 import type { Recovery } from "./cancelled-recovery.ts";
 import { testPacing } from "../../../../../../plugin/shared/drive/cli.ts";
 import type { ForgeReadCode } from "./forge-read.ts";

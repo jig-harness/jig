@@ -10,17 +10,17 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   type ClaimTracker,
   claimIssue,
-} from "../../../../plugin/shared/pickup/claim.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim.ts";
 import {
   claimMarkerBody,
   readClaimMarker,
   readClaimOutcome,
-} from "../../../../plugin/shared/pickup/claim-marker.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../../../../plugin/shared/tracker/linear.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   type StateNames,
   stateNameIn,

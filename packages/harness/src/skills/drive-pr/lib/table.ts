@@ -78,11 +78,9 @@ export const DRIVE_PR: Scripts = {
   "workspace-pr-link": async () =>
     (await import("../workspace-pr-link.ts")).main,
   "orca-tabs": async () =>
-    (await import("../../../../../../plugin/shared/orca-tabs.ts")).closerMain,
+    (await import("../../../shared/orca-tabs.ts")).closerMain,
   "pass-guard": async () => {
-    const { runShimMain } = await import(
-      "../../../../../../plugin/shared/drive-pass-shim.ts"
-    );
+    const { runShimMain } = await import("../../../shared/drive-pass-shim.ts");
     return () => runShimMain(process.argv.slice(2));
   },
 };

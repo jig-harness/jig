@@ -26,7 +26,7 @@
  * code's leaves the decision to the repair path, unchanged.
  */
 import { scriptArgv } from "../scripts.ts";
-import { readInfrastructure } from "../../../../../../../plugin/shared/ci-infra.ts";
+import { readInfrastructure } from "../../../../shared/ci-infra.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { readTimeoutEnv } from "../../../../../../../plugin/shared/proc.ts";
 import { sleep } from "../../../../../../../plugin/shared/drive/cli.ts";
