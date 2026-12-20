@@ -124,7 +124,7 @@ export function openEnrollmentState(directory: string, instanceId: string) {
     read,
     write,
     /** The enrollment of a host that has not asked to leave. */
-    require(): Enrollment {
+    current(): Enrollment {
       const enrollment = read();
       if (!enrollment)
         throw new EnrollmentFailure(

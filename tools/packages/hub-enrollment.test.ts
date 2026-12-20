@@ -474,7 +474,7 @@ test("the Quint revocation race ends in a refusal, and only a fresh request pass
     }
   }
   expect(confirmed).toBe(true);
-  const regranted = again.state.require();
+  const regranted = again.state.current();
   const fresh = await reserveLaunch(
     hub.hub,
     { hostId, boot: regranted.incarnation, grantRevision: 3 },

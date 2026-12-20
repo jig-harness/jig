@@ -150,12 +150,12 @@ export function hostLifecycle(
   }
 
   return {
-    status: () => hello(state.require()),
+    status: () => hello(state.current()),
 
     /** Start a new incarnation. The hub fences the previous one before it
      * answers, so a copy of this host that still runs can do nothing more. */
     restart() {
-      const enrollment = state.require();
+      const enrollment = state.current();
       return hello(
         enrollment.nextIncarnation
           ? enrollment
@@ -166,7 +166,7 @@ export function hostLifecycle(
     /** Replace the signing key and credential, then use them once, which ends
      * the old ones. */
     async rotate() {
-      const enrollment = state.require();
+      const enrollment = state.current();
       const asked = enrollment.rotation
         ? enrollment
         : state.write({ ...enrollment, rotation: newRotation() });
