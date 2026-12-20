@@ -21,8 +21,8 @@ import { withLedgerWriter } from "../../outbound/ledger.ts";
 import {
   forgetMissingCredentials,
   NOTE_HOLDS_MS,
-} from "../../outbound/missing-credential.ts";
-import { cliTransport } from "../../tracker/linear-transport.ts";
+} from "../../../../packages/harness/src/shared/outbound/missing-credential.ts";
+import { cliTransport } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 
 const roots: string[] = [];
 afterEach(() => {

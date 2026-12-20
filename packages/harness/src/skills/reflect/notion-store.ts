@@ -32,7 +32,7 @@
  */
 import { runMain } from "../../../../../plugin/shared/cli.ts";
 import { NotionApi, NotionError } from "./lib/notion/api.ts";
-import { notionId } from "../../../../../plugin/shared/reflection/notion/ids.ts";
+import { notionId } from "../../shared/reflection/notion/ids.ts";
 import { appendInput, sinceInput } from "./lib/store-io.ts";
 import {
   appendEvents,

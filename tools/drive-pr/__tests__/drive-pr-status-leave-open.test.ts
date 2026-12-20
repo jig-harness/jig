@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { NO_OUTCOME_MARKER } from "../../../plugin/shared/drive/outcome.ts";
+import { NO_OUTCOME_MARKER } from "../../../packages/harness/src/shared/drive/outcome.ts";
 
 import { ROUND_PATHS_MAX_PER_ROUND } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 

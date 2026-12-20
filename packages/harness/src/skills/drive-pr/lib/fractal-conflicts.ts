@@ -18,7 +18,7 @@ import {
   liveEvent,
   type ReplayEvidence,
   replayComplete,
-} from "../../../../../../plugin/shared/drive/conflict-evidence.ts";
+} from "../../../shared/drive/conflict-evidence.ts";
 import {
   gitIsRecentEnough,
   NO_LAZY_FETCH_GIT,

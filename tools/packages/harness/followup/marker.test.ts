@@ -11,11 +11,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { claimBody } from "../../../../plugin/shared/records/forge-claims.ts";
+import { claimBody } from "../../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
   manualClaim,
-} from "../../../../plugin/shared/records/followup-claims.ts";
+} from "../../../../packages/harness/src/shared/records/followup-claims.ts";
 import {
   type FakeForge,
   fakeForge,

@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../../plugin/shared/reflection/context.ts";
+import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../../packages/harness/src/shared/reflection/context.ts";
 import {
   type Answer,
   fail,

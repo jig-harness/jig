@@ -6,7 +6,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 
 const MODULE = join(
   import.meta.dir,
-  "../../../shared/tracker/comment-author.ts",
+  "../../../../packages/harness/src/shared/tracker/comment-author.ts",
 );
 
 // A kept answer is keyed by what `gh` would send, so one read over

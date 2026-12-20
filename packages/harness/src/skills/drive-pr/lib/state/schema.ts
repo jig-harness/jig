@@ -39,7 +39,7 @@ import {
   isFixDependentOutcome,
   isOutcome,
   type Outcome,
-} from "../../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../../shared/drive/outcome.ts";
 import { isActorId } from "./actor.ts";
 import type { DrivenBranch } from "./driven-branch.ts";
 import type { CircuitBreakerState } from "./circuit-breaker.ts";

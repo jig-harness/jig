@@ -4,10 +4,10 @@
  * is a branch of the repository. And, offline, whether
  * `pull_requests.trusted_automation` can do anything in this configuration.
  */
-import { ghJson } from "../../../../../../plugin/shared/detect.ts";
+import { ghJson } from "../../../shared/detect.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
-import { localSection } from "../../../../../../plugin/shared/pickup/dispatch-section.ts";
-import { trustedAutomationOf } from "../../../../../../plugin/shared/drive/trusted-automation.ts";
+import { localSection } from "../../../shared/pickup/dispatch-section.ts";
+import { trustedAutomationOf } from "../../../shared/drive/trusted-automation.ts";
 import { labelFindings } from "./label-fit.ts";
 import { at, type Finding } from "./schema.ts";
 

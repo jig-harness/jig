@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { guardKey } from "../../../../plugin/shared/orca-guard.ts";
+import { guardKey } from "../../../../packages/harness/src/shared/orca-guard.ts";
 import { ok } from "../../../../plugin/shared/outcome.ts";
 import { guardedCollection } from "../../../../packages/harness/src/gc/kinds/worktree-guard.ts";
 import {

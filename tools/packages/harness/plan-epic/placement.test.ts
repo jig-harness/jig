@@ -23,7 +23,7 @@ import {
   checkPlan,
   parsePlan,
 } from "../../../../packages/harness/src/skills/plan-epic/lib/plan.ts";
-import { readExecutionPlan } from "../../../../plugin/shared/pickup/execution-plan.ts";
+import { readExecutionPlan } from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { recoverPlan } from "../../../../packages/harness/src/skills/plan-epic/lib/render.ts";
 import { fetchSnapshot } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";
 import {

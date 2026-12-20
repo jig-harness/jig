@@ -1,5 +1,5 @@
 /** Evidence from a status probe whose exit the driver passed through. */
-import { redactReportText } from "../../../../../../../plugin/shared/closing-report.ts";
+import { redactReportText } from "../../../../shared/closing-report.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import {
   type Infer,

@@ -41,7 +41,7 @@ import {
 } from "../../../../packages/harness/src/skills/plan-epic/lib/settings.ts";
 import type { StartEvidence } from "../../../../packages/harness/src/skills/plan-epic/lib/start-evidence.ts";
 import type { ReadContext } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";
-import { readExecutionPlan } from "../../../../plugin/shared/pickup/execution-plan.ts";
+import { readExecutionPlan } from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 import { memoryIssue, memoryState } from "./memory-tracker.ts";

@@ -18,13 +18,11 @@ import {
   isRelativeCommandPath,
   trustedCommandEnv,
   trustedSearchPath,
-} from "../machine-file/credential-command.ts";
+} from "../../../packages/harness/src/shared/machine-file/credential-command.ts";
 
 const RESOLVER = join(
   import.meta.dir,
-  "..",
-  "machine-file",
-  "provider-credential.ts",
+  "../../../packages/harness/src/shared/machine-file/provider-credential.ts",
 );
 
 describe("the credential command's program and search path", () => {

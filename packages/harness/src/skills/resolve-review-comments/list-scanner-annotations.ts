@@ -43,10 +43,7 @@
 import { runMain } from "../../../../../plugin/shared/cli.ts";
 import { reviewConfig } from "../../../../../plugin/shared/consumer.ts";
 import { attachedTreePr } from "../../../../../plugin/shared/proc.ts";
-import {
-  ghOrExit,
-  repoViewOrExit,
-} from "../../../../../plugin/shared/review-threads/gh.ts";
+import { ghOrExit, repoViewOrExit } from "../../shared/review-threads/gh.ts";
 import {
   DEFAULT_SCANNER_APPS,
   exitFor,

@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import type { EpicVerdict } from "../../../../plugin/shared/epic-closure.ts";
+import type { EpicVerdict } from "../../../../packages/harness/src/shared/epic-closure.ts";
 import {
   formatVerdictComment,
   readAcceptance,
-} from "../../../../plugin/shared/pickup/epic-acceptance.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
 import {
   type AcceptedContext,
   closeAccepted,
   settleFollowups,
 } from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-accepted.ts";
-import type { ScopeAssessment } from "../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+import type { ScopeAssessment } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import { prepareSweepTracker } from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts";
 import {
   issue,

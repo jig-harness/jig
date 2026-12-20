@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { unquote } from "../../../../../plugin/shared/review-lenses/diff-lines.ts";
+import { unquote } from "../../shared/review-lenses/diff-lines.ts";
 
 /** One git call's outcome. */
 export interface GitResult {

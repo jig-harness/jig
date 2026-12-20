@@ -11,7 +11,7 @@ import {
   type Evidence,
   fileDetectionCache,
   select,
-} from "../../tracker/facets/detect.ts";
+} from "../../../../packages/harness/src/shared/tracker/facets/detect.ts";
 import type { Facet } from "../../tracker/port.ts";
 import { TrackerRequestError } from "../../tracker/port.ts";
 import {

@@ -28,7 +28,7 @@ import {
   failureOf,
   OutboundError,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
-import type { PostMergeState } from "../../../../../../plugin/shared/pickup/post-merge.ts";
+import type { PostMergeState } from "../../../shared/pickup/post-merge.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemLink, LinkKind } from "./links.ts";
 import type { RunFile } from "./run.ts";

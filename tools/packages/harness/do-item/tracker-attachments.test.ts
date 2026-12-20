@@ -20,21 +20,21 @@ import {
   attachReplacing,
   type IssueAttachment,
 } from "../../../../plugin/shared/tracker/attachment.ts";
-import { LinearApiError } from "../../../../plugin/shared/tracker/linear-transport.ts";
+import { LinearApiError } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 import {
   type LinearFiles,
   linearFiles,
-} from "../../../../plugin/shared/tracker/linear-attachments.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-attachments.ts";
 import {
   type LinearTransport,
   linearTracker,
-} from "../../../../plugin/shared/tracker/linear.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   ATTACHMENT_MARKER,
   GITHUB_COMMENT_LIMIT,
-} from "../../../../plugin/shared/tracker/github/attachments.ts";
-import { httpTransport as jiraHttp } from "../../../../plugin/shared/tracker/jira/transport.ts";
-import { jiraAuthorization } from "../../../../plugin/shared/tracker/jira/credential.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/attachments.ts";
+import { httpTransport as jiraHttp } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
 import {
   conn,
   gitHub,

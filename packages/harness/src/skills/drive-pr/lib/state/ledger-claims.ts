@@ -19,7 +19,7 @@ import {
   type ClaimRule,
   claimBody,
   readClaim,
-} from "../../../../../../../plugin/shared/records/forge-claims.ts";
+} from "../../../../shared/records/forge-claims.ts";
 import {
   TAKEOVER_GENERATION_SHAPE,
   TAKEOVER_LEGACY_SHAPE,

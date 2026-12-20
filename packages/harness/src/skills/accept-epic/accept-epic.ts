@@ -18,24 +18,24 @@ import {
   parseArgs,
   runEntry,
 } from "../../../../../plugin/shared/pickup/cli.ts";
-import type { EpicVerdict } from "../../../../../plugin/shared/epic-closure.ts";
+import type { EpicVerdict } from "../../shared/epic-closure.ts";
 import {
   epicKeyOf,
   type IntegrationReader,
   readAcceptance,
   type SnapshotOptions,
-} from "../../../../../plugin/shared/pickup/epic-acceptance.ts";
+} from "../../shared/pickup/epic-acceptance.ts";
 import {
   entriesAt,
   fetchIntegrationHead,
-} from "../../../../../plugin/shared/pickup/epic-sweep-branch.ts";
+} from "../../shared/pickup/epic-sweep-branch.ts";
 import {
   EpicSweepError,
   readScopes,
   type ScopeAssessment,
-} from "../../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+} from "../../shared/pickup/epic-sweep-plan.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOf } from "../../../../../plugin/shared/tracker/keys.ts";
 import { type PostTracker, parseVerdict, postVerdict } from "./lib/post.ts";
 

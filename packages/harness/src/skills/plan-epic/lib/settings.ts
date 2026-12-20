@@ -3,7 +3,7 @@
  * configuration reader (`shared/consumer.ts`), never from the file directly.
  */
 
-import { splitCommandWords } from "../../../../../../plugin/shared/command-words.ts";
+import { splitCommandWords } from "../../../shared/command-words.ts";
 import {
   readConfig,
   withSource,

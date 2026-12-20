@@ -12,7 +12,7 @@ import {
   parseTrackerConfig,
 } from "../../../../plugin/shared/tracker/config.ts";
 import { resolveFacets } from "../../../../plugin/shared/tracker/facets/config.ts";
-import { linearTracker } from "../../../../plugin/shared/tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   applyPlan,
   DriftError,

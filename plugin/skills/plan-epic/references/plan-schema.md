@@ -252,7 +252,7 @@ A child the epic's designed scope does not need can leave for a follow-up epic
 The epic's description embeds one fenced JSON block, named by
 `do_item.execution_plan_block` (`execution-plan-v1` by default), under the
 `## Execution Plan` heading. Its format module holds the reader and the writer
-together: [`shared/pickup/execution-plan.ts`](../../../shared/pickup/execution-plan.ts).
+together: [`shared/pickup/execution-plan.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/pickup/execution-plan.ts).
 The writer checks that the reader accepts what it emits before anything is
 written to a tracker, and the reader refuses any field it does not know.
 

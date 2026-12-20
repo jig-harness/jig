@@ -4,7 +4,10 @@ import {
   readFootprint,
   selectFootprint,
 } from "../../footprint.ts";
-import { adfToMarkdown, markdownToAdf } from "../../tracker/jira/adf.ts";
+import {
+  adfToMarkdown,
+  markdownToAdf,
+} from "../../../../packages/harness/src/shared/tracker/jira/adf.ts";
 
 const record = {
   key: "#42",

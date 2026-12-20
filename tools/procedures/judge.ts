@@ -31,11 +31,14 @@
  * refused there.
  */
 import { isRecord } from "../../lib/record.ts";
-import { credentialEnvOf } from "../../plugin/shared/machine-file/credential-env.ts";
-import { resolveCredential } from "../../plugin/shared/machine-file/provider-credential.ts";
+import { credentialEnvOf } from "../../packages/harness/src/shared/machine-file/credential-env.ts";
+import { resolveCredential } from "../../packages/harness/src/shared/machine-file/provider-credential.ts";
 import type { OutboundFailure } from "../../plugin/shared/outbound/failure.ts";
-import { answerFailure, readHttp } from "../../plugin/shared/outbound/http.ts";
-import { providerSystem } from "../../plugin/shared/outbound/provider-cost.ts";
+import {
+  answerFailure,
+  readHttp,
+} from "../../packages/harness/src/shared/outbound/http.ts";
+import { providerSystem } from "../../packages/harness/src/shared/outbound/provider-cost.ts";
 import {
   attempt,
   type Failure,

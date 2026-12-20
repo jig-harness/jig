@@ -13,7 +13,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { parseDecisionRecord } from "../../../packages/harness/src/skills/drive-pr/lib/state/framed-park.ts";
 import { framedDecisionLines } from "../../../packages/harness/src/skills/drive-pr/lib/state/park-frame.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
-import { decisionDigest } from "../../../plugin/shared/decisions/digest.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../../plugin/shared/decisions/park.ts";
 import { createStateDurabilityFixtures } from "./drive-pr-state-durability-fixtures.ts";
 import {

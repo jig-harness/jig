@@ -1,5 +1,5 @@
 /** Builders for the priorities record and local-override tests. */
-import type { PrioritiesRecord } from "../priorities/record.ts";
+import type { PrioritiesRecord } from "../../../packages/harness/src/shared/priorities/record.ts";
 
 export const SCOPE = "acme/widgets";
 

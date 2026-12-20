@@ -7,10 +7,10 @@ import {
   lineFault,
   normalizeAnswer,
 } from "../../packages/app/src/structured-answer.ts";
-import { answerComment as pluginComment } from "../../plugin/shared/decisions/answer-record.ts";
+import { answerComment as pluginComment } from "../../packages/harness/src/shared/decisions/answer-record.ts";
 import { answerTextFault } from "../../plugin/shared/decisions/answer-text.ts";
 import { normalizeAnswerText } from "../../plugin/shared/decisions/answer-normalize.ts";
-import { structuredAnswerText } from "../../plugin/shared/decision-card.ts";
+import { structuredAnswerText } from "../../packages/harness/src/shared/decision-card.ts";
 import { BROWSER_HOST } from "../../plugin/shared/records/writer-shape.ts";
 
 type ViewerDecision = Parameters<typeof answerComment>[0];

@@ -18,12 +18,12 @@ import { lensBrief } from "../../packages/harness/src/skills/review/lens-brief.t
 import {
   type Lens,
   parseLens,
-} from "../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../packages/harness/src/shared/review-lenses/lens-file.ts";
 import {
   type LensConfig,
   type LensResult,
   selectLens,
-} from "../../plugin/shared/review-lenses/lens-selection.ts";
+} from "../../packages/harness/src/shared/review-lenses/lens-selection.ts";
 import type { ChangedFile } from "../blind-reading/diff.ts";
 import {
   type ContextFile,

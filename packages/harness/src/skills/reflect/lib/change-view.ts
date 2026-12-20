@@ -9,7 +9,7 @@ import {
   distinctById,
   type FindingEvent,
   type ReflectionEvent,
-} from "../../../../../../plugin/shared/reflection/events.ts";
+} from "../../../shared/reflection/events.ts";
 
 /** Which change a finding belongs to: its issue key, else its branch. */
 export function changeKey(finding: FindingEvent): string {

@@ -44,7 +44,7 @@
  * state: a file written before the field existed reads as no events.
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
-import { redactReportText } from "../../../../../../../plugin/shared/closing-report.ts";
+import { redactReportText } from "../../../../shared/closing-report.ts";
 import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import type { StateStore } from "./store.ts";
 import {

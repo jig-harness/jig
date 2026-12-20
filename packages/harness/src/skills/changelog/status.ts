@@ -19,8 +19,8 @@ import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import { errnoCode } from "../../../../../plugin/shared/errors.ts";
 import { ConfigurationError } from "../../../../../plugin/shared/changelog/errors.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
-import { pluginVersion } from "../../../../../plugin/shared/plugin-version.ts";
-import { banner } from "../../../../../plugin/shared/changelog/banner.ts";
+import { pluginVersion } from "../../shared/plugin-version.ts";
+import { banner } from "../../shared/changelog/banner.ts";
 import { integrationBranch } from "../../../../../plugin/shared/changelog/branches.ts";
 import {
   type Bump,

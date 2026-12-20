@@ -12,7 +12,7 @@ import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import type { OrcaRunner } from "../../../plugin/shared/orca.ts";
-import { DROP_LOGIN_FIELDS } from "../../../plugin/shared/session-overrides.ts";
+import { DROP_LOGIN_FIELDS } from "../../../packages/harness/src/shared/session-overrides.ts";
 import {
   arm,
   type ArmInputs,

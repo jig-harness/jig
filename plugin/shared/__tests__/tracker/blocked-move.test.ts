@@ -8,7 +8,7 @@ import {
   blockedLine,
   type BlockedPr,
   projectBlocked,
-} from "../../pickup/blocked-move.ts";
+} from "../../../../packages/harness/src/shared/pickup/blocked-move.ts";
 import type {
   BlockedFields,
   CanonicalState,
@@ -17,7 +17,7 @@ import type {
 } from "../../tracker/port.ts";
 import { DEFAULT_LABELS } from "../../pr-labels/projection.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { jiraModel } from "../../tracker/jira/model.ts";
+import { jiraModel } from "../../../../packages/harness/src/shared/tracker/jira/model.ts";
 
 const LABELS = { ...DEFAULT_LABELS, enabled: true };
 const KEYS = {

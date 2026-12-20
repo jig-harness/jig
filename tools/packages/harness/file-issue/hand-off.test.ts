@@ -7,7 +7,7 @@
  * is never changed.
  */
 import { describe, expect, it } from "bun:test";
-import { AssignerUnknown } from "../../../../plugin/shared/tracker/assigner-unknown.ts";
+import { AssignerUnknown } from "../../../../packages/harness/src/shared/tracker/assigner-unknown.ts";
 import {
   LINEAR_CREATION_QUIET_MS,
   WINDOW_MARGIN_MS,
@@ -28,7 +28,7 @@ import {
   type StartTracker,
   type StartOptions,
   startForLine,
-} from "../../../../plugin/shared/tracker/start-for-line.ts";
+} from "../../../../packages/harness/src/shared/tracker/start-for-line.ts";
 import { handOffResult } from "../../../../packages/harness/src/skills/file-issue/lib/hand-off.ts";
 
 function start(

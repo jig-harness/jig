@@ -203,7 +203,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
         "../../../packages/harness/src/skills/resolve-review-comments",
       ),
       // The spawn-print-exit helper for the straight-line scripts is
-      // `review-threads/gh.ts` below; the polling scripts use the shared
+      // `review-threads/gh.ts` below. The polling scripts use the shared
       // `proc.ts`.
       allowed: new Set(),
     },
@@ -211,9 +211,14 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
       label: "shared",
       dir: SHARED,
       // The async deadline runner every skill's polling scripts use, the
-      // drive's own deadline chokepoint, and the review-thread scripts'
-      // spawn-print-exit helper.
-      allowed: new Set(["proc.ts", "drive/proc.ts", "review-threads/gh.ts"]),
+      // drive's own deadline chokepoint.
+      allowed: new Set(["proc.ts", "drive/proc.ts"]),
+    },
+    {
+      label: "harness shared",
+      dir: join(import.meta.dir, "../../../packages/harness/src/shared"),
+      // The review-thread scripts' spawn-print-exit helper.
+      allowed: new Set(["review-threads/gh.ts"]),
     },
   ];
 

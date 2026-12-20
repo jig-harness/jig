@@ -18,15 +18,15 @@ import {
   exclusiveGcLock,
   exclusiveInstallLock,
   sharedGcLock,
-} from "../../../../plugin/shared/gc-lock.ts";
+} from "../../../../packages/harness/src/shared/gc-lock.ts";
 import { withFileLock } from "../../../../plugin/shared/file-lock.ts";
 import type { Outcome } from "../../../../plugin/shared/outcome.ts";
-import { SCRATCH_OWNER_FILE } from "../../../../plugin/shared/scratch-owner.ts";
+import { SCRATCH_OWNER_FILE } from "../../../../packages/harness/src/shared/scratch-owner.ts";
 import {
   boundDeclaration,
   parseMachine,
 } from "../../../../packages/harness/src/gc/config.ts";
-import { parseDeclaration } from "../../../../plugin/shared/gc-declaration.ts";
+import { parseDeclaration } from "../../../../packages/harness/src/shared/gc-declaration.ts";
 import { jobFiles } from "../../../../packages/harness/src/gc/scheduler/scheduler.ts";
 import { gcJobSpec } from "../../../../packages/harness/src/gc/job-spec.ts";
 import {
@@ -126,7 +126,7 @@ test("a scope is still recorded where no process table can be read", () => {
   const dir = root();
   const owner = join(
     import.meta.dir,
-    "../../../../plugin/shared/scratch-owner.ts",
+    "../../../../packages/harness/src/shared/scratch-owner.ts",
   );
   const result = Bun.spawnSync(
     [
@@ -195,7 +195,10 @@ test("a writer whose process exited blocks collectors, not creators", async () =
 });
 test("the install lock takes over a writer whose holder was killed while it held it, and still refuses a live one", async () => {
   const dir = root();
-  const lock = join(import.meta.dir, "../../../../plugin/shared/gc-lock.ts");
+  const lock = join(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/gc-lock.ts",
+  );
   // An install that exits inside the lock, as one killed there does: its writer stays.
   const killed = Bun.spawnSync(
     [

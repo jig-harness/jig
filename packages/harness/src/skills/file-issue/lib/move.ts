@@ -47,7 +47,7 @@ import {
   sourceValues,
   setting,
 } from "./move-values.ts";
-import { labelCodec } from "../../../../../../plugin/shared/tracker/facets/label.ts";
+import { labelCodec } from "../../../shared/tracker/facets/label.ts";
 import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import {
   FACETS,

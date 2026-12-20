@@ -12,8 +12,8 @@ import {
   GIT_OPERATION_MARKERS,
   holderVerdict,
   type TreeDrivers,
-} from "../idle-holder.ts";
-import { localContext } from "../orca-workspace/runner.ts";
+} from "../../../packages/harness/src/shared/idle-holder.ts";
+import { localContext } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
 import { BRANCH, git, heldTree } from "./holder-fixture.ts";
 
 const none: TreeDrivers = () => [];
