@@ -510,6 +510,30 @@ export interface GateRun {
 const OPTED_IN_NOTE =
   "targeted gates: this drive opted in to the targeted local checks (--targeted-checks); CI keeps its existing required checks and selection policy";
 
+/** What a targeted run says about its tests: the reason (a drive's opt-in) and the files it left to CI. */
+function targetedNotes(
+  optedIn: boolean,
+  selection: DispatchSelection | null,
+): string[] {
+  if (selection === null)
+    return optedIn
+      ? [
+          OPTED_IN_NOTE,
+          "targeted gates: omitted-test count unavailable (test selection failed)",
+        ]
+      : [];
+  const { tests, leftToCi } = selection;
+  const none = tests.length ? [] : ["no matching local test files"];
+  if (optedIn)
+    return [OPTED_IN_NOTE, ...none, `${leftToCi} test files left to CI`].map(
+      (note) => (note === OPTED_IN_NOTE ? note : `targeted gates: ${note}`),
+    );
+  return [
+    ...none,
+    ...(leftToCi ? [`${leftToCi} test files left to CI`] : []),
+  ].map((note) => `dispatch gates: ${note}`);
+}
+
 /**
  * The targeted run, or none outside a dispatched session and a drive that
  * opted in to it. A selection that cannot be made is a stage that could not
@@ -521,52 +545,38 @@ function dispatchRun(
   repository: string,
   env: Record<string, string | undefined>,
 ): GateRun | null {
-  let selection: DispatchSelection;
+  let selection: DispatchSelection | null = null;
   let optedIn = false;
+  let failure: unknown;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
     optedIn = targetedReason(env) === "opted-in";
     selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
+    failure = error;
+  }
+  const reason = optedIn ? { optedIn } : {};
+  if (selection === null) {
     const failed: Stage = {
       name: optedIn ? "targeted test selection" : "dispatch test selection",
       check: () => {
-        throw error;
+        throw failure;
       },
     };
     return {
       stages: [...dispatchPlan([], env), failed],
-      notes: optedIn
-        ? [
-            OPTED_IN_NOTE,
-            "targeted gates: omitted-test count unavailable (test selection failed)",
-          ]
-        : [],
+      notes: targetedNotes(optedIn, null),
       dispatch: true,
-      ...(optedIn ? { optedIn } : {}),
+      ...reason,
     };
   }
-  const { tests, leftToCi, packages } = selection;
   return {
-    stages: dispatchPlan(tests, env, { packages }),
-    notes: optedIn
-      ? [
-          OPTED_IN_NOTE,
-          ...(tests.length
-            ? []
-            : ["targeted gates: no matching local test files"]),
-          `targeted gates: ${leftToCi} test files left to CI`,
-        ]
-      : [
-          ...(tests.length
-            ? []
-            : ["dispatch gates: no matching local test files"]),
-          ...(leftToCi
-            ? [`dispatch gates: ${leftToCi} test files left to CI`]
-            : []),
-        ],
+    stages: dispatchPlan(selection.tests, env, {
+      packages: selection.packages,
+    }),
+    notes: targetedNotes(optedIn, selection),
     dispatch: true,
-    ...(optedIn ? { optedIn } : {}),
+    ...reason,
   };
 }
 
