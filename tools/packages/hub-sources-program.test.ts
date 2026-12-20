@@ -1,6 +1,7 @@
 // Scope: the intake as the installed Hub runs it: its configuration and secret
 // files, raw deliveries on the webhooks listener, and the governed reads they
 // lead to. The package suites cover each rule; this proves the program has them.
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -8,7 +9,12 @@ import { join } from "node:path";
 import { buildPackage } from "./build-package.ts";
 import type { Delivery } from "./hub-intake-fixture.ts";
 import { BASE, replied, written } from "./hub-intake-fixture.ts";
-import { expectSpawnExitNot } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExited,
+  expectSpawnExitNot,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { connectHub } from "../../packages/harness/src/hub/client.ts";
+import { readBatch } from "../../packages/harness/src/hub/watch-batch.ts";
 import { installEnv } from "./artifact-check.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
@@ -27,6 +33,7 @@ import {
   teamDelivery,
   until,
 } from "./hub-sources-fixture.ts";
+import { frame } from "./hub-viewer-requests.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
 interface Fence {
@@ -179,6 +186,18 @@ const partitions = (db: Database) =>
   (db.query("SELECT p FROM partition_head").all() as { p: string }[]).map(
     ({ p }) => p,
   );
+
+/** Each line of a running command's output, as it comes. */
+async function* jsonLines(output: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of output) {
+    text += decoder.decode(chunk, { stream: true });
+    const lines = text.split("\n");
+    text = lines.pop() ?? "";
+    for (const line of lines) yield JSON.parse(line);
+  }
+}
 
 const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
@@ -428,6 +447,7 @@ test.skipIf(!postgres)(
         const root = join(import.meta.dirname, "../..");
         await buildPackage(root, "packages/harness", join(cwd, "harness"));
         const start = { ...apis.start, overrides };
+        let poll: ReturnType<typeof readBatch> | undefined;
         // A new Hub admits no viewer for six minutes, so they pass first.
         clock.set(-360_000);
         await serve(() => Promise.resolve(), start);
@@ -443,15 +463,14 @@ test.skipIf(!postgres)(
               repositories: ["example-owner/sample"],
             }),
           );
-          await administer(["allow", viewer, "--scope", "reader.json"]);
-          const { token } = await administer([
-            "token",
-            viewer,
-            "--class",
-            "human-cli",
-          ]);
-          const jig = async (...args: string[]) => {
-            const child = Bun.spawn(
+          const tokenOf = async (person: string) => {
+            await administer(["allow", person, "--scope", "reader.json"]);
+            const issued = ["token", person, "--class", "human-cli"];
+            return (await administer(issued)).token;
+          };
+          const token = await tokenOf(viewer);
+          const open = (...args: string[]) =>
+            Bun.spawn(
               [
                 process.execPath,
                 "--no-install",
@@ -459,7 +478,6 @@ test.skipIf(!postgres)(
                 "harness/main.js",
                 "hub",
                 ...args,
-                "--json",
               ],
               {
                 cwd,
@@ -470,9 +488,11 @@ test.skipIf(!postgres)(
                 },
                 stdout: "pipe",
                 stderr: "pipe",
-                timeout: 20_000,
+                timeout: 60_000,
               },
             );
+          const jig = async (...args: string[]) => {
+            const child = open(...args, "--json");
             const [stdout, stderr, exitCode] = await Promise.all([
               child.stdout.text(),
               child.stderr.text(),
@@ -490,15 +510,18 @@ test.skipIf(!postgres)(
               ),
             ),
           );
+          const send = async (delivery: Delivery) =>
+            replied(
+              await sendRequest(new URL(webhooks), {
+                path: "/webhooks/github",
+                ...delivery,
+              }),
+            );
           for (const delivery of [pullDelivery(), issueDelivery()])
-            expect(
-              replied(
-                await sendRequest(new URL(webhooks), {
-                  path: "/webhooks/github",
-                  ...delivery,
-                }),
-              ),
-            ).toEqual({ status: 202, result: "recorded" });
+            expect(await send(delivery)).toEqual({
+              status: 202,
+              result: "recorded",
+            });
           await until("both items", () =>
             readHub(config.databasePath, (db) => {
               const rows = db
@@ -559,13 +582,62 @@ test.skipIf(!postgres)(
             reply.payload.items.map((row: { workId: string }) => row.workId),
           ).toEqual([issueId, pullId]);
 
+          // A watch shows both items, and then a change as the source tells it.
+          await using watch = open(
+            ...["watch", "--repo", "example-owner/sample", "--jsonl"],
+          );
+          const records = jsonLines(watch.stdout);
+          const next = async () => (await records.next()).value;
+          const shown = await next();
+          expect(shown).toMatchObject({ kind: "watch.snapshot" });
+          expect(
+            shown.payload.rows.map((row: { workId: string }) => row.workId),
+          ).toEqual([issueId, pullId]);
+          apis.state.issue = {
+            title: "Renamed issue",
+            updatedAt: "2026-12-16T11:00:00Z",
+          };
+          expect(await send(issueDelivery("2026-12-16T11:00:00Z"))).toEqual({
+            status: 202,
+            result: "recorded",
+          });
+          expect(await next()).toMatchObject({
+            kind: "watch.batch",
+            payload: {
+              updates: [{ workId: issueId, title: "Renamed issue" }],
+              removals: [],
+            },
+          });
+
+          // Another person's poll still waits for news when the Hub stops.
+          const other = connectHub(
+            {
+              JIG_HUB_URL: new URL(feed).origin,
+              JIG_HUB_TOKEN: await tokenOf("front:bob@example.com"),
+            },
+            new AbortController().signal,
+          );
+          assert("client" in other);
+          await other.client.hello();
+          const held = await other.client.call(
+            "viewer.snapshot",
+            frame("viewer.snapshot", { views: ["work"] }),
+          );
+          assert(held.ok);
+          poll = readBatch(other.client, held.reply.payload.cursor);
+
           const absent = await jig("work", "show", "issue:github.com:1001:99");
           expect(absent.reply.payload.code).toBe("not-found");
           await administer(["revoke", "viewer", viewer]);
           const ended = await jig("work", "show", issueId);
           expectSpawnExitNot(ended, 0, "jig hub work show");
           expect(ended.reply.payload.code).toBe("token-revoked");
+          await expectSpawnExited(watch, 3, "jig hub watch");
         }, start);
+        expect(await poll).toMatchObject({
+          ok: true,
+          reply: { payload: { updates: [], removals: [] } },
+        });
       },
     );
   },

@@ -4,8 +4,13 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { keptEvents } from "./source-history.ts";
-import { pageLimit, sourceItemOperations } from "./source-items.ts";
-import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { itemLinks } from "./source-links.ts";
+import type {
+  SourceItemRef,
+  SourceItemView,
+  SourceLink,
+} from "./source-model.ts";
 import { blockingControls } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -20,6 +25,8 @@ export interface WorkAttempt {
 export interface WorkItem {
   readonly workId: string;
   readonly item: SourceItemView;
+  /** Open at its source, or with an open attempt. */
+  readonly open: boolean;
   /** The newest of the item's own change and its newest attempt's start. */
   readonly changedAtMs: number;
   /** Absent until the item is first considered for an offer. */
@@ -31,6 +38,17 @@ export interface WorkItem {
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
   readonly controls: readonly ("hold" | "stop")[];
+}
+
+/** A link of an item, to a peer the read may see. */
+export type LinkedItem = Omit<SourceLink, "peer"> & {
+  readonly peer: SourceItemView;
+};
+
+export interface LinkedItems {
+  readonly links: readonly LinkedItem[];
+  /** Whether a blocker is left out, because the read may not see it. */
+  readonly unseenBlocker: boolean;
 }
 
 export interface WorkItems {
@@ -117,6 +135,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     workId: string,
     ref: SourceItemRef,
     sourceChangedMs: number,
+    sourceOpen: boolean,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
@@ -127,6 +146,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     return {
       workId,
       item,
+      open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
@@ -158,13 +178,14 @@ export function workItemOperations(db: Queries, now: () => number) {
         item: string;
         evidence_rev: bigint;
         changed: bigint | null;
+        open: bigint;
       }>(
-        sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed FROM source_item AS i
+        sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
           WHERE ${within(repositoryIds)} AND (${isOpen} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
               FROM json_each(${JSON.stringify(running)})))`,
       )
-      .flatMap(({ p, item, evidence_rev, changed }) => {
+      .flatMap(({ p, item, evidence_rev, changed, open }) => {
         const ref = { partition: p, item };
         const workId = workIdOf(ref);
         if (workId === undefined) return [];
@@ -176,7 +197,10 @@ export function workItemOperations(db: Queries, now: () => number) {
           "source_item.evidence_rev",
           1,
         );
-        return [{ ref, workId, revision, sourceChangedMs, changedAtMs }];
+        const sourceOpen = open === 1n;
+        return [
+          { ref, workId, revision, sourceChangedMs, changedAtMs, sourceOpen },
+        ];
       })
       .sort(
         (a, b) =>
@@ -193,28 +217,32 @@ export function workItemOperations(db: Queries, now: () => number) {
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;
       return readQuery(() => {
-        const found = first<{ changed: bigint | null }>(
+        const found = first<{ changed: bigint | null; open: bigint }>(
           db,
-          sql`SELECT ${changedMs} AS changed FROM source_item AS i
+          sql`SELECT ${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
             WHERE i.p=${ref.partition} AND i.item=${ref.item} AND ${within(repositoryIds)}`,
         );
         return (
           found &&
-          load(workId, ref, storedInteger(found.changed ?? 0, "item change"))
+          load(
+            workId,
+            ref,
+            storedInteger(found.changed ?? 0, "item change"),
+            found.open === 1n,
+          )
         );
       });
     },
 
     /** The newest open work of these repositories. */
     openWorkItems(repositoryIds: readonly string[], limit: number): WorkItems {
-      const size = pageLimit(limit);
       return readQuery(() => {
         const found = candidates(repositoryIds);
         return {
           items: found
-            .slice(0, size)
-            .map(({ workId, ref, sourceChangedMs }) =>
-              load(workId, ref, sourceChangedMs),
+            .slice(0, limit)
+            .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
+              load(workId, ref, sourceChangedMs, sourceOpen),
             )
             .filter((item) => item !== undefined),
           total: found.length,
@@ -223,6 +251,28 @@ export function workItemOperations(db: Queries, now: () => number) {
             0,
           ),
         };
+      });
+    },
+
+    /** The links of an item to peers in these repositories. */
+    linkedItems(
+      { partition, item }: SourceItemRef,
+      repositoryIds: readonly string[],
+    ): LinkedItems {
+      return readQuery(() => {
+        const links: LinkedItem[] = [];
+        let unseenBlocker = false;
+        for (const link of itemLinks(db, partition, item)) {
+          const peer = sourceItem(link.peer.partition, link.peer.item);
+          if (peer?.repositoryId && repositoryIds.includes(peer.repositoryId))
+            links.push({ ...link, peer });
+          else if (
+            link.relation === "blocked-by" &&
+            link.direction !== "incoming"
+          )
+            unseenBlocker = true;
+        }
+        return { links, unseenBlocker };
       });
     },
 
