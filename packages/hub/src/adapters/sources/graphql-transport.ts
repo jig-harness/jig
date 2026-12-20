@@ -29,12 +29,13 @@ const PROBE_QUERY = {
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
   readonly key: string;
-  readonly token: () => string;
+  /** Undefined while the token has ended and is not renewed. */
+  readonly token: () => string | undefined;
 }
 
 /** Linear takes a personal API key bare, and every other token as a bearer. */
-const authorization = (source: SourceName, token: string) =>
-  source === "linear" && token.startsWith("lin_api_")
+const authorization = (source: SourceName, token: string | undefined) =>
+  token === undefined || (source === "linear" && token.startsWith("lin_api_"))
     ? token
     : `Bearer ${token}`;
 
@@ -51,7 +52,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   ): HttpRequest => ({
     key,
     url: GRAPHQL_URL[source],
-    headers: { Authorization: authorization(source, token()) },
+    authorization: authorization(source, token()),
+    headers: {},
     graphql: { query, variables },
     deadline,
   });

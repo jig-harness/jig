@@ -12,6 +12,7 @@ import type {
   PublisherEffects,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { LAST_USE_MS } from "@jig/protocol/token-file";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
@@ -243,7 +244,9 @@ export function createPublisher(options: PublisherOptions) {
           } catch (error) {
             const cause = causeOf(error);
             if (!cause) throw error;
-            await wait(cause, "growing");
+            // A token is renewed at any moment, and its file costs no request.
+            const isOurs = error instanceof SettingsProblem;
+            await wait(cause, isOurs ? "steady" : "growing");
           }
         }
       },
@@ -347,8 +350,8 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   /** Do one effect to its recorded end, or say why it cannot be done. `look`
-   * reads the destination first: a hand-over that only fails to reach it would
-   * leave an outcome that nobody knows. */
+   * reads the destination first: a hand-over that only fails to reach it, or
+   * whose token ends on the way, would leave an outcome that nobody knows. */
   async function carryOut(
     work: Work,
     effect: PublishEffect,
@@ -360,7 +363,10 @@ export function createPublisher(options: PublisherOptions) {
     const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
       if (await unobstructed(work)) moved = 0;
-      await pause.answered(look);
+      await pause.answered(() => {
+        readToken(settings.tokenFile, LAST_USE_MS);
+        return look();
+      });
       if (signal.aborted) throw new Interrupted();
       const outcome = await effects.perform(request.lease(), effect, () => {
         if (signal.aborted) throw new Interrupted();

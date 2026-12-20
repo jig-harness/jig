@@ -1,0 +1,254 @@
+// Scope: `renew-tokens`, which a timer of the host starts. It trades the key
+// of a GitHub App for installation tokens that last an hour, and replaces the
+// files that the Hub and the host's publisher read them from. Only this
+// program ever has the key: systemd hands it to the unit as a credential, and
+// neither the key nor a token is in anything it prints.
+import { Database, SQLiteError } from "bun:sqlite";
+import { createPrivateKey, type KeyObject, sign } from "node:crypto";
+import {
+  closeSync,
+  fchownSync,
+  fstatSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  parseToken,
+  type StoredToken,
+  tokenText,
+} from "@jig/protocol/token-file";
+import { checked, diagnostic, Refusal } from "./failure.ts";
+import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+
+/** The name of the credential in the unit. */
+const KEY = "app-key";
+const API = "https://api.github.com";
+const REQUEST_MS = 15_000;
+/** Longer than another renewal of the same file can take. */
+const TURN_MS = 30_000;
+const MOST = 50;
+
+type Permissions = Readonly<Record<string, "read" | "write">>;
+
+interface TokenRequest {
+  /** The file that gets the token. Its directory's owner owns it too. */
+  readonly file: string;
+  readonly repositories: readonly string[];
+  readonly permissions: Permissions;
+}
+
+interface RenewalConfig {
+  readonly appId: string;
+  readonly installationId: string;
+  readonly tokens: readonly TokenRequest[];
+}
+
+/** Why a token was not renewed, in words that are safe to print. */
+class RenewalProblem extends Error {}
+
+const same = (value: string) => value;
+
+function permissions(value: unknown): Permissions {
+  const entries = Object.entries(Object(value) as Record<string, unknown>);
+  return entries.length > 0 &&
+    entries.every(
+      ([name, level]) =>
+        /^[a-z_]{1,64}$/.test(name) && (level === "read" || level === "write"),
+    )
+    ? (Object.fromEntries(entries) as Permissions)
+    : fail("Invalid permissions");
+}
+
+function tokenRequest(value: unknown): TokenRequest {
+  exact(value, ["file", "repositories", "permissions"]);
+  return {
+    file: path(value.file),
+    repositories: list(
+      value.repositories,
+      "repositories",
+      MOST,
+      (name) => forgeName(name, "repository name"),
+      same,
+    ),
+    permissions: permissions(value.permissions),
+  };
+}
+
+function readConfig(file: string): RenewalConfig {
+  const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+  exact(value, ["appId", "installationId", "tokens"]);
+  return {
+    appId: contractId(value.appId, "appId"),
+    installationId: contractId(value.installationId, "installationId"),
+    tokens: list(
+      value.tokens,
+      "tokens",
+      MOST,
+      tokenRequest,
+      ({ file }) => file,
+    ),
+  };
+}
+
+function readKey(): KeyObject {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (!directory)
+    throw new RenewalProblem("Only its systemd unit gives this command a key");
+  try {
+    const key = createPrivateKey(readFileSync(join(directory, KEY), "utf8"));
+    if (key.asymmetricKeyType === "rsa") return key;
+  } catch {
+    // What the parser says could quote the key.
+  }
+  throw new RenewalProblem("The App's key is missing or is no RSA private key");
+}
+
+const part = (value: object) =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+
+/** The App's own sign-in, which GitHub takes for ten minutes at most. */
+function appToken(appId: string, key: KeyObject): string {
+  const now = Math.floor(Temporal.Now.instant().epochMilliseconds / 1_000);
+  const claims = { iat: now - 60, exp: now + 540, iss: appId };
+  const signed = `${part({ alg: "RS256", typ: "JWT" })}.${part(claims)}`;
+  const signature = sign("sha256", Buffer.from(signed), key);
+  return `${signed}.${signature.toString("base64url")}`;
+}
+
+/** Ask GitHub for one token. No text of its answer is ever repeated. */
+async function ask(
+  { appId, installationId }: RenewalConfig,
+  { repositories, permissions }: TokenRequest,
+  key: KeyObject,
+): Promise<Required<StoredToken>> {
+  let status: number;
+  let body: { token?: unknown; expires_at?: unknown };
+  try {
+    const response = await fetch(
+      `${API}/app/installations/${installationId}/access_tokens`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${appToken(appId, key)}`,
+          "Content-Type": "application/json",
+          "User-Agent": "jig-hub",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        body: JSON.stringify({ repositories, permissions }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_MS),
+      },
+    );
+    ({ status } = response);
+    body = status === 201 ? Object(await response.json()) : {};
+  } catch {
+    throw new RenewalProblem("GitHub did not answer");
+  }
+  if (status !== 201) throw new RenewalProblem(`GitHub answered ${status}`);
+  const stored = parseToken(`${body.token}\n${body.expires_at}`);
+  if (!stored?.endsAt)
+    throw new RenewalProblem("GitHub's answer holds no token with an end");
+  return { token: stored.token, endsAt: stored.endsAt };
+}
+
+/** One renewal of a file at a time, so that no slower one puts an older token
+ * back. The lock ends with the process that holds it. */
+function takeTurn(file: string): Disposable {
+  const lock = new Database(`${file}.lock`, { create: true });
+  try {
+    lock.run(`PRAGMA busy_timeout = ${TURN_MS}`);
+    lock.run("BEGIN EXCLUSIVE");
+  } catch (error) {
+    lock.close();
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY")
+      throw new RenewalProblem("Another renewal of this file does not end");
+    throw error;
+  }
+  return { [Symbol.dispose]: () => lock.close() };
+}
+
+/** Put the text in place whole: a reader sees the old token or the new one,
+ * and so does the next start after a crash. */
+function replace(file: string, text: string): void {
+  const next = `${file}.next`;
+  const directory = openSync(dirname(file), "r");
+  try {
+    const { uid, gid } = fstatSync(directory);
+    rmSync(next, { force: true });
+    const written = openSync(next, "wx", 0o600);
+    try {
+      writeFileSync(written, text);
+      fchownSync(written, uid, gid);
+      fsyncSync(written);
+    } finally {
+      closeSync(written);
+    }
+    renameSync(next, file);
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
+}
+
+/** When the token in use ends, as far as its file says. */
+function endOf(file: string): string {
+  try {
+    return String(parseToken(readFileSync(file, "utf8"))?.endsAt ?? "unknown");
+  } catch {
+    return "unknown";
+  }
+}
+
+function reasonOf(error: unknown): string {
+  if (error instanceof RenewalProblem) return error.message;
+  const { code } = Object(error) as { code?: unknown };
+  return `The file cannot be replaced (${typeof code === "string" ? code : "defect"})`;
+}
+
+/** Renew every token of the configuration. One that fails leaves its file as
+ * it is, and the others go on. */
+export async function renewTokens(args: readonly string[]): Promise<void> {
+  let config: RenewalConfig;
+  try {
+    const [file] = args;
+    if (file === undefined || args.length !== 1)
+      throw new Refusal("invalid-configuration", undefined, "name one file");
+    config = checked("invalid-configuration", () => readConfig(file));
+  } catch (error) {
+    console.error(diagnostic(error));
+    process.exitCode = 1;
+    return;
+  }
+  for (const request of config.tokens) {
+    const { file } = request;
+    try {
+      const key = readKey();
+      using _turn = takeTurn(file);
+      const token = await ask(config, request, key);
+      replace(file, tokenText(token));
+      console.log(
+        JSON.stringify({
+          event: "github-token-renewed",
+          file,
+          endsAt: String(token.endsAt),
+        }),
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "github-token-renewal-failed",
+          file,
+          reason: reasonOf(error),
+          currentTokenEndsAt: endOf(file),
+        }),
+      );
+      process.exitCode = 1;
+    }
+  }
+}

@@ -8,6 +8,11 @@ import {
   readFileSync,
 } from "node:fs";
 import { isAbsolute } from "node:path";
+import {
+  endsWithin,
+  parseToken,
+  type StoredToken,
+} from "@jig/protocol/token-file";
 
 export interface PublisherSettings {
   /** The only repositories this host publishes to, `owner/name` in lower case. */
@@ -121,9 +126,20 @@ function readPrivate(path: string): string {
 export const readSettings = (path: string): PublisherSettings =>
   parseSettings(readPrivate(path));
 
-export function readToken(path: string): string {
-  const token = readPrivate(path).trim();
-  if (!/^[\x21-\x7e]{1,1024}$/.test(token))
+/** The token as its file holds it now, also when it has ended. */
+export function storedToken(path: string): StoredToken {
+  const stored = parseToken(readPrivate(path));
+  if (!stored)
     throw new SettingsProblem("The token file does not hold one forge token");
-  return token;
+  return stored;
+}
+
+/** The token, if it is good for `forMs` longer. */
+export function readToken(path: string, forMs = 0): string {
+  const stored = storedToken(path);
+  if (endsWithin(stored, forMs))
+    throw new SettingsProblem(
+      `The forge token ends at ${stored.endsAt}, and nothing has renewed it`,
+    );
+  return stored.token;
 }

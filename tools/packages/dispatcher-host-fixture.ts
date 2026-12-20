@@ -159,8 +159,9 @@ export function unitProperties(): string[] {
 export async function eventually<T>(
   what: string,
   read: () => T | undefined | false,
+  waitMs = WAIT_MS,
 ): Promise<T> {
-  const until = performance.now() + WAIT_MS;
+  const until = performance.now() + waitMs;
   for (;;) {
     const found = read();
     if (found !== undefined && found !== false) return found;

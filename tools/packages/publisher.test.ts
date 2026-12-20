@@ -588,6 +588,37 @@ test("a token that cannot be used is waited for until its owner mends it", async
   ).toEqual(published);
 });
 
+test("a token about to end starts no effect, and the renewed one goes on by itself", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const endsIn = (seconds: number) =>
+    writeFileSync(
+      host.tokenFile,
+      `${TOKEN}\n${Temporal.Now.instant().add({ seconds })}\n`,
+    );
+  // One that has ended asks GitHub nothing. One that could end on the way to
+  // the remote may still read, and hands nothing over.
+  endsIn(-1);
+  let waits = 0;
+  host.onWait((count) => {
+    waits = count;
+    nothingPublished(host);
+    if (count <= 20) expect(host.forge.requests).toEqual([]);
+    else
+      expect(waitsFor(host)).toMatchObject({
+        for: "forge",
+        reason: expect.stringMatching(
+          /^The forge token ends at 20.*renewed it$/,
+        ),
+      });
+    if (count === 20) endsIn(20);
+    if (count === 40) endsIn(3_600);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(waits).toBe(40);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
 test("an attempt that ended for its host leaves no proposal to approve", async () => {
   await using host = publisherScratch();
   const request = host.request(host.propose(host.patch()));

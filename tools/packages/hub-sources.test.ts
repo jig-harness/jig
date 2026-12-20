@@ -106,6 +106,7 @@ async function open(
   });
   return {
     ...apis,
+    sources,
     db,
     clock,
     storage,
@@ -433,6 +434,28 @@ test("a source that comes back is asked one question, then read again", async ()
   );
   hub.state.down = false;
   await hub.pass(() => hasRow(hub.db), 1_200_000);
+  expect(gap(hub.db).status).toBe("closed");
+});
+
+test("a token that ended sends nothing, and the Hub reads again soon after its renewal", async () => {
+  await using hub = await open();
+  const { registryTokenFile, github } = hub.sources;
+  const renew = (seconds: number) => {
+    const end = Temporal.Now.instant().add({ seconds });
+    writeFileSync(registryTokenFile, `${TOKENS.registry}\n${end}\n`);
+    writeFileSync(github.tokenFile, `${TOKENS.github}\n${end}\n`);
+  };
+  await hub.deliver();
+  renew(-1);
+  hub.sent.length = 0;
+  // The answer of the delivery's own check is still good for a moment.
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  await hub.clock.advance(600_000);
+  expect(hub.sent).toEqual([]);
+
+  renew(3_600);
+  await hub.pass(() => hasRow(hub.db), 120_000);
   expect(gap(hub.db).status).toBe("closed");
 });
 

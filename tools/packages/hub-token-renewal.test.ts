@@ -1,0 +1,268 @@
+// Scope: `renew-tokens` of the installed Hub: what it asks GitHub for, what it
+// leaves in the token files whatever fails, is killed or runs beside it, and
+// that the App's key and a token never appear in what it prints.
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { parseToken } from "../../packages/protocol/src/token-file.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+import { buildPackage } from "./build-package.ts";
+import {
+  type TokenIssuer,
+  tokenIssuer,
+  tokenRenewer,
+} from "./token-issuer-fixture.ts";
+
+const ROOT = join(import.meta.dir, "../..");
+const PERSONAL = "ghp_examplepersonal";
+
+let cwd = "";
+let issuer: TokenIssuer;
+let renewer: ReturnType<typeof tokenRenewer>;
+let server: ReturnType<typeof Bun.serve>;
+let hubFile = "";
+let publisherFile = "";
+
+beforeAll(async () => {
+  cwd = mkdtempSync(join(tmpdir(), "jig-token-renewal-"));
+  await prepareProtocol();
+  await buildPackage(ROOT, "packages/hub", join(cwd, "hub"));
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) =>
+      (await issuer.answer(request)) ?? new Response("", { status: 404 }),
+  });
+}, 60_000);
+afterAll(async () => {
+  await server?.stop(true);
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  issuer = tokenIssuer();
+  const files = join(cwd, crypto.randomUUID());
+  mkdirSync(files, { mode: 0o700 });
+  hubFile = join(files, "hub");
+  publisherFile = join(files, "publisher");
+  writeFileSync(hubFile, `${PERSONAL}\n`, { mode: 0o600 });
+  renewer = tokenRenewer(cwd, issuer, server.url.href, [
+    {
+      file: hubFile,
+      repositories: ["sample", ".jig-hub-authority"],
+      permissions: { contents: "read", issues: "read" },
+    },
+    {
+      file: publisherFile,
+      repositories: ["sample"],
+      permissions: { contents: "write", pull_requests: "write" },
+    },
+  ]);
+});
+
+const held = (file: string) => parseToken(readFileSync(file, "utf8"));
+const rows = (text: string): Record<string, unknown>[] =>
+  text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+/** The key's own lines and every token are missing from a program's output. */
+function expectNoSecret({
+  stdout,
+  stderr,
+}: Record<"stdout" | "stderr", string>) {
+  const output = stdout + stderr;
+  expect(output).not.toMatch(/ghs_|ghp_|PRIVATE KEY|a-private-detail|eyJ/);
+  for (const line of issuer.pem.split("\n").filter((one) => one.length > 20))
+    expect(output).not.toContain(line);
+}
+
+test("each file gets a token of its own rights, privately, with its end", async () => {
+  const ran = await renewer.renew();
+  expectSpawnExit(ran, 0);
+  expectNoSecret(ran);
+  expect(issuer.issued.map(({ asked }) => asked)).toEqual([
+    {
+      repositories: ["sample", ".jig-hub-authority"],
+      permissions: { contents: "read", issues: "read" },
+    },
+    {
+      repositories: ["sample"],
+      permissions: { contents: "write", pull_requests: "write" },
+    },
+  ]);
+  for (const [at, file] of [hubFile, publisherFile].entries()) {
+    const { token, endsAtMs } = issuer.issued[at] ?? {};
+    expect(held(file)?.token).toBe(token ?? "");
+    expect(held(file)?.endsAt?.epochMilliseconds).toBe(endsAtMs);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(existsSync(`${file}.next`)).toBe(false);
+  }
+  expect(rows(ran.stdout).map(({ event }) => event)).toEqual([
+    "github-token-renewed",
+    "github-token-renewed",
+  ]);
+});
+
+test("a failed renewal leaves the token in use, and says when it ends", async () => {
+  issuer.refuses = 403;
+  const first = await renewer.renew();
+  expectSpawnExit(first, 1);
+  expect(held(hubFile)).toEqual({ token: PERSONAL });
+  expect(existsSync(publisherFile)).toBe(false);
+
+  issuer.refuses = undefined;
+  expectSpawnExit(await renewer.renew(), 0);
+  const before = readFileSync(hubFile, "utf8");
+  for (const refuses of [401, 500]) {
+    issuer.refuses = refuses;
+    const ran = await renewer.renew();
+    expectSpawnExit(ran, 1);
+    expectNoSecret(ran);
+    expect(readFileSync(hubFile, "utf8")).toBe(before);
+    expect(rows(ran.stderr)[0]).toEqual({
+      event: "github-token-renewal-failed",
+      file: hubFile,
+      reason: `GitHub answered ${refuses}`,
+      currentTokenEndsAt: String(held(hubFile)?.endsAt),
+    });
+  }
+
+  // One file that cannot be replaced keeps no other from being renewed.
+  issuer.refuses = undefined;
+  rmSync(hubFile);
+  mkdirSync(hubFile);
+  const earlier = held(publisherFile)?.token;
+  const ran = await renewer.renew();
+  expectSpawnExit(ran, 1);
+  expect(rows(ran.stderr)).toHaveLength(1);
+  expect(held(publisherFile)?.token).not.toBe(earlier);
+});
+
+test("the key comes from the unit alone, and a damaged one is not quoted", async () => {
+  const outside = await renewer.renew({ env: { CREDENTIALS_DIRECTORY: "" } });
+  expectSpawnExit(outside, 1);
+  expect(outside.stderr).toContain("Only its systemd unit");
+  writeFileSync(renewer.key, issuer.pem.slice(0, 900));
+  const damaged = await renewer.renew();
+  expectSpawnExit(damaged, 1);
+  expect(damaged.stderr).toContain("is no RSA private key");
+  expectNoSecret(damaged);
+  expect(issuer.issued).toEqual([]);
+  expect(held(hubFile)).toEqual({ token: PERSONAL });
+});
+
+test("a renewal that is killed anywhere leaves a whole token, and the next one renews", async () => {
+  expectSpawnExit(await renewer.renew(), 0);
+  // The steps of one replacement, in their order in the program.
+  for (const [step, isNew] of [
+    ["rmSync", false],
+    ["openSync", false],
+    ["writeFileSync", false],
+    ["fchownSync", false],
+    ["fsyncSync", false],
+    ["renameSync", false],
+    ["closeSync", true],
+  ] as const) {
+    const before = held(hubFile)?.token;
+    const kill = join(cwd, `kill-${step}.js`);
+    // It dies before the step, or when the step has written half of the file.
+    writeFileSync(
+      kill,
+      `const fs = require("node:fs");
+const { ${step}: step, writeFileSync: write } = fs;
+let renamed = false;
+const rename = fs.renameSync;
+fs.renameSync = (...args) => { rename(...args); renamed = true; };
+fs.${step} = (...args) => {
+  const isMeant = ${
+    step === "openSync"
+      ? 'String(args[0]).endsWith(".next")'
+      : step === "closeSync"
+        ? "renamed"
+        : "true"
+  };
+  if (!isMeant) return step(...args);
+  if (${step === "writeFileSync"}) write(args[0], args[1].slice(0, 9));
+  process.kill(process.pid, "SIGKILL");
+};
+`,
+    );
+    const killed = await renewer.renew({ preloads: [kill] });
+    expect(killed.signalCode).toBe("SIGKILL");
+    const left = held(hubFile);
+    expect(left?.endsAt).toBeDefined();
+    expect(issuer.isLive(left?.token ?? "")).toBe(true);
+    expect(left?.token === before).toBe(!isNew);
+
+    const next = await renewer.renew();
+    expectSpawnExit(next, 0);
+    expect(held(hubFile)?.token).not.toBe(left?.token);
+    expect(existsSync(`${hubFile}.next`)).toBe(false);
+  }
+
+  // It dies when GitHub has made the token and not said so.
+  const before = held(hubFile)?.token;
+  const asked = Promise.withResolvers<void>();
+  const answers = Promise.withResolvers<void>();
+  issuer.made = () => {
+    asked.resolve();
+    return answers.promise;
+  };
+  const kill = join(cwd, "kill-soon.js");
+  writeFileSync(
+    kill,
+    'setTimeout(() => process.kill(process.pid, "SIGKILL"), 1_500);',
+  );
+  const running = renewer.renew({ preloads: [kill] });
+  await asked.promise;
+  expect((await running).signalCode).toBe("SIGKILL");
+  answers.resolve();
+  expect(held(hubFile)?.token).toBe(before);
+  issuer.made = () => undefined;
+  expectSpawnExit(await renewer.renew(), 0);
+}, 60_000);
+
+test("two renewals at once take turns, so the newest token stays", async () => {
+  // The first token to be made is the last to arrive.
+  issuer.made = () => Bun.sleep(issuer.issued.length === 1 ? 2_000 : 0);
+  for (const ran of await Promise.all([renewer.renew(), renewer.renew()]))
+    expectSpawnExit(ran, 0);
+  const newest = (contents: string) =>
+    issuer.issued.findLast(({ asked }) =>
+      JSON.stringify(asked).includes(`"contents":"${contents}"`),
+    )?.token;
+  expect(issuer.issued).toHaveLength(4);
+  expect(held(hubFile)?.token).toBe(newest("read") ?? "");
+  expect(held(publisherFile)?.token).toBe(newest("write") ?? "");
+}, 30_000);
+
+test("a configuration that cannot be used is refused by its name alone", async () => {
+  const config = JSON.parse(readFileSync(renewer.config, "utf8"));
+  const [token] = config.tokens;
+  for (const wrong of [
+    { ...config, key: issuer.pem },
+    { ...config, tokens: [] },
+    { ...config, tokens: [token, token] },
+    { ...config, tokens: [{ ...token, permissions: {} }] },
+    { ...config, tokens: [{ ...token, permissions: { contents: "admin" } }] },
+    { ...config, installationId: "../4711" },
+  ]) {
+    writeFileSync(renewer.config, JSON.stringify(wrong));
+    const ran = await renewer.renew();
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr).toBe("invalid-configuration\n");
+  }
+  expect(issuer.issued).toEqual([]);
+});

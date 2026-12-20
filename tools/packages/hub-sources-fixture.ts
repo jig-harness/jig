@@ -175,6 +175,10 @@ const repositoryAnswer = (fields: object) => ({
 
 interface SourceState {
   down: boolean;
+  /** Answers for a GitHub App that gives out tokens. */
+  app?: (request: Request) => Promise<Response | undefined>;
+  /** The fixed token of the tests that a given one stands for now. */
+  standsFor: (authorization: string | null) => string | null;
   /** Runs before the registry answers, and may answer in its place. */
   registry?: () => Promise<Response | undefined>;
   /** What the issue is at its source now, where that is not the sample. */
@@ -272,13 +276,17 @@ export async function openSources(instanceId: string) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state: SourceState = { down: false, issue: {} };
+  const state: SourceState = {
+    down: false,
+    issue: {},
+    standsFor: (authorization) => authorization,
+  };
   const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
-    const token = request.headers.get("authorization");
+    const token = state.standsFor(request.headers.get("authorization"));
     const body = await request.text();
     const source = host === "api.linear.app" ? "linear" : "github";
     if (path.join("/") === "rate_limit") return Response.json({});
@@ -306,7 +314,12 @@ export async function openSources(instanceId: string) {
     );
   }
 
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) =>
+      (await state.app?.(request)) ?? (await answer(request)),
+  });
   return {
     registry,
     /** The owner moves the repository to another Hub, and leaves the team. */
