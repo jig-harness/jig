@@ -834,10 +834,10 @@ An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
 frees them too. The Hub refuses every other kind of effect for now. Each
 attempt gets one launch and one opened pull request, and the same applied
-effect is never reserved again. A push must match the branch the attempt
-claimed. The Hub does not yet store the repository of claimed work. It checks
-the repository against the host's enrolled scope only, so the host must check
-the claimed repository itself.
+effect is never reserved again. An attempt pushes to, and opens a pull request
+from, only a branch that it claimed. The Hub does not yet store the repository
+of claimed work. It checks the repository against the host's enrolled scope
+only, so the host must check the claimed repository itself.
 
 On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
 an effect. It writes a spent marker to a journal on disk before it hands the

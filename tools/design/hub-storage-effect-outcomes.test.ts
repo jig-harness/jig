@@ -331,3 +331,14 @@ test("an attempt has one launch under way, whichever targets it holds", async ()
     await hub.reserveEffect({ ...keyed(consume, "r2"), ...another }),
   ).toMatchObject({ code: "effect-forbidden" });
 });
+
+test("an attempt that claimed no branch pushes to none", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.abandonEffect(keyed(consume, "abandon"))).toEqual(accepted);
+  f.db.run("DELETE FROM exclusive_target WHERE resource_kind='branch'");
+  expect(
+    await reserve(hub, consume, { effectKind: "git.push", target: push }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+});

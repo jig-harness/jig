@@ -354,7 +354,7 @@ function claimedTargets(
   );
 }
 
-/** An attempt that claimed source branches writes to no other branch. */
+/** An attempt writes only to a branch it claimed. */
 function withinClaim(
   claimed: readonly ClaimedTarget[],
   target: EffectTarget,
@@ -368,11 +368,7 @@ function withinClaim(
   const refs = claimed
     .filter(({ kind }) => kind === "branch")
     .map(({ id }) => (parseStoredJson(id) as readonly unknown[]).at(-1));
-  return (
-    branch === undefined ||
-    refs.length === 0 ||
-    refs.includes(`refs/heads/${branch}`)
-  );
+  return branch === undefined || refs.includes(`refs/heads/${branch}`);
 }
 
 const opensPullRequest = (target: EffectTarget) =>
