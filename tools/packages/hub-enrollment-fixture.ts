@@ -100,14 +100,17 @@ export async function openHub(
   const { privateKey: signingKey } = generateKeyPairSync("ed25519");
   const random = seededRandom(options.seed ?? instanceId);
 
-  async function start(port = 0) {
+  async function start(
+    port = 0,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
     const fence = await anchor.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(anchor) ?? anchor,
       coordinator: anchor,
       expectedFence: fence.value,
-      reason: "reconcile",
+      reason,
       now: scratch.clock.now,
     });
     assert(recovered.ok);
@@ -118,7 +121,6 @@ export async function openHub(
       instance: config.instance,
       signingKey,
       dashboardOrigin: "https://hub.example.test",
-      quarantine: { quarantineActive: false },
       now: scratch.clock.now,
       random,
     });
@@ -136,7 +138,7 @@ export async function openHub(
           local: head,
           anchor: head,
           recoveryEpoch: hub.fence.recoveryEpoch,
-          quarantineActive: false,
+          quarantineEndsAtMs: null,
         },
       },
       listeners: {
@@ -181,9 +183,9 @@ export async function openHub(
         ),
       };
     },
-    async restart(port = 0) {
+    async restart(port = 0, reason?: "reconcile" | "restore") {
       await stop();
-      running = await start(port);
+      running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {
       await stop();

@@ -226,6 +226,10 @@ export function verifyHubReply(
   hubKey: KeyObject,
   expectedNonce?: string,
   expectedKind = "error",
+  identity: { instanceId: string; recoveryEpoch: number } = {
+    instanceId: INSTANCE_ID,
+    recoveryEpoch: RECOVERY_EPOCH,
+  },
 ): void {
   const instance = header(reply, "X-Jig-Instance-Id");
   const epoch = header(reply, "X-Jig-Recovery-Epoch");
@@ -234,8 +238,8 @@ export function verifyHubReply(
   const version = header(reply, "X-Jig-Version");
   const publicKey = header(reply, "X-Jig-Public-Key");
   const signature = header(reply, "X-Jig-Signature");
-  expect(instance).toBe(INSTANCE_ID);
-  expect(epoch).toBe(String(RECOVERY_EPOCH));
+  expect(instance).toBe(identity.instanceId);
+  expect(epoch).toBe(String(identity.recoveryEpoch));
   if (expectedNonce !== undefined) expect(nonce).toBe(expectedNonce);
   expect(kind).toBe(expectedKind);
   expect(version).toBe("1");
