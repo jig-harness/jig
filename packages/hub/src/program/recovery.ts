@@ -60,7 +60,7 @@ export async function connectRecovery(
       await recoverHubStorage(storage, {
         log,
         coordinator,
-        expectedFence,
+        expectedFence: { ...expectedFence, coordinatorFenceToken: 1 },
         reason: "reconcile",
         now: clock.wallMs,
       }),
