@@ -42,6 +42,7 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
   let attempts: string;
   let said: string[];
   let children: Bun.Subprocess[] = [];
+  let loose: number[] = [];
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "jig-attempts-"));
     attempts = join(dir, "attempts");
@@ -52,6 +53,14 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     for (const child of children) child.kill("SIGKILL");
     await Promise.all(children.map(({ exited }) => exited));
     children = [];
+    for (const pid of loose) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // The test settled it.
+      }
+    }
+    loose = [];
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -156,6 +165,45 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
       existsSync(`${file}.settling`),
       isAlive(pid),
     ]).toEqual([false, false, false]);
+  });
+
+  test("refuses within its limit when a reclaimer was cut off", async () => {
+    const id = randomUUID();
+    const file = recorded(id, RECYCLED);
+    writeFileSync(
+      `${file}.settling`,
+      JSON.stringify({ ...thisProcess(), ...RECYCLED }),
+    );
+    mkdirSync(`${file}.settling.reclaim`);
+    const refusal = await settle(50);
+    expect(refusal).toMatchObject({ code: "dependency-unavailable" });
+    expect(refusal?.reason).toContain("reclaiming process that did not finish");
+    expect(existsSync(file)).toBe(true);
+  });
+
+  test("ends a surviving group after its recorded leader is gone", async () => {
+    const leader = Bun.spawn(
+      ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & printf '%s' $!"],
+      { detached: true, stdout: "pipe" },
+    );
+    const startTicks = startOf(leader.pid);
+    expect(startTicks).toBeDefined();
+    const child = Number(await new Response(leader.stdout).text());
+    loose.push(child);
+    await leader.exited;
+    expect(isAlive(child)).toBe(true);
+    const id = randomUUID();
+    const file = recorded(id, RECYCLED);
+    const record = JSON.parse(readFileSync(file, "utf8")) as AttemptRecord;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...record,
+        agent: { ...thisProcess(), pid: leader.pid, startTicks },
+      }),
+    );
+    expect(await settle()).toBeUndefined();
+    expect(isAlive(child)).toBe(false);
   });
 
   test("refuses a harness in another pid namespace", async () => {

@@ -23,7 +23,13 @@ import {
   writeWhole,
 } from "./attempts.ts";
 import { endMarked, MARK_ID, markOf } from "./marked.ts";
-import { ifThere, processIdentity, standingOf, thisProcess } from "./proc.ts";
+import {
+  groupExists,
+  ifThere,
+  processIdentity,
+  standingOf,
+  thisProcess,
+} from "./proc.ts";
 import {
   errorName,
   ok,
@@ -156,6 +162,141 @@ function recordEnded(
 }
 
 /**
+ * Waits for the settling lock at `lock` for the attempt in `record`, or
+ * reclaims it when its owner is gone; returns the refusal that stops the
+ * wait within `until`, or undefined once `owner` holds the lock.
+ */
+async function takeSettlingLock(
+  lock: string,
+  owner: string,
+  record: AttemptRecord,
+  until: number,
+): Promise<Refusal | undefined> {
+  const name = `attempt ${record.attempt} of ${record.workId}`;
+  for (;;) {
+    try {
+      linkSync(owner, lock);
+      return undefined;
+    } catch (error) {
+      if (errorName(error) !== "EEXIST") throw error;
+      const refusal = await heldSettlingLock(lock, name, until);
+      if (refusal !== "wait") return refusal;
+    }
+  }
+}
+
+/**
+ * Makes a pass over a settling lock another process holds: reclaims a gone
+ * owner's lock, or waits one tick for a live owner. Returns `"wait"` when
+ * the caller should try the lock again, else the refusal to wait.
+ */
+async function heldSettlingLock(
+  lock: string,
+  name: string,
+  until: number,
+): Promise<Refusal | "wait"> {
+  const written = ifThere(() => readFileSync(lock, "utf8"));
+  const held =
+    written === undefined
+      ? undefined
+      : parseJson(written, processIdentity, "settling lock");
+  if (held === undefined || !held.ok)
+    return refuse(
+      "dependency-unavailable",
+      `${name} has an unreadable settling lock`,
+    );
+  const standing = standingOf(held.value);
+  if (standing === "hidden")
+    return refuse(
+      "dependency-unavailable",
+      `${name} has a settling lock in another pid namespace`,
+    );
+  if (standing === "gone") {
+    if (now() >= until)
+      return refuse(
+        "dependency-unavailable",
+        `${name} has a reclaiming process that did not finish`,
+      );
+    await reclaimGoneLock(lock);
+    return "wait";
+  }
+  if (now() >= until)
+    return refuse(
+      "dependency-unavailable",
+      `${name} is being settled by another process`,
+    );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  return "wait";
+}
+
+/** The processes to end, with the attempt's recorded agent group added while it survives. */
+function endingAgentGroup(
+  record: AttemptRecord,
+  dying: readonly number[],
+): readonly number[] {
+  const leader = record.agent;
+  if (
+    leader === undefined ||
+    (standingOf(leader) !== "running" && !groupExists(leader.pid))
+  )
+    return dying;
+  // A guard may have already ended the leader while a child in its group
+  // survives. The record owns that group until its settlement removes it.
+  ifThere(() => process.kill(-leader.pid, "SIGKILL"));
+  return [...dying, leader.pid];
+}
+
+/** Removes the settled attempt's directory and writes down what was ended. */
+function clearSettled(
+  file: string,
+  record: AttemptRecord,
+  by: "guard" | "next-start",
+  pids: readonly number[],
+  until: number,
+): Outcome<Settled> {
+  const removed = removeDirectory(record, until);
+  const what = { pids, directory: removed.ok ? removed.value : null };
+  try {
+    recordEnded(dirname(file), record, by, what);
+    if (!removed.ok) return ok({ ...what, stays: removed.reason });
+    rmSync(file, { force: true });
+  } catch (error) {
+    const stays = removed.ok ? "" : `; ${removed.reason}`;
+    return refuse(
+      "dependency-unavailable",
+      `the processes attempt ${record.attempt} of ${record.workId} left were ended but not recorded below ${dirname(file)} (${errorName(error)})${stays}`,
+    );
+  }
+  return ok(what);
+}
+
+/** Ends what the attempt in `file` left while its settling lock is held. */
+async function settleLocked(
+  file: string,
+  record: AttemptRecord,
+  by: "guard" | "next-start",
+  until: number,
+  dying: readonly number[],
+): Promise<Outcome<Settled>> {
+  const current = readAttempt(file);
+  if (!current.ok) return current;
+  if (current.value === undefined) return ok({ pids: [], directory: null });
+  record = current.value;
+  const { workId, attempt, mark } = record;
+  const { ended, left } = await endMarked(
+    markOf(mark),
+    until,
+    endingAgentGroup(record, dying),
+  );
+  if (left.length > 0)
+    return refuse(
+      "dependency-unavailable",
+      `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
+    );
+  return clearSettled(file, record, by, ended, until);
+}
+
+/**
  * Ends what the attempt in `file` left, until `until`; `dying` are processes
  * the caller ended already. Refuses while a process is left. A directory that
  * cannot be removed harms no later attempt, so it is only reported.
@@ -176,70 +317,10 @@ export async function settleAttempt(
         "dependency-unavailable",
         `could not create a settling owner for ${file}`,
       );
-    while (!ownsLock) {
-      try {
-        linkSync(owner, lock);
-        ownsLock = true;
-      } catch (error) {
-        if (errorName(error) !== "EEXIST") throw error;
-        const written = ifThere(() => readFileSync(lock, "utf8"));
-        const held =
-          written === undefined
-            ? undefined
-            : parseJson(written, processIdentity, "settling lock");
-        if (held === undefined || !held.ok)
-          return refuse(
-            "dependency-unavailable",
-            `attempt ${record.attempt} of ${record.workId} has an unreadable settling lock`,
-          );
-        const standing = standingOf(held.value);
-        if (standing === "hidden")
-          return refuse(
-            "dependency-unavailable",
-            `attempt ${record.attempt} of ${record.workId} has a settling lock in another pid namespace`,
-          );
-        if (standing === "gone") {
-          await reclaimGoneLock(lock);
-          continue;
-        }
-        if (now() >= until)
-          return refuse(
-            "dependency-unavailable",
-            `attempt ${record.attempt} of ${record.workId} is being settled by another process`,
-          );
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-    }
-    const current = readAttempt(file);
-    if (!current.ok) return current;
-    if (current.value === undefined) return ok({ pids: [], directory: null });
-    record = current.value;
-    const { workId, attempt, mark } = record;
-    const leader = record.agent;
-    if (leader !== undefined && standingOf(leader) === "running") {
-      ifThere(() => process.kill(-leader.pid, "SIGKILL"));
-      dying = [...dying, leader.pid];
-    }
-    const { ended, left } = await endMarked(markOf(mark), until, dying);
-    if (left.length > 0)
-      return refuse(
-        "dependency-unavailable",
-        `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
-      );
-    const removed = removeDirectory(record, until);
-    const what = { pids: ended, directory: removed.ok ? removed.value : null };
-    try {
-      recordEnded(dirname(file), record, by, what);
-      if (!removed.ok) return ok({ ...what, stays: removed.reason });
-      rmSync(file, { force: true });
-    } catch (error) {
-      const stays = removed.ok ? "" : `; ${removed.reason}`;
-      return refuse(
-        "dependency-unavailable",
-        `the processes attempt ${attempt} of ${workId} left were ended but not recorded below ${dirname(file)} (${errorName(error)})${stays}`,
-      );
-    }
-    return ok(what);
+    const refusal = await takeSettlingLock(lock, owner, record, until);
+    if (refusal !== undefined) return refusal;
+    ownsLock = true;
+    return await settleLocked(file, record, by, until, dying);
   } finally {
     if (ownsLock) rmSync(lock, { force: true });
     rmSync(owner, { force: true });
