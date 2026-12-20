@@ -43,9 +43,9 @@ test("typing, the browser's own keys and open windows keep theirs", () => {
   for (const tag of ["input", "select", "textarea", "dialog"])
     expect(shortcut({ key: "g", target: within(tag) })).toBeUndefined();
   for (const tag of ["input", "select", "textarea"])
-    expect(
-      shortcut({ key: "k", ctrlKey: true, target: within(tag) }),
-    ).toBeUndefined();
+    expect(shortcut({ key: "k", ctrlKey: true, target: within(tag) })).toBe(
+      "palette",
+    );
 });
 
 test("Escape leaves the list's search, and no other field", () => {

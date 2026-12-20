@@ -74,6 +74,7 @@ import {
 } from "./recover.ts";
 import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
+import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
@@ -474,7 +475,10 @@ export async function recoverHubStorage(
       sourceListingOperations(read),
       pullReadinessOperations(read),
     ),
-    inventoryOperations(read, mutate),
+    Object.assign(
+      inventoryOperations(read, mutate),
+      outboundOperations(read, mutate),
+    ),
   );
   const connector = connectorWriter(writer.mutate, now);
   const connectors = Object.assign(

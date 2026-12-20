@@ -209,7 +209,6 @@
     },
     "forgePrWriteTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "action",
         "repo",
@@ -219,7 +218,6 @@
       ],
       "properties": {
         "action": {
-          "type": "string",
           "enum": [
             "pr-ready",
             "comment",
@@ -227,7 +225,8 @@
             "resolve-thread",
             "label-set",
             "release-tag"
-          ]
+          ],
+          "type": "string"
         },
         "repo": {
           "$ref": "common.schema.json#/$defs/repoSlug"
@@ -248,8 +247,12 @@
         },
         "threadRevision": {
           "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "publicationDecisionId": {
+          "$ref": "common.schema.json#/$defs/idToken"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgeRerunChecksTarget": {
       "type": "object",

@@ -14,6 +14,11 @@ import {
 import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
+import {
+  createRecoveredBreakerStore,
+  type RecoveredOutboundOptions,
+  recoveredBlocks,
+} from "../adapters/recovered-outbound.ts";
 import { createWindowBudget } from "../adapters/window-budget.ts";
 import { createRegistry } from "../core/breaker-registry.ts";
 import {
@@ -114,12 +119,15 @@ const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
 
+/** The breaker and the budget of every source. A running Hub keeps both in its
+ * storage. The checks before a restore have no storage yet, so theirs end with
+ * the process. */
 export function governance({
   config,
   clock,
-  recoveryEpoch,
+  kept,
 }: Pick<SourceIntakeOptions, "config" | "clock"> & {
-  readonly recoveryEpoch: number;
+  readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
 }): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
     key,
@@ -137,12 +145,16 @@ export function governance({
   ]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
   const trust = createTimeTrust(clock, TIME_TRUST);
+  const outbound = kept && { ...kept, clock, registry: registry.value };
   return {
     clock,
     trust,
     registry: registry.value,
-    store: createMemoryBreakerStore({ recoveryEpoch }),
+    store: outbound
+      ? createRecoveredBreakerStore(outbound)
+      : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
+      ...(outbound ? { grant: recoveredBlocks(outbound) } : {}),
       clock,
       trust,
       perHour: {
@@ -197,19 +209,24 @@ export function bindings(
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
-  const { recoveryEpoch } = storage.fence;
-  const governed = governance({ config, clock, recoveryEpoch });
+  const governed = governance({
+    config,
+    clock,
+    kept: {
+      storage,
+      onFault: (key, code) =>
+        onDefect({
+          stage: "refresh",
+          partition: "work",
+          cause: `${code === "invalid-database" ? "outbound-record-damaged" : "outbound-storage-failed"}: ${key}`,
+        }),
+    },
+  });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
-    fetch: (url, init) =>
-      options.fetch(url, {
-        ...init,
-        signal: AbortSignal.any([
-          stopping.signal,
-          ...(init.signal ? [init.signal] : []),
-        ]),
-      }),
+    fetch: options.fetch,
+    stopping: stopping.signal,
     clock,
     budget: governed.budget,
     requestId: randomUUID,

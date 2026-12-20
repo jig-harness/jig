@@ -175,6 +175,10 @@ export const tokenUse = {
   /** A token is renewed at any moment, and its file costs no request. */
   pace: (error: unknown): "steady" | "growing" =>
     error instanceof SettingsProblem ? "steady" : "growing",
-  /** The token, if it lasts long enough for a write to begin. */
-  toStart: (path: string) => readToken(path, LAST_USE_MS),
+  /** Look at the destination, then make sure that the token lasts long
+   * enough for a write to begin. A wait for a new token looks again. */
+  async after(look: () => Promise<unknown>, path: string) {
+    await look();
+    readToken(path, LAST_USE_MS);
+  },
 };

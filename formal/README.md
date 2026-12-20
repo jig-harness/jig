@@ -189,8 +189,9 @@ and settlement, work results, and scoped viewer reads and commands,
 including retry.
 The joined gate replays its cases through the test-only contract subject
 and real SQLite storage, recovered over a controlled clock with an
-in-memory host and network peer. The [coverage map](../design/hub-controllers/coverage.md)
-tracks the remaining handler replay evidence.
+in-memory host and network peer. It does not call the server's request
+handlers; the [coverage map](../design/hub-controllers/coverage.md) lists the
+handler replays still owed.
 
 ```sh
 bun tools/formal/check-hub-replay.ts            # the gate
@@ -227,6 +228,17 @@ has no route for are seeded from the model's earlier state, driven by the
 harness, or owed by the issue that builds them; a case that reaches an owed
 operation is reported as partial, with the issue.
 
+A restore in a case is a real one. The gate opens a copy of the Hub's database
+through a recovery with the reason `restore`, over the same log and clock. The
+recovery must advance the fence, the recovery epoch and the authority
+generation, and the replaced Hub must stop serving. Storage then opens
+admissions by its own rule. It waits six minutes, and longer while a
+reservation from before the restore could still be used. The model has no such
+wait, so the gate moves the clock to its end and also requires a refusal one
+millisecond before it. The contract subject refuses a claim or a
+consumption while admissions are closed, but it has no restore of its own: the
+gate gives it the model's state for those steps and reports them as not observed.
+
 Where storage must refuse a step the model accepts, the gate declares a
 boundary. It requires storage's exact refusal, no effect and unchanged records
 at that step, and stops the case there:
@@ -252,8 +264,10 @@ model or storage changes. Until then the gate pins what storage does now.
 Each fault seeded in the model must be caught two ways: by the model (the Lean
 control differs from its safe case) and by the real storage with the matching
 guard broken in a temporary build. Breaking a guard can take two source edits
-where a second check would refuse the step too. The stand-in's own two faults
-must be caught one way, by the contract replay. A run catches a fault only when
+where a second check would refuse the step too. Faults of one layer alone must be
+caught there: the stand-in's own two by the contract replay, and two broken
+restores by the storage replay. One opens admissions at once, and the other
+forgets the reservations from before the restore. A run catches a fault only when
 its first difference is at the expected step and the answer there is the one the
 fault produces, so a storage broken in another way, or a build that crashes or
 times out, is not a catch.
@@ -263,10 +277,40 @@ replays each case and where it stops, and the failing trace of each fault beside
 the passing replay of the same case. The gate recomputes it, so coverage that
 shrinks shows in the diff.
 
-A pass means test readiness only: it says nothing about a Hub handler. The
-contract subject is a stand-in, so a pass is no evidence for the real claim and
-consume handlers. [#3559](https://github.com/jig-harness/jig/issues/3559) builds
-the first and [#3560](https://github.com/jig-harness/jig/issues/3560) the second.
+A pass covers storage and the contract stand-in. It is no evidence for the
+request handlers the server runs, which this gate never calls. Steps the report
+shows as owed name their issue:
+[#3559](https://github.com/jig-harness/jig/issues/3559) for claims and leases,
+[#3560](https://github.com/jig-harness/jig/issues/3560) for reconciliation.
+
+### Replaying the recovery rules
+
+Two [Quint](../GLOSSARY.md#quint) rules have a replay of their own in
+[tools/formal/hub-recovery-replay](../tools/formal/hub-recovery-replay/):
+
+```sh
+bun test tools/formal/hub-recovery-replay
+```
+
+`recovery.ts` runs the actions of
+[the recovery model](quint/hub/recovery.qnt) against real SQLite storage, with
+the recovery log owned by a separate process. `expected.ts` restates the model
+without production code and gives the expected answer and state for each action.
+Change it together with the model, whose digest it checks.
+The traces restore an older backup, hold recovery closed while the log lacks an
+obligation, send a fenced coordinator's delayed append and report a late
+result. Each seeded fault of the model must also be caught when the matching
+guard is broken. Other tests kill the log's process, and then the Hub's, before
+and after an append commits, and require the next Hub to find one outcome.
+
+Storage differs from the model in two ways the replay states. It commits a whole
+recovery at once, so a paused Hub still holds only its backup. A refused recovery
+has also used up a fence and an authority generation. These tests use a log kept in
+SQLite. They do not cover a PostgreSQL log or the server's start.
+
+`dependency-recovery.ts` does the same for
+[the dependency recovery model](quint/hub/dependencyRecovery.qnt) and the stored
+holds.
 
 ## Checking the hosted Hub's protocol rules in Quint
 
