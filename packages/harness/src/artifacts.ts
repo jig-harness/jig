@@ -104,15 +104,25 @@ function decodedStrings(bytes: Buffer): string[] | undefined {
     swallow(error, "a file that is no JSON has no escapes to decode");
     return [];
   }
+  try {
+    return stringsOf(parsed);
+  } catch (error) {
+    swallow(
+      error,
+      "a file that cannot be read to its end counts as holding a sign-in",
+    );
+    return undefined;
+  }
+}
+
+/** Every string and key in a parsed JSON value, without recursion. */
+function stringsOf(parsed: unknown): string[] {
   const found: string[] = [];
   const left: unknown[] = [parsed];
-  for (
-    let value = left.pop();
-    left.length > 0 || value !== undefined;
-    value = left.pop()
-  ) {
+  while (left.length > 0) {
+    const value = left.pop();
     if (typeof value === "string") found.push(value);
-    else if (Array.isArray(value)) left.push(...value);
+    else if (Array.isArray(value)) for (const item of value) left.push(item);
     else if (typeof value === "object" && value !== null)
       for (const [key, item] of Object.entries(value)) left.push(key, item);
   }

@@ -363,5 +363,33 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     });
     const nested = await order("nested", review);
     expect(payloadOf(nested.answer).code).toBe("internal-defect");
+    // And after more items in one array than a call takes as arguments.
+    planAgent(suite, {
+      files: {
+        ...reviewFiles(false),
+        "notes.json": `[${"0,".repeat(2_000_000)}"${renewal.replaceAll("/", "\\/")}"]`,
+        "jig-result.json": JSON.stringify({
+          schema: "jig-worker-result/v1",
+          summary: "Bounded read-only review complete.",
+          artifacts: [
+            {
+              artifactId: "replies",
+              kind: "review-reply",
+              relativePath: "replies.json",
+            },
+            {
+              artifactId: "notes",
+              kind: "evidence",
+              relativePath: "notes.json",
+            },
+          ],
+          threadOutcomes: [{ ...THREAD, disposition: "replied" }],
+          summaryOutcomes: [],
+        }),
+      },
+      stdout: SUCCESS_STDOUT,
+    });
+    const wide = await order("wide", review);
+    expect(payloadOf(wide.answer).code).toBe("internal-defect");
   }, 60_000);
 });
