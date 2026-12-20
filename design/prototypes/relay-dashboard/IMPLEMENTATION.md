@@ -112,10 +112,11 @@ showing an enabled command. Keep credentials and proofs out of diagnostics.
   wait for forge confirmation. Never infer success from a disappearing row.
   Auto-merge, branch ordering and simulated unlocks require separate support.
   Relay cannot invoke the trusted publisher’s delegated merge.
-- **Phone.** Ship the read-only merge posture shown in A. Remove merge
-  triggers from deep links, shortcuts and the palette. Enforce this with a
-  credential lacking merge rights. B is an offline comparison. Viewport
-  width and a simulated unlock grant no production permission.
+- **Phone.** Omit merge commands from the hosted phone interface, including
+  deep links, shortcuts and the palette. Require a credential without merge
+  rights. The offline A scenario blocks new requests but lets a person
+  simulate cancelling a check or switching off auto-merge. B simulates
+  unlocking a request. Neither scenario grants production permission.
 
 ## 5. Verify the boundaries
 
