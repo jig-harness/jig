@@ -113,7 +113,7 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
     {
       modules: ["child_process", "bun:sqlite", "net"],
       reason:
-        "the dispatcher starts the installed harness, the git and gh that its configuration names by absolute path, and the package manager that installs an attempt's dependencies; a locked database file (bun:sqlite) keeps a second one out; that package manager has no network, so the dispatcher passes its connections to the public registry on, over a socket file only its user can open (net)",
+        "the dispatcher starts the installed harness, the git and gh that its configuration names by absolute path, and the isolation (bubblewrap) in which the repository's setup commands prepare an attempt's worktree; a locked database file (bun:sqlite) keeps a second one out; that isolation has no network, so the dispatcher passes its connections to the allowed registries on, over a socket file only its user can open (net)",
     },
   ],
   [
