@@ -98,7 +98,7 @@ async function buildProgram(directory: string) {
   writeFileSync(join(directory, "package.json"), '{"type":"module"}');
 }
 
-function createClone(at: string) {
+function createClone(at: string, files: Readonly<Record<string, string>>) {
   mkdirSync(at);
   const run = (...args: string[]) => git(at, args).trim();
   run("init", "-q");
@@ -106,7 +106,9 @@ function createClone(at: string) {
   run("config", "user.email", "jig@example");
   run("remote", "add", "origin", `https://${FORGE_HOST}/${REPO}.git`);
   writeFileSync(join(at, "README.md"), "The app.\n");
-  run("add", "README.md");
+  for (const [name, text] of Object.entries(files))
+    writeFileSync(join(at, name), text);
+  run("add", ".");
   run("commit", "-qm", "base");
   // A hook that ran for the host's own git would leave this file.
   const hook = join(at, ".git", "hooks", "post-checkout");
@@ -165,14 +167,19 @@ export async function eventually<T>(
   }
 }
 
-export async function openExecutionHost(suite: Suite, name: string) {
+/** `files` are in the repository beside its README. */
+export async function openExecutionHost(
+  suite: Suite,
+  name: string,
+  files: Readonly<Record<string, string>> = {},
+) {
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
   expectSpawnExit(home.ran, 0, "jig install");
   const program = at("program");
   await buildProgram(program);
-  const baseSha = createClone(at("clone"));
+  const baseSha = createClone(at("clone"), files);
 
   const target = {
     targetKind: "pickup" as const,
