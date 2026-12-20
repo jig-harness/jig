@@ -7,6 +7,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
+import { HubStorageError } from "./connection.ts";
 import { HUB_APPLICATION_ID } from "./version.ts";
 
 // A backup and a crashed database can hold exactly the same rows, so nothing
@@ -67,10 +68,17 @@ export function untouched(databasePath: string): boolean {
  * change the file. A copy written over it is seen before the next decision. */
 export function watchDatabase(databasePath: string) {
   let known = stamp(databasePath);
+  const unchanged = () =>
+    Boolean(stat(databasePath)) && stamp(databasePath) === known;
   return {
-    unchanged: () =>
-      Boolean(stat(databasePath)) && stamp(databasePath) === known,
+    unchanged,
     commit(sqlite: Database) {
+      // The copy can arrive while a decision waits for the independent log.
+      if (!unchanged())
+        throw new HubStorageError(
+          "invalid-database",
+          "The Hub database file was replaced",
+        );
       commit(sqlite, databasePath);
       known = stamp(databasePath);
     },

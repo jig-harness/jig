@@ -15,6 +15,7 @@ import {
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
+import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   admitCopy,
   StaleDatabaseLog,
@@ -210,28 +211,41 @@ test("a checkpoint inside a commit does not look like a replaced file", () => {
   }
 });
 
-test("a copy written over a serving Hub pauses it and is refused afterwards", async () => {
-  using hub = installation();
-  const { databasePath } = hub.storage;
-  hub.start("decide");
-  copyFileSync(databasePath, hub.backup);
-  {
-    using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
-    const { authority } = await recoverAuthority(
-      { log: port, coordinator: port },
-      hub.storage,
-      createSystemClock(),
-      "reconcile",
-    );
-    using serving = authority;
-    await Bun.sleep(10);
-    hub.put("over");
-    expect(
-      await serving.recordDirectoryGrant({ ...grant, destinations: ["work"] }),
-    ).toEqual({ ok: false, code: "recovery-paused" });
-  }
-  expect(hub.start()).toEqual(refused);
-});
+test.each(["before a decision", "while the log confirms it"])(
+  "a copy written over a serving Hub %s pauses it and is refused afterwards",
+  async (when) => {
+    using hub = installation();
+    const { databasePath } = hub.storage;
+    hub.start("decide");
+    copyFileSync(databasePath, hub.backup);
+    {
+      using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+      const log: HostedRecoveryLog = {
+        ...port,
+        append(entry) {
+          if (when !== "before a decision") hub.put("over");
+          return port.append(entry);
+        },
+      };
+      const { authority } = await recoverAuthority(
+        { log, coordinator: port },
+        hub.storage,
+        createSystemClock(),
+        "reconcile",
+      );
+      using serving = authority;
+      await Bun.sleep(10);
+      if (when === "before a decision") hub.put("over");
+      expect(
+        await serving.recordDirectoryGrant({
+          ...grant,
+          destinations: ["work"],
+        }),
+      ).toEqual({ ok: false, code: "recovery-paused" });
+    }
+    expect(hub.start()).toEqual(refused);
+  },
+);
 
 test("a backup is a separate file that replaces nothing", () => {
   using hub = installation();
