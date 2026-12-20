@@ -80,7 +80,7 @@ function fixture(deepest?: string, firstProfileName?: string) {
   }
   if (firstProfileName !== undefined) firstProfile(root, firstProfileName);
   put(root, "README.md", "old");
-  put(root, "plugin/jig.ts");
+  put(root, "plugin/gc/bunfig.toml");
   put(root, "scripts/example.test.ts");
   put(root, "tools/herdr/example.test.ts");
   put(root, "tools/formal/example.test.ts");
@@ -339,7 +339,7 @@ test("a tested area whose profile is the shallowest still runs its own suite", (
 
 test("editing a broad plugin file without own tests runs the full manual gates", () => {
   const root = fixture();
-  put(root, "plugin/jig.ts", "export const edited = true;\n");
+  put(root, "plugin/gc/bunfig.toml", "export const edited = true;\n");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);

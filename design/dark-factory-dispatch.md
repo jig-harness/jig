@@ -2994,7 +2994,7 @@ question) is a notification to a person.
 
 The dispatcher is machine tooling in the plugin, beside
 [resource collection](../packages/harness/src/gc/README.md): `plugin/dispatch/`, reached
-as `jig dispatch` through `plugin/jig.ts`, so it runs wherever the plugin
+as `jig dispatch`, so it runs wherever the plugin
 is installed rather than from a checkout of Jig. It is never a skill a
 session runs. Its values are split as configuration always is:
 

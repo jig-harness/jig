@@ -24,7 +24,7 @@ table, comment and label the parts below share, where it lives, who writes
 it and what guards it.
 
 **How paths are written.** A path in the plugin is written in full from the
-plugin directory (`runtime/verbs.ts`,
+plugin directory (`runtime/standalone-harness.ts`,
 `skills/drive-pr/scripts/drive.ts`); once a section has given a file's full
 path, or the folder a list of files sits in, it names those files by file
 name. A path in Jig's own repository outside
@@ -135,7 +135,7 @@ development and shipped as a version.
 |------|---------------------|--------------------------|--------------------|--------------|
 | [Gates](#gates-and-the-validation-plan) | `gates.command`; CI | implementer before the push; drive pass every round | the session that ran them; CI's required check | the session whose change failed them |
 | [Change areas](#gates-and-the-validation-plan) | `skills/change-areas/scripts/` | review, drive pass, fix-ci, through the plan | the session that read the plan (exit 2) | whoever maintains the catalog |
-| [`jig` command](#the-jig-command) | `jig.ts`, `runtime/verbs.ts`, `runtime/launcher.ts`, `runtime/upgrade.ts`, `runtime/scheduled-upgrade.ts`, `runtime/upgrade-record.ts`, `runtime/doctor.ts` | none | `jig doctor`; a person | a Jig change |
+| [`jig` command](#the-jig-command) | the standalone harness (`install`, `upgrade`, `doctor`); `runtime/standalone-harness.ts` | none | `jig doctor`; a person | a Jig change |
 | [Resource collection](#resource-collection-jig-gc) | the standalone harness's `gc` | none | its receipts (`jig gc receipts`) | a person; a Jig change |
 | [Follow-up marker](#the-follow-up-marker) | `shared/records/forge-claims.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
 | [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
@@ -183,75 +183,35 @@ development and shipped as a version.
 
 ### The `jig` command
 
-- **Deterministic.** `jig.ts` is one command-line parser over the verbs
-  `install`, `uninstall`, `upgrade` and `doctor` (`runtime/verbs.ts`); it
-  refuses a malformed command line with exit 2. `jig install` prints the
-  `jig` command first and writes it only with `--yes`: `~/.local/bin/jig`
-  (`runtime/path-command.ts`). The command runs a launcher copied under
-  `~/.local/state/jig/launcher/`. No job runs the plugin: collection's timer
-  belongs to the standalone harness, and no timer upgrades the plugin. At each
-  run the launcher reads the agent tool's local plugin registration and cache
-  for the installed plugin copy, falling back to `claude plugin list --json`
-  or `codex plugin list --json` when those local records are missing,
-  malformed or ambiguous. An update therefore reaches the command
-  without a new install (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
-  checkout, which a worktree cleanup could remove. `jig upgrade --scheduled`
-  checks that the copy a plugin update has just installed is a released one
-  before it runs anything from it (`runtime/released-copy.ts`). It computes the
-  copy's git tree id, the hash git gives its file paths, git modes and bytes (the
-  bookkeeping entries Claude Code adds at the top, `.in_use` and
-  `.orphaned_at`, left out), and compares it with the clone of the `jig`
-  marketplace the agent tool that named the copy keeps: the copy must equal
-  the `plugin` tree of the clone's current commit, which is what the tool
-  installs from (a release channel commit, the tag a pin names, or `main` for
-  a machine that follows development), or the `plugin` tree of a commit in
-  the clone that records the copy's version in its `Jig-Version` trailer (a
-  full clone whose channel has moved past the installed version), unless a
-  `Jig-Withdrawn` trailer says a rollback took that version off the channel.
-  The version in the copy's manifest must be the one the tool reports
-  installed. Git reads the clone's own object store with every `GIT_*`
-  variable of the caller dropped, no system or user configuration, and no
-  fetch of a missing object. The check reads at most 20,000 entries and
-  256 MiB of the copy. A copy that fails is refused
-  with one of four stable reasons, and the upgrade is recorded as failed: `modified-copy` (the clone
-  holds a tree for the copy's version and this is not it), `no-release-record`
-  (the marketplace is registered from a local folder or is no git clone,
-  holds no plugin folder, has withdrawn the copy's version, or has moved to
-  another version and none of its newest 5000 commits records the copy's),
-  `loaded-in-place` (Claude Code loads the plugin from a local folder) or
-  `unverifiable` (the copy, the marketplace list or git could not be read).
-  The `jig` command a person runs is not checked. `jig upgrade` has each
-  agent tool update the plugin on the channel it follows
-  (`runtime/harness.ts`), printing each command first, then runs the newly
-  installed copy's `jig upgrade --jobs-only`, which refreshes the `jig`
-  command's launcher copy and script (`runtime/refresh.ts`). It writes nothing
-  where nothing differs. A tool that updates the plugin on its own
-  ([automatic updates](README.md#automatic-updates)) leaves the launcher
-  copy as it was.
-  `jig upgrade --scheduled` (`runtime/scheduled-upgrade.ts`) reads the user
-  file's `upgrade` setting, withholds the upgrade on a machine that opted
-  out, takes the interval under a file lock (`shared/file-lock.ts`) by
-  writing a stamp naming its process (`runtime/upgrade-stamp.ts`) unless the
-  latest one is younger than `upgrade.every` (an attempt whose process
-  died counting as a failed one) or names a process still running it, withholds it for a harness pinned to a tag or ref, skips
-  a plugin loaded in place from a local folder, and otherwise runs the same
-  update and refresh as `jig upgrade`. Jig installs no timer that runs it.
-  `jig doctor` (`runtime/doctor.ts`) checks Bun, the
-  agent tools, the plugin in each tool, the launcher copy, the latest
-  scheduled upgrade and the repository's configuration fit, and names a fix for
-  each failure; it changes nothing. The separately installed standalone
-  harness has a launcher of its own, `runtime/standalone-harness.ts`. It
-  checks that program against its installation record before every start and
-  refuses a mismatch with exit 4
-  ([how](README.md#the-standalone-harness)); no skill or job starts it yet.
+- **Deterministic.** The plugin has no `jig` command: `jig` is the standalone
+  harness's, one command-line parser over `install`, `uninstall`, `upgrade`,
+  `doctor`, `status`, `receipts`, `gc`, `budget` and the rest,
+  which refuses a malformed command line with exit
+  2. `jig install` records the signed set (harness program, release manifest,
+  trusted key, and for each agent tool its program and plugin tree) and, with
+  `--bun`, writes `~/.local/bin/jig`. The command runs a private launcher copy
+  under `~/.jig/harness/launcher/`: the closure of
+  `runtime/standalone-harness.ts`, which the harness carries inside it. At
+  every start the launcher checks the installation record, the signed manifest
+  and the program's bytes against each other and refuses a mismatch with exit
+  4 and how to reinstall ([how](README.md#the-standalone-harness)); it never
+  reads the plugin cache or a checkout. `jig upgrade` installs the signed
+  successor by the same verified, atomic path as `jig install`: the trusted
+  key comes from the record, the sequence must rise (or the release repeat as
+  a repair) and every plugin tree must equal the new manifest's, or the earlier
+  set stays in force. Each install and upgrade then refreshes the machine
+  files: the collection job, the `jig` command and the Codex turn-budget hook.
+  No timer upgrades anything. `jig doctor` checks the installed set, each
+  tool's program and plugin (including the copy the tool itself loads), Claude
+  Code's scoped installs, Bun, the `jig` command, the collection job and the
+  repository's configuration fit, and names a fix for each failure; it changes
+  nothing. `runtime/launcher.ts` and `runtime/released-copy.ts` remain only
+  for launcher copies and jobs earlier releases wrote.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
-- **If it fails.** A command that cannot find the installed copy stops with a
-  message naming what to run, and `jig doctor` names the check that fails and its fix.
-  An installed copy that is refused fails the scheduled upgrade, and the fix is
-  what the refusal says: `jig upgrade`, or for a changed copy deleting it and
-  reinstalling the plugin through the agent tool. A person reads it.
-  A defect is a Jig change.
+- **If it fails.** A start whose installed set does not verify stops with exit
+  4 and the reinstall instructions, and `jig doctor` names the check that
+  fails and its fix. A person reads it. A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
 
@@ -283,7 +243,7 @@ development and shipped as a version.
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   (`shared/liveness.ts`): a collector removes the token when its record names
   this host and the host proves its process gone, and otherwise the refusal
-  names the creator and why it counts as gone, and `jig gc doctor` raises
+  names the creator and why it counts as gone, and `jig doctor gc` raises
   one host need for a person to inspect it.
 - **Reasoned.** None. Sessions only take part as owners: a scratch creator
   holds shared admission while it creates its folder (`shared/gc-lock.ts`).
@@ -515,8 +475,8 @@ its own records (ledger, lease, mailbox), described below.
   leaves, and the cost ledger keeps such calls under no credential, with no
   requests (`shared/outbound/missing-credential.ts`).
 - **If it fails.** The calling session sees exit 1 or 2, or `tracker.ts`'s
-  exit for the failure class (5 to 11), and stops. `jig budget` and `jig doctor`
-  name a missing key with its callers. A person fixes
+  exit for the failure class (5 to 11), and stops. `jig budget`
+  names a missing key with its callers. A person fixes
   credentials or configuration; a missing adapter is a Jig change.
 
 ### Pickup: claim, routing, pull-request plan, intent chain
@@ -608,8 +568,8 @@ its own records (ledger, lease, mailbox), described below.
 
 - **Deterministic.** The plugin registers an
   [agent-runtime hook](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-  (`hooks/hooks.json` for Claude Code; for Codex, an entry `jig upgrade`
-  writes into the Codex home): the turn-budget guard
+  (`hooks/hooks.json` for Claude Code; for Codex, an entry the harness's
+  `jig install` writes into the Codex home): the turn-budget guard
   (`hooks/turn-budget-guard.ts`),
   which counts turns before every tool call. It asks Claude Code to wrap up
   near its cap and reports the count for information on Codex. OpenCode
@@ -911,9 +871,8 @@ stops a model. A team that runs passes unattended should know which:
   on the job's `PATH` are all under the same user's control, so a session that
   changes those as well gets past the check; this is an accepted risk. A copy
   whose marketplace moved past it without the plugin following (Claude Code's
-  clone is shallow) is refused as `no-release-record` until `jig upgrade` or
-  the agent tool's own update brings the two together again; the job's own
-  scheduled upgrade cannot repair it, because the check runs first. The check
+  clone is shallow) is refused as `no-release-record` until the
+  agent tool's own update brings the two together again. The check
   runs once per launch and does not lock the copy: an edit made between the
   hashing and Bun opening the files reaches that run, as does one made while
   the job runs, since a job reads files from the copy after it starts (modules

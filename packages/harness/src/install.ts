@@ -91,9 +91,16 @@ function verifiedRelease(
   request: InstallRequest,
   running: Running,
 ): Outcome<Verified> {
-  const written = releaseFile(resolve(request.trustKey), "the trusted key");
+  const written =
+    "text" in request.key
+      ? ok(request.key.text)
+      : releaseFile(resolve(request.key.file), "the trusted key");
   if (!written.ok) return written;
-  const key = trustedKey(written.value.toString("utf8"));
+  const key = trustedKey(
+    typeof written.value === "string"
+      ? written.value
+      : written.value.toString("utf8"),
+  );
   if (!key.ok) return key;
   const bytes = releaseFile(
     join(resolve(request.release), "manifest.json"),
@@ -365,6 +372,12 @@ function closeToOthers(dir: string, caller: Caller): void {
   if (uid === caller.uid && (mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
+/**
+ * Installs the release `request` names, or replaces the installed set with
+ * it: the same verified, atomic path for the first install and for an
+ * upgrade. A first install takes its key from a file; an upgrade passes the
+ * key the record trusts, so no other key is ever read.
+ */
 export function install(
   request: InstallRequest,
   at: InstallPlace,

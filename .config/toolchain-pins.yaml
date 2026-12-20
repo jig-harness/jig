@@ -18,6 +18,6 @@ tools:
         step: oven-sh/setup-bun
         with: bun-version
       # `jig doctor` fails a Bun older than the one Jig tests.
-      - { files: plugin/runtime/doctor.ts, pattern: '^const TESTED_BUN = "(.+)";$' }
+      - { files: packages/harness/src/doctor-command.ts, pattern: '^export const TESTED_BUN = "(.+)";$' }
       # The change-note check names the Bun Jig tests with when `Bun.markdown` is absent.
       - { files: plugin/shared/changelog/change-notes.ts, pattern: '^export const MARKDOWN_BUN = "(.+)";$' }

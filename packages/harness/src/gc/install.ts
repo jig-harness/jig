@@ -30,7 +30,7 @@ import { gcJobSpec } from "./job-spec.ts";
 import { stopped } from "./runner.ts";
 
 /** What `jig gc install` was asked to do. */
-interface InstallOptions {
+export interface InstallOptions {
   repository: string;
   /** The installed harness program the job runs; null when the job is removed. */
   program: string | null;

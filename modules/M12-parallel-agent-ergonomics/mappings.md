@@ -382,9 +382,9 @@ requirements and rollout limits.
 
 | Platform scheduler | Installed file or entry | Cadence | See the last run | Remove |
 |--------------------|-------------------------|---------|------------------|--------|
-| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig gc status`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig gc install --uninstall --machine --yes` |
-| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig gc status`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig gc install --uninstall --machine --yes` |
-| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig gc status`; collection receipts; scheduler's own mail or logs | `jig gc install --uninstall --machine --yes` |
+| macOS launchd | `~/Library/LaunchAgents/dev.jig.gc.plist` | `StartCalendarInterval.Hour`, from machine `gc.hour` | `jig status`; `launchctl print gui/<uid>/dev.jig.gc`; collection receipts | `jig gc install --uninstall --machine --yes` |
+| Linux systemd user timer | `~/.config/systemd/user/jig-gc.service` and `jig-gc.timer` | `OnCalendar`, from machine `gc.hour` | `jig status`; `systemctl --user status jig-gc.timer`; `journalctl --user -u jig-gc.service`; receipts | `jig gc install --uninstall --machine --yes` |
+| cron fallback | Current user's crontab, marked `# jig-gc` | Daily hour field from machine `gc.hour` | `jig status`; collection receipts; scheduler's own mail or logs | `jig gc install --uninstall --machine --yes` |
 
 The command chooses collection on machine `gc.collect_day` or under
 `gc.min_free_bytes` pressure; other daily runs report. Removing one repository

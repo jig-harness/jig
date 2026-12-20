@@ -131,7 +131,7 @@ describe.skipIf(
       const home = await spare("swapped");
       const { path } = home.record().harness;
       const bytes = readFileSync(path);
-      const at = bytes.indexOf("usage: jig stdio");
+      const at = bytes.indexOf("usage: jig verify");
       expect(at).toBeGreaterThan(0);
       bytes.write("USAGE", at);
       chmodSync(path, 0o755);

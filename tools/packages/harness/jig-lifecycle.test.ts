@@ -1,0 +1,104 @@
+// Scope: what `jig status`, `jig receipts` and `jig uninstall` do from the
+// compiled harness, installed outside this checkout. The first two print what
+// the frozen plugin prints on the same machine; uninstall previews, then
+// removes the gc job, the command and the Codex hook, and leaves the
+// installed set.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { launcherDirectory } from "../../../packages/harness/src/launcher-copy.ts";
+import { archiveFrozenPlugin, type FrozenPlugin } from "./frozen-plugin.ts";
+import {
+  installMachine,
+  type Machine,
+  makeMachine,
+  programOf,
+  runAs,
+  scheduleJob,
+} from "./jig-fixture.ts";
+import { startSuite, type Suite } from "./suite.ts";
+
+/** The file name that marks the Codex hook entry as Jig's. */
+const HOOK_SHIM = "codex-turn-budget-guard.ts";
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the scheduler and the fixtures are POSIX"),
+)("what the installed harness's lifecycle verbs do", () => {
+  let suite: Suite;
+  let frozen: FrozenPlugin;
+  let m: Machine;
+
+  beforeAll(async () => {
+    suite = await startSuite();
+    frozen = archiveFrozenPlugin(suite.scratch);
+    m = makeMachine(suite, "lifecycle");
+    await installMachine(suite, m);
+  }, 600_000);
+  afterAll(() => suite?.stop());
+
+  const run = (args: string[]) =>
+    runAs(suite, m, programOf(m), args, {}, m.repo);
+
+  /** Asserts the harness and the frozen plugin answer `args` alike on this machine, and returns the answer. */
+  async function alike(args: string[]): Promise<string> {
+    const after = await run(args);
+    const before = frozen.run(args, m.repo, m.env);
+    expect(after).toEqual(before);
+    return after.stdout;
+  }
+
+  test("status and receipts answer as the frozen plugin does before a job, with one and after a run", async () => {
+    expect(await alike(["status", "gc"])).toContain("not installed");
+    await alike(["status", "gc", "--json"]);
+    expect((await alike(["receipts", "gc"])).trim()).toBe("");
+
+    await scheduleJob(m);
+    expect(JSON.parse(await alike(["status", "gc", "--json"]))).toMatchObject([
+      { component: "gc", installed: true, lastRun: null },
+    ]);
+
+    expectSpawnExit(await run(["gc", "--kind", "tool-state"]), 0, "a run");
+    const [receipt] = (await alike(["receipts", "gc"])).trim().split("\n");
+    if (!receipt) throw new Error("the run left no receipt");
+    const { runId } = JSON.parse(readFileSync(receipt, "utf8"));
+    expect(JSON.parse(await alike(["receipts", "gc", runId]))).toMatchObject({
+      runId,
+    });
+    expect(
+      JSON.parse(await alike(["status", "gc", "--json"]))[0].lastRun.runId,
+    ).toBe(runId);
+    const missing = await run(["receipts", "gc", "no-such-run"]);
+    expectSpawnExit(missing, 2, "a run that has no receipt");
+  }, 120_000);
+
+  test("uninstall previews, then removes the job, the command and the hook and leaves the installed set", async () => {
+    const hook = join(m.codexHome, "hooks.json");
+    const program = programOf(m);
+    const job = () => readFileSync(m.crontab, "utf8");
+    expect(job()).toContain(program);
+    expect(existsSync(m.command)).toBe(true);
+    expect(readFileSync(hook, "utf8")).toContain(HOOK_SHIM);
+
+    const without = await run(["uninstall"]);
+    expectSpawnExit(without, 0);
+    const preview = await run(["uninstall", "--machine"]);
+    expectSpawnExit(preview, 0);
+    expect(preview.stdout).toContain("Repeat with --yes");
+    expect(job()).toContain(program);
+    expect(existsSync(m.command)).toBe(true);
+    expect(readFileSync(hook, "utf8")).toContain(HOOK_SHIM);
+
+    expectSpawnExit(await run(["uninstall", "--machine", "--yes"]), 0);
+    expect(job()).not.toContain(program);
+    expect(existsSync(m.command)).toBe(false);
+    expect(existsSync(launcherDirectory(m.jigHome))).toBe(false);
+    expect(
+      existsSync(hook) && readFileSync(hook, "utf8").includes(HOOK_SHIM),
+    ).toBe(false);
+
+    const verified = await run(["verify"]);
+    expectSpawnExit(verified, 0, "the installed set stays and verifies");
+  }, 120_000);
+});

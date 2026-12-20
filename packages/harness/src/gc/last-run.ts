@@ -1,10 +1,10 @@
 /**
  * The verdict on the last run, from its receipts: the check
- * `jig gc doctor` reports as `gc:last-run`.
+ * `jig doctor` reports as `gc:last-run`.
  */
 import type { LastRun } from "./scheduler/job-status.ts";
 
-/** One check `jig gc doctor` reports. */
+/** One check `jig doctor` reports. */
 export interface DoctorCheck {
   /** Its stable name: `gc:<what>`. */
   id: string;

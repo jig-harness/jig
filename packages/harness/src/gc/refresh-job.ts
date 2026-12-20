@@ -6,6 +6,7 @@
  */
 import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
 import { altersRuntime } from "../agent-env.ts";
+import type { MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { jobPresent, readInstalledJob } from "./scheduler/installed-job.ts";
@@ -43,36 +44,47 @@ const sameHome = (env: Record<string, string>): boolean =>
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+const TARGET = "jig-gc job";
+
+const result = (
+  outcome: MachineResult["outcome"],
+  detail: string,
+): MachineResult => ({ target: TARGET, outcome, detail });
+
 /**
- * `null` when there is no job, it already runs `program` or `program` is no
- * longer the installed harness (checked under the lock); otherwise the
- * note for standard error: the job could not be rewritten, and what to run.
+ * What became of the installed job when it is moved to `program`: skipped
+ * when there is no job, it belongs to another Jig home, or `program` is no
+ * longer the installed harness (checked under the lock); failed with what to
+ * run when it could not be rewritten.
  */
 export async function refreshGcJob(
   program: string,
   stillCurrent: () => boolean,
-): Promise<string | null> {
+): Promise<MachineResult> {
   const again = `run ${program} gc install --yes to write it again`;
+  const failure = (why: string) => result("failed", `${why}; ${again}`);
   try {
     const scheduler = detectScheduler();
     // With no scheduler program there is no job to move.
     if (!scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab")))
-      return null;
+      return result("skipped", "no scheduler on this machine");
     return await exclusiveInstallLock(async () => {
       // An install that a newer one replaced while this waited leaves the job to it.
-      if (!stillCurrent()) return null;
+      if (!stillCurrent())
+        return result("skipped", "a newer install owns the job");
       const spec = gcJobSpec();
       const read = await snapshotScheduler(scheduler.value, spec);
       if (!read.ok)
-        return `jig: the jig-gc job could not be read (${read.failure.reason}); ${again}\n`;
+        return failure(`the job could not be read (${read.failure.reason})`);
       const installed = readInstalledJob(read.value);
       if (installed === null)
         return jobPresent(read.value)
-          ? `jig: the installed jig-gc job cannot be read; ${again}\n`
-          : null;
-      if (!sameHome(installed.env)) return null;
+          ? failure("the installed job cannot be read")
+          : result("skipped", "not installed");
+      if (!sameHome(installed.env))
+        return result("skipped", "the job belongs to another Jig home");
       if (installed.schedule === null)
-        return `jig: the installed jig-gc job's schedule cannot be read; ${again}\n`;
+        return failure("the installed job's schedule cannot be read");
       const { schedule, description, timerDescription } = installed;
       const files = jobFiles(scheduler.value, {
         command: [program, ...argumentsOf(installed.command)],
@@ -84,13 +96,16 @@ export async function refreshGcJob(
           ...(timerDescription === undefined ? {} : { timerDescription }),
         },
       });
-      if (!jobChanged(read.value, files)) return null;
+      if (!jobChanged(read.value, files))
+        return result("unchanged", `the job runs ${program}`);
       const rewrote = await rewriteJob(read.value, files);
       return rewrote.ok
-        ? null
-        : `jig: the jig-gc job was not moved to this release (${rewrote.failure.reason}); ${again}\n`;
+        ? result("refreshed", `the job runs ${program}`)
+        : failure(
+            `the job was not moved to this release (${rewrote.failure.reason})`,
+          );
     });
   } catch (error) {
-    return `jig: the jig-gc job was not moved to this release (${message(error)}); ${again}\n`;
+    return failure(`the job was not moved to this release (${message(error)})`);
   }
 }

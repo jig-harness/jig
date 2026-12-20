@@ -198,7 +198,7 @@ export function bootstrap(argv: string[]) {
     ),
   );
   console.log(
-    "Schedulers remain explicit: inspect jig doctor, then use jig install only for jobs you want.",
+    "Schedulers remain explicit: the standalone harness's `jig install` writes the collection job, and `jig doctor` checks it.",
   );
   return status;
 }

@@ -2,7 +2,7 @@
  * What the parsers of the `jig` command's components share. The command line
  * is parsed with Optique, vendored beside this file (`vendor/optique.mjs`,
  * built by `tools/plugin/vendor-optique.ts`): each component defines its
- * command next to its code, and `jig.ts` combines them and runs the parse.
+ * command next to its code, and the harness's `main.ts` combines them and runs the parse.
  */
 import { resolve } from "node:path";
 import { USAGE_EXIT } from "./cli.ts";

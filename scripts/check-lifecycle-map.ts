@@ -19,7 +19,7 @@ const MAP = "docs/LIFECYCLE.md";
 const HISTORY = ["CHANGELOG.md", "changes", "calibration"];
 const PLANS = ["design/", "ROADMAP.md"];
 
-/** The command lines `jig` registers (`plugin/runtime/verbs.ts`, `packages/harness/src/host-commands.ts`). */
+/** The command lines `jig` registers (`packages/harness/src/main.ts` and the host commands it registers). */
 const JIG_COMMANDS = [
   "jig gc",
   "jig budget",

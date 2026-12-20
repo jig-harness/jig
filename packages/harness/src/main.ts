@@ -2,7 +2,10 @@
 // Scope: the standalone harness's command line. `jig stdio` speaks the
 // hosted hub's worker protocol with a dispatcher or a plugin; `jig hub`
 // reads and controls managed work through the private viewer origin
-// (harness/README.md); `install`, `verify` and `version` are a person's.
+// (harness/README.md); `install`, `uninstall`, `upgrade`, `verify`, `version`,
+// `doctor`, `status` and `receipts` are a person's, with `gc` and `budget` the
+// host-local tools; help, completion and refusals come from one command frame
+// (`jig-command.ts`).
 // With no argument it reports which protocol it was built against, and
 // `jig protocol-steps` lets the build's checks drive the bindings it holds
 // (packages/README.md). Local runs are not available in this release.
@@ -14,7 +17,9 @@ import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { installRequest } from "./install-args.ts";
-import { install } from "./install.ts";
+import { type InstallPlace, install } from "./install.ts";
+import { formatResult, refreshMachineFiles } from "./machine-files.ts";
+import { bunProblem, checkCommandPath } from "./path-command.ts";
 import {
   driftedTools,
   managedProblem,
@@ -37,8 +42,7 @@ import type { HostCommand } from "./host-commands.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
-const USAGE =
-  "usage: jig stdio | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
+const USAGE = "usage: jig verify [--managed]";
 
 /** A variable this process was given that changes the program that runs. */
 const alteringName = (): string | undefined =>
@@ -61,6 +65,11 @@ function place(): Place {
   };
 }
 
+function installPlace(): InstallPlace {
+  const { caller, running } = place();
+  return { home: jigHome(process.env.JIG_HOME), caller, running };
+}
+
 async function installCommand(args: readonly string[]): Promise<number> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refused(
@@ -68,20 +77,31 @@ async function installCommand(args: readonly string[]): Promise<number> {
     );
   const request = installRequest(args);
   if (!request.ok) return refused(request);
-  const { caller, running } = place();
-  const home = jigHome(process.env.JIG_HOME);
-  const record = install(request.value, { home, caller, running });
+  const at = installPlace();
+  if (request.value.bun !== undefined) {
+    const problem = bunProblem(request.value.bun);
+    if (problem !== undefined)
+      return refused(refuse("invalid-request", problem));
+    const free = checkCommandPath(at.home);
+    if (!free.ok) return refused(free);
+  }
+  const record = install(request.value, at);
   if (!record.ok) return refused(record);
   const { harness, sequence } = record.value;
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
-  // The job names a release's program, which a later install prunes.
-  const { refreshGcJob } = await import("./gc/refresh-job.ts");
-  const note = await refreshGcJob(
-    harness.path,
-    () => recordedProgram(place()) === harness.path,
-  );
-  if (note !== null) process.stderr.write(note);
+  // The machine files name this release's program, which a later install prunes.
+  const results = await refreshMachineFiles({
+    home: at.home,
+    record: record.value,
+    bun: request.value.bun,
+    stillCurrent: () => recordedProgram(place()) === harness.path,
+  });
+  for (const result of results) {
+    if (result.outcome === "failed")
+      process.stderr.write(`jig: ${formatResult(result)}\n`);
+    else print(formatResult(result));
+  }
   return EXIT.done;
 }
 
@@ -123,6 +143,20 @@ function identity(): number {
   );
   return EXIT.done;
 }
+
+/** The commands that read their own arguments, whose `--help` the command frame prints. */
+const FRAMED_HELP: readonly string[] = [
+  "install",
+  "verify",
+  "version",
+  "stdio",
+];
+
+/** Whether `args` ask only for the help of a command the frame lists. */
+const asksForHelp = (args: readonly string[]): boolean =>
+  args.length === 2 &&
+  args[1] === "--help" &&
+  FRAMED_HELP.includes(args[0] ?? "");
 
 /** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
 async function runHostCommand(
@@ -167,9 +201,10 @@ async function main(args: readonly string[]): Promise<number> {
   const [name, ...rest] = args;
   if (name === undefined) return identity();
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-  return command === undefined
-    ? refused(refuse("invalid-request", USAGE))
-    : command(rest);
+  if (command !== undefined && !asksForHelp(args)) return command(rest);
+  // Help, completion, an unknown command and the verbs that manage the installation.
+  const { runJig } = await import("./jig-command.ts");
+  return runJig(args, { at: place(), install: installPlace() });
 }
 
 /** Where an unexpected error came from; its message may quote what it read, so it is left out. */

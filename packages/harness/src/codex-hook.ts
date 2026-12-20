@@ -6,8 +6,10 @@
  * contents change, which is every release, and skips them until then. A hook
  * in the user's `hooks.json` is trusted by the hash of its definition alone,
  * so the plugin ships none to Codex (`.codex-plugin/plugin.json` names an empty
- * hooks file) and `jig upgrade` registers this one instead: its command runs
- * `hooks/codex-shim.ts`, copied to `~/.local/state/jig/hooks/<home key>/` (one directory per Codex home), which runs the
+ * hooks file) and the harness's install and upgrade register this one instead:
+ * its command runs `hooks/codex-shim.ts` of the verified recorded plugin,
+ * copied to `~/.local/state/jig/hooks/<home key>/` (one directory per Codex
+ * home), which runs the
  * guard of the installed plugin copy named in a pointer file written beside
  * it, and imports it in-process through a re-export module written beside
  * the shim. A release moves the pointer and the re-export; the definition
@@ -30,18 +32,29 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isMapping as isRecord } from "../shared/config-layers.ts";
-import { errnoCode } from "../shared/errors.ts";
+import { isMapping as isRecord } from "../../../plugin/shared/config-layers.ts";
+import { errnoCode } from "../../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
   JigError,
   ok,
   type Outcome,
-} from "../shared/outcome.ts";
-import { renameWithRetry } from "../shared/rename-with-retry.ts";
-import { BUNFIG, GUARD, POINTER } from "../hooks/codex-shim.ts";
-import type { RefreshResult } from "./refresh.ts";
+} from "../../../plugin/shared/outcome.ts";
+import { renameWithRetry } from "../../../plugin/shared/rename-with-retry.ts";
+import type { MachineResult } from "./path-command.ts";
+
+/**
+ * The names the plugin's `hooks/codex-shim.ts` exports. They are repeated
+ * here, not imported, because importing the shim would bundle the guard it
+ * runs; a test holds them equal to the shim's.
+ */
+const POINTER = "turn-budget-guard.path";
+const GUARD = "turn-budget-guard.ts";
+const BUNFIG = "bunfig.toml";
+
+/** The shim's file names as this copy holds them, for the test that keeps both equal. */
+export const HOOK_NAMES = { POINTER, GUARD, BUNFIG } as const;
 
 /** The shim's file name, which marks a handler as this entry. */
 const SHIM = "codex-turn-budget-guard.ts";
@@ -240,18 +253,16 @@ function readOptional(path: string): string | null {
 /** Where the installed copy's files are and where the entry is registered. */
 export interface HookPlaces {
   /** The Codex home whose `hooks.json` holds the entry. */
-  codexHome?: string;
+  codexHome?: string | undefined;
   /** The directory the shim and its pointer are written to. */
-  directory?: string;
-  /** The installed plugin copy's `hooks/` directory. */
-  pluginHooks?: string;
+  directory?: string | undefined;
+  /** The `hooks/` directory of the recorded plugin copy, once its tree is verified. */
+  pluginHooks: string;
 }
 
 /** The startup configuration the hook's Bun reads: none from a checkout. */
 const BUNFIG_TEXT =
   "# Trusted startup for the Codex turn-budget hook. No checkout preloads.\n";
-
-const PLUGIN_HOOKS = join(import.meta.dir, "..", "hooks");
 
 /**
  * Registers the guard in the Codex home's `hooks.json`, and writes what its
@@ -259,15 +270,15 @@ const PLUGIN_HOOKS = join(import.meta.dir, "..", "hooks");
  * Nothing is written where nothing differs, and a Codex home that does not
  * exist, as on a machine without Codex, is left alone.
  */
-export function refreshCodexHook(places: HookPlaces = {}): RefreshResult {
+export function refreshCodexHook(places: HookPlaces): MachineResult {
   const target = "codex turn-budget hook";
   const result = (
-    outcome: RefreshResult["outcome"],
+    outcome: MachineResult["outcome"],
     detail: string,
-  ): RefreshResult => ({ target, outcome, detail });
+  ): MachineResult => ({ target, outcome, detail });
   const home = places.codexHome ?? codexHome();
   const directory = places.directory ?? hookDirectory(home);
-  const pluginHooks = places.pluginHooks ?? PLUGIN_HOOKS;
+  const { pluginHooks } = places;
   if (!existsSync(home)) return result("skipped", `no Codex home at ${home}`);
   try {
     const hooksFile = join(home, "hooks.json");
@@ -331,7 +342,7 @@ export interface HookRemoval {
  * did, or would do without `confirm`, and whether cleanup could not finish.
  */
 export function removeCodexHook(
-  options: { confirm: boolean } & HookPlaces,
+  options: { confirm: boolean } & Partial<HookPlaces>,
 ): HookRemoval {
   const bad = (message: string): HookRemoval => ({ message, failed: true });
   const home = options.codexHome ?? codexHome();

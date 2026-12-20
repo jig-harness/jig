@@ -34,41 +34,6 @@
       "~/.local/state/jig/test-fixtures-v1.cursor",
       0,
       "The last folder a legacy collector read. The name index reads this once to initialize its collection position."
-    ],
-    [
-      "upgrade-setting",
-      "runtime/upgrade-record.ts",
-      "~/.jig/jig.yaml, its upgrade section",
-      0,
-      "Whether and how often the scheduled upgrade runs on this machine (`upgrade: off`, or `every` and `enabled`), which `jig install --no-upgrade` writes."
-    ],
-    [
-      "upgrade-stamp",
-      "runtime/upgrade-stamp.ts",
-      "~/.local/state/jig/upgrade/last.json",
-      1,
-      "The scheduled upgrade's latest attempt: when it started, what it came to and the process that made it. A stamp younger than the interval, or a running one whose holder lives, withholds the next attempt; `jig doctor` fails while the latest attempt failed."
-    ],
-    [
-      "upgrade-history",
-      "runtime/upgrade-record.ts",
-      "~/.local/state/jig/upgrade/history.jsonl",
-      1,
-      "Every scheduled upgrade that updated the plugin or failed, one line of JSON each (outcome, detail, time and the versions it moved between), only ever appended to: the releases the machine ran and when each began stay readable after the receipts that held them expire."
-    ],
-    [
-      "upgrade-claim-lock",
-      "runtime/scheduled-upgrade.ts",
-      "~/.local/state/jig/upgrade/claim.<hash>.lock",
-      0,
-      "The lock under which a scheduled upgrade reads the stamp and claims its interval, so two timers that fire at once upgrade once."
-    ],
-    [
-      "path-command",
-      "runtime/path-command.ts",
-      "~/.local/bin/jig, and its launcher copy under ~/.local/state/jig/launcher/",
-      0,
-      "The `jig` command on `PATH` and its launcher copy. A file at that path without the command's marker line was not written by `jig install`, and is never replaced or removed."
     ]
   ]
 }

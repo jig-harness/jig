@@ -46,7 +46,10 @@ function installedLauncher(root: string): {
 
   return {
     dir,
-    launcher: resolve(import.meta.dir, "fixtures/release-check-driver.ts"),
+    launcher: resolve(
+      import.meta.dir,
+      "../../../tools/plugin/release-check-driver.ts",
+    ),
     config: join(dir, "bunfig.toml"),
   };
 }

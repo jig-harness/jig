@@ -1068,50 +1068,37 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The plugin's `jig` command has the verbs `install`, `uninstall`, `upgrade` and
-`doctor` (`plugin/runtime/verbs.ts`), and launcher code lives in
-`plugin/runtime/`. `jig gc` and `jig budget` are commands of the standalone
-harness (`packages/harness/src/gc/`, `packages/harness/src/budget/`), with
-the scheduler code that installs collection's timer in
-`packages/harness/src/gc/scheduler/`.
+The plugin ships no `jig` command and no `jig.ts`. The `jig` command, and with
+it `install`, `uninstall`, `upgrade`, `doctor`, `status`, `receipts`, `gc` and
+`budget`, belong to the standalone harness
+(`packages/harness/src/`), including the scheduler code that installs
+collection's timer (`packages/harness/src/gc/scheduler/`) and the Codex
+turn-budget hook's registration. The plugin's `plugin/runtime/` holds two
+launchers, and neither imports the other:
 
-The folder holds these launchers, and neither imports the other:
-
-- `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
-  copy's `jig.ts`. The `jig` command, `jig doctor`, `jig upgrade` and
-  the dispatcher's jobs all start through it, and it is deleted once they have
-  moved into the standalone harness. The contracts below are its.
 - `plugin/runtime/standalone-harness.ts` starts the
   [standalone harness](GLOSSARY.md#standalone-harness), the separately
   installed `jig` program, and runs nothing from the plugin. It and its
   `standalone-harness-*.ts` parts import only `node:` modules and small
-  `plugin/shared/` helpers, never anything from `packages/`. Every uncertain
-  case is a refusal with exit `4`. The harness's installer writes
+  `plugin/shared/` helpers, never anything from `packages/`; the harness
+  carries their text (its `launcher` files) and writes it as the `jig`
+  command's private launcher, and a test fails when that list differs from
+  the launcher's import closure. Every uncertain case is a refusal with exit
+  `4`. The harness's installer writes
   [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
   so a change to their form changes both sides and that page together.
+- `plugin/runtime/launcher.ts` (with `plugin/runtime/released-copy.ts`, which
+  imports only `node:` modules) finds the installed plugin copy and runs that
+  copy's `jig.ts`, which no release carries. It stays only for the timers and
+  `jig` command scripts earlier releases wrote, and is deleted with its tests
+  and old-launcher fixtures once the standalone harness has replaced them.
 
-The `jig` command, and a timer an earlier plugin wrote, execute copies of
-`plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
-imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
-that earlier releases wrote, so the following cross-release contracts keep
-their place and meaning:
-
-- `plugin/jig.ts`, the startup file `plugin/gc/bunfig.toml` that released
-  launcher copies name (this repository's launcher names
-  `plugin/runtime/bunfig.toml`), and the command lines of `install`,
-  `uninstall`, `upgrade` and `doctor`. A host whose timer an
-  earlier plugin wrote replaces it once with `jig gc install --yes` from the
-  installed harness.
-- `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
-  `jig upgrade` invokes the new release's copy).
-- `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
-  prints one JSON object with `outcome`, `detail` and `at`
-  (`plugin/runtime/upgrade-record.ts`) as its last line: a launcher copy from
-  an earlier release runs it before its timer's job. This repository's
-  launcher starts no upgrade and runs no job.
-- `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
-  refresh, and the launcher drops `JIG_LAUNCHER_ROLE`, which the `jig` command
-  scripts of earlier releases set.
+Until then two names keep their place: the startup file `plugin/gc/bunfig.toml`
+that launcher copies earlier releases wrote name (this repository's launchers
+name `plugin/runtime/bunfig.toml`), and the launcher's dropping of
+`JIG_LAUNCHER_ROLE`, which the `jig` command scripts of earlier releases set.
+A host whose timer an earlier plugin wrote replaces it once with
+`jig gc install --yes` from the installed harness.
 
 ## Releasing the plugin
 

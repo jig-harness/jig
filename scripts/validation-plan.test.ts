@@ -95,7 +95,7 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
 });
 
 test("a file no area matches, or code no area's own tests cover, runs the full gates", () => {
-  for (const file of ["stray-file.xyz", "plugin/jig.ts"]) {
+  for (const file of ["stray-file.xyz", "plugin/gc/bunfig.toml"]) {
     const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts", file);
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);

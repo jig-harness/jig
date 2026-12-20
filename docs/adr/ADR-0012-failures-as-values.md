@@ -45,8 +45,8 @@ Under `plugin/` this holds as follows:
   A failed configuration read stops a
   collection run before it collects anything, and the run's receipt names
   the failure's code and reason.
-- **The shared code and the `jig` command's runtime** (`plugin/shared/`,
-  `plugin/runtime/`, `plugin/jig.ts`) return outcomes from the edges
+- **The shared code and the launchers' runtime** (`plugin/shared/`,
+  `plugin/runtime/`) return outcomes from the edges
   resource collection and the lifecycle verbs call, such as the
   scheduler's reads and writes and the Orca port. A bug there is a
   `Defect`. A failure that still travels as a throw does so to a catch that

@@ -1,0 +1,171 @@
+// Scope: the command definitions of the harness's own verbs (`uninstall`,
+// `upgrade`, `doctor`, `status`, `receipts`), and the commands listed in help
+// that run their own argument reading (`install`, `verify`, `version`,
+// `stdio`, `hub`). Kept apart from the verbs' implementations, so help,
+// completion and refusals never load them.
+import {
+  argument,
+  choice,
+  command,
+  constant,
+  type InferValue,
+  message,
+  multiple,
+  object,
+  option,
+  optional,
+  or,
+  string,
+} from "../../../plugin/shared/vendor/optique.mjs";
+import { absoluteDirectory, requestedToolValue } from "./verb-values.ts";
+
+/** The components the lifecycle verbs act on. */
+const COMPONENTS = ["gc"] as const;
+
+const component = choice(COMPONENTS, { metavar: "COMPONENT" });
+const components = multiple(
+  argument(component, {
+    description: message`The components to act on; repeat for more. Without any, every component.`,
+  }),
+);
+/** `jig uninstall`. */
+export const uninstallCommand = command(
+  "uninstall",
+  object({
+    verb: constant("uninstall"),
+    machine: option("--machine", {
+      description: message`Remove the gc job and its entries, the jig command with its launcher copies, and the Codex hook.`,
+    }),
+    confirm: option("--yes", {
+      description: message`Make the change the preview shows. Without it, only the preview.`,
+    }),
+  }),
+  {
+    brief: message`Remove what install wrote.`,
+    description: message`Previews, and with --machine --yes removes, the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.`,
+  },
+);
+
+/** `jig upgrade`. */
+export const upgradeCommand = command(
+  "upgrade",
+  object({
+    verb: constant("upgrade"),
+    release: option("--release", absoluteDirectory, {
+      description: message`The successor release folder: its signed manifest and its program.`,
+    }),
+    tools: multiple(
+      option("--tool", requestedToolValue, {
+        description: message`Replace a recorded tool's plugin root and program, or add one (claude-code=ROOT,PROGRAM). Repeat for more.`,
+      }),
+    ),
+    bun: optional(
+      option("--bun", string({ metavar: "PATH" }), {
+        description: message`Also write or rewrite the jig command with this Bun, an absolute path outside every checkout.`,
+      }),
+    ),
+    json: option("--json", {
+      description: message`Print what became of the harness, each tool and each machine file as JSON; progress goes to standard error.`,
+    }),
+  }),
+  {
+    brief: message`Install the signed successor of the installed release.`,
+    description: message`Installs the signed successor release folder over the installed one. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. Every plugin tree must be the one the successor's manifest tests, or nothing changes and the exit is 4. Then the gc job, the jig command and the Codex hook are refreshed.`,
+  },
+);
+
+/** `jig doctor`. */
+export const doctorCommand = command(
+  "doctor",
+  object({
+    verb: constant("doctor"),
+    components,
+    json: option("--json", {
+      description: message`Print the checks as JSON.`,
+    }),
+  }),
+  {
+    brief: message`Check the installed harness, its tools and plugins, the jig command, each component and the repository's configuration.`,
+    description: message`Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.`,
+  },
+);
+
+/** `jig status`. */
+export const statusCommand = command(
+  "status",
+  object({
+    verb: constant("status"),
+    components,
+    json: option("--json", {
+      description: message`Print the status as JSON.`,
+    }),
+  }),
+  {
+    brief: message`Say whether each component's job is installed, its last run and its next.`,
+  },
+);
+
+/** `jig receipts`. */
+export const receiptsCommand = command(
+  "receipts",
+  object({
+    verb: constant("receipts"),
+    component: argument(component, {
+      description: message`The component whose receipts to read.`,
+    }),
+    query: optional(
+      argument(string({ metavar: "DATE|RUN-ID" }), {
+        description: message`List that day's receipts (YYYY-MM-DD), or print the run with that id. Without it, list every receipt.`,
+      }),
+    ),
+  }),
+  {
+    brief: message`List a component's receipts of earlier runs, or print one.`,
+  },
+);
+
+/** A command that reads its own arguments: listed in help, never parsed here. */
+const listed = (name: string, brief: ReturnType<typeof message>) =>
+  command(name, constant({ verb: name }), { brief });
+
+/** The commands that read their own arguments. */
+export const listedCommands = {
+  install: listed(
+    "install",
+    message`Install a signed release folder: --release DIRECTORY --trust-key FILE --git PATH [--gh PATH] [--tool ID=ROOT,PROGRAM]... [--forge HOST=API]... [--dependencies NAME]... [--bun PATH].`,
+  ),
+  verify: listed(
+    "verify",
+    message`Check the installed set again; --managed also checks that managed work may start.`,
+  ),
+  version: listed("version", message`Print the harness's version.`),
+  stdio: listed(
+    "stdio",
+    message`Speak the hosted hub's worker protocol on standard input and output.`,
+  ),
+  hub: listed(
+    "hub",
+    message`Read and control managed work through the private viewer origin.`,
+  ),
+} as const;
+
+/** The verbs, in the order help lists them. */
+export const verbCommands = () =>
+  or(
+    listedCommands.install,
+    uninstallCommand,
+    upgradeCommand,
+    listedCommands.verify,
+    listedCommands.version,
+    doctorCommand,
+    statusCommand,
+    receiptsCommand,
+  );
+
+export type VerbArguments = InferValue<
+  | typeof uninstallCommand
+  | typeof upgradeCommand
+  | typeof doctorCommand
+  | typeof statusCommand
+  | typeof receiptsCommand
+>;

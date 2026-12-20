@@ -48,11 +48,12 @@ and existing local directories. A fresh shorthand source is normalized to
 GitHub HTTPS before registration. Other transports use `setup.ts` directly.
 
 A fresh default install follows `stable`, or `latest` if no stable branch
-exists. A rerun may update the selected channel. `jig upgrade` remains the
-update command; a bootstrap does not introduce another plugin copy or an
-update owner. Installed plugin/version and channel are reported afterward.
-No scheduler is activated and no shell profile is edited. Inspect
-`jig doctor` and explicitly select any wanted `jig install` jobs afterward.
+exists. A rerun may update the selected channel. The standalone harness's
+`jig install` and `jig upgrade` install the tested plugin set; a bootstrap
+does not introduce another plugin copy or an update owner. Installed
+plugin/version and channel are reported afterward. No scheduler is activated
+and no shell profile is edited. Run the harness's `jig install` and check it
+with `jig doctor` afterward.
 
 ## Missing prerequisites
 
@@ -135,6 +136,6 @@ installation on a person's machine.
 Before marking the bootstrap validated, record for macOS, Linux and Windows:
 OS/architecture and shell version, source commit, tool versions, authenticated
 identity (no tokens), fresh install and rerun reports, custom source/tag
-preservation, conflict/failure results, `jig upgrade` results, and confirmation
+preservation, conflict/failure results, the harness's `jig install` and `jig doctor` results, and confirmation
 that no scheduler activated. Use isolated agent profiles you own. A
 maintainer must review those results before considering a Homebrew tap.

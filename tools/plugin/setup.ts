@@ -2,8 +2,7 @@
 /**
  * Install, update or check the `jig` plugin for every agent harness on
  * this machine, from a checkout of this repository: the first install, before
- * the plugin's `jig` command is on `PATH`. Once it is, `jig upgrade` and
- * `jig doctor` do the same and more. The work is the plugin's own
+ * the standalone harness is installed. The work is the plugin's own
  * (`plugin/runtime/harness.ts`); this script only reads its arguments.
  *
  * Usage:

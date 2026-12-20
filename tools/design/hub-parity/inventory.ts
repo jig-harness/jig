@@ -1,7 +1,8 @@
 /**
  * The completeness check for the hosted hub's workflow parity
- * (design/hub-parity/README.md): derive every workflow the plugin in this
- * tree supports, then require each to have exactly one inventory entry that
+ * (design/hub-parity/README.md): derive every workflow this tree supports
+ * (the plugin's skills, agents and hooks, and the standalone harness's `jig`
+ * commands), then require each to have exactly one inventory entry that
  * maps it to reproducible cases or to an explicit design retirement, and
  * require every case to pass.
  */
@@ -60,10 +61,13 @@ function catalogRows(root: string, heading = PARITY_HEADING): string[] {
     .map((line) => (line.split(" | ")[0] ?? "").slice(2).trim());
 }
 
-/** Runs the plugin in this tree's `jig` command from the repository root. */
+/** The harness program's source in a tree: the `jig` command of this tree. */
+const HARNESS_MAIN = "packages/harness/src/main.ts";
+
+/** Runs this tree's `jig` command, the standalone harness's source, from the repository root. */
 function treeRunner(root: string): JigRunner {
   return (args) => {
-    const result = Bun.spawnSync(["bun", "plugin/jig.ts", ...args], {
+    const result = Bun.spawnSync([process.execPath, HARNESS_MAIN, ...args], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
@@ -76,7 +80,7 @@ function treeRunner(root: string): JigRunner {
   };
 }
 
-/** Every workflow the plugin in this tree supports, by inventory id; null when its commands cannot be listed. */
+/** Every workflow this tree supports (its plugin and its `jig` command), by inventory id; null when its commands cannot be listed. */
 export function releasedWorkflows(root: string): string[] | null {
   return listWorkflows(join(root, "plugin"), treeRunner(root));
 }
@@ -176,7 +180,7 @@ function coverage(
   } catch (error) {
     return [error instanceof Error ? error.message : String(error)];
   }
-  if (released === null) return ["the plugin's jig --help would not print"];
+  if (released === null) return ["this tree's jig --help would not print"];
   return [
     ...releaseCoverage(
       workflows.map((w) => w.id),

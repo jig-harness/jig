@@ -40,7 +40,7 @@
 #             exists on some machines only (a worktree root), so a missing one
 #             is not a finding
 #   read_by   the skills that read the field (CONFIGURATION.md's "Read by");
-#             `gc` names the collector (`jig.ts gc`) and `evidence` the
+#             `gc` names the collector (the harness's `jig gc`) and `evidence` the
 #             shared evidence record (`shared/evidence.ts`)
 #   repository_only  true for a field that describes one repository: the user
 #             file refuses it (CONFIGURATION.md § Configuration layers)

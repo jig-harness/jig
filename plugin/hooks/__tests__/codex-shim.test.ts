@@ -23,7 +23,7 @@ import { runGuard } from "../turn-budget-guard.ts";
 
 const realGuard = join(import.meta.dir, "..", "turn-budget-guard.ts");
 
-/** A directory holding a copy of the shim, as `jig upgrade` leaves it. */
+/** A directory holding a copy of the shim, as the harness's `jig install` leaves it. */
 function installed() {
   const directory = mkdtempSync(join(tmpdir(), "jig-codex-shim-"));
   const shim = join(directory, "codex-turn-budget-guard.ts");
@@ -74,7 +74,7 @@ test("the shim fails loudly, naming the fix, when the pointer is missing", () =>
   const { directory, shim } = installed();
   const result = runShim(shim, null);
   expectSpawnExit(result, 1);
-  expect(result.stderr.toString()).toContain("jig upgrade --codex");
+  expect(result.stderr.toString()).toContain("jig doctor");
   rmSync(directory, { recursive: true });
 });
 
@@ -153,7 +153,7 @@ test("the shim names the cause and the fix when a guard fails to import in-proce
   const result = runShim(shim, "payload");
   const stderr = result.stderr.toString();
   expect(stderr).toContain(`cannot import ${guard}`);
-  expect(stderr).toContain("jig upgrade --codex");
+  expect(stderr).toContain("jig doctor");
   expectSpawnExitNot(result, 0, "spawn fallback for an unimportable guard");
   rmSync(directory, { recursive: true, force: true });
 });

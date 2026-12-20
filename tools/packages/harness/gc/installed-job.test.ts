@@ -10,25 +10,20 @@ import {
   jobPresent,
   readInstalledJob,
 } from "../../../../packages/harness/src/gc/scheduler/installed-job.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  commandScriptCall,
-  launcherCall,
-} from "../../../../plugin/runtime/launcher-call.ts";
+  commandText,
+  readCommand,
+} from "../../../../packages/harness/src/path-command.ts";
 import { shellWords } from "../../../../plugin/shared/shell-words.ts";
 import type { JobSpec } from "../../../../packages/harness/src/gc/scheduler/job-spec.ts";
-import { commandText } from "../../../../plugin/runtime/path-command.ts";
 import {
   type Job,
   jobFiles,
   type Scheduler,
 } from "../../../../packages/harness/src/gc/scheduler/scheduler.ts";
-
-/** The `jig` command's script as `commandText` writes it. */
-function written(...args: Parameters<typeof commandText>): string {
-  const text = commandText(...args);
-  if (!text.ok) throw new Error(text.failure.reason);
-  return text.value;
-}
 
 /** Quotes, a dollar, a percent sign, a backslash, and XML's specials and an entity's text. */
 const AWKWARD = `/odd path/it's $HOME 100% \\back "quoted" <&> &lt;`;
@@ -133,33 +128,30 @@ test("a launchd job kept only as bytes is present but never read as a job", () =
   expect(readInstalledJob(kept)).toBeNull();
 });
 
-test("a launcher command splits into its Bun, its agent tools and the arguments it passes on", () => {
-  expect(launcherCall(job({ hour: 4 }).command)).toEqual({
-    bun: "/usr/bin/bun",
-    programs: { claude: `${AWKWARD}/claude`, codex: "/usr/local/bin/codex" },
-    args: ["test", "--timer"],
-  });
-  expect(launcherCall(["/usr/bin/bun", "launcher.ts"])).toBeNull();
-});
-
 test.each(["linux", "win32"] as NodeJS.Platform[])(
   "the jig command's script reads back as written (%s)",
   (platform) => {
-    const command = [
-      "/usr/bin/bun",
-      "--no-env-file",
-      `--config=/odd path/it's 100%/bunfig.toml`,
-      "/state/launcher.ts",
-      "--claude=/usr/local/bin/claude",
-      "--",
-    ];
-    expect(commandScriptCall(written(command, platform, 32400))).toEqual({
-      command,
-      deadlineSec: 32400,
-    });
-    expect(commandScriptCall(written(command, platform))).toEqual({
-      command,
-    });
+    const directory = mkdtempSync(join(tmpdir(), "jig-command-"));
+    try {
+      const bun = `/odd path/it's 100%/bun`;
+      const launcher = join(directory, "launcher");
+      const text = commandText(bun, launcher, platform);
+      if (!text.ok) throw new Error(text.reason);
+      const path = join(directory, "jig");
+      writeFileSync(path, text.value);
+      expect(readCommand(path, launcher, platform)).toEqual({
+        kind: "ours",
+        text: text.value,
+        bun,
+        current: true,
+      });
+      // The same Bun with a launcher elsewhere is not the current form.
+      expect(
+        readCommand(path, join(directory, "other"), platform),
+      ).toMatchObject({ kind: "ours", bun, current: false });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   },
 );
 

@@ -1,7 +1,8 @@
 /**
- * The turn-budget hook's entry in the Codex home: registered once, never
- * rewritten while its definition holds, carried through releases by a
- * pointer, and removable without touching the other hooks.
+ * The turn-budget hook's entry in the Codex home, written by the harness's
+ * install and upgrade: registered once, never rewritten while its definition
+ * holds, carried through releases by a pointer, and removable without touching
+ * the other hooks.
  */
 import { expect, test } from "bun:test";
 import {
@@ -19,10 +20,12 @@ import {
   removeCodexHook,
   withHook,
   withoutHook,
-} from "../codex-hook.ts";
+  HOOK_NAMES,
+} from "../../../packages/harness/src/codex-hook.ts";
+import * as shim from "../../../plugin/hooks/codex-shim.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
-const pluginRoot = join(import.meta.dir, "..", "..");
+const pluginRoot = join(import.meta.dir, "..", "..", "..", "plugin");
 
 /** A Codex home, a state directory and a plugin copy's hooks directory. */
 function places(hooks?: unknown) {
@@ -235,7 +238,17 @@ test("each Codex home gets its own state directory, and removal in one leaves th
   const homeB = join(root, "codex-b");
   mkdirSync(homeA);
   mkdirSync(homeB);
-  const script = join(import.meta.dir, "..", "codex-hook.ts");
+  const script = join(
+    import.meta.dir,
+    "..",
+    "..",
+    "..",
+    "packages",
+    "harness",
+    "src",
+    "codex-hook.ts",
+  );
+  const hooks = join(pluginRoot, "hooks");
   const run = (call: string, codex: string) => {
     const child = Bun.spawnSync(
       [
@@ -254,8 +267,8 @@ test("each Codex home gets its own state directory, and removal in one leaves th
     );
     expectSpawnExit(child, 0);
   };
-  run("m.refreshCodexHook();", homeA);
-  run("m.refreshCodexHook();", homeB);
+  run(`m.refreshCodexHook({ pluginHooks: ${JSON.stringify(hooks)} });`, homeA);
+  run(`m.refreshCodexHook({ pluginHooks: ${JSON.stringify(hooks)} });`, homeB);
   const shimDirectory = (codex: string) => {
     const command: string = hooksOf(codex).hooks.PreToolUse[0].hooks[0].command;
     const match = command.match(/(["'])([^"']+)\1$/);
@@ -282,4 +295,12 @@ test("the Codex plugin ships no hooks of its own; Claude Code's registration kee
   expect(
     readFileSync(join(pluginRoot, "hooks", "hooks.json"), "utf8"),
   ).toContain("turn-budget-guard.ts");
+});
+
+test("the constants the harness repeats equal the shim's, which it does not import", () => {
+  expect([HOOK_NAMES.POINTER, HOOK_NAMES.GUARD, HOOK_NAMES.BUNFIG]).toEqual([
+    shim.POINTER,
+    shim.GUARD,
+    shim.BUNFIG,
+  ]);
 });

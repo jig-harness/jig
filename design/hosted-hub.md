@@ -136,11 +136,13 @@ gives the form of the record and the manifest.
 
 Still owed:
 
-- **The commands.** The [older launcher](../plugin/runtime/launcher.ts)
-  resolves back into the plugin. It still runs the `jig` command,
-  `jig doctor` and `jig upgrade`. Delete it once they have moved into the
-  harness, with the startup file `plugin/gc/bunfig.toml` that the launcher
-  copies on machines name.
+- **The older launcher's deletion.** The `jig` command and its `install`,
+  `uninstall`, `upgrade` and `doctor` run from the harness; the
+  [older launcher](../plugin/runtime/launcher.ts) only remains for timers and
+  scripts earlier releases wrote. Delete it (#3860) with its tests and the
+  startup file `plugin/gc/bunfig.toml` that the launcher copies on machines
+  name. An upgrade installs only the signed successor of the installed set,
+  so a scheduled upgrade resumes only through the signed successor sequence.
 - **A release.** No `harness-v` release is published, and no skill starts
   the harness yet.
 - **The dispatcher's check.** Before claiming work, check the same
@@ -624,7 +626,7 @@ excluding earlier writers, even when no historical data is needed.
 For installations switching from earlier automation, announce one outage
 with the operator and participating hosts.
 Before publication stop automatic updates, including agent marketplace
-updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
+updates, channel promotion and [plugin updates](../plugin/README.md#automatic-updates).
 Retain a verified, pinned offline copy of the full release for revocation,
 draining and recovery. Keep the candidate isolated.
 

@@ -745,8 +745,8 @@ Claude Code with `permissions.deny` rules or hooks in the account's own
 settings, since a pull request can edit the checkout's.
 
 **Hook trust under Codex.** A pass's `codex exec` runs only the hooks Codex
-has been told to trust, and it cannot ask. The turn-budget guard `jig upgrade`
-registers needs one approval per Codex home (`/hooks`), after which it keeps it
+has been told to trust, and it cannot ask. The turn-budget guard the standalone
+harness's `jig install` and `jig upgrade` register needs one approval per Codex home (`/hooks`), after which it keeps it
 across releases ([Codex notes](README.md#codex-notes)). A host that cannot
 approve sets `codex_pass_args: [--dangerously-bypass-hook-trust]`, which every
 Codex pass the host arms or the dispatcher launches then carries: Codex runs
@@ -1868,8 +1868,8 @@ These are set per machine or per run, not committed:
 | `JIG_GH_CACHE_DIR` | Where cached GitHub answers are kept, which conditional requests revalidate; default `~/.cache/jig/gh-cache`. `drive-pr`'s polls keep up to 256 entries there and stop reusing them after 7 days; a later cache read or write deletes expired entries. The comment pages a dispatch tick lists keep up to 1,024 in its `comment-pages/` directory. The pages `fleet-health` reads from GitHub (a pull request's reviews, comments, changed files and body) keep up to 2,048 in its `fleet-health/` directory. Each prunes the entries least recently written or reused first (a repository-view answer reused within its time to live counts as used, as does a page or answer revalidated by a `304`) |
 | `JIG_GH_CACHE` | `off` disables that cache: those reads are then sent whole every time |
 | <a id="gh-call-timeout"></a>`GH_CALL_TIMEOUT` | Seconds one `gh` call may take; default 30. A drive reads a head's check-runs listing a page at a time: each page has this long, and the whole listing four times this (with `JIG_FORGE_BUDGET=off` a fresh listing is paged by `gh` itself, under the whole-read bound only). Must be a positive whole number no greater than 2147483 |
-| `JIG_MARKETPLACE` | The marketplace `jig upgrade` (and `tools/plugin/setup.ts`) installs the plugin from in an agent tool that lacks it, instead of Jig's repository; a tool registered from another source is then refused |
-| `JIG_SETUP_TIMEOUT_SECONDS` | Seconds one agent-tool command run by `jig upgrade` or `jig doctor` (and `tools/plugin/setup.ts`) may take before it is stopped; default 300 |
+| `JIG_MARKETPLACE` | The marketplace `tools/plugin/setup.ts` installs the plugin from in an agent tool that lacks it, instead of Jig's repository; a tool registered from another source is then refused |
+| `JIG_SETUP_TIMEOUT_SECONDS` | Seconds one agent-tool command run by `tools/plugin/setup.ts` may take before it is stopped; default 300 |
 | `JIG_LOG` | How much the scripts' diagnostics say on standard error: `error`, `warn` (the default), `info` or `debug`. At `debug` a failing script also prints the stack of the failure and its causes, with the last 4,096 bytes of a failed command's error output where the failure carries it (`resolve-review-comments`' `gh` calls), and an error dropped on purpose is printed with the reason |
 | `JIG_LOG_FORMAT` | `text` (the default) writes `<script>: <message>`; `json` writes one JSON object per line with the time, level, script, message and fields |
 | `JIG_TRACE` | `1` enables [trace spans](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) for drive passes, waits and commands; files are written under `~/.local/state/jig/traces/<date>/` and `reap-state.ts` reaps trace days older than 14 days |
@@ -1878,7 +1878,6 @@ These are set per machine or per run, not committed:
 | `AWAIT_ROUND_CHECKS_MAX_AGE` | Seconds a still-waiting read of a pull request's checks may be reused while nothing on GitHub changed; default 300, `0` always reads |
 | `JIG_TURN_BUDGET`, `JIG_TURN_BUDGET_MARGIN`, `JIG_TURN_BUDGET_REFIRE` | Turn budget (default 1000, `0` disables counting), margin for the first notice (default 50), and repeat interval (unset or `0` gives one reminder halfway through the margin). Claude Code gets a wrap-up warning. Codex gets the count for information. |
 | `JIG_TURN_BUDGET_STATE_DIR` | Where the turn-budget hook keeps its per-session state; default `jig-turn-budget` under the temporary directory |
-| `JIG_UPGRADE_SCHEDULED` | Set by the line, never by a person: `1` tells the installed copy's `jig upgrade --jobs-only` that `jig upgrade --scheduled` started it |
 | `JIG_LAUNCH` | Set by the line, never by a person: the launch record a dispatched session runs under (the dispatcher's wrapper sets it), or the driver a drive's pass belongs to |
 | `JIG_DISPATCHED_FROM` | Set by the line, never by a person: the launch record of the dispatched session that armed a drive, which a drive armed in a terminal tab does not run under. The driver hands it to every pass; what a pass reports as its launch stays `JIG_LAUNCH` |
 | `JIG_TARGETED_CHECKS` | Set by the line, never by a person: `1` in every pass of a drive that opted in to the targeted local checks (`arm-drive.ts --targeted-checks`, recorded with the drive so a re-arm, a restart and a takeover keep it), removed from every pass of a drive that did not. It is the drive's own choice and no launch record: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM` are never set for it. A gate command that honours `gates.dispatch_fast` reads it beside a launch id; only the exact value `1` counts |
@@ -1906,42 +1905,6 @@ clones:
 | Field | Type | When absent | Read by | What it does |
 |-------|------|-------------|---------|--------------|
 | `clones` | map of `owner/name` to a local clone path, absolute or starting with `~/` | No clone is known: arming another repository's pull request prints the command to run in a checkout of it | drive-pr | The drive is armed in that clone's primary checkout, as for a pull request with no working tree: in the tree that holds the pull request, else in a new one under that repository's `gc.worktree_roots`. The clone must be a checkout of the repository its key names. Keys compare without regard to case |
-
-## `upgrade` (user file only)
-
-Whether `jig upgrade --scheduled` may update the plugin on this machine, and
-how often at most. Jig installs no timer that runs it: put it on your own
-schedule if you want updates without asking
-([automatic updates](README.md#automatic-updates)). With no `upgrade`
-section it updates at most once an hour, however often it is started. Only
-the user file (`~/.jig/jig.yaml`, or `$JIG_HOME/jig.yaml`) sets it: it
-describes one machine, and a repository's file or the environment is not read
-for it.
-
-```yaml
-upgrade:
-  every: 6h
-```
-
-`upgrade: off` (or `false`) opts the machine out, as does
-`jig install --no-upgrade`, which writes `upgrade.enabled: false` and
-keeps the section's other settings. A section that does not read fails `jig upgrade --scheduled` and
-`jig doctor`'s `upgrade` check, naming the file.
-
-| Setting in the user file's `upgrade` section | Default / meaning |
-|----------------------------------------------|-------------------|
-| `every` | `1h`; the shortest time between two scheduled upgrades, as a whole number of minutes, hours or days (`30m`, `1h`, `2d`). An attempt, whatever it came to, withholds the next one for this long: two timers firing within it upgrade once, and a failed upgrade, or one whose process died before it finished, is not tried again inside it. One still running withholds the next for as long as it runs. Read by `jig upgrade --scheduled` and `jig doctor` |
-| `enabled` | `true`; `false` opts the machine out, as `upgrade: off` does. Written by `jig install --no-upgrade`; read by `jig upgrade --scheduled` and `jig doctor` |
-
-The latest attempt is kept under `~/.local/state/jig/upgrade/`: when it ran,
-what it came to and the process that made it. An attempt still running
-withholds the next one while its process lives, however long it takes. One
-whose process died before it finished (stopped from outside,
-say) counts as a failed attempt: the next is withheld until `every` has
-passed since it started. A `jig upgrade` you run that succeeds counts as the
-interval's upgrade too. A machine whose marketplace is pinned to a tag or
-another ref receives nothing, and a plugin Claude Code loads in place from a
-local marketplace folder is skipped; each says so in the line it prints.
 
 ## `gc`
 
@@ -1992,7 +1955,7 @@ that sets it. Every fixture
 writer on that host must
 use the admission check for the limit to apply across test runs.
 
-`jig gc doctor` reports the registry count, the free inode share of the
+`jig doctor gc` reports the registry count, the free inode share of the
 filesystem containing Jig's state directory and any admission token that
 blocks collection and that gc cannot prove its holder gone. An
 [inode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
@@ -2346,9 +2309,7 @@ why it blocks allocation (`blocked`); it is absent when there is no file.
 ([the `priorities` skill](skills/priorities/README.md)). Run in a
 repository's checkout, it also fails a reference to an objective that the
 repository's `.config/priorities.yaml` lacks. With `main`'s release,
-`jig dispatch check` makes the same checks, and `jig doctor`'s
-`dispatch:priorities-local` check fails a present file the tick would refuse
-on every repository.
+`jig dispatch check` makes the same checks.
 
 A host serving several people does not read a per-person file yet: the one
 file at `$JIG_HOME/priorities.local.yaml` applies to every repository the
@@ -2994,8 +2955,8 @@ repositories:
 ```
 
 The host entry wins over the repository setting, which wins over the default.
-With `main`'s release, the tick report, `jig dispatch line --json` and
-`jig doctor` name the values and their sources. A conflicting pull request that stopped for a person's
+With `main`'s release, the tick report and `jig dispatch line --json`
+name the values and their sources. A conflicting pull request that stopped for a person's
 decision stays parked on the same head when its linked work lies outside the
 objectives and the repository policy holds it. An answer, explicit re-arm,
 new pull request head, or objective match allows the usual re-drive. An invalid policy prevents

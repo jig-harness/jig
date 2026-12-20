@@ -23,7 +23,7 @@ import {
   runningHere,
 } from "../../../packages/harness/src/installed.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
-import { git, isShipped } from "../../plugin/artifact.ts";
+import { git } from "../../plugin/artifact.ts";
 import {
   loadReleases,
   type ReleaseRecord,
@@ -310,33 +310,6 @@ describe.skipIf(
         normalise(before.stdout, old.root),
       );
     });
-  });
-
-  test("the plugin holds no gc or budget component", () => {
-    const shipped = git(ROOT, ["ls-files", "-z", "--", "plugin"])
-      .split("\0")
-      .filter((path) => path !== "" && isShipped(path));
-    // The startup file is no component: launcher copies on machines name it.
-    expect(shipped.filter((p) => /^plugin\/(gc|budget)\//.test(p))).toEqual([
-      "plugin/gc/bunfig.toml",
-    ]);
-    const m = machine("plugin-refuses");
-    const result = ran(
-      Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          `--config=${join(ROOT, "plugin", "runtime", "bunfig.toml")}`,
-          join(ROOT, "plugin", "jig.ts"),
-          "gc",
-        ],
-        { cwd: m.repo, env: m.env, stdout: "pipe", stderr: "pipe" },
-      ),
-    );
-    expectSpawnExit(result, 2);
-    expect(result.stderr + result.stdout).toContain(
-      "Unexpected option or subcommand: `gc`",
-    );
   });
 
   test("an installer that is not the recorded program still finds the program recorded", () => {

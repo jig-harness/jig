@@ -41,20 +41,28 @@ test("the plugin runs from the copy with no packages/ and no node_modules", () =
     [
       process.execPath,
       "--no-env-file",
-      join(artifact, "plugin", "jig.ts"),
+      join(artifact, "plugin", "runtime", "standalone-harness.ts"),
+      "--",
+      "--",
       "--help",
     ],
     {
       cwd: artifact,
-      env: { PATH: process.env.PATH ?? "", HOME: join(scratch, "home") },
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: join(scratch, "home"),
+        JIG_HOME: join(scratch, "jig-home"),
+      },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 60_000,
       killSignal: "SIGKILL",
     },
   );
-  expectSpawnExit(run, 0, "jig --help from the copy");
-  expect(run.stdout.toString()).toContain("Usage: jig");
+  // With no installation the launcher refuses by name, which shows it ran
+  // from the copy and found everything it imports there.
+  expectSpawnExit(run, 4, "the launcher from the copy");
+  expect(run.stderr.toString()).toContain("version-incompatible");
 });
 
 /** Whether a path (with either separator) is a test, a fixture or a dependency. */

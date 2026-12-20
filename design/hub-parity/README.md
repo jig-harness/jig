@@ -14,9 +14,10 @@ in this folder and in `tools/design/hub-parity/`.
 
 ## What is recorded
 
-- [The workflow inventory](workflows.json) lists every workflow the
-  plugin in this tree supports: each skill, agent and hook, each `jig`
-  command and its subcommands, and each dispatcher action in the
+- [The workflow inventory](workflows.json) lists every workflow this tree
+  supports: each skill, agent and hook of the plugin, each command of the
+  standalone harness's `jig` (run from `packages/harness/src/main.ts`) and its
+  subcommands, and each dispatcher action in the
   protocol's
   [parity mapping](../hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
   The inventory's reference is the captured release, so it keeps

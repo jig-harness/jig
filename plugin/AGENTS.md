@@ -49,14 +49,14 @@ here reaches every repository at once.
   from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command** has the verbs `install`, `uninstall`, `upgrade` and
-  `doctor` (`runtime/verbs.ts`); `jig gc` and `jig budget` belong to the
-  standalone harness, not to `jig.ts`. Installed `jig` commands run copies of
-  `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
-  earlier releases, so cross-release CLI flags and env vars
-  (`JIG_LAUNCHER_ROLE`, `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
+- **The plugin has no `jig` command.** `jig install`, `uninstall`, `upgrade`,
+  `doctor`, `gc`, `budget` and the rest belong to the
+  [standalone harness](../GLOSSARY.md#standalone-harness). `runtime/launcher.ts` and `runtime/released-copy.ts`
+  stay only for timers and scripts earlier releases wrote, so the startup
+  file `gc/bunfig.toml` and the launcher's dropping of `JIG_LAUNCHER_ROLE`
+  keep their meaning—read
   [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/` or `jig.ts`.
+  before changing `runtime/`.
 - **The standalone harness**, a separately installed `jig`, starts only through
   `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
   verify. It imports only `node:` and small `shared/` modules and never
@@ -99,7 +99,8 @@ here reaches every repository at once.
   ([CONTRIBUTING.md § Paths and runtime-specific fallbacks](../CONTRIBUTING.md#adding-or-changing-a-plugin-skill)).
 - **A hook** lives in `hooks/<name>.ts`, registers in `hooks/hooks.json` via
   `${CLAUDE_PLUGIN_ROOT}` (Codex ships an empty `hooks/codex-hooks.json`;
-  `jig upgrade` registers Codex hooks via `runtime/codex-hook.ts`), follows
+  the standalone harness's `jig install` and `jig upgrade` register Codex
+  hooks), follows
   [M1 core piece 8](../modules/M1-gates-enforcement-ladder/README.md#core-pieces),
   has tests in `hooks/__tests__/`, and runs from a copy in
   `tools/plugin/plugin.test.ts`.

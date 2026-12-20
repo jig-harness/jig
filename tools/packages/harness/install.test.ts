@@ -107,7 +107,7 @@ describe.skipIf(
     edit: Partial<InstallRequest> = {},
   ): InstallRequest => ({
     release: dir,
-    trustKey: join(dir, "release.pub"),
+    key: { file: join(dir, "release.pub") },
     tools: [{ id: "claude-code", pluginRoot: plugin, program }],
     programs: { git: program },
     forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
@@ -489,7 +489,7 @@ describe("the arguments of an install", () => {
       ok: true,
       value: {
         release: "/r",
-        trustKey: "/k",
+        key: { file: "/k" },
         tools: [
           { id: "claude-code", pluginRoot: "/plugin", program: "/bin/claude" },
         ],

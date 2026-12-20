@@ -4,16 +4,12 @@
 // installed set on each start; `jig gc install` schedules the installed
 // harness and so reads it.
 import type { Parser } from "@optique/core";
-import { ExitError } from "../../../plugin/shared/cli.ts";
-import { failureFields } from "../../../plugin/shared/errors.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
-import { log, logEnabled, setLogScript } from "../../../plugin/shared/log.ts";
+import { setLogScript } from "../../../plugin/shared/log.ts";
 import { MANAGED_MARK } from "./agent-env.ts";
 import { type Place, readInstalled } from "./installed.ts";
+import { ended, runFrame } from "./command-frame.ts";
 import { exitCodeOf, guidance, refuse } from "./refusal.ts";
-
-/** The command line's exit status for an exit the parser or the command ended. */
-const USAGE_EXIT = 2;
 
 /** `reap-state` is internal: drive-pr's state reaper, which `jig gc` runs as a child. */
 export type HostCommand = "gc" | "budget" | "reap-state";
@@ -29,33 +25,13 @@ async function parse<T>(
       ? import("./gc/command.ts").then((module) => module.gcCommand)
       : import("./budget/command.ts").then((module) => module.budgetCommand),
   ]);
-  const { map, message, or, runParser } = vendor;
-  const stop = (code: number): never => {
-    throw new ExitError(code);
-  };
+  const { map, or } = vendor;
   // Wrapping in `or(...)` keeps Optique's multi-command error wording identical to the full parser.
   const parser = or(
     map(definition as Parser<"sync", unknown, unknown>, (args) => ({ args })),
   );
-  const parsed = (await runParser(parser, "jig", [name, ...argv], {
-    brief: message`Jig's machine-level tools: resource collection, the commands that install, upgrade, check, remove, report on and run them, and the provider budget report.`,
-    showChoices: true,
-    help: { command: true, option: true, onShow: stop },
-    completion: { command: true, onShow: stop },
-    onError: () => stop(USAGE_EXIT),
-  })) as { args: T };
-  return parsed.args;
-}
-
-/** An exit carries its message to standard error; anything else is logged and exits 1. */
-function ended(error: unknown): number {
-  if (error instanceof ExitError) {
-    if (error.message !== `exit ${error.code}`) console.error(error.message);
-    return error.code;
-  }
-  log.error(error instanceof Error ? error.message : String(error));
-  if (logEnabled("debug")) log.debug("stack", failureFields(error));
-  return 1;
+  const parsed = await runFrame(parser, [name, ...argv]);
+  return (parsed as { args: T }).args;
 }
 
 /** The program `jig gc install` schedules: the installed harness, or why there is none. */

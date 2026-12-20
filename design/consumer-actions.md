@@ -21,7 +21,7 @@ stage and its skill do not exist yet. The other pieces it joins already exist: c
 `**Breaking:**` marker ([changes/README.md](../changes/README.md)), the
 audit's `since` and `deprecated` marks on configuration fields
 ([config-schema.yaml](../plugin/skills/audit/config-schema.yaml)), `jig doctor`
-([plugin/runtime/doctor.ts](../plugin/runtime/doctor.ts)), the dispatcher's
+([packages/harness/src](../packages/harness/src/)), the dispatcher's
 stages and their `notify` ([dark-factory-dispatch.md](dark-factory-dispatch.md)),
 and the consumer arm of Jig's own follow-up
 ([`.config/followup/consumers.md`](../.config/followup/consumers.md)).
@@ -151,7 +151,7 @@ Derive, don't declare: the check finds what it can without a hint.
   than the repository reconciled with, which the audit already lists. No note
   needs a hint for these.
 - **The plugin source** comes from the agent settings of the host
-  ([doctor](../plugin/runtime/doctor.ts) already reads it).
+  (`jig doctor` already reads it).
 - **Instructions and runbooks** cannot be derived: whether a repository's
   prose describes the old behaviour is visible only to a phrase a note author
   names. This is the one place a note carries a `text:` hint.

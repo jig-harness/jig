@@ -101,7 +101,12 @@ published yet, and no skill starts it yet.
 | Command | What it does |
 | --- | --- |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
-| `jig install ...` | Installs a release after checking its signature. |
+| `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
+| `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
+| `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
+| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including which copy the tool loads), Claude scopes, Bun, the `jig` command, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
+| `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
@@ -115,10 +120,15 @@ it schedules the installed harness program (`gc --scheduled`), so it refuses
 when the installation does not verify; `--uninstall` withdraws authority and
 does not check. Installing a new harness release moves an installed job to the
 new program, keeping its schedule and environment, and says on standard error
-what to run when it cannot. Run these commands by the program path
-`jig install` prints: the plugin's `jig` command on `PATH` is another program
-and refuses them. Hidden `jig gc status` and
-`jig gc doctor` report the job and the collection's own checks. Collection's
+what to run when it cannot. The `jig` command on `PATH` (`~/.local/bin/jig`) is a short script that runs
+a minimal launcher copy under `<jig home>/harness/launcher` (the files
+`launcher-copy.ts` embeds), which verifies and starts the installed program.
+`jig install` and `jig upgrade` refresh, together, the gc job's program, that
+command's launcher copy and the Codex hook; a foreign file at the command's
+path is never overwritten, and a trial home leaves the command and hook alone.
+`jig` with no arguments prints its identity; `jig help`, `jig <command> --help`
+and `jig completion <shell>` exit 0, and an unknown command or option exits 2.
+Collection's
 code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.
 
@@ -284,8 +294,8 @@ hands the worktree over. This is the rule for that dispatcher:
 - **Name the directories when you install the harness.** Pass
   `--dependencies node_modules` to `jig install`, once for each name (`.venv`
   and others). A name is a plain directory name, never a path, `.`, `..` or
-  `.git`. Without the option no directory is accepted, and each install states
-  it anew.
+  `.git`. Without the option no directory is accepted. Each `jig install`
+  states it anew, and `jig upgrade` keeps the recorded names.
 - **Git must ignore the directory.** The `.gitignore` files of the checked-out
   commit or the repository's `info/exclude` ignore it. The harness reads the
   `.gitignore` files from the commit, not from the disk. It does not read the

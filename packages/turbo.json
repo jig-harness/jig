@@ -29,6 +29,7 @@
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
+    "plugin/runtime/**",
     "plugin/shared/**",
     "plugin/skills/drive-pr/scripts/**"
   ],

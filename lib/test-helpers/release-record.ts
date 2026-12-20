@@ -107,18 +107,6 @@ export function writeManifest(copy: string, version = "1.0.0"): void {
   );
 }
 
-/** Sets the version the manifest of the copy at `copy` names, as the release of that version would. */
-export function setManifestVersion(copy: string, version: string): void {
-  const manifest = join(copy, ".claude-plugin", "plugin.json");
-  writeFileSync(
-    manifest,
-    JSON.stringify({
-      ...JSON.parse(readFileSync(manifest, "utf8")),
-      version,
-    }),
-  );
-}
-
 /**
  * A fake Claude Code that names the copy `install` evaluates to (a JavaScript
  * expression, which may read files) as the installed plugin, and the clone at
@@ -138,9 +126,4 @@ else
   console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${options.install} }]));
 `,
   );
-}
-
-/** A second clone of the marketplace at `from`, with the same history and no files checked out: all the launcher reads. */
-export function copyClone(from: string, to: string): void {
-  git(from, ["clone", "--quiet", "--no-checkout", "--local", from, to]);
 }
