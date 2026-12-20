@@ -57,6 +57,7 @@ function rowCard(
   selected: string | undefined,
   committed: boolean,
 ): HTMLLIElement {
+  const listed = state.view?.listed !== undefined;
   const title = recordTitle(row, relayHref(section, row.workId));
   if (selected === row.workId) title.setAttribute("aria-current", "true");
   const identity = h(
@@ -68,13 +69,14 @@ function rowCard(
   const host = h(
     "div",
     "row-host",
-    displayHost(row, hosts),
+    // Most listed work has no host yet, which is nothing to point out.
+    listed && row.hostId == null ? undefined : displayHost(row, hosts),
     h("div", "muted", timestamp(row.updatedAtMs)),
   );
   const facts = h(
     "div",
     "row-facts",
-    statusBadges(row, state.now),
+    statusBadges(row, state.now, listed),
     approvalSummary(row, state, committed),
     pullFacts(row),
   );
@@ -91,7 +93,8 @@ function rowCard(
     epic.dataset.focus = `epic-${row.workId}`;
     main.append(epic);
   }
-  if (section === "work" && committed && isDispatchable(row))
+  // The plain list does not say what a dispatch must check first.
+  if (section === "work" && committed && !listed && isDispatchable(row))
     main.append(dispatchControl(row, state));
   return h(
     "li",
@@ -110,6 +113,7 @@ export class WorkList {
   readonly #next = button("Next");
   readonly #pages = new KeysetPages();
   readonly #facets: ReturnType<typeof makeFacets>;
+  readonly #navigation: HTMLElement;
   readonly #viewer: LiveViewer;
   readonly #section: "work" | "merge";
   readonly #onDefault: (id: string | undefined) => void;
@@ -143,20 +147,20 @@ export class WorkList {
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
-    const navigation = h(
+    this.#navigation = h(
       "nav",
       "pagination",
       this.#back,
       this.#summary,
       this.#next,
     );
-    navigation.setAttribute("aria-label", "Work pages");
+    this.#navigation.setAttribute("aria-label", "Work pages");
     this.root = h(
       "section",
       "list-column",
       this.#facets.form,
       this.#list,
-      navigation,
+      this.#navigation,
     );
     this.#back.addEventListener("click", () => {
       this.#pages.back();
@@ -197,10 +201,20 @@ export class WorkList {
     this.#signal = undefined;
   }
 
+  /** A Hub without feeds has one page and no filters: the rows already here. */
+  get #listed(): boolean {
+    return this.#state.view?.listed !== undefined;
+  }
+
   #request(preserve = false): void {
     this.dispose();
     if (this.#state.phase !== "live") return;
     this.#needsRefresh = false;
+    if (this.#listed) {
+      this.#page = undefined;
+      this.#render();
+      return;
+    }
     const controller = new AbortController();
     this.#signal = controller;
     this.#message = undefined;
@@ -325,6 +339,7 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
+    if (this.#listed) return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
         ? "No ready or checking pull requests match."
@@ -379,6 +394,8 @@ export class WorkList {
     const state = this.#state;
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
+    this.#facets.form.hidden = this.#listed;
+    this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, live);
     const rows = this.#listedRows();
     if (this.#section === "merge") {

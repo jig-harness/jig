@@ -877,3 +877,54 @@ test("a first snapshot loads every page of a large hub", async () => {
     viewer.dispose();
   }
 });
+
+test("a Hub without feeds shows its plain list until the feeds are there", async () => {
+  let serves = false;
+  let items = [{ ...ready, title: "First title" }];
+  const asked: string[] = [];
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      asked.push(message.kind);
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "work.list") {
+        expect(message.payload).toEqual({ limit: 50 });
+        return respond(message, "work.list", {
+          ...scope,
+          items,
+          page: { ...snapshot.page, totalEstimate: 70 },
+        });
+      }
+      if (!serves)
+        return respond(
+          message,
+          "error",
+          { code: "not-found", message: "Not found.", retryMs: null },
+          404,
+        );
+      return message.kind === "viewer.snapshot"
+        ? respond(message, "viewer.snapshot", snapshot)
+        : message.kind === "viewer.changes" && message.payload.waitMs
+          ? pending(signal)
+          : respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  viewer.setActive(true);
+  const listed = await until(viewer, (state) => state.phase === "live");
+  expect(listed.view?.listed).toBe(70);
+  expect(listed.problem).toBeUndefined();
+  expect([...(listed.view?.rows.values() ?? [])]).toEqual(items);
+  expect(asked).toEqual(["viewer.hello", "viewer.snapshot", "work.list"]);
+
+  // The page that comes back asks again, and then follows the feed.
+  viewer.setActive(false);
+  items = [];
+  serves = true;
+  viewer.setActive(true);
+  const followed = await until(
+    viewer,
+    (state) => state.phase === "live" && state.view?.listed === undefined,
+  );
+  expect(followed.view?.rows.get(ready.workId)?.title).toBe(ready.title);
+  viewer.dispose();
+});

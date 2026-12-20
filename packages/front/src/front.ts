@@ -1,0 +1,144 @@
+// Scope: the trusted front for one person's private network. Tailscale Serve
+// names the person, this program proves itself to the Hub, and the browser can
+// do neither for itself. Only what is listed here passes in either direction.
+import {
+  createServer,
+  type IncomingMessage,
+  request,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+
+export interface FrontOptions {
+  /** The Hub's `feed` listener. */
+  readonly hubUrl: string;
+  /** The address people open, which is also the Hub's `dashboardOrigin`. */
+  readonly dashboardOrigin: string;
+  readonly secret: string;
+}
+
+/** Tailscale Serve removes this header from what a client sends and sets it
+ * for a person of the tailnet. A tagged device or Funnel visitor has none. */
+const PERSON = "tailscale-user-login";
+/** The address the person opened. Serve sets this one too, and gives a Unix
+ * socket `Host: localhost`. */
+const OPENED = "x-forwarded-host";
+
+/** What a browser may tell the Hub. Both of the front's own headers, any
+ * credential and every forwarding header stay behind. */
+const PASSED = [
+  "accept",
+  "content-length",
+  "content-type",
+  "origin",
+  "traceparent",
+  "x-jig-csrf",
+  "x-jig-instance-id",
+];
+const SINGLE = new Set([...PASSED, OPENED, PERSON]);
+const PAGE = new Set(["/", "/relay.html", "/relay.js", "/styles.css"]);
+/** They describe one connection, and the front has its own with the browser. */
+const CONNECTION = new Set(["connection", "keep-alive", "transfer-encoding"]);
+
+type Headers = Record<string, string>;
+
+/** The headers the front reads, or undefined when one of them came twice. */
+function readOnce(rawHeaders: readonly string[]): Headers | undefined {
+  const headers: Headers = {};
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    const name = rawHeaders[i]?.toLowerCase() ?? "";
+    if (!SINGLE.has(name)) continue;
+    if (headers[name] !== undefined) return undefined;
+    headers[name] = rawHeaders[i + 1] ?? "";
+  }
+  return headers;
+}
+
+/** The path to ask the Hub for: the page or a viewer call. The Hub's readiness
+ * probe and its token endpoint for agents trust the loopback address, so they
+ * are not passed on, and neither is a path that could mean another one. */
+function served(method = "", url = ""): string | undefined {
+  const [path = ""] = url.split("?");
+  const known =
+    method === "GET"
+      ? PAGE.has(path)
+      : method === "POST" && /^\/feed(?:\/[\w-]+)+$/.test(path);
+  return known ? path : undefined;
+}
+
+function answer(reply: ServerResponse, status: number, text: string): void {
+  if (reply.headersSent) {
+    reply.destroy();
+    return;
+  }
+  reply.writeHead(status, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  reply.end(`${text}\n`);
+}
+
+function passOn(
+  options: FrontOptions,
+  incoming: IncomingMessage,
+  reply: ServerResponse,
+  path: string,
+  headers: Headers,
+  person: string,
+): void {
+  const outgoing = request(
+    options.hubUrl,
+    {
+      path,
+      method: incoming.method ?? "GET",
+      headers: {
+        ...Object.fromEntries(
+          PASSED.flatMap((name) =>
+            headers[name] === undefined ? [] : [[name, headers[name]]],
+          ),
+        ),
+        host: new URL(options.dashboardOrigin).host,
+        "x-jig-front-secret": options.secret,
+        "x-jig-viewer": person,
+      },
+    },
+    (answered) => {
+      reply.writeHead(
+        answered.statusCode ?? 502,
+        Object.fromEntries(
+          Object.entries(answered.headers).filter(
+            ([name]) => !CONNECTION.has(name),
+          ),
+        ),
+      );
+      answered.on("error", () => reply.destroy());
+      answered.pipe(reply);
+    },
+  );
+  outgoing.on("error", () => answer(reply, 502, "The Hub does not answer."));
+  // A page that went away must not leave its long poll waiting in the Hub.
+  reply.on("close", () => outgoing.destroy());
+  incoming.pipe(outgoing);
+}
+
+export function createFront(options: FrontOptions): Server {
+  const { host } = new URL(options.dashboardOrigin);
+  return createServer((incoming, reply) => {
+    const headers = readOnce(incoming.rawHeaders);
+    if (!headers) return answer(reply, 400, "A header came twice.");
+    // Another name that resolves to this machine would be another site.
+    if (headers[OPENED]?.toLowerCase() !== host)
+      return answer(reply, 421, "This front serves another address.");
+    const person = headers[PERSON];
+    if (!person)
+      return answer(
+        reply,
+        403,
+        "Open this address from a device you signed in to your tailnet.",
+      );
+    const path = served(incoming.method, incoming.url);
+    if (!path) return answer(reply, 404, "Not found.");
+    return passOn(options, incoming, reply, path, headers, person);
+  });
+}
