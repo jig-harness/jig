@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
+  addedPartitionKind,
   digestBytes,
   entryDigest,
   failure,
@@ -16,6 +17,7 @@ import {
   changed,
   contention,
   type Decision,
+  HubStorageError,
   type ListenerStorageConfig,
   type Mutate,
   type Queries,
@@ -40,6 +42,7 @@ import {
   checkpoint,
   diagnose,
   encodeDecision,
+  insertPartition,
   type HubRecoveryOptions,
   readPosition,
   recoverDatabase,
@@ -257,10 +260,31 @@ function coordinatorWriter(
     });
   }
 
+  /** The independent log creates the partition first. If this process stops
+   * before its own commit, the next recovery copies the partition. */
+  function addPartition(partition: string): Promise<Decision> {
+    return write(async (_position, beginDurableWrite) => {
+      if (!addedPartitionKind(partition))
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a Hub host, repository or tracker partition",
+        );
+      if (readHead(db, partition)) return unchanged;
+      beginDurableWrite();
+      const added = await options.log.addPartition(fence, partition);
+      if (!added.ok) return pause(added.code);
+      if (disposed) return pause();
+      insertPartition(db, partition);
+      sqlite.run("COMMIT");
+      return changed;
+    });
+  }
+
   return {
     mutate,
     sign,
     purge,
+    addPartition,
     serving: () => !paused && !disposed,
     [Symbol.dispose]() {
       if (disposed) return;
@@ -311,6 +335,7 @@ export async function recoverHubStorage(
   );
   return success(
     Object.assign(intake, decisions, effects, {
+      addPartition: writer.addPartition,
       partitionHead: (partition: string) => readHead(read, partition),
       fence,
       sign: writer.sign,

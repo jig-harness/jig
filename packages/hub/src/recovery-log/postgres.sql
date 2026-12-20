@@ -182,6 +182,32 @@ BEGIN
 END
 $$;
 
+-- The writer role creates heads only through this routine. The partitions that
+-- exist from provisioning belong to the database owner.
+CREATE FUNCTION public.recovery_add_partition(
+  for_instance text, fence_token bigint, epoch bigint, partition_key text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF partition_key IS NULL OR partition_key !~ '^(host|repo|tracker):.' THEN
+    RETURN 'invalid-input';
+  END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  INSERT INTO public.anchor_head (instance_id, p, seq, digest)
+    VALUES (for_instance, partition_key, 0, 'sha256:' || encode(sha256(''::bytea), 'hex'))
+    ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN RETURN 'duplicate-operation'; END IF;
+  RETURN 'ok';
+END
+$$;
+
 CREATE FUNCTION public.recovery_advance_fence(
   for_instance text, fence_token bigint, epoch bigint, restoring boolean
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
@@ -212,6 +238,7 @@ REVOKE ALL ON FUNCTION public.recovery_append(text, text, bigint, bigint, bigint
 REVOKE ALL ON FUNCTION public.recovery_hold_fence(text, bigint, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_purge_evidence(text, bigint, bigint, text, bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_add_partition(text, bigint, bigint, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
 
 COMMIT;
