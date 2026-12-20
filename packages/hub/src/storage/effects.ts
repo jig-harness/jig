@@ -376,8 +376,8 @@ const opensPullRequest = (target: EffectTarget) =>
 
 /** One attempt launches once and opens one pull request, whatever their
  * content, and never repeats the very effect it already made. One still under
- * way counts, whichever targets it holds. An effect known not to have happened
- * may be asked for again. */
+ * way counts, whichever targets it holds. A runtime fence proves the worker
+ * can no longer run, so a later launch needs a new attempt. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const single =
@@ -389,7 +389,8 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND status NOT IN ('abandoned','definite-refusal','confirmed-absent')
+      AND status NOT IN ('abandoned','definite-refusal')
+      AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
       AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
   );
 }

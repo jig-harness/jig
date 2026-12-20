@@ -295,6 +295,17 @@ test("a fence settles only the launch whose runtime handle it names", async () =
   expect(
     await hub.settleEffect(keyed(consume, "f1"), fence(consume.invocationId)),
   ).toEqual({ ...accepted, state: "confirmed-absent" });
+  expect(
+    await reserve(hub, consume, {
+      effectKind: "launch",
+      target: {
+        workflow: "pickup",
+        model: "other",
+        workspaceDigest: push.patchDigest,
+        bindingAuthorityGeneration: 1,
+      },
+    }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
 });
 
 test("an attempt has one launch under way, whichever targets it holds", async () => {

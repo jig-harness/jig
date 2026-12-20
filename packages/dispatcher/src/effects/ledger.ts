@@ -450,7 +450,11 @@ export function effectLedger(options: LedgerOptions) {
     if (!last) return undefined;
     const closed = last.reported ? last : await close(last);
     const result = outcome(closed);
-    if (result.state === "running" || result.state === "applied")
+    if (
+      result.state === "running" ||
+      result.state === "applied" ||
+      result.state === "absent"
+    )
       return closed.request.effectDigest === digest
         ? result
         : { state: "not-started", code: "effect-forbidden", reported: true };

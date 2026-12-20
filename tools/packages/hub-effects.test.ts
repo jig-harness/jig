@@ -188,18 +188,19 @@ for (const own of [true, false])
         },
       }),
     });
-    const failed = await ledger.perform(on.lease, launch, () =>
-      Promise.reject(new Error("no answer from the worker")),
-    );
+    const tryLaunch = async () => {
+      on.destination.send("launch");
+      throw new Error("no answer from the worker");
+    };
+    const failed = await ledger.perform(on.lease, launch, tryLaunch);
     expect(failed).toMatchObject({
       state: own ? "absent" : "uncertain",
       reported: true,
     });
-    expect(
-      await ledger.perform(on.lease, launch, async () => ({
-        applied: launched,
-      })),
-    ).toMatchObject({ state: own ? "running" : "uncertain" });
+    expect(await ledger.perform(on.lease, launch, tryLaunch)).toMatchObject({
+      state: own ? "absent" : "uncertain",
+    });
+    expect(on.destination.sent()).toEqual(["launch"]);
   });
 
 test("an effect that keeps failing waits for a person, also after a restart", async () => {
