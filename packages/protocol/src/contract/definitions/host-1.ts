@@ -574,6 +574,24 @@ export const hostPart1 = {
     },
     { additionalProperties: false },
   ),
+  workPublicationApprovedEvent: Type.Object(
+    {
+      kind: Type.Literal("work.publication.approved"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      payload: Type.Object(
+        {
+          workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+          approvalId: Type.String({ pattern: "^[a-f0-9]{24}$" }),
+          digest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+          expiresAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
   workStoppedEvent: Type.Object(
     {
       kind: Type.Literal("work.stopped"),
@@ -663,6 +681,7 @@ export const hostPart1 = {
     Type.Ref("#/$defs/workOfferedEvent"),
     Type.Ref("#/$defs/dutyOfferedEvent"),
     Type.Ref("#/$defs/workStoppedEvent"),
+    Type.Ref("#/$defs/workPublicationApprovedEvent"),
     Type.Ref("#/$defs/grantChangedEvent"),
     Type.Ref("#/$defs/repoDefaultBranchMovedEvent"),
     Type.Ref("#/$defs/hostConfigUpdatedEvent"),
@@ -675,6 +694,7 @@ export const hostPart1 = {
       payload: Type.Object(
         {
           cursor: Type.Ref("common.schema.json#/$defs/nullableCursorToken"),
+          publicationEvents: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
           ),

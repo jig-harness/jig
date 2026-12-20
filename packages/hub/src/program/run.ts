@@ -8,10 +8,11 @@ import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
+import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
-import { isProvisioned, provision } from "../storage/program.ts";
+import { isProvisioned } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
@@ -24,10 +25,12 @@ import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
 import { reserveListeners } from "./ports.ts";
+import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { publicationActions } from "../viewer/publication-actions.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -129,8 +132,7 @@ async function serve(
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
-    config.recoveryUrl,
-    config.readOperatorUrl,
+    config.recovery,
     storage,
     clock,
     logger,
@@ -171,6 +173,7 @@ async function serve(
     sources: intake,
     onDefect,
   });
+  const issueSource = intake?.issues;
   const identityOptions = {
     hub: authority,
     // A restore moved the generation past the one in the configuration.
@@ -184,7 +187,9 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
+    githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
   };
   const identity = await createHubIdentity(identityOptions);
@@ -196,7 +201,16 @@ async function serve(
     now: clock.wallMs,
   };
   const feed = feedReads(views);
-  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+  const viewReads = {
+    ...workReadHandlers(views),
+    ...feed.handlers,
+    ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+  };
   using stop = termination(config.shutdownMs);
   let webhookRefusals = 0;
   const result = await startHub({
@@ -270,7 +284,7 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
-        source: intake?.issues,
+        source: issueSource,
       }),
     },
     () =>
@@ -287,7 +301,7 @@ async function serve(
     storage: authority,
     clock,
     random: randomBytes,
-    source: intake?.issues,
+    source: issueSource,
     inTurn,
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
@@ -329,10 +343,9 @@ export async function run(command: "start" | "provision", args: string[]) {
     const [file] = args;
     if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
     if (command === "provision") {
-      const { storage } = checked("invalid-configuration", () =>
-        readConfig(file, "provision"),
+      await provisionHub(
+        checked("invalid-configuration", () => readConfig(file, "provision")),
       );
-      checked("storage-unavailable", () => provision(storage));
       return;
     }
     const config = checked("invalid-configuration", () =>
@@ -384,7 +397,9 @@ export async function run(command: "start" | "provision", args: string[]) {
           fault: "identifier",
           detail: "identifier",
         },
-        "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
+        "hub.recovery": {
+          kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
+        },
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
