@@ -283,7 +283,7 @@ test("Merge offers only its selectable readiness lanes", () => {
         "Merge readiness",
     );
     expect([...(options?.options ?? [])].map((option) => option.value)).toEqual(
-      ["ready", "checking"],
+      ["ready", "checking", "blocked"],
     );
   } finally {
     merge.dispose();

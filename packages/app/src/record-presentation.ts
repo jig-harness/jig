@@ -127,7 +127,7 @@ export function reasonText(reason: string): HTMLElement {
 
 const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
   ready: "Ready to merge",
-  blocked: "Merge blocked",
+  blocked: "Waiting",
   checking: "Checking",
 };
 
@@ -150,9 +150,20 @@ export function statusBadges(
     own && h("span", `tag ${style ?? ""}`.trimEnd(), text),
     row.workflowState && h("span", "tag", words(row.workflowState)),
     row.driveState && h("span", "tag execution", words(row.driveState)),
-    merge && h("span", `tag ${merge}`, mergeLabels[merge]),
+    merge &&
+      h(
+        "span",
+        `tag ${merge}`,
+        merge === "blocked" && row.blockerKinds?.includes("hold")
+          ? "On hold"
+          : mergeLabels[merge],
+      ),
   );
-  const said = own ? names : undefined;
+  const said = own
+    ? names
+    : merge === "blocked" && row.blockerKinds?.includes("hold")
+      ? "hold"
+      : undefined;
   const blockers = row.blockerKinds?.filter((kind) => kind !== said) ?? [];
   tags.append(...blockers.map((kind) => h("span", "tag blocked", words(kind))));
   return tags;
