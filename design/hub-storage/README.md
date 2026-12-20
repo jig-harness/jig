@@ -98,6 +98,7 @@ table leaves out.
 | `enrollment` | Host, in the directory partition | The host's enrollment generation | The `hostId`, `credentialHash`, `keyFingerprint`, `boot`, `scope` and `grantRevision` | `OP-ID-05`, `OP-ID-06`, `OP-ID-07` | `OP-ID-08`, `OP-ID-09` |
 | `revocation` | Join ID or host, in the directory partition | The enrollment generation or token identity | The `reason`, `revokedAtMs`, `priorStatus` and `propagation` obligations | `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
+| `chat-link` | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
 

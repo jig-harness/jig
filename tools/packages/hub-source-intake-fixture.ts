@@ -149,7 +149,7 @@ export async function withIntake(
         local: EMPTY_RECOVERY_CHECKPOINT,
         anchor: EMPTY_RECOVERY_CHECKPOINT,
         recoveryEpoch: RECOVERY_EPOCH,
-        quarantineActive: false,
+        quarantineEndsAtMs: null,
       },
     },
     signingKey: hubKey.privateKey,
