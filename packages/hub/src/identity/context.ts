@@ -34,6 +34,8 @@ export interface HubIdentityOptions {
   readonly forge?: ForgeReader;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
+  /** The configured GitHub label that requests evaluation of an open issue. */
+  readonly githubPickupLabel?: string | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
