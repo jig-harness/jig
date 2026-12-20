@@ -104,6 +104,15 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
   );
   expect(models?.env?.JIG_REQUIRE_APALACHE).toBe("1");
   expect(models?.run).toContain("JAVA_HOME_21_X64");
+  // No other job compares a fresh Quint run with Lean and the recordings.
+  const modelCommands = (models?.run ?? "").split("\n").map((l) => l.trim());
+  for (const generator of [
+    "generate-hub-storage-traces",
+    "generate-hub-replay",
+  ])
+    expect(modelCommands).toContain(
+      `bun tools/formal/${generator}.ts --verify`,
+    );
   const tests = steps.find((step) =>
     step.run?.includes("bun run test --parallel=2 tools/formal/hub-models/run"),
   );

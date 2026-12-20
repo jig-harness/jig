@@ -97,27 +97,49 @@ export interface ResolveOptions {
   env?: Record<string, string | undefined>;
   /** How long each adapter call may take, in milliseconds; 30 seconds by default. */
   deadlineMs?: number;
+  /**
+   * What ends a call at its deadline: by default a timer of `ms`. A test hands
+   * in its own, to end the calls that hang without racing the real work.
+   */
+  expire?: Expiry;
 }
+
+/** A pending end: `promise` settles when the deadline passes; `cancel` drops it. */
+export type Expiry = (ms: number) => {
+  promise: Promise<void>;
+  cancel: () => void;
+};
+
+interface Deadline {
+  ms: number;
+  expire: Expiry;
+}
+
+const timerExpiry: Expiry = (ms) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return { promise, cancel: () => clearTimeout(timer) };
+};
 
 const DEADLINE_MS = 30_000;
 
 /** `run`'s answer, or a rejection once `ms` pass, its signal aborted. */
 async function withDeadline<T>(
-  ms: number,
+  { ms, expire }: Deadline,
   run: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(`no answer within ${ms / 1000} seconds`));
-    }, ms);
+  const pending = expire(ms);
+  const expired = pending.promise.then((): never => {
+    controller.abort();
+    throw new Error(`no answer within ${ms / 1000} seconds`);
   });
   try {
     return await Promise.race([run(controller.signal), expired]);
   } finally {
-    clearTimeout(timer);
+    pending.cancel();
   }
 }
 
@@ -140,7 +162,7 @@ async function enabledAdapters(
   registry: readonly SpecAdapter[],
   config: SpecsConfig,
   root: string,
-  deadlineMs: number,
+  deadline: Deadline,
 ): Promise<{ adapters: SpecAdapter[]; unresolved: string[] }> {
   const chosen =
     config.adapters === null
@@ -153,7 +175,7 @@ async function enabledAdapters(
         );
   const answers = await Promise.all(
     chosen.map((a) =>
-      withDeadline(deadlineMs, (signal) => a.detect(root, signal)).then(
+      withDeadline(deadline, (signal) => a.detect(root, signal)).then(
         (present) => ({ present, failure: null }),
         (err: unknown) => ({
           present: false,
@@ -200,7 +222,7 @@ async function findReferences(
   root: string,
   adapters: readonly SpecAdapter[],
   config: SpecsConfig,
-  deadlineMs: number,
+  deadline: Deadline,
 ): Promise<{ found: Found[]; unresolved: string[] }> {
   const found = new Map<string, Found>();
   const unresolved: string[] = [];
@@ -243,7 +265,7 @@ async function findReferences(
   for (const candidate of new Set(candidates)) {
     let checked: Checked;
     try {
-      checked = await withDeadline(deadlineMs, (signal) =>
+      checked = await withDeadline(deadline, (signal) =>
         checkReference(candidate, root, adapters, signal),
       );
     } catch (err) {
@@ -349,21 +371,24 @@ export async function resolveSpec(
       registry.map((a) => a.name),
       options.env,
     );
-  const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
-  const enabled = await enabledAdapters(registry, config, root, deadlineMs);
+  const deadline: Deadline = {
+    ms: options.deadlineMs ?? DEADLINE_MS,
+    expire: options.expire ?? timerExpiry,
+  };
+  const enabled = await enabledAdapters(registry, config, root, deadline);
   const { found, unresolved } = await findReferences(
     issueBody(issue),
     root,
     enabled.adapters,
     config,
-    deadlineMs,
+    deadline,
   );
   unresolved.unshift(...enabled.unresolved);
   const read: { source: SpecSource; lists: AdapterRead }[] = [];
   for (const f of found) {
     let lists: AdapterRead;
     try {
-      lists = await withDeadline(deadlineMs, (signal) =>
+      lists = await withDeadline(deadline, (signal) =>
         f.adapter.read(f.reference, signal),
       );
     } catch (err) {

@@ -65,8 +65,14 @@ export const MAX_SHARDS = 4;
  */
 export const FULL_SHARDS = 8;
 
-/** About how many test files one CI leg takes before another leg pays off. */
-export const FILES_PER_SHARD = 80;
+/**
+ * About how many test files one CI leg takes before another leg pays off. A
+ * leg runs four files at once on a four-core runner, and a narrowed run's
+ * files are whole directories, so one leg of 54 files held the build, freeze,
+ * isolation and benchmark suites side by side, and each took two to four times
+ * as long as in a whole-suite leg: timing limits then failed at random.
+ */
+export const FILES_PER_SHARD = 30;
 
 /**
  * At most this many reached test files in a `validation.narrowReach` separate

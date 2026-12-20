@@ -13,7 +13,10 @@ with no runtime replay of their own. The hosted-hub admission model emits
 typed examples that Bun checks by rebuilding the authority facts and
 reservations from the recorded events, comparing each decision and state
 summary with the transition they imply and checking the same safety rules,
-until the hub has an implementation to replay them against. Working rules
+and the joined replay gate runs the same cases through the test-only contract
+subject and the real SQLite storage (see
+[Replaying the same cases through every layer](#replaying-the-same-cases-through-every-layer)).
+Working rules
 for sessions editing this tree live in [AGENTS.md](AGENTS.md).
 
 ## Why these models live here
@@ -176,6 +179,86 @@ pins Quint and Apalache and keeps their output in a temporary directory.
 ```sh
 bash tools/formal/check-quint.sh
 ```
+
+## Replaying the same cases through every layer
+
+No Hub request handler exists yet, so the recorded cases cannot be replayed
+through one. The joined gate replays them through what does exist: the
+test-only contract subject (the independent contract cases' stand-in on the
+test-only route skeleton) and the real SQLite storage, recovered over a
+controlled clock with a controlled in-memory host and network peer.
+
+```sh
+bun tools/formal/check-hub-replay.ts            # the gate
+bun tools/formal/check-hub-replay.ts --json     # the same report as JSON
+bun tools/formal/check-hub-replay.ts --case uncertain_bare_read --subject storage --fault bareReadSettles
+bun tools/formal/check-hub-replay.ts --write    # regenerate formal/hub/replay-archive.json
+bun tools/formal/generate-hub-replay.ts --check   # the recorded Quint answers match the tree; needs no Quint
+bun tools/formal/generate-hub-replay.ts --verify  # run Quint again and compare it with Lean and the recording
+bun tools/formal/generate-hub-replay.ts --write   # regenerate the recording
+```
+
+Lean decides every case. The Quint model in
+[quint/replay/](quint/replay/hubAdmission.qnt) decides them again. It restates
+the Lean model's transition, so agreement catches a slip in transcribing or
+evaluating a rule, not a rule both models state wrongly.
+
+After a case changes, regenerate in this order, because each file is checked
+against the one before it:
+
+1. the vectors: `bun tools/formal/check-formal.ts --write`;
+2. the Quint recording: `bun tools/formal/generate-hub-replay.ts --write`;
+3. the archive: `bun tools/formal/check-hub-replay.ts --write`.
+
+At every step the gate compares four facets with the model: the decision, the
+state the Hub serves, the records that survive a crash (read through a separate
+connection) and the effects of that step (the entries appended to the recovery
+log, counted in the log itself, and receipts, handoffs and launches). A layer that cannot
+observe a facet for an operation, or a single field inside one, declares it. The
+report prints each declaration, and an undeclared gap fails the gate. It also
+prints the fields of the model's state that no layer is compared on, each with
+the reason or the issue that will build it. The report also prints each refusal code a layer words differently from the model (an
+alias) and each record it keeps another way (a projection). Operations a layer
+has no route for are seeded from the model's earlier state, driven by the
+harness, or owed by the issue that builds them; a case that reaches an owed
+operation is reported as partial, with the issue.
+
+Where storage must refuse a step the model accepts, the gate declares a
+boundary. It requires storage's exact refusal, no effect and unchanged records
+at that step, and stops the case there:
+
+| Boundary | The model | Storage |
+|---|---|---|
+| Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
+| Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
+
+The second boundary records a disagreement that is still open. Only a host can
+escalate, and an administrator resolves only an escalated effect, so an effect
+whose host never gets a new grant keeps its target for good. The protocol
+catalog does not list `grant-stale` as an answer to either, so the work
+that builds reconciliation
+([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
+model or storage changes. Until then the gate pins what storage does now.
+
+Each fault seeded in the model must be caught two ways: by the model (the Lean
+control differs from its safe case) and by the real storage with the matching
+guard broken in a temporary build. Breaking a guard can take two source edits
+where a second check would refuse the step too. The stand-in's own two faults
+must be caught one way, by the contract replay. A run catches a fault only when
+its first difference is at the expected step and the answer there is the one the
+fault produces, so a storage broken in another way, or a build that crashes or
+times out, is not a catch.
+
+[hub/replay-archive.json](hub/replay-archive.json) records how far each layer
+replays each case and where it stops, and the failing trace of each fault beside
+the passing replay of the same case. The gate recomputes it, so coverage that
+shrinks shows in the diff.
+
+A pass means test readiness only: it says nothing about a Hub handler. The
+contract subject is a stand-in, so a pass is no evidence for the real claim and
+consume handlers. [#3559](https://github.com/jig-harness/jig/issues/3559) builds
+the first and [#3560](https://github.com/jig-harness/jig/issues/3560) the second.
+
 ## Checking the hosted Hub's protocol rules in Quint
 
 A hosted [hub](../design/hosted-hub.md) must keep a few ordering rules

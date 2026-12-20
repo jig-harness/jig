@@ -1,3 +1,4 @@
+import type { Server as NetServer } from "node:net";
 import type { KeyObject } from "node:crypto";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
@@ -213,6 +214,9 @@ export interface HubOptions {
   };
   /** Verified browser files keyed by absolute URL path. Enables local readiness. */
   readonly relay?: ReadonlyMap<string, Uint8Array>;
+  /** Sockets already listening on each address. The Hub takes them over
+   * instead of binding, and closes them when it stops. */
+  readonly reservations?: Readonly<Partial<Record<HubListener, NetServer>>>;
   readonly authMode?: HubAuthMode;
   readonly dashboardOrigin?: string;
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
@@ -221,7 +225,12 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
-    "fence" | "quarantine" | "sign" | "signAdmission" | "signReservation"
+    | "fence"
+    | "quarantine"
+    | "ready"
+    | "sign"
+    | "signAdmission"
+    | "signReservation"
   >;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
