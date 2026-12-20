@@ -82,7 +82,7 @@ function claimable(tx: Queries, offer: PendingOffer, nowMs: number): boolean {
   return (
     hostGrantMatches(tx, "work", host) &&
     decodeOffer(offer.payload).inputs.every((input) =>
-      offerEvidenceMatches(tx, input),
+      offerEvidenceMatches(tx, input, true),
     )
   );
 }
@@ -190,7 +190,7 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const targets = heldTargets(tx, terms);
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
-  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input)))
+  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
     return refuse("stale-evidence");
   const evaluation = nextEvaluation(tx, workId);
   const expiresAtMs = nowMs + terms.lifetimeMs;

@@ -387,6 +387,14 @@ function recordClaim(
   return attemptNo;
 }
 
+function announcedOffer(tx: Queries, offerId: string): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM stream_delta
+    WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${offerId}`,
+  );
+}
+
 function claim(
   tx: Queries,
   input: WorkClaim,
@@ -399,7 +407,12 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  if (!body.inputs.every((position) => offerEvidenceMatches(tx, position)))
+  const feedOffer = announcedOffer(tx, input.offerId);
+  if (
+    !body.inputs.every((position) =>
+      offerEvidenceMatches(tx, position, feedOffer),
+    )
+  )
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (

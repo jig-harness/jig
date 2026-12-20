@@ -48,6 +48,7 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
@@ -377,10 +378,16 @@ export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }
 
-/** Whether an offer can rest on this evidence: it is the newest, and no read
- * has failed since. A failed read can hide a hold or a closed issue. */
-export const offerEvidenceMatches = (tx: Queries, input: SourcePosition) =>
-  startedEvidenceMatches(tx, input) && !latestGap(tx, input)?.open;
+/** A failed read can hide a hold or a closed issue. Feed offers can resume
+ * after a complete read confirms the same facts. Other offers require the
+ * source position they were recorded with. */
+export const offerEvidenceMatches = (
+  tx: Queries,
+  input: SourcePosition,
+  feedOffer = false,
+) =>
+  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
+  !latestGap(tx, input)?.open;
 
 function appendGap(
   tx: Queries,
