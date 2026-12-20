@@ -48,7 +48,10 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
 - [host-commands-absent.test.ts](host-commands-absent.test.ts) checks that
   the built artifact holds none of the host commands' files (`jig.ts`, the
   install, upgrade and doctor modules, the budget and collection code) and
-  that nothing it ships imports one: the standalone harness runs them.
+  that nothing it ships imports one: the standalone harness runs them. It
+  also reads the retired plugin-cache launcher's path from the
+  [protocol catalog](../../design/hub-protocol/catalog.md#explicit-cutover-retirements)
+  and checks that it is gone and that nothing shipped names it.
 
 - [channel.ts](channel.ts) moves the release channels: `status`, `check
   <version>` (the promotion rule, read-only), and `promote`, `rollback` and

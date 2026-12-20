@@ -1,8 +1,9 @@
 /**
  * The plugin artifact the channels install holds none of the host commands
  * (resource collection, the budget report, install, uninstall, upgrade, doctor
- * and the `jig` command's own entry point): the standalone harness runs them.
- * Nothing the artifact ships imports a file of theirs.
+ * and the `jig` command's own entry point) and no part of the retired
+ * plugin-cache launcher: the standalone harness runs them. Nothing the
+ * artifact ships imports a file of theirs, or names the launcher.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
@@ -24,6 +25,8 @@ const ABSENT = [
   "gc",
   "runtime/launcher.ts",
   "runtime/released-copy.ts",
+  "runtime/scheduler.ts",
+  "runtime/installed-job.ts",
   "runtime/verbs.ts",
   "runtime/verb-commands.ts",
   "runtime/doctor.ts",
@@ -39,22 +42,34 @@ const ABSENT = [
   "runtime/codex-hook.ts",
 ];
 
+const ROOT = resolve(import.meta.dir, "../..");
+
 let scratch: string;
 let plugin: string;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-absent-")));
-  writeWorkingArtifact(resolve(import.meta.dir, "../.."), join(scratch, "a"));
+  writeWorkingArtifact(ROOT, join(scratch, "a"));
   plugin = join(scratch, "a", "plugin");
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** Every TypeScript file below `directory`. */
-function sources(directory: string): string[] {
+/** Every file below `directory`. */
+function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) return sources(path);
-    return entry.name.endsWith(".ts") ? [path] : [];
+    return entry.isDirectory() ? files(path) : [path];
   });
+}
+
+/** The legacy path the protocol catalog's "Plugin-cache launcher" retirement row names. */
+function retiredLauncherPath(): string {
+  const row = readFileSync(join(ROOT, "design/hub-protocol/catalog.md"), "utf8")
+    .split("\n")
+    .find((line) => line.startsWith("| Plugin-cache launcher "));
+  const path = /`(plugin\/[^`]+\.ts)`/.exec(row ?? "")?.[1];
+  if (path === undefined)
+    throw new Error("the catalog has no Plugin-cache launcher row with a path");
+  return path;
 }
 
 test("the shipped artifact holds no host command or retired launcher", () => {
@@ -64,7 +79,7 @@ test("the shipped artifact holds no host command or retired launcher", () => {
 test("nothing the artifact ships imports a host command's file", () => {
   const gone = new Set(ABSENT.map((name) => join(plugin, name)));
   const found: string[] = [];
-  for (const file of sources(plugin)) {
+  for (const file of files(plugin).filter((path) => path.endsWith(".ts"))) {
     const imports = new Bun.Transpiler({ loader: "ts" })
       .scanImports(readFileSync(file, "utf8").replace(/^#!.*/, ""))
       .map((entry) => entry.path)
@@ -76,4 +91,15 @@ test("nothing the artifact ships imports a host command's file", () => {
     }
   }
   expect(found).toEqual([]);
+});
+
+test("the catalog's retired plugin-cache launcher is absent, and nothing shipped names it", () => {
+  const retired = retiredLauncherPath();
+  expect(existsSync(join(ROOT, retired))).toBe(false);
+  expect(existsSync(join(scratch, "a", retired))).toBe(false);
+  const name = retired.slice("plugin/".length);
+  const naming = files(plugin).filter((path) =>
+    readFileSync(path, "utf8").includes(name),
+  );
+  expect(naming.map((path) => relative(plugin, path))).toEqual([]);
 });
