@@ -723,6 +723,73 @@ describe("restart and recovery", () => {
       ),
     ).toBe("key-unregistered");
   });
+
+  test("expireProbeLease and recoverKey return store-unavailable when the store throws", async () => {
+    for (const fail of [
+      () => {
+        throw new Error("sqlite busy");
+      },
+      () => Promise.reject(new Error("sqlite locked")),
+    ]) {
+      const harness = createHarness();
+      const store: BreakerStore = {
+        ...harness.store,
+        transact: () => fail(),
+      };
+      const deps = { ...harness, store };
+      expect(code(await expireProbeLease(deps, TRACKER))).toBe(
+        "store-unavailable",
+      );
+      expect(code(await recoverKey(deps, TRACKER, 2))).toBe(
+        "store-unavailable",
+      );
+    }
+  });
+
+  test("expireProbeLease and recoverKey bound a never-answering store by deadline and cancellation", async () => {
+    const harness = createHarness();
+    const signals: (AbortSignal | undefined)[] = [];
+    const store: BreakerStore = {
+      ...harness.store,
+      transact(_key, _decide, signal) {
+        signals.push(signal);
+        return new Promise(() => undefined);
+      },
+    };
+    const deps = { ...harness, store };
+
+    const expiring = expireProbeLease(deps, TRACKER);
+    await harness.clock.advance(15_000);
+    expect(code(await expiring)).toBe("deadline-passed");
+    expect(signals[0]?.aborted).toBe(true);
+    expect(harness.clock.pendingSleeps()).toBe(0);
+
+    const recovering = recoverKey(
+      deps,
+      TRACKER,
+      2,
+      startDeadline(harness.clock, { allowancesMs: [2_000] }),
+    );
+    await harness.clock.advance(2_000);
+    expect(code(await recovering)).toBe("deadline-passed");
+    expect(signals[1]?.aborted).toBe(true);
+    expect(harness.clock.pendingSleeps()).toBe(0);
+
+    const controller = new AbortController();
+    const cancelled = expireProbeLease(
+      deps,
+      TRACKER,
+      startDeadline(harness.clock, {
+        allowancesMs: [10_000],
+        signal: controller.signal,
+      }),
+    );
+    await harness.clock.advance(0);
+    controller.abort();
+    expect(code(await cancelled)).toBe("cancelled");
+    expect(signals[2]?.aborted).toBe(true);
+    expect(harness.clock.pendingSleeps()).toBe(0);
+  });
 });
 
 describe("a probe decision at settlement", () => {

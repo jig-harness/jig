@@ -25,7 +25,7 @@ const SHAPES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, REDACTED],
   // A named credential assigned a value: password=..., csrf-token: ..., signing_key=...
   [
-    /\b(?:password|passwd|secret|token|api[_-]?key|signing[_-]?key|private[_-]?key|authorization|x-csrf-token|csrf[_-]?token|xsrf[_-]?token|session[_-]?(?:id|token)|client[_-]?secret)\b\s*[:=]\s*[^\s,;&"']+/gi,
+    /\b(?:password|passwd|passphrase|passcode|pass|pwd|pin|otp|totp|hotp|jwt|hmac|secret|token|api[_-]?key|access[_-]?key|client[_-]?key|signing[_-]?key|private[_-]?key|authorization|x-csrf-token|csrf[_-]?token|xsrf[_-]?token|session[_-]?(?:id|token)|client[_-]?secret)\b\s*[:=]\s*[^\s,;&"']+/gi,
     REDACTED,
   ],
   // Code-host, model-provider and chat tokens by their published prefixes.

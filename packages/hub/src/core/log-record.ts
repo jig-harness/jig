@@ -71,7 +71,27 @@ const FIELD_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
  * anywhere in the lowercased name, so `csrfValue` and `userPrompt` are dropped.
  */
 const DENIED_NAME =
-  /token|secret|password|passwd|cookie|csrf|xsrf|credential|auth|bearer|nonce|signature|apikey|signing|privatekey|prompt|diff|patch|comment|body|header|text|message|reason|cause|stack|path|url|cwd|env|argv|args|title|content|session|^(?:key|pw|sig)$/;
+  /token|secret|password|passwd|passphrase|passcode|cookie|csrf|xsrf|credential|auth|bearer|nonce|signature|apikey|accesskey|clientkey|encryptionkey|masterkey|sshkey|signing|privatekey|keychain|keystore|jwt|hmac|totp|hotp|prompt|diff|patch|comment|body|header|text|message|reason|cause|stack|path|url|cwd|env|argv|args|title|content|session|^key$/;
+
+/**
+ * Short secret names matched by camelCase word segment, so `userPass`, `userPin`,
+ * `otpCode` and `userPwd` are dropped while `passed`, `pinned` and `signal` stay.
+ */
+const DENIED_WORD = new Set(["pw", "pwd", "sig", "pass", "pin", "otp"]);
+
+function nameWords(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(" ")
+    .map((word) => word.replace(/\d+$/, ""));
+}
+
+function isDeniedFieldName(name: string): boolean {
+  if (DENIED_NAME.test(name.toLowerCase())) return true;
+  return nameWords(name).some((word) => DENIED_WORD.has(word));
+}
 
 function validId(
   value: string | undefined,
@@ -122,8 +142,7 @@ function projectField(
   spec: LogFieldSpec,
   value: unknown,
 ): LogField | undefined {
-  if (!FIELD_NAME.test(name) || DENIED_NAME.test(name.toLowerCase()))
-    return undefined;
+  if (!FIELD_NAME.test(name) || isDeniedFieldName(name)) return undefined;
   return allowedValue(spec, value);
 }
 

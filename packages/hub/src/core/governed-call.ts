@@ -937,30 +937,47 @@ async function settleOnBreaker(
   return ok({ sent, ...settled.value.value });
 }
 
+type SchedulerFailureCode =
+  | "key-unregistered"
+  | "cancelled"
+  | "deadline-passed"
+  | "store-unavailable";
+
 async function transactKey<Answer>(
   deps: GovernedDependencies,
   key: string,
+  deadline: Deadline | undefined,
   decide: (
     current: BreakerRecord,
     registration: KeyRegistration,
   ) => { next: BreakerRecord | null; answer: Answer },
-): Promise<Outcome<Answer, "key-unregistered" | "store-unavailable">> {
+): Promise<Outcome<Answer, SchedulerFailureCode>> {
   const registration = deps.registry.get(key);
   if (registration === undefined) return failed("key-unregistered");
-  const done = await deps.store.transact(key, (current) =>
-    decide(current, registration),
+  const bound =
+    deadline ??
+    startDeadline(deps.clock, { allowancesMs: [registration.probeLeaseMs] });
+  const done = await bounded(deps.clock, bound, (signal) =>
+    deps.store.transact(
+      key,
+      (current) => decide(current, registration),
+      signal,
+    ),
   );
-  return done.ok ? ok(done.value) : failed("store-unavailable");
+  if (done.kind === "cancelled" || done.kind === "deadline")
+    return failed(interrupted(done.kind, INTERRUPT));
+  if (done.kind === "threw" || !done.value.ok)
+    return failed("store-unavailable");
+  return ok(done.value.value);
 }
 
 /** Reopen a key whose probe permit ran out (the scheduler's check on a timed wake). */
 export async function expireProbeLease(
   deps: GovernedDependencies,
   key: string,
-): Promise<
-  Outcome<{ reopened: boolean }, "key-unregistered" | "store-unavailable">
-> {
-  return transactKey(deps, key, (current, registration) => {
+  deadline?: Deadline,
+): Promise<Outcome<{ reopened: boolean }, SchedulerFailureCode>> {
+  return transactKey(deps, key, deadline, (current, registration) => {
     const next = expireProbe(current, registration, momentOf(deps.clock));
     return { next, answer: { reopened: next !== null } };
   });
@@ -971,10 +988,9 @@ export async function recoverKey(
   deps: GovernedDependencies,
   key: string,
   recoveryEpoch: number,
-): Promise<
-  Outcome<{ advanced: boolean }, "key-unregistered" | "store-unavailable">
-> {
-  return transactKey(deps, key, (current, registration) => {
+  deadline?: Deadline,
+): Promise<Outcome<{ advanced: boolean }, SchedulerFailureCode>> {
+  return transactKey(deps, key, deadline, (current, registration) => {
     const next = recoverRecord(
       current,
       registration,
