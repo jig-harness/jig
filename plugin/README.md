@@ -522,8 +522,8 @@ point it at the `stable` branch where the sync lets you choose one.
 
 Use Antigravity CLI (`agy`) for interactive Jig sessions. Opt-in bounded
 read-only headless passes (`agy -p`, CLI `>= 1.5.30`) run through the
-standalone harness and host dispatcher admission path on an isolated Linux
-execution host bound to one named user's own eligible seat; the plugin's
+standalone harness and host dispatcher [admission](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#antigravity-admission) path on an isolated Linux
+execution host bound to one named user's own [eligible seat](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#personal-seat); the plugin's
 `drive-pr` pass route does not register Antigravity until its launch boundary
 can enforce the same read-only settings and admission. Keep Google sign-in
 inside the native Antigravity client's isolated profile; never proxy raw model

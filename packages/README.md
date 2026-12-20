@@ -85,7 +85,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `dispatcher.admit-antigravity-workload` in `boundaries.json`, proved by
   `replay/route-work-order.test.ts` and `replay/antigravity-workload.test.ts`.
   The host entry point also supports `--antigravity-fixture <path>` to exercise
-  the native Antigravity admission policy, grant recheck, attempt ledger,
+  the native [Antigravity admission](../GLOSSARY.md#antigravity-admission)
+  policy, grant recheck, [attempt ledger](../GLOSSARY.md#attempt-ledger),
   receipt and operator diagnostics against controlled fixtures without live
   model traffic.
 

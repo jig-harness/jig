@@ -831,7 +831,7 @@ enables its one provider, and no third-party harness receives a Google consumer
 login. pi is the alternative if OpenCode fails. The native Antigravity CLI
 (`agy -p`, version `>= 1.5.30`) runs behind its own adapter on the agent-harness
 interface for opt-in, bounded read-only workloads on a named user's own
-eligible seat, keeping Google sign-in inside the native client's isolated
+[eligible seat](../GLOSSARY.md#personal-seat), keeping Google sign-in inside the native client's isolated
 profile and keeping API-key, gateway, shared-account and personal-seat routes
 distinct without silent fallback
 ([FAQ checked 2026-12-19](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)).

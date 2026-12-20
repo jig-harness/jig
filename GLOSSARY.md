@@ -3173,10 +3173,46 @@ make, use the entry's term instead.
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code, Codex and OpenCode are behind that interface today; the
-  skills' harness-neutral wording is planned. Not the *session
-  runtime*, which says where a session runs and not which program runs in
-  it.
+  Claude Code, Codex and OpenCode are behind that interface today, and the
+  native Antigravity CLI is behind it without being listed in the
+  [*pass registry*](#pass-registry); the skills' harness-neutral wording is
+  planned. Not the *session runtime*, which says where a session runs and
+  not which program runs in it.
+
+<a id="pass-registry"></a>
+
+- **Pass registry** — the plugin's registry of *agent harnesses*
+  (`plugin/shared/agent-harness`), which lists the harnesses a pass can run
+  on. The native Antigravity adapter implements the agent-harness interface
+  but is not listed in the pass registry until its launch boundary can
+  enforce the read-only settings and the seat, scope, host and version
+  [*Antigravity admission*](#antigravity-admission).
+
+<a id="personal-seat"></a>
+
+- **Personal seat** (named seat, eligible seat) — the named user's own
+  eligible Google Antigravity subscription entitlement that authorizes a
+  headless `agy -p` run. Jig admits a headless Antigravity workload only on
+  a personal seat whose grant covers the attempt's deadline; API-key,
+  gateway and shared-account routes stay distinct with no silent fallback.
+  The **personal-seat billing route** is the route that pays for a run with
+  that seat.
+
+<a id="attempt-ledger"></a>
+
+- **Attempt ledger** — the *dispatcher*'s record of the attempts it
+  admitted, so a retry or an interrupted launch reuses an in-flight or
+  uncertain attempt instead of starting duplicate work or switching payer.
+  It lives in memory and serves the fixture and replay path only; live host
+  wiring with durable reservations comes with scoped activation.
+
+<a id="antigravity-admission"></a>
+
+- **Antigravity admission** — the *dispatcher*'s record of one Antigravity
+  workload attempt on a [*personal seat*](#personal-seat), passed to the
+  harness in `JIG_ANTIGRAVITY_ADMISSION`. The harness refuses an order the
+  admission does not name. Not gc's [*Admission*](#admission), which is a
+  claim on one worktree in the *launch guard record*.
 
 <a id="standalone-harness"></a>
 
@@ -4767,10 +4803,14 @@ make, use the entry's term instead.
   records that station leaves and declared nowhere. It keys the station's
   thread: the request, the question, the answer and the outcome, each linked
   to the record it came from.
+
+<a id="admission"></a>
+
 - **Admission** — gc's claim on one worktree in the *launch guard record* while it
-  makes its last checks and removes it. One not yet submitted for removal is
-  released on every exit and judged abandoned when its owner is no longer
-  alive; one submitted to Orca stays until the removal is known to have
+  makes its last checks and removes it; not the dispatcher's
+  [*Antigravity admission*](#antigravity-admission) of a workload attempt.
+  One not yet submitted for removal is released on every exit and judged
+  abandoned when its owner is no longer alive; one submitted to Orca stays until the removal is known to have
   settled, since the owner dying or the call failing does not say whether
   Orca finished. It names the repository whose collection took it, the only
   one that settles it from Orca's list, and the *worktree incarnation* it was
