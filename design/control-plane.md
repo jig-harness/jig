@@ -1596,7 +1596,7 @@ This describes the original packaging. The [hosted hub proposal](hosted-hub.md#w
 separates the hub and dispatcher release from the local harness and
 agent plugin. Package locations below refer to the earlier layout.
 
-`jig hub` is `plugin/hub/`, registered in `plugin/jig.ts` beside `dispatch`,
+`jig hub` is `plugin/hub/`, a command of `jig` beside `dispatch`,
 `gc`, `ask` and `send`, and released with the plugin. The portability
 gate covers `plugin/hub/core/` and `plugin/hub/storage/`. The process
 adapter lives in `plugin/hub/process/`. `jig install hub` installs the

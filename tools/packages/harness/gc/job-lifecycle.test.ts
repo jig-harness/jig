@@ -1,6 +1,6 @@
 /**
- * The scheduled job's life after it is written: `jig gc status` and
- * `jig gc doctor` read it back, a new harness program replaces the one it
+ * The scheduled job's life after it is written: the status and checks `jig status` and
+ * `jig doctor` report read it back, a new harness program replaces the one it
  * runs, and a scheduled run is bounded by the collection deadline. The
  * scheduler is a file-backed `crontab` on `PATH`, so nothing on the machine
  * is read or written.
@@ -13,7 +13,31 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { collectionDeadlineMs } from "../../../../packages/harness/src/gc/deadline.ts";
 import { gcJobSpec } from "../../../../packages/harness/src/gc/job-spec.ts";
 import { jobFiles } from "../../../../packages/harness/src/gc/scheduler/scheduler.ts";
-import { run, runInstall, setup } from "./integration-fixture.ts";
+import { runInstall, setup } from "./integration-fixture.ts";
+
+const statusModule = resolve(
+  import.meta.dir,
+  "../../../../packages/harness/src/gc/status.ts",
+);
+
+/** What `jig status` and `jig doctor` read of the job, in a child process with the machine's environment. */
+function read(f: ReturnType<typeof setup>) {
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `const m = await import(${JSON.stringify(statusModule)}); const { formatStatus } = await import(${JSON.stringify(statusModule.replace("status.ts", "scheduler/job-status.ts"))}); const status = await m.gcStatus(); console.log(JSON.stringify({ status, text: formatStatus(status), checks: await m.gcChecks(status) }));`,
+    ],
+    { cwd: f.repo, env: f.env, stdout: "pipe", stderr: "pipe", timeout: 30000 },
+  );
+  expectSpawnExit(result, 0);
+  return JSON.parse(result.stdout.toString()) as {
+    status: { component: string; installed: boolean };
+    text: string;
+    checks: { id: string; status: string }[];
+  };
+}
 
 const refreshModule = resolve(
   import.meta.dir,
@@ -49,8 +73,8 @@ else { console.error("crontab: the scheduler is read-only"); process.exit(1); }
 function refresh(
   f: ReturnType<typeof setup>,
   program: string,
-  current = "() => true",
-): string | null {
+  current = "() => ({ ok: true, value: true })",
+): { target: string; outcome: string; detail: string } {
   const result = Bun.spawnSync(
     [
       process.execPath,
@@ -83,23 +107,20 @@ onLinux(
   "status says no job is installed, then reads the installed one back",
   () => {
     const { f } = cronMachine();
-    const before = run(f, ["status", "--json"]);
-    expectSpawnExit(before, 0);
-    expect(JSON.parse(before.stdout.toString())[0]).toMatchObject({
+    expect(read(f).status).toMatchObject({
       component: "gc",
       installed: false,
     });
     const { result } = runInstall(f, ["install", "--repo", f.repo, "--yes"]);
     expectSpawnExit(result, 0);
-    const after = run(f, ["status"]);
-    expectSpawnExit(after, 0);
-    expect(after.stdout.toString()).toContain("gc: installed");
-    expect(after.stdout.toString()).toContain("last run: none");
+    const after = read(f);
+    expect(after.text).toContain("gc: installed");
+    expect(after.text).toContain("last run: none");
   },
 );
 
 onLinux(
-  "doctor passes with the job's program present and fails when it is gone",
+  "the checks pass with the job's program present and fail when it is gone",
   () => {
     const { f } = cronMachine();
     const { program, result } = runInstall(f, [
@@ -109,20 +130,14 @@ onLinux(
       "--yes",
     ]);
     expectSpawnExit(result, 0);
-    const ids = (text: string) =>
-      Object.fromEntries(
-        (JSON.parse(text).checks as { id: string; status: string }[]).map(
-          (check) => [check.id, check.status],
-        ),
-      );
-    const passing = run(f, ["doctor", "--json"]);
-    expect(ids(passing.stdout.toString())["gc:program"]).toBe("pass");
-    expect(ids(passing.stdout.toString())["gc:machine-file"]).toBe("pass");
+    const ids = (checks: { id: string; status: string }[]) =>
+      Object.fromEntries(checks.map((check) => [check.id, check.status]));
+    const passing = ids(read(f).checks);
+    expect(passing["gc:program"]).toBe("pass");
+    expect(passing["gc:machine-file"]).toBe("pass");
     // The program stays on disk while a job names it; removing it is what the check finds.
     Bun.spawnSync(["rm", program]);
-    const failing = run(f, ["doctor", "--json"]);
-    expectSpawnExit(failing, 1);
-    expect(ids(failing.stdout.toString())["gc:program"]).toBe("fail");
+    expect(ids(read(f).checks)["gc:program"]).toBe("fail");
   },
 );
 
@@ -141,7 +156,7 @@ onLinux(
     const before = readFileSync(store, "utf8");
     expect(before).toContain(program);
     const next = join(f.root, "next-harness");
-    expect(refresh(f, next)).toBeNull();
+    expect(refresh(f, next).outcome).toBe("refreshed");
     const after = readFileSync(store, "utf8");
     expect(after).toContain(next);
     expect(after).not.toContain(program);
@@ -164,7 +179,13 @@ onLinux(
     ]);
     expectSpawnExit(result, 0);
     const before = readFileSync(store, "utf8");
-    expect(refresh(f, join(f.root, "older-harness"), "() => false")).toBeNull();
+    expect(
+      refresh(
+        f,
+        join(f.root, "older-harness"),
+        "() => ({ ok: true, value: false })",
+      ).outcome,
+    ).toBe("skipped");
     expect(readFileSync(store, "utf8")).toBe(before);
     expect(before).toContain(program);
   },
@@ -197,7 +218,7 @@ onLinux(
     }).crontab as string;
     writeFileSync(store, launcherJob);
     const next = join(f.root, "next-harness");
-    expect(refresh(f, next)).toBeNull();
+    expect(refresh(f, next).outcome).toBe("refreshed");
     const after = readFileSync(store, "utf8");
     expect(after).toContain(`'${next}' 'gc' '--scheduled'`);
     expect(after).not.toContain("launcher.ts");
@@ -207,14 +228,11 @@ onLinux(
   },
 );
 
-onLinux(
-  "with no job installed a refresh says nothing and writes nothing",
-  () => {
-    const { f, store } = cronMachine();
-    expect(refresh(f, join(f.root, "next-harness"))).toBeNull();
-    expect(existsSync(store)).toBe(false);
-  },
-);
+onLinux("with no job installed a refresh is skipped and writes nothing", () => {
+  const { f, store } = cronMachine();
+  expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
+  expect(existsSync(store)).toBe(false);
+});
 
 onLinux("a job of another Jig home stays as it is", () => {
   const { f, store } = cronMachine();
@@ -224,16 +242,40 @@ onLinux("a job of another Jig home stays as it is", () => {
     spec: gcJobSpec(),
   }).crontab as string;
   writeFileSync(store, job);
-  expect(refresh(f, join(f.root, "next-harness"))).toBeNull();
+  expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
   expect(readFileSync(store, "utf8")).toBe(job);
 });
 
-onLinux("a machine with no scheduler program has no job to move", () => {
+onLinux(
+  "a record that cannot be read fails the refresh and leaves the job",
+  () => {
+    const { f, store } = cronMachine();
+    const job = jobFiles("cron", {
+      command: [join(f.root, "older-harness"), "gc", "--scheduled"],
+      env: {},
+      spec: gcJobSpec(),
+    }).crontab as string;
+    writeFileSync(store, job);
+    const refreshed = refresh(
+      f,
+      join(f.root, "next-harness"),
+      '() => ({ ok: false, code: "incompatible-version", reason: "not readable" })',
+    );
+    expect(refreshed.outcome).toBe("failed");
+    expect(refreshed.detail).toContain("not readable");
+    expect(readFileSync(store, "utf8")).toBe(job);
+  },
+);
+
+onLinux("a missing scheduler program leaves the job state unverified", () => {
   const { f } = cronMachine();
   const empty = join(f.root, "empty");
   mkdirSync(empty);
   f.env.PATH = empty;
-  expect(refresh(f, join(f.root, "next-harness"))).toBeNull();
+  expect(refresh(f, join(f.root, "next-harness"))).toMatchObject({
+    outcome: "failed",
+    detail: expect.stringContaining("crontab is not on PATH"),
+  });
 });
 
 onLinux(
@@ -254,8 +296,9 @@ onLinux(
       .join(refusing.f.root);
     writeFileSync(refusing.store, job);
     const note = refresh(refusing.f, join(refusing.f.root, "next-harness"));
-    expect(note).toContain("next-harness gc install --yes");
-    expect(note).toContain("was not moved to this release");
+    expect(note.outcome).toBe("failed");
+    expect(note.detail).toContain("next-harness gc install --yes");
+    expect(note.detail).toContain("was not moved to this release");
     expect(readFileSync(refusing.store, "utf8")).toBe(job);
   },
 );

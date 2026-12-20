@@ -1,6 +1,6 @@
 /**
  * Whether the job is installed, on which scheduler and where, its
- * schedule and its next run: what `jig gc status` shows. It
+ * schedule and its next run: what `jig status` shows. It
  * is read from what the scheduler holds, never from what an install would
  * write now, so a job installed before a configuration change shows the
  * schedule it actually has.
@@ -34,7 +34,7 @@ export interface LastRun {
   unread?: number;
 }
 
-/** The job's entry in `jig gc status`. */
+/** The job's entry in `jig status`. */
 export interface ComponentStatus {
   component: string;
   /** Whether the scheduler holds the component's job. */
@@ -222,7 +222,7 @@ function localMinute(iso: string): string {
     .replace("T", " ");
 }
 
-/** `jig gc status` for people: the job, schedule and last run. */
+/** `jig status` for people: the job, schedule and last run. */
 export function formatStatus(status: ComponentStatus): string {
   const lines = [
     `${status.component}: ${status.error !== undefined ? "unknown" : status.installed ? "installed" : "not installed"} (${status.detail})`,

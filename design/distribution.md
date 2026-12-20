@@ -31,6 +31,10 @@ conditional until their prerequisites and update ownership have been proved.
 The requirements are observable; adoption priority is a maintainer decision,
 not a measured claim that setup friction outweighs discovery.
 
+On the `hub-1.0` line `jig upgrade` installs signed releases of the standalone
+harness and updates no plugin; there, "`jig upgrade`" below stands for the agent
+tools' own plugin updates.
+
 | Order | Channel | Disposition and reason | Pinning and `jig upgrade` |
 | --- | --- | --- | --- |
 | First | Shell and PowerShell bootstrap | Build one setup entry point for macOS, Linux and Windows, sharing the installation mechanism. | Version the bootstrap source immutably. Preserve existing marketplace source and ref, including tag pins. The agent marketplace remains the plugin update path. |

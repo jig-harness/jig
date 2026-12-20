@@ -2,10 +2,10 @@
  * The `jig` plugin in each agent harness on this machine, Claude Code and
  * Codex, whichever command-line tools exist: installing it, updating it to
  * the newest release of the channel the machine follows, and reading what is
- * installed and what it follows. `jig upgrade` (`upgrade.ts`) runs the
- * install and update, `jig doctor` reads the state, and
- * `tools/plugin/setup.ts` calls both from a checkout for the first install,
- * before `jig` is on `PATH`.
+ * installed and what it follows. `tools/plugin/setup.ts` and
+ * `tools/plugin/bootstrap.ts` call it from a checkout for the first install,
+ * before the standalone harness is installed; the harness's own commands
+ * (`jig install`, `jig upgrade`) never call it.
  *
  * Claude Code also keeps an install per directory it was installed for
  * (project and local scope); `scoped-installs.ts` refreshes those after the
@@ -54,7 +54,6 @@ export {
   type Channel,
   type Registered,
   describeSource,
-  followsReleases,
   followsMain,
   sameSource,
 } from "./harness-source.ts";
@@ -77,7 +76,7 @@ export const DEFAULT_SOURCE = "https://github.com/jig-harness/jig.git";
 /** The channel a fresh install follows. */
 const DEFAULT_CHANNEL: Channel = "stable";
 
-export const HARNESSES = ["claude", "codex"] as const;
+const HARNESSES = ["claude", "codex"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 export interface Installed {
@@ -95,10 +94,7 @@ export type Programs = Partial<Record<Harness, string>>;
  * "not installed"; a version probe that times out or fails is an error, so
  * an upgrade or a check never skips a tool it could not inspect.
  */
-export function available(
-  command: Harness,
-  program: string = command,
-): boolean {
+function available(command: Harness, program: string = command): boolean {
   const timeout = commandTimeoutMs();
   const result = spawnSync(program, ["--version"], {
     encoding: "utf8",
@@ -224,11 +220,11 @@ function adviseChannel(harness: Harness, registered: Registered): void {
   // A marketplace added as `owner/repo` is a Git address an upgrade cannot take.
   const source = isGitAddress(base) ? base : DEFAULT_SOURCE;
   console.warn(
-    `${harness}: ${PLUGIN_ID} follows main, the source address, which receives each version before its gates pass. To follow a release channel instead: jig upgrade --${harness} --channel ${DEFAULT_CHANNEL} --source ${source}`,
+    `${harness}: ${PLUGIN_ID} follows main, the source address, which receives each version before its gates pass. To follow a release channel instead: bun tools/plugin/setup.ts --${harness} --channel ${DEFAULT_CHANNEL} --source ${source}`,
   );
 }
 
-export function registeredMarketplace(
+function registeredMarketplace(
   harness: Harness,
   program: string = harness,
 ): Registered | null {
@@ -242,7 +238,7 @@ export function registeredMarketplace(
       );
 }
 
-export function installed(
+function installed(
   harness: Harness,
   program: string = harness,
 ): Installed | null {

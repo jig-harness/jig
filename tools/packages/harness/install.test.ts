@@ -1,6 +1,7 @@
 // Installing without the real program: a few bytes stand in for it, since
 // installing only compares digests. Whatever is refused or interrupted leaves
 // the record and the verified set exactly as they were.
+import { upgradeRequest } from "../../../packages/harness/src/upgrade-args.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import {
@@ -107,7 +108,7 @@ describe.skipIf(
     edit: Partial<InstallRequest> = {},
   ): InstallRequest => ({
     release: dir,
-    trustKey: join(dir, "release.pub"),
+    key: { file: join(dir, "release.pub") },
     tools: [{ id: "claude-code", pluginRoot: plugin, program }],
     programs: { git: program },
     forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
@@ -184,6 +185,24 @@ describe.skipIf(
       readdirSync(dirname(home.path)).filter((name) => name.length === 64);
     expect(releases()).toHaveLength(2);
     expect(readdirSync(dirname(home.path))).not.toContain("install.lock");
+  });
+
+  test("a stale upgrade cannot overwrite a same-release record update", () => {
+    const home = newHome();
+    const current = release(3);
+    const next = release(4);
+    expect(reasonOf(home.install(current))).toBe("accepted");
+    const installed = home.read();
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) return;
+    const stale = upgradeRequest(installed.value.record, {
+      release: next,
+      tools: [],
+    });
+    expect(
+      reasonOf(home.install(next, { dependencyDirs: ["node_modules"] })),
+    ).toBe("accepted");
+    expectKept(home, () => home.install(next, stale), "changed");
   });
 
   test("the release in force installed again keeps the one before it", () => {
@@ -489,7 +508,7 @@ describe("the arguments of an install", () => {
       ok: true,
       value: {
         release: "/r",
-        trustKey: "/k",
+        key: { file: "/k" },
         tools: [
           { id: "claude-code", pluginRoot: "/plugin", program: "/bin/claude" },
         ],

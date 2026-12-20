@@ -19,11 +19,12 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
-  recordedProgram,
   runningHere,
+  installationRevision,
+  stillRecordedRevision,
 } from "../../../packages/harness/src/installed.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
-import { git, isShipped } from "../../plugin/artifact.ts";
+import { git } from "../../plugin/artifact.ts";
 import {
   loadReleases,
   type ReleaseRecord,
@@ -312,44 +313,32 @@ describe.skipIf(
     });
   });
 
-  test("the plugin holds no gc or budget component", () => {
-    const shipped = git(ROOT, ["ls-files", "-z", "--", "plugin"])
-      .split("\0")
-      .filter((path) => path !== "" && isShipped(path));
-    // The startup file is no component: launcher copies on machines name it.
-    expect(shipped.filter((p) => /^plugin\/(gc|budget)\//.test(p))).toEqual([
-      "plugin/gc/bunfig.toml",
-    ]);
-    const m = machine("plugin-refuses");
-    const result = ran(
-      Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          `--config=${join(ROOT, "plugin", "runtime", "bunfig.toml")}`,
-          join(ROOT, "plugin", "jig.ts"),
-          "gc",
-        ],
-        { cwd: m.repo, env: m.env, stdout: "pipe", stderr: "pipe" },
-      ),
-    );
-    expectSpawnExit(result, 2);
-    expect(result.stderr + result.stdout).toContain(
-      "Unexpected option or subcommand: `gc`",
-    );
-  });
-
-  test("an installer that is not the recorded program still finds the program recorded", () => {
-    // An upgrade runs the old harness to record the new one.
+  test("refresh distinguishes a changed installation from an unreadable record", () => {
     const at = {
       recordPath: recordPath(join(installed.home, ".jig")),
       caller: { cwd: ROOT, uid: process.getuid?.() },
       running: runningHere(),
     };
-    expect(recordedProgram(at)).toBe(program);
+    const record = installed.record();
+    const revision = installationRevision(record);
+    expect(stillRecordedRevision(at, revision)).toEqual({
+      ok: true,
+      value: true,
+    });
+    const earlier = installationRevision({
+      ...record,
+      dependencyDirs: ["node_modules"],
+    });
+    expect(stillRecordedRevision(at, earlier)).toEqual({
+      ok: true,
+      value: false,
+    });
     expect(
-      recordedProgram({ ...at, recordPath: `${at.recordPath}.none` }),
-    ).toBe(undefined);
+      stillRecordedRevision(
+        { ...at, recordPath: `${at.recordPath}.none` },
+        revision,
+      ).ok,
+    ).toBe(false);
   });
 
   // macOS schedules with launchd, which this fixture does not stub.

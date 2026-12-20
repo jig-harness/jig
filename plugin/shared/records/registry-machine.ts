@@ -523,4 +523,14 @@ export const MACHINE: RecordKind[] = [
     meaning:
       "The signed description of one tested release: the standalone harness's program for each platform, the operations it offers, and the plugin each agent tool is pinned to.",
   },
+  {
+    name: "path-command",
+    medium: "machine",
+    owner: "runtime/standalone-harness.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.local/bin/jig, and its launcher copy under ~/.jig/harness/launcher/",
+    version: 0,
+    meaning:
+      "The `jig` command on `PATH` and the launcher copy it runs. A file at that path without the command's marker line was not written by `jig install`, and is never replaced or removed.",
+  },
 ];
