@@ -383,8 +383,8 @@ process.exit(status === 200 ? 0 : 1);
 
     const script = `
 import { readFileSync } from "node:fs";
-import { WaitingEvaluationCache } from ${JSON.stringify(resolve(import.meta.dir, "../../skills/drive-pr/scripts/lib/status/waiting-cache.ts"))};
-import { FinalCiWait } from ${JSON.stringify(resolve(import.meta.dir, "../../skills/drive-pr/scripts/lib/final-ci-wait.ts"))};
+import { WaitingEvaluationCache } from ${JSON.stringify(resolve(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/lib/status/waiting-cache.ts"))};
+import { FinalCiWait } from ${JSON.stringify(resolve(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/lib/final-ci-wait.ts"))};
 
 const countGit = () => {
   try {

@@ -47,7 +47,7 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   );
   const result = run(
     root,
-    ".config/jig.yaml\nplugin/skills/drive-pr/scripts/drive.ts\n",
+    ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n",
   );
   expectSpawnExit(result, 0);
   const plan = JSON.parse(result.stdout.toString());

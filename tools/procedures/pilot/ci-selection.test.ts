@@ -266,8 +266,8 @@ function ownRules(): Comparison {
   const installed = (path: string) => readFileSync(join(ROOT, path), "utf8");
   return routedChange(
     {
-      "plugin/skills/drive-pr/scripts/drive.ts": EDIT,
-      "plugin/skills/drive-pr/scripts/drive.test.ts": EDIT,
+      "packages/harness/src/skills/drive-pr/drive.ts": EDIT,
+      "packages/harness/src/skills/drive-pr/drive.test.ts": EDIT,
       "plugin/skills/drive-pr/SKILL.md": "# Drive\n",
       "plugin/shared/example.ts": EDIT,
       "design/example.md": "# Design\n",

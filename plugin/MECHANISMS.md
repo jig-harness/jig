@@ -25,7 +25,7 @@ it and what guards it.
 
 **How paths are written.** A path in the plugin is written in full from the
 plugin directory (`runtime/verbs.ts`,
-`skills/drive-pr/scripts/drive.ts`); once a section has given a file's full
+`harness:skills/drive-pr/drive.ts`); once a section has given a file's full
 path, or the folder a list of files sits in, it names those files by file
 name. A path starting with `harness:` is in the source of the
 [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -49,7 +49,7 @@ records it does the same thing, and when a record is missing or unreadable
 it refuses or reports instead of guessing. Its state is a file on the
 machine or a record on the forge (the code host, GitHub today) that another
 script reads back. Examples: the gates, `jig gc`,
-`skills/drive-pr/scripts/drive.ts`, the tracker scripts, the release step.
+`harness:skills/drive-pr/drive.ts`, the tracker scripts, the release step.
 
 A **reasoned part** is a model session working from a skill's instructions.
 These are the reasoned parts Jig has:
@@ -65,7 +65,7 @@ These are the reasoned parts Jig has:
   `claude -p "/jig:drive-pr --bots-only <PR> <pass role>"`, the role
   saying it is one round of the running drive, not an arm. It triages, fixes,
   validates, commits and pushes (through
-  `skills/drive-pr/scripts/finish-round.ts`), then ends.
+  `harness:skills/drive-pr/finish-round.ts`), then ends.
 - **An implementer**: the agent `do-item` hands the change to, chosen by its
   [route](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), with read-only
   [scouts](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) sent ahead
@@ -93,8 +93,8 @@ What a model may change, and what only a script changes:
 
 | A model may change | Only a script changes |
 |--------------------|-----------------------|
-| the repository's code, tests and documents, on a branch | the drive's state, locks, leases and its ledger comment (`skills/drive-pr/scripts/drive.ts`, `skills/drive-pr/scripts/drive-state.ts`) |
-| a review reply's outcome and its reason (posted by a script that checks it) | the push of a drive's round (`skills/drive-pr/scripts/finish-round.ts`, `skills/drive-pr/scripts/guarded-push.ts`) |
+| the repository's code, tests and documents, on a branch | the drive's state, locks, leases and its ledger comment (`harness:skills/drive-pr/drive.ts`, `harness:skills/drive-pr/drive-state.ts`) |
+| a review reply's outcome and its reason (posted by a script that checks it) | the push of a drive's round (`harness:skills/drive-pr/finish-round.ts`, `harness:skills/drive-pr/guarded-push.ts`) |
 | a change note, a decision record, an issue body | the drive's mailbox, lease and ledger records |
 | an audit score where no probe decides | the follow-up marker, once claimed |
 | a directive in a drive's mailbox, from the session that armed it; an answer to a question a drive [parked](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), when the model is the person's own session | the changelog's release sections, the plugin version and the tags (the release step) |
@@ -111,7 +111,7 @@ lists the parts that only the instructions protect.
 programs that run with nobody at the keyboard are deterministic: the
 resource collection (`jig gc`, run by the standalone harness), the launcher the
 `jig` command runs (`runtime/launcher.ts`), and the drive's loop control
-(`skills/drive-pr/scripts/drive.ts`). They start sessions and read how they
+(`harness:skills/drive-pr/drive.ts`). They start sessions and read how they
 ended. The only reasoning is inside the sessions they start: a drive pass,
 a pickup's `do-item` session, a follow-up pass. Those sessions read
 Jig's `SKILL.md` files and run Jig's scripts, but what they write is the
@@ -140,8 +140,8 @@ development and shipped as a version.
 | [`jig` command](#the-jig-command) | `jig.ts`, `runtime/verbs.ts`, `runtime/launcher.ts`, `runtime/upgrade.ts`, `runtime/scheduled-upgrade.ts`, `runtime/upgrade-record.ts`, `runtime/doctor.ts` | none | `jig doctor`; a person | a Jig change |
 | [Resource collection](#resource-collection-jig-gc) | the standalone harness's `gc` | none | its receipts (`jig gc receipts`) | a person; a Jig change |
 | [Follow-up marker](#the-follow-up-marker) | `shared/records/forge-claims.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
-| [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
-| [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
+| [The drive](#the-drive-driver-locks-leases-ledger) | `harness:skills/drive-pr/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
+| [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `harness:skills/drive-pr/mailbox.ts`, `harness:skills/drive-pr/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
 | [Review threads](#review-threads-and-the-arbiter) | `harness:skills/resolve-review-comments/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
 | [Review and lenses](#review-and-lenses) | `harness:skills/review/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
 | [Tracker and forge](#the-tracker-and-the-forge) | `do-item tracker` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
@@ -322,15 +322,15 @@ its own records (ledger, lease, mailbox), described below.
 
 ### The drive: driver, locks, leases, ledger
 
-- **Deterministic.** `skills/drive-pr/scripts/drive.ts` is the loop
+- **Deterministic.** `harness:skills/drive-pr/drive.ts` is the loop
   control: it starts one pass per round, reads the result, and stops in
   exactly one [terminal state](skills/drive-pr/README.md#the-exit-states--what-you-do-now)
   with its exit code. Its machine state lives in one SQLite database per
   machine, `~/.local/state/jig/drive-pr/state.sqlite`
-  (`skills/drive-pr/scripts/lib/state/db.ts`, opened through
+  (`harness:skills/drive-pr/lib/state/db.ts`, opened through
   `shared/records/db.ts`), every row keyed by the clone: the verified head,
   parked and held items as one JSON document per pull request, the review
-  round record (`review_rounds`, `skills/drive-pr/scripts/lib/state/review-rounds.ts`),
+  round record (`review_rounds`, `harness:skills/drive-pr/lib/state/review-rounds.ts`),
   one row per head counted, which a hand-driven review loop counts into too,
   so the drive's rounds, its ledger and `current-round.ts` read one number, and
   the locks, [leases](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
@@ -351,27 +351,27 @@ its own records (ledger, lease, mailbox), described below.
   [takeover](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (another
   driver claiming a drive whose driver has stopped answering) and stop, and its
   heartbeat every 3 minutes between them
-  (`skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/drive-pr/scripts/lib/state/ledger-forge.ts`); a ledger counts only
+  (`harness:skills/drive-pr/lib/state/ledger.ts`,
+  `harness:skills/drive-pr/lib/state/ledger-forge.ts`); a ledger counts only
   when the drive's own login or a verified repository writer wrote it.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
   generation the earliest trusted claim wins, with the lease window the
   winner's beat gives it as its lapse window. So is the merge-ready announcement
-  (`skills/drive-pr/scripts/announce-merge-ready.ts`, through
-  `skills/drive-pr/scripts/lib/announce.ts`): one per pull request and head,
+  (`harness:skills/drive-pr/announce-merge-ready.ts`, through
+  `harness:skills/drive-pr/lib/announce.ts`): one per pull request and head,
   posted only while the head's merge readiness holds, and of two the earlier
   stands and the later is withdrawn.
   A round's finish is one script,
-  `skills/drive-pr/scripts/finish-round.ts`, which sequences the CI hold,
-  the push (`skills/drive-pr/scripts/guarded-push.ts`, which re-checks the
+  `harness:skills/drive-pr/finish-round.ts`, which sequences the CI hold,
+  the push (`harness:skills/drive-pr/guarded-push.ts`, which re-checks the
   pull request is still open at the moment it pushes), the head-sync wait,
   and resolving each held thread. Refuses: a second drive of the same pull
   request from this clone (exit 11) or while the ledger names a running
   driver elsewhere (exit 13); a push while a thread on a touched file is not
   fully triaged (`finish-round.ts` exit 7); a post from a pass whose lease
-  was revoked (`skills/drive-pr/scripts/assert-post-allowed.ts`); a ledger
+  was revoked (`harness:skills/drive-pr/assert-post-allowed.ts`); a ledger
   version it cannot read (exit 1).
 - **Answers to parked decisions.** One parser reads whole-comment
   `approve` and `choose <option>` answers and their notes for re-arm. It uses each person's latest edit,
@@ -394,8 +394,8 @@ its own records (ledger, lease, mailbox), described below.
   ([drive-pr § Autonomy](skills/drive-pr/SKILL.md#autonomy-what-the-pass-decides-without-a-person)).
   It parks what only a person decides, and parks only under the registry's
   classes. It changes drive state only through
-  `skills/drive-pr/scripts/drive-state.ts`, behind its lease. The session
-  that arms a drive (`skills/drive-pr/scripts/arm-drive.ts`, from `do-item`
+  `harness:skills/drive-pr/drive-state.ts`, behind its lease. The session
+  that arms a drive (`harness:skills/drive-pr/arm-drive.ts`, from `do-item`
   or a person) decides when to start it.
 - **Boundary.** The drive never merges, approves or requests changes, and
   never resolves an accepted thread before its fix is verified on the
@@ -409,20 +409,21 @@ its own records (ledger, lease, mailbox), described below.
 - **Deterministic.** The
   [drive mailbox](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
   pair of append-only files under `.context/drive-mailbox/`, written through
-  `skills/drive-pr/scripts/mailbox.ts`: any sender appends to the inbox, and
+  `harness:skills/drive-pr/mailbox.ts`: any sender appends to the inbox, and
   only the driver appends to the outbox. Its directives are enforced
   by scripts, not by the pass:
-  `hold-push` makes `skills/drive-pr/scripts/guarded-push.ts` refuse the push (exit 17, which a
-  later round recovers from), and `skills/drive-pr/scripts/push-hold-recheck.ts`,
+  `hold-push` makes `harness:skills/drive-pr/guarded-push.ts` refuse the push (exit 17, which a
+  later round recovers from), and `harness:skills/drive-pr/push-hold-recheck.ts`,
   where the repository runs it last in its pre-push hook, catches a hold
-  sent while that hook runs; `pause` holds the driver at its next check,
+  sent while that hook runs and re-proves the destination still unmanaged;
+  `pause` holds the driver at its next check,
   and ends it with exit 19 after `DRIVE_PR_PAUSE_MAX_SEC` (30 minutes by
   default); `stop` ends it at the next round boundary with exit 18. A `stop`
   may name a driver generation, the number each driver draws at its start,
-  prints and carries in its lock's claim (`skills/drive-pr/scripts/lib/state/mailbox-stop.ts`):
+  prints and carries in its lock's claim (`harness:skills/drive-pr/lib/state/mailbox-stop.ts`):
   it ends that driver alone, and a later driver ignores it; a `stop` naming
   none ends every later driver in the tree until `resume --target stop`.
-  `skills/drive-pr/scripts/drives.ts --stop` is a send of the same directive,
+  `harness:skills/drive-pr/drives.ts --stop` is a send of the same directive,
   addressed to the live driver's generation and marked `now`: the driver
   reads its mailbox for it every quarter second and cancels its active pass
   at once. The driver appends an `ack` of each directive it acted on to the
@@ -431,7 +432,7 @@ its own records (ledger, lease, mailbox), described below.
   [CI hold](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a label
   (`ci.hold_label`) the drive puts on the pull request between rounds so
   the repository's workflows skip their expensive jobs;
-  `skills/drive-pr/scripts/ci-hold.ts` adds and removes it, using the
+  `harness:skills/drive-pr/ci-hold.ts` adds and removes it, using the
   label's own timeline event as the proof that the drive, not someone
   else, made the change it undoes.
 - **Reasoned.** The session that armed a drive, or a person, sends a
@@ -466,7 +467,7 @@ its own records (ledger, lease, mailbox), described below.
   has verified write access or stronger on the repository
   (`shared/trusted-authors.ts`).
 - **If it fails.** The pass sees the script's non-zero exit and stops or
-  parks; `skills/drive-pr/scripts/drive.ts` reads the round's outcome. The next pass, or a person on
+  parks; `harness:skills/drive-pr/drive.ts` reads the round's outcome. The next pass, or a person on
   a park, carries it on.
 
 ### Review and lenses
@@ -553,7 +554,7 @@ its own records (ledger, lease, mailbox), described below.
   the size budget. `do-item intent-chain` writes the item's
   [intent chain](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   under `.context/intent-chain/`, and
-  `skills/drive-pr/scripts/capture-intent-chain.ts` pins it to the pull
+  `harness:skills/drive-pr/capture-intent-chain.ts` pins it to the pull
   request once, when the drive is armed.
 - **Reasoned.** The `do-item` session reads the item, decides what to build,
   writes the change through its implementer, and reviews it. It follows the
@@ -726,7 +727,7 @@ stops a model. A team that runs passes unattended should know which:
   This rule covers shared forge claims, drive ledgers, finding and park
   answers, and a pickup's reuse of Scout Findings comments
   (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,
-  `skills/drive-pr/scripts/lib/state/ledger.ts`,
+  `harness:skills/drive-pr/lib/state/ledger.ts`,
   `do-item select_scout_finding`). Linear and Jira keep
   their workspace membership rule for Scout Findings. A pass using the same
   credential as a person, or holding the person's tracker credential, can still
@@ -829,7 +830,7 @@ stops a model. A team that runs passes unattended should know which:
   against remotes the invocation may override. Installing the shims is
   load-bearing: when they cannot be installed, the driver refuses to spawn
   the pass rather than run it with the boundary silently disarmed. The
-  guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
+  guarded push (`harness:skills/drive-pr/guarded-push.ts`) owns its own Git
   subprocess — invoking the real binary by absolute path
   (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
   while each child it launches keeps the shimmed `PATH` — and arms the

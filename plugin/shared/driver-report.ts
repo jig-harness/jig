@@ -4,7 +4,7 @@
  * `JIG_DRIVER_REPORT` naming a file in the run's own state directory
  * (`~/.local/state/jig/dispatch/runs/<record>/drive-report.json`, readable
  * only by its owner); `drive.ts`, when it stops, writes there the closing
- * report it composed (`skills/drive-pr/scripts/lib/driver/closing-report.ts`),
+ * report it composed (`harness:skills/drive-pr/lib/driver/closing-report.ts`),
  * stamped with its launch record; and the wrapper reads it once the drive
  * has ended, checks it again and records it under the record, written by
  * the driver. The file also carries the model

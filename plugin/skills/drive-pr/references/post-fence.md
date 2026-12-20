@@ -37,7 +37,7 @@ whole subject of this page:
   (`resolveFenceContext` / `assertRemoteMutationAllowed` from
   `lib/state/lease.ts`). It is never installed without them.
 - `reply-to-thread.ts` lives in `resolve-review-comments` and **spawns**
-  `scripts/assert-post-allowed.ts` — which exists as a standalone CLI for
+  `harness:skills/drive-pr/assert-post-allowed.ts` — which exists as a standalone CLI for
   exactly this caller. Importing would close a dependency cycle, since
   `drive-pr` already spawns *that* skill's scripts.
 
@@ -58,7 +58,7 @@ that gets missed.
 
 1. **`drive-pr` is the only writer, and no drive can start here.** A lease is
    taken only through `claimLease` in `lib/state/lease.ts`, reachable only from
-   `drive-pr/scripts/**`. With the skill root confirmed absent from this
+   `harness:skills/drive-pr/**`. With the skill root confirmed absent from this
    checkout, nothing can take one.
 
    **That is not the same as "no drive is running here", and the difference is
