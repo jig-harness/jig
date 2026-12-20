@@ -20,6 +20,7 @@ import {
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
 import { github } from "../../../plugin/shared/changelog/hosting.ts";
@@ -542,6 +543,30 @@ describe("a run that jig run started", () => {
     expect(replaced).not.toBe(original);
     install({ [LAUNCH_PROOF]: replaced });
     expect(await runs(["git", "push"])).toContain("is not what it was");
+  });
+
+  test("each child of a local run refuses a destination absent from the launch proof", async () => {
+    const initialProof = await launched();
+    estate.repository("archive", 1002);
+    seed(
+      registry,
+      [
+        {
+          ...trees[1],
+          "repos/1002.json": recordText({
+            ...UNMANAGED,
+            subject: { kind: "repository", host: "github.com", repoId: "1002" },
+          }),
+        },
+      ],
+      head(),
+    );
+    for (let invocation = 0; invocation < 2; invocation++) {
+      install({ [LAUNCH_PROOF]: initialProof });
+      expect(
+        await runs(["gh", "pr", "comment", "7", "--repo", "acme/archive"]),
+      ).toContain("was not proven at launch");
+    }
   });
 
   test("is refused when that repository is another one by now", async () => {

@@ -157,10 +157,10 @@ function literalPushAddress(
 ): Outcome<readonly string[]> {
   const forPush = settings(program, cwd, "^url[.].*[.]pushinsteadof$");
   if (!forPush.ok) return forPush;
-  if (forPush.value.some(({ value }) => address.startsWith(value)))
+  if (forPush.value.length > 0)
     return refuse(
       "authority-unverified",
-      "url.<base>.pushInsteadOf applies to the literal push address, so its effective destination cannot be read",
+      "url.<base>.pushInsteadOf is configured for this checkout, so its effective destination cannot be read",
     );
   const used = git(program, cwd, ["ls-remote", "--get-url", "--", address]);
   return used.ok ? ok(lines(used.value)) : used;

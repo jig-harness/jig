@@ -188,22 +188,28 @@ class Publisher {
     return found.ok ? ok([...named.value, ...found.value]) : found;
   }
 
-  /** Why a repository is not the one proven before, or nothing; what is new is remembered. */
+  /** Local runs can only write to destinations pinned in the proof every child inherits. */
   #changed(proofs: readonly Proof[]): Refusal | undefined {
-    if (this.#known === undefined)
+    const known = this.#known;
+    if (known === undefined)
       return unverified(`${LAUNCH_PROOF} cannot be read`);
+    const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
     for (const proof of proofs) {
-      const changed = proofEntries(proof).some(([key, value]) => {
-        const before = this.#known?.get(key);
-        return before !== undefined && before !== value;
-      });
+      const entries = proofEntries(proof);
+      const changed = entries.some(
+        ([key, value]) => known.has(key) && known.get(key) !== value,
+      );
       if (changed)
         return unverified(
           `${proof.owner}/${proof.name} is not what it was when the run started (its identity or registry changed); start the run again`,
         );
+      if (fromLaunch && entries.some(([key]) => !known.has(key)))
+        return unverified(
+          `${proof.owner}/${proof.name} was not proven at launch; name the destination when starting the local run`,
+        );
     }
     for (const [key, value] of proofs.flatMap(proofEntries))
-      this.#known.set(key, value);
+      known.set(key, value);
     return undefined;
   }
 }
