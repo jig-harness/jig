@@ -3,7 +3,15 @@ import type {
   WorkListFilter,
   WorkListReply,
 } from "@jig/protocol/contract";
-import { button, h, link, notice, replaceWithFocus, timestamp } from "./dom.ts";
+import {
+  button,
+  h,
+  link,
+  notice,
+  replaceWithFocus,
+  sourceLink,
+  timestamp,
+} from "./dom.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
@@ -15,7 +23,9 @@ import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, KeysetPages, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
+  progress,
   pullFacts,
+  reasonText,
   recordId,
   recordTitle,
   statusBadges,
@@ -64,13 +74,12 @@ function rowCard(
     "div",
     "record-identity",
     h("span", "mono", row.repoId),
-    h("span", "mono source-id", recordId(row)),
+    h("span", "mono", sourceLink(recordId(row), row.url)),
   );
   const host = h(
     "div",
     "row-host",
-    // Most listed work has no host yet, which is nothing to point out.
-    listed && row.hostId == null ? undefined : displayHost(row, hosts),
+    displayHost(row, hosts),
     h("div", "muted", timestamp(row.updatedAtMs)),
   );
   const facts = h(
@@ -85,7 +94,8 @@ function rowCard(
     "row-main",
     identity,
     title,
-    row.reason && h("p", "muted", row.reason),
+    progress(row),
+    row.reason && reasonText(row.reason),
   );
   if (row.epicId) {
     const epic = h("a", "epic-link", "Epic progress");
@@ -240,8 +250,14 @@ export class WorkList {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
-        this.#page = page;
         this.#signal = undefined;
+        // The rows of a later page may be gone by now.
+        if (!page.items.length && this.#pages.index > 1) {
+          this.#pages.back();
+          this.#request(preserve);
+          return;
+        }
+        this.#page = page;
         this.#render();
       })
       .catch((error: unknown) => {
@@ -339,7 +355,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
-    if (this.#listed) return "No open work in your repositories.";
+    const plain = this.#section === "work" && this.#page && this.#defaultPage();
+    if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
         ? "No ready or checking pull requests match."

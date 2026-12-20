@@ -26,7 +26,9 @@ import {
   approvalSummary,
   approvalTimeline,
   linkedRecords,
+  progress,
   pullFacts,
+  reasonText,
   recordId,
   statusBadges,
 } from "./record-presentation.ts";
@@ -88,8 +90,13 @@ function recordIntroduction(
     h("p", "mono", row.repoId, " · ", recordId(row)),
     h("h2", "", row.title ?? recordId(row)),
     statusBadges(row, now, listed),
-    row.reason && h("p", "muted", row.reason),
-    row.url && sourceLink("Open source", row.url),
+    progress(row),
+    row.reason && reasonText(row.reason),
+    row.url &&
+      sourceLink(
+        row.prNumber === undefined ? "Open the issue" : "Open the pull request",
+        row.url,
+      ),
     h("p", "muted", "Updated ", timestamp(row.updatedAtMs)),
   );
   if (row.epicId && route.section !== "epic") {
