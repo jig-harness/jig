@@ -27,7 +27,9 @@ import {
   type ReadRecoveryTail,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
+  type RecoveryDatabase,
   type RecoveryFence,
+  type RecoveryOriginPort,
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "../../../packages/hub/src/recovery-log/port.ts";
@@ -55,7 +57,10 @@ export function openLocalRecoveryAnchor(
     instanceId = "hub",
     partitions = ["work"],
   }: { instanceId?: string; partitions?: readonly string[] } = {},
-): HostedRecoveryLog & RecoveryCoordinatorPort & Disposable {
+): HostedRecoveryLog &
+  RecoveryCoordinatorPort &
+  RecoveryOriginPort &
+  Disposable {
   closeSync(openSync(path, "a", 0o600));
   const db = new Database(path);
   db.exec(
@@ -268,6 +273,33 @@ export function openLocalRecoveryAnchor(
     },
     async advanceFence(expected, reason) {
       return inStore(() => advanceFence.immediate(expected, reason));
+    },
+    async readDatabase(instanceId) {
+      return inStore(() =>
+        success(
+          db
+            .query<RecoveryDatabase, [string]>(
+              "SELECT file,coordinator_fence_token AS coordinatorFenceToken FROM recovery_database WHERE instance_id=?",
+            )
+            .get(instanceId) ?? undefined,
+        ),
+      );
+    },
+    async recordDatabase(expected, file) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            db.run(
+              `INSERT INTO recovery_database VALUES (?, ?, ?)
+          ON CONFLICT(instance_id) DO UPDATE SET file=excluded.file,coordinator_fence_token=excluded.coordinator_fence_token`,
+              [expected.instanceId, file, expected.coordinatorFenceToken],
+            );
+            return success(undefined);
+          })
+          .immediate(),
+      );
     },
     async withCurrentFence(expected, emit) {
       return inStore(() =>

@@ -355,6 +355,26 @@ function provisionedPath(databasePath: string): string {
   return databasePath;
 }
 
+/** Verify the stored identity without changing the file or its log. */
+export function verifyStored({
+  databasePath,
+  instance,
+}: ListenerStorageConfig) {
+  let sqlite: Database | undefined;
+  try {
+    sqlite = new Database(provisionedPath(databasePath), {
+      readonly: true,
+      strict: true,
+      safeIntegers: true,
+    });
+    verifyDatabase(sqlite, instance);
+  } catch (error) {
+    throw databaseFailure(error);
+  } finally {
+    sqlite?.close();
+  }
+}
+
 export function connect(config: ListenerStorageConfig) {
   const { databasePath, instance } = config;
   identifier(instance.instanceId);

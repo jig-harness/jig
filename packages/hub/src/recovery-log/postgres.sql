@@ -208,6 +208,28 @@ BEGIN
 END
 $$;
 
+-- The operator role records the database file that a start or restore opened.
+CREATE FUNCTION public.recovery_record_database(
+  for_instance text, fence_token bigint, epoch bigint, opened_file text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  active public.coordinator%ROWTYPE;
+BEGIN
+  IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
+  IF coalesce(opened_file, '') = '' THEN RETURN 'invalid-input'; END IF;
+  SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
+  IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
+    RETURN 'stale-fence';
+  END IF;
+  INSERT INTO public.recovery_database VALUES (for_instance, opened_file, fence_token)
+    ON CONFLICT (instance_id) DO UPDATE
+    SET file = excluded.file, coordinator_fence_token = excluded.coordinator_fence_token;
+  RETURN 'ok';
+END
+$$;
+
 CREATE FUNCTION public.recovery_advance_fence(
   for_instance text, fence_token bigint, epoch bigint, restoring boolean
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
@@ -239,6 +261,7 @@ REVOKE ALL ON FUNCTION public.recovery_hold_fence(text, bigint, bigint) FROM PUB
 REVOKE ALL ON FUNCTION public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_purge_evidence(text, bigint, bigint, text, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_add_partition(text, bigint, bigint, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_record_database(text, bigint, bigint, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
 
 COMMIT;

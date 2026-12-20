@@ -14,3 +14,9 @@ CREATE TABLE recovery_evidence (
   bytes BYTEA NOT NULL,
   PRIMARY KEY (instance_id, object_id, revision)
 );
+-- Where the hub's local database came from, kept outside it and its backups.
+CREATE TABLE recovery_database (
+  instance_id TEXT PRIMARY KEY NOT NULL REFERENCES coordinator,
+  file TEXT NOT NULL CHECK (file <> ''),
+  coordinator_fence_token BIGINT NOT NULL CHECK (coordinator_fence_token > 0)
+);

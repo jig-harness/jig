@@ -126,6 +126,23 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
   ): Promise<RecoveryResult<void>>;
 }
 
+/** The database file that a start last opened, and the fence it committed. */
+export interface RecoveryDatabase {
+  readonly file: string;
+  readonly coordinatorFenceToken: number;
+}
+
+/** Where the local database came from, kept outside it and its backups. */
+export interface RecoveryOriginPort {
+  readDatabase(
+    instanceId: string,
+  ): Promise<RecoveryResult<RecoveryDatabase | undefined>>;
+  recordDatabase(
+    expected: RecoveryFence,
+    file: string,
+  ): Promise<RecoveryResult<void>>;
+}
+
 /** Coordinator changes require credentials separate from the hub writer. */
 export interface RecoveryCoordinatorPort {
   readCoordinator(instanceId: string): Promise<RecoveryResult<RecoveryFence>>;

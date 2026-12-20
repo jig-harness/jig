@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
 import { ForeignInstance, type ListenerStorageConfig } from "./connection.ts";
+import { closeDatabase, untouched } from "./origin.ts";
 import { migrateHub } from "./schema.ts";
 
 /** Whether provisioning ran to its end: the file holds the instance row. An
@@ -25,11 +26,27 @@ export function isProvisioned(databasePath: string): boolean {
   );
 }
 
+/** The recovery position the database last committed, read without changing
+ * the file or its log. A database that no Hub has opened has none. */
+export function storedPosition(databasePath: string) {
+  using db = new Database(databasePath, { readonly: true });
+  const row = db
+    .query<{ fence: number; epoch: number; serial: number }, []>(
+      "SELECT fence,epoch,serial FROM recovery_position WHERE singleton=1",
+    )
+    .get();
+  return row ?? undefined;
+}
+
 /** Keep migration and identity checks in one transaction so even a schema
  * upgrade rolls back on a foreign database. A file that an earlier run left
  * empty, or migrated without its instance row, is finished here. */
 export function provision({ databasePath, instance }: ListenerStorageConfig) {
-  using db = new Database(databasePath, { create: true, readwrite: true });
+  const known = untouched(databasePath);
+  const db = new Database(databasePath, { create: true, readwrite: true });
+  using _close = {
+    [Symbol.dispose]: () => closeDatabase(db, databasePath, known),
+  };
   db.exec("PRAGMA foreign_keys=ON");
   db.transaction(() => {
     migrateHub(db);

@@ -61,16 +61,76 @@ bun --no-env-file --no-install main.js start hub.json
 Provisioning migrates the database and pins the instance, generation and
 manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
-run `provision` again to finish it. Startup then fences the independent log,
-replays the decisions this database missed and passes the recovered authority
-to the listeners, which sign host replies under that fence. It checks each
-local partition against the independent log before serving. A database that
-needs a restore, or that disagrees with the log, is refused. Startup prints the bound addresses on standard output
+run `provision` again to finish it. Startup then checks that the listener
+addresses are free, that the database is [not a copy](#back-up-and-restore)
+and that its recovery would succeed. A start refused by one of these checks
+leaves the log's fence alone, so it cannot stop a Hub that is serving. After
+them startup fences the independent log, replays the decisions this database
+missed and passes the recovered authority to the listeners, which sign host
+replies under that fence. A database that disagrees with the log is refused as
+`recovery-unsafe`, and no restore command repairs it. Startup prints the bound addresses on standard output
 and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
 from loopback.
+
+### Back up and restore
+
+Take a backup with the `backup` command. The Hub may keep serving. The command
+writes the committed state to a new file that only the service account can
+read, and refuses a file that exists. Store the file away from the Hub machine,
+and never beside the recovery log.
+
+```sh
+bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
+```
+
+To restore it:
+
+1. Stop the Hub, and keep it from starting again by itself.
+2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
+   `databasePath`, owned by the service account.
+3. Open the copy with the `restore` command. It replays every decision the copy
+   misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
+   starts the quarantine of at least six minutes and exits. It opens no
+   listener, and prints the new epoch and the end of the quarantine.
+4. Start the Hub.
+
+```sh
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+`start` refuses a copy as `restore-required` until `restore` has opened it,
+even a copy that misses no decision. The rows of such a copy equal those of a
+crashed database, so the evidence lies outside the database:
+
+- The recovery log records the identity of the database file that each start
+  or restore opened, and the fence it committed. Another file, or the same one
+  from an earlier run, is refused.
+- The Hub writes `<databasePath>-stopped` when it stops, with the file's last
+  change. After a crash the write-ahead log is there instead and is newer than
+  the database. A file overwritten in place matches neither.
+- A file made by `backup` carries a mark that only `restore` removes.
+
+When this evidence is missing or unclear, the Hub asks for a restore. So expect
+to run `restore` after moving the database to another disk or machine, after
+changing the file's owner, mode or content, and occasionally after a power
+loss. A crash in the few milliseconds of a checkpoint has the same effect. A
+restore that was not needed costs a new epoch and a quarantine, and loses no
+decision. To rebuild a lost database, `provision` a new one and run `restore`.
+
+One case leaves no trace. A volume or machine snapshot taken while the Hub
+runs, and put back after that same run crashed, looks like the crash itself.
+It starts only when it misses at most one decision, which is then replayed.
+Always run `restore` after you put back a snapshot.
+
+A restore refused as `stale-database-log` found the write-ahead log of an
+earlier database beside the copy. Repeat step 2, or rebuild the database from
+the log with `provision` and `restore`. One refused as
+`recovery-unsafe` found a copy that does not belong to this recovery log, for
+example another installation's backup, and changed nothing in the log.
 
 ### Walk through Relay
 
@@ -212,10 +272,14 @@ more, or that carries an earlier epoch, returns `restore-required`. So does a
 database whose restore stopped before its local commit. Open each of them with
 the `restore` reason, which advances the epoch and starts a new quarantine.
 
-Always use `restore` for a database that came from a backup. Recovery cannot
-tell a copy from the current epoch that misses at most one decision from a
-crashed database. It still fences the earlier coordinator and replays to the
-verified head, so no admission or purge is lost, but it starts no quarantine.
+Always use `restore` for a database that came from a backup.
+`recoverHubStorage` cannot tell a copy from the current epoch that misses at
+most one decision from a crashed database. It still fences the earlier
+coordinator and replays to the verified head, so no admission or purge is
+lost, but it starts no quarantine. The installed program
+[checks the origin](#back-up-and-restore) before it calls this function. Use
+`rehearseRecovery` with the same options to learn whether a recovery would
+succeed without moving the fence or changing the database.
 
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
@@ -332,9 +396,11 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_add_partition(text, bigint, bigint, text)
   TO hub_writer;
 
-GRANT SELECT ON public.coordinator TO recovery_operator;
+GRANT SELECT ON public.coordinator, public.recovery_database
+  TO recovery_operator;
 GRANT EXECUTE ON FUNCTION
-  public.recovery_advance_fence(text, bigint, bigint, boolean)
+  public.recovery_advance_fence(text, bigint, bigint, boolean),
+  public.recovery_record_database(text, bigint, bigint, text)
   TO recovery_operator;
 ```
 

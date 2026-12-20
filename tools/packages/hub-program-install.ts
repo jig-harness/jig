@@ -27,6 +27,12 @@ export async function provisionAnchor(address: string) {
     );
   const owner = new SQL(url, { max: 1 });
   try {
+    // The database is disposable, so every walkthrough starts from empty.
+    await owner
+      .unsafe(
+        "DROP SCHEMA public CASCADE; CREATE SCHEMA public; DROP ROLE IF EXISTS hub_writer, recovery_operator;",
+      )
+      .simple();
     for (const file of [
       "design/hub-storage/anchor.sql",
       "packages/hub/src/recovery-log/payload.sql",
@@ -58,12 +64,20 @@ export async function provisionAnchor(address: string) {
 
 /** The anchor's coordinator fence token, read as its owner. */
 export async function readFenceToken(address: string) {
+  return (await readCoordinator(address)).fence;
+}
+
+/** The anchor's coordinator row, read as its owner. */
+export async function readCoordinator(address: string) {
   const url = new URL(address);
   url.username = "postgres";
   const owner = new SQL(url, { max: 1 });
   try {
     const [row] = await owner`SELECT * FROM public.coordinator`;
-    return Number(Object.values(row)[1]);
+    return {
+      fence: Number(row.coordinator_fence_token),
+      epoch: Number(row.recovery_epoch),
+    };
   } finally {
     await owner.close();
   }
@@ -118,7 +132,11 @@ async function install(cwd: string) {
   for (const file of [config.recoveryUrlFile, config.recoveryOperatorUrlFile])
     writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test");
   const env = installEnv(cwd, join(cwd, "denied.log"));
-  function command(action: string, overrides: object = {}) {
+  function command(
+    action: string,
+    overrides: object = {},
+    args: readonly string[] = [],
+  ) {
     writeFileSync(
       join(cwd, "config.json"),
       JSON.stringify({ ...config, ...overrides }),
@@ -130,10 +148,16 @@ async function install(cwd: string) {
       "hub/main.js",
       action,
       "config.json",
+      ...args,
     ];
   }
-  function run(action: string, overrides: object = {}, error?: string) {
-    const result = Bun.spawnSync(command(action, overrides), {
+  function run(
+    action: string,
+    overrides: object = {},
+    error?: string,
+    args?: readonly string[],
+  ) {
+    const result = Bun.spawnSync(command(action, overrides, args), {
       cwd,
       env,
       timeout: 15000,
@@ -145,6 +169,7 @@ async function install(cwd: string) {
       expect(output).toContain(error);
       expect(output).not.toMatch(/hub.listening|"listeners"/);
     } else expectSpawnExit(result, 0, action);
+    return output;
   }
   async function serve(
     walk: (

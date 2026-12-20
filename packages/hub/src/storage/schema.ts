@@ -7,9 +7,8 @@ import inventory from "./migrations/0002_inventory.sql" with { type: "text" };
 
 import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
 
-import { HUB_SCHEMA_VERSION } from "./version.ts";
+import { HUB_APPLICATION_ID, HUB_SCHEMA_VERSION } from "./version.ts";
 
-const applicationId = 0x4a485542; // JHUB
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
 const migrations = [authority, inventory, recovery];
@@ -41,7 +40,7 @@ function expectedSchemas(): readonly string[] {
 export function requireHubSchema(db: Database) {
   const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
   const version = db.query("PRAGMA main.user_version").values()[0]?.[0];
-  assert(Number(id) === applicationId, "foreign SQLite database");
+  assert(Number(id) === HUB_APPLICATION_ID, "foreign SQLite database");
   assert(
     Number(version) === HUB_SCHEMA_VERSION,
     "unsupported Hub schema version",
@@ -64,9 +63,9 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
       version === 0 &&
       !db.query("SELECT 1 FROM main.sqlite_schema LIMIT 1").get()
     ) {
-      db.exec(`PRAGMA main.application_id = ${applicationId}`);
+      db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
     } else {
-      assert(id === applicationId, "foreign SQLite database");
+      assert(id === HUB_APPLICATION_ID, "foreign SQLite database");
       assert(
         version && version >= 1 && version <= migrations.length,
         `unsupported Hub version ${version}`,

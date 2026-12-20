@@ -47,6 +47,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { closeDatabase, commit, untouched } from "./origin.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
@@ -70,6 +71,7 @@ function coordinatorWriter(
     Awaited<ReturnType<typeof recoverDatabase>>,
     { ok: true }
   >["value"],
+  databasePath: string,
   options: HubRecoveryOptions,
   now: () => number,
 ) {
@@ -81,7 +83,11 @@ function coordinatorWriter(
 
   function close() {
     reader.close();
-    sqlite.close();
+    try {
+      closeDatabase(sqlite, databasePath, untouched(databasePath));
+    } catch (error) {
+      diagnose(options.onFailure, error);
+    }
   }
 
   function finish() {
@@ -208,7 +214,7 @@ function coordinatorWriter(
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
-      sqlite.run("COMMIT");
+      commit(sqlite, databasePath);
       return outcome;
     });
 
@@ -255,7 +261,7 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
-      sqlite.run("COMMIT");
+      commit(sqlite, databasePath);
       return changed;
     });
   }
@@ -275,7 +281,7 @@ function coordinatorWriter(
       if (!added.ok) return pause(added.code);
       if (disposed) return pause();
       insertPartition(db, partition);
-      sqlite.run("COMMIT");
+      commit(sqlite, databasePath);
       return changed;
     });
   }
@@ -304,7 +310,12 @@ export async function recoverHubStorage(
   const connection = recovered.value;
   const { read, fence } = connection;
   const now = options.now ?? Date.now;
-  const writer = coordinatorWriter(connection, options, now);
+  const writer = coordinatorWriter(
+    connection,
+    config.databasePath,
+    options,
+    now,
+  );
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
   const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);

@@ -215,8 +215,8 @@ test.skipIf(!postgres)(
       expect(await readFenceToken(anchorUrl)).toBe(2);
       await serve(({ feed }) => ready(feed));
       expect(await readFenceToken(anchorUrl)).toBe(3);
-      // A local write lock is available again. No acknowledged recovery entry
-      // authorizes this checkpoint, so the next start has to refuse it.
+      // A local write lock is available again. Another program changed the file
+      // after the Hub closed it, so the next start cannot vouch for it.
       {
         using db = new Database(config.databasePath, { readwrite: true });
         db.run(
@@ -224,7 +224,10 @@ test.skipIf(!postgres)(
           ["b".repeat(64)],
         );
       }
-      run("start", {}, "recovery-unsafe");
+      run("start", {}, "restore-required");
+      // No acknowledged recovery entry authorizes this checkpoint either.
+      run("restore", {}, "recovery-unsafe");
+      expect(await readFenceToken(anchorUrl)).toBe(3);
     });
   },
   45000,

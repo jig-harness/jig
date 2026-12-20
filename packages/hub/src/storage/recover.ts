@@ -32,6 +32,7 @@ import {
   readHead,
   safeInteger,
 } from "./connection.ts";
+import { closeDatabase, commit, untouched } from "./origin.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
 
@@ -149,30 +150,33 @@ export function applyPurgeMarkers(
   }
 }
 
-async function fencePrevious(
-  config: ListenerStorageConfig,
-  options: HubRecoveryOptions,
-) {
+function fences(config: ListenerStorageConfig, options: HubRecoveryOptions) {
   const previous = { ...options.expectedFence };
   if (
     !validFence(previous) ||
     previous.instanceId !== config.instance.instanceId
   )
     throw new RecoveryStopped("invalid-input");
+  const next: RecoveryFence = Object.freeze({
+    instanceId: previous.instanceId,
+    coordinatorFenceToken: previous.coordinatorFenceToken + 1,
+    recoveryEpoch:
+      previous.recoveryEpoch + Number(options.reason === "restore"),
+  });
+  return { previous, next };
+}
+
+async function fencePrevious(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+) {
+  const { previous, next } = fences(config, options);
   const fence = required(
     await options.coordinator.advanceFence(previous, options.reason),
   );
-  if (
-    !matchesFence(fence, {
-      instanceId: previous.instanceId,
-      coordinatorFenceToken: previous.coordinatorFenceToken + 1,
-      recoveryEpoch:
-        previous.recoveryEpoch + Number(options.reason === "restore"),
-    }) ||
-    !validFence(fence)
-  )
+  if (!matchesFence(fence, next) || !validFence(fence))
     throw new RecoveryStopped("invalid-anchor-evidence");
-  return Object.freeze({ ...fence });
+  return next;
 }
 
 function sameCheckpoint(a: RecoveryCheckpoint, b: RecoveryCheckpoint) {
@@ -263,6 +267,7 @@ function verifyLocalEntry(
 async function collectReplay(
   log: HostedRecoveryLog,
   fence: RecoveryFence,
+  current: RecoveryFence,
   local: ReturnType<typeof localPositions>,
 ) {
   const { heads, position: localPosition } = local;
@@ -272,7 +277,7 @@ async function collectReplay(
   for (const position of heads) {
     const tail = required(
       await log.readTail({
-        ...fence,
+        ...current,
         partition: position.partition,
         localHead: position.checkpoint,
         includeLocalEntry: true,
@@ -301,20 +306,23 @@ async function collectReplay(
   return missing;
 }
 
+/** Replay under a new fence. A rehearsal reads the log under the fence that is
+ * still current, and rolls its changes back. */
 async function replay(
   sqlite: Database,
   db: Queries,
   log: HostedRecoveryLog,
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
+  current = fence,
 ) {
-  const adopted = await adoptPartitions(db, log, fence);
+  const adopted = await adoptPartitions(db, log, current);
   const local = localPositions(db, fence);
   // A restore commits its new epoch and quarantine together. A database behind
   // the anchor's epoch is an older copy or a restore that never committed.
   if (reason === "reconcile" && local.epoch < fence.recoveryEpoch)
     throw new RecoveryStopped("restore-required");
-  const missing = await collectReplay(log, fence, local);
+  const missing = await collectReplay(log, fence, current, local);
   // A coordinator stops at its first unconfirmed commit, so its own database
   // misses at most one decision or one added partition. A longer gap is an
   // older copy, which needs the epoch advance and quarantine of a restore.
@@ -334,7 +342,7 @@ async function replay(
     position.serial = decided.serial;
     position.opId = entry.opId;
   }
-  applyPurgeMarkers(db, required(await log.readPurgeMarkers(fence)));
+  applyPurgeMarkers(db, required(await log.readPurgeMarkers(current)));
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
@@ -352,15 +360,70 @@ export function diagnose(
   }
 }
 
+function abandon(
+  error: unknown,
+  sqlite: Database | undefined,
+  databasePath: string,
+  known: boolean,
+  options: HubRecoveryOptions,
+) {
+  diagnose(options.onFailure, error);
+  try {
+    if (sqlite?.inTransaction) sqlite.run("ROLLBACK");
+  } catch (rollbackError) {
+    diagnose(options.onFailure, rollbackError);
+  }
+  try {
+    if (sqlite) closeDatabase(sqlite, databasePath, known);
+  } catch (closeError) {
+    diagnose(options.onFailure, closeError);
+  }
+  return failure(error instanceof RecoveryStopped ? error.code : "unavailable");
+}
+
+/** Find out whether a recovery would succeed, without moving the fence or
+ * changing the database. A refusal here stops no Hub that is serving. */
+export async function rehearseRecovery(
+  config: ListenerStorageConfig,
+  options: HubRecoveryOptions,
+): Promise<RecoveryResult<void>> {
+  const { databasePath } = config;
+  let sqlite: Database | undefined;
+  let known = false;
+  try {
+    const { previous, next } = fences(config, options);
+    known = untouched(databasePath);
+    const connected = connect(config);
+    sqlite = connected.sqlite;
+    sqlite.run("BEGIN IMMEDIATE");
+    await replay(
+      sqlite,
+      connected.db,
+      options.log,
+      next,
+      options.reason,
+      previous,
+    );
+    sqlite.run("ROLLBACK");
+    closeDatabase(sqlite, databasePath, known);
+    return success(undefined);
+  } catch (error) {
+    return abandon(error, sqlite, databasePath, known, options);
+  }
+}
+
 /** Fence the old coordinator before locking or consulting the local store. */
 export async function recoverDatabase(
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
 ) {
+  const { databasePath } = config;
   let sqlite: Database | undefined;
   let reader: Database | undefined;
+  let known = false;
   try {
     const fence = await fencePrevious(config, options);
+    known = untouched(databasePath);
     const connected = connect(config);
     sqlite = connected.sqlite;
     const { db } = connected;
@@ -379,9 +442,11 @@ export async function recoverDatabase(
     const writer = sqlite;
     const capture = rows.capture();
     required(
-      await options.log.withCurrentFence(fence, () => writer.run("COMMIT")),
+      await options.log.withCurrentFence(fence, () =>
+        commit(writer, databasePath),
+      ),
     );
-    reader = new Database(config.databasePath, {
+    reader = new Database(databasePath, {
       readonly: true,
       safeIntegers: true,
       strict: true,
@@ -395,18 +460,7 @@ export async function recoverDatabase(
       capture,
     });
   } catch (error) {
-    diagnose(options.onFailure, error);
-    if (sqlite?.inTransaction) {
-      try {
-        sqlite.run("ROLLBACK");
-      } catch (rollbackError) {
-        diagnose(options.onFailure, rollbackError);
-      }
-    }
     reader?.close();
-    sqlite?.close();
-    return failure(
-      error instanceof RecoveryStopped ? error.code : "unavailable",
-    );
+    return abandon(error, sqlite, databasePath, known, options);
   }
 }

@@ -2,25 +2,36 @@ import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
-import { openHubStorage } from "../storage/index.ts";
+import { isBackup } from "../storage/backup.ts";
+import { verifyStored } from "../storage/connection.ts";
+import { logIsStale } from "../storage/origin.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { requirePorts } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
 function requireProvisioned(storage: Config["storage"]) {
+  const { databasePath } = storage;
+  // Both checks read the files without opening them as a database, so a log
+  // that a replaced database left behind is never applied to its successor.
+  if (
+    checked(
+      "storage-unavailable",
+      () => isBackup(databasePath) || logIsStale(databasePath),
+    )
+  )
+    throw Refusal.restore();
   const ready = checked("storage-unavailable", () =>
-    isProvisioned(storage.databasePath),
+    isProvisioned(databasePath),
   );
   if (!ready) throw new Refusal("unprovisioned-database");
   // Refuse a foreign or damaged database before the anchor's fence moves.
-  checked("storage-unavailable", () => {
-    using _check = openHubStorage(storage);
-  });
+  checked("storage-unavailable", () => verifyStored(storage));
 }
 
 // The installed Hub owns the process. Signals only wake the main task,
@@ -59,12 +70,15 @@ async function serve(
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
+  // A second Hub on this machine is refused here, while the first one serves.
+  await requirePorts(server.listeners);
   await using anchor = await connectRecovery(
     config.recoveryUrl,
     config.recoveryOperatorUrl,
     storage,
     clock,
-    logger,
+    (kind) =>
+      logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
   );
   using stop = termination(config.shutdownMs);
   const result = await startHub({
