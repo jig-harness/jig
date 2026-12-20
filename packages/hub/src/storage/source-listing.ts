@@ -78,7 +78,13 @@ export function sourceListingOperations(db: Queries) {
       ): boolean => {
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (item.state === "closed") return true;
+        if (
+          item.state === "closed" ||
+          item.closedAtMs !== null ||
+          item.workflow === "done" ||
+          item.workflow === "cancelled"
+        )
+          return true;
         const { issueLabels } = item.families;
         return (
           !!issueLabels &&
@@ -104,7 +110,9 @@ export function sourceListingOperations(db: Queries) {
           ? db
               .all<{ item: string }>(
                 sql`SELECT item FROM source_item WHERE p=${p} AND source_kind='issue'
-                  AND source_state='open' AND evidence_rev<=${since}
+                  AND closed_ms IS NULL AND source_state IS NOT 'closed'
+                  AND workflow IS NOT 'done' AND workflow IS NOT 'cancelled'
+                  AND evidence_rev<=${since}
                   AND json_extract(item,'$[0]')=${namespace}
                   ORDER BY item`,
               )

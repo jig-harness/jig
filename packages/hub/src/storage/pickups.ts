@@ -112,7 +112,11 @@ function blockersOf(
       state: string | null;
       known: bigint;
     }>(
-      sql`SELECT DISTINCT e.peer_p AS partition,e.peer AS item,b.source_state AS state,
+      sql`SELECT DISTINCT e.peer_p AS partition,e.peer AS item,
+          CASE WHEN b.item IS NULL THEN NULL
+            WHEN b.source_state='closed' OR b.closed_ms IS NOT NULL
+              OR b.workflow IN ('done','cancelled') THEN 'closed'
+            ELSE b.source_state END AS state,
           b.item IS NOT NULL AS known
         FROM item_edge AS e LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
         WHERE e.p=${partition} AND e.item=${item} AND e.relation='blocked-by'
@@ -313,7 +317,8 @@ export function pickupOperations(
               sql`SELECT i.item FROM item_facet AS f
                 JOIN source_item AS i ON i.p=f.p AND i.item=f.item
                 WHERE f.p=${p} AND f.facet='issue-label' AND f.value_text=${label}
-                  AND i.source_kind='issue' AND i.source_state='open'
+                  AND i.source_kind='issue' AND i.closed_ms IS NULL
+                  AND (i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'))
                   AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))
                 ORDER BY i.item`,
             )

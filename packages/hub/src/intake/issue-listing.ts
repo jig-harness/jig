@@ -13,12 +13,14 @@ import type { ReadOutcome } from "./read.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
 
-export interface IssueListerOptions {
-  readonly forgeId: string;
+export type IssueListerOptions = (
+  | { readonly forgeId: string }
+  | { readonly sourceInstanceId: string }
+) & {
   readonly storage: StoragePort<"issuesToRead" | "listingStart">;
   readonly reader: {
     openIssues(
-      repositoryId: string,
+      namespace: string,
       cursor: string | null,
       signal?: AbortSignal,
     ): Promise<ReadOutcome<ListedIssues>>;
@@ -26,7 +28,9 @@ export interface IssueListerOptions {
   readonly refresher: Pick<SourceRefresher, "refreshUnmoved">;
   readonly nowMs: () => number;
   readonly onDefect: OnDefect;
-}
+  /** Maximum pages per pass; defaults to 10. */
+  readonly maxPages?: number;
+};
 
 export interface ListingResult {
   /** The issues read in this pass. */
@@ -85,7 +89,10 @@ type Listing = Omit<
 
 export function createIssueLister(options: IssueListerOptions): IssueLister {
   const { storage, reader, refresher, nowMs } = options;
-  const partition = trackerPartition(options.forgeId);
+  const maxPages = options.maxPages ?? MAX_PAGES;
+  const partition = trackerPartition(
+    "sourceInstanceId" in options ? options.sourceInstanceId : options.forgeId,
+  );
 
   /** What the pages that arrived hold, and when a failed one may be asked for
    * again. Only a listing with its last page is complete. */
@@ -98,7 +105,7 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       complete,
     });
     let cursor: string | null = null;
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
+    for (let page = 1; page <= maxPages; page += 1) {
       const answer: ReadOutcome<ListedIssues> = await reader.openIssues(
         namespace,
         cursor,

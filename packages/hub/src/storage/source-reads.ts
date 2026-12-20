@@ -414,14 +414,26 @@ export function readUpToDate(db: Queries, item: SourceTarget): boolean {
 export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
   inputs.some(({ partition, target }) =>
     tx
-      .all<SourceTarget & { state: string | null }>(
-        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+      .all<
+        SourceTarget & {
+          state: string | null;
+          workflow: string | null;
+          closedMs: bigint | null;
+        }
+      >(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state,
+            b.workflow AS workflow,b.closed_ms AS closedMs
           FROM item_edge AS e
           LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
           WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
       )
       .some(
-        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+        ({ state, workflow, closedMs, ...peer }) =>
+          (state !== "closed" &&
+            closedMs === null &&
+            workflow !== "done" &&
+            workflow !== "cancelled") ||
+          !readUpToDate(tx, peer),
       ),
   );
 

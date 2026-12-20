@@ -1221,7 +1221,9 @@ the Hub reads only the other.
     "tokenFile": "/run/secrets/linear-read-token",
     "callsPerHour": 500,
     "organizationId": "<Linear organization ID>",
-    "teamIds": ["<Linear team ID>"]
+    "teamIds": ["<Linear team ID>"],
+    "pickupLabel": "ready-for-hub",
+    "teamRepositories": { "<Linear team ID>": "1001" }
   }
 }
 ```
@@ -1247,14 +1249,17 @@ the Hub reads only the other.
   `hub.json` itself. List the new key beside the old one to rotate.
 - **Secret files** follow the rules of the Hub's other secret files. Each one
   holds one value, and a message names the file at most. `webhookSecretFiles`
-  takes one or two files, each with at least 16 characters. To rotate, list the
-  new secret beside the old one and restart the Hub, change the secret at the
-  source, then remove the old file from the list.
+  takes one or two files, each with at least 16 characters; `linear` may omit
+  `webhookSecretFiles` for read-only polling without webhooks (deliveries to
+  `/webhooks/linear` are then refused). To rotate, list the new secret beside
+  the old one and restart the Hub, change the secret at the source, then remove
+  the old file from the list.
 - **Token files** hold a GitHub token (a personal one, or an installation token
-  of a GitHub App) and a Linear API key or access token. The Hub reads the file
-  again for every request, so the host can replace a token that expires. Read
-  access to the repositories and teams is enough, and for the registry token
-  read access to its metadata and contents, given an attestation.
+  of a GitHub App) and a Linear personal API key (`lin_api_…`, sent bare) or
+  OAuth access token (sent as `Bearer`). The Hub reads the file again for every
+  request, so the host can replace a token that expires. Read access to the
+  repositories and teams is enough, and for the registry token read access to
+  its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart or a restore does not start the hour again. After a jump of the clock
@@ -1273,10 +1278,18 @@ the Hub reads only the other.
   offered keeps its recorded base through publication, repair and settlement.
   The branch must exist and must be outside the namespace used for attempt
   branches.
-- **`pickupLabel`** is optional and stands in `github`. An open issue with this
-  label is [offered without a command](#offers-without-the-command). It is
+- **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
+  this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
-  Without it only `dispatch` makes offers.
+  Without it only `dispatch` makes GitHub offers.
+- **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
+  is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
+  of a configured GitHub repository so that team's issues appear in Work and
+  target that repository when offered. Claiming and settling a Linear issue on
+  Linear itself stay manual in this step: a later step adds host Linear reads
+  (`world.read` or a read-only Linear snapshot), `tracker.write` effect
+  admission, and a Linear write credential for assignment, comments, and
+  closing after merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -1416,11 +1429,16 @@ and every scan has its own turn, so a busy source holds up no other.
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
 - **Listings.** Every five minutes it lists the open issues of each GitHub
-  repository, up to ten pages of 100 with the newest change first. It then reads
-  the ones the Hub never read, the ones that changed since it did, and the ones
-  the Hub holds as open but the source no longer lists, at most 100 in a pass.
-  A lost issue delivery is repaired this way. An issue that did not change is
-  not read again, because that would end an offer that rests on it.
+  repository (up to ten pages of 100, newest change first) and each Linear team
+  (up to twenty pages of 50, excluding `completed`, `canceled`, `duplicate` and
+  trashed issues, newest change first). It then reads the ones the Hub never
+  read, the ones that changed since it did, and the ones the Hub holds as open
+  but the source no longer lists, at most 100 in a pass. A lost issue delivery
+  is repaired this way, and polling-only Linear workspaces stay current without
+  webhooks. An issue that did not change is not read again, because that would
+  end an offer that rests on it. On Linear `RATELIMITED` or HTTP 429 answers,
+  the transport reads `x-ratelimit-complexity-*`, `x-complexity`, and
+  `x-ratelimit-requests-*` headers to hold until the spent window resets.
 
 A source is first read once its registry has been asked about it. Four sources
 are asked about at a time, so one slow registry does not hold up the others.
@@ -1455,17 +1473,16 @@ leading codes of a refusal.
   through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
-- Nothing lists the open pull requests of a repository or the issues of a
-  Linear team for a read, so one the Hub has never read waits for its next
-  delivery. So does a pull request whose approval has expired.
+- Nothing lists the open pull requests of a repository for a read, so one the
+  Hub has never read waits for its next delivery. So does a pull request whose
+  approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery of a pull request or a Linear issue is not repaired by itself.
-  Nothing asks for a failed delivery again, and a scan does not queue the items
-  it lists for a read.
-- A listing holds the 1,000 open issues that changed last. In a repository with
-  more, an older issue stays unknown until it changes, and one that was closed
-  without a delivery stays open in the Hub.
+- A lost delivery of a pull request is not repaired by itself without
+  `sources.github.app`. A scan does not queue the items it lists for a read.
+- A listing holds the 1,000 open issues that changed last. In a repository or
+  Linear team with more, an older issue stays unknown until it changes, and one
+  that was closed without a delivery stays open in the Hub.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.

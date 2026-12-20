@@ -72,18 +72,34 @@ function wholeNumber(headers: Headers, name: string): number | null {
   return text !== null && /^\d{1,15}$/.test(text) ? Number(text) : null;
 }
 
+/** A header's signed whole number, or null when it holds none. */
+function signedNumber(headers: Headers, name: string): number | null {
+  const text = headers.get(name);
+  return text !== null && /^-?\d{1,15}$/.test(text) ? Number(text) : null;
+}
+
 /** When a spent quota returns, as GitHub (in seconds) or Linear (in
  * milliseconds) says it. */
 function resetOf(headers: Headers, nowMs: number): number | null {
   const after = wholeNumber(headers, "retry-after");
   if (after !== null) return nowMs + after * 1_000;
-  const ends: number[] = [];
-  for (const window of ["requests", "complexity"]) {
+  const complexity = wholeNumber(headers, "x-complexity");
+  const spentEnds: number[] = [];
+  const namedEnds: number[] = [];
+  for (const window of ["requests", "complexity"] as const) {
     const end = wholeNumber(headers, `x-ratelimit-${window}-reset`);
-    if (end !== null && headers.get(`x-ratelimit-${window}-remaining`) === "0")
-      ends.push(end);
+    if (end === null) continue;
+    namedEnds.push(end);
+    const remaining = signedNumber(headers, `x-ratelimit-${window}-remaining`);
+    const short =
+      window === "complexity" &&
+      remaining !== null &&
+      complexity !== null &&
+      remaining < complexity;
+    if ((remaining !== null && remaining <= 0) || short) spentEnds.push(end);
   }
-  if (ends.length > 0) return Math.max(...ends);
+  if (spentEnds.length > 0) return Math.max(...spentEnds);
+  if (namedEnds.length > 0) return Math.max(...namedEnds);
   const reset = wholeNumber(headers, "x-ratelimit-reset");
   return reset === null ? null : reset * 1_000;
 }

@@ -206,6 +206,62 @@ export function bindings(
   ];
 }
 
+function mappedLinearSource(
+  github: SourcesConfig["github"],
+  linear: SourcesConfig["linear"],
+) {
+  if (!github || !linear?.teamRepositories) return undefined;
+  const teams = Object.entries(linear.teamRepositories).flatMap(
+    ([teamId, repositoryId]) => {
+      const matched = github.repositories.find(
+        (known) => known.repositoryId === repositoryId,
+      );
+      return matched ? [{ teamId, repository: matched }] : [];
+    },
+  );
+  return teams.length > 0
+    ? {
+        organizationId: linear.organizationId,
+        teams,
+        pickupLabel: linear.pickupLabel,
+      }
+    : undefined;
+}
+
+function buildLinearReader(
+  source: (
+    name: SourceName,
+    tokenFile: string,
+  ) => {
+    governed: GovernedDependencies;
+    key: string;
+    scope: ReturnType<typeof createBoundScope>;
+    transport: ReturnType<typeof createGraphqlTransport>["send"];
+    requestId: typeof randomUUID;
+  },
+  github: SourcesConfig["github"],
+  linear: SourcesConfig["linear"],
+) {
+  if (!linear) return undefined;
+  const teamRepositories = new Map(
+    Object.entries(linear.teamRepositories ?? {}),
+  );
+  return createLinearReader({
+    ...source("linear", linear.tokenFile),
+    organizationId: linear.organizationId,
+    ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
+    ...(github
+      ? {
+          forge: {
+            forgeId: GITHUB_FORGE,
+            webOrigin: "https://github.com",
+            repositories: github.repositories,
+          },
+        }
+      : {}),
+  });
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
@@ -278,25 +334,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       tracksReadiness: (repo, number) =>
         storage.tracksPullReadiness(repo, number),
     });
+  const linearReader = buildLinearReader(source, github, linear);
   const readers = [
-    ...(githubReader === undefined ? [] : [githubReader]),
-    ...(linear === undefined
-      ? []
-      : [
-          createLinearReader({
-            ...source("linear", linear.tokenFile),
-            organizationId: linear.organizationId,
-            ...(github === undefined
-              ? {}
-              : {
-                  forge: {
-                    forgeId: GITHUB_FORGE,
-                    webOrigin: "https://github.com",
-                    repositories: github.repositories,
-                  },
-                }),
-          }),
-        ]),
+    ...(githubReader ? [githubReader] : []),
+    ...(linearReader ? [linearReader] : []),
   ];
   const notice = { storage, nowMs, onDefect };
   const refresher = createSourceRefresher({ ...notice, readers });
@@ -314,6 +355,17 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       forgeId: GITHUB_FORGE,
       reader: githubReader,
       refresher,
+    });
+
+  const linearLister =
+    linear &&
+    linearReader &&
+    createIssueLister({
+      ...notice,
+      sourceInstanceId: linear.organizationId,
+      reader: linearReader,
+      refresher,
+      maxPages: 20,
     });
 
   const pulls =
@@ -417,6 +469,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
   });
+  const linearIssues = mappedLinearSource(github, linear);
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     ...(github === undefined
@@ -452,6 +505,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             refresher,
             reader: githubReader,
             pickupLabel: github.pickupLabel,
+            ...(linearIssues ? { linear: linearIssues } : {}),
           },
         }
       : {}),
@@ -464,6 +518,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         refresher,
         scanner,
         ...(lister ? { lister } : {}),
+        ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
         recover,
       });
