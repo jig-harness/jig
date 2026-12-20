@@ -1,6 +1,6 @@
-// Scope: the trusted front for one person's private network. Tailscale Serve
-// names the person, this program proves itself to the Hub, and the browser can
-// do neither for itself. Only what is listed here passes in either direction.
+// Scope: the trusted front for one person's private network. Tailscale names
+// the person, this program proves itself to the Hub, and the browser can do
+// neither for itself. Only what is listed here passes in either direction.
 import {
   createServer,
   type IncomingMessage,
@@ -17,12 +17,32 @@ export interface FrontOptions {
   readonly secret: string;
 }
 
+/** How a request says which address was opened, and who opened it. */
+export interface WayIn {
+  /** The headers it trusts. One that comes twice is refused. */
+  readonly trusted: readonly string[];
+  /** The one that holds the opened address. */
+  readonly opened: string;
+  readonly person: (
+    incoming: IncomingMessage,
+    headers: Headers,
+  ) => string | undefined | Promise<string | undefined>;
+  /** What someone without a name is told. */
+  readonly nobody: string;
+}
+
 /** Tailscale Serve removes this header from what a client sends and sets it
  * for a person of the tailnet. A tagged device or Funnel visitor has none. */
 const PERSON = "tailscale-user-login";
 /** The address the person opened. Serve sets this one too, and gives a Unix
  * socket `Host: localhost`. */
 const OPENED = "x-forwarded-host";
+const SERVE: WayIn = {
+  trusted: [OPENED, PERSON],
+  opened: OPENED,
+  person: (_, headers) => headers[PERSON],
+  nobody: "Open this address from a device you signed in to your tailnet.",
+};
 
 /** What a browser may tell the Hub. Both of the front's own headers, any
  * credential and every forwarding header stay behind. */
@@ -35,7 +55,6 @@ const PASSED = [
   "x-jig-csrf",
   "x-jig-instance-id",
 ];
-const SINGLE = new Set([...PASSED, OPENED, PERSON]);
 const PAGE = new Set([
   "/",
   "/favicon.svg",
@@ -46,14 +65,17 @@ const PAGE = new Set([
 /** They describe one connection, and the front has its own with the browser. */
 const CONNECTION = new Set(["connection", "keep-alive", "transfer-encoding"]);
 
-type Headers = Record<string, string>;
+export type Headers = Record<string, string>;
 
 /** The headers the front reads, or undefined when one of them came twice. */
-function readOnce(rawHeaders: readonly string[]): Headers | undefined {
+function readOnce(
+  rawHeaders: readonly string[],
+  single: ReadonlySet<string>,
+): Headers | undefined {
   const headers: Headers = {};
   for (let i = 0; i < rawHeaders.length; i += 2) {
     const name = rawHeaders[i]?.toLowerCase() ?? "";
-    if (!SINGLE.has(name)) continue;
+    if (!single.has(name)) continue;
     if (headers[name] !== undefined) return undefined;
     headers[name] = rawHeaders[i + 1] ?? "";
   }
@@ -81,6 +103,8 @@ function answer(reply: ServerResponse, status: number, text: string): void {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    // The next connection is asked for its person afresh.
+    ...(status === 403 ? { Connection: "close" } : {}),
   });
   reply.end(`${text}\n`);
 }
@@ -140,23 +164,30 @@ function passOn(
   incoming.pipe(outgoing);
 }
 
-export function createFront(options: FrontOptions): Server {
+/** What every way in does with a request. */
+export function serveThrough(
+  options: FrontOptions,
+  way: WayIn,
+): (incoming: IncomingMessage, reply: ServerResponse) => Promise<void> {
   const { host } = new URL(options.dashboardOrigin);
-  return createServer((incoming, reply) => {
-    const headers = readOnce(incoming.rawHeaders);
+  const single = new Set([...PASSED, ...way.trusted]);
+  return async (incoming, reply) => {
+    const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");
     // Another name that resolves to this machine would be another site.
-    if (headers[OPENED]?.toLowerCase() !== host)
+    if (headers[way.opened]?.toLowerCase() !== host)
       return answer(reply, 421, "This front serves another address.");
-    const person = headers[PERSON];
-    if (!person)
-      return answer(
-        reply,
-        403,
-        "Open this address from a device you signed in to your tailnet.",
-      );
+    const person = await way.person(incoming, headers);
+    // The page may have gone away while Tailscale was asked.
+    if (reply.destroyed) return;
+    if (!person) return answer(reply, 403, way.nobody);
     const path = served(incoming.method, incoming.url);
     if (!path) return answer(reply, 404, "Not found.");
     return passOn(options, incoming, reply, path, headers, person);
-  });
+  };
+}
+
+/** The front behind Tailscale Serve. */
+export function createFront(options: FrontOptions): Server {
+  return createServer(serveThrough(options, SERVE));
 }
