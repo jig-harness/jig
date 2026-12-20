@@ -51,7 +51,7 @@ function read(asked: World, nodes: readonly object[] = [], log?: string) {
   const gh = join(root, "gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\n[ "$2" = graphql ] && exec cat '${root}/nodes'\nexec cat '${root}/log'\n`,
+    `#!/bin/sh\n[ "$2" = graphql ] && exec cat '${root}/nodes'\ncase "$*" in */logs) exec cat '${root}/log';; esac\nexit 1\n`,
   );
   chmodSync(gh, 0o755);
   const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
@@ -122,4 +122,55 @@ test("a log is cut to what leads to its last error", async () => {
 
 test("a log that is gone leaves the check without one", async () => {
   expect((await read(failed)).failedChecks).toEqual(failed.failedChecks ?? []);
+});
+
+/** Read a red check while gh is this script, with its path in $last. */
+function readWith(cases: string) {
+  const gh = join(root, "gh");
+  writeFileSync(
+    gh,
+    `#!/bin/sh\nfor last; do :; done\ncase "$*" in\n${cases}\nesac\nexit 1\n`,
+  );
+  chmodSync(gh, 0o755);
+  const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
+  return roundReader({ gh }, REPO, limits)(failed, target);
+}
+const excerptOf = async (cases: string) =>
+  (await readWith(cases)).failedChecks?.[0]?.logExcerpt;
+
+test("a log with colors is read from a gh that asks to be told, and an older one", async () => {
+  expect(
+    await excerptOf(
+      '*--allow-escape-sequences*/12/logs) echo "It broke"; exit;;',
+    ),
+  ).toBe("It broke");
+  expect(
+    await excerptOf(
+      '*--allow-escape-sequences*) exit 1;;\n*/12/logs) echo "It broke"; exit;;',
+    ),
+  ).toBe("It broke");
+});
+
+test("a required check that only sums up brings the logs of the jobs that failed", async () => {
+  const jobs = [
+    { id: 12, name: "gates", conclusion: "failure" },
+    { id: 13, name: "tests", conclusion: "failure" },
+    { id: 14, name: "lint", conclusion: "success" },
+  ];
+  expect(
+    await excerptOf(`*/jobs/12/logs) echo "##[error]tests(failure)"; exit;;
+*/jobs/13/logs) echo "(fail) it adds"; exit;;
+*/jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
+*/runs/5/attempts/2/jobs*) echo '${JSON.stringify({ jobs })}'; exit;;`),
+  ).toBe(
+    '##[error]tests(failure)\n\n[The job "tests" of the same run failed too]\n(fail) it adds',
+  );
+});
+
+test("a long log still names the test that failed early in it", async () => {
+  const log = `(fail) it adds\n${"x".repeat(40_000)}\n##[error]Exit 1\n`;
+  const [check] = (await read(failed, [], log)).failedChecks ?? [];
+  expect(check?.logExcerpt).toContain("(fail) it adds");
+  expect(check?.logExcerpt).toEndWith("##[error]Exit 1");
+  expect(check?.logExcerpt?.length).toBeLessThanOrEqual(16_384);
 });

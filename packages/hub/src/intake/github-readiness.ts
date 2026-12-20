@@ -193,6 +193,24 @@ function completeThreads(connection: unknown): boolean {
   );
 }
 
+const ASSOCIATIONS: readonly unknown[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** Anybody can comment in a public repository, and may not start work by it.
+ * An app can write to a pull request only where the repository installed it. */
+const mayAsk = ({ authorAssociation, author }: Json): boolean =>
+  ASSOCIATIONS.includes(authorAssociation) ||
+  object(author)?.__typename === "Bot";
+
+/** A thread up to the last comment of somebody who may ask: its revision, 0
+ * when there is none, or undefined when the answer does not say. */
+function askedRevision(comments: Json | undefined): number | undefined {
+  const { totalCount, nodes } = comments ?? {};
+  if (!Number.isSafeInteger(totalCount) || !Array.isArray(nodes))
+    return undefined;
+  const last = nodes.findLastIndex((node) => mayAsk(object(node) ?? {}));
+  return last === -1 ? 0 : Number(totalCount) - (nodes.length - 1 - last);
+}
+
 /** What reviewers ask for at this head, in a fixed order, or null when the
  * answer leaves a part of it out. `threads` are those of every page. */
 export function reviewPoints(
@@ -204,8 +222,9 @@ export function reviewPoints(
     .filter((thread) => thread?.isResolved !== true)
     .map((thread) => ({
       id: text(thread?.id, 128),
-      revision: object(thread?.comments)?.totalCount,
-    }));
+      revision: askedRevision(object(thread?.comments)),
+    }))
+    .filter(({ revision }) => revision !== 0);
   const reviews = wholeList(
     members(pull.latestOpinionatedReviews, (review) => review, 100),
   );
@@ -214,8 +233,9 @@ export function reviewPoints(
   // threads. One of an earlier head may be answered already.
   const requests = reviews
     .filter(
-      ({ state, body, commit }) =>
+      ({ state, body, commit, ...review }) =>
         state === "CHANGES_REQUESTED" &&
+        mayAsk(review) &&
         typeof body === "string" &&
         body.trim() !== "" &&
         object(commit)?.oid === pull.headRefOid,

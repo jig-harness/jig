@@ -50,7 +50,8 @@ export interface PullCheck {
 }
 
 /** Something a reviewer asks for: an unresolved thread, or the text of a change
- * request at the head. The revision rises with every comment of a thread. */
+ * request at the head. The revision is the number of a thread's comments up to
+ * the last one of somebody who may ask. */
 export interface ReviewPoint {
   readonly id: string;
   readonly revision: number;

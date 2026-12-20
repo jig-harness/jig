@@ -31,6 +31,15 @@ export const openedPullNumber = sql`CASE e.status
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** Matches the effect that opened the pull request of this work ID. */
+export function opensPull(workId: string) {
+  const [kind, forge, repository, number] = workId.split(":");
+  return kind === "pull"
+    ? sql`${openedPullEffect} AND ${openedPullNumber}=${number}
+        AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
+    : sql`0`;
+}
+
 /** An effect that its proof or its owner says was made. */
 export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
   AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
