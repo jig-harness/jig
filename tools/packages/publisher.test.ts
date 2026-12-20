@@ -1,0 +1,583 @@
+// Scope: the host's publisher: one branch and one draft pull request for an
+// attempt, in the claimed repository only, after the owner approved it, and
+// never a second one, whenever the program ends.
+import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
+import {
+  digestOf,
+  type Proposal,
+  type PublicationClaim,
+} from "../../packages/dispatcher/src/publisher/proposal.ts";
+import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
+import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
+import {
+  parseSettings,
+  readSettings,
+} from "../../packages/dispatcher/src/publisher/settings.ts";
+import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { claimedWork, repositories } from "./hub-work-result-fixture.ts";
+import {
+  BRANCH,
+  Killed,
+  type PublisherScratch,
+  publisherScratch,
+  REPO,
+  TOKEN,
+} from "./publisher-fixture.ts";
+
+/** These hosts do not wait for their owner. */
+const trusting = { settings: { approval: false } };
+const published = { state: "published", pullRequest: 41 } as const;
+
+/** Nothing left this host. */
+function nothingPublished({ remote, forge, effects }: PublisherScratch) {
+  expect(remote.branches()).toEqual(["main"]);
+  expect(forge.pulls).toEqual([]);
+  expect(effects.handOvers).toEqual([]);
+}
+
+test("an attempt becomes one branch and one draft pull request", async () => {
+  await using host = publisherScratch();
+  const proposal = host.propose(host.patch());
+  const request = host.request(proposal);
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+
+  expect(host.remote.branches()).toEqual([BRANCH, "main"]);
+  expect(host.remote.show("show", `${BRANCH}:README.md`)).toBe("two");
+  expect(host.remote.show("log", "--format=%P|%an|%ae|%s", "-1", BRANCH)).toBe(
+    `${host.remote.baseSha}|Jig|jig@example.test|Say two`,
+  );
+  expect(host.remote.show("rev-parse", "main")).toBe(host.remote.baseSha);
+  expect(host.forge.pulls).toEqual([
+    {
+      number: 41,
+      title: "Say two",
+      body: "It says two now.",
+      draft: true,
+      head: BRANCH,
+      base: "main",
+      maintainer_can_modify: false,
+    } as object,
+  ] as typeof host.forge.pulls);
+  expect(
+    host.forge.requests.every(
+      ({ authorization }) => authorization === `Bearer ${TOKEN}`,
+    ),
+  ).toBe(true);
+
+  expect(host.effects.effects).toEqual([
+    {
+      effectKind: "git.push",
+      target: {
+        repo: REPO,
+        branch: BRANCH,
+        expectedHeadSha: null,
+        expectedNewHeadSha: host.remote.show("rev-parse", BRANCH),
+        patchDigest: proposal.patchDigest,
+        bindingAuthorityGeneration: 1,
+      },
+    },
+    {
+      effectKind: "forge.write",
+      target: {
+        action: "pr-open",
+        repo: REPO,
+        baseBranch: "main",
+        headBranch: BRANCH,
+        titleDigest: digestOf("Say two"),
+        bodyDigest: digestOf("It says two now."),
+        bindingAuthorityGeneration: 1,
+      },
+    },
+  ]);
+  expect(host.reports).toMatchObject([
+    {
+      resultKind: "proposal",
+      outcome: "proposed",
+      patchDigest: proposal.patchDigest,
+      usage: proposal.usage,
+    },
+    { resultKind: "terminal", outcome: "completed" },
+  ]);
+
+  // Asked again, after this program or the next one ended.
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
+test("by default nothing is pushed until the owner approves exactly this", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  let shown: { id: string; inspect: string } | undefined;
+  host.onWait((count) => {
+    nothingPublished(host);
+    if (count === 2) {
+      const listed = host.cli("proposals");
+      expectSpawnExit(listed, 0);
+      shown = JSON.parse(listed.stdout);
+      expect(shown).toMatchObject({
+        repo: REPO,
+        branch: BRANCH,
+        baseBranch: "main",
+        title: "Say two",
+        files: [{ change: "M", path: "README.md" }],
+        approved: false,
+      });
+      const other = host.cli("approve", "0".repeat(24));
+      expectSpawnExit(other, 1);
+      expect(other.stderr).toStartWith("not-found:");
+    }
+    if (count === 4) {
+      assert(shown);
+      const { exitCode, stdout } = Bun.spawnSync(["sh", "-c", shown.inspect]);
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("+two");
+      expectSpawnExit(host.cli("approve", shown.id), 0);
+    }
+  });
+  expect(await host.start().publish(request)).toEqual(published);
+  expect(host.forge.pulls).toHaveLength(1);
+  expect(host.cli("proposals").stdout).toBe("");
+});
+
+test("an approval of other content approves nothing", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const publications = openPublications(join(host.state, "publisher"));
+  host.onWait((count) => {
+    if (count === 1) {
+      const [waiting] = publications.waiting();
+      waiting?.publication.approve("0".repeat(24), 1);
+    }
+    if (count === 5) host.stop.abort();
+  });
+  expect(await host.start().publish(request)).toBeUndefined();
+  nothingPublished(host);
+});
+
+test("an approved publication cannot resume on a different forge", async () => {
+  await using original = publisherScratch();
+  await using replacement = publisherScratch();
+  const request = original.request(original.propose(original.patch()));
+  original.onWait(() => {
+    const { id } = JSON.parse(original.cli("proposals").stdout);
+    expectSpawnExit(original.cli("approve", id), 0);
+    original.stop.abort();
+  });
+  expect(await original.start().publish(request)).toBeUndefined();
+  expect(
+    await original.start({ forge: replacement.settings().forge }).publish({
+      ...request,
+      signal: new AbortController().signal,
+    }),
+  ).toMatchObject({ state: "person" });
+  nothingPublished(original);
+  nothingPublished(replacement);
+});
+
+test("a record that was changed after it was shown is not published", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => host.stop.abort());
+  expect(await host.start().publish(request)).toBeUndefined();
+  const { folder } =
+    openPublications(join(host.state, "publisher")).waiting()[0]?.publication ??
+    {};
+  assert(folder);
+  const file = join(folder, "prepared.json");
+  const changed = readFileSync(file, "utf8").replace("Say two", "Say six");
+  writeFileSync(file, changed);
+  expect(
+    await host
+      .start(trusting)
+      .publish({ ...request, signal: new AbortController().signal }),
+  ).toMatchObject({ state: "person" });
+  nothingPublished(host);
+});
+
+test("a stopped attempt publishes nothing more", async () => {
+  await using waiting = publisherScratch();
+  const request = waiting.request(waiting.propose(waiting.patch()));
+  waiting.onWait(() => waiting.stop.abort());
+  expect(await waiting.start().publish(request)).toBeUndefined();
+  nothingPublished(waiting);
+
+  // The hub no longer admits the push, before the host heard of the stop.
+  await using refused = publisherScratch();
+  refused.effects.refusals.push("work-stopped");
+  expect(
+    await refused
+      .start(trusting)
+      .publish(refused.request(refused.propose(refused.patch()))),
+  ).toMatchObject({ state: "stopped" });
+  nothingPublished(refused);
+  expect(refused.reports.at(-1)).toMatchObject({ outcome: "aborted" });
+});
+
+test("a stop received while the push is being admitted prevents the send", async () => {
+  await using host = publisherScratch();
+  host.effects.beforeHandOver = () => host.stop.abort();
+  const request = host.request(host.propose(host.patch()));
+  expect(await host.start(trusting).publish(request)).toBeUndefined();
+  expect(host.remote.branches()).toEqual(["main"]);
+  expect(host.forge.pulls).toEqual([]);
+});
+
+test.each([
+  ["before the push", "git.push", "killBefore"],
+  ["after the push", "git.push", "killAfter"],
+  ["before the pull request", "forge.write", "killBefore"],
+  ["after the pull request", "forge.write", "killAfter"],
+] as const)(
+  "a program killed %s leaves no second one",
+  async (...[, kind, when]) => {
+    await using host = publisherScratch();
+    const request = host.request(host.propose(host.patch()));
+    host.effects[when] = kind;
+    await expect(host.start(trusting).publish(request)).rejects.toThrow(Killed);
+    host.effects[when] = undefined;
+    const ended = await host.start(trusting).publish(request);
+    // Handed over and never seen: only a person can know that it is not coming.
+    if (when === "killBefore") expect(ended).toMatchObject({ state: "person" });
+    else expect(ended).toEqual(published);
+    expect(host.forge.pulls).toHaveLength(when === "killAfter" ? 1 : 0);
+    expect(new Set(host.effects.handOvers).size).toBe(
+      host.effects.handOvers.length,
+    );
+  },
+);
+
+test("a program killed between push and pull request opens the one that is missing", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.effects.killAfter = "git.push";
+  await expect(host.start(trusting).publish(request)).rejects.toThrow(Killed);
+  const head = host.remote.show("rev-parse", BRANCH);
+  expect(host.forge.pulls).toEqual([]);
+  host.cleanUp();
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(head);
+  expect(host.forge.pulls).toHaveLength(1);
+});
+
+test("an end the hub did not hear of is told again in the same words", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose("not a patch"));
+  const told: object[] = [];
+  const report = (result: object) => {
+    told.push(result);
+    return told.length === 1 ? Promise.reject(new Killed()) : Promise.resolve();
+  };
+  await expect(
+    host.start({ ...trusting, report }).publish(request),
+  ).rejects.toThrow(Killed);
+  host.cleanUp();
+  expect(
+    await host.start({ ...trusting, report }).publish(request),
+  ).toMatchObject({ state: "failed" });
+  expect(told).toHaveLength(2);
+  expect(told[1]).toEqual(told[0] ?? {});
+});
+
+test("a branch that already has a pull request gets no second one", async () => {
+  await using host = publisherScratch();
+  host.forge.pulls.push({
+    number: 12,
+    title: "By hand",
+    body: "",
+    draft: false,
+    head: BRANCH,
+    base: "main",
+  });
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual({ state: "published", pullRequest: 12 });
+  expect(host.forge.pulls).toHaveLength(1);
+});
+
+test("a pull request whose answer was lost is found, not opened again", async () => {
+  await using host = publisherScratch();
+  host.forge.loseAnswer = true;
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.forge.pulls).toHaveLength(1);
+});
+
+test("a branch that exists is never moved", async () => {
+  await using host = publisherScratch();
+  host.remote.git("push", "--quiet", "origin", `main:refs/heads/${BRANCH}`);
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toMatchObject({ state: "person" });
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
+  expect(host.forge.pulls).toEqual([]);
+});
+
+test("GitHub's refusal of the pull request goes to a person", async () => {
+  await using host = publisherScratch();
+  host.forge.failing.push(422);
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual({
+    state: "person",
+    reason: `Opening the pull request of ${BRANCH} was refused: GitHub answered 422`,
+  });
+  expect(host.reports.at(-1)).toMatchObject({ outcome: "refused" });
+});
+
+type Case = [
+  string,
+  "failed" | "person",
+  (host: PublisherScratch) => {
+    proposal?: Proposal;
+    claim?: Partial<PublicationClaim>;
+    settings?: object;
+  },
+];
+
+const cases: Case[] = [
+  [
+    "a repository the owner did not name",
+    "person",
+    () => ({ settings: { repositories: ["sample/other"] } }),
+  ],
+  [
+    "a repository that now has another name",
+    "person",
+    ({ forge }) => {
+      forge.name = "Sample/Renamed";
+      return {};
+    },
+  ],
+  [
+    "a branch that is the default branch",
+    "person",
+    ({ forge }) => {
+      forge.defaultBranch = BRANCH;
+      return {};
+    },
+  ],
+  [
+    "a base commit the default branch does not contain",
+    "person",
+    ({ remote }) => {
+      const baseSha = remote.commit("other.md", "elsewhere\n");
+      remote.git("push", "--quiet", "origin", "HEAD:refs/heads/side");
+      remote.git("fetch", "--quiet", "origin");
+      return { claim: { baseSha } };
+    },
+  ],
+  [
+    "a token others can read",
+    "person",
+    (host) => {
+      host.openToken();
+      return {};
+    },
+  ],
+  [
+    "a token that is gone",
+    "person",
+    ({ root }) => ({ settings: { tokenFile: join(root, "gone") } }),
+  ],
+  [
+    "a proposal of another attempt",
+    "failed",
+    (host) => ({
+      proposal: { ...host.propose(host.patch()), attempt: 2 },
+    }),
+  ],
+  [
+    "a patch that changed after it was measured",
+    "failed",
+    (host) => {
+      const proposal = host.propose(host.patch());
+      const other = host.patch().replace("+two", "+six");
+      writeFileSync(join(host.files, "change.patch"), other);
+      return { proposal };
+    },
+  ],
+  [
+    "a patch the proposal does not name",
+    "failed",
+    (host) => ({
+      proposal: {
+        ...host.propose(host.patch()),
+        patchDigest: digestOf("another"),
+      },
+    }),
+  ],
+  [
+    "a patch that does not apply",
+    "failed",
+    (host) => ({
+      proposal: host.propose(host.patch().replace("-one", "-nine")),
+    }),
+  ],
+  [
+    "a title of two lines",
+    "failed",
+    (host) => ({
+      proposal: host.propose(host.patch(), { title: "One\nTwo" }),
+    }),
+  ],
+];
+
+test.each(cases)("%s is refused before any push", async (_name, state, set) => {
+  await using host = publisherScratch();
+  const { proposal, claim, settings } = set(host);
+  const side = host.remote.branches();
+  const ended = await host
+    .start({ settings: { approval: false, ...settings } })
+    .publish(host.request(proposal ?? host.propose(host.patch()), claim ?? {}));
+  expect(ended).toMatchObject({ state });
+  expect(host.remote.branches()).toEqual(side);
+  expect(host.forge.pulls).toEqual([]);
+  expect(host.effects.effects).toEqual([]);
+  expect(host.reports).toMatchObject([
+    {
+      resultKind: "terminal",
+      outcome: state === "failed" ? "failed" : "refused",
+    },
+  ]);
+});
+
+test("a passing refusal is asked again, and changed evidence ends with a person", async () => {
+  await using host = publisherScratch();
+  host.effects.refusals.push("hub-unreachable", "stale-revision");
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+
+  await using changed = publisherScratch();
+  changed.effects.refusals.push(...Array(30).fill("stale-revision"));
+  expect(
+    await changed
+      .start(trusting)
+      .publish(changed.request(changed.propose(changed.patch()))),
+  ).toEqual({
+    state: "person",
+    reason: "The issue changed while the attempt worked on it",
+  });
+  nothingPublished(changed);
+});
+
+test("the token goes to the remote alone, and to no address it redirects to", async () => {
+  await using host = publisherScratch();
+  const seen: string[] = [];
+  await using other = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      seen.push(`other ${request.headers.get("authorization")}`);
+      return new Response(null, { status: 404 });
+    },
+  });
+  await using remote = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      seen.push(`remote ${request.headers.get("authorization")}`);
+      const { pathname, search } = new URL(request.url);
+      return Response.redirect(
+        `http://127.0.0.1:${other.port}${pathname}${search}`,
+        302,
+      );
+    },
+  });
+  const { committer, forge } = host.settings();
+  const repository = gitRepository(
+    join(host.root, "copy"),
+    REPO,
+    {
+      committer,
+      forge: { ...forge, git: `http://127.0.0.1:${remote.port}` },
+    },
+    () => TOKEN,
+  );
+  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
+    "could not be fetched",
+  );
+  const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
+  expect(seen).toEqual([`remote Basic ${basic}`]);
+});
+
+test("the owner's settings are read whole or not at all", async () => {
+  await using host = publisherScratch();
+  const good = {
+    repositories: [REPO],
+    tokenFile: "/private/token",
+    committer: { name: "Jig", email: "jig@example.test" },
+  };
+  expect(parseSettings(JSON.stringify(good))).toEqual({
+    ...good,
+    approval: true,
+    forge: { api: "https://api.github.com", git: "https://github.com" },
+  });
+  for (const [field, changed] of Object.entries({
+    field: { aproval: false },
+    repositories: { repositories: ["../widgets"] },
+    tokenFile: { tokenFile: "token" },
+    approval: { approval: "no" },
+    committer: { committer: { name: "Jig\n", email: "jig@example.test" } },
+  }))
+    expect(() =>
+      parseSettings(JSON.stringify({ ...good, ...changed })),
+    ).toThrow(`invalid ${field}`);
+  const forge = (server: string | null) =>
+    parseSettings(JSON.stringify({ ...good, server })).forge;
+  expect(forge("https://github.example")).toEqual({
+    api: "https://github.example/api/v3",
+    git: "https://github.example",
+  });
+  for (const server of [
+    null,
+    "http://github.example",
+    "https://name@github.example",
+    "https://github.example/other",
+    "file:///srv",
+  ])
+    expect(() => forge(server)).toThrow("invalid server");
+  const file = join(host.root, "publisher.json");
+  writeFileSync(file, JSON.stringify(good), { mode: 0o600 });
+  expect(readSettings(file)).toMatchObject({ approval: true });
+  chmodSync(file, 0o640);
+  expect(() => readSettings(file)).toThrow("Only its owner");
+});
+
+test("the hub records the proposal and the end that the publisher reports", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", { repositories });
+  const { client, signer } = await claimedWork(hub, scratch);
+  const toHub = hubResults(client, signer);
+  await using host = publisherScratch();
+  const started = host.start({
+    ...trusting,
+    report: async (result) => {
+      await toHub(result);
+      host.reports.push(result);
+    },
+  });
+  const request = host.request(host.propose(host.patch()));
+  expect(await started.publish(request)).toEqual(published);
+  using db = new Database(hub.config.databasePath, { readonly: true });
+  expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
+    { terminal: "completed", patch_digest: request.proposal.patchDigest },
+  ]);
+});
