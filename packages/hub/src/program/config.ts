@@ -129,6 +129,13 @@ function readBase(input: unknown) {
       },
     },
   } as const;
+  // Only start opens these; both commands require a well-formed path.
+  for (const field of [
+    "signingKeyFile",
+    "recoveryUrlFile",
+    "recoveryOperatorUrlFile",
+  ])
+    path(input[field]);
   return config;
 }
 

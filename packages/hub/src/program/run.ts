@@ -7,7 +7,7 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
-import { requireBindable } from "./ports.ts";
+import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 
@@ -61,7 +61,7 @@ async function serve(
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
-  await requireBindable(server.listeners);
+  await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
     config.recoveryUrl,
     config.readOperatorUrl,
@@ -73,6 +73,7 @@ async function serve(
   const result = await startHub({
     ...server,
     relay,
+    reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
     onDefect: ({ phase, listener, traceId }) =>

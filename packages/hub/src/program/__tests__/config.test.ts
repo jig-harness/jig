@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readConfig } from "../config.ts";
@@ -49,6 +49,13 @@ test("start keeps the operator connection out of the configuration", () => {
       "operator-marker",
     );
     expect(config.readOperatorUrl()).toBe(url);
+    // Paths are validated even where provisioning opens no secret.
+    const text = readFileSync(join(dir, "hub.json"), "utf8");
+    writeFileSync(
+      join(dir, "relative.json"),
+      text.replace(files.recoveryUrlFile, "relative/writer"),
+    );
+    expect(() => readConfig(join(dir, "relative.json"), "provision")).toThrow();
     expect(readConfig(join(dir, "hub.json"), "provision").storage).toEqual(
       config.storage,
     );

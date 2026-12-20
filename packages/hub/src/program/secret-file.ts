@@ -37,9 +37,9 @@ export function mountIsReadOnly(
   return mounts.get(best) ?? false;
 }
 
-/** Only the service account may read or write the file. A read-only mount
- * (a mounted secret) may be readable by others when root or the service
- * account owns it, because nobody can write through it. */
+/** Only the service account may read or write the file, so it must own it.
+ * A read-only mount (a mounted secret) may also be root's, and readable by
+ * others, because nobody can write through it. */
 export function insecureSecretMode(
   mode: number,
   owner: number,
@@ -47,8 +47,8 @@ export function insecureSecretMode(
   readOnlyMount: boolean,
 ): boolean {
   if (mode & 0o022) return true;
-  if (!(mode & 0o044)) return false;
-  return !(readOnlyMount && (owner === 0 || owner === serviceAccount));
+  if (owner !== serviceAccount && !(readOnlyMount && owner === 0)) return true;
+  return Boolean(mode & 0o044) && !readOnlyMount;
 }
 
 function mountTable() {

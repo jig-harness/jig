@@ -18,6 +18,11 @@ test("only the service account may read or write a secret file", () => {
   expect(insecureSecretMode(0o400, me, me, false)).toBe(false);
   for (const mode of [0o640, 0o604, 0o644, 0o620, 0o602, 0o660, 0o666])
     expect(insecureSecretMode(mode, me, me, false)).toBe(true);
+  // The service account must own the file, or root on a read-only mount.
+  expect(insecureSecretMode(0o600, 2000, me, false)).toBe(true);
+  expect(insecureSecretMode(0o600, 0, me, false)).toBe(true);
+  expect(insecureSecretMode(0o400, 2000, me, true)).toBe(true);
+  expect(insecureSecretMode(0o400, 0, me, true)).toBe(false);
   // A read-only mount owned by the service account or root may be readable.
   expect(insecureSecretMode(0o444, 0, me, true)).toBe(false);
   expect(insecureSecretMode(0o440, me, me, true)).toBe(false);
