@@ -24,10 +24,16 @@ const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
 function nameOf(work: WorkItem): string {
   const number = work.attempt?.number;
   if (isFollowup(work)) return `follow-up attempt ${number}`;
-  return work.item.kind === "pull"
-    ? `repair round ${number}`
-    : `attempt ${number}`;
+  if (work.item.kind !== "pull") return `attempt ${number}`;
+  return resolvesConflict(work)
+    ? `round ${number} (resolving a conflict)`
+    : `repair round ${number}`;
 }
+const resolvesConflict = ({ repair }: WorkItem) =>
+  repair?.newest?.task === "conflict.resolve";
+/** Which round of its kind runs: each kind has a limit of its own. */
+const roundText = (work: WorkItem) =>
+  `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.newest?.number ?? work.attempt?.number} of ${MAX_ROUNDS} is running`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const FOLLOWUPS: Record<
@@ -69,7 +75,7 @@ const ROUND_WAITS: Record<
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
-  "round-limit": `Jig used its ${MAX_ROUNDS} repair rounds, so a person takes over.`,
+  "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };
@@ -197,7 +203,7 @@ export function attemptText(
 ): string[] {
   const { attempt } = work;
   if (!attempt) return [];
-  const { number, terminal, leaseExpiresAtMs, publication } = attempt;
+  const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
@@ -213,7 +219,7 @@ export function attemptText(
   if (result.length) return result;
   const running =
     work.item.kind === "pull" && !isFollowup(work)
-      ? `Repairing: round ${number} of ${MAX_ROUNDS} is running`
+      ? roundText(work)
       : `${capital(name)} is running`;
   return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

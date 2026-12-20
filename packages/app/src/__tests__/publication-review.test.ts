@@ -7,6 +7,15 @@ import { until, useDocument } from "./dom.ts";
 
 useDocument();
 
+const live = {
+  phase: "live",
+  scopeEpoch: 1,
+  authority: {
+    principalKind: "human",
+    capabilities: ["work.read", "work.operate"],
+  },
+} as unknown as LiveState;
+
 async function reviewOf(changed: { readonly diff?: string }) {
   const content = {
     commit: "a".repeat(40),
@@ -25,15 +34,7 @@ async function reviewOf(changed: { readonly diff?: string }) {
       canWithdraw: false,
     }),
   } as unknown as LiveViewer);
-  const state = {
-    phase: "live",
-    scopeEpoch: 1,
-    authority: {
-      principalKind: "human",
-      capabilities: ["work.read", "work.operate"],
-    },
-  } as unknown as LiveState;
-  view.update(state, { section: "work" }, "issue:github.com:12345:7");
+  view.update(live, { section: "work" }, "issue:github.com:12345:7");
   await until(() => view.root.querySelector("button") !== null);
   view.root.querySelector("button")?.click();
   return view;
@@ -68,4 +69,19 @@ test("a file whose change git does not show is said to be missing", async () => 
   expect(quoted.root.textContent).not.toContain(note);
   hidden.dispose();
   quoted.dispose();
+});
+
+test("an item passed on the way to another is not asked for", async () => {
+  const asked: string[] = [];
+  const view = new PublicationReview({
+    publication: async (id: string) => {
+      asked.push(id);
+      return { canApprove: false, canWithdraw: false };
+    },
+  } as unknown as LiveViewer);
+  for (const id of ["first", "second", "third"])
+    view.update(live, { section: "work" }, id);
+  await until(() => asked.length > 0);
+  expect(asked).toEqual(["third"]);
+  view.dispose();
 });

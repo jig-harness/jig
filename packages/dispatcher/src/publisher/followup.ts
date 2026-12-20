@@ -201,7 +201,7 @@ export async function prepareFollowup(
   const found = readFollowup(claim, proposal, files);
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
-  await git.prepare(baseBranch, mergeSha, false);
+  await git.prepare(baseBranch, mergeSha);
   const isReverted = await git.isReverted(mergeSha, prNumber);
   const { isClosed } = await tracker.issue(issue);
   const marks = marksOf(directory, repo, prNumber, mergeSha);

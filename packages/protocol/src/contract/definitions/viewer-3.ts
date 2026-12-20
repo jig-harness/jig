@@ -16,6 +16,7 @@ export const viewerPart3 = {
       "check-failed",
       "threads",
       "approval",
+      "review",
       "conflict",
       "behind-base",
       "dependency",
