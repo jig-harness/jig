@@ -580,7 +580,7 @@ describe("OP-EXT-01 read-only Slack notifier", () => {
         key: "sample/widgets PR #42 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         links: {
           pullRequest: "https://example.test/pr/42?token=secret-value&a=1#frag",
-          issue: "https://example.test/home/ophir/private-notes",
+          issue: "https://example.test/home/alice/private-notes",
         },
       }),
     );
